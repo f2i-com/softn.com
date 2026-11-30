@@ -355,8 +355,8 @@ jobs:
       # to the runner it chooses (below).
       - name: The static Linux target
         run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools php-cli php-cgi
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --fix-missing musl-tools php-cli php-cgi
           cd apps/softn-runner/host && rustup target add x86_64-unknown-linux-musl
       - name: Cache Cargo for the runner
         uses: actions/cache@v6
@@ -422,8 +422,8 @@ jobs:
           restore-keys: loader-check-
       - name: Install Linux dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install -y --fix-missing libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
       - name: Test the loader
         run: cargo test --manifest-path apps/softn-loader/src-tauri/Cargo.toml --locked
       # The Builder's window draws an untrusted bundle's preview, and its file
