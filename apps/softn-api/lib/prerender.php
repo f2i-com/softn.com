@@ -481,7 +481,8 @@ final class Prerender
             if (!is_string($src)) continue;
             if ($isHtml && !$hasScript && self::htmlHasRunnableScript($src)) {
                 $hasScript = true;
-            } elseif ($isUi && !$hasScript && preg_match('/<(?:logic|script)\b|\bon:[a-z]+/i', $src) === 1) {
+            } elseif ($isUi && !$hasScript) {
+                // Zero-React `.ui` compiler always emits `__legacy_ui_entry.js` (requires lite WASM).
                 $hasScript = true;
             }
             if (preg_match('/<script\b[^>]*\btype\s*=\s*["\']?(?:text\/)?python\b/i', $src) === 1) return 'full';

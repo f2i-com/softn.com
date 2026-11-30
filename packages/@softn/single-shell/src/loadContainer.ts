@@ -120,14 +120,36 @@ function stripRuntimeScripts(text: string, pageUrl: string, runtimeScripts: read
 
 function extractRelativeRefs(text: string): string[] {
   const refs = new Set<string>();
-  for (const m of text.matchAll(/<(?:script|link|logic|import)\b[^>]*?\b(?:src|href|from)\s*=\s*(["'])([^"']+)\1/gi)) {
-    const ref = m[2].trim();
+  const addRef = (raw: string) => {
+    const ref = raw.trim().split(/[?#]/)[0];
     if (ref && !/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(ref)) refs.add(ref);
+  };
+  for (const m of text.matchAll(/<(?:script|logic|import)\b[^>]*?\b(?:src|from)\s*=\s*(["'])([^"']+)\1/gi)) {
+    addRef(m[2]);
+  }
+  // Only fetch `<link>` stylesheets — never icons, manifests, or binary preloads
+  for (const m of text.matchAll(/<link\b([^>]*?)>/gi)) {
+    const attrs = m[1];
+    const rel = attrs.match(/\brel\s*=\s*(["'])([^"']+)\1/i)?.[2] ?? '';
+    if (!/\bstylesheet\b/i.test(rel)) continue;
+    const href = attrs.match(/\bhref\s*=\s*(["'])([^"']+)\1/i)?.[2];
+    if (href) addRef(href);
   }
   for (const m of text.matchAll(/\bimport\s+(?:[^'"]+\s+from\s+)?(["'])(\.\.?\/[^"']+)\1/g)) {
-    refs.add(m[2].trim());
+    addRef(m[2]);
   }
   return [...refs];
+}
+
+function safeDecodeRelativePath(raw: string): string | null {
+  try {
+    const decoded = decodeURIComponent(raw).replace(/^\/+/, '');
+    if (!decoded || decoded.includes('\0') || decoded.includes('\\')) return null;
+    if (decoded.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) return null;
+    return decoded;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -140,37 +162,104 @@ export async function loadPageContainerApplication(
   signal: AbortSignal,
   progress?: () => void
 ): Promise<LoadedContainerPage> {
-  const pageUrl = new URL(page.pageUrl);
+  const originBase = page.documentUrl ?? page.pageUrl;
+  const safePageHref = localUrl(page.pageUrl.split('#')[0], originBase);
+  const pageUrl = new URL(safePageHref);
   const folderUrl = new URL('./', pageUrl);
-  const mainName = decodeURIComponent(pageUrl.pathname.slice(folderUrl.pathname.length)) || 'index.html';
+  const rawMainRel = pageUrl.pathname.slice(folderUrl.pathname.length);
+  const mainName = safeDecodeRelativePath(rawMainRel) || 'index.html';
+  const encoder = new TextEncoder();
 
-  const fetchText = async (url: URL): Promise<string | null> => {
-    const resp = await fetch(url.href, { signal, cache: 'no-store' });
+  const fetchText = async (
+    url: URL,
+    relPath: string,
+    options?: { allowHtmlFallback?: boolean }
+  ): Promise<{ text: string; byteLength: number } | null> => {
+    const resp = await fetch(url.href, {
+      signal,
+      cache: 'no-cache',
+      credentials: 'same-origin',
+      redirect: 'error',
+    });
+    progress?.();
     if (resp.status === 404) return null;
-    if (!resp.ok) throw Error(`Failed to fetch ${url.pathname} (HTTP ${resp.status})`);
-    const bytes = await readBoundedBody(resp, MAX_PAGE_FILE_BYTES, { onChunk: progress });
-    return bytes ? new TextDecoder().decode(bytes) : null;
+    if (!resp.ok) throw Error(`Failed to fetch ${relPath} (HTTP ${resp.status})`);
+    // On SPA hosts (Netlify, Vercel, nginx), missing non-HTML files often return 200 text/html.
+    if (
+      !options?.allowHtmlFallback &&
+      !/\.html?$/i.test(relPath) &&
+      /text\/html/i.test(resp.headers.get('content-type') ?? '')
+    ) {
+      return null;
+    }
+    const bytes = await readBoundedBody(resp, MAX_PAGE_FILE_BYTES, { onChunk: () => progress?.() });
+    if (bytes === null) throw Error(`${relPath} is larger than this page may load`);
+    return { text: new TextDecoder().decode(bytes), byteLength: bytes.byteLength };
   };
 
-  const rawMain = page.text ?? (await fetchText(pageUrl));
-  if (rawMain === null) throw Error(`Could not load page ${pageUrl.pathname}`);
+  let rawMain: string;
+  if (page.text !== undefined) {
+    rawMain = page.text;
+  } else {
+    const fetchedMain = await fetchText(pageUrl, mainName, { allowHtmlFallback: true });
+    if (fetchedMain === null) throw Error(`Could not load page ${pageUrl.pathname}`);
+    rawMain = fetchedMain.text;
+  }
   const cleanMain = stripRuntimeScripts(rawMain, pageUrl.href, page.runtimeScripts ?? []);
   adoptHeadMetas(pageHeadMetas(cleanMain));
 
   const textFiles = new Map<string, string>();
   textFiles.set(mainName, cleanMain);
 
-  let totalBytes = cleanMain.length;
+  let totalBytes = encoder.encode(cleanMain).byteLength;
   const visited = new Set<string>([mainName]);
   const queue: Array<{ path: string; text: string }> = [{ path: mainName, text: cleanMain }];
 
-  // Optional sibling manifest.json and permission.json
-  for (const metaFile of ['manifest.json', 'permission.json']) {
-    const content = await fetchText(new URL(metaFile, folderUrl)).catch(() => null);
-    if (content !== null && totalBytes + content.length <= MAX_PAGE_TOTAL_BYTES) {
-      textFiles.set(metaFile, content);
-      visited.add(metaFile);
-      totalBytes += content.length;
+  const fetchSibling = async (rel: string, failClosed: boolean): Promise<string | null> => {
+    if (visited.has(rel) || textFiles.size >= MAX_PAGE_FILES) return textFiles.get(rel) ?? null;
+    const targetUrl = new URL(rel, folderUrl);
+    if (targetUrl.origin !== folderUrl.origin || !targetUrl.pathname.startsWith(folderUrl.pathname)) {
+      return null;
+    }
+    visited.add(rel);
+    let loaded: { text: string; byteLength: number } | null;
+    try {
+      loaded = await fetchText(targetUrl, rel);
+    } catch (err) {
+      if (failClosed) throw err;
+      return null;
+    }
+    if (loaded === null) return null;
+    if (totalBytes + loaded.byteLength > MAX_PAGE_TOTAL_BYTES) {
+      if (failClosed) throw Error('The files this page names are larger than it may load');
+      return null;
+    }
+    totalBytes += loaded.byteLength;
+    textFiles.set(rel, loaded.text);
+    return loaded.text;
+  };
+
+  // Sibling permission.json MUST fail closed on HTTP 500/network/size errors (only 404 means absent).
+  await fetchSibling('permission.json', true);
+  const manifestText = await fetchSibling('manifest.json', false);
+  if (manifestText !== null) {
+    try {
+      const parsed = JSON.parse(manifestText) as { files?: { logic?: unknown; xdb?: unknown } };
+      const extraFiles = [
+        ...(Array.isArray(parsed.files?.logic) ? parsed.files.logic : []),
+        ...(Array.isArray(parsed.files?.xdb) ? parsed.files.xdb : []),
+      ];
+      for (const item of extraFiles) {
+        if (typeof item !== 'string') continue;
+        const clean = safeDecodeRelativePath(item.replace(/^\.\//, ''));
+        if (!clean) continue;
+        const content = await fetchSibling(clean, false);
+        if (content !== null && /\.(?:ui|logic|m?js|ts|jsx|tsx|css)$/i.test(clean)) {
+          queue.push({ path: clean, text: content });
+        }
+      }
+    } catch {
+      // Invalid manifest JSON surfaces through readManifest below.
     }
   }
 
@@ -185,15 +274,10 @@ export async function loadPageContainerApplication(
         continue;
       }
       if (targetUrl.origin !== folderUrl.origin || !targetUrl.pathname.startsWith(folderUrl.pathname)) continue;
-      const rel = decodeURIComponent(targetUrl.pathname.slice(folderUrl.pathname.length));
+      const rel = safeDecodeRelativePath(targetUrl.pathname.slice(folderUrl.pathname.length));
       if (!rel || visited.has(rel)) continue;
-      visited.add(rel);
-      const content = await fetchText(targetUrl).catch(() => null);
-      if (content === null) continue;
-      if (totalBytes + content.length > MAX_PAGE_TOTAL_BYTES) break;
-      totalBytes += content.length;
-      textFiles.set(rel, content);
-      if (/\.(?:html?|ui|logic|m?js|ts|jsx|tsx|css)$/i.test(rel)) {
+      const content = await fetchSibling(rel, false);
+      if (content !== null && /\.(?:html?|ui|logic|m?js|ts|jsx|tsx|css)$/i.test(rel)) {
         queue.push({ path: rel, text: content });
       }
     }
@@ -201,7 +285,9 @@ export async function loadPageContainerApplication(
 
   const titleMatch = cleanMain.match(/<title[^>]*>([^<]+)<\/title>/i);
   const pageTitle = titleMatch ? titleMatch[1].trim() : 'SoftN App';
-  const isUiMain = /\.ui$/i.test(mainName) || /<(?:App|data|logic)\b/.test(cleanMain);
+  const isUiMain =
+    /\.ui$/i.test(mainName) ||
+    (/<(?:App|logic)\b/.test(cleanMain) || /<data\b[^>]*>\s*<collection\b/i.test(cleanMain));
   const syntheticManifest: BundleManifest = {
     name: pageTitle,
     version: '1.0.0',
@@ -209,25 +295,47 @@ export async function loadPageContainerApplication(
     ...(isUiMain ? {} : { engine: 2 }),
   } as BundleManifest;
 
-  const pageHash = await digest(new TextEncoder().encode(cleanMain));
-  const appId = `page:${pageUrl.pathname}`;
+  // Hash ALL fetched files (main + scripts + styles + manifest + permission) so changing any
+  // external script or stylesheet invalidates saved permission grants.
+  const sortedFilePayload = [...textFiles.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `${k}\0${v}`)
+    .join('\0');
+  const pageHash = await digest(encoder.encode(sortedFilePayload));
+
+  // Folder-scoped appId so sibling pages in the same site share storage
+  let siteId = 'page';
+  if (manifestText) {
+    try {
+      const m = JSON.parse(manifestText) as { id?: unknown; name?: unknown };
+      if (typeof m.id === 'string' && m.id.trim()) siteId = m.id.trim();
+      else if (typeof m.name === 'string' && m.name.trim()) siteId = m.name.trim();
+    } catch {
+      // Ignore
+    }
+  }
+  const appId = `page:${folderUrl.pathname}:${siteId}`;
+
   const { raw, ...app } = await assembleContainerApplication({
     textFiles,
-    readManifest: () =>
-      textFiles.has('manifest.json')
-        ? readManifest<BundleManifest>(textFiles, { has: (p) => textFiles.has(p) })
-        : syntheticManifest,
+    readManifest: () => {
+      if (!textFiles.has('manifest.json')) return syntheticManifest;
+      const parsed = readManifest<BundleManifest>(textFiles, { has: (p) => textFiles.has(p) });
+      return { ...parsed, main: mainName };
+    },
     appId,
-    grantScope: pageUrl.href + pageHash,
+    grantScope: folderUrl.href + pageHash,
     manifestHint: syntheticManifest as unknown as Record<string, unknown>,
     signal,
   });
 
   const containerFiles: Record<string, string | Uint8Array> = Object.create(null);
   for (const [k, v] of textFiles) containerFiles[k] = v;
-  if (!containerFiles['manifest.json']) {
-    containerFiles['manifest.json'] = JSON.stringify(raw);
-  }
+  containerFiles['manifest.json'] = JSON.stringify({
+    ...raw,
+    main: mainName,
+    ...(isUiMain ? {} : { engine: 2 }),
+  });
 
   const config: SingleConfig = {
     version: 1,

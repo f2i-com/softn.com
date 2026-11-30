@@ -130,9 +130,13 @@ export function hostedContainerFiles(
     glueFileFor: (tier: ZippEngineTier, meta: Record<string, unknown> | null) => string;
   },
   runtimeUrl: string = containerRuntimeUrl(),
-  options?: { backend?: boolean }
+  options?: { backend?: boolean; legacyUi?: boolean }
 ): string[] {
   const files = new Set<string>(['container-worker.js']);
+  if (options?.legacyUi) {
+    files.add('pkg/softn_wasm.js');
+    files.add('pkg/softn_wasm_bg.wasm');
+  }
   const needsBackend = Boolean(options?.backend) || tiers.includes('php') || tiers.includes('rust');
   if (needsBackend) {
     files.add('backend-worker.js');

@@ -4,7 +4,7 @@ import { fetchBytes, localUrl } from '@softn/single-shell/config';
 import type { BundleManifest } from '@softn/runtime-shell/bundleFiles';
 import type { RunnableApplication } from '@softn/single-shell/mount';
 import { createServedAssetResolver, entryUrl } from './assets';
-import { parsePack, type SourcePack } from './load';
+import { parsePack, type SourcePack } from './pack';
 
 const MAX_PACK_BYTES = 32 * 1024 * 1024;
 const MAX_CONTAINER_BYTES = 128 * 1024 * 1024;
@@ -70,7 +70,7 @@ export async function loadServedContainerApplication(
     const batch = names.slice(at, at + ENTRIES_AT_ONCE);
     const loaded = await Promise.all(
       batch.map((name) =>
-        fetchBytes(new URL(entryUrl(url.pathname, name), url).href, signal, pack.entries[name], 'no-store', progress)
+        fetchBytes(new URL(entryUrl(url.pathname, name), url).href, signal, pack.entries[name], 'default', progress)
       )
     );
     batch.forEach((name, i) => {
@@ -87,6 +87,7 @@ export async function loadServedContainerApplication(
       ...(backendUrl ? { backendUrl } : {}),
     },
     ...app,
+    bundleDigest: pack.digest,
     containerFiles,
     assets,
     pack,

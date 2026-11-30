@@ -521,10 +521,37 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
-  const gltfLoader = new GLTFLoader();
+  const approvedUrls = new Set();
+  const safeLoadingManager = new THREE.LoadingManager();
+  safeLoadingManager.setURLModifier((rawUrl) => {
+    const u = String(rawUrl || '').trim();
+    if (!u) return 'data:application/octet-stream;base64,';
+    if (approvedUrls.has(u)) return u;
+    if (/^data:(?:image\/(?:png|jpeg|jpg|gif|webp|avif)|application\/octet-stream);/i.test(u)) {
+      return u;
+    }
+    // Embedded GLB textures/buffers are minted as same-origin blob: URLs by GLTFLoader
+    if (/^blob:/i.test(u)) {
+      return u;
+    }
+    // Block all external network, protocol-relative, file, and host-root paths (prevents egress bypass & cookie leaks)
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/)/i.test(u)) {
+      return 'data:application/octet-stream;base64,';
+    }
+    if (resolveVfsBlobUrl) {
+      const clean = u.replace(/^vfs:/i, '').replace(/^\.\//, '').replace(/^\/+/, '');
+      const resolved = resolveVfsBlobUrl(clean);
+      if (resolved) {
+        approvedUrls.add(resolved);
+        return resolved;
+      }
+    }
+    return 'data:application/octet-stream;base64,';
+  });
+  const gltfLoader = new GLTFLoader(safeLoadingManager);
   gltfLoader.setMeshoptDecoder(MeshoptDecoder);
-  const rgbeLoader = new RGBELoader();
-  const textureLoader = new THREE.TextureLoader();
+  const rgbeLoader = new RGBELoader(safeLoadingManager);
+  const textureLoader = new THREE.TextureLoader(safeLoadingManager);
 
   const roomEnv = new RoomEnvironment();
   let envRT = pmrem.fromScene(roomEnv, 0.04);
@@ -616,6 +643,7 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
       resolvedUrl = resolveVfsBlobUrl ? resolveVfsBlobUrl(clean) : null;
     }
     if (!resolvedUrl) return null;
+    approvedUrls.add(resolvedUrl);
     const [rx, ry] = parseRepeat(repeat);
     const key = `${resolvedUrl}|${rx}|${ry}`;
     if (urlTextures.has(key)) return urlTextures.get(key);
@@ -935,8 +963,8 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
     updateProjection(w, h);
     renderer.setSize(w, h, false);
   };
-  const ro = new ResizeObserver(resize);
-  ro.observe(hostEl);
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
+  if (ro) ro.observe(hostEl);
   resize();
 
   const emitLookState = (includeAngles = hasLookAngles) => {
@@ -1002,6 +1030,7 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
     const cleanUrl = String(envUrl).replace(/^vfs:/i, '').replace(/^\/+/, '');
     const blobUrl = resolveVfsBlobUrl ? resolveVfsBlobUrl(cleanUrl) : null;
     if (!blobUrl) return;
+    approvedUrls.add(blobUrl);
     rgbeLoader.load(
       blobUrl,
       (hdrTex) => {
@@ -1251,6 +1280,7 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
   const loadGltfTemplate = (blobUrl) => {
     if (gltfTemplates.has(blobUrl)) return Promise.resolve(gltfTemplates.get(blobUrl));
     if (gltfInFlight.has(blobUrl)) return gltfInFlight.get(blobUrl);
+    approvedUrls.add(blobUrl);
     const p = new Promise((resolve) => {
       gltfLoader.load(
         blobUrl,
@@ -2144,7 +2174,7 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
     dispose() {
       disposed = true;
       cancelAnimationFrame(rafId);
-      ro.disconnect();
+      if (ro) ro.disconnect();
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
@@ -2181,6 +2211,7 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
       particleSprites.clear();
       if (envRT) envRT.dispose();
       pmrem.dispose();
+      try { renderer.forceContextLoss?.(); } catch {}
       renderer.dispose();
     },
   };

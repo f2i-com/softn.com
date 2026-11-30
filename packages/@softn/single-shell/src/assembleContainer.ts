@@ -70,10 +70,6 @@ export async function assembleContainerApplication(
       ? parsePermissions(JSON.parse(textFiles.get('permission.json')!))
       : parsePermissions(extractPermissions(textFiles, raw) ?? { permissions: {} });
 
-  // Kick off container chunk preload immediately so it overlaps with digest computation.
-  if (typeof window !== 'undefined' && (import.meta as unknown as { env?: { MODE?: string } }).env?.MODE !== 'test') {
-    void import('@softn/container/mount').catch(() => undefined);
-  }
   if (manifestHint && !textFiles.has('manifest.json')) {
     textFiles.set('manifest.json', JSON.stringify(manifestHint));
   }
@@ -84,7 +80,10 @@ export async function assembleContainerApplication(
   signal.throwIfAborted();
 
   const theme: unknown = (raw.config as { theme?: unknown } | null | undefined)?.theme;
-  const themeMode: unknown = theme && typeof theme === 'object' ? (theme as { mode?: unknown }).mode : undefined;
+  const nestedThemeMode: unknown =
+    theme && typeof theme === 'object' ? (theme as { mode?: unknown }).mode : undefined;
+  const topTheme: unknown = (raw as unknown as { theme?: unknown }).theme;
+  const themeMode: unknown = nestedThemeMode ?? (typeof topTheme === 'string' ? topTheme : undefined);
 
   return {
     raw,

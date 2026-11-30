@@ -228,7 +228,12 @@ export async function fetchBytes(
     redirect: 'error',
   });
   progress?.();
-  if (!response.ok) throw Error('Required file could not be loaded');
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) {
+      throw Error(`Session or access check failed (HTTP ${response.status}). Reload to try again.`);
+    }
+    throw Error(`Required file could not be loaded (HTTP ${response.status})`);
+  }
   const counted = download
     ? trackLoad(download.id, 'bundle', { name: download.name, total: responseBodyLength(response) })
     : undefined;

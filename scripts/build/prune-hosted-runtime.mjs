@@ -60,16 +60,6 @@ const CLASSIC_ONLY_CHUNKS = [
   'navigation',
 ];
 
-const CONTAINER_ONLY_CHUNKS = [
-  'worker-runtime',
-  'mount',
-  'local-backend-transport',
-  'backend-runtime',
-  'device-bridge',
-  'virtual-nav-bar',
-  'legacy-ui',
-];
-
 function readClientText(bytes) {
   if (typeof bytes === 'string') return bytes;
   return Buffer.from(bytes).toString('utf8');
@@ -309,11 +299,12 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
     backendRuntime !== 'typescript';
   const browserBackendReusesFrontendJs = usesBrowserPhpBackend || usesBrowserRustBackend;
   const containerNeedsLiteEngine =
-    hasHtmlPages && containerTiers.has('lite') && !browserBackendReusesFrontendJs;
+    (hasHtmlPages && containerTiers.has('lite') && !browserBackendReusesFrontendJs) ||
+    (hasUiPages && !anyPagePython);
   const containerNeedsTypescriptEngine =
     hasHtmlPages && (containerTiers.has('typescript') || (!remoteHostedBackend && backendRuntime === 'typescript'));
   const needsFullCoreWasm =
-    hasUiPages ||
+    (hasUiPages && anyPagePython) ||
     browserBackendUsesCoreWasm ||
     (hasHtmlPages &&
       (containerTiers.has('python') ||
@@ -439,9 +430,12 @@ export function shouldPruneWebrootAsset(relPath, needs) {
     if (matchesChunk(norm, 'wasm') || matchesChunk(norm, 'wasm-host')) return true;
   }
 
-  // 8. Pure Container v2 app (no Classic .ui pages)
+  // 8. Pure Container v2 app (no legacy .ui pages)
   if (!needs.hasUiPages && needs.hasHtmlPages) {
     if (CLASSIC_ONLY_CHUNKS.some((name) => matchesChunk(norm, name))) return true;
+    if (matchesChunk(norm, 'legacy-ui') || matchesChunk(norm, 'guest-legacy-v1')) return true;
+    if (/^assets\/container-runtime\/[^/]+\/pkg\/softn_wasm/.test(norm)) return true;
+    if (/^assets\/container-runtime\/[^/]+\/worker-chunks\/guest-legacy-v1-[^/]+\.js$/.test(norm)) return true;
     if (norm.startsWith('assets/core-runtime/')) {
       const keepTorch =
         needs.usesTorch &&
@@ -457,10 +451,9 @@ export function shouldPruneWebrootAsset(relPath, needs) {
     }
   }
 
-  // 9. Pure Classic .ui app (no Container v2 HTML pages)
+  // 9. Pure legacy .ui app (compiled natively by softn_wasm into @softn/container — zero React!)
+  // Keep container-worker, pkg/softn_wasm*, guest-legacy-v1, and the lite engine; prune unused classic feature chunks.
   if (needs.hasUiPages && !needs.hasHtmlPages) {
-    if (norm.startsWith('assets/container-runtime/')) return true;
-    if (CONTAINER_ONLY_CHUNKS.some((name) => matchesChunk(norm, name))) return true;
     for (const [feature, needed] of Object.entries(needs.classicFeatures)) {
       if (!needed && matchesChunk(norm, feature)) return true;
     }

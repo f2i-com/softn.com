@@ -28,10 +28,21 @@ export interface ContainerRuntimeNeeds {
   workerFeatures?: string[];
   /** Whether the app declares hardware/device capabilities requiring `device-bridge`. */
   device?: boolean;
+  /** Whether the app is a legacy SoftN v1 `.ui` bundle compiled on-demand by `pkg/softn_wasm_bg.wasm`. */
+  legacyUi?: boolean;
 }
 
 /** The `<softn-*>` elements whose code the container carries itself (ui-extensions/registry.ts). */
-const BUILT_IN_EXTENSIONS = ['softn-chart', 'softn-datagrid'] as const;
+const BUILT_IN_EXTENSIONS = [
+  'softn-chart',
+  'softn-datagrid',
+  'softn-tilemap',
+  'softn-scene3d',
+  'softn-pixelcanvas',
+  'softn-panview',
+  'softn-filechooser',
+  'softn-microphone',
+] as const;
 
 const TEXT_FILE = /\.(?:html?|m?js|jsx|ts|tsx|mts|vue|py|css|json|svg|txt|md)$/i;
 const SCRIPT_FILE = /\.(?:html?|m?js|jsx|ts|tsx|mts|vue)$/i;
@@ -50,8 +61,33 @@ export async function containerRuntimeNeeds(
   const archive = await ContainerArchive.open(source instanceof ArrayBuffer ? new Uint8Array(source) : source);
   try {
     const needs: ContainerRuntimeNeeds = { tiers: [], three: false, models: false, extensions: [] };
-    // A SoftN `.ui` bundle the element was handed is not the container's to run.
-    if (archive.manifest.mode === 'legacy-ui') return needs;
+    if (archive.manifest.mode === 'legacy-ui') {
+      needs.legacyUi = true;
+      needs.tiers = ['lite'];
+      const names = archive.names().filter((name) => archive.isFrontendPath(name));
+      needs.models = names.some((name) => MODEL_FILE.test(name));
+      const uiSources: string[] = [];
+      for (const name of names) {
+        if (!/\.(?:ui|logic)$/i.test(name)) continue;
+        const text = archive.readText(name);
+        if (text) uiSources.push(text);
+      }
+      const combined = uiSources.join('\n');
+      const exts: string[] = [];
+      if (/<Scene3D\b|softn-scene3d/i.test(combined)) {
+        needs.three = true;
+        exts.push('softn-scene3d');
+      }
+      if (/<TileMap\b|softn-tilemap/i.test(combined)) exts.push('softn-tilemap');
+      if (/<PixelCanvas\b|softn-pixelcanvas/i.test(combined)) exts.push('softn-pixelcanvas');
+      if (/<PanView\b|softn-panview/i.test(combined)) exts.push('softn-panview');
+      if (/<FileChooser\b|softn-filechooser/i.test(combined)) exts.push('softn-filechooser');
+      if (/<Microphone\b|softn-microphone/i.test(combined)) exts.push('softn-microphone');
+      if (/<(?:Line|Bar|Pie|Area|Radar)Chart\b|softn-chart/i.test(combined)) exts.push('softn-chart');
+      if (/<DataGrid\b|softn-datagrid/i.test(combined)) exts.push('softn-datagrid');
+      needs.extensions = exts;
+      return needs;
+    }
 
     const names = archive.names().filter((name) => archive.isFrontendPath(name));
     // Text only, and only what is read as text: a picture is not inflated to be looked through.

@@ -362,6 +362,8 @@ jobs:
               "$(node -p "require('./apps/$app/package.json').version")"
           done
           for cargo in \
+            crates/softn-core/Cargo.toml \
+            crates/softn-wasm/Cargo.toml \
             apps/softn-host-rust/Cargo.toml \
             apps/softn-builder/src-tauri/Cargo.toml \
             apps/softn-loader/src-tauri/Cargo.toml \

@@ -37,6 +37,25 @@ async function boot(): Promise<void> {
   shell.mountPageApp(root, page);
 }
 
-void boot();
+void boot().catch((error: unknown) => {
+  console.error('[SoftN] Page runtime could not load:', error);
+  document.documentElement.removeAttribute('data-softn-page-loading');
+  if (document.body) {
+    const box = document.createElement('div');
+    box.setAttribute('role', 'alert');
+    box.style.cssText =
+      'min-height:100dvh;box-sizing:border-box;padding:24px;display:grid;place-content:center;justify-items:center;gap:12px;text-align:center;font:15px/1.55 system-ui;background:#101317;color:#f2f0ec';
+    const msg = document.createElement('p');
+    msg.textContent = 'This page could not load. Please reload to try again.';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Reload';
+    btn.style.cssText =
+      'padding:10px 20px;border-radius:8px;border:1px solid #f2f0ec;background:#f2f0ec;color:#101317;font:600 14px/1 system-ui;cursor:pointer';
+    btn.addEventListener('click', () => location.reload());
+    box.append(msg, btn);
+    document.body.replaceChildren(box);
+  }
+});
 
 export {};

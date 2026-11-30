@@ -22,6 +22,7 @@ export interface CompiledLegacyUiBundle {
   title: string;
   collections: string[];
   xdbFiles: string[];
+  pythonFiles?: string[];
 }
 
 export interface SoftnWasmExports {
@@ -56,7 +57,7 @@ function isWasmMagic(bytes: Uint8Array): boolean {
 async function initInNode(): Promise<SoftnWasmExports> {
   const fs = await import('node:fs');
   const path = await import('node:path');
-  const { fileURLToPath } = await import('node:url');
+  const { fileURLToPath, pathToFileURL } = await import('node:url');
 
   const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
@@ -76,7 +77,7 @@ async function initInNode(): Promise<SoftnWasmExports> {
     throw new Error('Could not locate softn_wasm_bg.wasm in @softn/container/wasm-kernel');
   }
   const wasmBytes = fs.readFileSync(path.join(kernelDir, 'softn_wasm_bg.wasm'));
-  const glueUrl = new URL(`file:///${path.join(kernelDir, 'softn_wasm.js').replace(/\\/g, '/')}`).href;
+  const glueUrl = pathToFileURL(path.join(kernelDir, 'softn_wasm.js')).href;
   const mod = (await import(/* @vite-ignore */ glueUrl)) as SoftnWasmExports & {
     initSync: (arg: { module: BufferSource | WebAssembly.Module }) => unknown;
   };
@@ -84,8 +85,17 @@ async function initInNode(): Promise<SoftnWasmExports> {
   return mod;
 }
 
+function normalizeRuntimeBaseUrl(runtimeUrl: string): URL {
+  const normalized = runtimeUrl.replace(/\/?$/, '/');
+  const locHref =
+    typeof globalThis.location?.href === 'string' && !globalThis.location.href.startsWith('blob:')
+      ? globalThis.location.href
+      : 'https://app.softn.local/';
+  return new URL(normalized, locHref);
+}
+
 async function initInBrowser(runtimeUrl: string): Promise<SoftnWasmExports> {
-  const base = new URL(runtimeUrl.replace(/\/?$/, '/'), globalThis.location?.href ?? 'https://app.softn.local/');
+  const base = normalizeRuntimeBaseUrl(runtimeUrl);
   const jsUrl = new URL('pkg/softn_wasm.js', base).href;
   const wasmUrl = new URL('pkg/softn_wasm_bg.wasm', base).href;
 
@@ -117,7 +127,7 @@ export function loadSoftnWasmKernel(runtimeUrl = '/runtime/'): Promise<SoftnWasm
     typeof process !== 'undefined' &&
     typeof process.versions === 'object' &&
     typeof process.versions.node === 'string';
-  const key = isNode ? '__node__' : runtimeUrl;
+  const key = isNode ? '__node__' : normalizeRuntimeBaseUrl(runtimeUrl).href;
   const existing = kernelPromises.get(key);
   if (existing) return existing;
 
@@ -135,7 +145,7 @@ export function loadSoftnWasmKernel(runtimeUrl = '/runtime/'): Promise<SoftnWasm
   return promise;
 }
 
-const TEXT_EXT_RE = /\.(?:ui|logic|js|mjs|cjs|ts|tsx|jsx|css|html?|json|xdb|svg|md|txt|py|php|sql|xml|yaml|yml|toml)$/i;
+const COMPILER_SOURCE_EXT_RE = /\.(?:ui|logic|js|mjs|css|xdb|py)$/i;
 
 /**
  * Compile a legacy SoftN v1 `.ui` archive into standard HTML + CSS + ES module JS
@@ -148,8 +158,14 @@ export async function compileLegacyUiArchive(
 ): Promise<CompiledLegacyUiBundle> {
   const kernel = await loadSoftnWasmKernel(runtimeUrl);
   const filesObj: Record<string, string> = {};
+  const mainEntry = archive.manifest.main;
   for (const relPath of archive.names()) {
-    if (!TEXT_EXT_RE.test(relPath) && relPath !== 'manifest.json' && relPath !== 'permission.json') {
+    if (
+      !COMPILER_SOURCE_EXT_RE.test(relPath) &&
+      relPath !== 'manifest.json' &&
+      relPath !== 'permission.json' &&
+      relPath !== mainEntry
+    ) {
       continue;
     }
     const text = archive.readText(relPath);

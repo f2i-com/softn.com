@@ -1239,6 +1239,8 @@ pub fn validate_dom_ops_stateful(
                         | "play"
                         | "pause"
                         | "load"
+                        | "requestPointerLock"
+                        | "exitPointerLock"
                 ) {
                     safe_ops.push(op.clone());
                 }

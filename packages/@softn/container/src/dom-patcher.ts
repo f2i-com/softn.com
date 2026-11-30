@@ -201,6 +201,10 @@ export interface DomPatcherCallbacks {
   onWarning?: (text: string) => void;
   /** Sanitized `@font-face` rules extracted from a dynamic `<style>`/`<link>` sheet (empty string when cleared/removed). */
   onStyleFonts?: (sheet: Element, fontFacesCss: string) => void;
+  /** Checks whether a sensitive UI extension capability (`mic` | `files`) is granted for this container. */
+  onRequestCapability?: (cap: string) => boolean | Promise<boolean>;
+  /** Registers a user-picked File object from `<softn-filechooser>` and returns an opaque handle id. */
+  onRegisterPickedFile?: (file: File) => string | null;
   /**
    * An app the page nests (`<softn-app src>`) is to run in `box`: `source` is the archive's
    * path among the app's own files, as host-policy.ts read it. Answers at once, with what
@@ -861,10 +865,7 @@ export class HostDomPatcher {
               this.turnFrames.add(el);
             } else if (isNestedAppElement(el)) this.nestedApps.set(el, { running: null });
             else if (!ns && lower.startsWith('softn-')) {
-              if (lower === 'softn-scene3d' || lower === 'softn-tilemap') {
-                (el as unknown as Record<string, unknown>)._softnResolveVfs = (relPath: string) =>
-                  this.archive.getBlobUrl(relPath, this.entryPath);
-              }
+              this.attachUiExtensionHooks(el, lower);
               this.callbacks.onCustomTag?.(lower);
             }
             if (attrs && typeof attrs === 'object') {
@@ -1933,11 +1934,7 @@ export class HostDomPatcher {
         }
         break;
       case 'exitPointerLock':
-        try {
-          document.exitPointerLock?.();
-        } catch {
-          // Ignore
-        }
+        this.releaseOwnedPointerLock();
         break;
       case 'showModal':
         // Open, but not as the browser's modal: a modal dialog is drawn in the top layer,
@@ -3052,9 +3049,56 @@ export class HostDomPatcher {
     else setTimeout(run, 0);
   }
 
+  private attachUiExtensionHooks(el: Element, lower: string): void {
+    const ext = el as unknown as Record<string, unknown>;
+    if (lower === 'softn-scene3d' || lower === 'softn-tilemap') {
+      ext._softnResolveVfs = (relPath: string) => this.archive.getBlobUrl(relPath, this.entryPath);
+    } else if (lower === 'softn-microphone' || lower === 'softn-filechooser') {
+      ext._softnRequestCap = async (cap: string) => {
+        if (this.disposed) return false;
+        if (typeof this.callbacks.onRequestCapability === 'function') {
+          return Boolean(await this.callbacks.onRequestCapability(cap));
+        }
+        return cap === 'files' ? this.filesGranted : false;
+      };
+      if (lower === 'softn-filechooser' && typeof this.callbacks.onRegisterPickedFile === 'function') {
+        ext._softnRegisterFile = (file: File) => (this.disposed ? null : this.callbacks.onRegisterPickedFile!(file));
+      }
+    }
+  }
+
+  /** Attach VFS and capability hooks to statically parsed `<softn-*>` custom elements in initial HTML. */
+  adoptUiExtensions(root: Element): void {
+    const walk = (node: Element) => {
+      const lower = node.tagName.toLowerCase();
+      if (lower.startsWith('softn-')) {
+        this.attachUiExtensionHooks(node, lower);
+      }
+      for (const child of Array.from(node.children)) walk(child);
+    };
+    walk(root);
+  }
+
+  private releaseOwnedPointerLock(): void {
+    try {
+      const root = this.docRootEl.getRootNode();
+      const shadowLocked = root instanceof ShadowRoot ? root.pointerLockElement : null;
+      const docLocked = typeof document !== 'undefined' ? document.pointerLockElement : null;
+      if (
+        shadowLocked != null ||
+        (docLocked != null && (this.docRootEl.contains(docLocked) || docLocked === this.docRootEl))
+      ) {
+        document.exitPointerLock?.();
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.releaseOwnedPointerLock();
     for (const fn of this.cleanupFns) fn();
     this.cleanupFns.length = 0;
     if (this.scrollSettle !== null) clearTimeout(this.scrollSettle);
@@ -3258,6 +3302,15 @@ function serializeDomEvent(
     out.metaKey = ke.metaKey;
     out.repeat = ke.repeat;
     out.isComposing = ke.isComposing;
+    if (targetEl) {
+      const tag = targetEl.tagName.toUpperCase();
+      out.targetTag = tag;
+      out.targetEditable =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean((targetEl as HTMLElement).isContentEditable);
+    }
     // The older names of a key, which much code still reads (`e.keyCode === 13`): undefined, before.
     for (const name of KEY_NUMBERS) {
       const v = (ke as unknown as Record<string, unknown>)[name];

@@ -388,20 +388,20 @@ impl SoftNArchive {
             return Err(js_err(format!("Access denied to private backend file: {target}")));
         }
 
-        if target.ends_with(".ui") || (self.inner.mode == ContainerMode::LegacyUi && page_path.is_none()) {
+        if target.to_ascii_lowercase().ends_with(".ui")
+            || (self.inner.mode == ContainerMode::LegacyUi && page_path.is_none())
+        {
             let ui_src = self
                 .inner
                 .read_text(&target)
                 .ok_or_else(|| js_err(format!("Missing .ui entry: {target}")))?
                 .to_string();
             let compiled = compile_legacy_ui(&ui_src, &target, Some(&self.inner));
-            // Inject virtual compiled module so the worker's module loader resolves `./__legacy_ui_entry.js`!
-            let virtual_dir = match target.rfind('/') {
-                Some(idx) => &target[..=idx],
-                None => "",
-            };
-            let entry_js_path = format!("{virtual_dir}__legacy_ui_entry.js");
-            let virtual_html_path = format!("{virtual_dir}__legacy_ui_index.html");
+            // Place synthesized legacy entry at archive root so relative asset URLs
+            // (`assets/icon.svg`, `models/rover.glb`, CSS `url(...)`) resolve from bundle root
+            // matching classic SoftN v1 semantics even when `main` lives under `ui/main.ui`.
+            let entry_js_path = "__legacy_ui_entry.js".to_string();
+            let virtual_html_path = "__legacy_ui_index.html".to_string();
             self.inner.text_files.insert(entry_js_path, compiled.js);
             let mut prep =
                 prepare_html_document(&compiled.html, &virtual_html_path, &policy, Some(&self.inner));
@@ -441,12 +441,8 @@ impl SoftNArchive {
             .read_text(&target)
             .ok_or_else(|| js_err(format!("Missing .ui entry: {target}")))?;
         let compiled = compile_legacy_ui(ui_src, &target, Some(&self.inner));
-        let virtual_dir = match target.rfind('/') {
-            Some(idx) => &target[..=idx],
-            None => "",
-        };
-        let html_path = format!("{virtual_dir}__legacy_ui_index.html");
-        let entry_js_path = format!("{virtual_dir}__legacy_ui_entry.js");
+        let html_path = "__legacy_ui_index.html".to_string();
+        let entry_js_path = "__legacy_ui_entry.js".to_string();
         let xdb_files: Vec<String> = self
             .inner
             .text_files
@@ -463,6 +459,7 @@ impl SoftNArchive {
             "title": self.inner.manifest.name,
             "collections": compiled.collections,
             "xdbFiles": xdb_files,
+            "pythonFiles": compiled.python_files,
         });
         serde_json::to_string(&payload).map_err(|e| js_err(e.to_string()))
     }
@@ -651,5 +648,44 @@ impl SoftNCookieJar {
 
     pub fn clear(&mut self) {
         self.inner.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn exposes_runtime_version_and_cookie_jar() {
+        assert!(!runtime_version().is_empty());
+        let mut jar = SoftNCookieJar::new();
+        jar.set_cookie("sid=abc123; Path=/; HttpOnly", "/", 1000.0);
+        assert_eq!(jar.cookie_header("/", 1000.0, false), "");
+        assert_eq!(jar.cookie_header("/", 1000.0, true), "sid=abc123");
+        jar.clear();
+        assert_eq!(jar.list_json(), "[]");
+    }
+
+    #[test]
+    fn archive_and_legacy_ui_bundle_compile_cleanly() {
+        let mut files = BTreeMap::new();
+        files.insert(
+            "manifest.json".to_string(),
+            br#"{"name":"WasmTestApp","main":"ui/main.ui"}"#.to_vec(),
+        );
+        files.insert(
+            "ui/main.ui".to_string(),
+            br#"<logic>let n = 1;</logic><App><p>{n}</p></App>"#.to_vec(),
+        );
+        let archive = ContainerArchive::from_raw_entries("wasmtest".into(), files, 500).unwrap();
+        assert_eq!(archive.mode, ContainerMode::LegacyUi);
+        let compiled = compile_legacy_ui(
+            archive.read_text("ui/main.ui").unwrap(),
+            "ui/main.ui",
+            Some(&archive),
+        );
+        assert!(compiled.html.contains("<title>WasmTestApp</title>"));
+        assert!(compiled.js.contains("let n = 1;"));
     }
 }

@@ -22,6 +22,7 @@ module.exports = {
     // wasm-bindgen output — generated, and its own eslint-disable header
     // trips `reportUnusedDisableDirectives`.
     'packages/@softn/core/wasm-zipp/**',
+    'packages/@softn/container/wasm-kernel/**',
     // ZIPP's model stack, vendored as released (scripts/vendor-zipp-models);
     // it is ZIPP's to lint, and WebGPU's globals are its own.
     'packages/@softn/core/vendor/**',

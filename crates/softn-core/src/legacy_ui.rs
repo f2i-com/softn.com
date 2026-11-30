@@ -30,6 +30,8 @@ pub struct CompiledLegacyUi {
     pub js: String,
     pub css: String,
     pub collections: Vec<String>,
+    #[serde(default)]
+    pub python_files: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -46,8 +48,124 @@ struct CompileCollector {
     components: BTreeMap<String, String>,
     /// Track visited `.ui` and `.logic` paths to avoid duplicate inclusion / cycles
     visited_ui: BTreeSet<String>,
+    /// Map visited `.ui` path -> first compiled component name so aliased imports delegate
+    visited_ui_comp: BTreeMap<String, String>,
     visited_logic: BTreeSet<String>,
     bind_vars: BTreeSet<String>,
+    python_files: Vec<String>,
+}
+
+fn is_valid_js_ident(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || !is_ident_start(bytes[0]) {
+        return false;
+    }
+    bytes[1..].iter().all(|&b| is_ident_char(b))
+}
+
+fn is_safe_bind_lvalue(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    // Allow simple identifier or dotted identifier chain (e.g. `foo`, `item.done`, `state.user.name`)
+    trimmed.split('.').all(is_valid_js_ident)
+}
+
+fn escape_html_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn extract_app_title(nodes: &[UiNode]) -> Option<String> {
+    for n in nodes {
+        if let UiNode::Element {
+            tag, attrs, children, ..
+        } = n
+        {
+            if tag == "App" {
+                for (k, v) in attrs {
+                    if k == "title" {
+                        if let AttrVal::Str(s) = v {
+                            let t = s.trim();
+                            if !t.is_empty() {
+                                return Some(t.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(found) = extract_app_title(children) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn looks_like_statements(code: &str) -> bool {
+    let t = code.trim();
+    if t.is_empty() {
+        return false;
+    }
+    // Keywords that can only start statements (never valid inside `const __res = (...);`)
+    for kw in [
+        "if", "for", "while", "switch", "try", "const", "let", "var", "return", "throw", "do",
+    ] {
+        if let Some(rest) = t.strip_prefix(kw) {
+            if rest.is_empty()
+                || rest.starts_with(|c: char| c.is_ascii_whitespace() || c == '(' || c == '{')
+            {
+                return true;
+            }
+        }
+    }
+    // Check for a top-level semicolon outside strings/parens/braces/brackets
+    let bytes = t.as_bytes();
+    let mut i = 0;
+    let mut depth_p = 0i32;
+    let mut depth_b = 0i32;
+    let mut depth_k = 0i32;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' || b == b'\'' || b == b'`' {
+            let q = b;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                } else if bytes[i] == q {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        match b {
+            b'(' => depth_p += 1,
+            b')' => depth_p -= 1,
+            b'{' => depth_b += 1,
+            b'}' => depth_b -= 1,
+            b'[' => depth_k += 1,
+            b']' => depth_k -= 1,
+            b';' if depth_p == 0 && depth_b == 0 && depth_k == 0 => return true,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Compile a SoftN v1 `.ui` file (and all imported `.ui` / `.logic` files in `archive`) into
@@ -63,8 +181,10 @@ pub fn compile_legacy_ui(
         collections: Vec::new(),
         components: BTreeMap::new(),
         visited_ui: BTreeSet::new(),
+        visited_ui_comp: BTreeMap::new(),
         visited_logic: BTreeSet::new(),
         bind_vars: BTreeSet::new(),
+        python_files: Vec::new(),
     };
     col.visited_ui.insert(ui_path.to_string());
 
@@ -72,6 +192,12 @@ pub fn compile_legacy_ui(
     if let Some(arch) = archive {
         for lp in &arch.manifest.logic_files {
             if let Some(resolved) = arch.resolve_frontend_path(lp, "") {
+                if resolved.to_ascii_lowercase().ends_with(".py") {
+                    if !col.python_files.contains(&resolved) {
+                        col.python_files.push(resolved);
+                    }
+                    continue;
+                }
                 if !arch.is_frontend_private_path(&resolved) {
                     load_logic_recursive(&resolved, arch, &mut col, 0);
                 }
@@ -88,14 +214,20 @@ pub fn compile_legacy_ui(
     // Emit compiled imported components (each shares top-level `.logic` state & renders via VDOM)
     let mut comp_defs = String::new();
     for (name, body_expr) in &col.components {
+        if !is_valid_js_ident(name) {
+            continue;
+        }
         comp_defs.push_str(&format!(
             "function __ui_comp_{name}(__props) {{\n  const children = __props ? __props.children : null;\n  return {body_expr};\n}}\n"
         ));
     }
 
-    // Emit `:bind={varName}` setters
+    // Emit top-level `:bind={varName}` setters (only simple identifiers; member/loop bindings are emitted inline)
     let mut binders = String::new();
     for var in &col.bind_vars {
+        if !is_valid_js_ident(var) {
+            continue;
+        }
         binders.push_str(&format!(
             "  {}: function(__v) {{ {var} = __v; }},\n",
             serde_json::to_string(var).unwrap()
@@ -107,7 +239,7 @@ pub fn compile_legacy_ui(
     let mut data_sync = String::new();
     let mut seen_aliases = BTreeSet::new();
     for cb in &col.collections {
-        if !seen_aliases.insert(cb.alias.clone()) {
+        if !is_valid_js_ident(&cb.alias) || !seen_aliases.insert(cb.alias.clone()) {
             continue;
         }
         if !logic_declares_var(&col.logic_code, &cb.alias) {
@@ -244,7 +376,11 @@ function __renderUi() {{
   }}
 }}
 
-globalThis.__softnAfterWindowEvent = function() {{
+globalThis.__softnAfterWindowEvent = function(evType) {{
+  if (evType && evType !== 'mousemove' && evType !== 'pointermove') {{
+    __renderUi();
+    return;
+  }}
   if (__syncUiStateDirty()) __renderUi();
 }};
 
@@ -275,12 +411,22 @@ __renderUi();
             ci += ch.len_utf8();
         }
     }
+    let resolved_title = extract_app_title(&root_nodes).or_else(|| {
+        archive
+            .map(|a| a.manifest.name.trim())
+            .filter(|n| !n.is_empty() && *n != "SoftN App")
+            .map(str::to_string)
+    });
+    let title_tag = match resolved_title {
+        Some(t) => format!("<title>{}</title>", escape_html_text(&t)),
+        None => String::new(),
+    };
     let html = format!(
         r#"<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>SoftN App</title>
+  {title_tag}
   <link rel="stylesheet" href="softn:ui.css" />
   <style>
 {safe_css}
@@ -299,6 +445,7 @@ __renderUi();
         js,
         css: col.css,
         collections: collection_names,
+        python_files: col.python_files,
     }
 }
 
@@ -593,19 +740,37 @@ fn process_ui_file(
 
     // 1. Extract `<logic src="..." />` and inline `<logic>...</logic>`
     while let Some((before, (attrs, body), after)) = extract_tag_block(&rest, "logic") {
+        let lang_is_python = extract_attr(&attrs, "lang")
+            .or_else(|| extract_attr(&attrs, "type"))
+            .is_some_and(|l| l.eq_ignore_ascii_case("python") || l.eq_ignore_ascii_case("py") || l.eq_ignore_ascii_case("text/python"));
         if let Some(src_attr) = extract_attr(&attrs, "src") {
             if let Some(arch) = archive {
                 if let Some(resolved) = arch.resolve_frontend_path(&src_attr, ui_path) {
-                    if !arch.is_frontend_private_path(&resolved) {
+                    if lang_is_python || resolved.to_ascii_lowercase().ends_with(".py") {
+                        if !col.python_files.contains(&resolved) {
+                            col.python_files.push(resolved);
+                        }
+                    } else if !arch.is_frontend_private_path(&resolved) {
                         load_logic_recursive(&resolved, arch, col, 0);
                     }
                 }
+            } else if (lang_is_python || src_attr.to_ascii_lowercase().ends_with(".py"))
+                && !col.python_files.contains(&src_attr)
+            {
+                col.python_files.push(src_attr);
             }
         }
         if !body.trim().is_empty() {
-            let inlined = inline_logic_imports(&body, ui_path, archive, col, 0);
-            col.logic_code.push_str(&inlined);
-            col.logic_code.push('\n');
+            if lang_is_python {
+                let inline_id = format!("{ui_path}#inline-python");
+                if !col.python_files.contains(&inline_id) {
+                    col.python_files.push(inline_id);
+                }
+            } else {
+                let inlined = inline_logic_imports(&body, ui_path, archive, col, 0);
+                col.logic_code.push_str(&inlined);
+                col.logic_code.push('\n');
+            }
         }
         rest = format!("{before}{after}");
     }
@@ -619,7 +784,9 @@ fn process_ui_file(
             let tag_attrs = &tail[..end];
             if let Some(name) = extract_attr(tag_attrs, "name") {
                 let alias = extract_attr(tag_attrs, "as").unwrap_or_else(|| name.clone());
-                col.collections.push(CollectionBinding { name, alias });
+                if is_valid_js_ident(&alias) {
+                    col.collections.push(CollectionBinding { name, alias });
+                }
             }
             scan = &tail[end.min(tail.len())..];
         }
@@ -640,7 +807,9 @@ fn process_ui_file(
     let mut local_imports: Vec<(String, String)> = Vec::new();
     while let Some((before, attrs, after)) = extract_import_tag(&rest) {
         if let Some((comp_name, from_path)) = parse_import_attrs(&attrs) {
-            local_imports.push((comp_name, from_path));
+            if is_valid_js_ident(&comp_name) {
+                local_imports.push((comp_name, from_path));
+            }
         }
         rest = format!("{before}{after}");
     }
@@ -654,14 +823,22 @@ fn process_ui_file(
                 }
                 if !col.visited_ui.contains(&resolved) {
                     col.visited_ui.insert(resolved.clone());
+                    col.visited_ui_comp.insert(resolved.clone(), comp_name.clone());
                     if let Some(sub_src) = arch.read_text(&resolved).map(str::to_string) {
                         let sub_nodes = process_ui_file(&sub_src, &resolved, archive, col);
                         collect_bind_vars(&sub_nodes, &mut col.bind_vars);
                         deferred_components.push((comp_name.clone(), sub_nodes));
                     }
                 } else if !col.components.contains_key(&comp_name) {
-                    // Already included (e.g., styles-only component); ensure placeholder exists
-                    col.components.insert(comp_name.clone(), "null".into());
+                    if let Some(orig) = col.visited_ui_comp.get(&resolved).cloned() {
+                        if orig != comp_name && is_valid_js_ident(&orig) {
+                            col.components.insert(comp_name.clone(), format!("__ui_comp_{orig}(__props)"));
+                        } else {
+                            col.components.insert(comp_name.clone(), "null".into());
+                        }
+                    } else {
+                        col.components.insert(comp_name.clone(), "null".into());
+                    }
                 }
             }
         }
@@ -1175,11 +1352,19 @@ impl<'a> UiParser<'a> {
                     .map(|(a, b)| (a.trim(), b.trim().to_string()))
                     .unwrap_or(("item", "[]".into()));
                 let clean_lhs = lhs.trim_start_matches('(').trim_end_matches(')').trim();
-                let (item, index) = if let Some((a, b)) = clean_lhs.split_once(',') {
-                    (a.trim().to_string(), Some(b.trim().to_string()))
+                let (raw_item, raw_index) = if let Some((a, b)) = clean_lhs.split_once(',') {
+                    (a.trim(), Some(b.trim()))
                 } else {
-                    (clean_lhs.to_string(), None)
+                    (clean_lhs, None)
                 };
+                let item = if is_valid_js_ident(raw_item) {
+                    raw_item.to_string()
+                } else {
+                    "item".to_string()
+                };
+                let index = raw_index
+                    .filter(|s| is_valid_js_ident(s))
+                    .map(str::to_string);
                 if self.depth >= MAX_UI_DEPTH {
                     continue;
                 }
@@ -1332,19 +1517,24 @@ impl<'a> UiParser<'a> {
                     Some(&b'"') | Some(&b'\'') => {
                         let q = self.bytes[self.pos];
                         self.pos += 1;
-                        let vs = self.pos;
+                        let mut v = String::new();
                         while self.pos < self.bytes.len() && self.bytes[self.pos] != q {
                             if self.bytes[self.pos] == b'\\' && self.pos + 1 < self.bytes.len() {
-                                self.pos += 2;
-                            } else {
-                                self.pos += 1;
+                                let next = self.bytes[self.pos + 1];
+                                if next == q || next == b'\\' {
+                                    v.push(next as char);
+                                    self.pos += 2;
+                                    continue;
+                                }
                             }
+                            let ch = self.src[self.pos..].chars().next().unwrap();
+                            v.push(ch);
+                            self.pos += ch.len_utf8();
                         }
-                        let v = self.src[vs..self.pos].to_string();
                         if self.pos < self.bytes.len() {
                             self.pos += 1;
                         }
-                        AttrVal::Str(v)
+                        AttrVal::Str(decode_ui_entities(&v))
                     }
                     Some(&b'{') => AttrVal::Expr(self.read_balanced_braces()),
                     _ => {
@@ -1589,17 +1779,29 @@ fn emit_node_expr(node: &UiNode, components: &BTreeSet<String>) -> String {
 
             let mut bind_handler: Option<(&'static str, String)> = None;
             if let Some(bvar) = bind {
-                let is_bool_ctrl = matches!(tag.as_str(), "Switch" | "Checkbox");
+                let is_input_bool = tag == "input"
+                    && attrs.iter().any(|(k, v)| {
+                        k == "type"
+                            && matches!(v, AttrVal::Str(s) if s.eq_ignore_ascii_case("checkbox") || s.eq_ignore_ascii_case("radio"))
+                    });
+                let is_bool_ctrl = matches!(tag.as_str(), "Switch" | "Checkbox") || is_input_bool;
                 if is_bool_ctrl {
                     prop_parts.push(format!("\"checked\": ({bvar})"));
                 } else {
                     prop_parts.push(format!("\"value\": ({bvar})"));
                 }
-                let setter = serde_json::to_string(bvar).unwrap();
+                let assign_stmt = if is_safe_bind_lvalue(bvar) {
+                    format!("{bvar} = __v;")
+                } else {
+                    let setter = serde_json::to_string(bvar).unwrap();
+                    format!("if (__bindSetters[{setter}]) __bindSetters[{setter}](__v);")
+                };
                 let bind_body = format!(
-                    "const __v = __ev && __ev.target ? (__ev.target.type === 'checkbox' ? __ev.target.checked : __ev.target.value) : (__ev && __ev.value !== undefined ? __ev.value : __ev); __bindSetters[{setter}](__v); __renderUi();"
+                    "const __v = __ev && __ev.target ? (__ev.target.type === 'checkbox' ? __ev.target.checked : __ev.target.value) : (__ev && __ev.value !== undefined ? __ev.value : __ev); {assign_stmt} __renderUi();"
                 );
-                let bind_ev = if matches!(tag.as_str(), "Select" | "select" | "Switch" | "Checkbox" | "Controls" | "DPad") {
+                let bind_ev = if is_bool_ctrl
+                    || matches!(tag.as_str(), "Select" | "select" | "Controls" | "DPad")
+                {
                     "onChange"
                 } else {
                     "onInput"
@@ -1611,7 +1813,7 @@ fn emit_node_expr(node: &UiNode, components: &BTreeSet<String>) -> String {
             for (ev, code) in events {
                 let on_key = to_on_prop(ev);
                 let ev_lower = ev.to_ascii_lowercase();
-                let invoker = if matches!(
+                let is_move_ev = matches!(
                     ev_lower.as_str(),
                     "pointermove"
                         | "mousemove"
@@ -1620,7 +1822,8 @@ fn emit_node_expr(node: &UiNode, components: &BTreeSet<String>) -> String {
                         | "pointerleave"
                         | "mouseenter"
                         | "mouseleave"
-                ) {
+                );
+                let invoker = if is_move_ev {
                     "__invokeMoveHandler"
                 } else {
                     "__invokeHandler"
@@ -1631,6 +1834,12 @@ fn emit_node_expr(node: &UiNode, components: &BTreeSet<String>) -> String {
                         .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
                 let user_body = if is_bare_ident {
                     format!("{invoker}({code}, __ev);")
+                } else if looks_like_statements(code) {
+                    if is_move_ev {
+                        format!("{{ {code} }} if (__syncUiStateDirty()) __renderUi();")
+                    } else {
+                        format!("{{ {code} }} __renderUi();")
+                    }
                 } else {
                     format!("const __res = ({code}); {invoker}(__res, __ev);")
                 };
@@ -1776,5 +1985,54 @@ mod tests {
         assert!(compiled.js.contains("segment.style"));
         assert!(!compiled.js.contains("\"each\""));
         assert!(!compiled.js.contains("\"as\""));
+    }
+
+    #[test]
+    fn handles_title_multistatement_bind_entities_aliases_and_python_detection() {
+        let mut files = BTreeMap::new();
+        files.insert(
+            "manifest.json".to_string(),
+            br#"{"name":"My Custom App","main":"ui/main.ui"}"#.to_vec(),
+        );
+        files.insert(
+            "ui/Card.ui".to_string(),
+            br#"<div class="card">Hello</div>"#.to_vec(),
+        );
+        files.insert(
+            "logic/helper.py".to_string(),
+            b"def greet():\n    return 'hi'\n".to_vec(),
+        );
+        files.insert(
+            "ui/main.ui".to_string(),
+            br#"<logic src="../logic/helper.py" />
+            <import CardA from="./Card.ui" />
+            <import CardB from="./Card.ui" />
+            <logic>let items = [{ done: false }]; let x = 0;</logic>
+            <App title="Rocks &amp; Minerals">
+              <CardA />
+              <CardB />
+              <button @click={if (x < 5) { x++; }; console.log(x);}>Multi</button>
+              #each (item in items)
+                <input type="checkbox" :bind={item.done} title="A &amp; B" />
+              #end
+            </App>"#
+                .to_vec(),
+        );
+        let archive = ContainerArchive::from_raw_entries("test".into(), files, 500).unwrap();
+        let compiled = compile_legacy_ui(
+            archive.read_text("ui/main.ui").unwrap(),
+            "ui/main.ui",
+            Some(&archive),
+        );
+        assert!(compiled.html.contains("<title>Rocks &amp; Minerals</title>"));
+        assert!(!compiled.html.contains("SoftN App"));
+        assert_eq!(compiled.python_files, vec!["logic/helper.py"]);
+        assert!(!compiled.js.contains("def greet"));
+        assert!(compiled.js.contains("__ui_comp_CardA(__props)"));
+        assert!(compiled.js.contains("item.done = __v;"));
+        assert!(compiled.js.contains("\"checked\": (item.done)"));
+        assert!(compiled.js.contains("\"onChange\": function(__ev)"));
+        assert!(compiled.js.contains("\"title\": \"A & B\""));
+        assert!(compiled.js.contains("{ if (x < 5) { x++; }; console.log(x); } __renderUi();"));
     }
 }

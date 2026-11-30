@@ -19,8 +19,10 @@ describe('Zero-React Rust/WASM Legacy v1 .ui Execution', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
 
+    const titles: string[] = [];
     const handle = await mountSoftNContainer(host, {
       isolation: 'inline',
+      onTitleChange: (t) => titles.push(t),
       source: {
         'manifest.json': JSON.stringify({
           name: 'FieldnotesLite',
@@ -36,11 +38,19 @@ describe('Zero-React Rust/WASM Legacy v1 .ui Execution', () => {
         }),
         'logic/main.logic': `
           let count = 0;
+          let subCalls = 0;
+          db.subscribe('notes', function() { subCalls = subCalls + 1; });
           function increment() {
             count = count + 1;
           }
           function addNote() {
             db.create("notes", { title: "New field note #" + (count + 1), status: "open" });
+          }
+          function renameFirst() {
+            db.update("n1", { title: "Inspect turbine v2" });
+          }
+          function deleteSecond() {
+            db.delete("n2");
           }
         `,
         'ui/main.ui': `
@@ -52,8 +62,11 @@ describe('Zero-React Rust/WASM Legacy v1 .ui Execution', () => {
             <Stack gap="md">
               <Heading id="app-title">Fieldnotes Lite</Heading>
               <Text id="counter-text">Count: {count}</Text>
+              <Text id="sub-calls">Subs: {subCalls}</Text>
               <Button id="inc-btn" @click={increment}>Increment</Button>
               <Button id="add-note-btn" @click={addNote}>Add Note</Button>
+              <Button id="rename-btn" @click={renameFirst}>Rename First</Button>
+              <Button id="delete-btn" @click={deleteSecond}>Delete Second</Button>
               <Stack id="notes-list">
                 #each (note in notes)
                   <Text className="note-item">{note.data.title}</Text>
@@ -66,13 +79,15 @@ describe('Zero-React Rust/WASM Legacy v1 .ui Execution', () => {
     });
 
     expect(handle.manifest.mode).toBe('legacy-ui');
+    // Manifest name is preserved as document title instead of hardcoded "SoftN App"
+    expect(titles).toContain('FieldnotesLite');
+    expect(titles).not.toContain('SoftN App');
     expect(handle.shadowRoot.querySelector('#app-title')?.textContent).toBe('Fieldnotes Lite');
     expect(handle.shadowRoot.querySelector('#counter-text')?.textContent).toContain('Count: 0');
 
-    // Verify .xdb seed hydration
+    // Verify .xdb seed hydration (exactly 2 seeded records, zero duplicates)
     const initialNotes = [...handle.shadowRoot.querySelectorAll('.note-item')].map((el) => el.textContent);
-    expect(initialNotes).toContain('Inspect turbine');
-    expect(initialNotes).toContain('Calibrate sensor');
+    expect(initialNotes).toEqual(['Inspect turbine', 'Calibrate sensor']);
 
     // Click interactive button and verify reactive re-render inside ZIPP WASM
     const incBtn = handle.shadowRoot.querySelector('#inc-btn') as HTMLButtonElement | null;
@@ -81,14 +96,129 @@ describe('Zero-React Rust/WASM Legacy v1 .ui Execution', () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(handle.shadowRoot.querySelector('#counter-text')?.textContent).toContain('Count: 1');
 
-    // Mutate XDB collection via logic handler and verify live UI update
-    const addBtn = handle.shadowRoot.querySelector('#add-note-btn') as HTMLButtonElement | null;
-    expect(addBtn).not.toBeNull();
-    addBtn!.click();
-    await new Promise((r) => setTimeout(r, 30));
-    const updatedNotes = [...handle.shadowRoot.querySelectorAll('.note-item')].map((el) => el.textContent);
-    expect(updatedNotes).toContain('New field note #2');
+    // Mutate XDB collection via create/update/delete and verify subscriber fires ONCE per mutation (not 3x)
+    const addBtn = handle.shadowRoot.querySelector('#add-note-btn') as HTMLButtonElement;
+    addBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(handle.shadowRoot.querySelector('#sub-calls')?.textContent).toBe('Subs: 1');
+    expect([...handle.shadowRoot.querySelectorAll('.note-item')].map((el) => el.textContent)).toContain('New field note #2');
+
+    const renameBtn = handle.shadowRoot.querySelector('#rename-btn') as HTMLButtonElement;
+    renameBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(handle.shadowRoot.querySelector('#sub-calls')?.textContent).toBe('Subs: 2');
+    expect([...handle.shadowRoot.querySelectorAll('.note-item')].map((el) => el.textContent)).toContain('Inspect turbine v2');
+
+    const delBtn = handle.shadowRoot.querySelector('#delete-btn') as HTMLButtonElement;
+    delBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(handle.shadowRoot.querySelector('#sub-calls')?.textContent).toBe('Subs: 3');
+    const afterDelete = [...handle.shadowRoot.querySelectorAll('.note-item')].map((el) => el.textContent);
+    expect(afterDelete).not.toContain('Calibrate sensor');
 
     handle.dispose();
+
+    // Remounting same app must NOT duplicate seeded records or resurrect deleted record n2
+    const host2 = document.createElement('div');
+    document.body.appendChild(host2);
+    const handle2 = await mountSoftNContainer(host2, {
+      isolation: 'inline',
+      appId: handle.appId,
+      source: {
+        'manifest.json': JSON.stringify({
+          name: 'FieldnotesLite',
+          version: '1.0.0',
+          main: 'ui/main.ui',
+        }),
+        'data/notes.xdb': JSON.stringify({
+          collection: 'notes',
+          records: [
+            { id: 'n1', data: { title: 'Inspect turbine', status: 'open' } },
+            { id: 'n2', data: { title: 'Calibrate sensor', status: 'done' } },
+          ],
+        }),
+        'ui/main.ui': `
+          <data><collection name="notes" as="notes" /></data>
+          <App>
+            #each (note in notes)
+              <Text className="note-item">{note.data.title}</Text>
+            #end
+          </App>
+        `,
+      },
+    });
+    const remountNotes = [...handle2.shadowRoot.querySelectorAll('.note-item')].map((el) => el.textContent);
+    expect(remountNotes).toHaveLength(2);
+    expect(remountNotes).toContain('Inspect turbine v2');
+    expect(remountNotes).toContain('New field note #2');
+    expect(remountNotes).not.toContain('Calibrate sensor');
+    handle2.dispose();
+  });
+
+  it('rejects legacy .ui bundles with Python logic cleanly instead of crashing with JS SyntaxError', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    await expect(
+      mountSoftNContainer(host, {
+        isolation: 'inline',
+        source: {
+          'manifest.json': JSON.stringify({ name: 'PyLegacy', version: '1.0.0', main: 'ui/main.ui' }),
+          'logic/app.py': 'def hello():\n    return "hi"\n',
+          'ui/main.ui': '<logic src="../logic/app.py" /><App><Text>Hello</Text></App>',
+        },
+      })
+    ).rejects.toThrow(/Python logic/i);
+  });
+
+  it('fails closed on <softn-microphone> and <softn-filechooser> without capability grant and decodes <softn-pixelcanvas> frames', async () => {
+    const { defineSoftnMicrophone, defineSoftnPixelCanvas } = await import('../src/ui-extensions/legacy-elements-impl.js');
+    defineSoftnMicrophone();
+    defineSoftnPixelCanvas();
+
+    // 1. Microphone fails closed when _softnRequestCap is absent
+    const mic = document.createElement('softn-microphone');
+    let micErr = '';
+    mic.addEventListener('mic-error', (ev: Event) => {
+      micErr = String((ev as CustomEvent).detail?.error || '');
+    });
+    document.body.appendChild(mic);
+    mic.setAttribute('data-active', 'true');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(micErr).toMatch(/denied/i);
+    mic.remove();
+
+    // 2. PixelCanvas decodes base64 frame without ReferenceError (PIXEL_B64 defined)
+    const px = document.createElement('softn-pixelcanvas') as HTMLElement & {
+      _ctx?: unknown;
+      renderFrame?: (frame: unknown) => void;
+    };
+    let lastImageData: { data: Uint8ClampedArray } | null = null;
+    px._ctx = {
+      createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: (img: { data: Uint8ClampedArray }) => { lastImageData = img; },
+    };
+    px.setAttribute('data-width', '2');
+    px.setAttribute('data-height', '2');
+    document.body.appendChild(px);
+    px.renderFrame?.({
+      w: 2,
+      h: 2,
+      format: 'p8',
+      palette: '////AAAA',
+      pixels: 'AAECAw==',
+    });
+    expect(lastImageData).not.toBeNull();
+    // Pixel 0 uses palette[0] = #ffffff (255, 255, 255, 255), pixel 1 uses palette[1] = #000000 (0, 0, 0, 255)
+    expect(Array.from(lastImageData!.data.slice(0, 8))).toEqual([255, 255, 255, 255, 0, 0, 0, 255]);
+    px.remove();
+  });
+
+  it('includes legacy v1 dark/light theme scopes and primitives in SOFTN_UI_CSS', async () => {
+    const { SOFTN_UI_CSS } = await import('../src/ui-css');
+    expect(SOFTN_UI_CSS).toContain('.softn-app[data-theme="dark"]');
+    expect(SOFTN_UI_CSS).toContain('.softn-app[data-theme="light"]');
+    expect(SOFTN_UI_CSS).toContain('.softn-card');
+    expect(SOFTN_UI_CSS).toContain('.softn-btn--primary');
+    expect(SOFTN_UI_CSS).toContain(':where(button:not([class]))');
   });
 });

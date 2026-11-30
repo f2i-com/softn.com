@@ -1042,6 +1042,7 @@ for (const app of APPS) {
   const sharedBase = `/${SHARED_ASSETS.replace(/^\/+|\/+$/g, '')}/`;
   const playRuntimeManifest = {
     runtimeBase: `${runtime.url.replace(/\/?$/, '/')}engines/`,
+    wasmKernelUrl: `${runtime.url.replace(/\/?$/, '/')}pkg/softn_wasm_bg.wasm`,
     fullEngineUrl: fullEngineName ? `${sharedBase}${fullEngineName}` : null,
     containerMountUrl: mountChunkName ? `${sharedBase}${mountChunkName}` : null,
   };

@@ -856,6 +856,7 @@ final class Pages
                 $safePath = static fn(mixed $v): ?string => (is_string($v) && str_starts_with($v, '/') && !str_starts_with($v, '//')) ? $v : null;
                 $cached = [
                     'runtimeBase' => $safePath($decoded['runtimeBase']) ?? '',
+                    'wasmKernelUrl' => $safePath($decoded['wasmKernelUrl'] ?? null),
                     'fullEngineUrl' => $safePath($decoded['fullEngineUrl'] ?? null),
                     'containerMountUrl' => $safePath($decoded['containerMountUrl'] ?? null),
                 ];
@@ -872,7 +873,7 @@ final class Pages
                 }
             }
         }
-        $cached = ['runtimeBase' => $runtimeBase, 'fullEngineUrl' => null, 'containerMountUrl' => null];
+        $cached = ['runtimeBase' => $runtimeBase, 'wasmKernelUrl' => null, 'fullEngineUrl' => null, 'containerMountUrl' => null];
         return $cached;
     }
 
@@ -896,9 +897,15 @@ final class Pages
         $docRoot = dirname(__DIR__, 2);
         $out = '';
 
-        // Preload `@softn/container/mount` chunk in parallel with `bundle.softn` for v2 apps.
+        // Preload `@softn/container/mount` chunk in parallel with `bundle.softn` for v2 apps,
+        // and preload `pkg/softn_wasm_bg.wasm` for legacy `.ui` apps compiled in WASM.
         if ($isWebContainer && is_string($manifest['containerMountUrl']) && $manifest['containerMountUrl'] !== '') {
             $out .= '    <link rel="modulepreload" crossorigin href="' . $e($manifest['containerMountUrl']) . '" />' . "\n";
+        }
+        if (!$isWebContainer && is_string($manifest['wasmKernelUrl'] ?? null) && $manifest['wasmKernelUrl'] !== '') {
+            if (is_file($docRoot . $manifest['wasmKernelUrl'])) {
+                $out .= '    <link rel="preload" href="' . $e($manifest['wasmKernelUrl']) . '" as="fetch" crossorigin="anonymous" />' . "\n";
+            }
         }
 
         $hasServerBackend = isset($cfg['backendUrl']);

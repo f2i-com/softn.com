@@ -711,9 +711,10 @@ impl ContainerArchive {
                 }
             });
 
-            let mode = if engine_num == Some(2) || discovered_main.ends_with(".html") || discovered_main.ends_with(".htm") {
+            let main_lower = discovered_main.to_ascii_lowercase();
+            let mode = if engine_num == Some(2) || main_lower.ends_with(".html") || main_lower.ends_with(".htm") {
                 ContainerMode::Web
-            } else if discovered_main.ends_with(".ui") {
+            } else if main_lower.ends_with(".ui") {
                 ContainerMode::LegacyUi
             } else {
                 ContainerMode::Web

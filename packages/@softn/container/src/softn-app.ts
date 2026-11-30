@@ -70,7 +70,7 @@ import {
 import type { SplitRealmSceneHost } from './vendor/webgl-scene-host';
 import { startModuleWorker } from './worker-start';
 
-const RUNTIME_VERSION = '0.0.53';
+const RUNTIME_VERSION = '0.0.54';
 const PLATFORM_MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
 const PLATFORM_MAX_WORKSPACE_DBS = 32;
 
@@ -888,7 +888,13 @@ export async function mountSoftNContainer(
     const { compileLegacyUiToContainerSource } = await import('./compat/legacy-ui');
     const originalManifest = { ...archive.manifest };
     const originalDigest = archive.digest;
-    const compiled = await compileLegacyUiToContainerSource(archive, runtimeUrl);
+    let compiled;
+    try {
+      compiled = await compileLegacyUiToContainerSource(archive, runtimeUrl, options.initialPage);
+    } catch (err) {
+      archive.dispose();
+      throw err;
+    }
     archive.dispose();
     archive = await ContainerArchive.open(compiled.source, undefined, originalDigest);
     compiledLegacyManifest = originalManifest;
@@ -2376,6 +2382,25 @@ export async function mountSoftNContainer(
       embedBudget,
       hasArtifact: (id) => artifactRegistry.has(id),
       callbacks: {
+        onRequestCapability: (cap: string) => {
+          if (cap === 'files') return grantedCaps.has('files');
+          if (cap === 'mic' || cap === 'microphone') return grantedCaps.has('mic');
+          return false;
+        },
+        onRegisterPickedFile: (file: File) => {
+          if (!grantedCaps.has('files')) return null;
+          if (pickedFiles.size >= 128) return null;
+          const id = `picked_${pickedFileSeq++}`;
+          pickedFiles.set(id, {
+            name: file.name,
+            size: file.size,
+            type: file.type,
+            lastModified: file.lastModified,
+            slice: async (start: number, end: number) =>
+              new Uint8Array(await file.slice(start, end).arrayBuffer()),
+          });
+          return id;
+        },
         // An app of the app's own (`<softn-app src>`), run in the box the page has for it: a
         // container like this one, made here with what this one was given. Nothing of how it
         // runs is the app's to say: not where its engine comes from, not what it is allowed,
@@ -2686,6 +2711,7 @@ export async function mountSoftNContainer(
     const initialTags = prepared.mountInitialDom(viewportEl, patcher.nodes, docRootEl);
     patcher.adoptReadableImages(viewportEl);
     patcher.adoptEmbeds();
+    patcher.adoptUiExtensions(viewportEl);
     for (const tag of initialTags) {
       void ensureUiExtension(tag, runtimeUrl);
     }

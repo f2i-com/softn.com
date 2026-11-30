@@ -255,10 +255,10 @@ const zippDevRoots = [
   path.resolve(REPO_ROOT, '..', 'zipp.org', 'crates', 'zipp-wasm', 'dist', 'embedded'),
 ].filter(Boolean);
 
-function ensureBrotliTwin(wasmPath, existingBrSrc, destName) {
-  if (copyFirstExisting([existingBrSrc], ENGINES_DIR, destName)) return;
+function ensureBrotliTwin(wasmPath, existingBrSrc, destName, destDir = ENGINES_DIR) {
+  if (copyFirstExisting([existingBrSrc], destDir, destName)) return;
   if (!wasmPath || !fs.existsSync(wasmPath)) return;
-  const dest = path.join(ENGINES_DIR, destName);
+  const dest = path.join(destDir, destName);
   const compressed = zlib.brotliCompressSync(fs.readFileSync(wasmPath), {
     params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 },
   });
@@ -374,7 +374,7 @@ copyFirstExisting(
       pkgDestDir,
       'softn_wasm_bg.wasm'
     );
-    ensureBrotliTwin(stagedKernelWasm, null, 'softn_wasm_bg.wasm.br');
+    ensureBrotliTwin(stagedKernelWasm, null, 'softn_wasm_bg.wasm.br', pkgDestDir);
     copyFirstExisting([path.join(kernelSrcDir, 'softn_wasm.js')], pkgDestDir, 'softn_wasm.js');
   }
 }

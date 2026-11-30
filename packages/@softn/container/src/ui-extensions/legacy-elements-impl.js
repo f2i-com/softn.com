@@ -145,10 +145,12 @@ class SoftNTileMapElement extends HTMLElement {
 
     const rawSrc = String(cfg.src || '').trim();
     if (rawSrc !== this._imgSrc) {
-      this._imgSrc = rawSrc;
       this._atlas = null;
       const seq = ++this._loadSeq;
       const resolvedUrl = this._resolveSrc(rawSrc);
+      if (!rawSrc || resolvedUrl) {
+        this._imgSrc = rawSrc;
+      }
       if (resolvedUrl) {
         const img = new Image();
         img.crossOrigin = 'anonymous';
@@ -178,7 +180,7 @@ class SoftNTileMapElement extends HTMLElement {
     this._schedule();
   }
   _schedule() {
-    if (this._disposed) return;
+    if (this._disposed || !this.isConnected) return;
     this._remaining = 16;
     this._stable = 0;
     if (!this._raf) {
@@ -512,6 +514,16 @@ class SoftNScene3DElement extends HTMLElement {
 
 
 
+const PIXEL_B64 = (() => {
+  const table = new Int8Array(128).fill(-1);
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  for (let i = 0; i < chars.length; i++) table[chars.charCodeAt(i)] = i;
+  // Support URL-safe base64 aliases too
+  table[45] = 62; // '-'
+  table[95] = 63; // '_'
+  return table;
+})();
+
 function decodeBase64IntoBuf(src, dest) {
   const lim = dest.length;
   let acc = 0, bits = 0, w = 0;
@@ -559,7 +571,7 @@ function parsePaletteEntry(entry) {
  */
 class SoftNPixelCanvasElement extends HTMLElement {
   static get observedAttributes() {
-    return ['data-width', 'data-height', 'data-fit', 'data-smooth', 'data-palette'];
+    return ['data-width', 'data-height', 'data-fit', 'data-smooth', 'data-palette', 'data-frame'];
   }
   constructor() {
     super();
@@ -581,7 +593,13 @@ class SoftNPixelCanvasElement extends HTMLElement {
   connectedCallback() {
     this._syncAttrs();
   }
-  attributeChangedCallback() {
+  attributeChangedCallback(name, _oldVal, newVal) {
+    if (name === 'data-frame') {
+      if (newVal) {
+        try { this.renderFrame(JSON.parse(newVal)); } catch {}
+      }
+      return;
+    }
     this._syncAttrs();
   }
   _syncAttrs() {
@@ -603,6 +621,7 @@ class SoftNPixelCanvasElement extends HTMLElement {
     if (this._canvas.width !== w || this._canvas.height !== h || !this._imgData) {
       this._canvas.width = w;
       this._canvas.height = h;
+      if (!this._ctx) return;
       this._imgData = this._ctx.createImageData(w, h);
       this._u32 = new Uint32Array(this._imgData.data.buffer);
     }
@@ -830,10 +849,12 @@ class SoftNFileChooserElement extends HTMLElement {
     // Never allow `webkitdirectory` (capability scope forbids folder browsing)
     const openPicker = async () => {
       if (disabled) return;
-      if (typeof this._softnRequestCap === 'function') {
-        const ok = await this._softnRequestCap('files');
-        if (!ok) return;
+      if (typeof this._softnRequestCap !== 'function') {
+        this.dispatchEvent(new CustomEvent('filechooser-error', { detail: { error: 'Files capability denied' }, bubbles: true, composed: true }));
+        return;
       }
+      const ok = await this._softnRequestCap('files');
+      if (!ok) return;
       input.click();
     };
     input.addEventListener('change', () => {
@@ -863,10 +884,12 @@ class SoftNFileChooserElement extends HTMLElement {
         // Snapshot File objects synchronously before any `await` (browsers clear dataTransfer.files after drop returns!)
         const dropped = Array.from(e.dataTransfer?.files || []);
         if (disabled || !dropped.length) return;
-        if (typeof this._softnRequestCap === 'function') {
-          const ok = await this._softnRequestCap('files');
-          if (!ok) return;
+        if (typeof this._softnRequestCap !== 'function') {
+          this.dispatchEvent(new CustomEvent('filechooser-error', { detail: { error: 'Files capability denied' }, bubbles: true, composed: true }));
+          return;
         }
+        const ok = await this._softnRequestCap('files');
+        if (!ok) return;
         this._emitFiles(dropped);
       });
       this._root.append(style, input, dz);
@@ -935,6 +958,8 @@ class SoftNMicrophoneElement extends HTMLElement {
     super();
     this._root = this.attachShadow({ mode: 'closed' });
     this._recording = false;
+    this._starting = false;
+    this._captureGen = 0;
     this._disposed = false;
     this._stream = null;
     this._ctx = null;
@@ -954,7 +979,7 @@ class SoftNMicrophoneElement extends HTMLElement {
     if (name === 'data-active' && oldVal !== newVal) {
       if (newVal === 'true' || newVal === '1') {
         if (this.isConnected && !this._recording && !this._starting) void this._startCapture();
-      } else if (this._recording) {
+      } else if (this._recording || this._starting) {
         this._stopCapture(true);
       }
     }
@@ -963,21 +988,28 @@ class SoftNMicrophoneElement extends HTMLElement {
   async _startCapture() {
     if (this._recording || this._starting || this._disposed) return;
     this._starting = true;
+    const gen = ++this._captureGen;
     const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
     const rate = Number(this.getAttribute('data-sample-rate')) || 48000;
+    // Fail closed when no container capability gate is attached
+    if (typeof this._softnRequestCap !== 'function') {
+      this._starting = false;
+      this.dispatchEvent(new CustomEvent('mic-error', { detail: { error: 'Microphone capability denied' }, bubbles: true, composed: true }));
+      return;
+    }
     // Construct AudioContext synchronously inside user gesture for iOS Safari audio unlock
     let preCtx = null;
     if (AudioCtx) {
       try { preCtx = new AudioCtx({ sampleRate: rate }); } catch { try { preCtx = new AudioCtx(); } catch {} }
     }
     try {
-      if (typeof this._softnRequestCap === 'function') {
-        const allowed = await this._softnRequestCap('mic');
-        if (!allowed || this._disposed || !this.isConnected) {
-          try { preCtx?.close()?.catch?.(() => {}); } catch {}
+      const allowed = await this._softnRequestCap('mic');
+      if (!allowed || gen !== this._captureGen || this._disposed || !this.isConnected) {
+        try { preCtx?.close()?.catch?.(() => {}); } catch {}
+        if (!allowed) {
           this.dispatchEvent(new CustomEvent('mic-error', { detail: { error: 'Microphone capability denied' }, bubbles: true, composed: true }));
-          return;
         }
+        return;
       }
       if (!navigator.mediaDevices?.getUserMedia) {
         try { preCtx?.close()?.catch?.(() => {}); } catch {}
@@ -992,7 +1024,7 @@ class SoftNMicrophoneElement extends HTMLElement {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: processing, noiseSuppression: processing, autoGainControl: processing },
         });
-        if (this._disposed || !this.isConnected) {
+        if (gen !== this._captureGen || this._disposed || !this.isConnected) {
           for (const tr of stream.getTracks()) tr.stop();
           try { preCtx?.close()?.catch?.(() => {}); } catch {}
           return;
@@ -1002,6 +1034,10 @@ class SoftNMicrophoneElement extends HTMLElement {
         preCtx = null;
         if (this._ctx.state === 'suspended') {
           try { await this._ctx.resume(); } catch {}
+        }
+        if (gen !== this._captureGen || this._disposed || !this.isConnected) {
+          this._stopCapture(false);
+          return;
         }
         const src = this._ctx.createMediaStreamSource(this._stream);
         const proc = this._ctx.createScriptProcessor(2048, 1, 1);
@@ -1045,6 +1081,7 @@ class SoftNMicrophoneElement extends HTMLElement {
     }
   }
   _stopCapture(emitClip) {
+    this._captureGen++;
     if (!this._recording && !this._stream) return;
     const wasRec = this._recording;
     this._recording = false;

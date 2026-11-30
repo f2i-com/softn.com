@@ -275,6 +275,39 @@ export function renderFailure(target: HTMLElement, error?: unknown): HTMLElement
   return wrap;
 }
 
+function buildMarkSvg(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '18');
+  svg.setAttribute('height', '18');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.style.flexShrink = '0';
+
+  const bg = document.createElementNS(ns, 'rect');
+  bg.setAttribute('width', '24');
+  bg.setAttribute('height', '24');
+  bg.setAttribute('rx', '6');
+  bg.setAttribute('class', 'softn-mark-ground');
+
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M9 7L5 12L9 17M15 7L19 12L15 17');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke-width', '2');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  path.setAttribute('class', 'softn-mark-bracket');
+
+  const dot = document.createElementNS(ns, 'circle');
+  dot.setAttribute('cx', '12');
+  dot.setAttribute('cy', '12');
+  dot.setAttribute('r', '2');
+  dot.setAttribute('class', 'softn-mark-dot');
+
+  svg.append(bg, path, dot);
+  return svg;
+}
+
 function buildFrameBarEl(
   app: RunnableApplication,
   slug: string,
@@ -283,20 +316,25 @@ function buildFrameBarEl(
 ): HTMLElement {
   const bar = document.createElement('header');
   bar.className = 'softn-frame-bar';
+  bar.setAttribute('data-softn-host', '');
   bar.style.cssText =
     'display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;padding:4px 10px;' +
-    'background:var(--surface, #141416);color:var(--ink, #ededef);border-bottom:1px solid var(--rule, rgba(255,255,255,0.1));' +
-    'font:500 13px/1.2 var(--font-sans, system-ui, sans-serif);user-select:none;';
+    'background:var(--ink-2, #161a20);color:var(--paper, #f2f0ec);border-bottom:1px solid var(--line-soft, #1c212a);' +
+    'font:500 13px/1.2 var(--body, system-ui, sans-serif);user-select:none;';
 
   const left = document.createElement('div');
   left.style.cssText = 'display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;';
 
   const homeBtn = document.createElement('button');
   homeBtn.type = 'button';
-  homeBtn.textContent = window.location.host || 'SoftN';
+  homeBtn.className = 'softn-frame-home';
   homeBtn.title = 'Back to the directory. This leaves the app.';
   homeBtn.style.cssText =
-    'background:transparent;border:none;color:var(--dim, #a1a1aa);cursor:pointer;font:inherit;padding:4px 6px;border-radius:6px;';
+    'display:inline-flex;align-items:center;gap:6px;background:transparent;border:none;color:var(--dim, #8b94a2);' +
+    'cursor:pointer;font:inherit;padding:4px 6px;border-radius:6px;';
+  const homeLabel = document.createElement('span');
+  homeLabel.textContent = window.location.host || 'SoftN';
+  homeBtn.append(buildMarkSvg(), homeLabel);
   homeBtn.addEventListener('click', () => window.location.assign('/apps'));
 
   const sep = document.createElement('span');
@@ -304,14 +342,25 @@ function buildFrameBarEl(
   sep.setAttribute('aria-hidden', 'true');
   sep.style.opacity = '0.4';
 
+  if (app.icon) {
+    const iconImg = document.createElement('img');
+    iconImg.src = app.icon;
+    iconImg.alt = '';
+    iconImg.width = 18;
+    iconImg.height = 18;
+    iconImg.style.cssText = 'width:18px;height:18px;border-radius:4px;object-fit:cover;flex-shrink:0;';
+    left.append(homeBtn, sep, iconImg);
+  } else {
+    left.append(homeBtn, sep);
+  }
+
   const titleEl = document.createElement('span');
   titleEl.textContent = app.config.title;
   titleEl.style.cssText = 'font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
-
-  left.append(homeBtn, sep, titleEl);
+  left.append(titleEl);
 
   const right = document.createElement('div');
-  right.style.cssText = 'display:flex;align-items:center;gap:6px;flex-shrink:0;';
+  right.style.cssText = 'display:flex;align-items:center;gap:6px;flex-shrink:0;position:relative;';
 
   const mkBtn = (label: string, title: string, onClick: () => void) => {
     const b = document.createElement('button');
@@ -319,16 +368,59 @@ function buildFrameBarEl(
     b.textContent = label;
     b.title = title;
     b.style.cssText =
-      'background:transparent;border:1px solid var(--rule, rgba(255,255,255,0.12));color:inherit;' +
+      'background:transparent;border:1px solid var(--line, #262c36);color:var(--paper, #f2f0ec);' +
       'cursor:pointer;font:inherit;font-size:12px;padding:4px 8px;border-radius:6px;';
     b.addEventListener('click', onClick);
     return b;
   };
 
+  const encodedSlug = encodeURIComponent(slug);
+  const bundleQuery = encodeURIComponent(`/api/apps/${encodedSlug}/bundle.softn`);
+
+  const menuDetails = document.createElement('details');
+  menuDetails.style.cssText = 'position:relative;';
+  const menuSummary = document.createElement('summary');
+  menuSummary.textContent = 'More';
+  menuSummary.title = 'App actions';
+  menuSummary.style.cssText =
+    'list-style:none;background:transparent;border:1px solid var(--line, #262c36);color:var(--paper, #f2f0ec);' +
+    'cursor:pointer;font:inherit;font-size:12px;padding:4px 8px;border-radius:6px;';
+  const menuList = document.createElement('div');
+  menuList.style.cssText =
+    'position:absolute;right:0;top:calc(100% + 4px);min-width:168px;z-index:20;display:flex;flex-direction:column;gap:2px;padding:4px;' +
+    'background:var(--ink-2, #161a20);border:1px solid var(--line, #262c36);border-radius:8px;box-shadow:var(--shadow, 0 12px 28px rgba(0,0,0,0.35));';
+
+  const addMenuLink = (label: string, href: string) => {
+    const a = document.createElement('a');
+    a.href = href;
+    a.textContent = label;
+    a.style.cssText =
+      'display:block;padding:6px 10px;border-radius:6px;text-decoration:none;color:var(--paper, #f2f0ec);font-size:12px;white-space:nowrap;';
+    menuList.appendChild(a);
+  };
+  addMenuLink('App page', `/app/${encodedSlug}`);
+  addMenuLink('Edit in Studio', `/studio/?open=${bundleQuery}`);
+  addMenuLink('Edit in Builder', `/builder/?open=${bundleQuery}`);
+  addMenuLink('Download .softn', `/api/apps/${encodedSlug}/bundle.softn?download=1`);
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.textContent = 'Copy share link';
+  copyBtn.style.cssText =
+    'text-align:left;background:transparent;border:none;padding:6px 10px;border-radius:6px;color:var(--paper, #f2f0ec);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;';
+  copyBtn.addEventListener('click', () => {
+    void navigator.clipboard?.writeText(window.location.href).then(() => {
+      copyBtn.textContent = 'Copied!';
+      setTimeout(() => {
+        copyBtn.textContent = 'Copy share link';
+        menuDetails.open = false;
+      }, 1200);
+    }).catch(() => {});
+  });
+  menuList.appendChild(copyBtn);
+  menuDetails.append(menuSummary, menuList);
+
   right.append(
-    mkBtn('Download', 'Download .softn bundle', () =>
-      window.location.assign(`/api/apps/${encodeURIComponent(slug)}/bundle.softn?download=1`)
-    ),
     mkBtn('Fullscreen', 'Toggle fullscreen', () => {
       if (document.fullscreenElement) {
         void document.exitFullscreen?.().catch(() => {});
@@ -336,9 +428,10 @@ function buildFrameBarEl(
         void layoutEl.requestFullscreen?.().catch(() => {});
       }
     }),
+    menuDetails,
     mkBtn('Hide', 'Hide bar', onHide),
     mkBtn('Close', 'Stop the app and go back to its page', () =>
-      window.location.assign(`/app/${encodeURIComponent(slug)}`)
+      window.location.assign(`/app/${encodedSlug}`)
     )
   );
 
@@ -352,13 +445,19 @@ function buildPermissionBarEl(
   onAllow: () => void
 ): HTMLElement {
   const bar = document.createElement('div');
-  bar.className = 'permission-bar';
-  bar.setAttribute('role', 'region');
+  bar.className = 'permission-bar softn-consent-bar';
+  bar.setAttribute('data-softn-host', '');
+  bar.setAttribute('data-softn-consent', '');
+  bar.setAttribute('role', 'status');
   bar.setAttribute('aria-label', `${app.config.title} permissions`);
   bar.style.cssText =
     'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;' +
-    'background:var(--surface, #18181b);color:var(--ink, #ededef);border-bottom:1px solid var(--rule, rgba(255,255,255,0.12));' +
-    'font:500 13px/1.35 var(--font-sans, system-ui, sans-serif);';
+    'background:var(--ink-2, #161a20);color:var(--paper, #f2f0ec);border-bottom:1px solid var(--line, #262c36);' +
+    'font:500 13px/1.35 var(--body, system-ui, sans-serif);';
+
+  const allowedHosts = Array.isArray(app.declared?.permissions?.net?.allowed_hosts)
+    ? app.declared.permissions.net.allowed_hosts.filter((h): h is string => typeof h === 'string' && h.length > 0)
+    : [];
 
   let folded = false;
 
@@ -371,7 +470,7 @@ function buildPermissionBarEl(
       reviewBtn.type = 'button';
       reviewBtn.textContent = 'Review permissions';
       reviewBtn.style.cssText =
-        'background:transparent;border:1px solid var(--rule, rgba(255,255,255,0.2));color:inherit;padding:4px 10px;border-radius:6px;cursor:pointer;font:inherit;';
+        'background:transparent;border:1px solid var(--line-strong, #333b47);color:var(--paper, #f2f0ec);padding:4px 10px;border-radius:6px;cursor:pointer;font:inherit;';
       reviewBtn.addEventListener('click', () => {
         folded = false;
         render();
@@ -384,35 +483,104 @@ function buildPermissionBarEl(
       const info = describeCapability(cap);
       return info?.label || cap;
     });
+
+    const leftCol = document.createElement('div');
+    leftCol.style.cssText = 'display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 240px;';
+
     const text = document.createElement('span');
     text.textContent = `${app.config.title} requests access to: ${labels.join(', ')}`;
 
+    const details = document.createElement('details');
+    details.style.cssText = 'font-size:12px;color:var(--dim, #8b94a2);';
+    const summary = document.createElement('summary');
+    summary.textContent = 'What this means';
+    summary.style.cssText = 'cursor:pointer;user-select:none;';
+    const list = document.createElement('ul');
+    list.style.cssText = 'margin:6px 0 2px;padding-left:18px;display:flex;flex-direction:column;gap:4px;';
+    for (const cap of requested) {
+      const info = describeCapability(cap);
+      const li = document.createElement('li');
+      const hostSuffix =
+        cap === 'net' && allowedHosts.length > 0 ? ` (${allowedHosts.join(', ')})` : '';
+      li.textContent = `${info?.label || cap}: ${info?.summary || 'requested by this app'}${hostSuffix}`;
+      list.appendChild(li);
+    }
+    details.append(summary, list);
+    leftCol.append(text, details);
+
     const actions = document.createElement('div');
-    actions.style.cssText = 'display:flex;align-items:center;gap:8px;';
+    actions.style.cssText = 'display:flex;align-items:center;gap:8px;flex-shrink:0;';
 
     const allowBtn = document.createElement('button');
     allowBtn.type = 'button';
+    allowBtn.className = 'softn-consent-allow';
     allowBtn.textContent = 'Allow';
     allowBtn.style.cssText =
-      'background:var(--accent, #2563eb);border:none;color:#fff;padding:5px 12px;border-radius:6px;cursor:pointer;font:600 12px/1.2 var(--font-sans, system-ui, sans-serif);';
+      'background:var(--paper, #f2f0ec);border:1px solid var(--paper, #f2f0ec);color:var(--ink, #101317);' +
+      'padding:5px 12px;border-radius:6px;cursor:pointer;font:600 12px/1.2 var(--body, system-ui, sans-serif);';
     allowBtn.addEventListener('click', onAllow);
 
     const denyBtn = document.createElement('button');
     denyBtn.type = 'button';
     denyBtn.textContent = 'Not now';
     denyBtn.style.cssText =
-      'background:transparent;border:1px solid var(--rule, rgba(255,255,255,0.2));color:inherit;padding:5px 10px;border-radius:6px;cursor:pointer;font:inherit;font-size:12px;';
+      'background:transparent;border:1px solid var(--line-strong, #333b47);color:var(--paper, #f2f0ec);' +
+      'padding:5px 10px;border-radius:6px;cursor:pointer;font:inherit;font-size:12px;';
     denyBtn.addEventListener('click', () => {
       folded = true;
       render();
     });
 
     actions.append(denyBtn, allowBtn);
-    bar.append(text, actions);
+    bar.append(leftCol, actions);
   };
 
   render();
   return bar;
+}
+
+const VISITOR_TOKEN_KEY = 'softn.storage.visitor';
+
+function getOrCreateVisitorToken(): string | null {
+  try {
+    const existing = localStorage.getItem(VISITOR_TOKEN_KEY);
+    if (existing && /^[A-Za-z0-9_-]{16,128}$/.test(existing)) return existing;
+    if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') return null;
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    const token = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    localStorage.setItem(VISITOR_TOKEN_KEY, token);
+    return token;
+  } catch {
+    return null;
+  }
+}
+
+function buildNoticeBannerEl(message: string, kind: 'storage' | 'failure', showReload: boolean): HTMLElement {
+  const banner = document.createElement('div');
+  banner.setAttribute('role', 'alert');
+  banner.setAttribute('data-softn-host', '');
+  banner.setAttribute('data-softn-notice', kind);
+  banner.style.cssText =
+    'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;' +
+    'background:var(--ink-3, #1d222a);color:var(--paper, #f2f0ec);border-bottom:1px solid var(--danger, #ff6b6b);' +
+    'font:500 13px/1.35 var(--body, system-ui, sans-serif);';
+  const span = document.createElement('span');
+  span.textContent = message;
+  banner.appendChild(span);
+  if (showReload) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Reload';
+    btn.style.cssText =
+      'background:transparent;border:1px solid var(--line-strong, #333b47);color:var(--paper, #f2f0ec);' +
+      'padding:4px 10px;border-radius:6px;cursor:pointer;font:inherit;font-size:12px;';
+    btn.addEventListener('click', () => location.reload());
+    banner.appendChild(btn);
+  }
+  return banner;
 }
 
 /**
@@ -439,15 +607,29 @@ export function mountApplication(
 
   const cleanups: Array<() => void> = [];
 
-  if (framed) {
-    applySiteTheme(resolveSiteTheme(readThemeChoice()));
-    document.documentElement.classList.add('softn-play-framed');
-    const unsubTheme = subscribeTheme(() => {});
-    cleanups.push(() => {
-      unsubTheme();
-      document.documentElement.classList.remove('softn-play-framed');
-    });
-  }
+  const resolveCurrentTheme = (): 'light' | 'dark' => {
+    if (app.themeMode === 'dark' || app.themeMode === 'light') return app.themeMode;
+    if (framed) return resolveSiteTheme(readThemeChoice());
+    if (app.themeMode === 'system') {
+      return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches
+        ? 'light'
+        : 'dark';
+    }
+    return app.config.theme;
+  };
+
+  let resolvedTheme: 'light' | 'dark' = resolveCurrentTheme();
+
+  const applyContentGround = (el: HTMLElement, mode: 'light' | 'dark') => {
+    el.setAttribute('data-theme', mode);
+    if (mode === 'light') {
+      el.style.background = '#ffffff';
+      el.style.color = '#14181d';
+    } else {
+      el.style.background = '#171821';
+      el.style.color = '#f5f5f8';
+    }
+  };
 
   const layoutEl = document.createElement('div');
   layoutEl.className = granted ? 'application-layout' : 'application-layout consenting';
@@ -460,16 +642,54 @@ export function mountApplication(
   contentEl.className = 'application-content';
   contentEl.tabIndex = -1;
   contentEl.setAttribute('data-softn-theme-box', THEME_BOX);
+  applyContentGround(contentEl, resolvedTheme);
+
+  if (framed) {
+    applySiteTheme(resolveSiteTheme(readThemeChoice()));
+    document.documentElement.classList.add('softn-play-framed');
+    const unsubTheme = subscribeTheme(() => {
+      const nextSite = resolveSiteTheme(readThemeChoice());
+      applySiteTheme(nextSite);
+      resolvedTheme = resolveCurrentTheme();
+      applyContentGround(contentEl, resolvedTheme);
+    });
+    cleanups.push(() => {
+      unsubTheme();
+      document.documentElement.classList.remove('softn-play-framed');
+    });
+  }
 
   const containerHostEl = document.createElement('div');
+  containerHostEl.className = 'softn-app';
   containerHostEl.style.cssText = 'position:relative;width:100%;height:100%;flex:1 1 auto;min-height:0;';
 
   const loadingOverlay = renderLoading(document.createElement('div'), app.config.loadingText);
-  loadingOverlay.style.cssText = 'position:absolute;inset:0;z-index:2;';
+  loadingOverlay.style.cssText =
+    app.config.layout === 'page'
+      ? 'position:relative;min-height:100dvh;z-index:2;'
+      : 'position:absolute;inset:0;z-index:2;';
   contentEl.append(loadingOverlay, containerHostEl);
 
   let peekBtn: HTMLButtonElement | null = null;
   let permBarEl: HTMLElement | null = null;
+  let storageNoticeEl: HTMLElement | null = null;
+  let failureNoticeEl: HTMLElement | null = null;
+
+  const showStorageNotice = () => {
+    if (storageNoticeEl) return;
+    storageNoticeEl = buildNoticeBannerEl(
+      'Records are not being saved in this browser (storage is blocked or unavailable).',
+      'storage',
+      false
+    );
+    chromeEl.appendChild(storageNoticeEl);
+  };
+
+  const showFailureNotice = (message: string, showReload = true) => {
+    failureNoticeEl?.remove();
+    failureNoticeEl = buildNoticeBannerEl(message, 'failure', showReload);
+    chromeEl.appendChild(failureNoticeEl);
+  };
 
   const renderChrome = () => {
     chromeEl.replaceChildren();
@@ -510,11 +730,22 @@ export function mountApplication(
       });
       chromeEl.appendChild(permBarEl);
     }
+    if (storageNoticeEl) chromeEl.appendChild(storageNoticeEl);
+    if (failureNoticeEl) chromeEl.appendChild(failureNoticeEl);
   };
 
   layoutEl.append(chromeEl, contentEl);
   root.replaceChildren(layoutEl);
   renderChrome();
+
+  // Proactively detect blocked browser localStorage so visitors see the storage notice immediately.
+  try {
+    const probeKey = '__softn_storage_probe__';
+    localStorage.setItem(probeKey, '1');
+    localStorage.removeItem(probeKey);
+  } catch {
+    showStorageNotice();
+  }
 
   if (typeof ResizeObserver === 'function') {
     const measure = () => {
@@ -589,12 +820,41 @@ export function mountApplication(
     cleanups.push(() => window.removeEventListener('popstate', onPopState));
   }
 
+  const storageEndpoint = app.config.directory?.storage;
+  const effectiveBackendCall: HostBackendCall | undefined =
+    backendCall || storageEndpoint
+      ? async (action, args) => {
+          if (action === 'softnStorage' && storageEndpoint) {
+            if (!granted || !requested.includes('storage')) {
+              return { error: 'Storage capability is not granted.' };
+            }
+            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+            const token = getOrCreateVisitorToken();
+            if (token) headers['X-Visitor-Token'] = token;
+            const resp = await fetch(storageEndpoint, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify(args),
+              credentials: 'same-origin',
+              redirect: 'error',
+            });
+            const json = (await resp.json().catch(() => null)) as {
+              ok?: boolean;
+              result?: unknown;
+              error?: string;
+            } | null;
+            if (!resp.ok || !json || json.ok !== true) {
+              return { error: json?.error ?? `Storage server answered ${resp.status}.`, status: resp.status };
+            }
+            return json.result ?? null;
+          }
+          if (!backendCall) return { error: 'No backend is configured for this app.' };
+          return backendCall(action, args);
+        }
+      : undefined;
+
   const containerSource =
     app.bundleData ?? app.containerFiles ?? Object.fromEntries(app.textFiles);
-  const resolvedTheme =
-    app.themeMode === 'dark' || app.themeMode === 'light'
-      ? app.themeMode
-      : app.config.theme;
 
   void mountSoftNContainer(containerHostEl, {
     ...hostedContainerOptions(),
@@ -607,15 +867,29 @@ export function mountApplication(
     permissionsOverride: app.declared,
     initialGrantedCapabilities: granted ? [...requested] : [],
     theme: resolvedTheme,
-    ...(backendCall ? { backendCall } : {}),
+    ...(effectiveBackendCall ? { backendCall: effectiveBackendCall } : {}),
+    onStatus: (status) => {
+      const label = loadingOverlay.querySelector('[role="status"]');
+      if (label && status.message) label.textContent = status.message;
+    },
+    onConsole: (level, ...args) => {
+      if (level === 'error') console.error('[SoftN App]', ...args);
+      else if (level === 'warn') console.warn('[SoftN App]', ...args);
+    },
     onReady,
     onTitleChange: (title) => {
-      document.title = title;
+      if (title && title.trim()) document.title = title;
     },
     onRouteChange,
     onPageMetaChange,
     onError: (err) => {
       console.error('[SoftN Container Error]', err);
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/storage|quota|SecurityError/i.test(msg)) {
+        showStorageNotice();
+      } else {
+        showFailureNotice(msg || 'This app encountered an error.', true);
+      }
     },
   })
     .then((handle) => {

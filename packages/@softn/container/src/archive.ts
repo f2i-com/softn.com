@@ -520,7 +520,10 @@ export class ContainerArchive {
       }
     }
 
-    const digest = await sha256Hex(ARCHIVE_ENCODER.encode(hashParts.sort().join('|')));
+    const digest =
+      typeof precomputedDigest === 'string' && /^[a-f0-9]{64}$/i.test(precomputedDigest)
+        ? precomputedDigest.toLowerCase()
+        : await sha256Hex(ARCHIVE_ENCODER.encode(hashParts.sort().join('|')));
     await checkSourceModules(initialText);
     const { manifest, permissions, requestedCapabilities } = buildContainerMeta(
       normalizedNames,

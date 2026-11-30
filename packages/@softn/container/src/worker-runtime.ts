@@ -1400,7 +1400,12 @@ export class ContainerWorkerSession {
         // IndexedDB, loaded dynamically ONLY when the app references IndexedDB APIs.
         ...(indexedDbSource ? [indexedDbSource] : []),
         // Legacy SoftN v1 component & VDOM runtime, loaded ONLY for compiled .ui bundles.
-        ...(legacyV1Source ? [legacyV1Source] : []),
+        ...(legacyV1Source
+          ? [
+              `globalThis.__softnVfsPaths = new Set(${JSON.stringify([...Object.keys(this.textFiles), ...Object.keys(this.binaryFiles)])});`,
+              legacyV1Source,
+            ]
+          : []),
         // What the page told while the program was being made (its size, the boxes it measured,
         // what was typed into a field): the document has it before any of the app's scripts
         // run, which they do as the program is compiled.
@@ -1417,7 +1422,7 @@ export class ContainerWorkerSession {
         `function __softnContainerSync(changes) { return globalThis.__softnDocSync(changes); }`,
         // The last argument: a box the code's cancelling unticks is told to the page, which
         // ticked it a thread away and hears the answer too late to hold it back.
-        `function __softnContainerEvent(id, type, props) { var r = globalThis.__softnDocEvent(id, type, props, [], true); if (typeof globalThis.__softnAfterWindowEvent === 'function') globalThis.__softnAfterWindowEvent(); return r; }`,
+        `function __softnContainerEvent(id, type, props) { var r = globalThis.__softnDocEvent(id, type, props, [], true); if (typeof globalThis.__softnAfterWindowEvent === 'function') globalThis.__softnAfterWindowEvent(type); return r; }`,
         `function __softnContainerRaf(ts) { return globalThis.__softnRunRaf(ts); }`,
         `function __softnContainerWantsRaf() { return globalThis.__softnWantsRaf(); }`,
         `function __softnContainerIdbChanged(name) { if (typeof globalThis.__softnIdbChanged === 'function') globalThis.__softnIdbChanged(name); }`,
@@ -3781,7 +3786,7 @@ export class ContainerWorkerSession {
       this.postToHost({ type: 'db-write', collection: name, records });
       this.recordBytesKept = total;
       this.savedCollectionBytes.set(name, size);
-      if (this.watchedCollections.has(name)) this.notifyCollectionChanged(name);
+      if (this.watchedCollections.has(name) || this.watchedCollections.has('*')) this.notifyCollectionChanged(name);
     };
     /**
      * Keep a change to a collection, or take it back: a change the quota refuses is undone
@@ -3855,9 +3860,14 @@ export class ContainerWorkerSession {
         for (const [colName, col] of this.dbCollections) {
           const existing = col.get(id);
           if (existing && !existing._deleted && !existing.deleted) {
+            const existingData =
+              existing.data && typeof existing.data === 'object' && !Array.isArray(existing.data)
+                ? (existing.data as Record<string, unknown>)
+                : null;
             const updated: DbRecord = {
               ...existing,
               ...patch,
+              ...(existingData && !Object.hasOwn(patch, 'data') ? { data: { ...existingData, ...patch } } : {}),
               id: existing.id,
               updated_at: new Date().toISOString(),
             };

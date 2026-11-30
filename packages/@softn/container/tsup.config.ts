@@ -45,6 +45,21 @@ const minifyGuestSourcesPlugin = {
   },
 };
 
+const runtimeThreeVendorPlugin = {
+  name: 'softn-runtime-three-vendor',
+  setup(build: {
+    onResolve: (
+      opts: { filter: RegExp },
+      cb: () => { path: string; external: boolean }
+    ) => void;
+  }) {
+    build.onResolve({ filter: /^three$/ }, () => ({
+      path: './vendor/three.js',
+      external: true,
+    }));
+  },
+};
+
 export default defineConfig([
   // 1. NPM / Workspace Library Entries (`dist/index.js`, `dist/mount.js`, `dist/archive.js`, `dist/esm-linker.js`)
   {
@@ -82,8 +97,8 @@ export default defineConfig([
     splitting: true,
     treeshake: true,
     noExternal: ['@softn/bundle-format', 'fflate'],
-    external: ['three', /^three\//, /^node:/],
-    esbuildPlugins: [minifyGuestSourcesPlugin],
+    external: [/^node:/],
+    esbuildPlugins: [minifyGuestSourcesPlugin, runtimeThreeVendorPlugin],
   },
   // 3. Dedicated Frontend Web Worker (`/runtime/container-worker.js` + lazy `/runtime/worker-chunks/*.js`)
   {

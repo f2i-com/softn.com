@@ -33,6 +33,9 @@ function sampleWebrootEntries() {
     'webroot/assets/core-runtime/wasm-zipp-torch/zipp_torch.wasm': b('torch-wasm'),
     'webroot/assets/container-runtime/0123456789ab/container-worker.js': b('worker'),
     'webroot/assets/container-runtime/0123456789ab/backend-worker.js': b('backend-worker'),
+    'webroot/assets/container-runtime/0123456789ab/pkg/softn_wasm.js': b('wasm-js'),
+    'webroot/assets/container-runtime/0123456789ab/pkg/softn_wasm_bg.wasm': b('wasm-bin'),
+    'webroot/assets/container-runtime/0123456789ab/worker-chunks/guest-legacy-v1-AbCd1234.js': b('legacy-v1'),
     'webroot/assets/container-runtime/0123456789ab/engines/zipp-javascript-lite.wasm': b('lite-wasm'),
     'webroot/assets/container-runtime/0123456789ab/engines/zipp-javascript-lite.glue.js': b('lite-glue'),
     'webroot/assets/container-runtime/0123456789ab/engines/zipp-typescript.wasm': b('ts-wasm'),
@@ -121,7 +124,7 @@ test('Container v2 Three.js + Intl app retains Three.js, WebGL, and full ZIPP WA
   assert.equal(entries['webroot/assets/UiApplicationSurface-AbCd1234.js'], undefined);
 });
 
-test('Classic .ui app without Scene3D or QRReader drops container-runtime, Three.js, and zxing_reader while keeping Classic UI', () => {
+test('Classic .ui app without Scene3D or QRReader keeps zero-React container-runtime (softn_wasm + lite engine) while dropping Three.js, zxing_reader, and full ZIPP WASM', () => {
   const entries = sampleWebrootEntries();
   const manifest = { id: 'classic-crm', name: 'CRM', main: 'ui/main.ui' };
   const clientFiles = {
@@ -131,19 +134,26 @@ test('Classic .ui app without Scene3D or QRReader drops container-runtime, Three
   const needs = analyzeHostedAppNeeds(manifest, clientFiles);
   assert.equal(needs.hasUiPages, true);
   assert.equal(needs.hasHtmlPages, false);
+  assert.equal(needs.containerNeedsLiteEngine, true);
+  assert.equal(needs.needsFullCoreWasm, false);
   assert.equal(needs.classicFeatures.charts, true);
   assert.equal(needs.classicFeatures.media, false);
 
   pruneHostedRuntimeEntries(entries, manifest, clientFiles);
-  assert.ok(entries['webroot/assets/UiApplicationSurface-AbCd1234.js']);
+  // Zero-React container assets required to compile & run .ui bundles are kept:
+  assert.ok(entries['webroot/assets/container-runtime/0123456789ab/container-worker.js']);
+  assert.ok(entries['webroot/assets/container-runtime/0123456789ab/pkg/softn_wasm.js']);
+  assert.ok(entries['webroot/assets/container-runtime/0123456789ab/pkg/softn_wasm_bg.wasm']);
+  assert.ok(entries['webroot/assets/container-runtime/0123456789ab/engines/zipp-javascript-lite.wasm']);
+  assert.ok(entries['webroot/assets/container-runtime/0123456789ab/worker-chunks/guest-legacy-v1-AbCd1234.js']);
   assert.ok(entries['webroot/assets/charts-AbCd1234.js']);
-  assert.ok(entries['webroot/assets/zipp_wasm_bg-AbCd1234.wasm']);
-  assert.ok(entries['webroot/assets/core-runtime/runtime/script-worker.js']);
 
+  // Unused heavy assets are pruned:
   assert.equal(entries['webroot/assets/vendor-three-AbCd1234.js'], undefined);
   assert.equal(entries['webroot/assets/zxing_reader-AbCd1234.wasm'], undefined);
   assert.equal(entries['webroot/assets/media-AbCd1234.js'], undefined);
-  assert.equal(entries['webroot/assets/container-runtime/0123456789ab/container-worker.js'], undefined);
+  assert.equal(entries['webroot/assets/zipp_wasm_bg-AbCd1234.wasm'], undefined);
+  assert.equal(entries['webroot/assets/container-runtime/0123456789ab/engines/zipp-typescript.wasm'], undefined);
 });
 
 test('Classic .ui app using <Camera> keeps media chunk but still prunes QR scanner and zxing_reader.wasm', () => {

@@ -257,6 +257,38 @@ jobs:
       - name: Test the XDB crate
         run: cargo test --no-default-features --locked --manifest-path crates/softn-xdb/Cargo.toml
 
+  container-rust:
+    name: Test and lint the container kernel crates (Rust)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Rust toolchain for container kernel crates
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the stable branch, 2026-10-16
+        with:
+          toolchain: stable
+          components: clippy
+      - name: Cache Cargo for container kernel crates
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            crates/softn-core/target/
+            crates/softn-wasm/target/
+          key: container-rust-${{ runner.os }}-${{ hashFiles('crates/softn-core/Cargo.lock', 'crates/softn-wasm/Cargo.lock') }}
+          restore-keys: container-rust-${{ runner.os }}-
+      - name: Test and clippy softn-core
+        run: |
+          cargo test --locked --manifest-path crates/softn-core/Cargo.toml
+          cargo clippy --locked --manifest-path crates/softn-core/Cargo.toml --all-targets -- -D warnings
+      - name: Test and clippy softn-wasm
+        run: |
+          cargo test --locked --manifest-path crates/softn-wasm/Cargo.toml
+          cargo clippy --locked --manifest-path crates/softn-wasm/Cargo.toml --all-targets -- -D warnings
+
   # The private backend host is Rust and lives outside the npm workspaces;
   # nothing else runs its tests, and they need no Node. XDB comes from this
   # repository (crates/softn-xdb, a path dependency) and the ZIPP engine from
