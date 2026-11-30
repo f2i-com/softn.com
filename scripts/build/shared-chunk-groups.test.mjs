@@ -56,7 +56,7 @@ test("the sync and scanner libraries stay out of the runtime's precache; React i
   assert.equal(ignored('assets/vendor-react-Ab12Cd34.js'), false);
 });
 
-test("the play shell imports react-dom's own entry, as the apps whose React chunk it shares do", () => {
-  const main = fs.readFileSync(path.join(repoRoot, 'apps/softn-single/src/main.tsx'), 'utf8');
-  assert.match(main, /^import 'react-dom';$/m);
+test('the play shell does not import React or react-dom (zero-React standalone container)', () => {
+  const main = fs.readFileSync(path.join(repoRoot, 'apps/softn-single/src/main.ts'), 'utf8');
+  assert.doesNotMatch(main, /['"]react(?:-dom)?(?:\/[^'"]*)?['"]/);
 });

@@ -157,7 +157,10 @@ export async function compileLegacyUiArchive(
       filesObj[relPath] = text;
     }
   }
-  const wasmArchive = kernel.SoftNArchive.fromFilesJson(JSON.stringify(filesObj), archive.appId);
+  const wasmArchive = kernel.SoftNArchive.fromFilesJson(
+    JSON.stringify(filesObj),
+    archive.manifest.name || archive.digest
+  );
   try {
     const raw = wasmArchive.compileLegacyUiBundleJson(pagePath);
     return JSON.parse(raw) as CompiledLegacyUiBundle;
