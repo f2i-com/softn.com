@@ -6,6 +6,20 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
+## v0.0.55
+
+- Upgrades the browser engines, FormLogic runtime package, vendored model stack, and Rust/WASI backend runners to **ZIPP v0.0.44** (`4ad340bc`).
+- Introduces the unified **Rust/WASM Container Kernel** (`crates/softn-core` + `crates/softn-wasm`) powering `@softn/container`:
+  - Compiles both modern Web Containers and legacy SoftN v1 `.ui` + `.logic` + `.xdb` bundles directly into standard HTML, scoped CSS, and sandboxed ES module JS with **zero React**.
+  - Runs ZIP inspection/creation, VFS path resolution, HTML/DOM-op/CSS sanitization, SSRF/egress filtering, capability checks, virtual cookies, `.htaccess` evaluation, ESM/JSX transforms, and local XDB collections inside a single optimized WebAssembly binary (`softn_wasm_bg.wasm`).
+  - Adds line/column `.ui` parse diagnostics with partial rendering recovery and preserves DOM updates flushed before throwing event handlers.
+- Removes **React**, **React DOM**, and **`@softn/components`** from `@softn/single`, `@softn/single-private`, and `@softn/single-shell` (used on `/play/<slug>` and standalone single-app exports):
+  - Cuts the `/play/` standalone shell down to a zero-React custom-element / vanilla-DOM mount (`mountSingleApp`) with lazy on-demand Three.js Scene3D, TileMap, and pointer-lock extensions.
+  - Improves mobile responsiveness and accessibility across the FrameBar, ARIA More menu, and PermissionBar while preserving full FormLogic host compatibility (`apps/formlogic-host`).
+- Adds native **host audio and gapless PCM streaming** to `@softn/container`:
+  - Adds `HostAudioController` (`audio-host.ts`) and worker audio RPC (`audio.op`, `audio.stream.open`, fire-and-forget `audio-stream`) supporting `softn.audio.*`, `softn:audio`, `new Audio()`, `window.playSoundFromAsset()`, and gapless Web Audio `<AudioStream>` playback for speech synthesis and audio apps.
+- Completes two rounds of security and runtime hardening across `softn-core`, `softn-wasm`, `@softn/container`, Scene3D, `@softn/single-shell`, `apps/formlogic-host`, PHP `/play/` SSR (`prerender.php` / `pages.php`), and the release packagers/pruners.
+
 ## v0.0.54
 
 - Adds reusable **SoftN v2 app-builder platform capabilities** so sandboxed applications can create, populate, preview, export, and offer other sandboxed `.softn` apps:

@@ -71,7 +71,7 @@ import {
 import type { SplitRealmSceneHost } from './vendor/webgl-scene-host';
 import { startModuleWorker } from './worker-start';
 
-const RUNTIME_VERSION = '0.0.54';
+const RUNTIME_VERSION = '0.0.55';
 const PLATFORM_MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
 const PLATFORM_MAX_WORKSPACE_DBS = 32;
 
