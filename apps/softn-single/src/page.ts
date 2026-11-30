@@ -13,10 +13,13 @@ interface PageBoot {
 declare global {
   interface Window {
     __softnPage?: PageBoot;
+    __softnPageBooted?: boolean;
   }
 }
 
 async function boot(): Promise<void> {
+  if (window.__softnPageBooted) return;
+  window.__softnPageBooted = true;
   const written = document.querySelector('plaintext');
   if (written?.textContent) adoptHeadMetas(pageHeadMetas(written.textContent));
   const page = {

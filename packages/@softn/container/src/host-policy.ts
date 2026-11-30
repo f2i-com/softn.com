@@ -434,7 +434,20 @@ const SAFE_CHART_COLOR_RE = /^(?:#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s
  * but name: `mask="url(https://elsewhere/m.png)"` is fetched as the property is. Read by the
  * stylesheet's rule, which leaves a `url(#gradient)` in the same document as it is.
  */
-const PAINT_ATTRIBUTES = new Set(['fill', 'stroke', 'filter', 'mask', 'clip-path', 'marker', 'marker-start', 'marker-mid', 'marker-end', 'cursor']);
+const PAINT_ATTRIBUTES = new Set([
+  'fill',
+  'stroke',
+  'filter',
+  'mask',
+  'clip-path',
+  'marker',
+  'marker-start',
+  'marker-mid',
+  'marker-end',
+  'cursor',
+  'offset-path',
+  'shape-outside',
+]);
 
 /** The targets a link or form of the app's may name: a new tab, or itself. Never the page it is embedded in (`_top`, `_parent`) or a window by name. */
 const TARGETS = new Set(['_blank', '_self']);
@@ -452,6 +465,8 @@ const FORBIDDEN_ANIMATION_TARGETS = new Set([
   'marker-start',
   'marker-mid',
   'marker-end',
+  'offset-path',
+  'shape-outside',
   'appearance',
   '-webkit-appearance',
   '-moz-appearance',

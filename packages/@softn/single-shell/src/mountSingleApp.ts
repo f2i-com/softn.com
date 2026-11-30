@@ -23,7 +23,7 @@ import {
 } from '@softn/brand/theme';
 import '@softn/brand/tokens.css';
 import type { DirectoryConfig, SingleConfig } from './config';
-import { installFavicon } from './favicon';
+import { installFavicon, isSafeIconUrl } from './favicon';
 import { loadHost, type HostBackendCall } from './host';
 import { loadContainerApplication } from './loadContainer';
 import type { ConfigSource } from './load';
@@ -312,143 +312,266 @@ function buildFrameBarEl(
   app: RunnableApplication,
   slug: string,
   layoutEl: HTMLElement,
-  onHide: () => void
-): HTMLElement {
+  onHide: () => void,
+  registerCleanup: (fn: () => void) => void
+): { el: HTMLElement; hideBtn: HTMLButtonElement } {
   const bar = document.createElement('header');
   bar.className = 'softn-frame-bar';
   bar.setAttribute('data-softn-host', '');
-  bar.style.cssText =
-    'display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;padding:4px 10px;' +
-    'background:var(--ink-2, #161a20);color:var(--paper, #f2f0ec);border-bottom:1px solid var(--line-soft, #1c212a);' +
-    'font:500 13px/1.2 var(--body, system-ui, sans-serif);user-select:none;';
 
   const left = document.createElement('div');
-  left.style.cssText = 'display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;';
+  left.className = 'softn-frame-left';
 
+  const hostLabelText = window.location.host || 'SoftN';
   const homeBtn = document.createElement('button');
   homeBtn.type = 'button';
   homeBtn.className = 'softn-frame-home';
   homeBtn.title = 'Back to the directory. This leaves the app.';
-  homeBtn.style.cssText =
-    'display:inline-flex;align-items:center;gap:6px;background:transparent;border:none;color:var(--dim, #8b94a2);' +
-    'cursor:pointer;font:inherit;padding:4px 6px;border-radius:6px;';
+  homeBtn.setAttribute('aria-label', `${hostLabelText} directory`);
   const homeLabel = document.createElement('span');
-  homeLabel.textContent = window.location.host || 'SoftN';
+  homeLabel.className = 'softn-frame-home-label';
+  homeLabel.textContent = hostLabelText;
   homeBtn.append(buildMarkSvg(), homeLabel);
   homeBtn.addEventListener('click', () => window.location.assign('/apps'));
 
   const sep = document.createElement('span');
+  sep.className = 'softn-frame-sep';
   sep.textContent = '/';
   sep.setAttribute('aria-hidden', 'true');
-  sep.style.opacity = '0.4';
 
-  if (app.icon) {
+  if (isSafeIconUrl(app.icon)) {
     const iconImg = document.createElement('img');
+    iconImg.className = 'softn-frame-icon';
     iconImg.src = app.icon;
     iconImg.alt = '';
     iconImg.width = 18;
     iconImg.height = 18;
-    iconImg.style.cssText = 'width:18px;height:18px;border-radius:4px;object-fit:cover;flex-shrink:0;';
     left.append(homeBtn, sep, iconImg);
   } else {
     left.append(homeBtn, sep);
   }
 
   const titleEl = document.createElement('span');
+  titleEl.className = 'softn-frame-title';
   titleEl.textContent = app.config.title;
-  titleEl.style.cssText = 'font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
   left.append(titleEl);
 
   const right = document.createElement('div');
-  right.style.cssText = 'display:flex;align-items:center;gap:6px;flex-shrink:0;position:relative;';
+  right.className = 'softn-frame-right';
 
-  const mkBtn = (label: string, title: string, onClick: () => void) => {
+  const mkBtn = (label: string, title: string, onClick: () => void, extraClass = '') => {
     const b = document.createElement('button');
     b.type = 'button';
+    b.className = extraClass ? `softn-frame-btn ${extraClass}` : 'softn-frame-btn';
     b.textContent = label;
     b.title = title;
-    b.style.cssText =
-      'background:transparent;border:1px solid var(--line, #262c36);color:var(--paper, #f2f0ec);' +
-      'cursor:pointer;font:inherit;font-size:12px;padding:4px 8px;border-radius:6px;';
     b.addEventListener('click', onClick);
     return b;
+  };
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    } else {
+      void layoutEl.requestFullscreen?.().catch(() => {});
+    }
+  };
+
+  const fsBtn = mkBtn('Fullscreen', 'Toggle fullscreen', toggleFullscreen, 'softn-frame-desktop-only');
+  const syncFsState = () => {
+    const active = Boolean(document.fullscreenElement);
+    fsBtn.textContent = active ? 'Exit fullscreen' : 'Fullscreen';
+    fsBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    mobileFsBtn.textContent = active ? 'Exit fullscreen' : 'Fullscreen';
   };
 
   const encodedSlug = encodeURIComponent(slug);
   const bundleQuery = encodeURIComponent(`/api/apps/${encodedSlug}/bundle.softn`);
 
-  const menuDetails = document.createElement('details');
-  menuDetails.style.cssText = 'position:relative;';
-  const menuSummary = document.createElement('summary');
-  menuSummary.textContent = 'More';
-  menuSummary.title = 'App actions';
-  menuSummary.style.cssText =
-    'list-style:none;background:transparent;border:1px solid var(--line, #262c36);color:var(--paper, #f2f0ec);' +
-    'cursor:pointer;font:inherit;font-size:12px;padding:4px 8px;border-radius:6px;';
+  const menuWrap = document.createElement('div');
+  menuWrap.className = 'softn-frame-menu-wrap';
+  const menuBtn = document.createElement('button');
+  menuBtn.type = 'button';
+  menuBtn.className = 'softn-frame-menu-btn';
+  menuBtn.textContent = 'More';
+  menuBtn.title = 'App actions';
+  menuBtn.setAttribute('aria-haspopup', 'menu');
+  menuBtn.setAttribute('aria-expanded', 'false');
+
   const menuList = document.createElement('div');
-  menuList.style.cssText =
-    'position:absolute;right:0;top:calc(100% + 4px);min-width:168px;z-index:20;display:flex;flex-direction:column;gap:2px;padding:4px;' +
-    'background:var(--ink-2, #161a20);border:1px solid var(--line, #262c36);border-radius:8px;box-shadow:var(--shadow, 0 12px 28px rgba(0,0,0,0.35));';
+  menuList.className = 'softn-frame-menu';
+  menuList.setAttribute('role', 'menu');
+  menuList.hidden = true;
+
+  let menuOpen = false;
+  let copyTimer: ReturnType<typeof setTimeout> | null = null;
+  const menuItems = (): HTMLElement[] =>
+    Array.from(menuList.querySelectorAll<HTMLElement>('[role="menuitem"]')).filter(
+      (el) => el.offsetParent !== null || getComputedStyle(el).display !== 'none'
+    );
+
+  const closeMenu = (restoreFocus = false) => {
+    if (!menuOpen) return;
+    menuOpen = false;
+    menuList.hidden = true;
+    menuBtn.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) menuBtn.focus();
+  };
+  const openMenu = (focusFirst = false) => {
+    if (menuOpen) return;
+    menuOpen = true;
+    menuList.hidden = false;
+    menuBtn.setAttribute('aria-expanded', 'true');
+    if (focusFirst) menuItems()[0]?.focus();
+  };
 
   const addMenuLink = (label: string, href: string) => {
     const a = document.createElement('a');
+    a.className = 'softn-frame-menu-item';
+    a.setAttribute('role', 'menuitem');
+    a.tabIndex = -1;
     a.href = href;
     a.textContent = label;
-    a.style.cssText =
-      'display:block;padding:6px 10px;border-radius:6px;text-decoration:none;color:var(--paper, #f2f0ec);font-size:12px;white-space:nowrap;';
+    a.addEventListener('click', () => closeMenu(false));
     menuList.appendChild(a);
   };
+  const addMenuAction = (label: string, onClick: () => void, extraClass = '') => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = extraClass ? `softn-frame-menu-item ${extraClass}` : 'softn-frame-menu-item';
+    btn.setAttribute('role', 'menuitem');
+    btn.tabIndex = -1;
+    btn.textContent = label;
+    btn.addEventListener('click', onClick);
+    menuList.appendChild(btn);
+    return btn;
+  };
+
   addMenuLink('App page', `/app/${encodedSlug}`);
   addMenuLink('Edit in Studio', `/studio/?open=${bundleQuery}`);
   addMenuLink('Edit in Builder', `/builder/?open=${bundleQuery}`);
   addMenuLink('Download .softn', `/api/apps/${encodedSlug}/bundle.softn?download=1`);
 
-  const copyBtn = document.createElement('button');
-  copyBtn.type = 'button';
-  copyBtn.textContent = 'Copy share link';
-  copyBtn.style.cssText =
-    'text-align:left;background:transparent;border:none;padding:6px 10px;border-radius:6px;color:var(--paper, #f2f0ec);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;';
-  copyBtn.addEventListener('click', () => {
-    void navigator.clipboard?.writeText(window.location.href).then(() => {
-      copyBtn.textContent = 'Copied!';
-      setTimeout(() => {
-        copyBtn.textContent = 'Copy share link';
-        menuDetails.open = false;
-      }, 1200);
-    }).catch(() => {});
-  });
-  menuList.appendChild(copyBtn);
-  menuDetails.append(menuSummary, menuList);
-
-  right.append(
-    mkBtn('Fullscreen', 'Toggle fullscreen', () => {
-      if (document.fullscreenElement) {
-        void document.exitFullscreen?.().catch(() => {});
-      } else {
-        void layoutEl.requestFullscreen?.().catch(() => {});
-      }
-    }),
-    menuDetails,
-    mkBtn('Hide', 'Hide bar', onHide),
-    mkBtn('Close', 'Stop the app and go back to its page', () =>
-      window.location.assign(`/app/${encodedSlug}`)
-    )
+  const mobileFsBtn = addMenuAction(
+    'Fullscreen',
+    () => {
+      closeMenu(false);
+      toggleFullscreen();
+    },
+    'softn-frame-menu-only-mobile'
+  );
+  addMenuAction(
+    'Hide bar',
+    () => {
+      closeMenu(false);
+      onHide();
+    },
+    'softn-frame-menu-only-mobile'
   );
 
+  const copyBtn = addMenuAction('Copy share link', () => {
+    const finishCopy = (ok: boolean) => {
+      copyBtn.textContent = ok ? 'Copied!' : 'Copy failed';
+      if (copyTimer !== null) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        copyTimer = null;
+        copyBtn.textContent = 'Copy share link';
+        closeMenu(false);
+      }, 1200);
+    };
+    const clip = navigator.clipboard;
+    if (clip && typeof clip.writeText === 'function') {
+      void clip.writeText(window.location.href).then(
+        () => finishCopy(true),
+        () => finishCopy(false)
+      );
+    } else {
+      finishCopy(false);
+    }
+  });
+
+  menuBtn.addEventListener('click', () => {
+    if (menuOpen) closeMenu(false);
+    else openMenu(false);
+  });
+  menuBtn.addEventListener('keydown', (ev) => {
+    if (ev.key === 'ArrowDown' || ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault();
+      openMenu(true);
+    } else if (ev.key === 'Escape') {
+      closeMenu(true);
+    }
+  });
+  menuList.addEventListener('keydown', (ev) => {
+    const items = menuItems();
+    const idx = items.indexOf(document.activeElement as HTMLElement);
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      closeMenu(true);
+    } else if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      items[(idx + 1 + items.length) % items.length]?.focus();
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      items[(idx - 1 + items.length) % items.length]?.focus();
+    } else if (ev.key === 'Home') {
+      ev.preventDefault();
+      items[0]?.focus();
+    } else if (ev.key === 'End') {
+      ev.preventDefault();
+      items[items.length - 1]?.focus();
+    } else if (ev.key === 'Tab') {
+      closeMenu(false);
+    }
+  });
+
+  const onOutsidePointer = (ev: Event) => {
+    if (!menuOpen) return;
+    const target = ev.target as Node | null;
+    if (target && menuWrap.contains(target)) return;
+    closeMenu(false);
+  };
+  const onDocKey = (ev: KeyboardEvent) => {
+    if (menuOpen && ev.key === 'Escape') closeMenu(true);
+  };
+  document.addEventListener('pointerdown', onOutsidePointer, true);
+  document.addEventListener('focusin', onOutsidePointer, true);
+  document.addEventListener('keydown', onDocKey);
+  document.addEventListener('fullscreenchange', syncFsState);
+  registerCleanup(() => {
+    if (copyTimer !== null) {
+      clearTimeout(copyTimer);
+      copyTimer = null;
+    }
+    document.removeEventListener('pointerdown', onOutsidePointer, true);
+    document.removeEventListener('focusin', onOutsidePointer, true);
+    document.removeEventListener('keydown', onDocKey);
+    document.removeEventListener('fullscreenchange', syncFsState);
+  });
+
+  menuWrap.append(menuBtn, menuList);
+
+  const hideBtn = mkBtn('Hide', 'Hide bar', onHide, 'softn-frame-desktop-only');
+  const closeBtn = mkBtn('Close', 'Stop the app and go back to its page', () =>
+    window.location.assign(`/app/${encodedSlug}`)
+  );
+
+  right.append(fsBtn, menuWrap, hideBtn, closeBtn);
   bar.append(left, right);
-  return bar;
+  return { el: bar, hideBtn };
 }
 
 function buildPermissionBarEl(
   app: RunnableApplication,
   requested: readonly Capability[],
+  state: { folded: boolean },
   onAllow: () => void
 ): HTMLElement {
   const bar = document.createElement('div');
   bar.className = 'permission-bar softn-consent-bar';
   bar.setAttribute('data-softn-host', '');
   bar.setAttribute('data-softn-consent', '');
-  bar.setAttribute('role', 'status');
+  bar.setAttribute('role', 'region');
   bar.setAttribute('aria-label', `${app.config.title} permissions`);
   bar.style.cssText =
     'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;' +
@@ -459,23 +582,22 @@ function buildPermissionBarEl(
     ? app.declared.permissions.net.allowed_hosts.filter((h): h is string => typeof h === 'string' && h.length > 0)
     : [];
 
-  let folded = false;
-
-  const render = () => {
+  const render = (moveFocus = false) => {
     bar.replaceChildren();
-    if (folded) {
+    if (state.folded) {
       const msg = document.createElement('span');
       msg.textContent = `${app.config.title} is running with restricted permissions.`;
       const reviewBtn = document.createElement('button');
       reviewBtn.type = 'button';
       reviewBtn.textContent = 'Review permissions';
       reviewBtn.style.cssText =
-        'background:transparent;border:1px solid var(--line-strong, #333b47);color:var(--paper, #f2f0ec);padding:4px 10px;border-radius:6px;cursor:pointer;font:inherit;';
+        'background:transparent;border:1px solid var(--line-strong, #333b47);color:var(--paper, #f2f0ec);padding:6px 10px;border-radius:6px;cursor:pointer;font:inherit;';
       reviewBtn.addEventListener('click', () => {
-        folded = false;
-        render();
+        state.folded = false;
+        render(true);
       });
       bar.append(msg, reviewBtn);
+      if (moveFocus) reviewBtn.focus();
       return;
     }
 
@@ -509,6 +631,7 @@ function buildPermissionBarEl(
     leftCol.append(text, details);
 
     const actions = document.createElement('div');
+    actions.className = 'softn-consent-actions';
     actions.style.cssText = 'display:flex;align-items:center;gap:8px;flex-shrink:0;';
 
     const allowBtn = document.createElement('button');
@@ -517,7 +640,7 @@ function buildPermissionBarEl(
     allowBtn.textContent = 'Allow';
     allowBtn.style.cssText =
       'background:var(--paper, #f2f0ec);border:1px solid var(--paper, #f2f0ec);color:var(--ink, #101317);' +
-      'padding:5px 12px;border-radius:6px;cursor:pointer;font:600 12px/1.2 var(--body, system-ui, sans-serif);';
+      'padding:6px 12px;border-radius:6px;cursor:pointer;font:600 12px/1.2 var(--body, system-ui, sans-serif);';
     allowBtn.addEventListener('click', onAllow);
 
     const denyBtn = document.createElement('button');
@@ -525,17 +648,18 @@ function buildPermissionBarEl(
     denyBtn.textContent = 'Not now';
     denyBtn.style.cssText =
       'background:transparent;border:1px solid var(--line-strong, #333b47);color:var(--paper, #f2f0ec);' +
-      'padding:5px 10px;border-radius:6px;cursor:pointer;font:inherit;font-size:12px;';
+      'padding:6px 10px;border-radius:6px;cursor:pointer;font:inherit;font-size:12px;';
     denyBtn.addEventListener('click', () => {
-      folded = true;
-      render();
+      state.folded = true;
+      render(true);
     });
 
     actions.append(denyBtn, allowBtn);
     bar.append(leftCol, actions);
+    if (moveFocus) allowBtn.focus();
   };
 
-  render();
+  render(false);
   return bar;
 }
 
@@ -652,10 +776,18 @@ export function mountApplication(
       applySiteTheme(nextSite);
       resolvedTheme = resolveCurrentTheme();
       applyContentGround(contentEl, resolvedTheme);
+      containerHandle?.setTheme?.(resolvedTheme);
     });
     cleanups.push(() => {
       unsubTheme();
       document.documentElement.classList.remove('softn-play-framed');
+    });
+  } else {
+    const prevDocTheme = document.documentElement.getAttribute('data-theme');
+    document.documentElement.setAttribute('data-theme', resolvedTheme);
+    cleanups.push(() => {
+      if (prevDocTheme === null) document.documentElement.removeAttribute('data-theme');
+      else document.documentElement.setAttribute('data-theme', prevDocTheme);
     });
   }
 
@@ -674,9 +806,18 @@ export function mountApplication(
   let permBarEl: HTMLElement | null = null;
   let storageNoticeEl: HTMLElement | null = null;
   let failureNoticeEl: HTMLElement | null = null;
+  const permState = { folded: false };
+  const frameBarCleanups: Array<() => void> = [];
+  const runFrameBarCleanups = () => {
+    while (frameBarCleanups.length > 0) {
+      const fn = frameBarCleanups.pop();
+      try { fn?.(); } catch { /* ignore */ }
+    }
+  };
+  cleanups.push(runFrameBarCleanups);
 
   const showStorageNotice = () => {
-    if (storageNoticeEl) return;
+    if (storageNoticeEl || disposed) return;
     storageNoticeEl = buildNoticeBannerEl(
       'Records are not being saved in this browser (storage is blocked or unavailable).',
       'storage',
@@ -686,12 +827,14 @@ export function mountApplication(
   };
 
   const showFailureNotice = (message: string, showReload = true) => {
+    if (disposed) return;
     failureNoticeEl?.remove();
     failureNoticeEl = buildNoticeBannerEl(message, 'failure', showReload);
     chromeEl.appendChild(failureNoticeEl);
   };
 
-  const renderChrome = () => {
+  const renderChrome = (focusMode?: 'peek' | 'hide') => {
+    runFrameBarCleanups();
     chromeEl.replaceChildren();
     peekBtn?.remove();
     peekBtn = null;
@@ -705,29 +848,38 @@ export function mountApplication(
       peekBtn.addEventListener('click', () => {
         chromeHidden = false;
         saveChromeHidden(false);
-        renderChrome();
+        renderChrome('hide');
       });
       layoutEl.insertBefore(peekBtn, chromeEl);
+      if (focusMode === 'peek') peekBtn.focus();
     } else if (framed && slug) {
-      chromeEl.appendChild(
-        buildFrameBarEl(app, slug, layoutEl, () => {
+      const { el: frameBar, hideBtn } = buildFrameBarEl(
+        app,
+        slug,
+        layoutEl,
+        () => {
           chromeHidden = true;
           saveChromeHidden(true);
-          renderChrome();
-        })
+          renderChrome('peek');
+        },
+        (fn) => frameBarCleanups.push(fn)
       );
+      chromeEl.appendChild(frameBar);
+      if (focusMode === 'hide') hideBtn.focus();
     }
 
     if (!granted && requested.length > 0) {
-      permBarEl = buildPermissionBarEl(app, requested, () => {
-        saveGrant(app.grantKey);
-        granted = true;
-        layoutEl.className = 'application-layout';
-        permBarEl?.remove();
-        permBarEl = null;
-        containerHandle?.setGrantedCapabilities([...requested]);
-        contentEl.focus();
-      });
+      if (!permBarEl) {
+        permBarEl = buildPermissionBarEl(app, requested, permState, () => {
+          saveGrant(app.grantKey);
+          granted = true;
+          layoutEl.className = 'application-layout';
+          permBarEl?.remove();
+          permBarEl = null;
+          containerHandle?.setGrantedCapabilities([...requested]);
+          contentEl.focus();
+        });
+      }
       chromeEl.appendChild(permBarEl);
     }
     if (storageNoticeEl) chromeEl.appendChild(storageNoticeEl);
@@ -738,13 +890,14 @@ export function mountApplication(
   root.replaceChildren(layoutEl);
   renderChrome();
 
-  // Proactively detect blocked browser localStorage so visitors see the storage notice immediately.
+  // Proactively detect blocked browser localStorage (ignoring transient QuotaExceededError on shared origins).
   try {
     const probeKey = '__softn_storage_probe__';
     localStorage.setItem(probeKey, '1');
     localStorage.removeItem(probeKey);
-  } catch {
-    showStorageNotice();
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    if (name !== 'QuotaExceededError') showStorageNotice();
   }
 
   if (typeof ResizeObserver === 'function') {
@@ -760,6 +913,7 @@ export function mountApplication(
   let counted = false;
   const runsUrl = app.config.directory?.runs;
   const onReady = () => {
+    if (disposed) return;
     loadingOverlay.remove();
     document.getElementById('softn-ssr-view')?.remove();
     if (runsUrl && !counted) {
@@ -773,7 +927,7 @@ export function mountApplication(
   let lastRoute: { targetUrl: string; virtualPath: string } | null = null;
 
   const onRouteChange = (urlPath: string, pushHistory: boolean) => {
-    if (!routeBasePath || typeof window === 'undefined') return;
+    if (disposed || !routeBasePath || typeof window === 'undefined') return;
     const targetUrl = buildBrowserRouteUrl(routeBasePath, urlPath);
     if (!targetUrl) return;
     lastRoute = { targetUrl, virtualPath: urlPath };
@@ -799,7 +953,7 @@ export function mountApplication(
   };
 
   const onPageMetaChange = (meta: ContainerPageMeta) => {
-    if (!routeBasePath) return;
+    if (disposed || !routeBasePath) return;
     syncHostedPageMeta(meta, app.config.title);
     if (lastRoute) {
       syncHostedHeadRoute(lastRoute.targetUrl, lastRoute.virtualPath, meta.robots);
@@ -808,7 +962,7 @@ export function mountApplication(
 
   if (routeBasePath && typeof window !== 'undefined') {
     const onPopState = () => {
-      if (!containerHandle) return;
+      if (disposed || !containerHandle) return;
       const target = parseVirtualPathFromBrowser(routeBasePath);
       if (!target) return;
       if (normalizeRouteCompare(target) === normalizeRouteCompare(containerHandle.currentPath)) return;
@@ -821,10 +975,13 @@ export function mountApplication(
   }
 
   const storageEndpoint = app.config.directory?.storage;
+  const storageAbort = new AbortController();
+  cleanups.push(() => storageAbort.abort());
   const effectiveBackendCall: HostBackendCall | undefined =
     backendCall || storageEndpoint
       ? async (action, args) => {
           if (action === 'softnStorage' && storageEndpoint) {
+            if (disposed) return { error: 'App closed.' };
             if (!granted || !requested.includes('storage')) {
               return { error: 'Storage capability is not granted.' };
             }
@@ -837,6 +994,7 @@ export function mountApplication(
               body: JSON.stringify(args),
               credentials: 'same-origin',
               redirect: 'error',
+              signal: storageAbort.signal,
             });
             const json = (await resp.json().catch(() => null)) as {
               ok?: boolean;
@@ -868,24 +1026,29 @@ export function mountApplication(
     initialGrantedCapabilities: granted ? [...requested] : [],
     theme: resolvedTheme,
     ...(effectiveBackendCall ? { backendCall: effectiveBackendCall } : {}),
+    ...(storageEndpoint ? { hasDirectoryStorage: true } : {}),
     onStatus: (status) => {
+      if (disposed) return;
       const label = loadingOverlay.querySelector('[role="status"]');
       if (label && status.message) label.textContent = status.message;
     },
     onConsole: (level, ...args) => {
+      if (disposed) return;
       if (level === 'error') console.error('[SoftN App]', ...args);
       else if (level === 'warn') console.warn('[SoftN App]', ...args);
     },
     onReady,
     onTitleChange: (title) => {
+      if (disposed) return;
       if (title && title.trim()) document.title = title;
     },
     onRouteChange,
     onPageMetaChange,
     onError: (err) => {
+      if (disposed) return;
       console.error('[SoftN Container Error]', err);
       const msg = err instanceof Error ? err.message : String(err);
-      if (/storage|quota|SecurityError/i.test(msg)) {
+      if (/storage.*(?:blocked|denied|unavailable|disabled)|localStorage.*(?:denied|blocked)|NS_ERROR_DOM_SECURITY_ERR/i.test(msg)) {
         showStorageNotice();
       } else {
         showFailureNotice(msg || 'This app encountered an error.', true);
@@ -904,6 +1067,8 @@ export function mountApplication(
     })
     .catch((err) => {
       if (disposed) return;
+      failureNoticeEl?.remove();
+      failureNoticeEl = null;
       reportFailure(err);
       renderFailure(contentEl, err);
     });

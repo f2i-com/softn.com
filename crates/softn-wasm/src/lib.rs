@@ -436,6 +436,9 @@ impl SoftNArchive {
             .resolve_frontend_path(raw, "")
             .or_else(|| self.inner.resolve_frontend_path(raw, &self.inner.manifest.main))
             .ok_or_else(|| js_err(format!("Invalid .ui entry: {raw}")))?;
+        if self.inner.is_frontend_private_path(&target) {
+            return Err(js_err(format!("Access denied for private path: {target}")));
+        }
         let ui_src = self
             .inner
             .read_text(&target)

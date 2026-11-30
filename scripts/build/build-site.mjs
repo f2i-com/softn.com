@@ -1035,14 +1035,22 @@ for (const app of APPS) {
   // was what the hint named: in one build the runtime's 134-byte facade, which the play page
   // never loads, while the shell's own 110 KB chunk went without its preload.
   const playManifest = path.join(outDir, PLAY.into, '.vite', 'manifest.json');
-  const mountChunkName = fs.existsSync(playManifest)
-    ? sharedNameOf(JSON.parse(fs.readFileSync(playManifest, 'utf8')), /(?:^|\/)container\/dist\/mount\.js$/)
+  const parsedPlayManifest = fs.existsSync(playManifest)
+    ? JSON.parse(fs.readFileSync(playManifest, 'utf8'))
+    : null;
+  const mountChunkName = parsedPlayManifest
+    ? sharedNameOf(parsedPlayManifest, /(?:^|\/)container\/dist\/mount\.js$/)
+    : null;
+  const legacyUiChunkName = parsedPlayManifest
+    ? sharedNameOf(parsedPlayManifest, /(?:^|\/)container\/dist\/legacy-ui-[^/]+\.js$/)
     : null;
   if (mountChunkName && !kept.names.includes(mountChunkName)) throw new Error(`The play shell's mount chunk ${mountChunkName} is not in ${SHARED_ASSETS}`);
+  if (legacyUiChunkName && !kept.names.includes(legacyUiChunkName)) throw new Error(`The play shell's legacy-ui chunk ${legacyUiChunkName} is not in ${SHARED_ASSETS}`);
   const sharedBase = `/${SHARED_ASSETS.replace(/^\/+|\/+$/g, '')}/`;
   const playRuntimeManifest = {
     runtimeBase: `${runtime.url.replace(/\/?$/, '/')}engines/`,
     wasmKernelUrl: `${runtime.url.replace(/\/?$/, '/')}pkg/softn_wasm_bg.wasm`,
+    legacyUiChunkUrl: legacyUiChunkName ? `${sharedBase}${legacyUiChunkName}` : null,
     fullEngineUrl: fullEngineName ? `${sharedBase}${fullEngineName}` : null,
     containerMountUrl: mountChunkName ? `${sharedBase}${mountChunkName}` : null,
   };

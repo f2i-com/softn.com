@@ -343,6 +343,7 @@ where
     let mut image_fn_depths: Vec<usize> = Vec::new();
     let mut type_fn_depths: Vec<usize> = Vec::new();
     let mut paren_depth: usize = 0;
+    let mut in_at_prelude = false;
 
     let mut i = 0;
     while i < chars.len() {
@@ -367,6 +368,7 @@ where
                 i = skip_at_rule_statement(&chars, end);
                 continue;
             }
+            in_at_prelude = true;
             out.push('@');
             out.push_str(&encode_css_ident(&name));
             i = end;
@@ -374,7 +376,7 @@ where
         }
 
         // 3. Neutralize `:host`, `:host(...)`, `:host-context(...)` so guest CSS can never style the embedding host,
-        // and rewrite `:root` -> `[data-softn-viewport]` so CSS custom properties resolve inside the closed ShadowRoot.
+        // and rewrite `:root` -> `[data-softn-docroot]` so CSS custom properties and `html body` selectors match inside the ShadowRoot.
         // Only consume the following identifier for those pseudo-classes so spaceless declarations like
         // `background:url(...)` or `width:expression(...)` still pass through Step 5!
         if c == ':' && starts_name(&chars, i + 1) {
@@ -390,8 +392,8 @@ where
                 out.push_str(":where(.softn-never-host)");
                 continue;
             }
-            if lower == "root" && paren_depth == 0 && looks_like_selector_ahead(&chars, end) {
-                out.push_str("[data-softn-viewport]");
+            if lower == "root" && !in_at_prelude && paren_depth == 0 && looks_like_selector_ahead(&chars, end) {
+                out.push_str("[data-softn-docroot]");
                 i = end;
                 continue;
             }
@@ -464,7 +466,7 @@ where
                 i = end + 1;
                 continue;
             }
-            if paren_depth == 0 && (lower == "html" || lower == "body") {
+            if !in_at_prelude && paren_depth == 0 && (lower == "html" || lower == "body") {
                 let prev_ch = if i > 0 { Some(chars[i - 1]) } else { None };
                 let prev_is_sel_boundary = prev_ch.is_none()
                     || matches!(
@@ -472,7 +474,11 @@ where
                         Some(' ' | '\t' | '\n' | '\r' | ',' | '{' | '}' | ';' | '>' | '+' | '~')
                     );
                 if prev_is_sel_boundary && looks_like_selector_ahead(&chars, end) {
-                    out.push_str("[data-softn-viewport]");
+                    if lower == "html" {
+                        out.push_str("[data-softn-docroot]");
+                    } else {
+                        out.push_str("[data-softn-viewport]");
+                    }
                     i = end;
                     continue;
                 }
@@ -492,6 +498,8 @@ where
                 type_fn_depths.pop();
             }
             paren_depth = paren_depth.saturating_sub(1);
+        } else if paren_depth == 0 && (c == '{' || c == ';') {
+            in_at_prelude = false;
         }
 
         out.push(c);
@@ -538,10 +546,12 @@ mod tests {
 
     #[test]
     fn scopes_root_html_and_body_selectors_inside_shadow_viewport() {
-        let css = ":root { --k-accent: #8c3413; } html, body { margin: 0; font-family: body; } .card { color: var(--k-accent); }";
+        let css = ":root { --k-accent: #8c3413; } html, body { margin: 0; font-family: body; } html body { color: var(--k-accent); } @keyframes body { from { opacity: 0; } to { opacity: 1; } }";
         let res = sanitize_css(css, |_| None);
-        assert!(res.css.contains("[data-softn-viewport] { --k-accent: #8c3413; }"), "got: {}", res.css);
-        assert!(res.css.contains("[data-softn-viewport], [data-softn-viewport] { margin: 0; font-family: body; }"), "got: {}", res.css);
+        assert!(res.css.contains("[data-softn-docroot] { --k-accent: #8c3413; }"), "got: {}", res.css);
+        assert!(res.css.contains("[data-softn-docroot], [data-softn-viewport] { margin: 0; font-family: body; }"), "got: {}", res.css);
+        assert!(res.css.contains("[data-softn-docroot] [data-softn-viewport] { color: var(--k-accent); }"), "got: {}", res.css);
+        assert!(res.css.contains("@keyframes body {"), "got: {}", res.css);
     }
 
     #[test]

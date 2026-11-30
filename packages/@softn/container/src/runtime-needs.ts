@@ -63,16 +63,32 @@ export async function containerRuntimeNeeds(
     const needs: ContainerRuntimeNeeds = { tiers: [], three: false, models: false, extensions: [] };
     if (archive.manifest.mode === 'legacy-ui') {
       needs.legacyUi = true;
-      needs.tiers = ['lite'];
       const names = archive.names().filter((name) => archive.isFrontendPath(name));
       needs.models = names.some((name) => MODEL_FILE.test(name));
       const uiSources: string[] = [];
+      const legacyTextFiles: Record<string, string> = Object.create(null);
       for (const name of names) {
-        if (!/\.(?:ui|logic)$/i.test(name)) continue;
+        if (!/\.(?:ui|logic|html?|m?js|jsx|ts|tsx)$/i.test(name)) continue;
         const text = archive.readText(name);
-        if (text) uiSources.push(text);
+        if (text) {
+          uiSources.push(text);
+          legacyTextFiles[name] = text;
+        }
       }
       const combined = uiSources.join('\n');
+      const tiers = new Set<ZippEngineTier>();
+      const syntheticScript = [{ id: 0, kind: 'module' as const, language: 'javascript' as const, code: combined, defer: false, async: false, originPath: archive.manifest.main }];
+      tiers.add(selectEngineTier(syntheticScript, legacyTextFiles, archive.manifest.pythonPackages));
+      if (archive.manifest.backend) {
+        const rt = archive.manifest.backend.runtime;
+        tiers.add(
+          rt === 'rust' ? 'rust' : rt === 'php' ? 'php' : rt === 'typescript' ? 'typescript' : rt === 'python' ? 'python' : 'javascript'
+        );
+      }
+      if (archive.manifest.backend || (archive.manifest.databases && archive.manifest.databases.length > 0)) {
+        needs.sqlite = true;
+      }
+      needs.tiers = [...tiers];
       const exts: string[] = [];
       if (/<Scene3D\b|softn-scene3d/i.test(combined)) {
         needs.three = true;
@@ -86,6 +102,16 @@ export async function containerRuntimeNeeds(
       if (/<(?:Line|Bar|Pie|Area|Radar)Chart\b|softn-chart/i.test(combined)) exts.push('softn-chart');
       if (/<DataGrid\b|softn-datagrid/i.test(combined)) exts.push('softn-datagrid');
       needs.extensions = exts;
+      const perms = archive.permissions.permissions;
+      if (perms) {
+        for (const cap of DEVICE_CAPS) {
+          const entry = (perms as Record<string, { enabled?: boolean } | undefined>)[cap];
+          if (entry?.enabled) {
+            needs.device = true;
+            break;
+          }
+        }
+      }
       return needs;
     }
 

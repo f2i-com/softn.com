@@ -1073,6 +1073,10 @@ class SoftNMicrophoneElement extends HTMLElement {
         if (stream) {
           for (const tr of stream.getTracks()) tr.stop();
         }
+        if (preCtx) {
+          try { preCtx.close()?.catch?.(() => {}); } catch {}
+          preCtx = null;
+        }
         this._stopCapture(false);
         this.dispatchEvent(new CustomEvent('mic-error', { detail: { error: String(err?.message || err?.name || err) }, bubbles: true, composed: true }));
       }

@@ -168,7 +168,11 @@ pub fn parse_ipv4_octets(host: &str) -> Option<[u8; 4]> {
     }
     let mut out = [0u8; 4];
     for (idx, part) in parts.iter().enumerate() {
-        if part.is_empty() || part.len() > 3 || !part.bytes().all(|b| b.is_ascii_digit()) {
+        if part.is_empty()
+            || part.len() > 3
+            || (part.len() > 1 && part.starts_with('0'))
+            || !part.bytes().all(|b| b.is_ascii_digit())
+        {
             return None;
         }
         out[idx] = part.parse::<u8>().ok()?;
@@ -631,6 +635,7 @@ mod tests {
         };
         assert!(!check_external_url("http://169.254.169.254/latest/meta-data", &policy, true).allowed);
         assert!(!check_external_url("http://[::ffff:127.0.0.1]/admin", &policy, true).allowed);
+        assert!(!check_external_url("http://[::ffff:012.0.0.1]/internal", &policy, true).allowed);
         assert!(!check_external_url("http://[fd00:ec2::254]/latest", &policy, true).allowed);
         assert!(!check_external_url("http://0x7f000001/", &policy, true).allowed);
         assert!(!check_external_url("http://0177.0.0.1/", &policy, true).allowed);

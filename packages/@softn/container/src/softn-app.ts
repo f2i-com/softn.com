@@ -134,6 +134,8 @@ export interface SoftNContainerHandle {
   getDatabaseStatus(dbName?: string): SqlitePersistenceStatus | Record<string, SqlitePersistenceStatus> | null;
   /** Grant or revoke capabilities dynamically. */
   setGrantedCapabilities(caps: Capability[]): void;
+  /** Update the container's active light/dark theme dynamically (applied to `softn:ui.css` viewports and future navigations). */
+  setTheme?(theme: 'light' | 'dark'): void;
   /**
    * Whether the app is on screen. While it is not (a tab behind another, a preview that is
    * covered) it is asked for no frames and its timers wait, so an animation or a poll that
@@ -877,6 +879,7 @@ export async function mountSoftNContainer(
         flushDatabase: async () => null,
         getDatabaseStatus: () => ({}),
         setGrantedCapabilities: () => undefined,
+        setTheme: () => undefined,
         setActive: () => undefined,
         dispose() {
           legacyHandle.dispose();
@@ -916,6 +919,12 @@ export async function mountSoftNContainer(
   let saveEl: HTMLElement | null = null;
   /** What answers the app nested in this one whose file the bar is about, while it is unanswered. */
   let answerNestedSave: ((save: boolean) => void) | null = null;
+  /** Dismisses whichever save confirmation bar (nested, download link, or `files.save_bytes`) is currently open. */
+  let cancelActiveSave: (() => void) | null = null;
+  /** Current active viewport and theme state for live `handle.setTheme(mode)` updates. */
+  let currentViewportEl: HTMLElement | null = null;
+  let currentUsesSoftnUiCss = false;
+  let themeOverride: 'light' | 'dark' | undefined;
   /**
    * A file an app nested in this one asks to save. The person is asked where this app's own
    * question is put: by the host, or in this mount's own frame, which for the app the person
@@ -1462,6 +1471,22 @@ export async function mountSoftNContainer(
     clearRaf();
     clearInitWatchdog();
     onSessionStopped = null;
+    if (answerNestedSave) {
+      const dismissNested = answerNestedSave;
+      answerNestedSave = null;
+      dismissNested(false);
+    }
+    if (cancelActiveSave) {
+      const dismissSave = cancelActiveSave;
+      cancelActiveSave = null;
+      dismissSave();
+    }
+    if (saveEl) {
+      saveEl.remove();
+      saveEl = null;
+    }
+    currentViewportEl = null;
+    currentUsesSoftnUiCss = false;
     disposeAllPreviews();
     artifactRegistry.dispose();
     pickedFiles.clear();
@@ -2232,15 +2257,16 @@ export async function mountSoftNContainer(
       title: prepared.meta.title ? hostTitle(prepared.meta.title) : undefined,
     });
 
-    // Resolve theme (`options.theme` -> `manifest.theme` -> system)
+    // Resolve theme (`themeOverride` -> `options.theme` -> `manifest.theme` -> system)
     const effectiveTheme =
-      options.theme && options.theme !== 'auto'
+      themeOverride ??
+      (options.theme && options.theme !== 'auto'
         ? options.theme
         : archive.manifest.theme && archive.manifest.theme !== 'auto'
           ? archive.manifest.theme
           : typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
             ? 'dark'
-            : 'light';
+            : 'light');
 
     // The page's styles, in the page's root.
     const styleEl = document.createElement('style');
@@ -2290,6 +2316,8 @@ export async function mountSoftNContainer(
     if (prepared.usesSoftnUiCss) {
       viewportEl.setAttribute('data-theme', effectiveTheme);
     }
+    currentViewportEl = viewportEl;
+    currentUsesSoftnUiCss = prepared.usesSoftnUiCss;
     docRootEl.appendChild(viewportEl);
     pageRoot.appendChild(docRootEl);
 
@@ -2573,16 +2601,25 @@ export async function mountSoftNContainer(
           const holder = document.createElement('div');
           holder.setAttribute('data-softn-container-save', '');
           holder.style.cssText = CONSENT_STYLE;
+          let settled = false;
+          const finish = (save: boolean) => {
+            if (settled) return;
+            settled = true;
+            holder.remove();
+            if (saveEl === holder) saveEl = null;
+            if (cancelActiveSave === cancel) cancelActiveSave = null;
+            saveAsked = false;
+            if (save && !disposed) saveToDisk(request);
+          };
+          const cancel = () => finish(false);
           holder.attachShadow({ mode: 'closed' }).appendChild(
             renderSaveBar(hostLabel(archive.manifest.name) || 'This app', request.name, request.size, (save) => {
-              holder.remove();
-              if (saveEl === holder) saveEl = null;
-              saveAsked = false;
-              if (save && !disposed) saveToDisk(request);
+              finish(save === true);
             })
           );
           frameEl.insertBefore(holder, boxEl);
           saveEl = holder;
+          cancelActiveSave = cancel;
         },
         onEvent: (nodeId, eventType, props, syncChanges, answered) => {
           const dispatchEventNow = (
@@ -3330,16 +3367,25 @@ export async function mountSoftNContainer(
                     const holder = document.createElement('div');
                     holder.setAttribute('data-softn-container-save', '');
                     holder.style.cssText = CONSENT_STYLE;
+                    let settled = false;
+                    const finish = (yes: boolean) => {
+                      if (settled) return;
+                      settled = true;
+                      holder.remove();
+                      if (saveEl === holder) saveEl = null;
+                      if (cancelActiveSave === cancel) cancelActiveSave = null;
+                      saveAsked = false;
+                      resolveSave(yes && !disposed);
+                    };
+                    const cancel = () => finish(false);
                     holder.attachShadow({ mode: 'closed' }).appendChild(
                       renderSaveBar(hostLabel(archive.manifest.name) || 'This app', request.name, request.size, (yes) => {
-                        holder.remove();
-                        if (saveEl === holder) saveEl = null;
-                        saveAsked = false;
-                        resolveSave(yes === true && !disposed);
+                        finish(yes === true);
                       })
                     );
                     frameEl.insertBefore(holder, boxEl);
                     saveEl = holder;
+                    cancelActiveSave = cancel;
                   });
                 }
                 if (approved && !disposed) {
@@ -4030,6 +4076,7 @@ export async function mountSoftNContainer(
           ...(backendRouting ? { backendRouting } : {}),
           hasSqlite: !archive.manifest.backend && !options.backendTransport && !options.backendUrl,
           hasSqliteWorkspace: grantedCaps.has('sqlite-workspace'),
+          hasDirectoryStorage: Boolean(options.hasDirectoryStorage),
           limits,
         };
 
@@ -4276,6 +4323,13 @@ export async function mountSoftNContainer(
       return localBackendTransport.getPersistenceStatus(dbName);
     },
     setGrantedCapabilities: setGranted,
+    setTheme(nextTheme: 'light' | 'dark') {
+      if (disposed) return;
+      themeOverride = nextTheme;
+      if (currentViewportEl && currentUsesSoftnUiCss) {
+        currentViewportEl.setAttribute('data-theme', nextTheme);
+      }
+    },
     setActive: setActiveNow,
     dispose: disposeContainer,
   };

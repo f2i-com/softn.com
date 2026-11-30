@@ -106,14 +106,171 @@ button:where(.chrome-peek) {
 }
 :where(.loading, .application-chrome) button:focus-visible,
 button:where(.chrome-peek):focus-visible {
-  outline: 3px solid #acb8ff;
-  outline-offset: 3px;
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
+:where(.application-chrome) :is(summary, a):focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
 }
 .wheel {
   flex-shrink: 0;
 }
 .application-chrome {
   flex-shrink: 0;
+}
+.softn-frame-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 10px;
+  background: var(--ink-2, #161a20);
+  color: var(--paper, #f2f0ec);
+  border-bottom: 1px solid var(--line-soft, #1c212a);
+  font: 500 13px/1.2 var(--body, system-ui, sans-serif);
+  user-select: none;
+}
+.softn-frame-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  flex: 1 1 auto;
+}
+.softn-frame-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  background: transparent;
+  border: none;
+  color: var(--dim, #8b94a2);
+  cursor: pointer;
+  font: inherit;
+  padding: 4px 6px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+.softn-frame-home:hover {
+  color: var(--paper, #f2f0ec);
+}
+.softn-frame-sep {
+  opacity: 0.4;
+  flex-shrink: 0;
+}
+.softn-frame-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.softn-frame-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.softn-frame-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  position: relative;
+}
+.softn-frame-btn,
+.softn-frame-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  background: transparent;
+  border: 1px solid var(--line, #262c36);
+  color: var(--paper, #f2f0ec);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.softn-frame-btn:hover,
+.softn-frame-menu-btn:hover {
+  border-color: var(--line-strong, #333b47);
+}
+.softn-frame-menu-wrap {
+  position: relative;
+}
+.softn-frame-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  min-width: 176px;
+  max-width: calc(100vw - 16px);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: var(--ink-2, #161a20);
+  border: 1px solid var(--line, #262c36);
+  border-radius: 8px;
+  box-shadow: var(--shadow, 0 12px 28px rgba(0, 0, 0, 0.35));
+}
+.softn-frame-menu[hidden] {
+  display: none;
+}
+.softn-frame-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 6px 10px;
+  border-radius: 6px;
+  text-decoration: none;
+  color: var(--paper, #f2f0ec);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.softn-frame-menu-item:hover,
+.softn-frame-menu-item:focus-visible {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.softn-frame-menu-only-mobile {
+  display: none;
+}
+@media (max-width: 560px) {
+  .softn-frame-home-label,
+  .softn-frame-sep,
+  .softn-frame-desktop-only {
+    display: none;
+  }
+  .softn-frame-menu-only-mobile {
+    display: flex;
+  }
+  .softn-frame-bar {
+    padding: 4px 8px;
+    gap: 6px;
+  }
+}
+@media (pointer: coarse) {
+  .softn-frame-home,
+  .softn-frame-btn,
+  .softn-frame-menu-btn,
+  .softn-frame-menu-item,
+  .chrome-peek,
+  .softn-consent-bar button {
+    min-height: 44px;
+  }
 }
 /* The folded bar's corner tab on a directory's play page; the runtime's own.
    Pinned below any active permission bar via --softn-tab-bar-height so it
@@ -126,6 +283,11 @@ button:where(.chrome-peek):focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: min(220px, calc(100vw - 24px));
+  min-height: 36px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 4px 10px;
   border: 1px solid var(--line, #262c36);
   border-top: 0;

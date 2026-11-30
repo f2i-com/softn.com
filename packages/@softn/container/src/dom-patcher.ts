@@ -40,7 +40,16 @@ import {
   type FontScopeContext,
 } from './host-policy';
 import { splitTopLevelCss } from './css-policy';
-import { FRAME_WANTED_ATTR, NODE_ID_ATTR, READABLE_ATTR, extractSanitizedFontFaces, sanitizeContainerCss, sanitizeHostAssetUrl } from './sanitize';
+import {
+  FRAME_WANTED_ATTR,
+  NODE_ID_ATTR,
+  READABLE_ATTR,
+  extractSanitizedFontFaces,
+  isExternalUrlAllowed,
+  sanitizeContainerCss,
+  sanitizeHostAssetUrl,
+  targetsEmbeddingHost,
+} from './sanitize';
 import { isAllowedUiExtension } from './ui-extensions/allowlist';
 import type {
   Canvas2DCmd,
@@ -171,7 +180,10 @@ const CAPTURE_ONLY_EVENTS = new Set([
   'invalid',
 ]);
 
-const PASSIVE_EVENTS = new Set(['scroll', 'wheel', 'touchstart', 'touchmove']);
+const PASSIVE_EVENTS = new Set(['scroll', 'touchstart', 'touchmove']);
+
+/** Live container DOM patchers on this page, used to scope global `window` keyboard forwarding cleanly. */
+const ACTIVE_PATCHERS = new Set<HostDomPatcher>();
 
 /** Events that change no field, and come many a second: a field's state is not read for them (see the event handler). */
 const FIELDLESS_EVENTS = new Set(['mousemove', 'pointermove', 'pointerrawupdate', 'touchmove', 'wheel', 'scroll']);
@@ -254,6 +266,11 @@ export class HostDomPatcher {
 
   private readonly listenedEvents = new Set<string>();
   private readonly cleanupFns: Array<() => void> = [];
+  private hasFocus = false;
+  private readonly seenWindowEvents = new WeakSet<Event>();
+  private pointerLockWasOwned = false;
+  private activeDragNodeId: number | null = null;
+  private activeDragPointerId: number | null = null;
   /**
    * `<style>` elements the app made, each with the ids of the text nodes it was given. The
    * text never goes into the element as written: the page reads the sheet only after the
@@ -2694,16 +2711,73 @@ export class HostDomPatcher {
     );
     // A press or a click anywhere outside the app ends it: the person has moved on. (Heard at
     // the document, an event inside the app's closed roots is seen as far as their hosts.)
-    const outside = (e: Event) => {
+    ACTIVE_PATCHERS.add(this);
+    const isInsideThisHost = (e: Event): boolean => {
       const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-      if (path.includes(this.docRootEl)) return;
-      for (let root = this.docRootEl.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) if (path.includes(root.host)) return;
+      if (path.includes(this.docRootEl)) return true;
+      for (let root = this.docRootEl.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
+        if (path.includes(root.host)) return true;
+      }
+      return false;
+    };
+    const trackInteract = (e: Event) => {
+      if (isInsideThisHost(e)) {
+        this.hasFocus = true;
+        if (e.type === 'pointerdown') {
+          const targetEl = this.originOf(e);
+          const dragEl = targetEl?.closest?.('.softn-draggable, .softn-sortable-item, [data-softn-drag]');
+          if (dragEl) {
+            const did = this.findNearestNodeId(dragEl);
+            if (did !== null) {
+              this.activeDragNodeId = did;
+              this.activeDragPointerId = 'pointerId' in e ? (e as PointerEvent).pointerId : null;
+            }
+          }
+        }
+        return;
+      }
+      this.hasFocus = false;
       this.clickFocus = this.clickFocusDeep = null;
     };
+    const onWinDragMove = (e: Event) => {
+      if (this.disposed || this.activeDragNodeId === null || this.seenWindowEvents.has(e)) return;
+      if (this.activeDragPointerId !== null && 'pointerId' in e && (e as PointerEvent).pointerId !== this.activeDragPointerId) return;
+      if (!this.listenedEvents.has('pointermove')) return;
+      this.seenWindowEvents.add(e);
+      const dragEl = this.nodes.get(this.activeDragNodeId);
+      const el = dragEl instanceof Element ? dragEl : null;
+      const props = serializeDomEvent(e, el, this.findNearestNodeId.bind(this), this.origin(true));
+      this.callbacks.onEvent(this.activeDragNodeId, 'pointermove', props, []);
+    };
+    const onWinDragEnd = (e: Event) => {
+      if (this.activeDragNodeId === null) return;
+      if (this.activeDragPointerId !== null && 'pointerId' in e && (e as PointerEvent).pointerId !== this.activeDragPointerId) return;
+      const dragId = this.activeDragNodeId;
+      this.activeDragNodeId = null;
+      this.activeDragPointerId = null;
+      if (this.disposed || this.seenWindowEvents.has(e)) return;
+      const etype = e.type === 'pointercancel' ? 'pointercancel' : 'pointerup';
+      if (!this.listenedEvents.has(etype)) return;
+      this.seenWindowEvents.add(e);
+      const dragEl = this.nodes.get(dragId);
+      const el = dragEl instanceof Element ? dragEl : null;
+      const props = serializeDomEvent(e, el, this.findNearestNodeId.bind(this), this.origin(false));
+      this.callbacks.onEvent(dragId, etype, props, []);
+    };
     if (typeof document !== 'undefined') {
-      for (const type of ['pointerdown', 'mousedown', 'keydown']) document.addEventListener(type, outside, true);
+      for (const type of ['pointerdown', 'mousedown', 'focusin', 'keydown']) document.addEventListener(type, trackInteract, true);
       this.cleanupFns.push(() => {
-        for (const type of ['pointerdown', 'mousedown', 'keydown']) document.removeEventListener(type, outside, true);
+        for (const type of ['pointerdown', 'mousedown', 'focusin', 'keydown']) document.removeEventListener(type, trackInteract, true);
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointermove', onWinDragMove);
+      window.addEventListener('pointerup', onWinDragEnd);
+      window.addEventListener('pointercancel', onWinDragEnd);
+      this.cleanupFns.push(() => {
+        window.removeEventListener('pointermove', onWinDragMove);
+        window.removeEventListener('pointerup', onWinDragEnd);
+        window.removeEventListener('pointercancel', onWinDragEnd);
       });
     }
 
@@ -2751,9 +2825,32 @@ export class HostDomPatcher {
     }
 
     this.listenedEvents.add(eventType);
+
+    if (eventType === 'pointerlockchange' || eventType === 'pointerlockerror') {
+      if (typeof document !== 'undefined') {
+        const onPlEvent = () => {
+          if (this.disposed) return;
+          const root = this.docRootEl.getRootNode();
+          const shadowLocked = root instanceof ShadowRoot ? root.pointerLockElement : null;
+          const docLocked = document.pointerLockElement;
+          const ownedNow =
+            shadowLocked != null ||
+            (docLocked != null && (this.docRootEl.contains(docLocked) || docLocked === this.docRootEl));
+          if (!ownedNow && !this.pointerLockWasOwned) return;
+          this.pointerLockWasOwned = ownedNow;
+          const lockedId = ownedNow ? this.findNearestNodeId((shadowLocked ?? docLocked) as Element) : null;
+          this.callbacks.onEvent(-1, eventType, { locked: ownedNow, pointerLockElementId: lockedId ?? 0 }, []);
+        };
+        document.addEventListener(eventType, onPlEvent);
+        this.cleanupFns.push(() => document.removeEventListener(eventType, onPlEvent));
+      }
+      return;
+    }
+
     const useCapture = CAPTURE_ONLY_EVENTS.has(eventType);
 
     const handler = (e: Event) => {
+      this.seenWindowEvents.add(e);
       // The element it happened on, inside whatever shadow tree of the app's: at the app's
       // page an event that left one reads as its host's. The app's page scrolled is its
       // document scrolled (window.addEventListener('scroll', …)).
@@ -2801,6 +2898,77 @@ export class HostDomPatcher {
     };
 
     this.listen(eventType, oncePerEvent(handler), useCapture);
+
+    // Scoped global `window` keyboard forwarding: allows `T` tablet, `WASD`, `Space`, `<Controls>`,
+    // and `window.addEventListener('keydown'|'keyup', ...)` to work when focus sits on `document.body`
+    // or a non-focusable `<canvas>` / `<softn-scene3d>` without hijacking host inputs or sibling containers.
+    if ((eventType === 'keydown' || eventType === 'keyup') && typeof window !== 'undefined') {
+      const onWinKey = (ev: Event) => {
+        if (this.disposed || this.seenWindowEvents.has(ev)) return;
+        const active = typeof document !== 'undefined' ? document.activeElement : null;
+        let activeIsSelf = false;
+        if (active) {
+          if (this.docRootEl.contains(active)) {
+            activeIsSelf = true;
+          } else {
+            for (let r = this.docRootEl.getRootNode(); r instanceof ShadowRoot; r = r.host.getRootNode()) {
+              if (r.host === active) {
+                activeIsSelf = true;
+                break;
+              }
+            }
+          }
+        }
+        if (active && active !== document.body && active !== document.documentElement && !activeIsSelf) {
+          const tag = active.tagName;
+          if (
+            tag === 'INPUT' ||
+            tag === 'TEXTAREA' ||
+            tag === 'SELECT' ||
+            tag === 'BUTTON' ||
+            tag === 'A' ||
+            tag === 'SUMMARY' ||
+            tag === 'SOFTN-APP' ||
+            (active as HTMLElement).isContentEditable
+          ) {
+            return;
+          }
+        }
+        const multiContainerPage = ACTIVE_PATCHERS.size > 1;
+        if (multiContainerPage && !this.hasFocus && !activeIsSelf) return;
+        this.seenWindowEvents.add(ev);
+        if (eventType === 'keydown') {
+          const ke = ev as KeyboardEvent;
+          const isNavKey =
+            ke.key === ' ' ||
+            ke.key === 'ArrowUp' ||
+            ke.key === 'ArrowDown' ||
+            ke.key === 'ArrowLeft' ||
+            ke.key === 'ArrowRight';
+          if (isNavKey && (this.hasFocus || activeIsSelf || !multiContainerPage)) {
+            const rect = this.viewportEl.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0 && this.viewportEl.querySelector('softn-scene3d, canvas')) {
+              ke.preventDefault();
+            }
+          }
+        }
+        const props = serializeDomEvent(ev, this.viewportEl, this.findNearestNodeId.bind(this), this.origin(false));
+        this.callbacks.onEvent(1, eventType, props, []);
+      };
+      window.addEventListener(eventType, onWinKey);
+      this.cleanupFns.push(() => window.removeEventListener(eventType, onWinKey));
+    }
+
+    // Forward `window` blur so `<Controls>` releases held movement keys on tab/window switch.
+    if (eventType === 'blur' && typeof window !== 'undefined') {
+      const onWinBlur = () => {
+        if (this.disposed) return;
+        this.hasFocus = false;
+        this.callbacks.onEvent(-1, 'blur', {}, []);
+      };
+      window.addEventListener('blur', onWinBlur);
+      this.cleanupFns.push(() => window.removeEventListener('blur', onWinBlur));
+    }
 
     // An image of the first page may have loaded before the script asked to hear of it (its
     // script starts a thread away): each one that has is said now, once, so that
@@ -3053,6 +3221,8 @@ export class HostDomPatcher {
     const ext = el as unknown as Record<string, unknown>;
     if (lower === 'softn-scene3d' || lower === 'softn-tilemap') {
       ext._softnResolveVfs = (relPath: string) => this.archive.getBlobUrl(relPath, this.entryPath);
+      ext._softnCheckExternalUrl = (rawUrl: string) =>
+        !targetsEmbeddingHost(rawUrl) && isExternalUrlAllowed(rawUrl, this.permissions.permissions?.net, this.netGranted);
     } else if (lower === 'softn-microphone' || lower === 'softn-filechooser') {
       ext._softnRequestCap = async (cap: string) => {
         if (this.disposed) return false;
@@ -3073,6 +3243,12 @@ export class HostDomPatcher {
       const lower = node.tagName.toLowerCase();
       if (lower.startsWith('softn-')) {
         this.attachUiExtensionHooks(node, lower);
+        if (lower === 'softn-tilemap') {
+          const tm = node as unknown as { _parseAndSync?: () => void };
+          if (typeof tm._parseAndSync === 'function') {
+            try { tm._parseAndSync(); } catch { /* ignore */ }
+          }
+        }
       }
       for (const child of Array.from(node.children)) walk(child);
     };
@@ -3098,6 +3274,11 @@ export class HostDomPatcher {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    ACTIVE_PATCHERS.delete(this);
+    this.hasFocus = false;
+    this.pointerLockWasOwned = false;
+    this.activeDragNodeId = null;
+    this.activeDragPointerId = null;
     this.releaseOwnedPointerLock();
     for (const fn of this.cleanupFns) fn();
     this.cleanupFns.length = 0;
@@ -3376,6 +3557,19 @@ function serializeDomEvent(
     out.pointerType = pe.pointerType;
     out.pressure = pe.pressure;
     out.isPrimary = pe.isPrimary;
+    if (targetEl && (e.type === 'pointerdown' || e.type === 'pointermove' || e.type === 'pointerup')) {
+      const dragItem = targetEl.closest?.('.softn-draggable, .softn-sortable-item');
+      if (dragItem) {
+        const dr = dragItem.getBoundingClientRect();
+        out.dragRect = { left: dr.left, top: dr.top, width: dr.width, height: dr.height };
+        out.itemHeight = dr.height;
+        const parent = dragItem.parentElement;
+        if (parent) {
+          const pr = parent.getBoundingClientRect();
+          out.parentRect = { left: pr.left, top: pr.top, width: pr.width, height: pr.height };
+        }
+      }
+    }
   }
   if ('deltaY' in e) {
     const we = e as WheelEvent;

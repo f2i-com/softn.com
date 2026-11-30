@@ -792,6 +792,8 @@ export interface SoftNContainerOptions {
   storage?: Storage;
   /** Dispatch a named action to this app's backend. The host authorizes each action. */
   backendCall?: (action: string, input: Record<string, unknown>) => Promise<unknown>;
+  /** Whether the host attached a server-backed directory `softnStorage` endpoint via `backendCall`. */
+  hasDirectoryStorage?: boolean;
   /**
    * Optional cross-platform hardware & device bridge (`softn:camera`, `softn:bluetooth`,
    * `softn:location`, `softn:haptics`, `softn:notifications`, `softn:device`).
@@ -888,6 +890,8 @@ export type HostToWorkerMsg =
       hasSqlite?: boolean;
       /** Whether isolated temporary SQLite workspaces are available via `softn:sqlite`. */
       hasSqliteWorkspace?: boolean;
+      /** Whether a server-backed directory `softnStorage` bridge is available via `softn.backend.call`. */
+      hasDirectoryStorage?: boolean;
       /** Host-reported runtime capability & limit contract for `softn:runtime`. */
       runtimeCapabilities?: RuntimeCapabilitiesInfo;
       limits: Required<ContainerLimits>;

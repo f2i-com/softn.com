@@ -162,7 +162,7 @@ describe('zero-React single-shell (assembleContainer, loadPageContainerApplicati
     expect(second.grantKey).not.toBe(first.grantKey);
   });
 
-  it('mountApplication renders high-contrast FrameBar & PermissionBar with brand tokens, allowed_hosts details, light ground, and storage alert when blocked', () => {
+  it('mountApplication renders high-contrast FrameBar & PermissionBar with brand tokens, allowed_hosts details, light ground, and storage alert when blocked', async () => {
     const root = document.createElement('div');
     document.body.appendChild(root);
 
@@ -193,12 +193,15 @@ describe('zero-React single-shell (assembleContainer, loadPageContainerApplicati
 
     const dispose = mountApplication(root, app);
 
-    // FrameBar uses @softn/brand tokens (never --surface / --accent / --font-sans)
+    // FrameBar uses CSS classes backed by @softn/brand tokens (never --surface / --accent / --font-sans)
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const shellCss = readFileSync(resolve(__dirname, '../src/style.css'), 'utf8');
     const frameBar = root.querySelector('.softn-frame-bar') as HTMLElement;
     expect(frameBar).not.toBeNull();
-    expect(frameBar.getAttribute('style')).toContain('--ink-2');
-    expect(frameBar.getAttribute('style')).toContain('--paper');
-    expect(frameBar.getAttribute('style')).not.toContain('--surface');
+    expect(shellCss).toContain('--ink-2');
+    expect(shellCss).toContain('--paper');
+    expect(shellCss).not.toContain('--surface');
     expect(root.querySelector('.softn-frame-home')).not.toBeNull();
 
     // PermissionBar has consent attributes & "What this means" with allowed_hosts
@@ -221,5 +224,121 @@ describe('zero-React single-shell (assembleContainer, loadPageContainerApplicati
 
     setItemSpy.mockRestore();
     dispose();
+  });
+
+  it('provides accessible More menu (Escape + click-outside), preserves folded permission state across Hide/Show, validates icon URLs, and restores html data-theme', async () => {
+    const { isSafeIconUrl } = await import('../src/favicon');
+    expect(isSafeIconUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeIconUrl('https://evil.example/icon.png')).toBe(false);
+    expect(isSafeIconUrl('data:image/svg+xml,<svg onload=alert(1)/>')).toBe(false);
+    expect(isSafeIconUrl('data:image/png;base64,iVBORw0KGgo=')).toBe(true);
+    expect(isSafeIconUrl('/assets/icon.png')).toBe(true);
+
+    // 1. Framed app: accessible More menu + persistent folded permission state across Hide/Show
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const app: RunnableApplication = {
+      config: {
+        id: 'menu-test',
+        title: 'Menu Test',
+        theme: 'dark',
+        loadingText: 'Loading…',
+        permissionMode: 'prompt',
+        directory: { runs: '/api/apps/menu-test/runs' },
+      },
+      declared: { permissions: { net: { enabled: true, allowed_hosts: ['api.example.com'] } } },
+      grantKey: 'single-grant:menu-test',
+      appId: 'single:menu-test',
+      textFiles: new Map([['index.html', '<!doctype html><html><body>Hi</body></html>']]),
+      execution: 'worker',
+      themeMode: 'dark',
+      source: '',
+      preIncludedLogicPaths: [],
+      assets: Object.assign(() => '', { pathOf: () => undefined, dispose: () => {} }),
+    };
+
+    const dispose = mountApplication(root, app);
+
+    // Open More menu via ARIA button
+    const moreBtn = root.querySelector('.softn-frame-menu-btn') as HTMLButtonElement;
+    const morePopup = root.querySelector('.softn-frame-menu') as HTMLElement;
+    expect(moreBtn).not.toBeNull();
+    expect(morePopup.getAttribute('role')).toBe('menu');
+    expect(morePopup.hidden).toBe(true);
+
+    moreBtn.click();
+    expect(moreBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(morePopup.hidden).toBe(false);
+
+    // Escape closes menu and returns focus to the button
+    morePopup.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(morePopup.hidden).toBe(true);
+    expect(moreBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(moreBtn);
+
+    // Re-open and click outside to close
+    moreBtn.click();
+    expect(morePopup.hidden).toBe(false);
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    expect(morePopup.hidden).toBe(true);
+
+    // PermissionBar: click "Not now" -> folds -> Hide bar -> Show bar -> stays folded!
+    const permBar = root.querySelector('[data-softn-consent]') as HTMLElement;
+    expect(permBar.getAttribute('role')).toBe('region');
+    const notNowBtn = [...permBar.querySelectorAll('button')].find((b) => b.textContent?.includes('Not now')) as HTMLButtonElement;
+    notNowBtn.click();
+    expect(root.querySelector('[data-softn-consent]')?.textContent).toContain('Review permissions');
+
+    const hideBtn = [...root.querySelectorAll('.softn-frame-bar button')].find((b) => b.textContent?.trim() === 'Hide') as HTMLButtonElement;
+    hideBtn.click();
+    const peekBtn = root.querySelector('.chrome-peek') as HTMLButtonElement;
+    expect(peekBtn).not.toBeNull();
+    peekBtn.click();
+    expect(root.querySelector('[data-softn-consent]')?.textContent).toContain('Review permissions');
+    expect(root.querySelector('.softn-consent-allow')).toBeNull();
+    dispose();
+
+    // 2. Unframed app sets data-theme on <html> and restores original value on dispose()
+    document.documentElement.setAttribute('data-theme', 'dark');
+    const root2 = document.createElement('div');
+    document.body.appendChild(root2);
+    const unframedApp: RunnableApplication = {
+      ...app,
+      config: { id: 'unframed', title: 'Unframed', theme: 'light', loadingText: 'Loading…', permissionMode: 'prompt' },
+      declared: { permissions: {} },
+      themeMode: 'light',
+    };
+    const dispose2 = mountApplication(root2, unframedApp);
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    dispose2();
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    document.documentElement.removeAttribute('data-theme');
+  });
+
+  it('loadPageContainerApplication loads multi-page sub-routes when manifest.json specifies main: "index.html"', async () => {
+    const ac = new AbortController();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/manifest.json')) {
+        return new Response(
+          JSON.stringify({ name: 'MultiSite', version: '1.0.0', engine: 2, main: 'index.html' }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as typeof fetch;
+
+    const app = await loadPageContainerApplication(
+      {
+        pageUrl: 'https://good.example/site/about.html',
+        documentUrl: 'https://good.example/site/about.html',
+        text: '<!doctype html><html><head><title>About</title></head><body><h1>About Us</h1></body></html>',
+        runtimeScripts: [],
+      },
+      ac.signal
+    );
+
+    expect(app.textFiles.has('about.html')).toBe(true);
+    expect(JSON.parse(String(app.containerFiles?.['manifest.json'])).main).toBe('about.html');
   });
 });

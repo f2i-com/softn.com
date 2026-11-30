@@ -136,14 +136,19 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
     }
   }
 
-  let hasUiPages = /\.ui$/i.test(mainEntry);
-  let hasHtmlPages =
-    /\.html?$/i.test(mainEntry) ||
+  const explicitV2Manifest =
     manifest?.format === 'web' ||
     manifest?.format === 'container' ||
     manifest?.engine === 2 ||
+    manifest?.container === true ||
+    Boolean(manifest?.backend) ||
     Boolean(manifest?.ssrEntry) ||
     String(manifest?.backend?.mode ?? '').toLowerCase() === 'ssr';
+  const LEGACY_SOFTN_MARKUP_RE =
+    /<(?:App|logic)\b|<data\b[^>]*>\s*<collection\b|<import\s+[A-Za-z_$][\w$]*\s+from\s*=|^\s*#(?:if|each)\b/im;
+
+  let hasUiPages = /\.ui$/i.test(mainEntry);
+  let hasHtmlPages = /\.html?$/i.test(mainEntry) || explicitV2Manifest;
   let hasPythonVfs = manifest?.runtime === 'python';
   let hasTypeScriptVfs = false;
   let hasJsx = false;
@@ -197,12 +202,20 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
     if (TEXT_EXT_RE.test(lower)) {
       const txt = readClientText(clientFiles[name]);
       allTexts.push(txt);
-      if (lower.endsWith('.ui')) uiTexts.push(txt);
+      if (lower.endsWith('.ui')) {
+        uiTexts.push(txt);
+        if (NEEDS_FULL_JAVASCRIPT_RE.test(txt)) vfsNeedsFullJs = true;
+      }
       if (lower.endsWith('.html') || lower.endsWith('.htm')) {
         htmlPages.push(txt);
+        if (!explicitV2Manifest && LEGACY_SOFTN_MARKUP_RE.test(txt)) {
+          hasUiPages = true;
+          uiTexts.push(txt);
+          if (NEEDS_FULL_JAVASCRIPT_RE.test(txt)) vfsNeedsFullJs = true;
+        }
       } else if (/\.(?:js|mjs|cjs|jsx|ts|tsx|mts|vue|py|logic)$/i.test(lower)) {
         scriptTexts.push(txt);
-        if (/\.(?:js|mjs|jsx|vue)$/i.test(lower) && NEEDS_FULL_JAVASCRIPT_RE.test(txt)) {
+        if (/\.(?:js|mjs|jsx|vue|logic)$/i.test(lower) && NEEDS_FULL_JAVASCRIPT_RE.test(txt)) {
           vfsNeedsFullJs = true;
         }
       }
@@ -300,11 +313,11 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
   const browserBackendReusesFrontendJs = usesBrowserPhpBackend || usesBrowserRustBackend;
   const containerNeedsLiteEngine =
     (hasHtmlPages && containerTiers.has('lite') && !browserBackendReusesFrontendJs) ||
-    (hasUiPages && !anyPagePython);
+    (hasUiPages && !anyPagePython && !vfsNeedsFullJs);
   const containerNeedsTypescriptEngine =
     hasHtmlPages && (containerTiers.has('typescript') || (!remoteHostedBackend && backendRuntime === 'typescript'));
   const needsFullCoreWasm =
-    (hasUiPages && anyPagePython) ||
+    (hasUiPages && (anyPagePython || vfsNeedsFullJs)) ||
     browserBackendUsesCoreWasm ||
     (hasHtmlPages &&
       (containerTiers.has('python') ||

@@ -119,9 +119,9 @@ export function shellTemplate(tags) {
     <div id="root">
       <div id="boot" role="status">
         <span class="wheel" aria-hidden="true"></span><span>{{LOADING_TEXT}}</span>
-        {{SSR_CONTENT}}
       </div>
     </div>
+    <div id="softn-ssr-view">{{SSR_CONTENT}}</div>
     <noscript>This application needs JavaScript enabled.</noscript>
   </body>
 </html>

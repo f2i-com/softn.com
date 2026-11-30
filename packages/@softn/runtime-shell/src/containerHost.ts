@@ -72,11 +72,27 @@ const ownThree = (): Promise<unknown> => import('three');
  * whichever tier asked.
  */
 export function hostedContainerOptions(
-  env: HostEnv | undefined = (import.meta as unknown as { env?: HostEnv }).env
+  env: HostEnv | undefined = (import.meta as unknown as { env?: HostEnv }).env,
+  pageUrl: string | undefined = typeof document !== 'undefined' ? document.baseURI : undefined
 ): Required<Pick<SoftNContainerOptions, 'runtimeUrl' | 'engineWasm' | 'hostThree' | 'frames'>> & Pick<SoftNContainerOptions, 'workerUrl'> {
+  let workerUrl: string | undefined;
+  if (env?.VITE_SOFTN_CONTAINER_WORKER) {
+    const rawWorker = env.VITE_SOFTN_CONTAINER_WORKER.startsWith('/')
+      ? env.VITE_SOFTN_CONTAINER_WORKER
+      : `${(env.BASE_URL ?? './').replace(/\/?$/, '/')}${env.VITE_SOFTN_CONTAINER_WORKER}`;
+    if (pageUrl) {
+      try {
+        workerUrl = new URL(rawWorker, pageUrl).href;
+      } catch {
+        workerUrl = rawWorker;
+      }
+    } else {
+      workerUrl = rawWorker;
+    }
+  }
   return {
-    runtimeUrl: containerRuntimeUrl(env),
-    ...(env?.VITE_SOFTN_CONTAINER_WORKER ? { workerUrl: `${(env.BASE_URL ?? './').replace(/\/?$/, '/')}${env.VITE_SOFTN_CONTAINER_WORKER}` } : {}),
+    runtimeUrl: containerRuntimeUrl(env, pageUrl),
+    ...(workerUrl ? { workerUrl } : {}),
     engineWasm: { javascript: coreEngine, python: coreEngine, 'python-torch': coreEngine },
     hostThree: ownThree,
     frames: pageShowsFrames() ? 'allow' : 'deny',
@@ -132,6 +148,8 @@ export function hostedContainerFiles(
   runtimeUrl: string = containerRuntimeUrl(),
   options?: { backend?: boolean; legacyUi?: boolean }
 ): string[] {
+  const normalizedRuntimeUrl = runtimeUrl.replace(/\/?$/, '/');
+  const fullJsCoveredByOtherTier = tiers.includes('php') || tiers.includes('rust') || tiers.includes('typescript');
   const files = new Set<string>(['container-worker.js']);
   if (options?.legacyUi) {
     files.add('pkg/softn_wasm.js');
@@ -145,11 +163,12 @@ export function hostedContainerFiles(
   }
   for (const tier of tiers) {
     if (CORE_ENGINE_TIERS.has(tier)) {
+      if (tier === 'javascript' && fullJsCoveredByOtherTier) continue;
       files.add(`engines/${container.glueFileFor(tier, CORE_ENGINE_META)}`);
     } else {
       files.add(`engines/${container.engineFileFor(tier)}`);
       files.add(`engines/${container.glueFileFor(tier, null)}`);
     }
   }
-  return [...files].map((file) => runtimeUrl + file);
+  return [...files].map((file) => normalizedRuntimeUrl + file);
 }

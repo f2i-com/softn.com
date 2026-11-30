@@ -51,8 +51,8 @@ pub const ALLOWED_UI_EXTENSIONS: &[&str] = &[
 ];
 
 const VOID_ELEMENTS: &[&str] = &[
-    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
-    "track", "wbr",
+    "area", "base", "br", "col", "embed", "frame", "hr", "img", "input", "link", "meta", "param",
+    "source", "track", "wbr",
 ];
 
 const URL_ATTRS: &[&str] = &[
@@ -1473,6 +1473,40 @@ fn has_non_fragment_url_fn(lower: &str) -> bool {
     false
 }
 
+fn decode_css_escapes_for_svg(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' && i + 1 < chars.len() {
+            let mut j = i + 1;
+            let mut hex = String::new();
+            while j < chars.len() && hex.len() < 6 && chars[j].is_ascii_hexdigit() {
+                hex.push(chars[j]);
+                j += 1;
+            }
+            if !hex.is_empty() {
+                if let Ok(code) = u32::from_str_radix(&hex, 16) {
+                    if let Some(ch) = char::from_u32(code) {
+                        out.push(ch);
+                    }
+                }
+                if j < chars.len() && chars[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                i = j;
+                continue;
+            }
+            out.push(chars[i + 1]);
+            i += 2;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
 fn is_safe_img_svg_data_url(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.len() > 2 * 1024 * 1024 || trimmed.chars().any(|c| c.is_control()) {
@@ -1493,28 +1527,41 @@ fn is_safe_img_svg_data_url(raw: &str) -> bool {
     } else {
         percent_decode_loose(payload)
     };
-    let lower = decode_xml_entities_for_svg(&decoded).to_ascii_lowercase();
-    let lower_no_ns = lower
-        .replace("http://www.w3.org/2000/svg", "")
-        .replace("https://www.w3.org/2000/svg", "")
-        .replace("http://www.w3.org/1999/xlink", "")
-        .replace("http://www.w3.org/1999/xhtml", "")
-        .replace("http://www.w3.org/2000/xmlns/", "")
-        .replace("http://www.w3.org/xml/1998/namespace", "");
-    // Strip control/tab/CR/LF so `java&#x09;script:` cannot split scheme checks
+    let xml_decoded = decode_xml_entities_for_svg(&decoded);
+    let lower = xml_decoded.to_ascii_lowercase();
+    let css_unescaped = decode_css_escapes_for_svg(&xml_decoded).to_ascii_lowercase();
+    let strip_ns = |s: &str| {
+        s.replace("http://www.w3.org/2000/svg", "")
+            .replace("https://www.w3.org/2000/svg", "")
+            .replace("http://www.w3.org/1999/xlink", "")
+            .replace("http://www.w3.org/1999/xhtml", "")
+            .replace("http://www.w3.org/2000/xmlns/", "")
+            .replace("http://www.w3.org/xml/1998/namespace", "")
+    };
+    let lower_no_ns = strip_ns(&lower);
+    let css_no_ns = strip_ns(&css_unescaped);
+    // Strip control/tab/CR/LF so `java&#x09;script:` and CSS escapes cannot split scheme checks
     let compact: String = lower_no_ns
         .chars()
         .filter(|c| !c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
         .collect();
+    let compact_css: String = css_no_ns
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
+        .collect();
+    let has_dangerous_ref = |s: &str| {
+        has_non_fragment_url_fn(s)
+            || s.contains("@import")
+            || s.contains("javascript:")
+            || s.contains("vbscript:")
+            || s.contains("data:")
+            || s.contains("http://")
+            || s.contains("https://")
+            || s.contains("//")
+    };
     if has_forbidden_svg_tag(&lower_no_ns)
-        || has_non_fragment_url_fn(&compact)
-        || compact.contains("@import")
-        || compact.contains("javascript:")
-        || compact.contains("vbscript:")
-        || compact.contains("data:")
-        || compact.contains("http://")
-        || compact.contains("https://")
-        || compact.contains("//")
+        || has_dangerous_ref(&compact)
+        || has_dangerous_ref(&compact_css)
     {
         return false;
     }
@@ -1635,13 +1682,16 @@ mod tests {
             serde_json::json!(["a", 11, "href", "java\tscript:alert(3)", true]),
             serde_json::json!(["a", 11, "href", "\u{0001}javascript:alert(4)", true]),
             serde_json::json!(["e", 12, "img", { "src": "data:image/svg+xml,<svg onbegin=alert(1)/>" }]),
+            serde_json::json!(["e", 13, "img", { "src": "data:image/svg+xml,<svg style='background:u\\72l(https:\\2f\\2f evil.test/x)'/>" }]),
         ];
         let safe = validate_dom_ops(&ops, "index.html", &policy, None);
-        assert_eq!(safe.len(), 2);
+        assert_eq!(safe.len(), 3);
         assert_eq!(safe[0][2], "div");
         assert!(safe[0][3].get("onclick").is_none());
         assert_eq!(safe[0][3]["class"], "ok");
         assert_eq!(safe[1][2], "img");
         assert!(safe[1][3].get("src").is_none());
+        assert_eq!(safe[2][2], "img");
+        assert!(safe[2][3].get("src").is_none());
     }
 }

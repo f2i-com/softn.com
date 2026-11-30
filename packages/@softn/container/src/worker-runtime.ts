@@ -856,6 +856,7 @@ export class ContainerWorkerSession {
   private backendRouting?: BackendRoutingConfig;
   private hasSqlite = false;
   private hasSqliteWorkspace = false;
+  private hasDirectoryStorage = false;
   private maxBundleBytes = 64 * 1024 * 1024;
   private maxSqliteBytes = 64 * 1024 * 1024;
   private bundleService = new BundleBuilderService();
@@ -996,6 +997,7 @@ export class ContainerWorkerSession {
     this.backendRouting = msg.backendRouting;
     this.hasSqlite = Boolean(msg.hasSqlite);
     this.hasSqliteWorkspace = Boolean(msg.hasSqliteWorkspace);
+    this.hasDirectoryStorage = Boolean(msg.hasDirectoryStorage);
     this.maxBundleBytes = Math.min(Math.max(1024 * 1024, msg.limits.maxBundleBytes ?? 64 * 1024 * 1024), 128 * 1024 * 1024);
     this.maxSqliteBytes = Math.min(Math.max(1024 * 1024, msg.limits.sqliteMaxDatabaseBytes ?? 64 * 1024 * 1024), 256 * 1024 * 1024);
     this.bundleService.dispose();
@@ -1402,7 +1404,7 @@ export class ContainerWorkerSession {
         // Legacy SoftN v1 component & VDOM runtime, loaded ONLY for compiled .ui bundles.
         ...(legacyV1Source
           ? [
-              `globalThis.__softnVfsPaths = new Set(${JSON.stringify([...Object.keys(this.textFiles), ...Object.keys(this.binaryFiles)])});`,
+              `globalThis.__softnVfsPaths = new Set(${JSON.stringify([...Object.keys(this.textFiles), ...Object.keys(this.binaryFiles)])}); globalThis.__softnHasDirectoryStorage = ${this.hasDirectoryStorage ? 'true' : 'false'};`,
               legacyV1Source,
             ]
           : []),

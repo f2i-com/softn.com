@@ -66,11 +66,12 @@ export async function loadServedContainerApplication(
   if (total > MAX_CONTAINER_BYTES) {
     throw Error('This app’s files are larger than this host opens in the browser.');
   }
+  const digestParam = pack.digest ? `&v=${encodeURIComponent(pack.digest.slice(0, 12))}` : '';
   for (let at = 0; at < names.length; at += ENTRIES_AT_ONCE) {
     const batch = names.slice(at, at + ENTRIES_AT_ONCE);
     const loaded = await Promise.all(
       batch.map((name) =>
-        fetchBytes(new URL(entryUrl(url.pathname, name), url).href, signal, pack.entries[name], 'default', progress)
+        fetchBytes(new URL(entryUrl(url.pathname, name) + digestParam, url).href, signal, pack.entries[name], 'default', progress)
       )
     );
     batch.forEach((name, i) => {

@@ -88,7 +88,7 @@ async function initInNode(): Promise<SoftnWasmExports> {
 function normalizeRuntimeBaseUrl(runtimeUrl: string): URL {
   const normalized = runtimeUrl.replace(/\/?$/, '/');
   const locHref =
-    typeof globalThis.location?.href === 'string' && !globalThis.location.href.startsWith('blob:')
+    typeof globalThis.location?.href === 'string' && /^https?:/i.test(globalThis.location.href)
       ? globalThis.location.href
       : 'https://app.softn.local/';
   return new URL(normalized, locHref);

@@ -234,3 +234,34 @@ test('Round-7 pruner accuracy: local JS backend keeps core WASM, nested examples
   assert.equal(shouldPruneWebrootAsset('assets/core-runtime/runtime/model-worker.js', aiTorchNeeds), false);
   assert.equal(shouldPruneWebrootAsset('assets/core-runtime/runtime/script-worker.js', aiTorchNeeds), true);
 });
+
+test('Second-pass pruner accuracy: legacy .ui/.logic Intl keeps full core WASM, and legacy markup in .html keeps softn_wasm + guest-legacy-v1', () => {
+  // 1. Classic .ui + .logic using Intl.DateTimeFormat needs full core WASM (zipp-javascript-lite lacks Intl)
+  const uiIntlEntries = sampleWebrootEntries();
+  const uiIntlManifest = { id: 'intl-ui', name: 'Intl UI', main: 'ui/main.ui' };
+  const uiIntlFiles = {
+    'manifest.json': b(JSON.stringify(uiIntlManifest)),
+    'ui/main.ui': b('<logic src="../logic/main.logic" /><App><Text>{label}</Text></App>'),
+    'logic/main.logic': b('const fmt = new Intl.DateTimeFormat("en-AU"); let label = fmt.format(new Date());'),
+  };
+  const { needs: uiIntlNeeds } = pruneHostedRuntimeEntries(uiIntlEntries, uiIntlManifest, uiIntlFiles);
+  assert.equal(uiIntlNeeds.needsFullCoreWasm, true);
+  assert.equal(uiIntlNeeds.containerNeedsLiteEngine, false);
+  assert.ok(uiIntlEntries['webroot/assets/zipp_wasm_bg-AbCd1234.wasm']);
+  assert.ok(uiIntlEntries['webroot/assets/container-runtime/0123456789ab/engines/zipp-python-base.glue.js']);
+  assert.ok(uiIntlEntries['webroot/assets/container-runtime/0123456789ab/pkg/softn_wasm_bg.wasm']);
+  assert.ok(uiIntlEntries['webroot/assets/container-runtime/0123456789ab/worker-chunks/guest-legacy-v1-AbCd1234.js']);
+
+  // 2. Legacy SoftN v1 markup served in an .html entry keeps softn_wasm + guest-legacy-v1
+  const htmlLegacyEntries = sampleWebrootEntries();
+  const htmlLegacyManifest = { id: 'legacy-html', name: 'Legacy HTML', main: 'index.html' };
+  const htmlLegacyFiles = {
+    'manifest.json': b(JSON.stringify(htmlLegacyManifest)),
+    'index.html': b('<logic>let n = 1;</logic><App><Text>{n}</Text></App>'),
+  };
+  const { needs: htmlLegacyNeeds } = pruneHostedRuntimeEntries(htmlLegacyEntries, htmlLegacyManifest, htmlLegacyFiles);
+  assert.equal(htmlLegacyNeeds.hasUiPages, true);
+  assert.ok(htmlLegacyEntries['webroot/assets/container-runtime/0123456789ab/pkg/softn_wasm.js']);
+  assert.ok(htmlLegacyEntries['webroot/assets/container-runtime/0123456789ab/pkg/softn_wasm_bg.wasm']);
+  assert.ok(htmlLegacyEntries['webroot/assets/container-runtime/0123456789ab/worker-chunks/guest-legacy-v1-AbCd1234.js']);
+});

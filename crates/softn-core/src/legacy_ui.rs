@@ -218,7 +218,7 @@ pub fn compile_legacy_ui(
             continue;
         }
         comp_defs.push_str(&format!(
-            "function __ui_comp_{name}(__props) {{\n  const children = __props ? __props.children : null;\n  return {body_expr};\n}}\n"
+            "function __ui_comp_{name}(__props) {{\n  const props = __props || {{}};\n  const children = props.children != null ? props.children : null;\n  return {body_expr};\n}}\n"
         ));
     }
 
@@ -307,9 +307,10 @@ const __vRender = globalThis.__softnUiRender;
 
 function __syncData() {{
 {data_sync}}}
-__syncData();
 
 {logic_code}
+
+__syncData();
 
 const __bindSetters = {{
 {binders}}};
@@ -472,6 +473,12 @@ fn expr_references_ident(haystack: &str, ident: &str) -> bool {
 
 /// Extract top-level mutable variable names (`let` / `var` at brace depth 0) from `.logic` code.
 fn extract_top_level_mutable_vars(logic: &str) -> BTreeSet<String> {
+    extract_top_level_declared_vars(logic, false)
+}
+
+/// Extract top-level declared identifiers at brace/paren/bracket depth 0 from `.logic` code,
+/// accurately skipping line/block comments, regex literals, strings, and template literals.
+fn extract_top_level_declared_vars(logic: &str, include_const_and_fn: bool) -> BTreeSet<String> {
     let mut vars = BTreeSet::new();
     let bytes = logic.as_bytes();
     let len = bytes.len();
@@ -625,7 +632,20 @@ fn extract_top_level_mutable_vars(logic: &str) -> BTreeSet<String> {
                 i += 1;
             }
             let word = &logic[start..i];
-            if word == "let" || word == "var" {
+            if include_const_and_fn && matches!(word, "function" | "class") {
+                while i < len && matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n' | b'*') {
+                    i += 1;
+                }
+                if i < len && is_ident_start(bytes[i]) {
+                    let ns = i;
+                    while i < len && is_ident_char(bytes[i]) {
+                        i += 1;
+                    }
+                    vars.insert(logic[ns..i].to_string());
+                }
+                continue;
+            }
+            if word == "let" || word == "var" || (include_const_and_fn && word == "const") {
                 // Parse comma-separated top-level declarations (`let a = 1, b = 2;`)
                 let mut decl_brace = 0usize;
                 let mut decl_paren = 0usize;
@@ -713,21 +733,7 @@ fn extract_top_level_mutable_vars(logic: &str) -> BTreeSet<String> {
 }
 
 fn logic_declares_var(logic: &str, name: &str) -> bool {
-    for kw in ["let ", "const ", "var ", "function "] {
-        let needle = format!("{kw}{name}");
-        for (idx, _) in logic.match_indices(&needle) {
-            let after = idx + needle.len();
-            let boundary_ok = logic[after..]
-                .chars()
-                .next()
-                .map(|c| !c.is_ascii_alphanumeric() && c != '_' && c != '$')
-                .unwrap_or(true);
-            if boundary_ok {
-                return true;
-            }
-        }
-    }
-    false
+    extract_top_level_declared_vars(logic, true).contains(name)
 }
 
 fn process_ui_file(
@@ -935,13 +941,16 @@ fn extract_quoted_spec(line: &str) -> Option<String> {
     None
 }
 
-/// Strip `// ...` single-line comments in `.ui` markup safely without corrupting quotes or `https://` URLs.
+/// Strip `// ...` single-line comments in `.ui` markup safely without corrupting quotes,
+/// apostrophes in HTML text nodes, or `https://` URLs.
 fn strip_ui_line_comments(src: &str) -> String {
     let bytes = src.as_bytes();
     let len = bytes.len();
     let mut out = String::with_capacity(len);
     let mut i = 0;
     let mut in_quote: Option<u8> = None;
+    let mut in_tag = false;
+    let mut expr_depth = 0usize;
 
     while i < len {
         let b = bytes[i];
@@ -961,11 +970,23 @@ fn strip_ui_line_comments(src: &str) -> String {
             i += ch.len_utf8();
             continue;
         }
-        if b == b'"' || b == b'\'' {
+        if (in_tag || expr_depth > 0) && (b == b'"' || b == b'\'' || b == b'`') {
             in_quote = Some(b);
             out.push(b as char);
             i += 1;
             continue;
+        }
+        if expr_depth == 0 {
+            if b == b'<' && bytes.get(i + 1).is_some_and(|n| n.is_ascii_alphabetic() || *n == b'/' || *n == b'!') {
+                in_tag = true;
+            } else if b == b'>' && in_tag {
+                in_tag = false;
+            }
+        }
+        if b == b'{' {
+            expr_depth += 1;
+        } else if b == b'}' && expr_depth > 0 {
+            expr_depth -= 1;
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
             let prev = if i > 0 { bytes[i - 1] } else { b'\n' };
@@ -985,22 +1006,27 @@ fn strip_ui_line_comments(src: &str) -> String {
 
 fn extract_import_tag(src: &str) -> Option<(String, String, String)> {
     let lower = src.to_ascii_lowercase();
-    let start = lower.find("<import")?;
-    let after = start + 7;
-    if !src[after..]
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_whitespace())
-    {
-        return None;
+    let mut search_from = 0usize;
+    while let Some(rel) = lower[search_from..].find("<import") {
+        let start = search_from + rel;
+        let after = start + 7;
+        if !src[after..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_whitespace())
+        {
+            search_from = after;
+            continue;
+        }
+        let gt = src[after..].find('>')? + after;
+        let raw_attrs = src[after..gt].trim().trim_end_matches('/').trim().to_string();
+        return Some((
+            src[..start].to_string(),
+            raw_attrs,
+            src[gt + 1..].to_string(),
+        ));
     }
-    let gt = src[after..].find('>')? + after;
-    let raw_attrs = src[after..gt].trim().trim_end_matches('/').trim().to_string();
-    Some((
-        src[..start].to_string(),
-        raw_attrs,
-        src[gt + 1..].to_string(),
-    ))
+    None
 }
 
 fn parse_import_attrs(attrs: &str) -> Option<(String, String)> {
@@ -1585,7 +1611,7 @@ impl<'a> UiParser<'a> {
 
         let void_html = matches!(
             raw_tag.to_ascii_lowercase().as_str(),
-            "br" | "hr" | "img" | "input" | "meta" | "link" | "source"
+            "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "param" | "source" | "track" | "wbr"
         );
         let children = if self_closing || void_html || self.depth >= MAX_UI_DEPTH {
             Vec::new()
@@ -1754,7 +1780,14 @@ fn emit_node_expr(node: &UiNode, components: &BTreeSet<String>) -> String {
             children,
         } => {
             if tag == "slot" {
-                return "(typeof __props !== 'undefined' && __props ? __props.children : null)".to_string();
+                let fallback = if children.is_empty() {
+                    "null".to_string()
+                } else {
+                    emit_nodes_expr(children, components)
+                };
+                return format!(
+                    "(typeof __props !== 'undefined' && __props && __props.children != null && (!Array.isArray(__props.children) || __props.children.length > 0) ? __props.children : {fallback})"
+                );
             }
             let tag_js = if components.contains(tag) {
                 format!("__ui_comp_{tag}")
@@ -1779,13 +1812,26 @@ fn emit_node_expr(node: &UiNode, components: &BTreeSet<String>) -> String {
 
             let mut bind_handler: Option<(&'static str, String)> = None;
             if let Some(bvar) = bind {
-                let is_input_bool = tag == "input"
+                let is_input_checkbox = tag == "input"
                     && attrs.iter().any(|(k, v)| {
-                        k == "type"
-                            && matches!(v, AttrVal::Str(s) if s.eq_ignore_ascii_case("checkbox") || s.eq_ignore_ascii_case("radio"))
+                        k == "type" && matches!(v, AttrVal::Str(s) if s.eq_ignore_ascii_case("checkbox"))
                     });
-                let is_bool_ctrl = matches!(tag.as_str(), "Switch" | "Checkbox") || is_input_bool;
-                if is_bool_ctrl {
+                let is_input_radio = tag == "input"
+                    && attrs.iter().any(|(k, v)| {
+                        k == "type" && matches!(v, AttrVal::Str(s) if s.eq_ignore_ascii_case("radio"))
+                    });
+                let is_bool_ctrl = matches!(tag.as_str(), "Switch" | "Checkbox") || is_input_checkbox;
+                if is_input_radio {
+                    let radio_val = attrs.iter().find(|(k, _)| k == "value").map(|(_, v)| match v {
+                        AttrVal::Str(s) => serde_json::to_string(s).unwrap(),
+                        AttrVal::Expr(e) => format!("({e})"),
+                    });
+                    if let Some(rv) = radio_val {
+                        prop_parts.push(format!("\"checked\": (({bvar}) === {rv})"));
+                    } else {
+                        prop_parts.push(format!("\"checked\": Boolean({bvar})"));
+                    }
+                } else if is_bool_ctrl {
                     prop_parts.push(format!("\"checked\": ({bvar})"));
                 } else {
                     prop_parts.push(format!("\"value\": ({bvar})"));
@@ -1800,6 +1846,7 @@ fn emit_node_expr(node: &UiNode, components: &BTreeSet<String>) -> String {
                     "const __v = __ev && __ev.target ? (__ev.target.type === 'checkbox' ? __ev.target.checked : __ev.target.value) : (__ev && __ev.value !== undefined ? __ev.value : __ev); {assign_stmt} __renderUi();"
                 );
                 let bind_ev = if is_bool_ctrl
+                    || is_input_radio
                     || matches!(tag.as_str(), "Select" | "select" | "Controls" | "DPad")
                 {
                     "onChange"
@@ -2034,5 +2081,55 @@ mod tests {
         assert!(compiled.js.contains("\"onChange\": function(__ev)"));
         assert!(compiled.js.contains("\"title\": \"A & B\""));
         assert!(compiled.js.contains("{ if (x < 5) { x++; }; console.log(x); } __renderUi();"));
+    }
+
+    #[test]
+    fn avoids_tdz_and_handles_scope_aware_declares_props_slot_radio_and_apostrophe_comments() {
+        let mut files = BTreeMap::new();
+        files.insert(
+            "manifest.json".to_string(),
+            br#"{"name":"EdgeApp","main":"ui/main.ui"}"#.to_vec(),
+        );
+        files.insert(
+            "ui/Panel.ui".to_string(),
+            br#"<section><h2>{props.title}</h2><slot>Default slot</slot></section>"#.to_vec(),
+        );
+        files.insert(
+            "ui/main.ui".to_string(),
+            br#"<data><collection name="tasks" as="tasks" /></data>
+            <logic>
+              // let storage = null;
+              function helper() { let audio = 1; return audio; }
+              let tasks = [];
+              let choice = "a";
+            </logic>
+            <import Panel from="./Panel.ui" />
+            <App>
+              <p>Don't break</p> // trailing comment after apostrophe
+              <Panel title="Hi" />
+              <input type="radio" value="a" :bind={choice} />
+            </App>"#
+                .to_vec(),
+        );
+        let archive = ContainerArchive::from_raw_entries("edge".into(), files, 500).unwrap();
+        let compiled = compile_legacy_ui(
+            archive.read_text("ui/main.ui").unwrap(),
+            "ui/main.ui",
+            Some(&archive),
+        );
+        // `__syncData();` must come AFTER `let tasks = [];` to avoid TDZ ReferenceError
+        let decl_pos = compiled.js.find("let tasks = [];").unwrap();
+        let sync_pos = compiled.js.find("__syncData();").unwrap();
+        assert!(sync_pos > decl_pos, "expected __syncData() after logic_code");
+        // Commented `// let storage` and local `let audio` must NOT suppress top-level shims
+        assert!(compiled.js.contains("const storage = globalThis.softn.storage;"));
+        assert!(compiled.js.contains("const audio = globalThis.softn.audio;"));
+        // Component exposes `props` alias and `<slot>` fallback
+        assert!(compiled.js.contains("const props = __props || {};"));
+        assert!(compiled.js.contains("\"Default slot\""));
+        // Radio bind compares against value
+        assert!(compiled.js.contains("\"checked\": ((choice) === \"a\")"));
+        // Trailing comment after apostrophe in text node was stripped
+        assert!(!compiled.js.contains("trailing comment after apostrophe"));
     }
 }

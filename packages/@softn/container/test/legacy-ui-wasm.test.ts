@@ -221,4 +221,119 @@ describe('Zero-React Rust/WASM Legacy v1 .ui Execution', () => {
     expect(SOFTN_UI_CSS).toContain('.softn-btn--primary');
     expect(SOFTN_UI_CSS).toContain(':where(button:not([class]))');
   });
+
+  it('forwards global window keydown events (like pressing T in Mine Management) without double-firing on focused inputs', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const handle = await mountSoftNContainer(host, {
+      isolation: 'inline',
+      source: {
+        'manifest.json': JSON.stringify({ name: 'KeyTest', version: '1.0.0', main: 'ui/main.ui' }),
+        'logic/main.logic': `
+          let tabletOpen = false;
+          let hits = 0;
+          function _init() {
+            window.addEventListener('keydown', function(e) {
+              if (e.key === 't' || e.key === 'T') {
+                hits = hits + 1;
+                tabletOpen = !tabletOpen;
+              }
+            });
+          }
+        `,
+        'ui/main.ui': `
+          <logic src="../logic/main.logic" />
+          <App>
+            <Text id="status">{tabletOpen ? 'OPEN' : 'CLOSED'}:{hits}</Text>
+            <Input id="box" />
+          </App>
+        `,
+      },
+    });
+
+    expect(handle.shadowRoot.querySelector('#status')?.textContent).toBe('CLOSED:0');
+
+    // Press 't' while nothing inside Shadow DOM has focus (matches canvas/3D game state)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', code: 'KeyT', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(handle.shadowRoot.querySelector('#status')?.textContent).toBe('OPEN:1');
+
+    // Press 't' while an input inside Shadow DOM dispatches a bubbling event — must fire ONCE, not twice
+    const input = handle.shadowRoot.querySelector('#box input, #box') as HTMLElement | null;
+    expect(input).not.toBeNull();
+    input!.focus();
+    input!.dispatchEvent(new KeyboardEvent('keydown', { key: 't', code: 'KeyT', bubbles: true, composed: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    expect(handle.shadowRoot.querySelector('#status')?.textContent).toBe('CLOSED:2');
+
+    handle.dispose();
+  });
+
+  it('routes legacy softn.storage through backendCall("softnStorage") when hasDirectoryStorage is enabled', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const storageOps: Array<{ op: string; args: unknown }> = [];
+
+    const handle = await mountSoftNContainer(host, {
+      isolation: 'inline',
+      hasDirectoryStorage: true,
+      backendCall: async (name: string, args: unknown) => {
+        if (name === 'softnStorage') {
+          const payload = args as { op: string };
+          storageOps.push({ op: payload.op, args });
+          if (payload.op === 'kvGet') return { value: 'saved-theme' };
+          if (payload.op === 'query') return { records: [{ id: 'r1', collection: 'scores', data: { pts: 99 } }], total: 1, limit: 50, offset: 0 };
+          return { ok: true };
+        }
+        return null;
+      },
+      source: {
+        'manifest.json': JSON.stringify({ name: 'StorageBridge', version: '1.0.0', main: 'ui/main.ui' }),
+        'logic/main.logic': `
+          let loaded = '';
+          let score = 0;
+          async function runStorage() {
+            await softn.storage.kvSet('pref', 'dark');
+            const kvRes = await softn.storage.kvGet('pref');
+            loaded = kvRes && kvRes.value ? kvRes.value : '';
+            const qRes = await softn.storage.query('scores');
+            const rows = qRes && Array.isArray(qRes.records) ? qRes.records : [];
+            score = rows.length > 0 ? rows[0].data.pts : -1;
+          }
+        `,
+        'ui/main.ui': `
+          <logic src="../logic/main.logic" />
+          <App>
+            <Button id="go" @click={runStorage}>Run</Button>
+            <Text id="out">{loaded}:{score}</Text>
+          </App>
+        `,
+      },
+    });
+
+    (handle.shadowRoot.querySelector('#go') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(storageOps.map((o) => o.op)).toEqual(['kvSet', 'kvGet', 'query']);
+    expect(handle.shadowRoot.querySelector('#out')?.textContent).toBe('saved-theme:99');
+    handle.dispose();
+  });
+
+  it('hardens SVG data URLs against CSS-escaped url() and treats loopback hosts as same-site', async () => {
+    const { isSafeSvgDataUrl, sameSite } = await import('../src/sanitize');
+    const badCssEscapeSvg =
+      'data:image/svg+xml,' +
+      encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:u\\72l(https:\\2f\\2f evil.example/a)}</style></svg>');
+    expect(isSafeSvgDataUrl(badCssEscapeSvg)).toBe(false);
+
+    const safeSvg =
+      'data:image/svg+xml,' +
+      encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" fill="red"/></svg>');
+    expect(isSafeSvgDataUrl(safeSvg)).toBe(true);
+
+    expect(sameSite('127.0.0.1', 'localhost')).toBe(true);
+    expect(sameSite('[::1]', '127.0.0.1')).toBe(true);
+    expect(sameSite('app.example.com', 'evil.example.org')).toBe(false);
+  });
 });

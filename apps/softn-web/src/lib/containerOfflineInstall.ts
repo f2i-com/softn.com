@@ -108,7 +108,10 @@ async function performInstall(app: ContainerInstallApp, options: ContainerInstal
   // The folder's files, past the HTTP cache so that each reaches the service worker's route
   // (which answers from its own copy when it has one, and fetches and keeps it when not).
   const fetchFn = options.fetch ?? fetch;
-  const files = hostedContainerFiles(needs.tiers, container, host.runtimeUrl, { backend: Boolean(needs.sqlite) });
+  const files = hostedContainerFiles(needs.tiers, container, host.runtimeUrl, {
+    backend: Boolean(needs.sqlite),
+    legacyUi: Boolean(needs.legacyUi),
+  });
   const fullEngine = usesHostEngine(needs.tiers)
     ? (options.installFullEngine ?? installFullEngine)(signal).then(() => true, () => false)
     : true;
@@ -149,6 +152,7 @@ async function performInstall(app: ContainerInstallApp, options: ContainerInstal
     if (wf.has('jsx')) wantedChunkPrefixes.push('jsx-transform-');
     if (wf.has('worker')) wantedChunkPrefixes.push('guest-worker-scope-');
     if (wf.has('vendors')) wantedChunkPrefixes.push('guest-vendors-');
+    if (needs.legacyUi) wantedChunkPrefixes.push('guest-legacy-v1-');
     for (const m of workerScriptText.matchAll(/["']\.\/(worker-chunks\/[A-Za-z0-9._-]+\.js)["']/g)) {
       const rel = m[1];
       const baseName = rel.slice('worker-chunks/'.length);

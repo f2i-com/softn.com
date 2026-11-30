@@ -2,6 +2,7 @@ import { mountSoftNContainer, SoftNContainerError, type SoftNContainerHandle } f
 import { manifestRunsInContainer } from '@softn/bundle-format/engine';
 import { containerRuntimeUrl } from '@softn/runtime-shell/containerHost';
 import type { Capability } from '@softn/bundle-format/capabilities';
+import { declaredThemeMode } from './appTheme';
 import { createBackendQueue, BACKEND_UNREADABLE } from './backendQueue';
 import {
   buildContainerSource,
@@ -34,6 +35,7 @@ function close() {
   if (closed) return;
   closed = true;
   container?.dispose();
+  container = undefined;
   hostBackend?.dispose();
   hostBackend = undefined;
   store?.dispose();
@@ -115,9 +117,12 @@ window.addEventListener('message', async event => {
     try { ownHost = normalizeHost(new URL(runtimeUrl).hostname); } catch { ownHost = ''; }
     let full: Promise<WebAssembly.Module> | undefined;
     const fullEngine = () => full ??= calls.call('containerEngine', { sha256: zippSource.sha256 }).then(async answer => {
+      if (closed) throw new Error('App closed.');
       const reply = answer as { result?: ArrayBuffer; error?: string };
       if (!(reply?.result instanceof ArrayBuffer)) throw new Error(String(reply?.error || 'The full app engine is unavailable.'));
-      return WebAssembly.compile(reply.result);
+      const compiled = await WebAssembly.compile(reply.result);
+      if (closed) throw new Error('App closed.');
+      return compiled;
     }).catch(err => {
       full = undefined;
       throw err;
@@ -195,7 +200,11 @@ window.addEventListener('message', async event => {
       engineWasm: { javascript: fullEngine, python: pythonEngine, 'python-torch': pythonEngine },
       hostThree: () => import('three'), permissionMode: 'deny', permissionsOverride: permissions,
       initialGrantedCapabilities: grantedCaps, downloads: allowFiles ? 'ask' : 'deny',
-      theme: data.dark === true ? 'dark' : 'light',
+      theme: (() => {
+        const declared = declaredThemeMode(parsedManifest) ?? (parsedManifest && typeof parsedManifest === 'object' ? (parsedManifest as { theme?: unknown }).theme : undefined);
+        if (declared === 'light' || declared === 'dark') return declared;
+        return data.dark === true ? 'dark' : 'light';
+      })(),
       // Uploads, the app's own routes and FormLogic's page calls (wallet, listening, offers).
       backendCall: frameBackendCall((action, input) => calls.call(action, input)),
       onConsole: (level, text) => {

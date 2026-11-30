@@ -388,6 +388,233 @@ fn parse_named_list(clause: &str) -> Vec<(String, String)> {
     out
 }
 
+fn collect_pattern_bindings(bytes: &[u8], start: usize, end_limit: usize, out: &mut Vec<String>) -> usize {
+    let mut i = skip_ws_and_comments(bytes, start);
+    if i >= end_limit {
+        return i;
+    }
+    let b = bytes[i];
+    if is_ident_start(b) {
+        if let Some((ident, ident_end)) = read_ident(bytes, i) {
+            if !out.iter().any(|n| n == ident) {
+                out.push(ident.to_string());
+            }
+            return ident_end;
+        }
+    } else if b == b'{' {
+        i += 1;
+        while i < end_limit {
+            i = skip_ws_and_comments(bytes, i);
+            if i >= end_limit {
+                break;
+            }
+            if bytes[i] == b'}' {
+                return i + 1;
+            }
+            if bytes[i] == b',' {
+                i += 1;
+                continue;
+            }
+            if bytes[i] == b'.' && bytes.get(i + 1) == Some(&b'.') && bytes.get(i + 2) == Some(&b'.') {
+                i = collect_pattern_bindings(bytes, i + 3, end_limit, out);
+                continue;
+            }
+            // Skip computed key `[expr]` or string key or ident key
+            let mut key_ident: Option<String> = None;
+            if bytes[i] == b'[' {
+                let mut depth = 1usize;
+                i += 1;
+                while i < end_limit && depth > 0 {
+                    match bytes[i] {
+                        b'[' => depth += 1,
+                        b']' => depth -= 1,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+            } else if bytes[i] == b'"' || bytes[i] == b'\'' {
+                if let Some((_, send)) = read_js_string(bytes, i) {
+                    i = send;
+                } else {
+                    break;
+                }
+            } else if let Some((k, kend)) = read_ident(bytes, i) {
+                key_ident = Some(k.to_string());
+                i = kend;
+            } else {
+                i += 1;
+                continue;
+            }
+            i = skip_ws_and_comments(bytes, i);
+            if i < end_limit && bytes[i] == b':' {
+                i = collect_pattern_bindings(bytes, i + 1, end_limit, out);
+            } else if let Some(k) = key_ident {
+                if !out.iter().any(|n| n == &k) {
+                    out.push(k);
+                }
+            }
+            // Skip optional `= defaultExpr` until `,` or `}` at depth 0
+            i = skip_ws_and_comments(bytes, i);
+            if i < end_limit && bytes[i] == b'=' {
+                i += 1;
+                let (mut dp, mut db, mut dk) = (0usize, 0usize, 0usize);
+                while i < end_limit {
+                    match bytes[i] {
+                        b',' | b'}' if dp == 0 && db == 0 && dk == 0 => break,
+                        b'(' => dp += 1,
+                        b')' => dp = dp.saturating_sub(1),
+                        b'{' => db += 1,
+                        b'}' => db = db.saturating_sub(1),
+                        b'[' => dk += 1,
+                        b']' => dk = dk.saturating_sub(1),
+                        b'"' | b'\'' => {
+                            if let Some((_, send)) = read_js_string(bytes, i) {
+                                i = send;
+                                continue;
+                            }
+                        }
+                        b'`' => {
+                            i = skip_template_literal(bytes, i);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+            }
+        }
+        return i;
+    } else if b == b'[' {
+        i += 1;
+        while i < end_limit {
+            i = skip_ws_and_comments(bytes, i);
+            if i >= end_limit {
+                break;
+            }
+            if bytes[i] == b']' {
+                return i + 1;
+            }
+            if bytes[i] == b',' {
+                i += 1;
+                continue;
+            }
+            if bytes[i] == b'.' && bytes.get(i + 1) == Some(&b'.') && bytes.get(i + 2) == Some(&b'.') {
+                i += 3;
+            }
+            i = collect_pattern_bindings(bytes, i, end_limit, out);
+            i = skip_ws_and_comments(bytes, i);
+            if i < end_limit && bytes[i] == b'=' {
+                i += 1;
+                let (mut dp, mut db, mut dk) = (0usize, 0usize, 0usize);
+                while i < end_limit {
+                    match bytes[i] {
+                        b',' | b']' if dp == 0 && db == 0 && dk == 0 => break,
+                        b'(' => dp += 1,
+                        b')' => dp = dp.saturating_sub(1),
+                        b'{' => db += 1,
+                        b'}' => db = db.saturating_sub(1),
+                        b'[' => dk += 1,
+                        b']' => dk = dk.saturating_sub(1),
+                        b'"' | b'\'' => {
+                            if let Some((_, send)) = read_js_string(bytes, i) {
+                                i = send;
+                                continue;
+                            }
+                        }
+                        b'`' => {
+                            i = skip_template_literal(bytes, i);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+            }
+        }
+        return i;
+    }
+    i
+}
+
+fn collect_var_decl_bindings(bytes: &[u8], start: usize) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut i = start;
+    let len = bytes.len();
+    loop {
+        i = collect_pattern_bindings(bytes, i, len, &mut names);
+        // Advance past optional `= initExpr` to `,` or `;` / newline at depth 0
+        let (mut dp, mut db, mut dk) = (0usize, 0usize, 0usize);
+        let mut saw_eq = false;
+        while i < len {
+            let b = bytes[i];
+            if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+                i += 2;
+                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(len);
+                continue;
+            }
+            if b == b'"' || b == b'\'' {
+                if let Some((_, send)) = read_js_string(bytes, i) {
+                    i = send;
+                    continue;
+                }
+            }
+            if b == b'`' {
+                i = skip_template_literal(bytes, i);
+                continue;
+            }
+            if dp == 0 && db == 0 && dk == 0 {
+                if b == b',' {
+                    i += 1;
+                    break;
+                }
+                if b == b';' {
+                    return names;
+                }
+                if b == b'\n' && !saw_eq {
+                    return names;
+                }
+                if b == b'=' {
+                    saw_eq = true;
+                }
+                // Newline after initializer ends declaration unless next non-ws token is a continuation operator
+                if b == b'\n' && saw_eq {
+                    let next = skip_ws_and_comments(bytes, i + 1);
+                    let continues = matches!(
+                        bytes.get(next),
+                        Some(b'.' | b'?' | b':' | b'+' | b'-' | b'*' | b'/' | b'&' | b'|' | b',')
+                    );
+                    if !continues {
+                        return names;
+                    }
+                }
+            }
+            match b {
+                b'(' => dp += 1,
+                b')' => dp = dp.saturating_sub(1),
+                b'{' => db += 1,
+                b'}' => db = db.saturating_sub(1),
+                b'[' => dk += 1,
+                b']' => dk = dk.saturating_sub(1),
+                _ => {}
+            }
+            i += 1;
+        }
+        if i >= len {
+            break;
+        }
+    }
+    names
+}
+
 /// Transform an ES module into a `__softnRegisterModule` factory body.
 ///
 /// The emitted body assumes parameters `(__require, __exports, __meta, __importDynamic)` are in scope.
@@ -399,7 +626,7 @@ pub fn transform_es_module(source: &str, module_url: &str) -> TransformedModule 
     let mut has_dynamic_import = false;
     let mut brace_depth: usize = 0;
     let mut dep_counter: usize = 0;
-    let mut deferred_exports: Vec<String> = Vec::new();
+    let mut deferred_exports: Vec<(String, String)> = Vec::new();
     let mut prev_tok = String::new();
     let mut i = 0;
 
@@ -496,12 +723,45 @@ pub fn transform_es_module(source: &str, module_url: &str) -> TransformedModule 
                         }
                     }
 
-                    // Dynamic `import(...)`
+                    // Dynamic `import(...)` — skip class/object method definitions like `import(data) { ... }`
                     if bytes.get(next) == Some(&b'(') {
-                        has_dynamic_import = true;
-                        out.push_str("__importDynamic(");
-                        i = next + 1;
-                        continue;
+                        let is_method_def = {
+                            let mut p = next + 1;
+                            let mut pdepth = 1usize;
+                            while p < bytes.len() && pdepth > 0 {
+                                match bytes[p] {
+                                    b'(' => pdepth += 1,
+                                    b')' => pdepth -= 1,
+                                    b'"' | b'\'' | b'`' => {
+                                        let q = bytes[p];
+                                        p += 1;
+                                        while p < bytes.len() {
+                                            if bytes[p] == b'\\' {
+                                                p = (p + 2).min(bytes.len());
+                                            } else if bytes[p] == q {
+                                                break;
+                                            } else {
+                                                p += 1;
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                                p += 1;
+                            }
+                            let after_rparen = skip_ws_and_comments(bytes, p);
+                            bytes.get(after_rparen) == Some(&b'{')
+                                && matches!(
+                                    prev_tok.as_str(),
+                                    "" | "{" | "}" | ";" | "," | "async" | "static" | "get" | "set" | "*"
+                                )
+                        };
+                        if !is_method_def {
+                            has_dynamic_import = true;
+                            out.push_str("__importDynamic(");
+                            i = next + 1;
+                            continue;
+                        }
                     }
 
                     // Top-level static `import ...`
@@ -555,6 +815,41 @@ pub fn transform_es_module(source: &str, module_url: &str) -> TransformedModule 
                     // `export default ...`
                     if let Some(("default", after_def)) = read_ident(bytes, next) {
                         let body_start = skip_ws_and_comments(bytes, after_def);
+                        // Preserve local binding for `export default [async] function Name` / `export default class Name`
+                        if let Some((first_kw, first_end)) = read_ident(bytes, body_start) {
+                            let mut decl_name_pos: Option<usize> = None;
+                            if first_kw == "async" {
+                                let p = skip_ws_and_comments(bytes, first_end);
+                                if let Some(("function", fn_end)) = read_ident(bytes, p) {
+                                    let mut np = skip_ws_and_comments(bytes, fn_end);
+                                    if bytes.get(np) == Some(&b'*') {
+                                        np = skip_ws_and_comments(bytes, np + 1);
+                                    }
+                                    decl_name_pos = Some(np);
+                                }
+                            } else if first_kw == "function" {
+                                let mut np = skip_ws_and_comments(bytes, first_end);
+                                if bytes.get(np) == Some(&b'*') {
+                                    np = skip_ws_and_comments(bytes, np + 1);
+                                }
+                                decl_name_pos = Some(np);
+                            } else if first_kw == "class" {
+                                decl_name_pos = Some(skip_ws_and_comments(bytes, first_end));
+                            }
+                            if let Some(np) = decl_name_pos {
+                                if let Some((local_name, _)) = read_ident(bytes, np) {
+                                    if !matches!(local_name, "extends") {
+                                        out.push_str(&source[body_start..np]);
+                                        if !deferred_exports.iter().any(|(exp, _)| exp == "default") {
+                                            deferred_exports.push(("default".to_string(), local_name.to_string()));
+                                        }
+                                        prev_tok = first_kw.to_string();
+                                        i = np;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
                         out.push_str("__exports.default = ");
                         i = body_start;
                         continue;
@@ -641,7 +936,22 @@ pub fn transform_es_module(source: &str, module_url: &str) -> TransformedModule 
                             i = next;
                             continue;
                         }
-                        if matches!(decl_kw, "async" | "function" | "class" | "const" | "let" | "var") {
+                        if matches!(decl_kw, "const" | "let" | "var") {
+                            let name_pos = skip_ws_and_comments(bytes, decl_end);
+                            let bindings = collect_var_decl_bindings(bytes, name_pos);
+                            if !bindings.is_empty() {
+                                out.push_str(&source[next..name_pos]);
+                                for bname in bindings {
+                                    if !deferred_exports.iter().any(|(exp, _)| exp == &bname) {
+                                        deferred_exports.push((bname.clone(), bname));
+                                    }
+                                }
+                                prev_tok = decl_kw.to_string();
+                                i = name_pos;
+                                continue;
+                            }
+                        }
+                        if matches!(decl_kw, "async" | "function" | "class") {
                             let mut name_pos = skip_ws_and_comments(bytes, decl_end);
                             if decl_kw == "async" {
                                 if let Some(("function", fn_end)) = read_ident(bytes, name_pos) {
@@ -654,8 +964,8 @@ pub fn transform_es_module(source: &str, module_url: &str) -> TransformedModule 
                             if let Some((decl_name, _)) = read_ident(bytes, name_pos) {
                                 // Emit declaration directly and schedule export binding out-of-band (never in-band comment sentinel!)
                                 out.push_str(&source[next..name_pos]);
-                                if !deferred_exports.iter().any(|n| n == decl_name) {
-                                    deferred_exports.push(decl_name.to_string());
+                                if !deferred_exports.iter().any(|(exp, _)| exp == decl_name) {
+                                    deferred_exports.push((decl_name.to_string(), decl_name.to_string()));
                                 }
                                 prev_tok = decl_kw.to_string();
                                 i = name_pos;
@@ -680,12 +990,12 @@ pub fn transform_es_module(source: &str, module_url: &str) -> TransformedModule 
         i += ch.len_utf8();
     }
 
-    // Attach deferred live getters for `export const/let/function/class` at module end
+    // Attach deferred live getters for `export const/let/function/class` and named `export default function/class` at module end
     let mut deferred_getters = String::new();
-    for name in &deferred_exports {
+    for (export_name, local_name) in &deferred_exports {
         deferred_getters.push_str(&format!(
-            "try {{ Object.defineProperty(__exports, {}, {{ enumerable: true, configurable: true, get: function() {{ return {name}; }} }}); }} catch(_) {{}}\n",
-            serde_json::to_string(name).unwrap()
+            "try {{ Object.defineProperty(__exports, {}, {{ enumerable: true, configurable: true, get: function() {{ return {local_name}; }} }}); }} catch(_) {{}}\n",
+            serde_json::to_string(export_name).unwrap()
         ));
     }
 
@@ -872,5 +1182,31 @@ mod tests {
         assert!(!res.code.contains("return alert(1)"));
         assert!(!res.code.contains("/* module: https://app.softn.local/a*/alert(1)"));
         assert!(res.code.contains("Object.defineProperty(__exports, \"ok\""));
+    }
+
+    #[test]
+    fn preserves_import_method_named_default_and_multi_or_destructured_exports() {
+        let src = r#"
+            class Store {
+                import(data) { return data; }
+            }
+            export default function App() { return 1; }
+            App.displayName = 'App';
+            export const a = 1, b = 2;
+            export const { x, y: z } = { x: 10, y: 20 };
+            export const [first, ...rest] = [1, 2, 3];
+        "#;
+        let res = transform_es_module(src, "https://app.softn.local/store.js");
+        assert!(res.code.contains("import(data) { return data; }"), "got: {}", res.code);
+        assert!(!res.code.contains("__importDynamic(data)"), "got: {}", res.code);
+        assert!(res.code.contains("function App() { return 1; }"), "got: {}", res.code);
+        assert!(res.code.contains("Object.defineProperty(__exports, \"default\", { enumerable: true, configurable: true, get: function() { return App; }"), "got: {}", res.code);
+        for name in ["a", "b", "x", "z", "first", "rest"] {
+            assert!(
+                res.code.contains(&format!("Object.defineProperty(__exports, \"{name}\"")),
+                "missing export {name} in: {}",
+                res.code
+            );
+        }
     }
 }

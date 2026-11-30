@@ -565,9 +565,13 @@ final class Pages
         $preloadBundle = is_string($cfg['bundle'] ?? null) && $cfg['bundle'] !== ''
             ? '    <link rel="preload" href="' . $e($cfg['bundle']) . '" as="fetch" crossorigin="anonymous" fetchpriority="high" />' . "\n"
             : '';
-        $isWebContainer = ($prerender['sourceType'] ?? '') === 'html'
-            || ($prerender['sourceType'] ?? '') === 'ssr-backend'
-            || (is_string($row['backend_runtime'] ?? null) && trim($row['backend_runtime']) !== '');
+        $bundleMode = $prerender['bundleMode'] ?? null;
+        $isWebContainer = $bundleMode === 'web'
+            || ($bundleMode === null && (
+                ($prerender['sourceType'] ?? '') === 'html'
+                || ($prerender['sourceType'] ?? '') === 'ssr-backend'
+                || (is_string($row['backend_runtime'] ?? null) && trim($row['backend_runtime']) !== '')
+            ));
         $preloadEngines = self::preloadContainerEngineLinks($row, $cfg, $e, $prerender['engineTier'] ?? null, $isWebContainer);
         // The shell draws its boot screen dark, the `theme` above. An app
         // whose project declares light is drawn light whatever that theme
@@ -857,6 +861,7 @@ final class Pages
                 $cached = [
                     'runtimeBase' => $safePath($decoded['runtimeBase']) ?? '',
                     'wasmKernelUrl' => $safePath($decoded['wasmKernelUrl'] ?? null),
+                    'legacyUiChunkUrl' => $safePath($decoded['legacyUiChunkUrl'] ?? null),
                     'fullEngineUrl' => $safePath($decoded['fullEngineUrl'] ?? null),
                     'containerMountUrl' => $safePath($decoded['containerMountUrl'] ?? null),
                 ];
@@ -864,16 +869,20 @@ final class Pages
             }
         }
         $runtimeBase = '';
+        $wasmKernelUrl = null;
         $sharedDir = $docRoot . '/shared/container-runtime';
         if (is_dir($sharedDir)) {
             foreach (scandir($sharedDir) ?: [] as $entry) {
                 if (preg_match('/^[0-9a-f]{12}$/', $entry) === 1 && is_dir("$sharedDir/$entry/engines")) {
                     $runtimeBase = "/shared/container-runtime/$entry/engines/";
+                    if (is_file("$sharedDir/$entry/pkg/softn_wasm_bg.wasm")) {
+                        $wasmKernelUrl = "/shared/container-runtime/$entry/pkg/softn_wasm_bg.wasm";
+                    }
                     break;
                 }
             }
         }
-        $cached = ['runtimeBase' => $runtimeBase, 'wasmKernelUrl' => null, 'fullEngineUrl' => null, 'containerMountUrl' => null];
+        $cached = ['runtimeBase' => $runtimeBase, 'wasmKernelUrl' => $wasmKernelUrl, 'legacyUiChunkUrl' => null, 'fullEngineUrl' => null, 'containerMountUrl' => null];
         return $cached;
     }
 
@@ -898,13 +907,18 @@ final class Pages
         $out = '';
 
         // Preload `@softn/container/mount` chunk in parallel with `bundle.softn` for v2 apps,
-        // and preload `pkg/softn_wasm_bg.wasm` for legacy `.ui` apps compiled in WASM.
+        // and preload `legacy-ui-*.js` + `pkg/softn_wasm_bg.wasm` for legacy `.ui` apps compiled in WASM.
         if ($isWebContainer && is_string($manifest['containerMountUrl']) && $manifest['containerMountUrl'] !== '') {
             $out .= '    <link rel="modulepreload" crossorigin href="' . $e($manifest['containerMountUrl']) . '" />' . "\n";
         }
-        if (!$isWebContainer && is_string($manifest['wasmKernelUrl'] ?? null) && $manifest['wasmKernelUrl'] !== '') {
-            if (is_file($docRoot . $manifest['wasmKernelUrl'])) {
-                $out .= '    <link rel="preload" href="' . $e($manifest['wasmKernelUrl']) . '" as="fetch" crossorigin="anonymous" />' . "\n";
+        if (!$isWebContainer) {
+            if (is_string($manifest['legacyUiChunkUrl'] ?? null) && $manifest['legacyUiChunkUrl'] !== '') {
+                $out .= '    <link rel="modulepreload" crossorigin href="' . $e($manifest['legacyUiChunkUrl']) . '" />' . "\n";
+            }
+            if (is_string($manifest['wasmKernelUrl'] ?? null) && $manifest['wasmKernelUrl'] !== '') {
+                if (is_file($docRoot . $manifest['wasmKernelUrl'])) {
+                    $out .= '    <link rel="preload" href="' . $e($manifest['wasmKernelUrl']) . '" as="fetch" crossorigin="anonymous" />' . "\n";
+                }
             }
         }
 

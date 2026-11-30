@@ -34,13 +34,19 @@ const TONE_MAP = {
 const SKY_COLORS = { day: '#7db7e8', dusk: '#3a2c4a', night: '#090f1e', dawn: '#6d506b', overcast: '#64748b' };
 const VALID_ROT_ORDERS = new Set(['XYZ', 'YXZ', 'ZXY', 'ZYX', 'YZX', 'XZY']);
 
+function finiteNum(x, d) {
+  if (x === null || x === undefined || x === '') return d;
+  const n = Number(x);
+  return Number.isFinite(n) ? n : d;
+}
+
 function vec3(v, dx = 0, dy = 0, dz = 0) {
   if (!v) return [dx, dy, dz];
-  if (Array.isArray(v)) return [Number(v[0]) || dx, Number(v[1]) || dy, Number(v[2]) || dz];
+  if (Array.isArray(v)) return [finiteNum(v[0], dx), finiteNum(v[1], dy), finiteNum(v[2], dz)];
   return [
-    v.x != null ? Number(v.x) : dx,
-    v.y != null ? Number(v.y) : dy,
-    v.z != null ? Number(v.z) : dz,
+    finiteNum(v.x, dx),
+    finiteNum(v.y, dy),
+    finiteNum(v.z, dz),
   ];
 }
 
@@ -384,22 +390,73 @@ function numbersPerCopy(values, count) {
   return values.length >= count * 3 ? 3 : 1;
 }
 
+function hashNumArray(arr) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < arr.length; i++) {
+    const v = Math.round((Number(arr[i]) || 0) * 1000) | 0;
+    h = Math.imul(h ^ (v & 0xff), 16777619);
+    h = Math.imul(h ^ ((v >> 8) & 0xff), 16777619);
+    h = Math.imul(h ^ ((v >> 16) & 0xff), 16777619);
+    h = Math.imul(h ^ ((v >> 24) & 0xff), 16777619);
+  }
+  return h >>> 0;
+}
+
+function hashInstObjects(arr) {
+  let h = 2166136261 >>> 0;
+  const mix = (n) => {
+    const v = Math.round((Number(n) || 0) * 1000) | 0;
+    h = Math.imul(h ^ v, 16777619);
+  };
+  const mixStr = (s) => {
+    if (!s) return;
+    const str = String(s);
+    for (let j = 0; j < str.length; j++) h = Math.imul(h ^ str.charCodeAt(j), 16777619);
+  };
+  for (let i = 0; i < arr.length; i++) {
+    const it = arr[i];
+    if (!it || typeof it !== 'object') { mix(it); continue; }
+    const [px, py, pz] = vec3(it.position || it);
+    mix(px); mix(py); mix(pz);
+    if (it.rotation) { const [rx, ry, rz] = vec3(it.rotation); mix(rx); mix(ry); mix(rz); }
+    if (it.scale != null) {
+      if (typeof it.scale === 'number') mix(it.scale);
+      else { const [sx, sy, sz] = vec3(it.scale, 1, 1, 1); mix(sx); mix(sy); mix(sz); }
+    }
+    if (it.color) mixStr(it.color);
+  }
+  return h >>> 0;
+}
+
 function instancedSig(spec) {
   const arr = Array.isArray(spec.instances) ? spec.instances : [];
   const pal = Array.isArray(spec.palette) ? spec.palette : [];
   const rots = Array.isArray(spec.instanceRotations) ? spec.instanceRotations : [];
   const scs = Array.isArray(spec.instanceScales) ? spec.instanceScales : [];
   const n = arr.length;
-  const mid = n > 8 ? arr[Math.floor(n / 2)] : 0;
-  return `${spec.shape || 'box'}|${spec.width}|${spec.height}|${spec.depth}|${spec.radius}|${spec.texture || ''}|${spec.color || ''}|${n}|${pal.length}|${rots.length}|${scs.length}|${arr[0]}|${mid}|${arr[n - 1]}|${spec.emissiveIntensity ?? ''}`;
+  const rev = spec.revision ?? spec.version ?? '';
+  const dataHash = n > 0
+    ? (typeof arr[0] === 'number' ? hashNumArray(arr) : hashInstObjects(arr))
+    : 0;
+  const rotHash = rots.length > 0 ? hashNumArray(rots) : 0;
+  const scHash = scs.length > 0 ? hashNumArray(scs) : 0;
+  const palStr = pal.length > 0 ? pal.join(',') : '';
+  return `${spec.shape || 'box'}|${spec.width}|${spec.height}|${spec.depth}|${spec.radius}|${spec.texture || ''}|${spec.textureUrl || ''}|${spec.color || ''}|${n}|${rev}|${dataHash}|${palStr}|${rots.length}:${rotHash}|${scs.length}:${scHash}|${spec.emissiveIntensity ?? ''}|${spec.blending || ''}|${spec.opacity ?? ''}`;
 }
 
 function applyAppearance(root, appearance) {
   if (!root || !appearance || typeof appearance !== 'object') return;
   const colors = appearance.colors;
-  if (!colors || typeof colors !== 'object') return;
+  if (!colors || typeof colors !== 'object' || Object.keys(colors).length === 0) return;
   root.traverse((node) => {
     if (!node.isMesh || !node.material) return;
+    // Clone shared cached template materials lazily before mutating so other instances are unaffected
+    if (node.userData?.sharedMat) {
+      node.material = Array.isArray(node.material)
+        ? node.material.map((m) => (m?.clone ? m.clone() : m))
+        : (node.material.clone ? node.material.clone() : node.material);
+      node.userData.sharedMat = false;
+    }
     const mats = Array.isArray(node.material) ? node.material : [node.material];
     for (const m of mats) {
       if (m && m.name && colors[m.name] && m.color) {
@@ -414,6 +471,12 @@ function setAttachedRenderState(root, attached) {
     if (attached) {
       node.renderOrder = 1000;
       if (node.isMesh && node.material) {
+        if (node.userData?.sharedMat) {
+          node.material = Array.isArray(node.material)
+            ? node.material.map((m) => (m?.clone ? m.clone() : m))
+            : (node.material.clone ? node.material.clone() : node.material);
+          node.userData.sharedMat = false;
+        }
         const mats = Array.isArray(node.material) ? node.material : [node.material];
         for (const m of mats) {
           if (!m) continue;
@@ -429,6 +492,9 @@ function setAttachedRenderState(root, attached) {
 
 function disposeTree(root, includeSharedGeom = false) {
   root.traverse((node) => {
+    if (node.isInstancedMesh && typeof node.dispose === 'function') {
+      try { node.dispose(); } catch {}
+    }
     if (node.geometry && (includeSharedGeom || !node.userData?.sharedGeom)) {
       try { node.geometry.dispose(); } catch {}
     }
@@ -500,6 +566,17 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
     wrap.appendChild(msg);
     return { update() {}, updateStatic() {}, dispose() {} };
   }
+
+  let contextLost = false;
+  const onContextLost = (ev) => {
+    ev.preventDefault();
+    contextLost = true;
+  };
+  const onContextRestored = () => {
+    contextLost = false;
+  };
+  canvas.addEventListener('webglcontextlost', onContextLost, false);
+  canvas.addEventListener('webglcontextrestored', onContextRestored, false);
 
   let lastPixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
   renderer.setPixelRatio(lastPixelRatio);
@@ -714,6 +791,15 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
       }
     }
 
+    const alphaMapUrl = m.alphaMap ?? spec.alphaMap;
+    if (alphaMapUrl && typeof alphaMapUrl === 'string') {
+      const am = getUrlTexture(alphaMapUrl, rep);
+      if (am) {
+        mat.alphaMap = am;
+        mat.transparent = true;
+      }
+    }
+
     const alphaTestVal = m.alphaTest ?? spec.alphaTest;
     if (alphaTestVal != null && Number(alphaTestVal) > 0) {
       mat.alphaTest = Number(alphaTestVal);
@@ -730,6 +816,23 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
       mat.opacity = Number(op);
     } else if (m.transparent ?? spec.transparent) {
       mat.transparent = true;
+    }
+    const blendVal = String(m.blending ?? spec.blending ?? '').toLowerCase();
+    if (blendVal === 'additive') {
+      mat.blending = THREE.AdditiveBlending;
+      mat.transparent = true;
+    } else if (blendVal === 'subtractive') {
+      mat.blending = THREE.SubtractiveBlending;
+      mat.transparent = true;
+    } else if (blendVal === 'multiply') {
+      mat.blending = THREE.MultiplyBlending;
+      mat.transparent = true;
+    }
+    if ((m.depthWrite ?? spec.depthWrite) !== undefined) {
+      mat.depthWrite = Boolean(m.depthWrite ?? spec.depthWrite);
+    }
+    if ((m.depthTest ?? spec.depthTest) !== undefined) {
+      mat.depthTest = Boolean(m.depthTest ?? spec.depthTest);
     }
     if (m.doubleSided || spec.doubleSided || m.side === 'double' || spec.side === 'double' || String(spec.type).toLowerCase() === 'plane') {
       mat.side = THREE.DoubleSide;
@@ -774,9 +877,9 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
           _instQuat.identity();
         }
         if (sizes === 3) {
-          _instScale.set(Number(scs[i * 3]) || 1, Number(scs[i * 3 + 1]) || 1, Number(scs[i * 3 + 2]) || 1);
+          _instScale.set(finiteNum(scs[i * 3], 1), finiteNum(scs[i * 3 + 1], 1), finiteNum(scs[i * 3 + 2], 1));
         } else if (sizes === 1) {
-          _instScale.setScalar(Number(scs[i]) || 1);
+          _instScale.setScalar(finiteNum(scs[i], 1));
         } else {
           _instScale.set(1, 1, 1);
         }
@@ -837,6 +940,7 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
     }
     geom.setDrawRange(0, Math.floor(pos.length / 3));
     const spriteTex = getParticleSprite(spec.particleShape);
+    const blendVal = String(spec.blending || '').toLowerCase();
     const mat = new THREE.PointsMaterial({
       size: Number(spec.particleSize) || 0.08,
       color: cols ? 0xffffff : new THREE.Color(spec.color || '#ffffff'),
@@ -844,11 +948,14 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
       map: spriteTex || null,
       transparent: true,
       opacity: spec.opacity != null ? Number(spec.opacity) : 0.75,
-      depthWrite: false,
+      depthWrite: spec.depthWrite != null ? !!spec.depthWrite : false,
+      depthTest: spec.depthTest != null ? !!spec.depthTest : true,
+      blending: blendVal === 'additive' ? THREE.AdditiveBlending : blendVal === 'multiply' ? THREE.MultiplyBlending : THREE.NormalBlending,
       sizeAttenuation: true,
       fog: spec.fog !== false,
     });
     const pts = new THREE.Points(geom, mat);
+    if (spec.renderOrder != null && Number.isFinite(Number(spec.renderOrder))) pts.renderOrder = Number(spec.renderOrder);
     pts.userData.softnObjectId = rootId;
     pts.userData.particleShape = spec.particleShape || 'square';
     pts.frustumCulled = false;
@@ -934,6 +1041,7 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
     const mesh = new THREE.Mesh(buildGeometry(spec), buildMaterial(spec));
     mesh.castShadow = !!spec.castShadow;
     mesh.receiveShadow = !!spec.receiveShadow;
+    if (spec.renderOrder != null && Number.isFinite(Number(spec.renderOrder))) mesh.renderOrder = Number(spec.renderOrder);
     mesh.userData.softnObjectId = rootId;
     return mesh;
   }
@@ -1142,6 +1250,8 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
             light.castShadow = true;
             const sz = Math.min(2048, Number(l.shadowMapSize) || 1024);
             light.shadow.mapSize.set(sz, sz);
+            if (Number(l.shadowNear) > 0) light.shadow.camera.near = Number(l.shadowNear);
+            if (Number(l.shadowFar) > light.shadow.camera.near) light.shadow.camera.far = Number(l.shadowFar);
             light.shadow.bias = l.shadowBias != null ? Number(l.shadowBias) : -0.0005;
           }
           lightGroup.add(light.target);
@@ -1383,14 +1493,52 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
       const curInstSig = t === 'instanced' ? instancedSig(spec) : null;
       // Only rebuild geometry/material when topology or texture changes;
       // update color, emissive, emissiveIntensity, and opacity IN PLACE on existing meshes!
-      const isSimplePrim = t !== 'model' && t !== 'instanced' && t !== 'particles' && t !== 'group' && !Array.isArray(spec.children);
+      const isGroupSpec = t === 'group' || Array.isArray(spec.children);
+      const isSimplePrim = t !== 'model' && t !== 'instanced' && t !== 'particles' && !isGroupSpec;
       const matObj = (spec.material && typeof spec.material === 'object') ? spec.material : spec;
       const procTexName = matObj.texture ?? spec.texture;
       const texUrlName = matObj.textureUrl ?? spec.textureUrl;
       const hasProcTex = Boolean(procTexName && typeof procTexName === 'string');
-      const curMatSig = isSimplePrim
-        ? `${hasProcTex ? (matObj.color ?? spec.color ?? '') : ''}|${procTexName ?? ''}|${texUrlName ?? ''}|${spec.width ?? ''}|${spec.height ?? ''}|${spec.depth ?? ''}|${spec.radius ?? ''}`
-        : null;
+      let curMatSig = null;
+      if (isSimplePrim) {
+        const rep = matObj.textureRepeat ?? spec.textureRepeat;
+        const repStr = Array.isArray(rep) ? rep.join(',') : (rep && typeof rep === 'object' ? `${rep.x},${rep.y}` : String(rep ?? ''));
+        curMatSig = [
+          hasProcTex ? (matObj.color ?? spec.color ?? '') : '',
+          procTexName ?? '',
+          texUrlName ?? '',
+          matObj.alphaMap ?? spec.alphaMap ?? '',
+          spec.shape ?? '',
+          spec.width ?? '',
+          spec.height ?? '',
+          spec.depth ?? '',
+          spec.radius ?? '',
+          spec.radiusTop ?? '',
+          spec.radiusBottom ?? '',
+          spec.tube ?? '',
+          spec.detail ?? '',
+          spec.innerRadius ?? '',
+          spec.outerRadius ?? '',
+          repStr,
+          matObj.bumpScale ?? spec.bumpScale ?? '',
+          matObj.wireframe ?? spec.wireframe ?? '',
+          matObj.flatShading ?? spec.flatShading ?? '',
+          matObj.fog ?? spec.fog ?? '',
+          matObj.doubleSided ?? spec.doubleSided ?? '',
+          matObj.side ?? spec.side ?? '',
+          matObj.alphaTest ?? spec.alphaTest ?? '',
+          matObj.blending ?? spec.blending ?? '',
+          matObj.depthWrite ?? spec.depthWrite ?? '',
+          matObj.depthTest ?? spec.depthTest ?? '',
+          spec.renderOrder ?? '',
+        ].join('|');
+      } else if (isGroupSpec) {
+        try {
+          curMatSig = `grp:${JSON.stringify(spec.children || [])}`;
+        } catch {
+          curMatSig = `grp:${(spec.children || []).length}`;
+        }
+      }
       const curReload = spec.reload ?? 0;
       if (entry && (
         entry.type !== t ||
@@ -1545,7 +1693,21 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
         }
       }
       if (entry.particlesNode) updateParticles(entry.particlesNode, spec);
-      if (spec.parts) applyParts(entry.partsMap, spec.parts);
+      if (spec.parts && typeof spec.parts === 'object') {
+        if (entry.modelRoot && entry.partsMap.size === 0) {
+          entry.modelRoot.traverse((node) => {
+            if (node.name) {
+              entry.partsMap.set(node.name, {
+                node,
+                restPos: node.position.clone(),
+                restRot: node.rotation.clone(),
+                restScale: node.scale.clone(),
+              });
+            }
+          });
+        }
+        applyParts(entry.partsMap, spec.parts);
+      }
       if (entry.modelRoot && spec.appearance) applyAppearance(entry.modelRoot, spec.appearance);
       if (entry.modelRoot && spec.animation) applyModelAnimation(entry, spec.animation);
     }
@@ -1614,6 +1776,7 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
     const partName = node.userData.partName || node.name || '';
     while (node && !node.userData.softnObjectId) node = node.parent;
     const oid = node?.userData?.softnObjectId || '';
+    const rootEntry = oid ? (liveObjects.get(oid) || liveStatic.get(oid)) : null;
     const pt = h0.point;
     const nm = h0.face?.normal ? h0.face.normal.clone().transformDirection(h0.object.matrixWorld) : null;
     return {
@@ -1628,7 +1791,7 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
       screen: screenPt,
       button: ev.button ?? 0,
       locked: isPointerLocked,
-      cursor: node?.userData?.cursor || '',
+      cursor: rootEntry?.group?.userData?.cursor || node?.userData?.cursor || '',
     };
   };
 
@@ -1975,7 +2138,13 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
       emitLookState(true);
     }
 
-    renderer.render(scene, camera);
+    if (!contextLost) {
+      try {
+        renderer.render(scene, camera);
+      } catch {
+        // Ignore transient WebGL errors during context loss or teardown
+      }
+    }
     updateAnchors();
 
     if (!firstFrameSent) {
@@ -2042,6 +2211,14 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
       }
       if (cfg.shadows !== undefined && renderer.shadowMap.enabled !== !!cfg.shadows) {
         renderer.shadowMap.enabled = !!cfg.shadows;
+        scene.traverse((node) => {
+          if (node.isMesh && node.material) {
+            const mats = Array.isArray(node.material) ? node.material : [node.material];
+            for (const m of mats) {
+              if (m) m.needsUpdate = true;
+            }
+          }
+        });
       }
 
       // First-person pointerLock / mouseLook / crosshair / smoothing / event hints
@@ -2180,6 +2357,8 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
       canvas.removeEventListener('contextmenu', onContextMenu);
+      canvas.removeEventListener('webglcontextlost', onContextLost, false);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored, false);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       document.removeEventListener('pointerlockerror', onPointerLockError);
       document.removeEventListener('mousemove', onDocMouseMove);
@@ -2196,9 +2375,21 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
       liveLights.clear();
       for (const pl of freePointLights) { try { pl.dispose?.(); } catch {} }
       freePointLights.length = 0;
-      for (const entry of liveObjects.values()) disposeTree(entry.group, false);
+      for (const entry of liveObjects.values()) {
+        if (entry.mixer) {
+          try { entry.mixer.stopAllAction(); } catch {}
+          if (entry.modelRoot) { try { entry.mixer.uncacheRoot(entry.modelRoot); } catch {} }
+        }
+        disposeTree(entry.group, false);
+      }
       liveObjects.clear();
-      for (const entry of liveStatic.values()) disposeTree(entry.group, false);
+      for (const entry of liveStatic.values()) {
+        if (entry.mixer) {
+          try { entry.mixer.stopAllAction(); } catch {}
+          if (entry.modelRoot) { try { entry.mixer.uncacheRoot(entry.modelRoot); } catch {} }
+        }
+        disposeTree(entry.group, false);
+      }
       liveStatic.clear();
       for (const tpl of gltfTemplates.values()) disposeTree(tpl?.scene || tpl, true);
       gltfTemplates.clear();

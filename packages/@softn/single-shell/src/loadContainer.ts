@@ -209,34 +209,77 @@ export async function loadPageContainerApplication(
   adoptHeadMetas(pageHeadMetas(cleanMain));
 
   const textFiles = new Map<string, string>();
+  const binaryFiles = new Map<string, Uint8Array>();
   textFiles.set(mainName, cleanMain);
 
   let totalBytes = encoder.encode(cleanMain).byteLength;
   const visited = new Set<string>([mainName]);
   const queue: Array<{ path: string; text: string }> = [{ path: mainName, text: cleanMain }];
 
-  const fetchSibling = async (rel: string, failClosed: boolean): Promise<string | null> => {
-    if (visited.has(rel) || textFiles.size >= MAX_PAGE_FILES) return textFiles.get(rel) ?? null;
+  const fetchSiblingBytes = async (
+    rel: string,
+    failClosed: boolean
+  ): Promise<Uint8Array | null> => {
+    if (visited.has(rel) || textFiles.size + binaryFiles.size >= MAX_PAGE_FILES) {
+      return binaryFiles.get(rel) ?? null;
+    }
     const targetUrl = new URL(rel, folderUrl);
     if (targetUrl.origin !== folderUrl.origin || !targetUrl.pathname.startsWith(folderUrl.pathname)) {
       return null;
     }
     visited.add(rel);
-    let loaded: { text: string; byteLength: number } | null;
     try {
-      loaded = await fetchText(targetUrl, rel);
+      const resp = await fetch(targetUrl.href, {
+        signal,
+        cache: 'no-cache',
+        credentials: 'same-origin',
+        redirect: 'error',
+      });
+      progress?.();
+      if (resp.status === 404) return null;
+      if (!resp.ok) {
+        if (failClosed) throw Error(`Failed to fetch ${rel} (HTTP ${resp.status})`);
+        return null;
+      }
+      if (!/\.html?$/i.test(rel) && /text\/html/i.test(resp.headers.get('content-type') ?? '')) {
+        return null;
+      }
+      const bytes = await readBoundedBody(resp, MAX_PAGE_FILE_BYTES, { onChunk: () => progress?.() });
+      if (bytes === null) {
+        if (failClosed) throw Error(`${rel} is larger than this page may load`);
+        return null;
+      }
+      if (totalBytes + bytes.byteLength > MAX_PAGE_TOTAL_BYTES) {
+        if (failClosed) throw Error('The files this page names are larger than it may load');
+        return null;
+      }
+      totalBytes += bytes.byteLength;
+      return bytes;
     } catch (err) {
       if (failClosed) throw err;
       return null;
     }
-    if (loaded === null) return null;
-    if (totalBytes + loaded.byteLength > MAX_PAGE_TOTAL_BYTES) {
-      if (failClosed) throw Error('The files this page names are larger than it may load');
-      return null;
+  };
+
+  const fetchSibling = async (rel: string, failClosed: boolean): Promise<string | null> => {
+    if (visited.has(rel) || textFiles.size + binaryFiles.size >= MAX_PAGE_FILES) return textFiles.get(rel) ?? null;
+    const bytes = await fetchSiblingBytes(rel, failClosed);
+    if (bytes === null) return null;
+    const text = new TextDecoder().decode(bytes);
+    textFiles.set(rel, text);
+    return text;
+  };
+
+  const BINARY_ASSET_EXT_RE = /\.(?:png|jpe?g|gif|webp|avif|bmp|ico|mp3|wav|ogg|m4a|mp4|webm|woff2?|ttf|otf|glb|gltf|hdr|wasm)$/i;
+  const extractAssetRefs = (text: string): string[] => {
+    const out: string[] = [];
+    for (const m of text.matchAll(/<(?:img|source|video|audio)\b[^>]*(?:src|poster)\s*=\s*["']([^"']+)["']/gi)) {
+      out.push(m[1]);
     }
-    totalBytes += loaded.byteLength;
-    textFiles.set(rel, loaded.text);
-    return loaded.text;
+    for (const m of text.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)) {
+      out.push(m[1]);
+    }
+    return out;
   };
 
   // Sibling permission.json MUST fail closed on HTTP 500/network/size errors (only 404 means absent).
@@ -244,12 +287,12 @@ export async function loadPageContainerApplication(
   const manifestText = await fetchSibling('manifest.json', false);
   if (manifestText !== null) {
     try {
-      const parsed = JSON.parse(manifestText) as { files?: { logic?: unknown; xdb?: unknown } };
-      const extraFiles = [
+      const parsed = JSON.parse(manifestText) as { files?: { logic?: unknown; xdb?: unknown; assets?: unknown } };
+      const extraText = [
         ...(Array.isArray(parsed.files?.logic) ? parsed.files.logic : []),
         ...(Array.isArray(parsed.files?.xdb) ? parsed.files.xdb : []),
       ];
-      for (const item of extraFiles) {
+      for (const item of extraText) {
         if (typeof item !== 'string') continue;
         const clean = safeDecodeRelativePath(item.replace(/^\.\//, ''));
         if (!clean) continue;
@@ -258,12 +301,25 @@ export async function loadPageContainerApplication(
           queue.push({ path: clean, text: content });
         }
       }
+      if (Array.isArray(parsed.files?.assets)) {
+        for (const item of parsed.files.assets) {
+          if (typeof item !== 'string') continue;
+          const clean = safeDecodeRelativePath(item.replace(/^\.\//, ''));
+          if (!clean) continue;
+          if (BINARY_ASSET_EXT_RE.test(clean)) {
+            const bytes = await fetchSiblingBytes(clean, false);
+            if (bytes) binaryFiles.set(clean, bytes);
+          } else {
+            await fetchSibling(clean, false);
+          }
+        }
+      }
     } catch {
       // Invalid manifest JSON surfaces through readManifest below.
     }
   }
 
-  while (queue.length > 0 && textFiles.size < MAX_PAGE_FILES) {
+  while (queue.length > 0 && textFiles.size + binaryFiles.size < MAX_PAGE_FILES) {
     const current = queue.shift()!;
     const currentUrl = new URL(current.path, folderUrl);
     for (const ref of extractRelativeRefs(current.text)) {
@@ -281,13 +337,42 @@ export async function loadPageContainerApplication(
         queue.push({ path: rel, text: content });
       }
     }
+    // Fetch undeclared `<data><collection name="..." />` `.xdb` seed files referenced in markup
+    for (const m of current.text.matchAll(/<collection\b[^>]*\bname\s*=\s*["']([A-Za-z0-9_-]+)["']/gi)) {
+      const colName = m[1];
+      const xdbRel = safeDecodeRelativePath(`xdb/${colName}.xdb`);
+      if (xdbRel && !visited.has(xdbRel)) {
+        await fetchSibling(xdbRel, false);
+      }
+    }
+    // Fetch same-folder referenced binary/SVG images and media so `@softn/container` VFS resolves them
+    for (const ref of extractAssetRefs(current.text)) {
+      if (!ref || /^(?:https?:|data:|blob:|#|\/\/)/i.test(ref.trim())) continue;
+      let targetUrl: URL;
+      try {
+        targetUrl = new URL(ref.trim(), currentUrl);
+      } catch {
+        continue;
+      }
+      if (targetUrl.origin !== folderUrl.origin || !targetUrl.pathname.startsWith(folderUrl.pathname)) continue;
+      const rel = safeDecodeRelativePath(targetUrl.pathname.slice(folderUrl.pathname.length));
+      if (!rel || visited.has(rel)) continue;
+      if (BINARY_ASSET_EXT_RE.test(rel)) {
+        const bytes = await fetchSiblingBytes(rel, false);
+        if (bytes) binaryFiles.set(rel, bytes);
+      } else if (/\.svg$/i.test(rel)) {
+        await fetchSibling(rel, false);
+      }
+    }
   }
 
   const titleMatch = cleanMain.match(/<title[^>]*>([^<]+)<\/title>/i);
   const pageTitle = titleMatch ? titleMatch[1].trim() : 'SoftN App';
   const isUiMain =
     /\.ui$/i.test(mainName) ||
-    (/<(?:App|logic)\b/.test(cleanMain) || /<data\b[^>]*>\s*<collection\b/i.test(cleanMain));
+    /<(?:App|logic)\b|<data\b[^>]*>\s*<collection\b|<import\s+[A-Za-z_$][\w$]*\s+from\s*=|^\s*#(?:if|each)\b/im.test(
+      cleanMain
+    );
   const syntheticManifest: BundleManifest = {
     name: pageTitle,
     version: '1.0.0',
@@ -295,11 +380,13 @@ export async function loadPageContainerApplication(
     ...(isUiMain ? {} : { engine: 2 }),
   } as BundleManifest;
 
-  // Hash ALL fetched files (main + scripts + styles + manifest + permission) so changing any
-  // external script or stylesheet invalidates saved permission grants.
-  const sortedFilePayload = [...textFiles.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([k, v]) => `${k}\0${v}`)
+  // Hash ALL fetched files (main + scripts + styles + assets + manifest + permission) so changing
+  // any sibling file invalidates saved permission grants.
+  const sortedFilePayload = [
+    ...[...textFiles.entries()].map(([k, v]) => `${k}\0${v}`),
+    ...[...binaryFiles.entries()].map(([k, b]) => `${k}\0bin:${b.byteLength}`),
+  ]
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .join('\0');
   const pageHash = await digest(encoder.encode(sortedFilePayload));
 
@@ -320,7 +407,20 @@ export async function loadPageContainerApplication(
     textFiles,
     readManifest: () => {
       if (!textFiles.has('manifest.json')) return syntheticManifest;
-      const parsed = readManifest<BundleManifest>(textFiles, { has: (p) => textFiles.has(p) });
+      // Patch `main: mainName` before normalizing so secondary pages (e.g. `about.html` when
+      // sibling `manifest.json` declares `main: "index.html"`) do not fail missing-main checks.
+      const patchedFiles = new Map(textFiles);
+      try {
+        const parsedObj = JSON.parse(textFiles.get('manifest.json')!) as Record<string, unknown>;
+        if (parsedObj && typeof parsedObj === 'object' && !Array.isArray(parsedObj)) {
+          patchedFiles.set('manifest.json', JSON.stringify({ ...parsedObj, main: mainName }));
+        }
+      } catch {
+        // Leave invalid manifest text intact so readManifest reports the syntax error cleanly.
+      }
+      const parsed = readManifest<BundleManifest>(patchedFiles, {
+        has: (p) => patchedFiles.has(p) || binaryFiles.has(p),
+      });
       return { ...parsed, main: mainName };
     },
     appId,
@@ -331,11 +431,15 @@ export async function loadPageContainerApplication(
 
   const containerFiles: Record<string, string | Uint8Array> = Object.create(null);
   for (const [k, v] of textFiles) containerFiles[k] = v;
-  containerFiles['manifest.json'] = JSON.stringify({
+  for (const [k, b] of binaryFiles) containerFiles[k] = b;
+  const manifestObj: Record<string, unknown> = {
     ...raw,
     main: mainName,
-    ...(isUiMain ? {} : { engine: 2 }),
-  });
+  };
+  if (!isUiMain && manifestObj.engine === undefined && !manifestText) {
+    manifestObj.engine = 2;
+  }
+  containerFiles['manifest.json'] = JSON.stringify(manifestObj);
 
   const config: SingleConfig = {
     version: 1,
@@ -349,7 +453,12 @@ export async function loadPageContainerApplication(
   };
 
   const assets = createAssetResolver(
-    { has: () => false, get: () => undefined, keys: () => [][Symbol.iterator](), declaredSize: () => undefined } as never,
+    {
+      has: (k: string) => binaryFiles.has(k),
+      get: (k: string) => binaryFiles.get(k),
+      keys: () => binaryFiles.keys(),
+      declaredSize: (k: string) => binaryFiles.get(k)?.byteLength,
+    } as never,
     textFiles
   );
 

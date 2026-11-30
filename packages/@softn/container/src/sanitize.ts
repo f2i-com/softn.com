@@ -197,7 +197,8 @@ function isEmbeddingHostHostname(normalizedHost: string): boolean {
     const emb = new URL(rawOrigin);
     if (emb.protocol !== 'https:' && emb.protocol !== 'http:') return false;
     const embHost = emb.hostname.toLowerCase().replace(/\.+$/, '');
-    return embHost !== '' && normalizedHost === embHost;
+    if (!embHost) return false;
+    return normalizedHost === embHost || (isLoopbackHostname(embHost) && isLoopbackHostname(normalizedHost));
   } catch {
     return false;
   }
@@ -212,7 +213,9 @@ function isEmbeddingHostOrigin(parsed: URL, normalizedHost: string): boolean {
     const emb = new URL(rawOrigin);
     if (emb.protocol !== 'https:' && emb.protocol !== 'http:') return false;
     const embHost = emb.hostname.toLowerCase().replace(/\.+$/, '');
-    return embHost !== '' && normalizedHost === embHost && parsed.protocol === emb.protocol && effectivePort(parsed) === effectivePort(emb);
+    if (!embHost) return false;
+    const sameHost = normalizedHost === embHost || (isLoopbackHostname(embHost) && isLoopbackHostname(normalizedHost));
+    return sameHost && parsed.protocol === emb.protocol && effectivePort(parsed) === effectivePort(emb);
   } catch {
     return false;
   }
@@ -240,7 +243,7 @@ function isLoopbackHostname(normalizedHost: string): boolean {
  * on loopback, distinct ports are separate local origins and still require explicit host
  * allowlisting and user consent.
  */
-function targetsEmbeddingHost(rawUrl: string, originOnly = false): boolean {
+export function targetsEmbeddingHost(rawUrl: string, originOnly = false): boolean {
   try {
     const parsed = new URL(rawUrl);
     const hostname = parsed.hostname.toLowerCase().replace(/\.+$/, '');
@@ -315,9 +318,107 @@ export function sameSite(a: string, b: string): boolean {
   const other = b.toLowerCase().replace(/\.$/, '');
   if (one === '' || other === '') return false;
   if (one === other) return true;
+  if (isLoopbackHostname(one) && isLoopbackHostname(other)) return true;
   if (NUMBERED_HOST.test(one) || NUMBERED_HOST.test(other)) return false;
   const tail = (host: string) => host.split('.').slice(-2).join('.');
   return one.includes('.') && other.includes('.') && tail(one) === tail(other);
+}
+
+/** Validate `data:image/svg+xml` payloads against embedded scripts, event handlers, foreignObject, and external URLs. */
+function decodeCssEscapesForSvg(input: string): string {
+  return input.replace(/\\([0-9a-fA-F]{1,6})\s?|\\(.)/g, (_m, hex: string | undefined, lit: string | undefined) => {
+    if (hex) {
+      const code = parseInt(hex, 16);
+      if (Number.isFinite(code) && code > 0 && code <= 0x10ffff) {
+        try {
+          return String.fromCodePoint(code);
+        } catch {
+          return '';
+        }
+      }
+      return '';
+    }
+    return lit ?? '';
+  });
+}
+
+function decodeXmlEntitiesForSvg(input: string): string {
+  return input.replace(/&(?:#x([0-9a-fA-F]+)|#([0-9]+)|([a-zA-Z]+));/g, (m, hex: string | undefined, dec: string | undefined, named: string | undefined) => {
+    if (hex) {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    }
+    if (dec) {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    }
+    switch (named?.toLowerCase()) {
+      case 'lt': return '<';
+      case 'gt': return '>';
+      case 'amp': return '&';
+      case 'quot': return '"';
+      case 'apos': return "'";
+      default: return m;
+    }
+  });
+}
+
+export function isSafeSvgDataUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  // eslint-disable-next-line no-control-regex -- reject control characters in data URLs
+  if (trimmed.length > 2 * 1024 * 1024 || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  const commaIdx = trimmed.indexOf(',');
+  if (commaIdx < 0) return false;
+  const header = trimmed.slice(0, commaIdx).toLowerCase();
+  const payload = trimmed.slice(commaIdx + 1);
+  if (!header.startsWith('data:image/svg+xml')) return false;
+  let decoded: string;
+  try {
+    if (header.split(';').some((p) => p.trim() === 'base64')) {
+      const bin = atob(payload.replace(/\s+/g, ''));
+      if (bin.length > 2 * 1024 * 1024) return false;
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      decoded = new TextDecoder().decode(bytes);
+    } else {
+      decoded = decodeURIComponent(payload);
+    }
+  } catch {
+    try {
+      decoded = payload.replace(/%([0-9a-fA-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+    } catch {
+      return false;
+    }
+  }
+  const xmlDecoded = decodeXmlEntitiesForSvg(decoded);
+  const stripNs = (s: string) =>
+    s
+      .replace(/https?:\/\/www\.w3\.org\/2000\/svg/gi, '')
+      .replace(/https?:\/\/www\.w3\.org\/1999\/xlink/gi, '')
+      .replace(/https?:\/\/www\.w3\.org\/1999\/xhtml/gi, '')
+      .replace(/https?:\/\/www\.w3\.org\/2000\/xmlns\//gi, '')
+      .replace(/https?:\/\/www\.w3\.org\/xml\/1998\/namespace/gi, '');
+  const lower = stripNs(xmlDecoded.toLowerCase());
+  const cssLower = stripNs(decodeCssEscapesForSvg(xmlDecoded).toLowerCase());
+  // eslint-disable-next-line no-control-regex -- strip control/tab/newline splits
+  const compact = lower.replace(/[\u0000-\u001f\u007f]/g, '');
+  // eslint-disable-next-line no-control-regex -- strip control/tab/newline splits
+  const compactCss = cssLower.replace(/[\u0000-\u001f\u007f]/g, '');
+  if (/<\/?(?:[a-z0-9_-]+:)?(?:script|foreignobject|iframe|object|embed|feimage|set|animate|animatemotion|animatetransform)\b/i.test(lower)) {
+    return false;
+  }
+  if (/(?:^|[^a-z0-9_-])on[a-z]+\s*=/i.test(lower)) return false;
+  const hasDanger = (s: string) =>
+    /(?:^|[^a-z0-9_-])url\(\s*['"]?(?!#)/i.test(s) ||
+    s.includes('@import') ||
+    s.includes('javascript:') ||
+    s.includes('vbscript:') ||
+    s.includes('data:') ||
+    s.includes('http://') ||
+    s.includes('https://') ||
+    s.includes('//');
+  if (hasDanger(compact) || hasDanger(compactCss)) return false;
+  return true;
 }
 
 /** The embedding page's own host, lower-cased, or '' where it has none (a file, an opaque origin, no page at all). */
@@ -450,7 +551,7 @@ export function sanitizeHostAssetUrl(
     // writes every small SVG an app imports this way (Vite's default, under 4 KB), and the
     // container hands an SVG file of the app's to the page in this same form (archive.ts).
     // As a picture it runs no script and loads nothing; anywhere else it is refused.
-    if (SVG_DATA.test(trimmed) && drawsAPicture(tagName, attrName)) return originalTrimmed;
+    if (SVG_DATA.test(trimmed) && drawsAPicture(tagName, attrName) && isSafeSvgDataUrl(originalTrimmed)) return originalTrimmed;
     return null;
   }
 
@@ -584,7 +685,7 @@ export function sanitizeContainerCss(
     // A drawing in the address: a stylesheet draws it as a picture (a background, a mask, a
     // list's marker), where it runs nothing. The arrows and ticks of every CSS framework's
     // form controls are written this way.
-    if (SVG_DATA.test(target)) return target;
+    if (SVG_DATA.test(target) && isSafeSvgDataUrl(target)) return target;
     const runtimeBlob = RUNTIME_BLOB_URL.exec(target);
     if (runtimeBlob) return archive.getRuntimeBlobUrl(runtimeBlob[1]);
     const vfs = archive.resolveFrontendExistingPath(target, basePath);
