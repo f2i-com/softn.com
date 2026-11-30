@@ -1,13 +1,7 @@
-// react-dom's own entry beside its client, which requires it in any case. The
-// runtime, Studio and the Builder import both, and importing the same two makes
-// the play shell's React chunk (and the QR scanner's, which imports it) the
-// same file as theirs (scripts/build/on-demand-chunks.mjs): the site keeps it
-// once, and a browser that opened one keeps it for the other.
-import 'react-dom';
-import { createRoot } from 'react-dom/client';
-import { SingleApp } from '@softn/single-shell/SingleApp';
+import { mountSingleApp } from '@softn/single-shell/mount';
 import type { ConfigSource } from '@softn/single-shell/load';
 import '@softn/single-shell/style.css';
+
 /**
  * A page rendered by a directory for one of its apps carries the app's
  * configuration in the document; a standalone deployment reads the file
@@ -24,4 +18,5 @@ function configSource(): ConfigSource {
       .href,
   };
 }
-createRoot(document.getElementById('root')!).render(<SingleApp source={configSource()} />);
+
+mountSingleApp(document.getElementById('root')!, { source: configSource() });

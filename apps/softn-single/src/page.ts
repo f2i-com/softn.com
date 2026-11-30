@@ -1,0 +1,42 @@
+/**
+ * Zero-React runtime for a page of a site: what `softn.js` loads when a site's own
+ * `index.html` names it. The page is the app; this mounts the React-free container
+ * shell directly in place of what the browser was given.
+ */
+import { adoptHeadMetas, pageHeadMetas } from '@softn/single-shell/headMetas';
+
+interface PageBoot {
+  pageUrl: string;
+  runtimeScripts: string[];
+}
+
+declare global {
+  interface Window {
+    __softnPage?: PageBoot;
+  }
+}
+
+async function boot(): Promise<void> {
+  const written = document.querySelector('plaintext');
+  if (written?.textContent) adoptHeadMetas(pageHeadMetas(written.textContent));
+  const page = {
+    ...(window.__softnPage ?? { pageUrl: location.href, runtimeScripts: [] }),
+    documentUrl: location.href,
+  };
+  const shell = await import('./page-shell');
+  if (document.readyState === 'loading' || !document.body) {
+    await new Promise<void>((resolve) => {
+      document.addEventListener('DOMContentLoaded', () => resolve(), { once: true });
+    });
+  }
+  document.body.replaceChildren();
+  const root = document.createElement('div');
+  root.id = 'root';
+  document.body.appendChild(root);
+  document.documentElement.removeAttribute('data-softn-page-loading');
+  shell.mountPageApp(root, page);
+}
+
+void boot();
+
+export {};
