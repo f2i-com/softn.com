@@ -336,4 +336,185 @@ describe('Zero-React Rust/WASM Legacy v1 .ui Execution', () => {
     expect(sameSite('[::1]', '127.0.0.1')).toBe(true);
     expect(sameSite('app.example.com', 'evil.example.org')).toBe(false);
   });
+
+  it('bridges softn.audio.* and <AudioStream> from guest sandbox to HostAudioController', async () => {
+    const { HostAudioController } = await import('../src/audio-host');
+
+    // 1. Unit checks on HostAudioController security and playback controls
+    const createdAudios: Array<{
+      src: string;
+      volume: number;
+      loop: boolean;
+      paused: boolean;
+      playbackRate: number;
+      playCalls: number;
+      listeners: Record<string, Array<() => void>>;
+      pause: () => void;
+      play: () => Promise<void>;
+      addEventListener: (ev: string, fn: () => void) => void;
+    }> = [];
+    const origAudio = globalThis.Audio;
+    const origAudioContext = globalThis.AudioContext;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+
+    class MockAudio {
+      src = '';
+      volume = 1;
+      loop = false;
+      paused = true;
+      currentTime = 0;
+      playbackRate = 1;
+      preload = '';
+      crossOrigin: string | null = null;
+      duration = 0.5;
+      playCalls = 0;
+      listeners: Record<string, Array<() => void>> = {};
+      constructor() {
+        createdAudios.push(this);
+      }
+      addEventListener(ev: string, fn: () => void) {
+        (this.listeners[ev] ||= []).push(fn);
+      }
+      pause() {
+        this.paused = true;
+      }
+      play() {
+        this.playCalls++;
+        this.paused = false;
+        return Promise.resolve();
+      }
+    }
+
+    let createdBufferSources = 0;
+    class MockAudioContext {
+      sampleRate = 48000;
+      currentTime = 0;
+      baseLatency = 0.01;
+      state: AudioContextState = 'running';
+      destination = {};
+      createGain() {
+        return {
+          gain: { value: 1, setValueAtTime: () => {} },
+          connect: () => {},
+        };
+      }
+      createBuffer(channels: number, frames: number, rate: number) {
+        const chData = Array.from({ length: channels }, () => new Float32Array(frames));
+        return {
+          numberOfChannels: channels,
+          length: frames,
+          sampleRate: rate,
+          getChannelData: (c: number) => chData[c],
+        };
+      }
+      createBufferSource() {
+        createdBufferSources++;
+        return {
+          buffer: null,
+          connect: () => {},
+          start: () => {},
+          stop: () => {},
+          onended: null,
+        };
+      }
+      resume() {
+        this.state = 'running';
+        return Promise.resolve();
+      }
+      suspend() {
+        this.state = 'suspended';
+        return Promise.resolve();
+      }
+      close() {
+        this.state = 'closed';
+        return Promise.resolve();
+      }
+    }
+
+    (globalThis as unknown as { Audio: unknown }).Audio = MockAudio;
+    (globalThis as unknown as { AudioContext: unknown }).AudioContext = MockAudioContext;
+    URL.createObjectURL = () => 'blob:mock-audio-vfs';
+    URL.revokeObjectURL = () => {};
+
+    try {
+      const ctrl = new HostAudioController({
+        resolveVfsBlobUrl: (p) => (p.endsWith('beep.wav') ? 'blob:vfs-beep' : null),
+        checkExternalUrl: () => ({ allowed: false, reason: 'blocked' }),
+      });
+
+      // Blocks blob:, unsafe data: MIME, and unpermitted remote URLs
+      expect((await ctrl.play('blob:https://evil.example/1')).played).toBe(false);
+      expect((await ctrl.play('data:audio/svg+xml,<svg/>')).played).toBe(false);
+      expect((await ctrl.play('https://evil.example/a.mp3')).played).toBe(false);
+
+      // Plays bundled VFS asset & scales volume cleanly
+      const r1 = await ctrl.play('assets/sfx/beep.wav', { volume: 0.5, loop: true });
+      expect(r1.played).toBe(true);
+      expect(r1.handle).toBeTruthy();
+      expect(createdAudios[0].src).toBe('blob:vfs-beep');
+      expect(createdAudios[0].volume).toBeCloseTo(0.5);
+      ctrl.setVolume(0.5);
+      expect(createdAudios[0].volume).toBeCloseTo(0.25);
+      ctrl.stop(r1.handle);
+      expect(createdAudios[0].paused).toBe(true);
+      ctrl.dispose();
+
+      // 2. End-to-end guest-to-host softn.audio + <AudioStream> inside mounted legacy .ui app
+      createdAudios.length = 0;
+      createdBufferSources = 0;
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      // Minimal valid 44-byte WAV header + 2 silent samples
+      const wavBytes = new Uint8Array(48);
+      wavBytes.set([0x52, 0x49, 0x46, 0x46, 0x28, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]);
+
+      const handle = await mountSoftNContainer(host, {
+        isolation: 'inline',
+        source: {
+          'manifest.json': JSON.stringify({ name: 'SoundApp', version: '1.0.0', main: 'ui/main.ui' }),
+          'assets/sfx/beep.wav': wavBytes,
+          'logic/main.logic': `
+            let playedHandle = '';
+            let streamRate = 0;
+            function playBeep() {
+              softn.audio.play('assets/sfx/beep.wav', { volume: 0.6 }, function(res) {
+                playedHandle = res && res.played ? res.handle : 'err';
+              });
+            }
+            function onStreamReady(rate) {
+              streamRate = rate;
+            }
+            function nextSamples(n) {
+              return { rate: 48000, channels: 1, samples: [0.1, -0.1, 0.2, -0.2] };
+            }
+          `,
+          'ui/main.ui': `
+            <logic src="../logic/main.logic" />
+            <App>
+              <Button id="beep-btn" @click={playBeep}>Beep</Button>
+              <Text id="audio-status">{playedHandle}:{streamRate}</Text>
+              <AudioStream running={true} sampleRate={48000} channels={1} bufferMs={40} getSamples={nextSamples} @ready={onStreamReady} />
+            </App>
+          `,
+        },
+      });
+
+      (handle.shadowRoot.querySelector('#beep-btn') as HTMLButtonElement).click();
+      await new Promise((r) => setTimeout(r, 120));
+
+      expect(createdAudios.length).toBeGreaterThanOrEqual(1);
+      expect(createdAudios[0].playCalls).toBe(1);
+      expect(createdAudios[0].volume).toBeCloseTo(0.6);
+      expect(createdBufferSources).toBeGreaterThanOrEqual(1);
+      expect(handle.shadowRoot.querySelector('#audio-status')?.textContent).toBe('snd-1:48000');
+
+      handle.dispose();
+    } finally {
+      (globalThis as unknown as { Audio: unknown }).Audio = origAudio;
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext = origAudioContext;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
 });

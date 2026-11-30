@@ -946,6 +946,8 @@ export type WorkerToHostMsg =
   | { type: 'ops'; ops: ShellOp[]; turnId?: number; eventBits?: number; wantsRaf?: boolean; rafReply?: boolean }
   /** Zero-copy GPU WebGL/WebGL2 frame rendered on an OffscreenCanvas in the container Worker. */
   | { type: 'webgl-frame'; canvasId: number; bitmap: ImageBitmap; width: number; height: number }
+  /** Fire-and-forget gapless `<AudioStream>` PCM push/update/close command to HostAudioController. */
+  | { type: 'audio-stream'; streamId: string; cmd: 'push' | 'update' | 'close'; payload: Record<string, unknown> }
   | { type: 'session-route'; urlPath: string }
   | { type: 'session-storage-write'; op: 'set' | 'remove' | 'clear'; key?: string; value?: string }
   | { type: 'console'; level: 'log' | 'info' | 'warn' | 'error'; text: string }

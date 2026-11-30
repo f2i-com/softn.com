@@ -1,0 +1,650 @@
+/**
+ * Sandboxed Host Audio & Gapless Web Audio PCM Stream Engine.
+ *
+ * Implements:
+ * 1. `softn.audio.*` (`play`, `stop`, `stopAll`, `setVolume`, `whenEnded`) with:
+ *    - Zero-network VFS blob URL resolution for bundled `.wav` / `.mp3` / `.ogg` / `.m4a` assets
+ *    - Strictly allowlisted `data:audio/*` support for synthesized WAV/audio data URLs
+ *    - Egress-checked remote audio (requires `net` + `allowed_hosts`, never targets embedding host)
+ *    - Master volume scaling across active tracks, 32-sound concurrency cap, 256-entry finished ring
+ *    - Automatic first-gesture autoplay unlock for looping soundtracks (`NotAllowedError`)
+ *    - Container pause/resume (`setPaused`) and page/mount teardown (`silence` / `dispose`)
+ * 2. Gapless `<AudioStream>` Web Audio PCM scheduler (`i16` / `f32` base64 or float array blocks)
+ *    with audio-clock cursor scheduling, admission caps, gain/mute control, and clean teardown.
+ */
+
+const MAX_CONCURRENT_SOUNDS = 32;
+const MAX_FINISHED_OUTCOMES = 256;
+const MAX_STREAMS = 4;
+const MAX_BLOCK_SECONDS = 2;
+const MAX_QUEUED_SECONDS = 4;
+
+const SAFE_DATA_AUDIO_RE =
+  /^data:(?:audio\/(?:wav|wave|x-wav|mpeg|mp3|ogg|webm|mp4|aac|flac|opus)|application\/ogg)(?:;[^,]*)?,/i;
+
+const B64_LOOKUP = (() => {
+  const table = new Int8Array(256).fill(-1);
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  for (let i = 0; i < chars.length; i++) table[chars.charCodeAt(i)] = i;
+  table['-'.charCodeAt(0)] = 62;
+  table['_'.charCodeAt(0)] = 63;
+  return table;
+})();
+
+function decodeBase64ToUint8(source: string): Uint8Array {
+  const out = new Uint8Array(((source.length * 3) >>> 2) + 3);
+  let written = 0;
+  let acc = 0;
+  let bits = 0;
+  for (let i = 0; i < source.length; i++) {
+    const code = source.charCodeAt(i);
+    if (code === 61) break;
+    const val = code < 256 ? B64_LOOKUP[code] : -1;
+    if (val < 0) continue;
+    acc = (acc << 6) | val;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out[written++] = (acc >>> bits) & 0xff;
+    }
+  }
+  return out.subarray(0, written);
+}
+
+export interface AudioPlayOptions {
+  volume?: number;
+  loop?: boolean;
+  rate?: number;
+}
+
+export interface AudioPlayResult {
+  played: boolean;
+  handle?: string;
+  blocked?: boolean;
+  pending?: boolean;
+  reason?: string;
+}
+
+export interface AudioEndOutcome {
+  handle: string;
+  status: 'ended' | 'stopped' | 'error';
+  durationMs?: number;
+  reason?: string;
+  known?: boolean;
+}
+
+export interface AudioStreamOpenOptions {
+  sampleRate?: number;
+  channels?: number;
+  format?: string;
+  bufferMs?: number;
+  muted?: boolean;
+  volume?: number;
+}
+
+export interface AudioStreamOpenResult {
+  ok: boolean;
+  error?: string;
+  sampleRate?: number;
+  channels?: number;
+  bufferMs?: number;
+  baseLatency?: number;
+  state?: string;
+}
+
+export interface AudioStreamUpdateOptions {
+  muted?: boolean;
+  volume?: number;
+  resume?: boolean;
+}
+
+export interface AudioStreamBlock {
+  rate?: number;
+  sampleRate?: number;
+  channels?: number;
+  format?: string;
+  frames?: number;
+  samples?: number[];
+  pcm?: string;
+  data?: string;
+}
+
+export interface HostAudioControllerOptions {
+  resolveVfsBlobUrl?: (path: string) => string | null;
+  checkExternalUrl?: (url: string) => { allowed: boolean; normalizedUrl?: string; reason?: string };
+}
+
+interface PlayingSound {
+  el: HTMLAudioElement;
+  volume: number;
+  watchers: Array<(outcome: AudioEndOutcome) => void>;
+  unlocker?: () => void;
+  pausedByHost?: boolean;
+}
+
+interface ActiveAudioStream {
+  id: string;
+  ctx: AudioContext;
+  gain: GainNode;
+  channels: number;
+  format: string;
+  bufferMs: number;
+  muted: boolean;
+  volume: number;
+  cursor: number;
+  nodes: Set<AudioBufferSourceNode>;
+  unlock: (() => void) | null;
+}
+
+export class HostAudioController {
+  private readonly resolveVfsBlobUrl: (path: string) => string | null;
+  private readonly checkExternalUrl: (url: string) => { allowed: boolean; normalizedUrl?: string; reason?: string };
+  private readonly playing = new Map<string, PlayingSound>();
+  private readonly finished = new Map<string, AudioEndOutcome>();
+  private readonly unlockers = new Set<() => void>();
+  private readonly streams = new Map<string, ActiveAudioStream>();
+  private masterVolume = 1;
+  private seq = 0;
+  private paused = false;
+  private disposed = false;
+
+  constructor(options: HostAudioControllerOptions = {}) {
+    this.resolveVfsBlobUrl = options.resolveVfsBlobUrl ?? (() => null);
+    this.checkExternalUrl = options.checkExternalUrl ?? (() => ({ allowed: false, reason: 'Network audio blocked' }));
+  }
+
+  private resolveAudioSource(rawSrc: unknown): { url: string; remote: boolean; reason?: string } {
+    const s = String(rawSrc ?? '').trim();
+    if (!s) return { url: '', remote: false, reason: 'empty audio source' };
+    if (/^data:/i.test(s)) {
+      if (SAFE_DATA_AUDIO_RE.test(s)) {
+        return { url: s, remote: false };
+      }
+      return { url: '', remote: false, reason: 'Unsupported or unsafe data: audio MIME type' };
+    }
+    if (/^blob:/i.test(s)) {
+      return {
+        url: '',
+        remote: false,
+        reason: 'Direct blob: audio URLs are not permitted; pass a VFS path or data:audio/ URI',
+      };
+    }
+    if (/^https?:\/\//i.test(s) || s.startsWith('//')) {
+      const normalized = s.startsWith('//') ? `https:${s}` : s;
+      const decision = this.checkExternalUrl(normalized);
+      if (!decision?.allowed) {
+        return { url: '', remote: true, reason: decision?.reason || 'Remote audio blocked by sandbox policy' };
+      }
+      return { url: decision.normalizedUrl || normalized, remote: true };
+    }
+
+    // Bundle-relative VFS path (e.g. "assets/sfx/fire.wav", "/assets/audio/song.mp3", or "sfx/fire.wav")
+    const stripped = s.replace(/^\.?\//, '');
+    const candidates: string[] = [s];
+    if (stripped && stripped !== s) candidates.push(stripped);
+    if (stripped && !stripped.startsWith('assets/')) candidates.push(`assets/${stripped}`);
+    for (const cand of candidates) {
+      const blob = this.resolveVfsBlobUrl(cand);
+      if (blob) return { url: blob, remote: false };
+    }
+    return { url: '', remote: false, reason: `no such sound: ${s}` };
+  }
+
+  async play(rawSrc: unknown, opts: AudioPlayOptions = {}): Promise<AudioPlayResult> {
+    if (this.disposed) return { played: false, reason: 'container disposed' };
+    if (typeof Audio === 'undefined') return { played: false, reason: 'no audio support' };
+
+    const { url, remote, reason } = this.resolveAudioSource(rawSrc);
+    if (!url) return { played: false, reason: reason || `no such sound: ${String(rawSrc ?? '')}` };
+
+    if (this.playing.size >= MAX_CONCURRENT_SOUNDS) {
+      let evicted = false;
+      for (const [oldHandle, entry] of this.playing) {
+        if (!entry.el.loop) {
+          try {
+            entry.el.pause();
+            entry.el.src = '';
+          } catch {
+            /* ignore */
+          }
+          this.finish(oldHandle, { handle: oldHandle, status: 'stopped' });
+          evicted = true;
+          break;
+        }
+      }
+      if (!evicted) {
+        return { played: false, reason: `too many concurrent sounds playing (max ${MAX_CONCURRENT_SOUNDS})` };
+      }
+    }
+
+    const el = new Audio();
+    if (remote) el.crossOrigin = 'anonymous';
+    el.preload = 'auto';
+    el.src = url;
+    const own =
+      typeof opts.volume === 'number' && Number.isFinite(opts.volume)
+        ? Math.max(0, Math.min(1, opts.volume))
+        : 1;
+    el.volume = own * this.masterVolume;
+    el.loop = opts.loop === true;
+    if (typeof opts.rate === 'number' && Number.isFinite(opts.rate) && opts.rate > 0) {
+      el.playbackRate = Math.max(0.25, Math.min(4, opts.rate));
+    }
+
+    const handle = `snd-${++this.seq}`;
+    const entry: PlayingSound = { el, volume: own, watchers: [] };
+    this.playing.set(handle, entry);
+
+    el.addEventListener(
+      'ended',
+      () => {
+        const outcome: AudioEndOutcome = { handle, status: 'ended' };
+        if (Number.isFinite(el.duration)) outcome.durationMs = el.duration * 1000;
+        this.finish(handle, outcome);
+      },
+      { once: true }
+    );
+
+    el.addEventListener(
+      'error',
+      () => {
+        this.finish(handle, {
+          handle,
+          status: 'error',
+          reason: el.error?.message || 'could not play',
+        });
+      },
+      { once: true }
+    );
+
+    if (this.paused) {
+      if (el.loop) {
+        entry.pausedByHost = true;
+        return { played: false, pending: true, handle, reason: 'container paused' };
+      }
+      this.playing.delete(handle);
+      return { played: false, reason: 'container paused' };
+    }
+
+    try {
+      await el.play();
+      if (this.disposed || !this.playing.has(handle)) {
+        try {
+          el.pause();
+          el.src = '';
+        } catch {
+          /* ignore */
+        }
+        return { played: false, reason: 'stopped during startup' };
+      }
+      if (this.paused) {
+        try {
+          el.pause();
+          entry.pausedByHost = true;
+        } catch {
+          /* ignore */
+        }
+      }
+      return { played: true, handle };
+    } catch (err) {
+      if (this.disposed || !this.playing.has(handle)) {
+        try {
+          el.pause();
+          el.src = '';
+        } catch {
+          /* ignore */
+        }
+        return { played: false, reason: 'stopped during startup' };
+      }
+      const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : undefined;
+      if (name === 'NotAllowedError') {
+        if (el.loop) {
+          this.armUnlock(handle, el);
+          return { played: false, blocked: true, pending: true, handle };
+        }
+        this.playing.delete(handle);
+        return { played: false, blocked: true, reason: 'the page has not been interacted with yet' };
+      }
+      this.playing.delete(handle);
+      return { played: false, reason: name || 'could not play' };
+    }
+  }
+
+  private armUnlock(handle: string, el: HTMLAudioElement): void {
+    if (typeof window === 'undefined' || this.disposed) return;
+    const start = () => {
+      window.removeEventListener('pointerdown', start, true);
+      window.removeEventListener('keydown', start, true);
+      this.unlockers.delete(start);
+      if (this.disposed || !this.playing.has(handle)) return;
+      if (this.paused) {
+        const entry = this.playing.get(handle);
+        if (entry) entry.pausedByHost = true;
+        return;
+      }
+      el.play().catch(() => {
+        this.finish(handle, { handle, status: 'error', reason: 'could not play' });
+      });
+    };
+    const entry = this.playing.get(handle);
+    if (entry) entry.unlocker = start;
+    this.unlockers.add(start);
+    window.addEventListener('pointerdown', start, { capture: true, once: true });
+    window.addEventListener('keydown', start, { capture: true, once: true });
+  }
+
+  private finish(handle: string, outcome: AudioEndOutcome): void {
+    const sound = this.playing.get(handle);
+    if (!sound) return;
+    if (sound.unlocker && typeof window !== 'undefined') {
+      window.removeEventListener('pointerdown', sound.unlocker, true);
+      window.removeEventListener('keydown', sound.unlocker, true);
+      this.unlockers.delete(sound.unlocker);
+    }
+    for (const w of sound.watchers) {
+      try {
+        w(outcome);
+      } catch {
+        /* ignore */
+      }
+    }
+    this.playing.delete(handle);
+    this.finished.set(handle, outcome);
+    if (this.finished.size > MAX_FINISHED_OUTCOMES) {
+      const oldest = this.finished.keys().next().value;
+      if (oldest !== undefined) this.finished.delete(oldest);
+    }
+  }
+
+  stop(handle?: string): { stopped: boolean | number } {
+    if (!handle) return this.stopAll();
+    const sound = this.playing.get(handle);
+    if (!sound) return { stopped: false };
+    try {
+      sound.el.pause();
+      sound.el.currentTime = 0;
+      sound.el.src = '';
+    } catch {
+      /* ignore */
+    }
+    this.finish(handle, { handle, status: 'stopped' });
+    return { stopped: true };
+  }
+
+  stopAll(): { stopped: number } {
+    const count = this.playing.size;
+    for (const [handle, { el }] of [...this.playing.entries()]) {
+      try {
+        el.pause();
+        el.src = '';
+      } catch {
+        /* ignore */
+      }
+      this.finish(handle, { handle, status: 'stopped' });
+    }
+    this.playing.clear();
+    if (typeof window !== 'undefined') {
+      for (const fn of this.unlockers) {
+        window.removeEventListener('pointerdown', fn, true);
+        window.removeEventListener('keydown', fn, true);
+      }
+    }
+    this.unlockers.clear();
+    return { stopped: count };
+  }
+
+  setVolume(value: unknown): { volume: number } {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return { volume: this.masterVolume };
+    this.masterVolume = Math.max(0, Math.min(1, num));
+    for (const sound of this.playing.values()) {
+      sound.el.volume = sound.volume * this.masterVolume;
+    }
+    for (const st of this.streams.values()) {
+      this.applyStreamGain(st);
+    }
+    return { volume: this.masterVolume };
+  }
+
+  whenEnded(handle: string): Promise<AudioEndOutcome> {
+    const done = this.finished.get(handle);
+    if (done) return Promise.resolve(done);
+    const sound = this.playing.get(handle);
+    if (!sound) return Promise.resolve({ handle, status: 'ended', known: false });
+    return new Promise((resolve) => {
+      sound.watchers.push(resolve);
+    });
+  }
+
+  setPaused(paused: boolean): void {
+    if (this.disposed || this.paused === paused) return;
+    this.paused = paused;
+    for (const sound of this.playing.values()) {
+      try {
+        if (paused) {
+          if (!sound.el.paused) {
+            sound.el.pause();
+            sound.pausedByHost = true;
+          }
+        } else if (sound.pausedByHost) {
+          sound.pausedByHost = false;
+          void sound.el.play().catch(() => {});
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    for (const st of this.streams.values()) {
+      try {
+        if (paused) {
+          if (st.ctx.state === 'running') void st.ctx.suspend().catch(() => {});
+        } else if (st.ctx.state === 'suspended') {
+          void st.ctx.resume().catch(() => {});
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  // ---- Gapless Web Audio PCM Streaming (`<AudioStream>`) ----
+
+  openStream(streamId: string, opts: AudioStreamOpenOptions = {}): AudioStreamOpenResult {
+    if (this.disposed) return { ok: false, error: 'disposed' };
+    const AudioCtx =
+      globalThis.AudioContext ||
+      (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return { ok: false, error: 'Web Audio unavailable' };
+    this.closeStream(streamId);
+    if (this.streams.size >= MAX_STREAMS) {
+      const oldest = this.streams.keys().next().value;
+      if (oldest !== undefined) this.closeStream(oldest);
+    }
+
+    const requestedRate = Number(opts.sampleRate) || 48000;
+    let ctx: AudioContext;
+    try {
+      ctx = new AudioCtx({ sampleRate: requestedRate });
+    } catch {
+      ctx = new AudioCtx();
+    }
+    const gain = ctx.createGain();
+    gain.connect(ctx.destination);
+
+    const st: ActiveAudioStream = {
+      id: streamId,
+      ctx,
+      gain,
+      channels: opts.channels === 1 ? 1 : 2,
+      format: String(opts.format || 'i16').toLowerCase(),
+      bufferMs: Math.max(25, Math.min(500, Number(opts.bufferMs) || 80)),
+      muted: Boolean(opts.muted),
+      volume:
+        typeof opts.volume === 'number' && Number.isFinite(opts.volume)
+          ? Math.max(0, Math.min(1, opts.volume))
+          : 1,
+      cursor: 0,
+      nodes: new Set(),
+      unlock: null,
+    };
+    this.applyStreamGain(st);
+
+    if (ctx.state === 'suspended' && typeof window !== 'undefined' && !this.paused) {
+      void ctx.resume().catch(() => {});
+      const unlock = () => {
+        if (!this.streams.has(streamId)) return;
+        if (!this.paused) void ctx.resume().catch(() => {});
+        window.removeEventListener('pointerdown', unlock, true);
+        window.removeEventListener('keydown', unlock, true);
+        st.unlock = null;
+      };
+      st.unlock = unlock;
+      window.addEventListener('pointerdown', unlock, { capture: true, once: true });
+      window.addEventListener('keydown', unlock, { capture: true, once: true });
+    } else if (this.paused && ctx.state === 'running') {
+      void ctx.suspend().catch(() => {});
+    }
+
+    this.streams.set(streamId, st);
+    return {
+      ok: true,
+      sampleRate: ctx.sampleRate,
+      channels: st.channels,
+      bufferMs: st.bufferMs,
+      baseLatency: Number((ctx as AudioContext & { baseLatency?: number }).baseLatency) || 0,
+      state: ctx.state,
+    };
+  }
+
+  private applyStreamGain(st: ActiveAudioStream): void {
+    const v = st.muted ? 0 : st.volume * this.masterVolume;
+    try {
+      st.gain.gain.setValueAtTime(v, st.ctx.currentTime);
+    } catch {
+      st.gain.gain.value = v;
+    }
+  }
+
+  updateStream(streamId: string, opts: AudioStreamUpdateOptions = {}): void {
+    const st = this.streams.get(streamId);
+    if (!st) return;
+    if (opts.muted !== undefined) st.muted = Boolean(opts.muted);
+    if (typeof opts.volume === 'number' && Number.isFinite(opts.volume)) {
+      st.volume = Math.max(0, Math.min(1, opts.volume));
+    }
+    this.applyStreamGain(st);
+    if (opts.resume && !this.paused && st.ctx.state === 'suspended') {
+      void st.ctx.resume().catch(() => {});
+    }
+  }
+
+  pushStream(streamId: string, block: AudioStreamBlock | string | null | undefined): void {
+    const st = this.streams.get(streamId);
+    if (!st || !block || this.disposed || this.paused) return;
+    if (st.ctx.state === 'suspended') {
+      void st.ctx.resume().catch(() => {});
+      if (st.ctx.state === 'suspended') return;
+    }
+
+    const obj = typeof block === 'string' ? ({ pcm: block } as AudioStreamBlock) : block;
+    const rate = Math.max(8000, Math.min(192000, Number(obj.rate || obj.sampleRate) || st.ctx.sampleRate));
+    const channels = obj.channels === 1 ? 1 : obj.channels === 2 ? 2 : st.channels;
+    const fmt = String(obj.format || st.format || 'i16').toLowerCase();
+    const isFloat = fmt === 'f32' || fmt === 'f32le' || fmt === 'float' || fmt === 'float32';
+
+    let interleavedFloat: ArrayLike<number> | null = null;
+    let frameCount = 0;
+
+    if (Array.isArray(obj.samples) && obj.samples.length > 0) {
+      frameCount = Math.floor(obj.samples.length / channels);
+      if (obj.frames && obj.frames > 0) frameCount = Math.min(frameCount, Math.floor(obj.frames));
+      interleavedFloat = obj.samples;
+    } else {
+      const b64 = obj.pcm || obj.data || '';
+      if (!b64 || typeof b64 !== 'string') return;
+      const bytes = decodeBase64ToUint8(b64);
+      const bps = isFloat ? 4 : 2;
+      frameCount = Math.floor(bytes.byteLength / (bps * channels));
+      if (obj.frames && obj.frames > 0) frameCount = Math.min(frameCount, Math.floor(obj.frames));
+      if (frameCount <= 0) return;
+      if (frameCount > rate * MAX_BLOCK_SECONDS) frameCount = Math.floor(rate * MAX_BLOCK_SECONDS);
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const total = frameCount * channels;
+      const decoded = new Float32Array(total);
+      if (isFloat) {
+        for (let i = 0; i < total; i++) decoded[i] = dv.getFloat32(i * 4, true);
+      } else {
+        for (let i = 0; i < total; i++) decoded[i] = dv.getInt16(i * 2, true) / 32768;
+      }
+      interleavedFloat = decoded;
+    }
+
+    if (frameCount <= 0 || !interleavedFloat) return;
+    if (frameCount > rate * MAX_BLOCK_SECONDS) frameCount = Math.floor(rate * MAX_BLOCK_SECONDS);
+
+    const now = st.ctx.currentTime;
+    const leadSec = st.bufferMs / 1000;
+    if (st.cursor < now + 0.005) {
+      st.cursor = now + Math.min(leadSec, 0.04);
+    }
+    if (st.cursor - now > MAX_QUEUED_SECONDS) return;
+
+    let audioBuf: AudioBuffer;
+    try {
+      audioBuf = st.ctx.createBuffer(channels, frameCount, rate);
+    } catch {
+      return;
+    }
+    for (let ch = 0; ch < channels; ch++) {
+      const dst = audioBuf.getChannelData(ch);
+      for (let f = 0; f < frameCount; f++) {
+        dst[f] = Number(interleavedFloat[f * channels + ch]) || 0;
+      }
+    }
+
+    const src = st.ctx.createBufferSource();
+    src.buffer = audioBuf;
+    src.connect(st.gain);
+    st.nodes.add(src);
+    src.onended = () => {
+      st.nodes.delete(src);
+    };
+    src.start(st.cursor);
+    st.cursor += frameCount / rate;
+  }
+
+  closeStream(streamId: string): void {
+    const st = this.streams.get(streamId);
+    if (!st) return;
+    this.streams.delete(streamId);
+    if (st.unlock && typeof window !== 'undefined') {
+      window.removeEventListener('pointerdown', st.unlock, true);
+      window.removeEventListener('keydown', st.unlock, true);
+    }
+    for (const node of st.nodes) {
+      try {
+        node.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    st.nodes.clear();
+    try {
+      void st.ctx.close();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  silence(): void {
+    this.stopAll();
+    for (const id of [...this.streams.keys()]) {
+      this.closeStream(id);
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.silence();
+  }
+}

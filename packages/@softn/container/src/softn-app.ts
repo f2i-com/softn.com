@@ -12,6 +12,7 @@
 import { inspectDeclaration, type Capability } from '@softn/bundle-format/capabilities';
 import { openBundleArchive, sha256Hex, validateBundleBytes } from '@softn/bundle-format';
 import { base64ToBytes, bytesToBase64, ContainerArchive, VIRTUAL_ORIGIN } from './archive';
+import { HostAudioController, type AudioPlayOptions, type AudioStreamBlock, type AudioStreamOpenOptions, type AudioStreamUpdateOptions } from './audio-host';
 import { buildBackendRoutingConfig, matchBackendTarget, RemoteBackendTransport } from './backend-transport';
 import { ARTIFACT_SCHEME, ContainerArtifactRegistry, summarizeBundleArtifact } from './bundle-service';
 import { renderConsentBar, renderSaveBar, renderStoppedBar } from './consent-bar';
@@ -39,7 +40,7 @@ import {
   type LocalBackendTransport,
 } from './local-backend-transport';
 import { isSafeVirtualRoute, loadContainerSession, saveContainerSession, type PersistedContainerSession } from './session-store';
-import { extractSanitizedFontFaces, prepareHtmlDocument } from './sanitize';
+import { extractSanitizedFontFaces, isExternalUrlAllowed, prepareHtmlDocument, targetsEmbeddingHost } from './sanitize';
 import { FRAME_BASE_CSS, PAGE_BASE_CSS } from './ui-css';
 import { ensureUiExtension } from './ui-extensions/registry';
 import type { VirtualNavBarController } from './virtual-nav-bar';
@@ -1467,7 +1468,23 @@ export async function mountSoftNContainer(
     activePreviews.clear();
   };
 
+  let currentPageEntryPath = archive.manifest.main;
+  const audioHost = new HostAudioController({
+    resolveVfsBlobUrl: (relPath: string) =>
+      archive.getBlobUrl(relPath, currentPageEntryPath) ?? archive.getBlobUrl(relPath),
+    checkExternalUrl: (rawUrl: string) => {
+      if (targetsEmbeddingHost(rawUrl)) {
+        return { allowed: false, reason: 'Host-origin audio URL is not permitted' };
+      }
+      if (!isExternalUrlAllowed(rawUrl, permissions.permissions?.net, grantedCaps.has('net'))) {
+        return { allowed: false, reason: 'Remote audio blocked by sandbox policy' };
+      }
+      return { allowed: true, normalizedUrl: rawUrl };
+    },
+  });
+
   const teardownPage = () => {
+    audioHost.silence();
     clearRaf();
     clearInitWatchdog();
     onSessionStopped = null;
@@ -1704,6 +1721,7 @@ export async function mountSoftNContainer(
     idbChannel?.close();
     idbChannel = null;
     teardownPage();
+    audioHost.dispose();
     if (deviceBridge && !options.deviceBridge) {
       try { deviceBridge.dispose?.(); } catch { /* ignore */ }
       deviceBridge = null;
@@ -2172,6 +2190,7 @@ export async function mountSoftNContainer(
   const loadPage = async (pagePath: string, overrideHtml?: string, virtualUrlPath?: string): Promise<void> => {
     // A mount the element no longer shows draws nothing: the root is the newer mount's.
     if (disposed || !owns()) return;
+    currentPageEntryPath = pagePath;
     teardownPage();
     // The page before, and the bars that were about it (preserving persistent virtual-nav bar).
     pageRoot.replaceChildren();
@@ -2198,6 +2217,7 @@ export async function mountSoftNContainer(
       // the same app in every other tab waited for them for good.)
       clearRaf();
       clearInitWatchdog();
+      audioHost.silence();
       idbHoldEpoch++;
       idbHoldsAsked = 0;
       for (const release of idbHolds.values()) void idbWriting.then(release, release);
@@ -2927,6 +2947,16 @@ export async function mountSoftNContainer(
 
           case 'webgl-frame':
             patcher.presentWebGLFrame(msg.canvasId, msg.bitmap, msg.width, msg.height);
+            break;
+
+          case 'audio-stream':
+            if (msg.cmd === 'push') {
+              audioHost.pushStream(msg.streamId, msg.payload as AudioStreamBlock);
+            } else if (msg.cmd === 'update') {
+              audioHost.updateStream(msg.streamId, msg.payload as AudioStreamUpdateOptions);
+            } else if (msg.cmd === 'close') {
+              audioHost.closeStream(msg.streamId);
+            }
             break;
 
           case 'session-route':
@@ -3873,6 +3903,37 @@ export async function mountSoftNContainer(
                 );
               break;
             }
+            if (msg.kind === 'audio.op') {
+              const op = String(msg.payload?.op ?? '');
+              void (async () => {
+                if (op === 'play') {
+                  const opts =
+                    msg.payload?.options && typeof msg.payload.options === 'object' && !Array.isArray(msg.payload.options)
+                      ? (msg.payload.options as AudioPlayOptions)
+                      : {};
+                  return audioHost.play(msg.payload?.src, opts);
+                }
+                if (op === 'stop') return audioHost.stop(typeof msg.payload?.handle === 'string' ? msg.payload.handle : undefined);
+                if (op === 'stopAll') return audioHost.stopAll();
+                if (op === 'setVolume') return audioHost.setVolume(msg.payload?.volume);
+                if (op === 'whenEnded') return audioHost.whenEnded(String(msg.payload?.handle ?? ''));
+                return { played: false, reason: `Unknown audio op: ${op}` };
+              })().then(
+                (res) => { if (!disposed && owns() && currentPatcher === patcher) reply(true, res); },
+                (err) => { if (!disposed && owns() && currentPatcher === patcher) reply(false, undefined, err instanceof Error ? err.message : String(err)); }
+              );
+              break;
+            }
+            if (msg.kind === 'audio.stream.open') {
+              const streamId = String(msg.payload?.streamId ?? '');
+              const opts =
+                msg.payload?.options && typeof msg.payload.options === 'object' && !Array.isArray(msg.payload.options)
+                  ? (msg.payload.options as AudioStreamOpenOptions)
+                  : {};
+              const res = streamId ? audioHost.openStream(streamId, opts) : { ok: false, error: 'Missing streamId' };
+              reply(true, res);
+              break;
+            }
             reply(false, undefined, `Unknown host-request kind: ${msg.kind}`);
             break;
           }
@@ -4177,6 +4238,7 @@ export async function mountSoftNContainer(
     paused = !active;
     // An app nested in this one is on screen when this one is.
     for (const child of nestedControls) child.setActive(active);
+    audioHost.setPaused(paused);
     if (paused) {
       // A frame already asked of the browser is taken back, and owed.
       if (rafHandle !== null) frameOwed = true;

@@ -965,9 +965,148 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       return typeof callback === 'function' ? promise.then(function (reply) { callback(reply); return reply; }) : promise;
     }
   };
+  var __audioOp = function (op, payload, callback) {
+    var promise = new Promise(function (resolve) {
+      host.call('audio.op', [String(op), JSON.stringify(payload === undefined ? {} : payload)], resolve);
+    });
+    if (typeof callback === 'function') {
+      return promise.then(function (reply) {
+        try { callback(reply); } catch (_) {}
+        if (typeof g.__softnAfterWindowEvent === 'function') g.__softnAfterWindowEvent('audio');
+        return reply;
+      });
+    }
+    return promise;
+  };
+  var audio = {
+    play: function (src, optsOrCb, maybeCb) {
+      var opts = (optsOrCb && typeof optsOrCb === 'object') ? optsOrCb : {};
+      var cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb;
+      return __audioOp('play', { src: src, options: opts }, cb);
+    },
+    stop: function (handle, cb) {
+      if (handle && typeof handle.then === 'function') {
+        return handle.then(function (res) {
+          var h = res && typeof res.handle === 'string' ? res.handle : undefined;
+          return h ? __audioOp('stop', { handle: h }, cb) : { stopped: false };
+        });
+      }
+      if (typeof handle === 'function') {
+        return __audioOp('stopAll', {}, handle);
+      }
+      return __audioOp('stop', handle ? { handle: String(handle) } : {}, cb);
+    },
+    stopAll: function (cb) {
+      return __audioOp('stopAll', {}, cb);
+    },
+    setVolume: function (volume, cb) {
+      return __audioOp('setVolume', { volume: volume }, cb);
+    },
+    whenEnded: function (handle, cb) {
+      if (handle && typeof handle.then === 'function') {
+        return handle.then(function (res) {
+          var h = res && typeof res.handle === 'string' ? res.handle : '';
+          return __audioOp('whenEnded', { handle: h }, cb);
+        });
+      }
+      return __audioOp('whenEnded', { handle: String(handle || '') }, cb);
+    }
+  };
+  g.__softnAudioStreamOpen = function (streamId, options) {
+    return new Promise(function (resolve) {
+      host.call('audio.stream.open', [String(streamId), JSON.stringify(options || {})], resolve);
+    });
+  };
+  g.__softnAudioStreamCmd = function (streamId, cmd, payload) {
+    var body = typeof payload === 'string' ? payload : JSON.stringify(payload === undefined ? {} : payload);
+    host.call('audio.stream.cmd', [String(streamId), String(cmd), body], function () {});
+  };
+  if (typeof g.Audio !== 'function') {
+    var GuestAudio = function (src) {
+      this.src = src != null ? String(src) : '';
+      this.volume = 1;
+      this.loop = false;
+      this.muted = false;
+      this.playbackRate = 1;
+      this.currentTime = 0;
+      this.paused = true;
+      this.ended = false;
+      this.preload = 'auto';
+      this._handle = null;
+      this._listeners = Object.create(null);
+    };
+    GuestAudio.prototype.addEventListener = function (type, fn, opts) {
+      if (typeof fn !== 'function') return;
+      var k = String(type || '');
+      if (!this._listeners[k]) this._listeners[k] = [];
+      this._listeners[k].push({ fn: fn, once: !!(opts && (opts === true ? false : opts.once)) });
+    };
+    GuestAudio.prototype.removeEventListener = function (type, fn) {
+      var arr = this._listeners[String(type || '')];
+      if (!arr) return;
+      for (var i = arr.length - 1; i >= 0; i--) {
+        if (arr[i].fn === fn) arr.splice(i, 1);
+      }
+    };
+    GuestAudio.prototype._emit = function (type, detail) {
+      var arr = this._listeners[type];
+      var ev = Object.assign({ type: type, target: this, currentTarget: this }, detail || {});
+      var prop = this['on' + type];
+      if (typeof prop === 'function') { try { prop.call(this, ev); } catch (_) {} }
+      if (!arr || !arr.length) return;
+      var copy = arr.slice();
+      for (var i = 0; i < copy.length; i++) {
+        if (copy[i].once) this.removeEventListener(type, copy[i].fn);
+        try { copy[i].fn.call(this, ev); } catch (_) {}
+      }
+    };
+    GuestAudio.prototype.load = function () {};
+    GuestAudio.prototype.pause = function () {
+      this.paused = true;
+      if (this._handle) {
+        var h = this._handle;
+        this._handle = null;
+        audio.stop(h);
+      }
+    };
+    GuestAudio.prototype.play = function () {
+      var self = this;
+      if (!self.src) return Promise.resolve();
+      if (self._handle) { audio.stop(self._handle); self._handle = null; }
+      self.paused = false;
+      self.ended = false;
+      var vol = self.muted ? 0 : self.volume;
+      return audio.play(self.src, { volume: vol, loop: !!self.loop, rate: self.playbackRate }).then(function (res) {
+        if (res && res.handle) {
+          self._handle = res.handle;
+          if (res.played) self._emit('play');
+          audio.whenEnded(res.handle).then(function (out) {
+            if (self._handle === res.handle) self._handle = null;
+            self.paused = true;
+            if (out && out.status === 'ended') {
+              self.ended = true;
+              self._emit('ended');
+            } else if (out && out.status === 'error') {
+              self._emit('error', { message: out.reason || 'Audio playback error' });
+            }
+          });
+        } else {
+          self.paused = true;
+        }
+        return res;
+      });
+    };
+    g.Audio = GuestAudio;
+    if (g.window) g.window.Audio = GuestAudio;
+  }
+  g.playSoundFromAsset = function (src, opts) { return audio.play(src, opts || {}); };
   g.softn = g.softn || {};
   g.softn.backend = backend;
-  if (g.window) g.window.softn = g.softn;
+  g.softn.audio = audio;
+  if (g.window) {
+    g.window.softn = g.softn;
+    g.window.playSoundFromAsset = g.playSoundFromAsset;
+  }
 
   if (typeof __softnModules !== 'undefined') {
     // 'softn:db' — Synchronous Worker-local XDB backed by host persistence
@@ -980,6 +1119,16 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     __softnModules.define('softn:backend', async function (__exports) {
       __exports.backend = backend;
       __exports.default = backend;
+    });
+
+    __softnModules.define('softn:audio', async function (__exports) {
+      __exports.audio = audio;
+      __exports.play = audio.play;
+      __exports.stop = audio.stop;
+      __exports.stopAll = audio.stopAll;
+      __exports.setVolume = audio.setVolume;
+      __exports.whenEnded = audio.whenEnded;
+      __exports.default = audio;
     });
 
     __softnModules.define('softn:api', async function (__exports) {

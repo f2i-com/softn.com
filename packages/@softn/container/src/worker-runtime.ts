@@ -3289,6 +3289,60 @@ export class ContainerWorkerSession {
         return;
       }
 
+      case 'audio.op': {
+        const op = String(args[0] ?? '');
+        let payload: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(args[1] ?? '{}');
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed as Record<string, unknown>;
+        } catch {
+          payload = {};
+        }
+        void this.requestHost('audio.op', { op, ...payload }).then(
+          (result) => this.resolveCallbackAndFlush(callId, result),
+          (err) => this.resolveCallbackAndFlush(callId, { played: false, error: err instanceof Error ? err.message : String(err) })
+        );
+        return;
+      }
+
+      case 'audio.stream.open': {
+        const streamId = String(args[0] ?? '');
+        let options: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(args[1] ?? '{}');
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) options = parsed as Record<string, unknown>;
+        } catch {
+          options = {};
+        }
+        void this.requestHost('audio.stream.open', { streamId, options }).then(
+          (result) => this.resolveCallbackAndFlush(callId, result),
+          (err) => this.resolveCallbackAndFlush(callId, { ok: false, error: err instanceof Error ? err.message : String(err) })
+        );
+        return;
+      }
+
+      case 'audio.stream.cmd': {
+        const streamId = String(args[0] ?? '');
+        const cmdRaw = String(args[1] ?? '');
+        const cmd = cmdRaw === 'push' || cmdRaw === 'update' || cmdRaw === 'close' ? cmdRaw : null;
+        if (streamId && cmd) {
+          let payload: Record<string, unknown> = {};
+          if (args[2]) {
+            try {
+              const parsed = JSON.parse(args[2]);
+              payload = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+                ? (parsed as Record<string, unknown>)
+                : { pcm: String(parsed) };
+            } catch {
+              payload = { pcm: args[2] };
+            }
+          }
+          this.postToHost({ type: 'audio-stream', streamId, cmd, payload });
+        }
+        this.resolveCallbackAndFlush(callId, { ok: true });
+        return;
+      }
+
       case 'idb.tick': {
         // A turn later for the app's IndexedDB, given while the app is not shown as well so an
         // in-flight transaction finishes on hide. Capped concurrently and throttled after a small
