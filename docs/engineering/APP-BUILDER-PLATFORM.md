@@ -34,9 +34,9 @@ See [`examples/fullstack-crud/`](../../examples/fullstack-crud/README.md) for th
 - Pre-bundled PSR-4 autoloader + PSR-7/Slim-compatible routing & middleware in `backend/vendor/` (zero runtime Composer execution).
 - Parameterized PDO SQLite queries, transactions (commit + rollback), lossless stringified 64-bit IDs & TEXT decimals, and declarative schema migrations.
 
-## 5. XDB v0.1.2 & `zipp-php.wasm` Empirical Compatibility Notes
+## 5. XDB v0.1.4 & `zipp-php.wasm` Empirical Compatibility Notes
 
-Verified against bundled `xdb-wasm.wasm` (v0.1.2) and `zipp-php.wasm`:
+Verified against bundled `xdb-wasm.wasm` (v0.1.4) and `zipp-php.wasm`:
 
 | Feature | Status | Notes |
 | --- | --- | --- |
@@ -45,7 +45,8 @@ Verified against bundled `xdb-wasm.wasm` (v0.1.2) and `zipp-php.wasm`:
 | Composite primary keys & `UNIQUE` | Supported | Enforced natively by XDB. |
 | Transactions (`BEGIN` / `COMMIT` / `ROLLBACK`) | Supported | Enforced natively in both XDB and PHP PDO. Note: in `zipp-php.wasm`, catch `\PDOException` explicitly (and wrap as `new \Exception($e->getMessage())` if rethrowing) when rolling back failed PDO statements. |
 | SQLite binary import/export & `PRAGMA user_version` / `query_only` | Supported | Standard `SQLite format 3` snapshots reopen cleanly; malformed binaries fail safely. |
-| Foreign key enforcement & `ON DELETE CASCADE` | **Limitation in XDB v0.1.2** | `PRAGMA foreign_keys = ON` and DDL `REFERENCES ... ON DELETE CASCADE` parse cleanly, **but XDB v0.1.2 does not enforce FK constraints or cascades at write time, and `PRAGMA foreign_key_list` returns empty rows**. SoftN mitigates this in `getSchema()` (DDL `REFERENCES` parser fallback) and `integrityCheck({ checkForeignKeys: true })` (explicit SQL `LEFT JOIN` orphan scan). Generated PHP/JS backends requiring strict FK/cascade semantics should validate parent references and delete children explicitly inside transactions until an updated XDB engine enforces FKs natively. |
+| Foreign key enforcement & `ON DELETE CASCADE` | Supported natively in XDB v0.1.4 | `PRAGMA foreign_keys = ON`, `PRAGMA defer_foreign_keys`, `PRAGMA foreign_key_check`, `ON DELETE` / `ON UPDATE` actions (`CASCADE`, `SET NULL`, `SET DEFAULT`, `RESTRICT`, `NO ACTION`), and `DEFERRABLE INITIALLY DEFERRED/IMMEDIATE` are enforced natively by XDB v0.1.4 (disabled by default per SQLite convention until `PRAGMA foreign_keys = ON` is enabled). SoftN's `getSchema()` and `integrityCheck({ checkForeignKeys: true })` also retain DDL `REFERENCES` / orphan checks for databases written with `PRAGMA foreign_keys = OFF`. |
+| Triggers, `REINDEX`, `ANALYZE`, `VACUUM INTO`, `EXPLAIN QUERY PLAN` | Supported natively in XDB v0.1.4 | Full SQLite trigger (`BEFORE`/`AFTER`/`INSTEAD OF`, `RAISE(...)`, `PRAGMA recursive_triggers`) and query planner / maintenance parity. |
 
 ## 6. FormLogic Binary Handoff Contract
 

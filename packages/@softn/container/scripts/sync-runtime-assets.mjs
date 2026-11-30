@@ -286,9 +286,9 @@ if (stagedRust) await extractGlueForWasm(stagedRust, null);
 // Fetch SHA256SUMS-verified release assets from f2i-com/xdb.org (cached in .xdb-release/<tag>/),
 // with optional local override via XDB_WASM_DIR or sibling xdb-rs checkout fallback.
 const XDB_REPOSITORY = 'https://github.com/f2i-com/xdb.org';
-const XDB_RELEASE_TAG = process.env.XDB_RELEASE || 'v0.1.2';
+const XDB_RELEASE_TAG = process.env.XDB_RELEASE || 'v0.1.4';
 const XDB_VERSION = XDB_RELEASE_TAG.replace(/^v/, '');
-const XDB_SUMS_SHA256 = process.env.XDB_SUMS_SHA256 || '81c286503a05fdc8b2d68c915727afe9bba05d5eabd2b338f48f1b4241c87919';
+const XDB_SUMS_SHA256 = process.env.XDB_SUMS_SHA256 || '1deef347722934bc87389c22b5c92a550084ff815f21247eb0455ff82edb7b2c';
 const xdbCacheDir = path.join(REPO_ROOT, '.xdb-release', XDB_RELEASE_TAG);
 
 async function fetchXdbReleaseAssets() {

@@ -207,14 +207,14 @@ describe('SoftN SQLite Platform Enhancements (Lossless Codec, Workspaces, Persis
       if ('error' in countAfterRollback) throw new Error(countAfterRollback.error);
       expect(countAfterRollback.rows[0][0]).toBe(0);
 
-      // 3. Schema introspection (including DDL REFERENCES fallback for XDB v0.1.2)
+      // 3. Schema introspection (native PRAGMA foreign_key_list + DDL REFERENCES fallback)
       const schema = mgr.getSchema(db.id);
       if ('error' in schema) throw new Error(schema.error);
       const childrenTable = schema.tables.find((t) => t.name === 'children');
       expect(childrenTable).toBeDefined();
       expect(childrenTable!.foreignKeys.some((fk) => fk.table === 'parents' && fk.from === 'parent_id')).toBe(true);
 
-      // 4. Integrity check + explicit SQL FK orphan check
+      // 4. Integrity check + explicit SQL FK orphan check (with default PRAGMA foreign_keys = OFF)
       mgr.execute(db.id, "INSERT INTO parents (id, name) VALUES (10, 'Alpha')");
       mgr.execute(db.id, 'INSERT INTO children (id, parent_id) VALUES (100, 10)');
       const cleanReport = mgr.integrityCheck(db.id, { checkForeignKeys: true });
@@ -223,14 +223,20 @@ describe('SoftN SQLite Platform Enhancements (Lossless Codec, Workspaces, Persis
       expect(cleanReport.headerValid).toBe(true);
       expect(cleanReport.foreignKeyViolations).toEqual([]);
 
-      // Empirical XDB v0.1.2 note: XDB does not enforce FK constraints natively, so an orphan insert
-      // succeeds in XDB v0.1.2, and our host integrityCheck(checkForeignKeys: true) detects the orphan!
+      // When PRAGMA foreign_keys = OFF (SQLite default), an orphan insert succeeds and
+      // host integrityCheck(checkForeignKeys: true) detects the orphan.
       mgr.execute(db.id, 'INSERT INTO children (id, parent_id) VALUES (101, 999)');
       const orphanReport = mgr.integrityCheck(db.id, { checkForeignKeys: true });
       if ('error' in orphanReport) throw new Error(orphanReport.error);
       expect(orphanReport.foreignKeyViolations.length).toBeGreaterThanOrEqual(1);
       expect(orphanReport.ok).toBe(false);
       mgr.execute(db.id, 'DELETE FROM children WHERE id = 101');
+
+      // With PRAGMA foreign_keys = ON, XDB v0.1.4 natively enforces FK constraints at write time.
+      mgr.execute(db.id, 'PRAGMA foreign_keys = ON');
+      const fkRejected = mgr.execute(db.id, 'INSERT INTO children (id, parent_id) VALUES (102, 999)');
+      expect('error' in fkRejected && /foreign key/i.test(fkRejected.error)).toBe(true);
+      mgr.execute(db.id, 'PRAGMA foreign_keys = OFF');
 
       // 5. Export standard SQLite snapshot & re-import as host-enforced readOnly handle
       const snap = mgr.exportSnapshot(db.id, { consistency: 'committed' });

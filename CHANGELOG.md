@@ -8,7 +8,7 @@ section here. Write the section before tagging. Headings are the tag
 
 ## v0.0.55
 
-- Upgrades the browser engines, FormLogic runtime package, vendored model stack, and Rust/WASI backend runners to **ZIPP v0.0.44** (`4ad340bc`).
+- Upgrades the browser engines, FormLogic runtime package, vendored model stack, and Rust/WASI backend runners to **ZIPP v0.0.44** (`4ad340bc`) and upgrades the browser container SQLite engine to **XDB SQLite 3 WASM v0.1.4** (adding native `PRAGMA foreign_keys` / `ON DELETE CASCADE` / `PRAGMA foreign_key_check`, full SQLite triggers, `REINDEX`, `ANALYZE`, `VACUUM INTO`, `EXPLAIN QUERY PLAN`, and 5-pass adversarial audit hardening).
 - Introduces the unified **Rust/WASM Container Kernel** (`crates/softn-core` + `crates/softn-wasm`) powering `@softn/container`:
   - Compiles both modern Web Containers and legacy SoftN v1 `.ui` + `.logic` + `.xdb` bundles directly into standard HTML, scoped CSS, and sandboxed ES module JS with **zero React**.
   - Runs ZIP inspection/creation, VFS path resolution, HTML/DOM-op/CSS sanitization, SSRF/egress filtering, capability checks, virtual cookies, `.htaccess` evaluation, ESM/JSX transforms, and local XDB collections inside a single optimized WebAssembly binary (`softn_wasm_bg.wasm`).

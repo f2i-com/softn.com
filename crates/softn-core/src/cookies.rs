@@ -299,7 +299,8 @@ pub fn match_backend_target(url: &str, config: &BackendConfig) -> Option<Matched
 
     let (raw_path, query) = if trimmed.starts_with('/') {
         split_path_query(trimmed)
-    } else if let Some(parsed) = parse_http_url(trimmed) {
+    } else {
+        let parsed = parse_http_url(trimmed)?;
         let is_virtual = parsed.scheme == "https"
             && parsed.host == "app.softn.local"
             && effective_port(&parsed) == 443;
@@ -316,8 +317,6 @@ pub fn match_backend_target(url: &str, config: &BackendConfig) -> Option<Matched
             return None;
         }
         split_path_query(&parsed.path_and_query)
-    } else {
-        return None;
     };
 
     let path = normalize_backend_path(&raw_path)?;

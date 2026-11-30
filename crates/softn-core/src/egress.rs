@@ -87,7 +87,8 @@ pub fn parse_http_url(raw: &str) -> Option<ParsedUrl> {
         let after = &authority[close + 1..];
         let port = if after.is_empty() {
             None
-        } else if let Some(p_str) = after.strip_prefix(':') {
+        } else {
+            let p_str = after.strip_prefix(':')?;
             if p_str.is_empty() {
                 None
             } else {
@@ -97,8 +98,6 @@ pub fn parse_http_url(raw: &str) -> Option<ParsedUrl> {
                 }
                 Some(p)
             }
-        } else {
-            return None;
         };
         (host_part, port)
     } else if let Some(c) = authority.rfind(':') {

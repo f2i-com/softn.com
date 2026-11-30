@@ -587,10 +587,10 @@ pub fn select_engine_tier(
             "ts" | "tsx" | "mts" => {
                 has_ts = true;
             }
-            "js" | "mjs" | "jsx" | "html" | "htm" | "logic" => {
-                if !wants_full_js && needs_full_javascript(content) {
-                    wants_full_js = true;
-                }
+            "js" | "mjs" | "jsx" | "html" | "htm" | "logic"
+                if !wants_full_js && needs_full_javascript(content) =>
+            {
+                wants_full_js = true;
             }
             _ => {}
         }

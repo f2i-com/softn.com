@@ -1430,7 +1430,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "When a `.softn` project bundles or declares a SQLite database (`.db`, `.sqlite`, `.sqlite3`, `manifest.databases`, or backend `.sql` migrations), Builder’s Data view opens a mini-phpMyAdmin SQLite 3 explorer powered directly by XDB SQLite 3 WebAssembly (`v0.1.2`). You can switch between SQLite databases and `.xdb` Collections at any time from the view switcher."
+              "text": "When a `.softn` project bundles or declares a SQLite database (`.db`, `.sqlite`, `.sqlite3`, `manifest.databases`, or backend `.sql` migrations), Builder’s Data view opens a mini-phpMyAdmin SQLite 3 explorer powered directly by XDB SQLite 3 WebAssembly (`v0.1.4`). You can switch between SQLite databases and `.xdb` Collections at any time from the view switcher."
             },
             {
               "type": "list",
