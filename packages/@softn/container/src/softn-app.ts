@@ -854,6 +854,7 @@ export async function mountSoftNContainer(
   // - If a host supplies an explicit `legacyUiBridge`, honor it verbatim.
   // - Otherwise compile `.ui` + `.logic` + `.xdb` natively in Rust/WASM (`crates/softn-wasm`)
   //   into standard HTML + CSS + ES modules and run directly inside the zero-React container!
+  let legacyUiDiagnostics: string[] = [];
   if (archive.manifest.mode === 'legacy-ui') {
     if (options.legacyUiBridge) {
       const mountDiv = document.createElement('div');
@@ -902,6 +903,7 @@ export async function mountSoftNContainer(
     archive.dispose();
     archive = await ContainerArchive.open(compiled.source, undefined, originalDigest);
     compiledLegacyManifest = originalManifest;
+    legacyUiDiagnostics = compiled.diagnostics;
   }
 
   // The frame, once for the mount: the bars above, the app's box below, and in the box the
@@ -3942,9 +3944,13 @@ export async function mountSoftNContainer(
             const loc = msg.file
               ? `${msg.file}${msg.line !== undefined ? `:${msg.line}` : ''}${msg.column !== undefined ? `:${msg.column}` : ''}`
               : '';
-            const formattedMessage = loc && !msg.message.includes(loc)
+            const baseMsg = loc && !msg.message.includes(loc)
               ? `[SoftN ${msg.phase}] ${loc} — ${msg.message}`
               : `[SoftN ${msg.phase}] ${msg.message}`;
+            const formattedMessage =
+              msg.fatal && !/This app has stopped/i.test(baseMsg)
+                ? `This app has stopped — ${baseMsg}`
+                : baseMsg;
             const err = new SoftNContainerError(formattedMessage, {
               phase: msg.phase,
               file: msg.file,
@@ -4346,6 +4352,9 @@ export async function mountSoftNContainer(
       engineTier: activeTier,
       capabilitiesRequested: requestedCaps,
     });
+    if (legacyUiDiagnostics.length > 0) {
+      options.onError?.(new Error(`This page has a mistake — ${legacyUiDiagnostics.join('; ')}`));
+    }
   }
 
   return {

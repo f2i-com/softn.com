@@ -463,6 +463,7 @@ impl SoftNArchive {
             "collections": compiled.collections,
             "xdbFiles": xdb_files,
             "pythonFiles": compiled.python_files,
+            "diagnostics": compiled.diagnostics,
         });
         serde_json::to_string(&payload).map_err(|e| js_err(e.to_string()))
     }

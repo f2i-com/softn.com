@@ -13,6 +13,7 @@
  */
 import { chromium, expect, test, type Browser, type BrowserContext } from '@playwright/test';
 import { watchConsole } from '../helpers/console';
+import { keepShadowRoots, shown } from '../helpers/container';
 import { DEMO } from '../helpers/demo';
 import { BUILDER_EXPORT_DIALOG, BUILDER_EXPORT_TITLE, openBuilderWithDemo } from '../helpers/editors';
 
@@ -43,9 +44,10 @@ test.describe('a page that is not a secure context', () => {
 
     const page = await context.newPage();
     const log = watchConsole(page, testInfo);
+    await keepShadowRoots(page);
     await page.goto(`/play/${SLUG}`);
     expect(await page.evaluate(() => window.isSecureContext), 'the page is not a secure context').toBe(false);
-    await expect(page.getByText(DEMO.firstScreenText)).toBeVisible({ timeout: 60_000 });
+    await expect.poll(() => shown(page), { timeout: 60_000 }).toContain(DEMO.firstScreenText);
     await expect(page.getByText('Unable to open this application')).toHaveCount(0);
 
     await page.goto(`/web/app/${SLUG}`);

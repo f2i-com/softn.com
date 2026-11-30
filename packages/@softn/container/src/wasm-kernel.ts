@@ -23,6 +23,7 @@ export interface CompiledLegacyUiBundle {
   collections: string[];
   xdbFiles: string[];
   pythonFiles?: string[];
+  diagnostics?: string[];
 }
 
 export interface SoftnWasmExports {

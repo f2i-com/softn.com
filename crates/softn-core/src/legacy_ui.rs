@@ -32,6 +32,8 @@ pub struct CompiledLegacyUi {
     pub collections: Vec<String>,
     #[serde(default)]
     pub python_files: Vec<String>,
+    #[serde(default)]
+    pub diagnostics: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +55,7 @@ struct CompileCollector {
     visited_logic: BTreeSet<String>,
     bind_vars: BTreeSet<String>,
     python_files: Vec<String>,
+    diagnostics: Vec<String>,
 }
 
 fn is_valid_js_ident(s: &str) -> bool {
@@ -185,6 +188,7 @@ pub fn compile_legacy_ui(
         visited_logic: BTreeSet::new(),
         bind_vars: BTreeSet::new(),
         python_files: Vec::new(),
+        diagnostics: Vec::new(),
     };
     col.visited_ui.insert(ui_path.to_string());
 
@@ -326,7 +330,15 @@ function __syncUiStateDirty() {{
 function __wrapEv(fn) {{
   if (typeof fn !== 'function') return fn;
   return function() {{
-    const __r = fn.apply(this, arguments);
+    let __r;
+    try {{
+      __r = fn.apply(this, arguments);
+    }} catch (__err) {{
+      __renderUi();
+      const __fnName = fn.name || 'handler';
+      const __msg = (__err && __err.message) ? __err.message : String(__err);
+      throw new Error(__msg.indexOf('failed in ') === 0 ? __msg : ('failed in ' + __fnName + ': ' + __msg));
+    }}
     if (__r && typeof __r.then === 'function') __r.finally(__renderUi);
     __renderUi();
     return __r;
@@ -334,21 +346,37 @@ function __wrapEv(fn) {{
 }}
 
 function __invokeHandler(fnOrResult, ev) {{
+  let __r = fnOrResult;
   if (typeof fnOrResult === 'function') {{
-    const __r = fnOrResult(ev);
-    if (__r && typeof __r.then === 'function') __r.finally(__renderUi);
-  }} else if (fnOrResult && typeof fnOrResult.then === 'function') {{
-    fnOrResult.finally(__renderUi);
+    try {{
+      __r = fnOrResult(ev);
+    }} catch (__err) {{
+      __renderUi();
+      const __fnName = fnOrResult.name || 'handler';
+      const __msg = (__err && __err.message) ? __err.message : String(__err);
+      throw new Error(__msg.indexOf('failed in ') === 0 ? __msg : ('failed in ' + __fnName + ': ' + __msg));
+    }}
+  }}
+  if (__r && typeof __r.then === 'function') {{
+    __r.finally(__renderUi);
   }}
   __renderUi();
 }}
 
 function __invokeMoveHandler(fnOrResult, ev) {{
+  let __r = fnOrResult;
   if (typeof fnOrResult === 'function') {{
-    const __r = fnOrResult(ev);
-    if (__r && typeof __r.then === 'function') __r.finally(__renderUi);
-  }} else if (fnOrResult && typeof fnOrResult.then === 'function') {{
-    fnOrResult.finally(__renderUi);
+    try {{
+      __r = fnOrResult(ev);
+    }} catch (__err) {{
+      {move_fallback}
+      const __fnName = fnOrResult.name || 'handler';
+      const __msg = (__err && __err.message) ? __err.message : String(__err);
+      throw new Error(__msg.indexOf('failed in ') === 0 ? __msg : ('failed in ' + __fnName + ': ' + __msg));
+    }}
+  }}
+  if (__r && typeof __r.then === 'function') {{
+    __r.finally(__renderUi);
   }}
 {move_fallback}
 }}
@@ -447,6 +475,7 @@ __renderUi();
         css: col.css,
         collections: collection_names,
         python_files: col.python_files,
+        diagnostics: col.diagnostics,
     }
 }
 
@@ -866,7 +895,7 @@ fn process_ui_file(
         col.components.insert(comp_name, expr);
     }
 
-    parse_ui_template(&rest)
+    parse_ui_template_with_diagnostics(&rest, ui_path, &mut col.diagnostics)
 }
 
 fn load_logic_recursive(
@@ -1190,35 +1219,142 @@ fn decode_ui_entities(s: &str) -> String {
     out
 }
 
-fn parse_ui_template(src: &str) -> Vec<UiNode> {
+fn is_likely_invalid_js_expr(expr: &str) -> bool {
+    let t = expr.trim();
+    if t.is_empty() {
+        return false;
+    }
+    let bytes = t.as_bytes();
+    let mut i = 0usize;
+    let mut depth_p = 0i32;
+    let mut depth_k = 0i32;
+    let mut depth_b = 0i32;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' || b == b'\'' || b == b'`' {
+            let q = b;
+            i += 1;
+            let mut closed = false;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                } else if bytes[i] == q {
+                    i += 1;
+                    closed = true;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            if !closed {
+                return true;
+            }
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        match b {
+            b'(' => depth_p += 1,
+            b')' => {
+                depth_p -= 1;
+                if depth_p < 0 {
+                    return true;
+                }
+            }
+            b'[' => depth_k += 1,
+            b']' => {
+                depth_k -= 1;
+                if depth_k < 0 {
+                    return true;
+                }
+            }
+            b'{' => depth_b += 1,
+            b'}' => {
+                depth_b -= 1;
+                if depth_b < 0 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if depth_p != 0 || depth_k != 0 || depth_b != 0 {
+        return true;
+    }
+    let last = *bytes.last().unwrap();
+    let prev = if bytes.len() >= 2 { Some(bytes[bytes.len() - 2]) } else { None };
+    match last {
+        b'+' => prev != Some(b'+'),
+        b'-' => prev != Some(b'-'),
+        b'*' | b'%' | b'=' | b'&' | b'|' | b'^' | b'?' | b':' | b',' | b'.' => true,
+        _ => false,
+    }
+}
+
+fn parse_ui_template_with_diagnostics(
+    src: &str,
+    ui_path: &str,
+    diagnostics: &mut Vec<String>,
+) -> Vec<UiNode> {
     let mut p = UiParser {
         src,
         bytes: src.as_bytes(),
         pos: 0,
         depth: 0,
+        ui_path,
+        diagnostics,
     };
-    p.parse_nodes(None)
+    p.parse_nodes(None, None)
 }
 
 const MAX_UI_DEPTH: usize = 128;
 
-struct UiParser<'a> {
+struct UiParser<'a, 'd> {
     src: &'a str,
     bytes: &'a [u8],
     pos: usize,
     depth: usize,
+    ui_path: &'a str,
+    diagnostics: &'d mut Vec<String>,
 }
 
-impl<'a> UiParser<'a> {
+impl<'a, 'd> UiParser<'a, 'd> {
+    fn line_col(&self, offset: usize) -> (usize, usize) {
+        let clamped = offset.min(self.bytes.len());
+        let mut line = 1usize;
+        let mut last_nl = 0usize;
+        for (idx, &b) in self.bytes[..clamped].iter().enumerate() {
+            if b == b'\n' {
+                line += 1;
+                last_nl = idx + 1;
+            }
+        }
+        let col = clamped.saturating_sub(last_nl) + 1;
+        (line, col)
+    }
+
     fn skip_ws(&mut self) {
         while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
             self.pos += 1;
         }
     }
 
-    fn read_balanced_braces(&mut self) -> String {
+    fn read_balanced_braces_checked(&mut self) -> (String, bool) {
         if self.bytes.get(self.pos) != Some(&b'{') {
-            return String::new();
+            return (String::new(), false);
         }
         self.pos += 1;
         let start = self.pos;
@@ -1247,12 +1383,16 @@ impl<'a> UiParser<'a> {
                 if depth == 0 {
                     let inner = self.src[start..self.pos].to_string();
                     self.pos += 1;
-                    return inner;
+                    return (inner, true);
                 }
             }
             self.pos += 1;
         }
-        self.src[start..self.pos].to_string()
+        (self.src[start..self.pos].to_string(), false)
+    }
+
+    fn read_balanced_braces(&mut self) -> String {
+        self.read_balanced_braces_checked().0
     }
 
     fn read_balanced_parens(&mut self) -> String {
@@ -1306,7 +1446,7 @@ impl<'a> UiParser<'a> {
                 .unwrap_or(true)
     }
 
-    fn parse_nodes(&mut self, stop_tag: Option<&str>) -> Vec<UiNode> {
+    fn parse_nodes(&mut self, stop_tag: Option<&str>, stop_tag_offset: Option<usize>) -> Vec<UiNode> {
         let mut out = Vec::new();
         while self.pos < self.bytes.len() {
             let tail = &self.src[self.pos..];
@@ -1327,21 +1467,21 @@ impl<'a> UiParser<'a> {
                     continue;
                 }
                 self.depth += 1;
-                let mut branches = vec![(cond, self.parse_nodes(None))];
+                let mut branches = vec![(cond, self.parse_nodes(None, None))];
                 let mut else_branch = Vec::new();
                 loop {
                     let rem = &self.src[self.pos..];
                     if Self::starts_directive(rem, "#elseif") {
                         self.pos += 7;
                         let c2 = self.read_balanced_parens();
-                        branches.push((c2, self.parse_nodes(None)));
+                        branches.push((c2, self.parse_nodes(None, None)));
                     } else if Self::starts_directive(rem, "#elif") {
                         self.pos += 5;
                         let c2 = self.read_balanced_parens();
-                        branches.push((c2, self.parse_nodes(None)));
+                        branches.push((c2, self.parse_nodes(None, None)));
                     } else if Self::starts_directive(rem, "#else") {
                         self.pos += 5;
-                        else_branch = self.parse_nodes(None);
+                        else_branch = self.parse_nodes(None, None);
                         break;
                     } else {
                         break;
@@ -1395,11 +1535,11 @@ impl<'a> UiParser<'a> {
                     continue;
                 }
                 self.depth += 1;
-                let body = self.parse_nodes(None);
+                let body = self.parse_nodes(None, None);
                 let mut empty = Vec::new();
                 if Self::starts_directive(&self.src[self.pos..], "#empty") {
                     self.pos += 6;
-                    empty = self.parse_nodes(None);
+                    empty = self.parse_nodes(None, None);
                 }
                 self.depth -= 1;
                 if Self::starts_directive(&self.src[self.pos..], "#end") {
@@ -1449,10 +1589,35 @@ impl<'a> UiParser<'a> {
 
             // `{expr}` interpolation
             if self.bytes[self.pos] == b'{' {
-                let expr = self.read_balanced_braces();
+                let expr_offset = self.pos;
+                let (expr, closed) = self.read_balanced_braces_checked();
                 let trimmed = expr.trim();
+                if !closed {
+                    if let Some(tag) = stop_tag {
+                        let (line, col) = self.line_col(stop_tag_offset.unwrap_or(expr_offset));
+                        self.diagnostics.push(format!(
+                            "{}, line {}, column {}: Unclosed tag: <{}>",
+                            self.ui_path, line, col, tag
+                        ));
+                    } else {
+                        let (line, col) = self.line_col(expr_offset);
+                        self.diagnostics.push(format!(
+                            "{}, line {}, column {}: Unclosed expression",
+                            self.ui_path, line, col
+                        ));
+                    }
+                    break;
+                }
                 if !trimmed.is_empty() && !trimmed.starts_with("/*") {
-                    out.push(UiNode::Expr(expr));
+                    if is_likely_invalid_js_expr(trimmed) {
+                        let (line, col) = self.line_col(expr_offset);
+                        self.diagnostics.push(format!(
+                            "{}, line {}, column {}: Invalid expression: {}",
+                            self.ui_path, line, col, trimmed
+                        ));
+                    } else {
+                        out.push(UiNode::Expr(expr));
+                    }
                 }
                 continue;
             }
@@ -1617,7 +1782,7 @@ impl<'a> UiParser<'a> {
             Vec::new()
         } else {
             self.depth += 1;
-            let ch = self.parse_nodes(Some(&raw_tag));
+            let ch = self.parse_nodes(Some(&raw_tag), Some(nstart));
             self.depth -= 1;
             ch
         };
@@ -2131,5 +2296,36 @@ mod tests {
         assert!(compiled.js.contains("\"checked\": ((choice) === \"a\")"));
         // Trailing comment after apostrophe in text node was stripped
         assert!(!compiled.js.contains("trailing comment after apostrophe"));
+    }
+
+    #[test]
+    fn reports_parse_diagnostics_with_line_and_column_and_preserves_partial_render() {
+        let unclosed = compile_legacy_ui("<App><Text>{a</Text></App>", "ui/main.ui", None);
+        assert!(
+            unclosed
+                .diagnostics
+                .iter()
+                .any(|d| d.contains("ui/main.ui, line 1, column 7: Unclosed tag: <Text>")),
+            "unexpected diagnostics: {:?}",
+            unclosed.diagnostics
+        );
+
+        let partial = compile_legacy_ui(
+            "<App>\n  <Text>Still drawn</Text>\n  <Text>{1 +}</Text>\n</App>",
+            "ui/main.ui",
+            None,
+        );
+        assert!(
+            partial
+                .diagnostics
+                .iter()
+                .any(|d| d.contains("ui/main.ui, line 3, column")),
+            "unexpected diagnostics: {:?}",
+            partial.diagnostics
+        );
+        assert!(
+            partial.js.contains("\"Still drawn\""),
+            "partial valid siblings must still render"
+        );
     }
 }

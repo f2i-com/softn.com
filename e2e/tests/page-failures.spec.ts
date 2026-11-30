@@ -8,10 +8,27 @@
  * real browser is the check for all of them: a notice on every app is only
  * seen on a real render.
  */
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { uiBundle } from '../helpers/bundle';
 import { watchConsole } from '../helpers/console';
+import { clickButtonIn, keepShadowRoots, shown } from '../helpers/container';
 import { DEMO } from '../helpers/demo';
+
+async function expectAppText(page: Page, address: string, text: string, timeout = 60_000): Promise<void> {
+  if (address.startsWith('/play/')) {
+    await expect.poll(() => shown(page), { timeout }).toContain(text);
+  } else {
+    await expect(page.getByText(text)).toBeVisible({ timeout });
+  }
+}
+
+async function clickAppButton(page: Page, address: string, label: string): Promise<void> {
+  if (address.startsWith('/play/')) {
+    await clickButtonIn(page, label);
+  } else {
+    await page.getByRole('button', { name: label, exact: true }).click();
+  }
+}
 
 /** The seeded example, which declares nothing and draws at once. */
 const SLUG = 'urbanward';
@@ -83,15 +100,17 @@ test.describe('the storage notice', () => {
   const NOT_SAVED = 'Records are not being saved';
 
   test('says nothing on an app that is saving normally', async ({ page }) => {
+    await keepShadowRoots(page);
     for (const address of [`/play/${SLUG}`, `/web/app/${SLUG}`]) {
       await page.goto(address);
-      await expect(page.getByText(DEMO.firstScreenText)).toBeVisible({ timeout: 60_000 });
+      await expectAppText(page, address, DEMO.firstScreenText);
       await expect(page.locator('[data-xdb-storage]')).toHaveCount(0);
     }
   });
 
   test('says so where the browser refuses site data, and leaves room for the app', async ({ page, request }) => {
     const slug = await publish(request, 'E2E Fills The Window', uiBundle({ name: 'E2E Fills The Window', ui: '<App><Text>Top of the app</Text></App>' }));
+    await keepShadowRoots(page);
     // As Chromium's "block all cookies" and Firefox refuse it: the property itself throws.
     await page.addInitScript(() => {
       Object.defineProperty(window, 'localStorage', {
@@ -103,7 +122,7 @@ test.describe('the storage notice', () => {
     });
     for (const address of [`/play/${slug}`, `/web/app/${slug}`]) {
       await page.goto(address);
-      await expect(page.getByText('Top of the app')).toBeVisible({ timeout: 60_000 });
+      await expectAppText(page, address, 'Top of the app');
       const notice = page.getByRole('alert').filter({ hasText: NOT_SAVED });
       await expect(notice).toBeVisible();
       // Beside the app, not over it, and the app's own root sized for what is left.
@@ -128,9 +147,10 @@ test.describe('what fails in an app', () => {
 
   test('a page that partly parsed keeps what it drew', async ({ page, request }) => {
     const slug = await publish(request, 'E2E Partly Drawn', uiBundle({ name: 'E2E Partly Drawn', ui: '<App>\n  <Text>Still drawn</Text>\n  <Text>{1 +}</Text>\n</App>' }));
+    await keepShadowRoots(page);
     await page.goto(`/play/${slug}`);
     await expect(page.locator('[data-softn-notice="failure"]')).toContainText('line 3', { timeout: 60_000 });
-    await expect(page.getByText('Still drawn')).toBeVisible();
+    await expectAppText(page, `/play/${slug}`, 'Still drawn');
   });
 
   test('a handler that throws is said, and one that never ends stops the app with a way back', async ({ page, request }) => {
@@ -139,22 +159,23 @@ test.describe('what fails in an app', () => {
       ui: '<logic src="../logic/main.logic" />\n<App><Text>{"Pressed " + pressed}</Text><Button @click={fails}>Fail</Button><Button @click={spins}>Spin</Button></App>',
       logic: 'let pressed = 0\nfunction fails() { pressed = pressed + 1; throw new Error("the sum is off") }\nfunction spins() { while (true) {} }\n',
     }));
+    await keepShadowRoots(page);
     for (const address of [`/play/${slug}`, `/web/app/${slug}`]) {
       await page.goto(address);
-      await expect(page.getByText('Pressed 0')).toBeVisible({ timeout: 60_000 });
-      await page.getByRole('button', { name: 'Fail', exact: true }).click();
+      await expectAppText(page, address, 'Pressed 0');
+      await clickAppButton(page, address, 'Fail');
       const notice = page.locator('[data-softn-notice="failure"]');
       await expect(notice).toContainText('failed in fails');
       await expect(notice).toContainText('the sum is off');
       await expect(notice).toHaveCount(1);
-      await expect(page.getByText('Pressed 1')).toBeVisible();
+      await expectAppText(page, address, 'Pressed 1');
 
-      await page.getByRole('button', { name: 'Spin', exact: true }).click();
+      await clickAppButton(page, address, 'Spin');
       await expect(notice).toContainText('This app has stopped', { timeout: 30_000 });
       // The way back stays: dismissed, it left an app that ignored every press and said nothing.
       await expect(notice.getByRole('button')).toHaveText(['Reload']);
       await notice.getByRole('button', { name: 'Reload' }).click();
-      await expect(page.getByText('Pressed 0')).toBeVisible({ timeout: 60_000 });
+      await expectAppText(page, address, 'Pressed 0');
       await expect(notice).toHaveCount(0);
     }
   });
@@ -166,30 +187,31 @@ test.describe('what fails in an app', () => {
       ui: '<logic src="../logic/main.logic" />\n<App><Text>{"Pressed " + pressed}</Text><Button @click={press}>Press</Button><Button @click={spins}>Spin</Button></App>',
       logic: 'let pressed = 0\nfunction press() { pressed = pressed + 1 }\nfunction spins() { while (true) {} }\n',
     }));
+    await keepShadowRoots(page);
     const uncaught: string[] = [];
     page.on('pageerror', (error) => uncaught.push(error.message));
     for (const address of [`/play/${slug}`, `/web/app/${slug}`]) {
       await page.goto(address);
-      await expect(page.getByText('Pressed 0')).toBeVisible({ timeout: 60_000 });
-      await page.getByRole('button', { name: 'Press', exact: true }).click();
-      await expect(page.getByText('Pressed 1')).toBeVisible();
+      await expectAppText(page, address, 'Pressed 0');
+      await clickAppButton(page, address, 'Press');
+      await expectAppText(page, address, 'Pressed 1');
 
-      await page.getByRole('button', { name: 'Spin', exact: true }).click();
+      await clickAppButton(page, address, 'Spin');
       const notice = page.locator('[data-softn-notice="failure"]');
       await expect(notice).toContainText('This app has stopped', { timeout: 30_000 });
-      await expect(page.getByText('Pressed 1')).toBeVisible();
+      await expectAppText(page, address, 'Pressed 1');
       await expect(notice.getByRole('button')).toHaveText(['Reload']);
       // A press on what is left of it is ignored, in the page too.
-      await page.getByRole('button', { name: 'Press', exact: true }).click();
-      await expect(page.getByText('Pressed 1')).toBeVisible();
+      await clickAppButton(page, address, 'Press');
+      await expectAppText(page, address, 'Pressed 1');
       await expect.poll(() => uncaught).toEqual([]);
 
       await notice.getByRole('button', { name: 'Reload' }).click();
-      await expect(page.getByText('Pressed 0')).toBeVisible({ timeout: 60_000 });
+      await expectAppText(page, address, 'Pressed 0');
       await expect(notice).toHaveCount(0);
       // A new worker: the one that stopped answers nothing.
-      await page.getByRole('button', { name: 'Press', exact: true }).click();
-      await expect(page.getByText('Pressed 1')).toBeVisible();
+      await clickAppButton(page, address, 'Press');
+      await expectAppText(page, address, 'Pressed 1');
     }
   });
 });

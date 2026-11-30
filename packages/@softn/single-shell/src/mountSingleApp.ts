@@ -1050,8 +1050,11 @@ export function mountApplication(
       const msg = err instanceof Error ? err.message : String(err);
       if (/storage.*(?:blocked|denied|unavailable|disabled)|localStorage.*(?:denied|blocked)|NS_ERROR_DOM_SECURITY_ERR/i.test(msg)) {
         showStorageNotice();
+      } else if (/This app has stopped|Container terminated:|exceeded .* time limit/i.test(msg)) {
+        const stoppedMsg = /This app has stopped/i.test(msg) ? msg : `This app has stopped — ${msg}`;
+        showFailureNotice(stoppedMsg, true);
       } else {
-        showFailureNotice(msg || 'This app encountered an error.', true);
+        showFailureNotice(msg || 'This app encountered an error.', false);
       }
     },
   })

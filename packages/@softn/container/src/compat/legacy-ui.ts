@@ -24,6 +24,7 @@ export interface CompiledLegacyContainerSource {
   originalMain: string;
   title: string;
   pythonFiles: string[];
+  diagnostics: string[];
 }
 
 /**
@@ -41,6 +42,7 @@ export async function compileLegacyUiToContainerSource(
 ): Promise<CompiledLegacyContainerSource> {
   const compiled = await compileLegacyUiArchive(archive, runtimeUrl, pagePath);
   const pythonFiles = Array.isArray(compiled.pythonFiles) ? compiled.pythonFiles : [];
+  const diagnostics = Array.isArray(compiled.diagnostics) ? compiled.diagnostics : [];
   if (pythonFiles.length > 0) {
     throw new Error(
       `This legacy .ui app declares Python logic (${pythonFiles.join(', ')}), which is not supported by the zero-React .ui compiler yet.`
@@ -89,6 +91,7 @@ export async function compileLegacyUiToContainerSource(
     originalMain: archive.manifest.main,
     title: compiled.title || archive.manifest.name,
     pythonFiles,
+    diagnostics,
   };
 }
 

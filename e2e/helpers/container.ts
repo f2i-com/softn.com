@@ -66,6 +66,24 @@ export async function clickIn(page: Page, selector: string): Promise<void> {
   await page.mouse.click(at.x, at.y);
 }
 
+/** A real click on a button inside a container matched by its exact trimmed text. */
+export async function clickButtonIn(page: Page, label: string): Promise<void> {
+  const box = await page.evaluate((want) => {
+    for (const root of (window as unknown as WithRoots).__softnRoots ?? []) {
+      for (const el of root.querySelectorAll('button')) {
+        if (el.isConnected && (el.textContent ?? '').trim() === want) {
+          el.scrollIntoView({ block: 'center', inline: 'center' });
+          const r = el.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }
+      }
+    }
+    return null;
+  }, label);
+  expect(box, `button "${label}" is drawn in the container`).not.toBeNull();
+  await page.mouse.click(box!.x, box!.y);
+}
+
 /** An element inside a container, as the page shows it. */
 export interface Seen {
   text: string;

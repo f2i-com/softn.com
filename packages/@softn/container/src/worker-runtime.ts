@@ -1886,10 +1886,18 @@ export class ContainerWorkerSession {
       const eventBits = typeof bitsRaw === 'number' ? bitsRaw : 0;
       this.drainTurn(turnId, eventBits);
     } catch (err) {
+      // Flush any DOM updates rendered before the handler threw (when the engine survived),
+      // then report the error so the host updates UI state alongside the error notice.
+      if (!this.engineStopped() && !this.disposed) {
+        try {
+          this.drainTurn(turnId, 0);
+        } catch {
+          if (!this.disposed) this.postToHost({ type: 'ops', ops: [], turnId, eventBits: 0 });
+        }
+      } else if (!this.disposed) {
+        this.postToHost({ type: 'ops', ops: [], turnId, eventBits: 0 });
+      }
       this.reportGuestError('event', err);
-      // Always settle the host turnId if the engine survived so the watchdog never kills a healthy app
-      // and coalesced pointer/wheel events never deadlock.
-      if (!this.disposed) this.postToHost({ type: 'ops', ops: [], turnId, eventBits: 0 });
     }
   }
 
