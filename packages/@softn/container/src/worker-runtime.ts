@@ -380,6 +380,7 @@ function hasBundledThree(code: string): boolean {
 const USES_WEBGL_RE = /\b(?:webgl2?|experimental-webgl|WebGLRenderingContext|WebGL2RenderingContext|WebGLRenderer|OrbitControls|GLTFLoader)\b|\bTHREE\s*\.\s*[A-Z]|['"](?:three(?:\/[^'"]*)?|softn-vendor:three|babylonjs|@babylonjs\/core|pixi\.js|regl|twgl\.js|playcanvas)['"]|getContext\s*\(\s*(?!['"]2d['"])/;
 const USES_IDB_RE = /\b(?:indexedDB|webkitIndexedDB|mozIndexedDB|IDBKeyRange|IDBDatabase|IDBRequest|IDBTransaction|IDBObjectStore|IDBIndex|IDBCursor|Dexie|localforage|openDB)\b|\bnew\s+(?:Worker|SharedWorker)\s*\(|\bSharedWorker\b|['"](?:idb|dexie|localforage)['"]/;
 const USES_REACT_VENDOR_RE = /['"](?:react|react-dom(?:\/client)?|react\/jsx(?:-dev)?-runtime|softn-vendor:react[^'"]*)['"]/;
+const USES_LEGACY_V1_RE = /__softnUiH|__softnV1|__legacy_ui_entry|['"]softn:v1['"]/;
 
 let fixedBytes = 0;
 /** The bytes of the base layers every program has (optional layers like IndexedDB/Three are added only when loaded). */
@@ -599,6 +600,7 @@ export class ContainerWorkerSession {
   private guestWorkerScopeSource: string | null = null;
   private guestWebglSource: string | null = null;
   private guestReactVendorSource: string | null = null;
+  private guestLegacyV1Source: string | null = null;
   private builtinVendorModules: Readonly<Record<string, string>> | null = null;
   private reactVendorRequested = false;
   private externalThreeLoaded = false;
@@ -643,6 +645,14 @@ export class ContainerWorkerSession {
       this.guestReactVendorSource = GUEST_REACT_VENDOR_SOURCE;
     }
     return this.guestReactVendorSource;
+  }
+
+  private async ensureLegacyV1Source(): Promise<string> {
+    if (!this.guestLegacyV1Source) {
+      const { GUEST_LEGACY_V1_SOURCE } = await import('./guest-legacy-v1');
+      this.guestLegacyV1Source = GUEST_LEGACY_V1_SOURCE;
+    }
+    return this.guestLegacyV1Source;
   }
 
   private ensureThreeHost(): Promise<ThreeWorkerHost> {
@@ -1105,20 +1115,26 @@ export class ContainerWorkerSession {
       const needsBundledThree = typeof OffscreenCanvas === 'function' && appTexts.some((t) => hasBundledThree(t));
       const needsWebgl = needsBundledThree || appTexts.some((t) => USES_WEBGL_RE.test(t));
       const needsIndexedDb = appTexts.some((t) => USES_IDB_RE.test(t));
+      const needsLegacyV1 = appTexts.some((t) => USES_LEGACY_V1_RE.test(t));
       const needsReactVendor = needsJsx || appTexts.some((t) => USES_REACT_VENDOR_RE.test(t));
       if (needsReactVendor) {
         this.reactVendorRequested = true;
         for (const modName of REACT_VENDOR_MODULES) this.definedModules.add(modName);
+      }
+      if (needsLegacyV1) {
+        this.definedModules.add('softn:v1');
       }
       const preloadOptional: Array<Promise<unknown>> = [];
       if (needsJsx) preloadOptional.push(this.ensureJsxTransform());
       if (needsBundledThree) preloadOptional.push(this.ensureThreeNative(), this.ensureThreeHost());
       if (needsWebgl) preloadOptional.push(this.ensureWebGLHost(), this.ensureWebGLGuestSource());
       if (needsIndexedDb) preloadOptional.push(this.ensureIndexedDbSource());
+      if (needsLegacyV1) preloadOptional.push(this.ensureLegacyV1Source());
       if (needsReactVendor) preloadOptional.push(this.ensureReactVendorSource());
       if (preloadOptional.length > 0) await Promise.all(preloadOptional);
       if (this.disposed) return;
       const indexedDbSource = needsIndexedDb ? await this.ensureIndexedDbSource() : '';
+      const legacyV1Source = needsLegacyV1 ? await this.ensureLegacyV1Source() : '';
 
       // Pre-link all reachable VFS & inline-supplied vendor ES modules
       this.sourceMap.clear();
@@ -1170,6 +1186,7 @@ export class ContainerWorkerSession {
       const programBytes =
         fixedProgramBytes() +
         (indexedDbSource ? utf8Length(indexedDbSource) : 0) +
+        (legacyV1Source ? utf8Length(legacyV1Source) : 0) +
         (this.guestWebglSource ? utf8Length(this.guestWebglSource) : 0) +
         (this.guestReactVendorSource ? utf8Length(this.guestReactVendorSource) : 0) +
         (this.guestThreeNativeSource ? utf8Length(this.guestThreeNativeSource) : 0) +
@@ -1382,6 +1399,8 @@ export class ContainerWorkerSession {
         GUEST_WEB_APIS_SOURCE,
         // IndexedDB, loaded dynamically ONLY when the app references IndexedDB APIs.
         ...(indexedDbSource ? [indexedDbSource] : []),
+        // Legacy SoftN v1 component & VDOM runtime, loaded ONLY for compiled .ui bundles.
+        ...(legacyV1Source ? [legacyV1Source] : []),
         // What the page told while the program was being made (its size, the boxes it measured,
         // what was typed into a field): the document has it before any of the app's scripts
         // run, which they do as the program is compiled.
@@ -1398,7 +1417,7 @@ export class ContainerWorkerSession {
         `function __softnContainerSync(changes) { return globalThis.__softnDocSync(changes); }`,
         // The last argument: a box the code's cancelling unticks is told to the page, which
         // ticked it a thread away and hears the answer too late to hold it back.
-        `function __softnContainerEvent(id, type, props) { return globalThis.__softnDocEvent(id, type, props, [], true); }`,
+        `function __softnContainerEvent(id, type, props) { var r = globalThis.__softnDocEvent(id, type, props, [], true); if (typeof globalThis.__softnAfterWindowEvent === 'function') globalThis.__softnAfterWindowEvent(); return r; }`,
         `function __softnContainerRaf(ts) { return globalThis.__softnRunRaf(ts); }`,
         `function __softnContainerWantsRaf() { return globalThis.__softnWantsRaf(); }`,
         `function __softnContainerIdbChanged(name) { if (typeof globalThis.__softnIdbChanged === 'function') globalThis.__softnIdbChanged(name); }`,

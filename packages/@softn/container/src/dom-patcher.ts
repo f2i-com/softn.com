@@ -41,7 +41,7 @@ import {
 } from './host-policy';
 import { splitTopLevelCss } from './css-policy';
 import { FRAME_WANTED_ATTR, NODE_ID_ATTR, READABLE_ATTR, extractSanitizedFontFaces, sanitizeContainerCss, sanitizeHostAssetUrl } from './sanitize';
-import { isAllowedUiExtension } from './ui-extensions/registry';
+import { isAllowedUiExtension } from './ui-extensions/allowlist';
 import type {
   Canvas2DCmd,
   ContainerPermissions,
@@ -861,6 +861,10 @@ export class HostDomPatcher {
               this.turnFrames.add(el);
             } else if (isNestedAppElement(el)) this.nestedApps.set(el, { running: null });
             else if (!ns && lower.startsWith('softn-')) {
+              if (lower === 'softn-scene3d' || lower === 'softn-tilemap') {
+                (el as unknown as Record<string, unknown>)._softnResolveVfs = (relPath: string) =>
+                  this.archive.getBlobUrl(relPath, this.entryPath);
+              }
               this.callbacks.onCustomTag?.(lower);
             }
             if (attrs && typeof attrs === 'object') {
@@ -1912,6 +1916,25 @@ export class HostDomPatcher {
       case 'blur':
         try {
           el.blur();
+        } catch {
+          // Ignore
+        }
+        break;
+      case 'requestPointerLock':
+        if (!this.mayTakeFocus()) break;
+        try {
+          const rpl = (el as HTMLElement & { requestPointerLock?: () => unknown }).requestPointerLock;
+          if (typeof rpl === 'function') {
+            const res = rpl.call(el) as Promise<unknown> | undefined;
+            if (res && typeof res.catch === 'function') res.catch(() => {});
+          }
+        } catch {
+          // Ignore pointer lock rejection outside user gesture
+        }
+        break;
+      case 'exitPointerLock':
+        try {
+          document.exitPointerLock?.();
         } catch {
           // Ignore
         }

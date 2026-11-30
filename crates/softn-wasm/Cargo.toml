@@ -1,0 +1,27 @@
+[package]
+name = "softn-wasm"
+version = "0.0.54"
+edition = "2021"
+license = "Apache-2.0"
+description = "SoftN WebAssembly Container Kernel — unified Rust security, archive, sanitizer, linker, XDB, and zero-React v1 .ui compiler compiled to WASM."
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+softn-core = { path = "../softn-core" }
+wasm-bindgen = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals"]

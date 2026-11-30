@@ -763,7 +763,8 @@ export async function mountSoftNContainer(
   });
 
   const rawSource = await loadArchiveSource(options.source);
-  const archive = await ContainerArchive.open(rawSource, undefined, options.precomputedDigest);
+  let archive = await ContainerArchive.open(rawSource, undefined, options.precomputedDigest);
+  let compiledLegacyManifest: ContainerManifest | null = null;
   emitStatus({
     phase: 'opening',
     message: `Preparing ${archive.manifest.name}…`,
@@ -846,39 +847,51 @@ export async function mountSoftNContainer(
   );
   let consentDenied = false;
 
-  // Legacy v1 `.ui` fallback path (0 bytes loaded unless `.ui` entry detected)
+  // Legacy v1 `.ui` path (0 bytes loaded unless `.ui` entry detected):
+  // - If a host supplies an explicit `legacyUiBridge`, honor it verbatim.
+  // - Otherwise compile `.ui` + `.logic` + `.xdb` natively in Rust/WASM (`crates/softn-wasm`)
+  //   into standard HTML + CSS + ES modules and run directly inside the zero-React container!
   if (archive.manifest.mode === 'legacy-ui') {
-    const mountDiv = document.createElement('div');
-    mountDiv.style.cssText = 'width:100%;height:100%';
-    if (owns()) shadowRoot.appendChild(mountDiv);
-    const { mountLegacyUiBundle } = await import('./compat/legacy-ui');
-    const legacyHandle = await mountLegacyUiBundle(mountDiv, archive, runtimeUrl, options.legacyUiBridge);
-    options.onReady?.({
-      manifest: archive.manifest,
-      engineTier: 'lite',
-      capabilitiesRequested: requestedCaps,
-    });
-    return {
-      manifest: archive.manifest,
-      engineTier: 'lite',
-      appId,
-      shadowRoot,
-      frameRoot: shadowRoot,
-      currentPath: `/${archive.manifest.main}`,
-      navigate: async () => undefined,
-      listVirtualDirectory: (dir) => archive.listVirtualDirectory(dir),
-      seedDatabase: async () => { throw new Error('SQLite is unavailable in legacy-ui mode'); },
-      exportDatabase: async () => null,
-      flushDatabase: async () => null,
-      getDatabaseStatus: () => ({}),
-      setGrantedCapabilities: () => undefined,
-      setActive: () => undefined,
-      dispose() {
-        legacyHandle.dispose();
-        archive.dispose();
-        if (owns()) shadowRoot.replaceChildren();
-      },
-    };
+    if (options.legacyUiBridge) {
+      const mountDiv = document.createElement('div');
+      mountDiv.style.cssText = 'width:100%;height:100%';
+      if (owns()) shadowRoot.appendChild(mountDiv);
+      const { mountLegacyUiBundle } = await import('./compat/legacy-ui');
+      const legacyHandle = await mountLegacyUiBundle(mountDiv, archive, runtimeUrl, options.legacyUiBridge);
+      options.onReady?.({
+        manifest: archive.manifest,
+        engineTier: 'lite',
+        capabilitiesRequested: requestedCaps,
+      });
+      return {
+        manifest: archive.manifest,
+        engineTier: 'lite',
+        appId,
+        shadowRoot,
+        frameRoot: shadowRoot,
+        currentPath: `/${archive.manifest.main}`,
+        navigate: async () => undefined,
+        listVirtualDirectory: (dir) => archive.listVirtualDirectory(dir),
+        seedDatabase: async () => { throw new Error('SQLite is unavailable in legacy-ui mode'); },
+        exportDatabase: async () => null,
+        flushDatabase: async () => null,
+        getDatabaseStatus: () => ({}),
+        setGrantedCapabilities: () => undefined,
+        setActive: () => undefined,
+        dispose() {
+          legacyHandle.dispose();
+          archive.dispose();
+          if (owns()) shadowRoot.replaceChildren();
+        },
+      };
+    }
+    const { compileLegacyUiToContainerSource } = await import('./compat/legacy-ui');
+    const originalManifest = { ...archive.manifest };
+    const originalDigest = archive.digest;
+    const compiled = await compileLegacyUiToContainerSource(archive, runtimeUrl);
+    archive.dispose();
+    archive = await ContainerArchive.open(compiled.source, undefined, originalDigest);
+    compiledLegacyManifest = originalManifest;
   }
 
   // The frame, once for the mount: the bars above, the app's box below, and in the box the
@@ -4190,16 +4203,18 @@ export async function mountSoftNContainer(
     throw err;
   }
 
+  const reportedManifest = compiledLegacyManifest ?? archive.manifest;
+
   if (owns()) {
     options.onReady?.({
-      manifest: archive.manifest,
+      manifest: reportedManifest,
       engineTier: activeTier,
       capabilitiesRequested: requestedCaps,
     });
   }
 
   return {
-    manifest: archive.manifest,
+    manifest: reportedManifest,
     get engineTier() {
       return activeTier;
     },

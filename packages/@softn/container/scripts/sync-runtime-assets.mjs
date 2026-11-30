@@ -362,6 +362,23 @@ copyFirstExisting(
   'three.js'
 );
 
+// Stage SoftN's Rust/WASM Container Kernel (`crates/softn-wasm`) into `/runtime/pkg/`
+// so zero-React legacy v1 `.ui` compilation and Rust kernel APIs load lazily on demand.
+{
+  const kernelSrcDir = path.join(PKG_DIR, 'wasm-kernel');
+  const pkgDestDir = path.join(RUNTIME_DIR, 'pkg');
+  if (fs.existsSync(path.join(kernelSrcDir, 'softn_wasm_bg.wasm'))) {
+    fs.mkdirSync(pkgDestDir, { recursive: true });
+    const stagedKernelWasm = copyFirstExisting(
+      [path.join(kernelSrcDir, 'softn_wasm_bg.wasm')],
+      pkgDestDir,
+      'softn_wasm_bg.wasm'
+    );
+    ensureBrotliTwin(stagedKernelWasm, null, 'softn_wasm_bg.wasm.br');
+    copyFirstExisting([path.join(kernelSrcDir, 'softn_wasm.js')], pkgDestDir, 'softn_wasm.js');
+  }
+}
+
 // Bundle GLTFLoader + MeshoptDecoder against external `./three.js` so `ThreeWorkerHost`
 // can load `.glb` / `.gltf` models natively inside `container-worker.js` using the exact
 // same Three.js namespace (with zero extra copies of Three.js).

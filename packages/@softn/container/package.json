@@ -10,7 +10,8 @@
     "./dist/runtime/softn.js"
   ],
   "files": [
-    "dist"
+    "dist",
+    "wasm-kernel"
   ],
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -36,6 +37,7 @@
   },
   "scripts": {
     "build": "tsup && node scripts/sync-runtime-assets.mjs",
+    "build:wasm-kernel": "wasm-pack build ../../../crates/softn-wasm --target web --release --out-dir ../../packages/@softn/container/wasm-kernel",
     "test": "vitest run",
     "test:watch": "vitest"
   },

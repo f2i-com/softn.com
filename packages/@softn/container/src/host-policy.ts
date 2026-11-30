@@ -13,7 +13,7 @@ import type { ContainerArchive } from './archive';
 import { ARTIFACT_ID_RE, ARTIFACT_SCHEME } from './bundle-service';
 import type { ContainerPermissions } from './types';
 import { sanitizeContainerCss, sanitizeFrameUrl, sanitizeHostAssetUrl } from './sanitize';
-import { isAllowedUiExtension } from './ui-extensions/registry';
+import { isAllowedUiExtension } from './ui-extensions/allowlist';
 
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 export const MATH_NS = 'http://www.w3.org/1998/Math/MathML';

@@ -7,24 +7,11 @@
  * Plain HTML apps download 0 bytes of UI extension code.
  */
 
-type ExtensionLoader = () => Promise<void>;
+import { extensionLoaders, isAllowedUiExtension, registerUiExtension } from './allowlist';
 
-const extensionLoaders = new Map<string, ExtensionLoader>();
+export { isAllowedUiExtension, registerUiExtension };
+
 const inFlight = new Map<string, Promise<void>>();
-
-const BUILTIN_EXTENSIONS = new Set(['softn-datagrid', 'softn-chart']);
-
-export function registerUiExtension(tagName: string, loader: ExtensionLoader): void {
-  const lower = tagName.toLowerCase();
-  if (!lower.startsWith('softn-') || lower === 'softn-app') return;
-  extensionLoaders.set(lower, loader);
-}
-
-/** Whether `tagName` is an allowlisted host-provided SoftN UI extension element. */
-export function isAllowedUiExtension(tagName: string): boolean {
-  const lower = tagName.toLowerCase();
-  return BUILTIN_EXTENSIONS.has(lower) || extensionLoaders.has(lower);
-}
 
 export function ensureUiExtension(tagName: string, runtimeUrl = '/runtime/'): Promise<void> {
   const lower = tagName.toLowerCase();
@@ -61,6 +48,36 @@ async function loadBuiltinExtension(tag: string, _runtimeUrl: string): Promise<v
     case 'softn-chart': {
       const { defineSoftnChart } = await import('./chart');
       defineSoftnChart();
+      return;
+    }
+    case 'softn-tilemap': {
+      const { defineSoftnTileMap } = await import('./legacy-elements-impl.js');
+      defineSoftnTileMap();
+      return;
+    }
+    case 'softn-scene3d': {
+      const { defineSoftnScene3D } = await import('./legacy-elements-impl.js');
+      defineSoftnScene3D();
+      return;
+    }
+    case 'softn-pixelcanvas': {
+      const { defineSoftnPixelCanvas } = await import('./legacy-elements-impl.js');
+      defineSoftnPixelCanvas();
+      return;
+    }
+    case 'softn-panview': {
+      const { defineSoftnPanView } = await import('./legacy-elements-impl.js');
+      defineSoftnPanView();
+      return;
+    }
+    case 'softn-filechooser': {
+      const { defineSoftnFileChooser } = await import('./legacy-elements-impl.js');
+      defineSoftnFileChooser();
+      return;
+    }
+    case 'softn-microphone': {
+      const { defineSoftnMicrophone } = await import('./legacy-elements-impl.js');
+      defineSoftnMicrophone();
       return;
     }
     default:

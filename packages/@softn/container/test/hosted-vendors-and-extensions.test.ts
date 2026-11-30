@@ -233,7 +233,7 @@ describe('Hosted /runtime/vendor/ Libraries, Zero-Build TypeScript, softn:db & <
     expect(handle.shadowRoot.querySelector('#hello')?.textContent).toBe('App Ready');
     handle.dispose();
 
-    // Legacy v1 .ui bundle detection
+    // Legacy v1 .ui bundle native Rust/WASM compilation (zero React!)
     const legacyHost = document.createElement('div');
     document.body.appendChild(legacyHost);
     const legacyHandle = await mountSoftNContainer(legacyHost, {
@@ -244,7 +244,7 @@ describe('Hosted /runtime/vendor/ Libraries, Zero-Build TypeScript, softn:db & <
       },
     });
     expect(legacyHandle.manifest.mode).toBe('legacy-ui');
-    expect(legacyHandle.shadowRoot.textContent).toContain('OldV1App');
+    expect(legacyHandle.shadowRoot.textContent).toContain('Legacy');
     legacyHandle.dispose();
 
     // Custom on-demand `.ui` bridge mounts when supplied
