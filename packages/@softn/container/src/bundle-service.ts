@@ -127,6 +127,10 @@ export function summarizeBundleArtifact(bytes: Uint8Array, inspection?: BundleIn
 export class ContainerArtifactRegistry {
   private readonly artifacts = new Map<string, RegisteredArtifact>();
   private totalBytes = 0;
+  private pendingCount = 0;
+  private pendingBytes = 0;
+  private epoch = 0;
+  private disposed = false;
   private readonly maxArtifactBytes: number;
   private readonly maxTotalBytes: number;
   private readonly maxCount: number;
@@ -144,44 +148,59 @@ export class ContainerArtifactRegistry {
   }
 
   async register(bytes: Uint8Array): Promise<RegisteredArtifact> {
+    if (this.disposed) {
+      throw new Error('Container artifact registry has been disposed');
+    }
     if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) {
       throw new Error('Artifact must be a non-empty .softn archive');
     }
     if (bytes.byteLength > this.maxArtifactBytes) {
       throw new Error(`Artifact (${bytes.byteLength} bytes) exceeds maximum allowed size (${this.maxArtifactBytes} bytes)`);
     }
-    if (this.artifacts.size >= this.maxCount) {
+    if (this.artifacts.size + this.pendingCount >= this.maxCount) {
       throw new Error(`Container artifact registry limit reached (max ${this.maxCount} active artifacts)`);
     }
-    if (this.totalBytes + bytes.byteLength > this.maxTotalBytes) {
+    if (this.totalBytes + this.pendingBytes + bytes.byteLength > this.maxTotalBytes) {
       throw new Error(`Container artifact registry memory limit reached (max ${this.maxTotalBytes} bytes)`);
     }
 
-    const copy = bytes.slice();
-    // Validate ZIP structure & manifest through SoftN's hardened bundle contract before minting a handle
-    const archive = openBundleArchive(copy);
-    archive.release();
-    const validation = validateBundleBytes(copy);
-    if (!validation.valid) {
-      throw new Error(`Invalid .softn artifact: ${validation.errors.join('; ')}`);
+    const reservedBytes = bytes.byteLength;
+    const regEpoch = this.epoch;
+    this.pendingCount++;
+    this.pendingBytes += reservedBytes;
+    try {
+      const copy = bytes.slice();
+      // Validate ZIP structure & manifest through SoftN's hardened bundle contract before minting a handle
+      const archive = openBundleArchive(copy);
+      archive.release();
+      const validation = validateBundleBytes(copy);
+      if (!validation.valid) {
+        throw new Error(`Invalid .softn artifact: ${validation.errors.join('; ')}`);
+      }
+      const sha256 = await sha256Hex(copy);
+      if (this.disposed || this.epoch !== regEpoch) {
+        throw new Error('Container artifact registry has been cleared or disposed');
+      }
+      const summary = summarizeBundleArtifact(copy, validation.inspection);
+      const id = randomUUID().replace(/-/g, '');
+      const record: RegisteredArtifact = {
+        id,
+        handle: `${ARTIFACT_SCHEME}${id}`,
+        bytes: copy,
+        size: copy.byteLength,
+        sha256,
+        manifest: summary.manifest,
+        inspection: validation.inspection,
+        validation,
+        createdAt: Date.now(),
+      };
+      this.artifacts.set(id, record);
+      this.totalBytes += copy.byteLength;
+      return record;
+    } finally {
+      this.pendingCount = Math.max(0, this.pendingCount - 1);
+      this.pendingBytes = Math.max(0, this.pendingBytes - reservedBytes);
     }
-    const sha256 = await sha256Hex(copy);
-    const summary = summarizeBundleArtifact(copy, validation.inspection);
-    const id = randomUUID().replace(/-/g, '');
-    const record: RegisteredArtifact = {
-      id,
-      handle: `${ARTIFACT_SCHEME}${id}`,
-      bytes: copy,
-      size: copy.byteLength,
-      sha256,
-      manifest: summary.manifest,
-      inspection: validation.inspection,
-      validation,
-      createdAt: Date.now(),
-    };
-    this.artifacts.set(id, record);
-    this.totalBytes += copy.byteLength;
-    return record;
   }
 
   has(id: string): boolean {
@@ -201,9 +220,15 @@ export class ContainerArtifactRegistry {
     return true;
   }
 
-  dispose(): void {
+  clear(): void {
+    this.epoch++;
     this.artifacts.clear();
     this.totalBytes = 0;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.clear();
   }
 }
 
@@ -223,7 +248,10 @@ export class BundleBuilderService {
   private readonly built = new Map<string, BuiltBundle>();
   private builtTotalBytes = 0;
   private readonly maxBundleBytes: number;
+  private pendingUploadBytes = 0;
+  private pendingUploadCount = 0;
   private seq = 1;
+  private static readonly MAX_PENDING_UPLOADS = 64;
 
   constructor(maxBundleBytes = DEFAULT_MAX_ARTIFACT_BYTES) {
     this.maxBundleBytes = Math.min(Math.max(1024 * 1024, maxBundleBytes), 128 * 1024 * 1024);
@@ -259,16 +287,26 @@ export class BundleBuilderService {
     const s = this.getSession(sessionId);
     let pending = s.uploads.get(path);
     if (!pending) {
+      if (this.pendingUploadCount >= BundleBuilderService.MAX_PENDING_UPLOADS) {
+        throw new Error(`Too many concurrent pending binary uploads (max ${BundleBuilderService.MAX_PENDING_UPLOADS})`);
+      }
       pending = { chunks: [], totalBytes: 0 };
       s.uploads.set(path, pending);
+      this.pendingUploadCount++;
     }
-    if (pending.totalBytes + chunk.byteLength > this.maxBundleBytes) {
+    if (
+      pending.totalBytes + chunk.byteLength > this.maxBundleBytes ||
+      this.pendingUploadBytes + chunk.byteLength > this.maxBundleBytes
+    ) {
+      this.pendingUploadBytes = Math.max(0, this.pendingUploadBytes - pending.totalBytes);
+      this.pendingUploadCount = Math.max(0, this.pendingUploadCount - 1);
       s.uploads.delete(path);
       throw new Error(`Binary file "${path}" exceeds maximum bundle size (${this.maxBundleBytes} bytes)`);
     }
     if (chunk.byteLength > 0) {
       pending.chunks.push(chunk.slice());
       pending.totalBytes += chunk.byteLength;
+      this.pendingUploadBytes += chunk.byteLength;
     }
     if (final) {
       const merged = new Uint8Array(pending.totalBytes);
@@ -277,6 +315,8 @@ export class BundleBuilderService {
         merged.set(c, off);
         off += c.byteLength;
       }
+      this.pendingUploadBytes = Math.max(0, this.pendingUploadBytes - pending.totalBytes);
+      this.pendingUploadCount = Math.max(0, this.pendingUploadCount - 1);
       s.uploads.delete(path);
       s.builder.addBinary(path, merged);
       return { ok: true, size: merged.byteLength };
@@ -286,7 +326,12 @@ export class BundleBuilderService {
 
   remove(sessionId: string, path: string): { ok: true; removed: boolean } {
     const s = this.getSession(sessionId);
-    s.uploads.delete(path);
+    const pending = s.uploads.get(path);
+    if (pending) {
+      this.pendingUploadBytes = Math.max(0, this.pendingUploadBytes - pending.totalBytes);
+      this.pendingUploadCount = Math.max(0, this.pendingUploadCount - 1);
+      s.uploads.delete(path);
+    }
     return { ok: true, removed: s.builder.remove(path) };
   }
 
@@ -356,6 +401,14 @@ export class BundleBuilderService {
   }
 
   disposeSession(sessionId: string): boolean {
+    const existing = this.sessions.get(sessionId);
+    if (existing) {
+      for (const pending of existing.uploads.values()) {
+        this.pendingUploadBytes = Math.max(0, this.pendingUploadBytes - pending.totalBytes);
+        this.pendingUploadCount = Math.max(0, this.pendingUploadCount - 1);
+      }
+      existing.uploads.clear();
+    }
     return this.sessions.delete(sessionId);
   }
 
@@ -363,5 +416,7 @@ export class BundleBuilderService {
     this.sessions.clear();
     this.built.clear();
     this.builtTotalBytes = 0;
+    this.pendingUploadBytes = 0;
+    this.pendingUploadCount = 0;
   }
 }

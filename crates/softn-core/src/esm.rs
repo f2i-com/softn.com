@@ -782,15 +782,25 @@ pub fn transform_es_module(source: &str, module_url: &str) -> TransformedModule 
                             continue;
                         }
 
-                        // Skip TypeScript `import type ...`
-                        let is_type_only = read_ident(bytes, next)
-                            .is_some_and(|(w, after)| {
-                                w == "type"
-                                    && !matches!(
-                                        bytes.get(skip_ws_and_comments(bytes, after)),
-                                        Some(b',') | Some(b'f')
-                                    )
-                            });
+                        // Skip TypeScript `import type ...` (but NOT `import type from './x'` or `import type, { a } from './x'`).
+                        let is_type_only = read_ident(bytes, next).is_some_and(|(w, after)| {
+                            if w != "type" {
+                                return false;
+                            }
+                            let next_tok = skip_ws_and_comments(bytes, after);
+                            if bytes.get(next_tok) == Some(&b',') {
+                                return false;
+                            }
+                            if let Some((kw, kw_after)) = read_ident(bytes, next_tok) {
+                                if kw == "from" {
+                                    let after_from = skip_ws_and_comments(bytes, kw_after);
+                                    if matches!(bytes.get(after_from), Some(b'"' | b'\'')) {
+                                        return false;
+                                    }
+                                }
+                            }
+                            true
+                        });
 
                         // Scan to `from "spec"`
                         if let Some((clause, spec, stmt_end)) = scan_import_from(source, next) {

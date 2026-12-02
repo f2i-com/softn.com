@@ -9,10 +9,10 @@
  */
 import { describeCapability, inspectDeclaration, type Capability } from '@softn/bundle-format/capabilities';
 import type { PermissionConfig, PythonProject } from '@softn/core';
-import type { ContainerPageMeta, SoftNContainerHandle } from '@softn/container';
+import type { ContainerPageMeta, SoftNContainerHandle } from '@softn/container/mount';
 import { mountSoftNContainer } from '@softn/container/mount';
 import { hasSavedGrant, saveGrant } from '@softn/runtime-shell/consent';
-import { hostedContainerOptions } from '@softn/runtime-shell/containerHost';
+import { singleContainerOptions } from '@softn/runtime-shell/singleContainerHost';
 import { describeFailure } from '@softn/runtime-shell/failure';
 import type { AssetResolver } from '@softn/runtime-shell/bundleProcessor';
 import {
@@ -25,8 +25,7 @@ import '@softn/brand/tokens.css';
 import type { DirectoryConfig, SingleConfig } from './config';
 import { installFavicon, isSafeIconUrl } from './favicon';
 import { loadHost, type HostBackendCall } from './host';
-import { loadContainerApplication } from './loadContainer';
-import type { ConfigSource } from './load';
+import { loadContainerApplication, type ConfigSource } from './loadContainer';
 import { watchForStall } from './stall';
 
 export type { HostBackendCall } from './host';
@@ -209,8 +208,8 @@ function syncHostedHeadRoute(targetUrl: string, virtualPath: string, robots?: st
   if (ogType) ogType.content = virtualPath === '/' ? 'website' : 'article';
 }
 
-function syncHostedPageMeta(meta: ContainerPageMeta, fallbackTitle: string): void {
-  if (typeof document === 'undefined' || !document.head) return;
+function syncHostedPageMeta(meta: ContainerPageMeta, fallbackTitle: string): string | undefined {
+  if (typeof document === 'undefined' || !document.head) return meta.robots;
   const title = meta.title?.trim() || fallbackTitle;
   if (title) {
     document.title = title;
@@ -222,10 +221,18 @@ function syncHostedPageMeta(meta: ContainerPageMeta, fallbackTitle: string): voi
     setMetaContent('property', 'og:description', meta.description);
     setMetaContent('name', 'twitter:description', meta.description);
   }
-  setMetaContent('name', 'robots', meta.robots || 'index,follow,max-image-preview:large');
+  const existingRobots = document.head.querySelector<HTMLMetaElement>('meta[name="robots"]')?.content?.trim();
+  const hostLockedNoindex = Boolean(existingRobots && /(?:^|,)\s*(?:noindex|none)\s*(?:,|$)/i.test(existingRobots));
+  const effectiveRobots = hostLockedNoindex
+    ? existingRobots
+    : meta.robots || existingRobots || 'index,follow,max-image-preview:large';
+  if (effectiveRobots) {
+    setMetaContent('name', 'robots', effectiveRobots);
+  }
   if (meta.lang) {
     document.documentElement.lang = meta.lang;
   }
+  return effectiveRobots;
 }
 
 export function renderLoading(target: HTMLElement, text = 'Loading…'): HTMLElement {
@@ -314,7 +321,7 @@ function buildFrameBarEl(
   layoutEl: HTMLElement,
   onHide: () => void,
   registerCleanup: (fn: () => void) => void
-): { el: HTMLElement; hideBtn: HTMLButtonElement } {
+): { el: HTMLElement; hideBtn: HTMLButtonElement; menuBtn: HTMLButtonElement } {
   const bar = document.createElement('header');
   bar.className = 'softn-frame-bar';
   bar.setAttribute('data-softn-host', '');
@@ -377,7 +384,13 @@ function buildFrameBarEl(
     }
   };
 
+  const canFullscreen =
+    typeof document !== 'undefined' &&
+    document.fullscreenEnabled !== false &&
+    typeof layoutEl.requestFullscreen === 'function';
+
   const fsBtn = mkBtn('Fullscreen', 'Toggle fullscreen', toggleFullscreen, 'softn-frame-desktop-only');
+  if (!canFullscreen) fsBtn.hidden = true;
   const syncFsState = () => {
     const active = Boolean(document.fullscreenElement);
     fsBtn.textContent = active ? 'Exit fullscreen' : 'Fullscreen';
@@ -460,6 +473,7 @@ function buildFrameBarEl(
     },
     'softn-frame-menu-only-mobile'
   );
+  if (!canFullscreen) mobileFsBtn.hidden = true;
   addMenuAction(
     'Hide bar',
     () => {
@@ -495,9 +509,14 @@ function buildFrameBarEl(
     else openMenu(false);
   });
   menuBtn.addEventListener('keydown', (ev) => {
-    if (ev.key === 'ArrowDown' || ev.key === 'Enter' || ev.key === ' ') {
+    if (ev.key === 'ArrowDown') {
       ev.preventDefault();
-      openMenu(true);
+      if (!menuOpen) openMenu(true);
+      else menuItems()[0]?.focus();
+    } else if (ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault();
+      if (menuOpen) closeMenu(true);
+      else openMenu(true);
     } else if (ev.key === 'Escape') {
       closeMenu(true);
     }
@@ -558,7 +577,7 @@ function buildFrameBarEl(
 
   right.append(fsBtn, menuWrap, hideBtn, closeBtn);
   bar.append(left, right);
-  return { el: bar, hideBtn };
+  return { el: bar, hideBtn, menuBtn };
 }
 
 function buildPermissionBarEl(
@@ -714,7 +733,8 @@ function buildNoticeBannerEl(message: string, kind: 'storage' | 'failure', showR
 export function mountApplication(
   root: HTMLElement,
   app: RunnableApplication,
-  backendCall?: HostBackendCall
+  backendCall?: HostBackendCall,
+  runtimeBase?: string
 ): () => void {
   let disposed = false;
   let containerHandle: SoftNContainerHandle | null = null;
@@ -785,7 +805,19 @@ export function mountApplication(
   } else {
     const prevDocTheme = document.documentElement.getAttribute('data-theme');
     document.documentElement.setAttribute('data-theme', resolvedTheme);
+    let mql: MediaQueryList | null = null;
+    const onSchemeChange = () => {
+      resolvedTheme = resolveCurrentTheme();
+      document.documentElement.setAttribute('data-theme', resolvedTheme);
+      applyContentGround(contentEl, resolvedTheme);
+      containerHandle?.setTheme?.(resolvedTheme);
+    };
+    if (app.themeMode === 'system' && typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      mql = window.matchMedia('(prefers-color-scheme: light)');
+      mql.addEventListener?.('change', onSchemeChange);
+    }
     cleanups.push(() => {
+      mql?.removeEventListener?.('change', onSchemeChange);
       if (prevDocTheme === null) document.documentElement.removeAttribute('data-theme');
       else document.documentElement.setAttribute('data-theme', prevDocTheme);
     });
@@ -798,7 +830,7 @@ export function mountApplication(
   const loadingOverlay = renderLoading(document.createElement('div'), app.config.loadingText);
   loadingOverlay.style.cssText =
     app.config.layout === 'page'
-      ? 'position:relative;min-height:100dvh;z-index:2;'
+      ? 'position:fixed;inset:0;z-index:2;'
       : 'position:absolute;inset:0;z-index:2;';
   contentEl.append(loadingOverlay, containerHostEl);
 
@@ -853,7 +885,7 @@ export function mountApplication(
       layoutEl.insertBefore(peekBtn, chromeEl);
       if (focusMode === 'peek') peekBtn.focus();
     } else if (framed && slug) {
-      const { el: frameBar, hideBtn } = buildFrameBarEl(
+      const { el: frameBar, hideBtn, menuBtn } = buildFrameBarEl(
         app,
         slug,
         layoutEl,
@@ -865,7 +897,10 @@ export function mountApplication(
         (fn) => frameBarCleanups.push(fn)
       );
       chromeEl.appendChild(frameBar);
-      if (focusMode === 'hide') hideBtn.focus();
+      if (focusMode === 'hide') {
+        if (hideBtn.offsetParent !== null) hideBtn.focus();
+        else menuBtn.focus();
+      }
     }
 
     if (!granted && requested.length > 0) {
@@ -954,9 +989,9 @@ export function mountApplication(
 
   const onPageMetaChange = (meta: ContainerPageMeta) => {
     if (disposed || !routeBasePath) return;
-    syncHostedPageMeta(meta, app.config.title);
+    const effectiveRobots = syncHostedPageMeta(meta, app.config.title);
     if (lastRoute) {
-      syncHostedHeadRoute(lastRoute.targetUrl, lastRoute.virtualPath, meta.robots);
+      syncHostedHeadRoute(lastRoute.targetUrl, lastRoute.virtualPath, effectiveRobots);
     }
   };
 
@@ -1015,7 +1050,7 @@ export function mountApplication(
     app.bundleData ?? app.containerFiles ?? Object.fromEntries(app.textFiles);
 
   void mountSoftNContainer(containerHostEl, {
-    ...hostedContainerOptions(),
+    ...singleContainerOptions(undefined, runtimeBase),
     source: containerSource,
     precomputedDigest: app.bundleDigest,
     appId: app.appId,
@@ -1051,6 +1086,7 @@ export function mountApplication(
       if (/storage.*(?:blocked|denied|unavailable|disabled)|localStorage.*(?:denied|blocked)|NS_ERROR_DOM_SECURITY_ERR/i.test(msg)) {
         showStorageNotice();
       } else if (/This app has stopped|Container terminated:|exceeded .* time limit/i.test(msg)) {
+        loadingOverlay.remove();
         const stoppedMsg = /This app has stopped/i.test(msg) ? msg : `This app has stopped — ${msg}`;
         showFailureNotice(stoppedMsg, true);
       } else {
@@ -1064,6 +1100,7 @@ export function mountApplication(
         return;
       }
       containerHandle = handle;
+      handle.setTheme?.(resolvedTheme);
       if (granted && requested.length > 0) {
         handle.setGrantedCapabilities([...requested]);
       }
@@ -1095,6 +1132,8 @@ export interface MountSingleAppOptions {
   source?: ConfigSource;
   load?: (signal: AbortSignal, progress: () => void) => Promise<LoadedPage>;
   backendCall?: HostBackendCall;
+  /** Optional base URL where this runtime's assets live (used by subdirectory `softn.js` drop-ins). */
+  runtimeBase?: string;
 }
 
 /**
@@ -1143,7 +1182,7 @@ export function mountSingleApp(root: HTMLElement, options: MountSingleAppOptions
         mainEl.className = 'single-app layout-page';
         document.documentElement.classList.add('softn-layout-page');
       }
-      disposeApp = mountApplication(mainEl, result, options.backendCall ?? host);
+      disposeApp = mountApplication(mainEl, result, options.backendCall ?? host, options.runtimeBase);
     })
     .catch((error: unknown) => {
       if (!active) return;

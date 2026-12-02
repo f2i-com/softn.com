@@ -40,7 +40,7 @@ import { computeBundleAppId, desktopBundleFiles, isSoftnPath } from './bundleFil
 import { grantKey, hasSavedGrant, requestedCapabilities, saveGrant, withheldPermissions } from '@softn/runtime-shell/consent';
 import { PermissionBar, DESKTOP_WORDING, type ConsentRequest } from '@softn/runtime-shell/PermissionBar';
 import { WebContainerView } from '@softn/runtime-shell/WebContainerView';
-import { createNativeFetch, createNativeNetFetch } from './nativeNetFetch';
+import { createNativeContainerNetFetch, createNativeFetch, createNativeNetFetch } from './nativeNetFetch';
 import { shortIdentity, type PendingUpgrade } from './installations';
 import { bindDataIdentity, chooseDataIdentity, nativeInvoke } from './nativeIdentity';
 import {
@@ -207,10 +207,16 @@ function App(): React.ReactElement {
   // `softn.net.fetch` goes through the native side, under the config the app
   // is running with (see nativeNetFetch.ts). A new one on Allow is what makes
   // the renderer rebuild the runtime with the granted config.
+  const permissionConfigRef = useRef<PermissionConfig | null>(permissionConfig);
+  permissionConfigRef.current = permissionConfig;
   const netFetchHandler = useMemo(() => {
     const invoke = nativeInvoke();
     return invoke && permissionConfig ? createNativeNetFetch(permissionConfig, invoke) : undefined;
   }, [permissionConfig]);
+  const containerNetFetchHandler = useMemo(() => {
+    const invoke = nativeInvoke();
+    return invoke ? createNativeContainerNetFetch(() => permissionConfigRef.current, invoke) : undefined;
+  }, []);
 
   // Open a file picker to choose a .softn file. The native side opens the
   // picker and records the choice, so only files the person chose can be read
@@ -731,6 +737,9 @@ function App(): React.ReactElement {
     setAssetResolver(undefined);
     setImportResolver(undefined);
     setConsent(null);
+    if (isTauri) {
+      void nativeInvoke()?.('clear_open_bundle').catch(() => {});
+    }
     if (isTauri && !isMobile) {
       void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow().setTitle('SoftN — Desktop runtime')).catch(() => {});
     }
@@ -781,6 +790,7 @@ function App(): React.ReactElement {
           appId={runtimeAppId ?? 'desktop-app'}
           declaredPermissions={containerDeclaredPermissions ?? undefined}
           grantedCapabilities={containerGrantedCapabilities}
+          netFetchHandler={containerNetFetchHandler}
           theme={
             _manifest?.config?.theme?.mode === 'light' || _manifest?.config?.theme?.mode === 'dark'
               ? _manifest.config.theme.mode

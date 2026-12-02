@@ -370,6 +370,23 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
     };
   }, [uiBackendBridge]);
 
+  const [hostSiteTheme, setHostSiteTheme] = useState<'light' | 'dark' | 'auto'>(() => {
+    if (typeof document === 'undefined') return 'auto';
+    const dt = document.documentElement.getAttribute('data-theme');
+    return dt === 'light' || dt === 'dark' ? dt : 'auto';
+  });
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const read = () => {
+      const dt = document.documentElement.getAttribute('data-theme');
+      setHostSiteTheme(dt === 'light' || dt === 'dark' ? dt : 'auto');
+    };
+    read();
+    const obs = new MutationObserver(read);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => obs.disconnect();
+  }, []);
+
   const initialState = useMemo(() => {
     let savedRoom: string | null = null;
     try {
@@ -519,7 +536,7 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
               grantedCapabilities={containerGrants}
               // A tab behind another draws no frames and runs no timers until it is in front.
               active={active}
-              theme={themeMode === 'dark' || themeMode === 'light' ? themeMode : 'auto'}
+              theme={themeMode === 'dark' || themeMode === 'light' ? themeMode : hostSiteTheme}
               onReady={onReady}
               loading={(status) => {
                 const pct = typeof status?.percent === 'number' ? Math.max(4, Math.min(100, status.percent)) : 8;

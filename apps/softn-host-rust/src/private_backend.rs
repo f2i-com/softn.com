@@ -133,11 +133,17 @@ impl PrivateBackend {
 }
 
 pub fn sync_enabled(manifest: &ServerManifest) -> bool {
-    manifest
-        .server
-        .as_ref()
-        .and_then(|s| s.sync.as_ref())
-        .is_none_or(|s| s.enabled)
+    if let Some(sync) = manifest.server.as_ref().and_then(|s| s.sync.as_ref()) {
+        return sync.enabled;
+    }
+    // V2 container bundles do not expose v1 XDB `/sync` unless explicitly opted in.
+    if manifest.backend.is_some()
+        || manifest.engine == Some(2)
+        || manifest.container == Some(true)
+    {
+        return false;
+    }
+    true
 }
 
 /// Schema objects in the host's `_` namespace (the migration ledger, ...).
@@ -442,6 +448,51 @@ mod tests {
             .unwrap(),
             0
         );
+    }
+
+    #[test]
+    fn sync_defaults_off_for_v2_container_manifests_unless_explicitly_enabled() {
+        let legacy: ServerManifest = serde_json::from_value(serde_json::json!({
+            "name": "Legacy",
+            "version": "1.0.0",
+            "main": "ui/main.ui"
+        }))
+        .unwrap();
+        assert!(sync_enabled(&legacy));
+
+        for raw in [
+            serde_json::json!({
+                "name": "Container Backend",
+                "version": "1.0.0",
+                "main": "index.html",
+                "backend": { "runtime": "php", "entry": "index.php" }
+            }),
+            serde_json::json!({
+                "name": "Container Engine 2",
+                "version": "1.0.0",
+                "main": "index.html",
+                "engine": 2
+            }),
+            serde_json::json!({
+                "name": "Container Flag",
+                "version": "1.0.0",
+                "main": "index.html",
+                "container": true
+            }),
+        ] {
+            let manifest: ServerManifest = serde_json::from_value(raw).unwrap();
+            assert!(!sync_enabled(&manifest), "v2 container should not expose /sync by default");
+        }
+
+        let explicit: ServerManifest = serde_json::from_value(serde_json::json!({
+            "name": "Explicit Sync Container",
+            "version": "1.0.0",
+            "main": "index.html",
+            "engine": 2,
+            "server": { "sync": { "enabled": true } }
+        }))
+        .unwrap();
+        assert!(sync_enabled(&explicit));
     }
 }
 

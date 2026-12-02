@@ -21,6 +21,7 @@ import { AUTHOR_KEY, PrepublishReport, errorText, singleItem, useDroppedBundles,
  * skipped row being read again at the visitor's request.
  */
 interface BatchItem {
+  id: number;
   file: File;
   info: Inspection | null;
   status: 'pending' | 'reading' | 'publishing' | 'done' | 'failed' | 'skipped';
@@ -265,10 +266,11 @@ export function NewAppPage({
   // so they are derived once per selection generation, never re-derived under
   // a publish in progress.
   const batchGeneration = useRef(0);
+  const nextRowId = useRef(0);
   useEffect(() => {
     if (selection.mode !== 'batch' || !isSettled(selection) || batchGeneration.current === selection.generation) return;
     batchGeneration.current = selection.generation;
-    setBatch(selection.items.map((it) => ({ file: it.file, info: it.info, status: it.status === 'ready' ? 'pending' : 'skipped', error: it.error, cause: it.cause })));
+    setBatch(selection.items.map((it) => ({ id: ++nextRowId.current, file: it.file, info: it.info, status: it.status === 'ready' ? 'pending' : 'skipped', error: it.error, cause: it.cause })));
   }, [selection]);
 
   // Bundles dropped on another page of the site, or beside the zone.
@@ -356,19 +358,18 @@ export function NewAppPage({
     }
   };
 
-  const setItem = (index: number, patch: Partial<BatchItem>) =>
-    setBatch((items) => (items ? items.map((it, i) => (i === index ? { ...it, ...patch } : it)) : items));
+  const setItemById = (id: number, patch: Partial<BatchItem>) =>
+    setBatch((items) => (items ? items.map((it) => (it.id === id ? { ...it, ...patch } : it)) : items));
 
-  const removeBatchRow = (index: number) => {
-    if (busy) return;
+  const removeBatchRow = (id: number) => {
+    if (busy || !batch || batch.some((b) => b.status === 'reading')) return;
+    const index = batch.findIndex((it) => it.id === id);
+    if (index < 0) return;
+    selector.remove(index);
     setBatch((items) => {
       if (!items) return items;
-      const next = items.filter((_, i) => i !== index);
-      if (next.length === 0) {
-        selector.clear();
-        return null;
-      }
-      return next;
+      const next = items.filter((it) => it.id !== id);
+      return next.length === 0 ? null : next;
     });
   };
 
@@ -377,15 +378,17 @@ export function NewAppPage({
   // row — a "Start over" (or a new batch) between the click and the read
   // finishing means the row it was for no longer exists, and the batch
   // that exists now is not touched. The other rows are never rewritten:
-  // only this index is patched, from the controller's item for it.
-  const retryRow = async (index: number) => {
+  // only this row id is patched, from the controller's item for it.
+  const retryRow = async (id: number) => {
+    const index = batch?.findIndex((it) => it.id === id) ?? -1;
+    if (index < 0) return;
     const gen = selector.generation();
-    setItem(index, { status: 'reading', error: undefined, cause: undefined });
+    setItemById(id, { status: 'reading', error: undefined, cause: undefined });
     await selector.retry(index);
     if (selector.generation() !== gen) return;
     const it = selector.state().items[index];
     if (!it || it.status === 'inspecting') return;
-    setItem(index, { info: it.info, status: it.status === 'ready' ? 'pending' : 'skipped', error: it.error, cause: it.cause });
+    setItemById(id, { info: it.info, status: it.status === 'ready' ? 'pending' : 'skipped', error: it.error, cause: it.cause });
   };
 
   // In order, one request each, so a refusal names the file it was for. The
@@ -408,10 +411,10 @@ export function NewAppPage({
       if (item.status !== 'pending' || !item.info) continue;
       if (run.stopped && !stoppedAt) stoppedAt = STOPPED;
       if (stoppedAt) {
-        setItem(i, { status: 'failed', error: stoppedAt });
+        setItemById(item.id, { status: 'failed', error: stoppedAt });
         continue;
       }
-      setItem(i, { status: 'publishing' });
+      setItemById(item.id, { status: 'publishing' });
       try {
         const r = await publish({
           bundle: item.file,
@@ -425,10 +428,10 @@ export function NewAppPage({
           website,
         });
         const kept = r.editKey ? rememberKey(r.app.slug, r.editKey) : 'stored';
-        setItem(i, { status: 'done', result: r, kept });
+        setItemById(item.id, { status: 'done', result: r, kept });
       } catch (err) {
         const text = errorText(err);
-        setItem(i, { status: 'failed', error: text });
+        setItemById(item.id, { status: 'failed', error: text });
         if (err instanceof ApiError && err.status === 429) {
           stoppedAt = `Not tried: ${text} The site owner's admin key, from data/config.json, is not held to the limit.`;
         }
@@ -558,8 +561,8 @@ export function NewAppPage({
             </div>
           )}
           <ul className="batch-list">
-            {batch.map((item, i) => (
-              <li key={`${item.file.name}-${i}`} className={`batch-item is-${item.status}`}>
+            {batch.map((item) => (
+              <li key={item.id} className={`batch-item is-${item.status}`}>
                 {item.info?.iconDataUrl ? <img className="dropzone-icon" src={item.info.iconDataUrl} alt="" /> : <span className="dropzone-icon" aria-hidden="true" />}
                 <div className="batch-main">
                   <strong>{item.status === 'skipped' || !item.info ? item.file.name : item.info.name}</strong>
@@ -575,7 +578,7 @@ export function NewAppPage({
                       {item.cause === 'read' && (
                         <>
                           {' '}
-                          <button type="button" className="link-btn" disabled={busy} onClick={() => void retryRow(i)}>
+                          <button type="button" className="link-btn" disabled={busy} onClick={() => void retryRow(item.id)}>
                             Try again
                           </button>
                         </>
@@ -608,13 +611,13 @@ export function NewAppPage({
                   {item.status === 'failed' && 'not published'}
                   {item.status === 'skipped' && 'skipped'}
                 </span>
-                {!busy && !finished && (item.status === 'pending' || item.status === 'skipped') && (
+                {!busy && !finished && reading === 0 && (item.status === 'pending' || item.status === 'skipped') && (
                   <button
                     type="button"
                     className="batch-remove"
                     aria-label={`Remove ${item.info?.name || item.file.name}`}
                     title="Remove from batch"
-                    onClick={() => removeBatchRow(i)}
+                    onClick={() => removeBatchRow(item.id)}
                   >
                     ×
                   </button>

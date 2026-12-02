@@ -5,7 +5,21 @@
  */
 
 import type { CachedApp } from './appCacheDb';
-import { appDataStores, describeError, keysWithPrefix, storeKeys, type AppDataStore, type DataTransferResult } from './appCacheStorage';
+import {
+  appDataStores,
+  captureAppStorageBackup,
+  clearContainerIndexedDb,
+  containerStoragePrefix,
+  describeError,
+  keysWithPrefix,
+  readContainerIndexedDb,
+  removeAppDataAsync,
+  restoreAppStorageBackup,
+  storeKeys,
+  writeContainerIndexedDb,
+  type AppDataStore,
+  type DataTransferResult,
+} from './appCacheStorage';
 
 // ── Portable data ────────────────────────────────────────────────────
 //
@@ -24,6 +38,14 @@ const APP_DATA_FORMAT = 'softn-app-data';
  */
 const APP_DATA_VERSION = 2;
 
+export interface SerializedContainerData {
+  session?: unknown;
+  /** SQLite/overlay blobs keyed relative to `containerStoragePrefix(origin)`, with Uint8Array fields encoded as base64. */
+  sqliteBlobs?: Array<[string, unknown]>;
+  /** Guest IndexedDB parts keyed by suffix path segments relative to `containerStoragePrefix(origin)`. */
+  idbParts?: Array<[string[], unknown]>;
+}
+
 export interface AppDataSnapshot {
   format: typeof APP_DATA_FORMAT;
   version: typeof APP_DATA_VERSION;
@@ -31,11 +53,17 @@ export interface AppDataSnapshot {
   exportedAt: number;
   /** Every key of each store, with the store's prefix removed, and its value as stored. */
   stores: Record<AppDataStore, Record<string, string>>;
+  /** Optional v2 container IndexedDB state (SQLite databases, guest IndexedDB parts, session). */
+  container?: SerializedContainerData;
 }
 
 /** How many keys a snapshot holds, across its stores. */
-export function snapshotEntryCount(snapshot: Pick<AppDataSnapshot, 'stores'>): number {
-  return Object.values(snapshot.stores).reduce((n, entries) => n + Object.keys(entries).length, 0);
+export function snapshotEntryCount(snapshot: Pick<AppDataSnapshot, 'stores' | 'container'>): number {
+  const localCount = Object.values(snapshot.stores).reduce((n, entries) => n + Object.keys(entries).length, 0);
+  const c = snapshot.container;
+  const containerCount =
+    (c?.sqliteBlobs?.length ?? 0) + (c?.idbParts?.length ?? 0) + (c?.session !== undefined ? 1 : 0);
+  return localCount + containerCount;
 }
 
 /**
@@ -44,7 +72,7 @@ export function snapshotEntryCount(snapshot: Pick<AppDataSnapshot, 'stores'>): n
  * notices counted, said "3 stored records" of an app with 300 notes: XDB
  * keeps a whole collection under one key, beside notes of its own.
  */
-export function snapshotCounts(snapshot: Pick<AppDataSnapshot, 'stores'>): { records: number; values: number } {
+export function snapshotCounts(snapshot: Pick<AppDataSnapshot, 'stores' | 'container'>): { records: number; values: number; databases?: number } {
   let records = 0;
   for (const [key, value] of Object.entries(snapshot.stores.xdb ?? {})) {
     // The store's own notes (`xdb:<origin>::<name>`), not a collection.
@@ -56,14 +84,105 @@ export function snapshotCounts(snapshot: Pick<AppDataSnapshot, 'stores'>): { rec
       // Counted as none; an import checks the records it takes.
     }
   }
-  return { records, values: Object.keys(snapshot.stores.local ?? {}).length };
+  const c = snapshot.container;
+  const databases = c?.sqliteBlobs?.filter(([k]) => k.startsWith('sqlite:')).length ?? 0;
+  const idbCount = c?.idbParts?.length ?? 0;
+  return {
+    records,
+    values: Object.keys(snapshot.stores.local ?? {}).length + idbCount,
+    ...(databases > 0 ? { databases } : {}),
+  };
 }
 
 /** The counts in words: "300 records and 2 saved values", "1 record". */
-export function describeSnapshotCounts(counts: { records: number; values: number }): string {
-  const records = `${counts.records} ${counts.records === 1 ? 'record' : 'records'}`;
-  if (counts.values === 0) return records;
-  return `${records} and ${counts.values} saved ${counts.values === 1 ? 'value' : 'values'}`;
+export function describeSnapshotCounts(counts: { records: number; values: number; databases?: number }): string {
+  const rec = `${counts.records} ${counts.records === 1 ? 'record' : 'records'}`;
+  const base =
+    counts.values > 0
+      ? `${rec} and ${counts.values} saved ${counts.values === 1 ? 'value' : 'values'}`
+      : rec;
+  if (counts.databases && counts.databases > 0) {
+    return `${base}, plus ${counts.databases} ${counts.databases === 1 ? 'database' : 'databases'}`;
+  }
+  return base;
+}
+
+function bytesToBase64Snap(bytes: Uint8Array): string {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function base64ToBytesSnap(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function serializeBlobValue(v: unknown): unknown {
+  if (v instanceof Uint8Array) {
+    return { __softnBytesBase64: bytesToBase64Snap(v) };
+  }
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    const rec = v as Record<string, unknown>;
+    if (rec.bytes instanceof Uint8Array) {
+      const { bytes, ...rest } = rec;
+      return { ...rest, __softnRecordBytesBase64: bytesToBase64Snap(bytes) };
+    }
+  }
+  return v;
+}
+
+function deserializeBlobValue(v: unknown): unknown {
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    const rec = v as Record<string, unknown>;
+    if (typeof rec.__softnBytesBase64 === 'string') {
+      return base64ToBytesSnap(rec.__softnBytesBase64);
+    }
+    if (typeof rec.__softnRecordBytesBase64 === 'string') {
+      const { __softnRecordBytesBase64, ...rest } = rec;
+      return { ...rest, bytes: base64ToBytesSnap(__softnRecordBytesBase64) };
+    }
+  }
+  return v;
+}
+
+/** Full async export including both localStorage and v2 container IndexedDB (SQLite, IDB, session). */
+export async function exportAppDataAsync(
+  app: Pick<CachedApp, 'name' | 'version' | 'origin'>,
+  now = Date.now()
+): Promise<AppDataSnapshot | null> {
+  const base = exportAppData(app, now);
+  if (!base || !app.origin) return base;
+  try {
+    const prefix = containerStoragePrefix(app.origin);
+    const idb = await readContainerIndexedDb(prefix);
+    const sqliteBlobs: Array<[string, unknown]> = idb.blobs.map(([k, v]) => {
+      const ks = String(k);
+      const rel = ks.startsWith(prefix) ? ks.slice(prefix.length) : ks;
+      return [rel, serializeBlobValue(v)];
+    });
+    const idbParts: Array<[string[], unknown]> = idb.idbParts
+      .filter(([k]) => Array.isArray(k))
+      .map(([k, v]) => {
+        const arr = (k as unknown[]).map((seg) => String(seg));
+        return [arr[0] === prefix ? arr.slice(1) : arr, v];
+      });
+    if (idb.session !== undefined || sqliteBlobs.length > 0 || idbParts.length > 0) {
+      base.container = {
+        ...(idb.session !== undefined ? { session: idb.session } : {}),
+        ...(sqliteBlobs.length > 0 ? { sqliteBlobs } : {}),
+        ...(idbParts.length > 0 ? { idbParts } : {}),
+      };
+    }
+  } catch {
+    // IndexedDB unavailable; return localStorage snapshot
+  }
+  return base;
 }
 
 /** This build's state as a snapshot, or null where the build has no identity or storage is unreadable. */
@@ -142,6 +261,28 @@ export function readAppDataSnapshot(text: string): SnapshotRead {
     if (!local.ok) return local;
     stores = { xdb: xdb.entries, local: local.entries };
   }
+  let container: SerializedContainerData | undefined;
+  if (s.container !== undefined) {
+    if (!s.container || typeof s.container !== 'object' || Array.isArray(s.container)) {
+      return { ok: false, error: 'The export has a corrupt container data section.' };
+    }
+    const rawC = s.container as Record<string, unknown>;
+    const parsedC: SerializedContainerData = {};
+    if (rawC.session !== undefined) parsedC.session = rawC.session;
+    if (rawC.sqliteBlobs !== undefined) {
+      if (!Array.isArray(rawC.sqliteBlobs) || !rawC.sqliteBlobs.every((e) => Array.isArray(e) && e.length === 2 && typeof e[0] === 'string' && e[0].length > 0)) {
+        return { ok: false, error: 'The export has corrupt SQLite database entries.' };
+      }
+      parsedC.sqliteBlobs = rawC.sqliteBlobs as Array<[string, unknown]>;
+    }
+    if (rawC.idbParts !== undefined) {
+      if (!Array.isArray(rawC.idbParts) || !rawC.idbParts.every((e) => Array.isArray(e) && e.length === 2 && Array.isArray(e[0]) && e[0].every((seg: unknown) => typeof seg === 'string'))) {
+        return { ok: false, error: 'The export has corrupt IndexedDB entries.' };
+      }
+      parsedC.idbParts = rawC.idbParts as Array<[string[], unknown]>;
+    }
+    container = parsedC;
+  }
   return {
     ok: true,
     snapshot: {
@@ -150,6 +291,7 @@ export function readAppDataSnapshot(text: string): SnapshotRead {
       app: { name: app.name, version: app.version, origin: app.origin },
       exportedAt: typeof s.exportedAt === 'number' ? s.exportedAt : 0,
       stores,
+      ...(container ? { container } : {}),
     },
   };
 }
@@ -357,4 +499,65 @@ export function importAppData(
     };
   }
   return replaceStorageRuns(appDataStores(app.origin).map(({ store, prefix, owns }) => ({ prefix, owns, entries: snapshot.stores[store] ?? {} })));
+}
+
+/**
+ * Full async import replacing both localStorage and v2 container IndexedDB (SQLite, IDB, session)
+ * atomically with rollback via `captureAppStorageBackup` if any write fails.
+ */
+export async function importAppDataAsync(
+  snapshot: AppDataSnapshot,
+  app: Pick<CachedApp, 'origin'>,
+  options: { allowDifferentApp?: boolean } = {}
+): Promise<DataTransferResult> {
+  const total = snapshotEntryCount(snapshot);
+  if (!app.origin) {
+    return { ok: false, copied: 0, total, skipped: 0, code: 'NO_IDENTITY', error: 'This build has no identity to import data into.' };
+  }
+  if (snapshot.app.origin !== app.origin && !options.allowDifferentApp) {
+    return {
+      ok: false,
+      copied: 0,
+      total,
+      skipped: 0,
+      code: 'DIFFERENT_APP',
+      error: `This data was exported from "${snapshot.app.name}" v${snapshot.app.version}, a different build.`,
+    };
+  }
+  const backup = await captureAppStorageBackup(app.origin);
+  const localRes = importAppData(snapshot, app, options);
+  if (!localRes.ok) return localRes;
+  const prefix = containerStoragePrefix(app.origin);
+  try {
+    await clearContainerIndexedDb(prefix);
+    const c = snapshot.container;
+    if (c) {
+      const blobs: Array<[IDBValidKey, unknown]> = (c.sqliteBlobs ?? []).map(([rel, v]) => [
+        `${prefix}${rel}`,
+        deserializeBlobValue(v),
+      ]);
+      const idbParts: Array<[IDBValidKey, unknown]> = (c.idbParts ?? []).map(([segs, v]) => [
+        [prefix, ...segs],
+        v,
+      ]);
+      const expectedWrites = (c.session !== undefined ? 1 : 0) + blobs.length + idbParts.length;
+      if (expectedWrites > 0) {
+        const written = await writeContainerIndexedDb(prefix, c.session, blobs, idbParts);
+        if (written < expectedWrites) {
+          throw new Error('Could not write all container database entries to IndexedDB.');
+        }
+      }
+    }
+    return { ...localRes, total };
+  } catch (err) {
+    await removeAppDataAsync(app.origin);
+    await restoreAppStorageBackup(backup);
+    return {
+      ok: false,
+      copied: 0,
+      total,
+      skipped: 0,
+      error: describeError(err),
+    };
+  }
 }

@@ -187,11 +187,20 @@ impl VirtualCookieJar {
             return;
         }
         if !self.cookies.contains_key(&key) && self.cookies.len() >= MAX_COOKIES {
-            // Evict expired cookies first; if still full, drop oldest key.
+            // Evict expired cookies first; if still full, prefer evicting non-HttpOnly cookies so
+            // guest JS cookie-tossing cannot evict HttpOnly session cookies.
             self.cookies.retain(|_, c| c.expires_at_ms.is_none_or(|exp| exp > now_ms));
             if self.cookies.len() >= MAX_COOKIES {
-                if let Some(first_key) = self.cookies.keys().next().cloned() {
-                    self.cookies.remove(&first_key);
+                let victim = self
+                    .cookies
+                    .iter()
+                    .find(|(_, c)| !c.http_only)
+                    .map(|(k, _)| k.clone())
+                    .or_else(|| if cookie.http_only { self.cookies.keys().next().cloned() } else { None });
+                if let Some(evict_key) = victim {
+                    self.cookies.remove(&evict_key);
+                } else {
+                    return;
                 }
             }
         }

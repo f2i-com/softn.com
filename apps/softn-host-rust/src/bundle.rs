@@ -840,13 +840,66 @@ pub fn client_manifest(manifest: &ServerManifest) -> serde_json::Value {
     if let Some(files) = &manifest.files {
         // Filter out private server/backend paths so clients never see backend sources or secrets.
         let mut private_server_paths: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut private_dir_prefixes: Vec<String> = Vec::new();
+        let norm_rel = |raw: &str| raw.replace('\\', "/").trim_start_matches("./").trim_start_matches('/').to_ascii_lowercase();
+        let fe_root_norm = manifest
+            .frontend_root
+            .as_deref()
+            .map(norm_rel)
+            .map(|s| s.trim_end_matches('/').to_owned())
+            .filter(|s| !s.is_empty());
         if let Some(server) = &manifest.server {
             if let Some(entry) = &server.entry {
-                private_server_paths.insert(entry.replace('\\', "/").trim_start_matches("./").to_ascii_lowercase());
+                private_server_paths.insert(norm_rel(entry));
             }
             if let Some(scripts) = &server.scripts {
                 for s in scripts {
-                    private_server_paths.insert(s.replace('\\', "/").trim_start_matches("./").to_ascii_lowercase());
+                    private_server_paths.insert(norm_rel(s));
+                }
+            }
+        }
+        if let Some(backend) = &manifest.backend {
+            let entry_norm = norm_rel(&backend.entry);
+            if !entry_norm.is_empty() {
+                private_server_paths.insert(entry_norm.clone());
+                if let Some((parent, _)) = entry_norm.rsplit_once('/') {
+                    let is_fe = fe_root_norm.as_deref() == Some(parent)
+                        || matches!(parent, "public" | "static" | "dist" | "frontend" | "assets" | "css" | "js");
+                    if !parent.is_empty() && !is_fe {
+                        private_dir_prefixes.push(format!("{parent}/"));
+                    }
+                }
+            }
+            if let Some(root) = &backend.root {
+                let root_norm = norm_rel(root).trim_end_matches('/').to_owned();
+                if !root_norm.is_empty() {
+                    private_server_paths.insert(root_norm.clone());
+                    private_dir_prefixes.push(format!("{root_norm}/"));
+                }
+            }
+        }
+        if let Some(dbs) = &manifest.databases {
+            for db_cfg in dbs {
+                if let Some(file) = &db_cfg.file {
+                    let f = norm_rel(file);
+                    if !f.is_empty() {
+                        private_server_paths.insert(f.clone());
+                        for suf in ["-wal", "-shm", "-journal"] {
+                            private_server_paths.insert(format!("{f}{suf}"));
+                        }
+                    }
+                }
+                if let Some(seed_sql) = &db_cfg.seed_sql {
+                    let s = norm_rel(seed_sql);
+                    if !s.is_empty() {
+                        private_server_paths.insert(s);
+                    }
+                }
+                if let Some(seed_json) = db_cfg.seed_json.as_ref().and_then(|v| v.as_str()) {
+                    let s = norm_rel(seed_json);
+                    if !s.is_empty() {
+                        private_server_paths.insert(s);
+                    }
                 }
             }
         }
@@ -862,9 +915,10 @@ pub fn client_manifest(manifest: &ServerManifest) -> serde_json::Value {
                 let safe: Vec<String> = v
                     .iter()
                     .filter(|p| {
-                        let norm = p.replace('\\', "/").trim_start_matches("./").to_ascii_lowercase();
+                        let norm = norm_rel(p);
                         let base = norm.rsplit('/').next().unwrap_or(&norm);
                         !private_server_paths.contains(&norm)
+                            && !private_dir_prefixes.iter().any(|pref| norm.starts_with(pref))
                             && !norm.starts_with("server/")
                             && !norm.starts_with("backend/")
                             && !norm.starts_with("private/")
@@ -879,6 +933,7 @@ pub fn client_manifest(manifest: &ServerManifest) -> serde_json::Value {
                             && base != "cargo.lock"
                             && base != "composer.json"
                             && base != "composer.lock"
+                            && base != "seed.json"
                             && !base.ends_with(".php")
                             && !base.ends_with(".phtml")
                             && !base.ends_with(".php5")
@@ -887,9 +942,15 @@ pub fn client_manifest(manifest: &ServerManifest) -> serde_json::Value {
                             && !base.ends_with(".pht")
                             && !base.ends_with(".phps")
                             && !base.ends_with(".phar")
+                            && !base.ends_with(".inc")
+                            && !base.ends_with(".tpl")
                             && !base.ends_with(".rs")
                             && !base.ends_with(".py")
                             && !base.ends_with(".sql")
+                            && !base.ends_with(".sh")
+                            && !base.ends_with(".bak")
+                            && !base.ends_with(".yaml")
+                            && !base.ends_with(".yml")
                             && !base.ends_with(".db")
                             && !base.ends_with(".db-wal")
                             && !base.ends_with(".db-shm")

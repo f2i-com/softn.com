@@ -75,6 +75,8 @@ pub fn open_connection(path: &Path) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|_| "Cannot open private database")?;
     conn.busy_timeout(Duration::from_secs(3))
         .map_err(|_| "Cannot configure SQLite timeout")?;
+    conn.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
+        .map_err(|_| "Cannot enable SQLite defensive mode")?;
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA max_page_count=131072;")
         .map_err(|_| "Cannot configure private SQLite database")?;
     for (limit, value) in [

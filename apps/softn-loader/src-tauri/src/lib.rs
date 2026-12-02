@@ -505,6 +505,21 @@ fn get_opened_file(state: State<'_, OpenedFile>) -> Option<String> {
     guard.clone()
 }
 
+/// Revoke the active bundle's data binding and standing consent when the user
+/// closes an app (returns to the Home screen). Strictly privilege-dropping.
+#[tauri::command]
+fn clear_open_bundle(
+    opened: State<'_, OpenedFile>,
+    identity: State<'_, DataIdentity>,
+    consent: State<'_, consent::Consent>,
+) {
+    if let Ok(mut guard) = opened.path.lock() {
+        *guard = None;
+    }
+    identity.bundle_closed();
+    consent.bundle_closed();
+}
+
 /// Where the cached bundle called `filename` is: directly inside `cache_dir`, or nowhere.
 #[cfg_attr(desktop, allow(dead_code))]
 fn cached_bundle_path(cache_dir: &Path, filename: &str) -> Result<PathBuf, String> {
@@ -741,6 +756,7 @@ pub fn run() {
                 tauri::generate_handler![
                     read_softn_bundle,
                     get_opened_file,
+                    clear_open_bundle,
                     net::net_fetch,
                     pick_softn_bundle,
                     set_window_icon,
@@ -779,6 +795,7 @@ pub fn run() {
                     read_softn_bundle,
                     read_cached_bundle,
                     get_opened_file,
+                    clear_open_bundle,
                     net::net_fetch,
                     pick_softn_bundle,
                     // As on the desktop. XDB's export_database and import_database took a

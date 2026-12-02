@@ -18,52 +18,25 @@
  * WebContainerView, Studio and Builder through their previews), so none of them can name a
  * folder the build did not write or ask the folder for an engine it does not hold.
  */
-import type { SoftNContainerOptions, ZippEngineTier } from '@softn/container';
+import type { SoftNContainerOptions, ZippEngineTier } from '@softn/container/mount';
+import {
+  containerRuntimeUrl,
+  coreEngine,
+  pageShowsFrames,
+  resolveBackendWorkerUrl,
+  resolveContainerWorkerUrl,
+  singleContainerOptions,
+  type HostEnv,
+} from './singleContainerHost';
 
-interface HostEnv {
-  BASE_URL?: string;
-  /** Written by containerRuntimeAssetPlugin: the folder of this build, or the site's one shared folder. */
-  VITE_SOFTN_CONTAINER_RUNTIME?: string;
-  /** A shared deployment keeps a tiny worker entry in each host's own service-worker scope. */
-  VITE_SOFTN_CONTAINER_WORKER?: string;
-}
-
-/**
- * Where this build keeps the container's Worker and engine files, ending in `/`. A build names its folder by the digest of what is in it, so a file of one release is
- * never answered from a cache for another; the site names one folder for all its apps. The
- * dev server, which serves the files straight from the package, has no digest to name.
- */
-export function containerRuntimeUrl(
-  env: HostEnv | undefined = (import.meta as unknown as { env?: HostEnv }).env,
-  pageUrl: string | undefined = typeof document !== 'undefined' ? document.baseURI : undefined
-): string {
-  const base = (env?.BASE_URL ?? './').replace(/\/?$/, '/');
-  const named = env?.VITE_SOFTN_CONTAINER_RUNTIME;
-  const folder = !named ? `${base}assets/container-runtime/` : named.startsWith('/') ? named : `${base}${named}`;
-  // A whole address, made once against the page. The folder is read from three places: the
-  // page (the engine), the Worker (the engine's bindings) and the app's own chunks (a hosted
-  // module), and a relative folder means a different place to each. In a build whose base is
-  // `./` (the single-app shell, the desktop Builder) the Worker asked for its bindings at
-  // `…/assets/container-runtime/assets/container-runtime/…` and found nothing there.
-  if (!pageUrl) return folder;
-  try {
-    return new URL(folder, pageUrl).href;
-  } catch {
-    return folder;
-  }
-}
-
-/** Core's engine, compiled once for the page: asked for only when an app needs one of its tiers. */
-const coreEngine = (): Promise<WebAssembly.Module> =>
-  import('@softn/core/web-host').then((m) => m.zippEngineForWorker());
+export { containerRuntimeUrl, pageShowsFrames, singleContainerOptions };
 
 /**
- * The app's own Three.js, which every SoftN host bundles for its 3D components: the chunk
- * a `<Scene3D>` loads, fetched when a container first draws a scene. The folder's copy
- * (`vendor/three.js`) was the same library again, and the model loader the container is
- * compiled with is bound to this one.
+ * The app's own Three.js, which every React SoftN host (`web`, `builder`, `studio`) bundles
+ * for its 3D components. Companion `ownGltfLoader` ensures `GLTFLoader` binds to the same instance.
  */
 const ownThree = (): Promise<unknown> => import('three');
+const ownGltfLoader = (): Promise<unknown> => import('three/examples/jsm/loaders/GLTFLoader.js');
 
 /**
  * The options every SoftN host mounts a container with: its files' folder, core's engine
@@ -74,59 +47,41 @@ const ownThree = (): Promise<unknown> => import('three');
 export function hostedContainerOptions(
   env: HostEnv | undefined = (import.meta as unknown as { env?: HostEnv }).env,
   pageUrl: string | undefined = typeof document !== 'undefined' ? document.baseURI : undefined
-): Required<Pick<SoftNContainerOptions, 'runtimeUrl' | 'engineWasm' | 'hostThree' | 'frames'>> & Pick<SoftNContainerOptions, 'workerUrl'> {
-  let workerUrl: string | undefined;
-  if (env?.VITE_SOFTN_CONTAINER_WORKER) {
-    const rawWorker = env.VITE_SOFTN_CONTAINER_WORKER.startsWith('/')
-      ? env.VITE_SOFTN_CONTAINER_WORKER
-      : `${(env.BASE_URL ?? './').replace(/\/?$/, '/')}${env.VITE_SOFTN_CONTAINER_WORKER}`;
-    if (pageUrl) {
-      try {
-        workerUrl = new URL(rawWorker, pageUrl).href;
-      } catch {
-        workerUrl = rawWorker;
-      }
-    } else {
-      workerUrl = rawWorker;
-    }
-  }
+): Required<Pick<SoftNContainerOptions, 'runtimeUrl' | 'engineWasm' | 'hostThree' | 'hostGltfLoader' | 'frames'>> &
+  Pick<SoftNContainerOptions, 'workerUrl' | 'backendWorkerUrl'> {
+  const workerUrl = resolveContainerWorkerUrl(env, pageUrl);
+  const backendWorkerUrl = resolveBackendWorkerUrl(env, pageUrl);
   return {
     runtimeUrl: containerRuntimeUrl(env, pageUrl),
     ...(workerUrl ? { workerUrl } : {}),
+    ...(backendWorkerUrl ? { backendWorkerUrl } : {}),
     engineWasm: { javascript: coreEngine, python: coreEngine, 'python-torch': coreEngine },
     hostThree: ownThree,
+    hostGltfLoader: ownGltfLoader,
     frames: pageShowsFrames() ? 'allow' : 'deny',
   };
-}
-
-/**
- * Whether this page can show a frame of another site at all (an app's `<iframe>` of a site
- * the person allowed it, such as a video player). A desktop shell's page is kept to its own
- * files by its policy (`default-src 'self'` and no `frame-src`: the loader's and the Builder's
- * `tauri.conf.json`), so a frame there is an element the page would refuse to fill, and the
- * container is told to make none. A browser's page has no such policy and shows them.
- */
-export function pageShowsFrames(
-  page: { __TAURI__?: unknown; __TAURI_INTERNALS__?: unknown; location?: { protocol?: string; hostname?: string } } | undefined = typeof window !== 'undefined'
-    ? (window as unknown as { __TAURI__?: unknown; __TAURI_INTERNALS__?: unknown; location?: { protocol?: string; hostname?: string } })
-    : undefined
-): boolean {
-  if (!page) return false;
-  if (page.__TAURI__ !== undefined || page.__TAURI_INTERNALS__ !== undefined) return false;
-  return page.location?.protocol !== 'tauri:' && page.location?.hostname !== 'tauri.localhost';
 }
 
 /** The tiers given core's engine above, and what that engine says it is (the container picks its bindings by it). */
 const CORE_ENGINE_TIERS: ReadonlySet<ZippEngineTier> = new Set(['javascript', 'python', 'python-torch']);
 const CORE_ENGINE_META = { variant: 'javascript-python-base' };
 
-export function usesHostEngine(tiers: readonly ZippEngineTier[]): boolean {
-  // Python tiers always need core's JS+Python engine. Full JS (`javascript`) is already
-  // covered natively by `zipp-php.wasm`, `zipp-rust.wasm`, or `zipp-typescript.wasm` when
-  // one of those backend/frontend tiers is present (reused via `sharedLocalBackendEngine`).
+function localBackendCoversFullJs(tiers: readonly ZippEngineTier[], backendTier?: ZippEngineTier): boolean {
+  if (backendTier !== undefined) {
+    return backendTier === 'php' || backendTier === 'rust' || backendTier === 'typescript';
+  }
+  // Without an explicit backendTier, only `php`/`rust` exclusively imply a local backend engine
+  // (`typescript` can be a frontend-only page, which never populates `sharedLocalBackendEngine`).
+  return tiers.includes('php') || tiers.includes('rust');
+}
+
+export function usesHostEngine(tiers: readonly ZippEngineTier[], backendTier?: ZippEngineTier): boolean {
+  // Python tiers always need core's JS+Python engine. Full JS (`javascript`) is covered
+  // without core's engine ONLY when a local PHP, Rust, or TypeScript backend supplies
+  // `sharedLocalBackendEngine`.
   if (tiers.includes('python') || tiers.includes('python-torch')) return true;
   if (!tiers.includes('javascript')) return false;
-  return !tiers.includes('php') && !tiers.includes('rust') && !tiers.includes('typescript');
+  return !localBackendCoversFullJs(tiers, backendTier);
 }
 
 /**
@@ -146,10 +101,10 @@ export function hostedContainerFiles(
     glueFileFor: (tier: ZippEngineTier, meta: Record<string, unknown> | null) => string;
   },
   runtimeUrl: string = containerRuntimeUrl(),
-  options?: { backend?: boolean; legacyUi?: boolean }
+  options?: { backend?: boolean; legacyUi?: boolean; backendTier?: ZippEngineTier }
 ): string[] {
   const normalizedRuntimeUrl = runtimeUrl.replace(/\/?$/, '/');
-  const fullJsCoveredByOtherTier = tiers.includes('php') || tiers.includes('rust') || tiers.includes('typescript');
+  const fullJsCoveredByOtherTier = localBackendCoversFullJs(tiers, options?.backendTier);
   const files = new Set<string>(['container-worker.js']);
   if (options?.legacyUi) {
     files.add('pkg/softn_wasm.js');

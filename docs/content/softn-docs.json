@@ -75,7 +75,7 @@
       }
     ],
     "limitations": [
-      "The edition of 25 September 2026 was compared in full with the softn.com working tree at commit 9ac48624ef62db7cc38fbb314865e1b64eaaee7c, with uncommitted changes (engineering/VALIDATION_REPORT.md). Builder and Studio were still changing then; their labels describe that working tree.",
+      "The edition of 25 September 2026 was compared in full with the softn.com working tree at commit 9ac48624ef62db7cc38fbb314865e1b64eaaee7c, with uncommitted changes. Builder and Studio were still changing then; their labels describe that working tree.",
       "Pages revised since then, as their updatedAt dates show, were checked against the source of that date. On 27 October 2026 the statements a review against the code had found untrue or missing were corrected against the dev branch at the softn.com commit named above, with uncommitted changes. The guides were not compared in full again.",
       "The ZIPP commit is the source revision recorded in the installed engine’s SOURCE.json for release v0.0.37. ZIPP’s own source was not inspected.",
       "Code samples follow the syntax the current parser and composer accept but were not each executed. Fieldnotes and examples/torch-trainer are the runnable references.",
@@ -222,7 +222,7 @@
       "kind": "repository-source",
       "reviewedAt": "2026-11-19",
       "retrieval": "retrieved",
-      "notes": "Workspace layout, root scripts and the Node engine requirement (>=24.19.0). SoftN v0.0.53 uses ZIPP v0.0.42."
+      "notes": "Workspace layout, root scripts and the Node engine requirement (>=24.19.0). SoftN v0.0.56 uses ZIPP v0.0.45."
     },
     {
       "id": "zipp-wasm",
@@ -3150,7 +3150,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "SoftN v0.0.53 ships ZIPP v0.0.42. Its full `javascript-python-base` engine contains JavaScript and Python in one WebAssembly module (7.74 MB, about 1.86 MB with Brotli) loaded on demand, while web starters run on ZIPP Lite (~791 kB with Brotli). ZIPP’s verified torch package is installed beside it and loaded only for apps that declare torch. Neither is committed to the repository. `npm run fetch:zipp`, and the build and test scripts when it is missing, install the release named by the `zipp-vm` tag in `apps/softn-host-rust/Cargo.toml`, check it against that release’s SHA256SUMS and record its provenance in SOURCE.json."
+              "text": "SoftN v0.0.56 ships ZIPP v0.0.45. Its full `javascript-python-base` engine contains JavaScript and Python in one WebAssembly module (7.75 MB, about 1.86 MB with Brotli) loaded on demand, while web starters run on ZIPP Lite (~781 kB with Brotli). ZIPP’s verified torch package is installed beside it and loaded only for apps that declare torch. Neither is committed to the repository. `npm run fetch:zipp`, and the build and test scripts when it is missing, install the release named by the `zipp-vm` tag in `apps/softn-host-rust/Cargo.toml`, check it against that release’s SHA256SUMS and record its provenance in SOURCE.json."
             },
             {
               "type": "paragraph",

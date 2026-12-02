@@ -35,12 +35,34 @@ function minifyGuestSourceLiterals(source: string, filePath: string): string {
   });
 }
 
+const UI_CSS_FILE_RE = /(?:^|[\\/])ui-css\.ts$/;
+
+function minifyCssLiterals(source: string, filePath: string): string {
+  return source.replace(/=\s*`([\s\S]*?)`;/g, (full, body: string) => {
+    if (body.length < 64 || body.includes('${')) return full;
+    try {
+      const res = transformSync(body, {
+        loader: 'css',
+        minify: true,
+      });
+      return `= ${JSON.stringify(res.code.trim())};`;
+    } catch (err) {
+      console.warn(`[container] Failed to minify CSS literal in ${filePath}:`, err instanceof Error ? err.message : String(err));
+      return full;
+    }
+  });
+}
+
 const minifyGuestSourcesPlugin = {
   name: 'softn-minify-guest-sources',
   setup(build: { onLoad: (opts: { filter: RegExp }, cb: (args: { path: string }) => { contents: string; loader: 'ts' }) => void }) {
     build.onLoad({ filter: GUEST_SOURCE_FILE_RE }, (args) => {
       const raw = fs.readFileSync(args.path, 'utf8');
       return { contents: minifyGuestSourceLiterals(raw, args.path), loader: 'ts' };
+    });
+    build.onLoad({ filter: UI_CSS_FILE_RE }, (args) => {
+      const raw = fs.readFileSync(args.path, 'utf8');
+      return { contents: minifyCssLiterals(raw, args.path), loader: 'ts' };
     });
   },
 };
@@ -61,13 +83,15 @@ const runtimeThreeVendorPlugin = {
 };
 
 export default defineConfig([
-  // 1. NPM / Workspace Library Entries (`dist/index.js`, `dist/mount.js`, `dist/archive.js`, `dist/esm-linker.js`)
+  // 1. NPM / Workspace Library Entries (`dist/index.js`, `dist/mount.js`, `dist/archive.js`, `dist/esm-linker.js`, `dist/backend.js`, `dist/runtime-needs.js`)
   {
     entry: {
       index: 'src/index.ts',
       mount: 'src/mount.ts',
       archive: 'src/archive.ts',
       'esm-linker': 'src/esm-linker.ts',
+      backend: 'src/backend-entry.ts',
+      'runtime-needs': 'src/runtime-needs-entry.ts',
     },
     platform: 'browser',
     format: ['esm'],
@@ -85,7 +109,7 @@ export default defineConfig([
   // Works directly via `<script type="module" src="/runtime/softn.js"></script>` on any static server!
   {
     entry: {
-      softn: 'src/index.ts',
+      softn: 'src/mount.ts',
     },
     outDir: 'dist/runtime',
     platform: 'browser',
@@ -96,6 +120,9 @@ export default defineConfig([
     minify: true,
     splitting: true,
     treeshake: true,
+    define: {
+      __SOFTN_INLINE_WORKER__: 'false',
+    },
     noExternal: ['@softn/bundle-format', 'fflate'],
     external: [/^node:/],
     esbuildPlugins: [minifyGuestSourcesPlugin, runtimeThreeVendorPlugin],

@@ -1166,9 +1166,15 @@ async fn serve_safe_static_file(
     }
     let segments: Vec<&str> = trimmed.split('/').collect();
     if segments.len() > 32
-        || segments
-            .iter()
-            .any(|s| s.is_empty() || *s == "." || *s == ".." || s.len() > 255)
+        || segments.iter().any(|s| {
+            s.is_empty()
+                || *s == "."
+                || *s == ".."
+                || s.len() > 255
+                || s.contains(':')
+                || s.ends_with('.')
+                || s.ends_with(' ')
+        })
     {
         return json_error(StatusCode::FORBIDDEN, "Forbidden.", "forbidden");
     }
@@ -1323,12 +1329,15 @@ async fn serve_safe_static_file(
 fn container_response_header_withheld(lower: &str) -> bool {
     matches!(
         lower,
-        "transfer-encoding"
+        "status"
+            | "transfer-encoding"
             | "connection"
             | "content-length"
-            | "x-sendfile"
-            | "x-sendfile2"
-            | "x-lighttpd-send-file"
+            | "upgrade"
+            | "keep-alive"
+            | "te"
+            | "trailer"
+            | "proxy-authorization"
             | "service-worker-allowed"
             | "x-content-type-options"
             | "x-frame-options"
@@ -1359,6 +1368,8 @@ fn container_response_header_withheld(lower: &str) -> bool {
             | "proxy-authenticate"
     ) || lower.starts_with("x-accel-")
         || lower.starts_with("x-litespeed-")
+        || lower.starts_with("x-sendfile")
+        || lower.starts_with("x-lighttpd-")
         || lower.starts_with("access-control-")
 }
 
@@ -1377,7 +1388,23 @@ async fn serve_container_request(
     multi_tenant: bool,
 ) -> axum::response::Response {
     const CONTAINER_DEFAULT_CSP: &str = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
+    // When multiple tenants share one host origin, enforce sandboxing CSP so a tenant response
+    // (HTML/XHTML/SVG) can never execute script in the shared host origin and attack sibling tenants.
+    const MULTI_TENANT_CONTAINER_CSP: &str = "sandbox; default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
+    let container_csp = if multi_tenant {
+        MULTI_TENANT_CONTAINER_CSP
+    } else {
+        CONTAINER_DEFAULT_CSP
+    };
     let peer_is_proxy = proxy.is_proxy(info.0.ip());
+    if method == axum::http::Method::OPTIONS {
+        return axum::http::Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .header(axum::http::header::ALLOW, "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
+            .header("x-content-type-options", "nosniff")
+            .body(axum::body::Body::empty())
+            .unwrap_or_else(|_| not_found_sync());
+    }
     let method_str = method.as_str().to_owned();
     let req_path = uri.path().to_owned();
     let query = uri.query().unwrap_or("").to_owned();
@@ -1430,9 +1457,9 @@ async fn serve_container_request(
                         .header(axum::http::header::ETAG, etag)
                         .header(axum::http::header::CACHE_CONTROL, cache_control)
                         .header("x-content-type-options", "nosniff")
-                        .header("x-frame-options", "SAMEORIGIN")
+                        .header("x-frame-options", if multi_tenant { "DENY" } else { "SAMEORIGIN" })
                         .header("referrer-policy", "no-referrer")
-                        .header(axum::http::header::CONTENT_SECURITY_POLICY, CONTAINER_DEFAULT_CSP)
+                        .header(axum::http::header::CONTENT_SECURITY_POLICY, container_csp)
                         .body(axum::body::Body::empty())
                         .unwrap_or_else(|_| not_found_sync());
                 }
@@ -1456,9 +1483,9 @@ async fn serve_container_request(
                     .header(axum::http::header::CACHE_CONTROL, cache_control)
                     .header(axum::http::header::ACCEPT_RANGES, "bytes")
                     .header("x-content-type-options", "nosniff")
-                    .header("x-frame-options", "SAMEORIGIN")
+                    .header("x-frame-options", if multi_tenant { "DENY" } else { "SAMEORIGIN" })
                     .header("referrer-policy", "no-referrer")
-                    .header(axum::http::header::CONTENT_SECURITY_POLICY, CONTAINER_DEFAULT_CSP);
+                    .header(axum::http::header::CONTENT_SECURITY_POLICY, container_csp);
                 if let Some(range) = content_range {
                     builder = builder.header(axum::http::header::CONTENT_RANGE, range);
                 }
@@ -1474,6 +1501,17 @@ async fn serve_container_request(
             }
             crate::container_backend::StaticOrBackend::Deny(400) => {
                 return json_error(StatusCode::BAD_REQUEST, "Bad request.", "invalid_request");
+            }
+            crate::container_backend::StaticOrBackend::Deny(405) => {
+                return axum::http::Response::builder()
+                    .status(StatusCode::METHOD_NOT_ALLOWED)
+                    .header(axum::http::header::ALLOW, "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS")
+                    .header(axum::http::header::CONTENT_TYPE, "application/json; charset=utf-8")
+                    .header("x-content-type-options", "nosniff")
+                    .body(axum::body::Body::from(
+                        r#"{"error":"Method not allowed.","code":"method_not_allowed"}"#,
+                    ))
+                    .unwrap_or_else(|_| not_found_sync());
             }
             crate::container_backend::StaticOrBackend::Deny(code) => {
                 return json_error(
@@ -1574,39 +1612,131 @@ async fn serve_container_request(
     };
     let mut builder = axum::http::Response::builder().status(status);
     let mut has_cache_control = false;
+    let mut has_content_type = false;
     for (k, mut v) in resp.headers {
         let lower = k.to_ascii_lowercase();
         if container_response_header_withheld(&lower) {
             continue;
         }
+        if lower == "location" {
+            if status != StatusCode::CREATED && !status.is_redirection() {
+                continue;
+            }
+            let trimmed = v.trim_start();
+            let low = trimmed.to_ascii_lowercase();
+            if trimmed.is_empty()
+                || trimmed.starts_with("//")
+                || trimmed.starts_with("/\\")
+                || trimmed.starts_with('\\')
+                || low.starts_with("javascript:")
+                || low.starts_with("data:")
+                || low.starts_with("vbscript:")
+            {
+                continue;
+            }
+        }
         if lower == "set-cookie" {
-            if multi_tenant {
+            if multi_tenant || v.len() > 4096 {
+                continue;
+            }
+            let mut parts = v.split(';');
+            let first = parts.next().unwrap_or("").trim();
+            let Some((raw_name, _)) = first.split_once('=') else {
+                continue;
+            };
+            let cookie_name = raw_name.trim();
+            if cookie_name.is_empty()
+                || !cookie_name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+            {
                 continue;
             }
             let mut has_domain = false;
             let mut has_samesite = false;
-            for part in v.split(';').skip(1) {
-                let attr_name = part
+            let mut samesite_none = false;
+            let mut has_secure = false;
+            let mut has_root_path = false;
+            let mut path_count = 0usize;
+            for part in parts {
+                let trimmed_part = part.trim();
+                if trimmed_part.is_empty() {
+                    continue;
+                }
+                let (attr_name, attr_val) = trimmed_part
                     .split_once('=')
-                    .map(|(n, _)| n)
-                    .unwrap_or(part)
-                    .trim_matches(|c: char| c.is_ascii_whitespace());
+                    .map(|(n, val)| (n.trim(), val.trim()))
+                    .unwrap_or((trimmed_part, ""));
                 if attr_name.eq_ignore_ascii_case("domain") {
                     has_domain = true;
                     break;
                 }
+                if attr_name.eq_ignore_ascii_case("secure") {
+                    has_secure = true;
+                }
+                if attr_name.eq_ignore_ascii_case("path") {
+                    path_count += 1;
+                    has_root_path = attr_val == "/";
+                }
                 if attr_name.eq_ignore_ascii_case("samesite") {
                     has_samesite = true;
+                    if attr_val.eq_ignore_ascii_case("none") {
+                        samesite_none = true;
+                    }
                 }
             }
             if has_domain {
+                continue;
+            }
+            let lower_name = cookie_name.to_ascii_lowercase();
+            if lower_name.starts_with("__host-") && (!has_secure || !https || !has_root_path || path_count != 1) {
+                continue;
+            }
+            if lower_name.starts_with("__secure-") && (!has_secure || !https) {
+                continue;
+            }
+            if samesite_none && !has_secure {
                 continue;
             }
             if !has_samesite {
                 v.push_str("; SameSite=Lax");
             }
         }
+        if lower == "content-type" {
+            if has_content_type {
+                continue;
+            }
+            has_content_type = true;
+            if multi_tenant {
+                let media_type = v.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+                let is_js_mime = matches!(
+                    media_type.as_str(),
+                    "text/javascript"
+                        | "application/javascript"
+                        | "text/ecmascript"
+                        | "application/ecmascript"
+                        | "text/x-javascript"
+                        | "application/x-javascript"
+                        | "text/x-ecmascript"
+                        | "application/x-ecmascript"
+                        | "text/javascript1.0"
+                        | "text/javascript1.1"
+                        | "text/javascript1.2"
+                        | "text/javascript1.3"
+                        | "text/javascript1.4"
+                        | "text/javascript1.5"
+                        | "text/jscript"
+                        | "text/livescript"
+                );
+                if is_js_mime {
+                    v = "text/plain; charset=utf-8".to_owned();
+                }
+            }
+        }
         if lower == "cache-control" {
+            if has_cache_control {
+                continue;
+            }
             has_cache_control = true;
         }
         if let (Ok(name), Ok(val)) = (
@@ -1621,9 +1751,9 @@ async fn serve_container_request(
     }
     builder = builder
         .header("x-content-type-options", "nosniff")
-        .header("x-frame-options", "SAMEORIGIN")
+        .header("x-frame-options", if multi_tenant { "DENY" } else { "SAMEORIGIN" })
         .header("referrer-policy", "no-referrer")
-        .header(axum::http::header::CONTENT_SECURITY_POLICY, CONTAINER_DEFAULT_CSP);
+        .header(axum::http::header::CONTENT_SECURITY_POLICY, container_csp);
     let out_body = if method == axum::http::Method::HEAD || status == StatusCode::NO_CONTENT || status == StatusCode::NOT_MODIFIED {
         axum::body::Body::empty()
     } else {

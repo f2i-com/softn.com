@@ -599,6 +599,11 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
   const approvedUrls = new Set();
+  const selfBlobOrigin =
+    typeof globalThis.location?.origin === 'string' && globalThis.location.origin !== 'null'
+      ? `blob:${globalThis.location.origin}/`
+      : null;
+  const BLOB_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const safeLoadingManager = new THREE.LoadingManager();
   safeLoadingManager.setURLModifier((rawUrl) => {
     const u = String(rawUrl || '').trim();
@@ -607,8 +612,15 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
     if (/^data:(?:image\/(?:png|jpeg|jpg|gif|webp|avif)|application\/octet-stream);/i.test(u)) {
       return u;
     }
-    // Embedded GLB textures/buffers are minted as same-origin blob: URLs by GLTFLoader
-    if (/^blob:/i.test(u)) {
+    // Allow transient same-origin blob: UUID URLs minted by GLTFLoader itself for embedded
+    // .glb bufferView textures while a model is loading (any guest-authored blob:/http(s):
+    // URIs in glTF JSON are stripped below before parsing begins).
+    if (
+      gltfInFlight.size > 0 &&
+      selfBlobOrigin &&
+      u.startsWith(selfBlobOrigin) &&
+      BLOB_UUID_RE.test(u.slice(selfBlobOrigin.length))
+    ) {
       return u;
     }
     // Block all external network, protocol-relative, file, and host-root paths (prevents egress bypass & cookie leaks)
@@ -626,6 +638,23 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
     return 'data:application/octet-stream;base64,';
   });
   const gltfLoader = new GLTFLoader(safeLoadingManager);
+  gltfLoader.register((parser) => {
+    const json = parser && parser.json;
+    if (json && typeof json === 'object') {
+      for (const list of [json.buffers, json.images]) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          if (item && typeof item.uri === 'string') {
+            const trimmed = item.uri.trim();
+            if (/^(?:blob:|https?:|\/\/|file:|javascript:|vbscript:)/i.test(trimmed)) {
+              item.uri = 'data:application/octet-stream;base64,';
+            }
+          }
+        }
+      }
+    }
+    return { name: 'softn-uri-guard' };
+  });
   gltfLoader.setMeshoptDecoder(MeshoptDecoder);
   const rgbeLoader = new RGBELoader(safeLoadingManager);
   const textureLoader = new THREE.TextureLoader(safeLoadingManager);
@@ -713,7 +742,9 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
     } else if (/^https?:\/\//i.test(raw)) {
       if (typeof checkExternalUrl === 'function') {
         const dec = checkExternalUrl(raw);
-        if (dec?.allowed) resolvedUrl = dec.normalizedUrl || raw;
+        if (dec === true || dec?.allowed) {
+          resolvedUrl = (typeof dec === 'object' && dec?.normalizedUrl) || raw;
+        }
       }
     } else if (!/^(?:data:|blob:|javascript:|\/\/)/i.test(raw)) {
       const clean = raw.replace(/^vfs:/i, '').replace(/^\/+/, '');
@@ -2347,6 +2378,17 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
       syncEnvironment(cfg);
       syncLights(cfg.lights);
       syncObjectMap(cfg.objects, liveObjects, objectGroup);
+    },
+    revokeNetUrls() {
+      for (const u of [...approvedUrls]) {
+        if (/^(?:https?:)?\/\//i.test(String(u))) approvedUrls.delete(u);
+      }
+      for (const [key, tx] of [...urlTextures.entries()]) {
+        if (/^(?:https?:)?\/\//i.test(key)) {
+          try { tx.dispose(); } catch {}
+          urlTextures.delete(key);
+        }
+      }
     },
     dispose() {
       disposed = true;

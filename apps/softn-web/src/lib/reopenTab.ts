@@ -29,8 +29,13 @@ export async function reopenTab(
   tab.importResolver?.dispose();
   tab.assetResolver?.dispose();
   const directorySlug = tab.directorySlug ?? record.directorySlug;
+  const backendUrl = tab.backendUrl ?? record.backendUrl;
   host.setOpenTabs((tabs) =>
-    tabs.map((t) => (t.id === tabId ? { id: tabId, name: tab.name, icon: tab.icon, source: '', initialPage: options.initialPage, directorySlug } : t))
+    tabs.map((t) =>
+      t.id === tabId
+        ? { id: tabId, name: tab.name, icon: tab.icon, source: '', initialPage: options.initialPage, directorySlug, ...(backendUrl ? { backendUrl } : {}) }
+        : t
+    )
   );
   const opened = await openBundle(host, {
     data: record.bundleData,
@@ -38,6 +43,7 @@ export async function reopenTab(
     cachedAppId: record.id,
     initialPage: options.initialPage,
     directorySlug,
+    ...(backendUrl !== undefined ? { backendUrl } : {}),
     // Opened by a link when it was: someone else's still, with nothing of the person's laid over it.
     fromLink: Boolean(tab.bundleUrl) || undefined,
     placeholderId: tabId,

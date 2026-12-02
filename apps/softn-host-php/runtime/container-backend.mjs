@@ -301,9 +301,19 @@ function normalizeDbKey(rawUrl) {
   return {key: segs.join('/'), inMemory: false};
 }
 
+const WINDOWS_RESERVED_DB_STEM_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
 function safeDbFilename(key) {
-  const cleaned = key.replace(/[^a-zA-Z0-9._-]/g, '_');
-  if (!cleaned || cleaned === '.' || cleaned === '..' || cleaned.includes('..')) {
+  const raw = String(key ?? '');
+  if (!raw || raw.startsWith('.') || /[\s.]$/.test(raw)) {
+    throw new Error('Invalid database name');
+  }
+  const cleaned = raw.replace(/[^a-zA-Z0-9._-]/g, '_');
+  if (!cleaned || cleaned === '.' || cleaned === '..' || cleaned.includes('..') || cleaned.startsWith('.') || cleaned.endsWith('.')) {
+    throw new Error('Invalid database name');
+  }
+  const stem = cleaned.split('.')[0];
+  if (WINDOWS_RESERVED_DB_STEM_RE.test(stem)) {
     throw new Error('Invalid database name');
   }
   return cleaned;
@@ -442,23 +452,59 @@ function parseSqlParams(paramsJson) {
 }
 
 function isMultiStatementOrControl(sql) {
-  const trimmed = sql.trim();
+  const trimmed = stripSqlCommentsPreservingQuotes(sql).trim();
   if (/^(?:BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE|PRAGMA|VACUUM)\b/i.test(trimmed)) return true;
-  // Detect multiple statements separated by `;` outside string literals
+  // Detect multiple statements separated by `;` outside string literals and quoted identifiers
   let inSingle = false;
   let inDouble = false;
+  let inBacktick = false;
+  let inBracket = false;
   for (let i = 0; i < trimmed.length - 1; i++) {
     const ch = trimmed[i];
-    if (ch === "'" && !inDouble) inSingle = !inSingle;
-    else if (ch === '"' && !inSingle) inDouble = !inDouble;
-    else if (ch === ';' && !inSingle && !inDouble && trimmed.slice(i + 1).trim() !== '') return true;
+    if (inSingle) {
+      if (ch === "'") {
+        if (trimmed[i + 1] === "'") { i++; continue; }
+        inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '"') {
+        if (trimmed[i + 1] === '"') { i++; continue; }
+        inDouble = false;
+      }
+      continue;
+    }
+    if (inBacktick) {
+      if (ch === '`') {
+        if (trimmed[i + 1] === '`') { i++; continue; }
+        inBacktick = false;
+      }
+      continue;
+    }
+    if (inBracket) {
+      if (ch === ']') inBracket = false;
+      continue;
+    }
+    if (ch === "'") inSingle = true;
+    else if (ch === '"') inDouble = true;
+    else if (ch === '`') inBacktick = true;
+    else if (ch === '[') inBracket = true;
+    else if (ch === ';' && trimmed.slice(i + 1).trim() !== '') return true;
   }
   return false;
 }
 
 const MAX_SQL_RESULT_ROWS = 10_000;
 const MAX_SQL_RESULT_BYTES = 8 * 1024 * 1024;
-const CONTAINER_SQL_LIMITS = Object.freeze({...SQL_LIMITS, length: MAX_SQL_RESULT_BYTES});
+const CONTAINER_SQL_LIMITS = Object.freeze({
+  ...SQL_LIMITS,
+  length: MAX_SQL_RESULT_BYTES,
+  sqlLength: 512 * 1024,
+  column: 256,
+  exprDepth: 128,
+  compoundSelect: 50,
+});
 const MAX_OVERLAY_BYTES = 16 * 1024 * 1024;
 const MAX_CONTAINER_DATABASES = 8;
 const MAX_OPEN_DB_HANDLES = 32;
@@ -495,9 +541,10 @@ function containerSqlAuthorizer(action, a, b, database, state) {
     case C.SQLITE_RECURSIVE:
     case C.SQLITE_TRANSACTION:
     case C.SQLITE_SAVEPOINT:
-    case C.SQLITE_ANALYZE:
     case C.SQLITE_REINDEX:
       return C.SQLITE_OK;
+    case C.SQLITE_ANALYZE:
+      return isHostReservedTable(a) ? C.SQLITE_DENY : C.SQLITE_OK;
     case C.SQLITE_PRAGMA: {
       const pName = typeof a === 'string' ? a.toLowerCase() : '';
       if (!SAFE_PRAGMA_NAMES.has(pName)) return C.SQLITE_DENY;
@@ -634,18 +681,35 @@ function sanitizeRustOverlayJson(rawJson, relEntry) {
 
 const SLEEP_ARRAY = new Int32Array(new SharedArrayBuffer(4));
 
+function isLockOwnerDead(lockPath) {
+  try {
+    const raw = readFileSync(lockPath, 'utf8').trim();
+    const pid = Number.parseInt(raw, 10);
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (err) {
+      return err && err.code === 'ESRCH';
+    }
+  } catch {
+    return false;
+  }
+}
+
 function withOverlayLock(lockPath, fn) {
   const deadline = Date.now() + 5000;
   let fd = -1;
   while (fd < 0) {
     try {
       fd = openSync(lockPath, 'wx', 0o600);
+      try { writeFileSync(fd, String(process.pid)); } catch {}
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
       try {
         const st = statSync(lockPath);
-        if (Date.now() - st.mtimeMs > 30_000) {
-          // Atomically rename stale lock before removing so concurrent waiters cannot unlink a newly acquired lock.
+        if (Date.now() - st.mtimeMs > 25_000 || (Date.now() - st.mtimeMs > 250 && isLockOwnerDead(lockPath))) {
+          // Atomically rename stale/orphaned lock before removing so concurrent waiters cannot unlink a newly acquired lock.
           const stalePath = `${lockPath}.stale.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}`;
           try {
             renameSync(lockPath, stalePath);
@@ -746,9 +810,10 @@ function stripSqlCommentsPreservingQuotes(sql) {
   let out = '';
   let i = 0;
   const len = src.length;
+  const isIdentChar = c => c !== undefined && (/[A-Za-z0-9_$]/.test(c) || c.charCodeAt(0) >= 0x80);
   while (i < len) {
     const ch = src[i];
-    if (ch === "'") {
+    if (ch === "'" ) {
       out += "''";
       i++;
       while (i < len) {
@@ -763,6 +828,41 @@ function stripSqlCommentsPreservingQuotes(sql) {
         i++;
       }
       continue;
+    }
+    // Consume full unquoted identifiers (including embedded `$` like `c$a`) BEFORE checking
+    // variable sigils so `c$a("x)'")` never desyncs as a SQLite Tcl variable token.
+    if (/[A-Za-z_]/.test(ch) || ch.charCodeAt(0) >= 0x80) {
+      const start = i;
+      i++;
+      while (i < len && isIdentChar(src[i])) i++;
+      out += src.slice(start, i);
+      continue;
+    }
+    // SQLite variable tokens (`$name`, `:name`, `@name`, `#name`, and Tcl `$name(...)` suffix):
+    // matches SQLite's sqlite3GetToken (stops Tcl `(...)` scanning on whitespace/control chars).
+    if (ch === '$' || ch === ':' || ch === '@' || ch === '#') {
+      let j = i + 1;
+      let chars = 0;
+      while (j < len) {
+        if (isIdentChar(src[j])) {
+          j++;
+          chars++;
+        } else if (src.startsWith('::', j)) {
+          j += 2;
+        } else if (src[j] === '(' && chars > 0) {
+          j++;
+          while (j < len && src[j] !== ')' && src.charCodeAt(j) > 0x20) j++;
+          if (j < len && src[j] === ')') j++;
+          break;
+        } else {
+          break;
+        }
+      }
+      if (chars > 0) {
+        out += ' ? ';
+        i = j;
+        continue;
+      }
     }
     if (ch === '"' || ch === '`') {
       const q = ch;
@@ -797,7 +897,8 @@ function stripSqlCommentsPreservingQuotes(sql) {
     if (ch === '-' && i + 1 < len && src[i + 1] === '-') {
       out += ' ';
       i += 2;
-      while (i < len && src[i] !== '\n' && src[i] !== '\r') i++;
+      // SQLite terminates `--` line comments ONLY at LF (`\n`) or EOF — never bare CR (`\r`).
+      while (i < len && src[i] !== '\n') i++;
       continue;
     }
     if (ch === '/' && i + 1 < len && src[i + 1] === '*') {
@@ -821,7 +922,8 @@ function assertSafeSqlStatement(sql) {
   if (/\bload_extension\s*\(/i.test(stripped) || /\bfts3_tokenizer\s*\(/i.test(stripped)) {
     throw new Error('SQLite extension loading is not permitted in sandboxed container');
   }
-  if (/\bRENAME\s+TO(?:\s+|(?=["'`[]))["'`[]?_/i.test(stripped)) {
+  if (/\bRENAME\s+TO(?:\s+|(?=["'`[]))["'`[]?\s*_/i.test(stripped)
+    || /\bRENAME\s+TO\s*'\s*_/i.test(String(sql ?? ''))) {
     throw new Error('SQLite RENAME TO host-reserved namespace is not permitted in sandboxed container');
   }
   const pragmaRe = /\bPRAGMA\s+(?:["'`[]?[A-Za-z0-9_]+["'`\]]?\s*\.\s*)?["'`[]?([A-Za-z0-9_]+)["'`\]]?/gi;
@@ -1007,8 +1109,10 @@ class NodeSqlManager {
                 .all()
                 .map(r => String(r.name))
             );
-            const useSp = hasRename || !hasExplicitTx;
-            if (useSp) db.exec('SAVEPOINT softn_seed_guard');
+            // Always wrap seedSql inside a host savepoint so no DDL/RENAME can commit into
+            // the host-reserved `_` namespace before the post-execution diff runs.
+            const useSp = true;
+            db.exec('SAVEPOINT softn_seed_guard');
             try {
               if (useSp && db.__softnAuthState) db.__softnAuthState.inHostSavepoint = true;
               try {
@@ -1100,13 +1204,21 @@ class NodeSqlManager {
   reservedObjects(db) {
     const names = new Set();
     try {
-      for (const row of db.prepare("SELECT name FROM sqlite_master WHERE name LIKE '\\_%' ESCAPE '\\'").all()) {
-        names.add(`main:${String(row.name)}`);
+      for (const row of db.prepare('SELECT name, tbl_name FROM sqlite_master').all()) {
+        const n = String(row.name ?? '');
+        const t = String(row.tbl_name ?? '');
+        if (n.trim().startsWith('_') || t.trim().startsWith('_')) {
+          names.add(`main:${n}`);
+        }
       }
     } catch {}
     try {
-      for (const row of db.prepare("SELECT name FROM sqlite_temp_master WHERE name LIKE '\\_%' ESCAPE '\\'").all()) {
-        names.add(`temp:${String(row.name)}`);
+      for (const row of db.prepare('SELECT name, tbl_name FROM sqlite_temp_master').all()) {
+        const n = String(row.name ?? '');
+        const t = String(row.tbl_name ?? '');
+        if (n.trim().startsWith('_') || t.trim().startsWith('_')) {
+          names.add(`temp:${n}`);
+        }
       }
     } catch {}
     return names;
@@ -1117,21 +1229,25 @@ class NodeSqlManager {
     if (!managed) return {error: `invalid sqlite connection handle ${handleId}`, code: 21, unique: false};
     try {
       assertSafeSqlStatement(sql);
-      const lower = String(sql ?? '').toLowerCase();
-      const mayMutateSchema = lower.includes('alter') || lower.includes('create') || lower.includes('rename');
-      const reservedBefore = mayMutateSchema ? this.reservedObjects(managed.db) : null;
+      const uncommented = stripSqlCommentsPreservingQuotes(String(sql ?? ''));
+      const lower = uncommented.toLowerCase();
       const params = parseSqlParams(paramsJson);
-      const multi = params.kind === 'none' && isMultiStatementOrControl(sql);
-      if (mayMutateSchema && multi && /\b(?:savepoint|release|commit|rollback|begin|end)\b/i.test(lower)) {
+      const multi = params.kind === 'none' && isMultiStatementOrControl(uncommented);
+      const mayMutateSchema = lower.includes('alter') || lower.includes('create') || lower.includes('rename');
+      const hasTxControl = /\b(?:savepoint|release|commit|rollback|begin|end)\b/i.test(lower);
+      if (mayMutateSchema && multi && hasTxControl) {
         return {error: 'Cannot mix transaction/savepoint control with multi-statement DDL', code: 23, unique: false};
       }
-      const spName = mayMutateSchema ? `softn_ddl_${Math.random().toString(16).slice(2, 10)}` : null;
+      // Guard both detected DDL and all non-tx multi-statement batches with a host savepoint
+      // (failing closed if SAVEPOINT cannot open), and check reserved objects on every multi-statement batch.
+      const guardReserved = mayMutateSchema || (multi && !hasTxControl);
+      const checkReserved = guardReserved || multi;
+      const reservedBefore = checkReserved ? this.reservedObjects(managed.db) : null;
+      const spName = guardReserved ? `softn_ddl_${Math.random().toString(16).slice(2, 10)}` : null;
       let spOpen = false;
       if (spName) {
-        try {
-          managed.db.exec(`SAVEPOINT ${spName}`);
-          spOpen = true;
-        } catch {}
+        managed.db.exec(`SAVEPOINT ${spName}`);
+        spOpen = true;
       }
       let out;
       try {
@@ -1464,7 +1580,7 @@ function vfsToZippObject(vfs, stripPrefix = '') {
   const out = Object.create(null);
   const prefix = stripPrefix ? normalizeVfsKey(stripPrefix) + '/' : '';
   for (const [k, bytes] of vfs.entries()) {
-    if (/\.(?:db|db-wal|db-shm|db-journal|sqlite|sqlite3)$/i.test(k)) continue;
+    if (/\.(?:db|sqlite3?)(?:-wal|-shm|-journal)?$/i.test(k)) continue;
     const targetKey = prefix && k.startsWith(prefix) ? k.slice(prefix.length) : k;
     // Detect binary vs UTF-8 text cleanly
     let isBinary = false;
@@ -1603,8 +1719,13 @@ function phpStringText(text) {
 
 function atomicWriteJson(filePath, content) {
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, content, {mode: 0o600});
-  renameSync(tmp, filePath);
+  try {
+    writeFileSync(tmp, content, {mode: 0o600});
+    renameSync(tmp, filePath);
+  } catch (err) {
+    try { rmSync(tmp, {force: true}); } catch {}
+    throw err;
+  }
 }
 
 function checkContainerRateLimit({data, manifest, request, markLimited}) {
@@ -1644,8 +1765,12 @@ function checkContainerRateLimit({data, manifest, request, markLimited}) {
   }
 }
 
-function isPrivatePhpDir(rel, backend) {
+const PUBLIC_PHP_ROOTS = new Set(['public', 'www', 'web', 'static', 'dist', 'build', 'assets']);
+
+function isPrivatePhpDir(rel, backend, frontendRoot = '') {
   const lower = rel.toLowerCase();
+  const entry = typeof backend?.entry === 'string' ? normalizeVfsKey(backend.entry).toLowerCase() : '';
+  if (entry && lower === entry) return false;
   if (
     /^(?:server|backend|private|db|database|migrations)\//.test(lower) ||
     /(?:^|\/)\./.test(lower)
@@ -1654,6 +1779,17 @@ function isPrivatePhpDir(rel, backend) {
   }
   const root = typeof backend?.root === 'string' ? normalizeVfsKey(backend.root).toLowerCase() : '';
   if (root && (lower === root || lower.startsWith(`${root}/`))) return true;
+  const feRoot = typeof frontendRoot === 'string' ? normalizeVfsKey(frontendRoot).toLowerCase() : '';
+  if (feRoot && !lower.startsWith(`${feRoot}/`)) return true;
+  // Mirror Rust host: if `backend.entry` lives in a non-public directory (e.g. `api/router.php`),
+  // prevent direct HTTP execution of sibling helper PHP scripts in that directory.
+  const entrySlash = entry.lastIndexOf('/');
+  if (entrySlash > 0) {
+    const entryDir = entry.slice(0, entrySlash);
+    if (entryDir !== feRoot && !PUBLIC_PHP_ROOTS.has(entryDir) && lower.startsWith(`${entryDir}/`)) {
+      return true;
+    }
+  }
   return false;
 }
 
@@ -1835,7 +1971,7 @@ function filesBlockPattern(name, args) {
 // The matcher for a <Files>/<FilesMatch> pattern, by any case. Null when it does not compile.
 function compileFilesBlockMatcher({pattern, isRegex}) {
   if (!isRegex) return htaccessGlobToRegExp(pattern);
-  if (BACKTRACKING_SHAPE.test(pattern)) return null;
+  if (hasCatastrophicQuantifierShape(pattern)) return null;
   try {
     return new RegExp(pattern, 'i');
   } catch {
@@ -1843,16 +1979,65 @@ function compileFilesBlockMatcher({pattern, isRegex}) {
   }
 }
 
-// The shape of a pattern that can backtrack without end in JavaScript's engine, which the Rust
-// host's does not do: a quantified group that holds a quantifier, as `(a+)+`. Not compiled.
-const BACKTRACKING_SHAPE = /\((?:[^()\\]*[*+?{][^()\\]*)\)[*+?{]/;
+// Detect shapes that can trigger catastrophic backtracking in JS RegExp (nested quantifiers
+// even with escaped character classes like `(\w+)+` or nested groups `((a+))+`, or repeated
+// alternations like `(a|aa)+` / `(.*|.)+`).
+function hasCatastrophicQuantifierShape(pattern) {
+  let depth = 0;
+  let inClass = false;
+  const groupHasQuant = [];
+  const groupHasAlt = [];
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (inClass) {
+      if (ch === ']') inClass = false;
+      continue;
+    }
+    if (ch === '[') {
+      inClass = true;
+      continue;
+    }
+    if (ch === '(') {
+      depth++;
+      groupHasQuant.push(false);
+      groupHasAlt.push(false);
+      continue;
+    }
+    if (ch === '|' && depth > 0) {
+      groupHasAlt[depth - 1] = true;
+      continue;
+    }
+    if (ch === ')') {
+      if (depth > 0) {
+        const innerQuant = groupHasQuant.pop();
+        const innerAlt = groupHasAlt.pop();
+        depth--;
+        const next = pattern[i + 1];
+        const isQuantified = next === '*' || next === '+' || next === '{';
+        if (isQuantified && (innerQuant || innerAlt)) return true;
+        if (depth > 0 && (innerQuant || isQuantified)) {
+          groupHasQuant[depth - 1] = true;
+        }
+      }
+      continue;
+    }
+    if ((ch === '*' || ch === '+' || ch === '{') && depth > 0) {
+      groupHasQuant[depth - 1] = true;
+    }
+  }
+  return false;
+}
 
 // A RewriteRule, RewriteCond or RedirectMatch pattern as the Rust host's `compile_apache_regex`
 // takes one: up to 1024 bytes, matched by case unless `nocase`. Null for one that does not
 // compile here or has the shape above; its line is then not read, as one the Rust host cannot
 // compile is not. (The two engines differ at the edges: a look-around compiles only here.)
 function compileApacheRegex(pattern, nocase) {
-  if (Buffer.byteLength(pattern) > 1024 || BACKTRACKING_SHAPE.test(pattern)) return null;
+  if (Buffer.byteLength(pattern) > 1024 || hasCatastrophicQuantifierShape(pattern)) return null;
   try {
     return new RegExp(pattern, nocase ? 'i' : '');
   } catch {
@@ -2068,14 +2253,22 @@ const matchGroups = match => match.slice(1).map(group => group ?? '');
 // RewriteRule `[F]` (403) or `[G]` (410): for the path asked for, and for each path the rules
 // rewrite it to on the way.
 function evaluateHtaccessChain(vfs, pathname, {query = '', method, host = 'localhost', https = false, headers = {}} = {}) {
+  // Case-insensitive lookup index for `.htaccess` files so `.HTACCESS` / mixed-case directory names match reliably.
+  const htaccessByLowerDir = new Map();
+  for (const [k, buf] of vfs.entries()) {
+    const lk = asciiLower(k);
+    if (lk === '.htaccess') htaccessByLowerDir.set('', buf);
+    else if (lk.endsWith('/.htaccess')) htaccessByLowerDir.set(lk.slice(0, -'/.htaccess'.length), buf);
+  }
   // Each directory's rules, read once.
   const read = new Map();
   const rulesOf = dir => {
-    if (!read.has(dir)) {
-      const rawBuf = vfs.get(dir ? `${dir}/.htaccess` : '.htaccess');
-      read.set(dir, rawBuf ? parseHtaccessFile(rawBuf, dir) : null);
+    const key = asciiLower(dir);
+    if (!read.has(key)) {
+      const rawBuf = htaccessByLowerDir.get(key);
+      read.set(key, rawBuf ? parseHtaccessFile(rawBuf, dir) : null);
     }
-    return read.get(dir);
+    return read.get(key);
   };
   // The root's .htaccess and that of every directory on the path, the path itself among them:
   // a request for a directory is under that directory's rules.
@@ -2144,12 +2337,14 @@ function evaluateHtaccessChain(vfs, pathname, {query = '', method, host = 'local
     for (const dir of dirsOn(curPath)) {
       const ht = rulesOf(dir);
       if (!ht || !ht.rewriteEngine || ht.rules.length === 0) continue;
-      // A directory's rules match the path below it, with no leading slash.
+      // A directory's rules match the path below it, with no leading slash (ASCII case-insensitive dir match).
       const dirSlashes = ht.dirPrefix ? `/${ht.dirPrefix}/` : '/';
+      const dirLowerSlashes = asciiLower(dirSlashes);
+      const curLower = asciiLower(curPath);
       let localPath;
       if (!ht.dirPrefix) localPath = curPath.replace(/^\/+/, '');
-      else if (curPath === `/${ht.dirPrefix}`) localPath = '';
-      else if (curPath.startsWith(dirSlashes)) localPath = curPath.slice(dirSlashes.length);
+      else if (curLower === `/${asciiLower(ht.dirPrefix)}`) localPath = '';
+      else if (curLower.startsWith(dirLowerSlashes)) localPath = curPath.slice(dirSlashes.length);
       else continue;
 
       for (const rule of ht.rules) {
@@ -2223,10 +2418,14 @@ function evaluateHtaccessChain(vfs, pathname, {query = '', method, host = 'local
         const nextPath = !nextRel ? '/' : rawNext.length > 1 && rawNext.endsWith('/') ? `/${nextRel}/` : `/${nextRel}`;
         const blockedNext = checkAccess(nextPath);
         if (blockedNext) return blockedNext;
-        localPath = ht.dirPrefix && nextPath.startsWith(dirSlashes) ? nextPath.slice(dirSlashes.length) : nextPath.replace(/^\/+/, '');
         curPath = nextPath;
         curQuery = nextQuery;
         rewroteAny = true;
+        if (ht.dirPrefix && !asciiLower(nextPath).startsWith(dirLowerSlashes)) {
+          // Rewrote outside this subdirectory's scope; let the outer pass evaluate the destination chain.
+          break;
+        }
+        localPath = ht.dirPrefix ? nextPath.slice(dirSlashes.length) : nextPath.replace(/^\/+/, '');
         if (rule.last) break;
       }
     }
@@ -2275,18 +2474,32 @@ function parseServerHostName(host) {
   return (idx >= 0 ? h.slice(0, idx) : h) || 'localhost';
 }
 
-function resolvePhpScript(vfs, backend, targetPath) {
-  const rel = normalizeVfsKey(targetPath);
+function resolvePhpScript(vfs, backend, targetPath, frontendRoot = '') {
+  const rawRel = normalizeVfsKey(targetPath);
   const entry = normalizeVfsKey(backend.entry);
+  const rawFeRoot = typeof frontendRoot === 'string' ? normalizeVfsKey(frontendRoot) : '';
+  // Confine direct PHP execution inside frontendRoot when backend.entry lives in a subdirectory
+  // (e.g. `public/index.php` or `backend/index.php`). When `backend.entry` is at archive root
+  // (`index.php`) alongside a static `frontendRoot` (`public`), PHP scripts reside at root.
+  const feRoot = rawFeRoot && (!entry || entry.includes('/')) ? rawFeRoot : '';
+  const feRootLower = asciiLower(feRoot);
+  const rawRelLower = asciiLower(rawRel);
+  const rel = !feRoot || !rawRel
+    ? rawRel
+    : rawRelLower === feRootLower
+      ? feRoot
+      : rawRelLower.startsWith(`${feRootLower}/`)
+        ? `${feRoot}${rawRel.slice(feRoot.length)}`
+        : `${feRoot}/${rawRel}`;
   if (rel && vfs.has(rel)) {
-    if (/\.(?:php|phtml)$/i.test(rel) && !isPrivatePhpDir(rel, backend)) {
-      return rel;
+    if (/\.(?:php|phtml)$/i.test(rel) && !isPrivatePhpDir(rel, backend, feRoot)) {
+      return {script: rel, isEntryFallback: false};
     }
   }
-  if (rel && vfs.has(`${rel}.php`) && !isPrivatePhpDir(`${rel}.php`, backend)) {
-    return `${rel}.php`;
+  if (rel && vfs.has(`${rel}.php`) && !isPrivatePhpDir(`${rel}.php`, backend, feRoot)) {
+    return {script: `${rel}.php`, isEntryFallback: false};
   }
-  if (vfs.has(entry)) return entry;
+  if (vfs.has(entry)) return {script: entry, isEntryFallback: true};
   return null;
 }
 
@@ -2433,18 +2646,76 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
       // What the bundle's .htaccess files refuse: the path asked for, and then the script that
       // path runs (`/config` runs config.php, which a <Files> block may name).
       const htaccessRequest = {query: queryString, method, host, https, headers};
-      const refused = htaccessRefusal(vfs, path, htaccessRequest);
-      if (refused) return htaccessRefusalResponse(refused);
-      const scriptToRun = resolvePhpScript(vfs, backend, path);
-      if (!scriptToRun) {
+      const sanitizeRedirect = loc => {
+        const clean = String(loc || '').replace(/[\x00-\x1f\x7f]/g, '').trim();
+        const low = clean.toLowerCase();
+        if (!clean || low.startsWith('javascript:') || low.startsWith('data:') || low.startsWith('vbscript:')) return '/';
+        if (clean.startsWith('//') || clean.startsWith('/\\') || clean.startsWith('\\')) return '/' + clean.replace(/^[/\\]+/, '');
+        return clean;
+      };
+      const evalPath = evaluateHtaccessChain(vfs, path, htaccessRequest);
+      if (evalPath.refused) return htaccessRefusalResponse(evalPath.refused);
+      if (evalPath.redirected) {
+        return {
+          status: evalPath.redirected,
+          headers: [['Location', sanitizeRedirect(evalPath.location)], ['Content-Type', 'text/plain; charset=utf-8']],
+          bodyBase64: '',
+        };
+      }
+      let effectivePath = evalPath.pathname || path;
+      let effectiveQuery = evalPath.query ?? queryString;
+      const frontendRoot = typeof manifest?.frontendRoot === 'string' ? manifest.frontendRoot : '';
+      const feRootNorm = frontendRoot ? normalizeVfsKey(frontendRoot) : '';
+      const phpFeRoot = feRootNorm && (!entryKey || entryKey.includes('/')) ? feRootNorm : '';
+      // If PHP webroot lives inside `frontendRoot` (e.g. `public/`), also evaluate `public/.htaccess`
+      // on the incoming path before front-controller fallback so rules inside `public/.htaccess` cannot be bypassed.
+      if (phpFeRoot && !asciiLower(effectivePath).startsWith(`/${asciiLower(phpFeRoot)}/`) && asciiLower(effectivePath) !== `/${asciiLower(phpFeRoot)}`) {
+        const scopedPath = `/${phpFeRoot}${effectivePath.startsWith('/') ? effectivePath : '/' + effectivePath}`;
+        const evalScoped = evaluateHtaccessChain(vfs, scopedPath, {...htaccessRequest, query: effectiveQuery});
+        if (evalScoped.refused) return htaccessRefusalResponse(evalScoped.refused);
+        if (evalScoped.redirected) {
+          return {
+            status: evalScoped.redirected,
+            headers: [['Location', sanitizeRedirect(evalScoped.location)], ['Content-Type', 'text/plain; charset=utf-8']],
+            bodyBase64: '',
+          };
+        }
+        if (evalScoped.pathname && evalScoped.pathname !== scopedPath) {
+          effectivePath = evalScoped.pathname;
+        }
+        if (evalScoped.query !== undefined) {
+          effectiveQuery = evalScoped.query;
+        }
+      }
+      let resolvedScript = resolvePhpScript(vfs, backend, effectivePath, frontendRoot);
+      if (!resolvedScript) {
         return {
           status: 404,
           headers: [['Content-Type', 'application/json; charset=utf-8']],
           bodyBase64: Buffer.from(JSON.stringify({error: 'Endpoint not found.', code: 'not_found'})).toString('base64'),
         };
       }
-      const refusedScript = htaccessRefusal(vfs, '/' + scriptToRun, htaccessRequest);
-      if (refusedScript) return htaccessRefusalResponse(refusedScript);
+      let scriptToRun = resolvedScript.script;
+      // Only re-evaluate .htaccess on direct / extensionless PHP matches (e.g. `/config` -> `/config.php`),
+      // not on manifest `backend.entry` front-controller fallback (whose directory may carry `Require all denied`
+      // or a canonical `/index.php -> /` 301 redirect).
+      if (!resolvedScript.isEntryFallback && '/' + scriptToRun !== effectivePath) {
+        const evalScript = evaluateHtaccessChain(vfs, '/' + scriptToRun, {...htaccessRequest, query: effectiveQuery});
+        if (evalScript.refused) return htaccessRefusalResponse(evalScript.refused);
+        if (evalScript.redirected) {
+          return {
+            status: evalScript.redirected,
+            headers: [['Location', sanitizeRedirect(evalScript.location)], ['Content-Type', 'text/plain; charset=utf-8']],
+            bodyBase64: '',
+          };
+        }
+        if (evalScript.pathname && evalScript.pathname !== '/' + scriptToRun) {
+          effectivePath = evalScript.pathname;
+          effectiveQuery = evalScript.query ?? effectiveQuery;
+          resolvedScript = resolvePhpScript(vfs, backend, effectivePath, frontendRoot) ?? resolvedScript;
+          scriptToRun = resolvedScript.script;
+        }
+      }
       const vfsObj = vfsToZippObject(vfs);
       const overlayPath = join(data, 'php-overlay.json');
       const rawInitialOverlay = existsSync(overlayPath) && !lstatSync(overlayPath).isSymbolicLink() ? readFileSync(overlayPath, 'utf8') : '';
@@ -2460,7 +2731,7 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
       const server = {
         REQUEST_METHOD: method,
         REQUEST_URI: phpText(originalUri),
-        QUERY_STRING: phpText(queryString),
+        QUERY_STRING: phpText(effectiveQuery),
         SCRIPT_NAME: phpText(`/${scriptToRun}`),
         PHP_SELF: phpText(`/${scriptToRun}`),
         SCRIPT_FILENAME: phpText(`/${scriptToRun}`),
@@ -2484,7 +2755,7 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
       const sapiReqJson = JSON.stringify({
         sapi: 'zipp-server',
         server,
-        query: phpText(queryString),
+        query: phpText(effectiveQuery),
         cookies,
         contentType: phpText(contentType),
         body: phpBytes(bodyBytes),

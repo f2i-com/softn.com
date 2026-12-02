@@ -35,7 +35,8 @@
   if (!script || !script.src) return;
   var named = script.getAttribute('data-page');
   var pageUrl = (named ? new URL(named, document.baseURI).href : location.href).split('#')[0];
-  window.__softnPage = { pageUrl: pageUrl, runtimeScripts: [script.src] };
+  var runtimeBase = new URL('./', script.src).href;
+  window.__softnPage = { pageUrl: pageUrl, runtimeScripts: [script.src], runtimeBase: runtimeBase };
   var parsing = document.readyState === 'loading' && !script.async && !script.defer;
   if (parsing && !named) {
     // The rest of the document is the app's source: the browser keeps it as

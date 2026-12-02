@@ -648,6 +648,12 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
     }
 
     // Create or update the tab
+    const resolvedBackendUrl =
+      backendUrl !== undefined
+        ? backendUrl
+        : cachedApp?.backendUrl
+          ? usableBackendUrl(cachedApp.backendUrl, directorySlug)
+          : null;
     const newTab: OpenTab = {
       id: tabId,
       name: appName,
@@ -675,7 +681,7 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
       themeMode: manifest.config?.theme?.mode,
       ...server,
       directorySlug,
-      ...(backendUrl ? { backendUrl } : {}),
+      ...(resolvedBackendUrl ? { backendUrl: resolvedBackendUrl } : {}),
       mine,
       edited,
       webContainer: containerCheck.isWebContainer || undefined,

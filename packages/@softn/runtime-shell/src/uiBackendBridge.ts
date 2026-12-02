@@ -15,7 +15,7 @@ import type {
   BackendConfig,
   DatabaseConfig,
   LocalBackendTransport,
-} from '@softn/container';
+} from '@softn/container/backend';
 import { hostedContainerOptions } from './containerHost';
 
 export interface UiBackendManifest {
@@ -109,9 +109,9 @@ export function createUiBackendBridge(options: UiBackendBridgeOptions): UiBacken
   let generation = 0;
   let transportPromise: Promise<{
     transport: LocalBackendTransport;
-    match: typeof import('@softn/container').matchBackendTarget;
-    routing: ReturnType<typeof import('@softn/container').buildBackendRoutingConfig>;
-    statusTextFor: typeof import('@softn/container').statusTextFor;
+    match: typeof import('@softn/container/backend').matchBackendTarget;
+    routing: ReturnType<typeof import('@softn/container/backend').buildBackendRoutingConfig>;
+    statusTextFor: typeof import('@softn/container/backend').statusTextFor;
   }> | null = null;
   let liveTransport: LocalBackendTransport | null = null;
 
@@ -138,9 +138,11 @@ export function createUiBackendBridge(options: UiBackendBridgeOptions): UiBacken
   function looksLikeBackendUrl(rawUrl: string): boolean {
     const trimmed = String(rawUrl || '').trim();
     if (!trimmed) return false;
-    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) || trimmed.startsWith('//')) {
       try {
-        return interceptOrigins.has(new URL(trimmed).origin.toLowerCase());
+        const baseProto = typeof location !== 'undefined' && location.protocol ? location.protocol : 'https:';
+        const parsed = trimmed.startsWith('//') ? new URL(`${baseProto}${trimmed}`) : new URL(trimmed);
+        return interceptOrigins.has(parsed.origin.toLowerCase());
       } catch {
         return false;
       }
@@ -150,7 +152,7 @@ export function createUiBackendBridge(options: UiBackendBridgeOptions): UiBacken
       if (prefix === '/') return true;
       const norm = prefix.startsWith('/') ? prefix : `/${prefix}`;
       const bare = norm.endsWith('/') ? norm.slice(0, -1) : norm;
-      return cleanPath === bare || cleanPath.startsWith(norm) || cleanPath.startsWith(`${bare}?`);
+      return cleanPath === bare || cleanPath.startsWith(`${bare}/`) || cleanPath.startsWith(`${bare}?`);
     });
   }
 
@@ -158,7 +160,7 @@ export function createUiBackendBridge(options: UiBackendBridgeOptions): UiBacken
     if (transportPromise) return transportPromise;
     const gen = generation;
     const starting = (async () => {
-      const container = await import('@softn/container');
+      const container = await import('@softn/container/backend');
       const routing = container.buildBackendRoutingConfig(backend);
       const hosted = hostedContainerOptions();
       const runtimeUrl = options.runtimeUrl ?? hosted.runtimeUrl;
@@ -218,6 +220,7 @@ export function createUiBackendBridge(options: UiBackendBridgeOptions): UiBacken
         textFiles,
         binaryFiles,
         runtimeUrl,
+        ...(hosted.backendWorkerUrl ? { workerUrl: hosted.backendWorkerUrl } : {}),
         isolation: options.isolation ?? 'worker',
         engineModule,
         onConsole: options.onConsole,

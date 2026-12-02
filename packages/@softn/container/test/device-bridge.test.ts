@@ -165,6 +165,40 @@ describe('Container Device Bridge', () => {
     expect(note).toEqual({ ok: true, id: 1 });
   });
 
+  it('enforces location.precision = coarse by clamping highAccuracy, rounding coords, and stripping altitude/heading/speed', async () => {
+    const bridge = makeMockBridge();
+    bridge.location!.getCurrentPosition = vi.fn(async () => ({
+      latitude: -33.8688197,
+      longitude: 151.2092955,
+      accuracy: 5,
+      altitude: 42,
+      heading: 180,
+      speed: 3.5,
+      timestamp: 1700000000000,
+    }));
+    const granted = new Set<Capability>(['location']);
+    const perms: ContainerPermissions = {
+      permissions: {
+        location: { enabled: true, precision: 'coarse' },
+      },
+    };
+    const pos = (await dispatchDeviceBridgeCall(
+      bridge,
+      'location',
+      'getCurrentPosition',
+      { highAccuracy: true },
+      granted,
+      perms
+    )) as Record<string, unknown>;
+    expect(bridge.location!.getCurrentPosition).toHaveBeenCalledWith(expect.objectContaining({ highAccuracy: false }));
+    expect(pos.latitude).toBe(-33.87);
+    expect(pos.longitude).toBe(151.21);
+    expect(pos.accuracy).toBe(1000);
+    expect(pos.altitude).toBeUndefined();
+    expect(pos.heading).toBeUndefined();
+    expect(pos.speed).toBeUndefined();
+  });
+
   it('mounts the exact same mobile-fieldkit.softn full-stack PHP + SQLite bundle on Web via @softn/container', async () => {
     const bundlePath = path.join(REPO_ROOT, 'examples', 'mobile-fieldkit', 'mobile-fieldkit.softn');
     const liteWasm = path.join(ENGINES_DIR, 'zipp-javascript-lite.wasm');

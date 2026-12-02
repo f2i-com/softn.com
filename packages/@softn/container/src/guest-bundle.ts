@@ -334,6 +334,45 @@ export const GUEST_BUNDLE_MODULES_SOURCE = String.raw`
     return handle;
   }
 
+  function notifyLegacyRender(evKind) {
+    if (typeof g.__softnAfterWindowEvent === 'function') {
+      try { g.__softnAfterWindowEvent(evKind); } catch (_) {}
+    }
+  }
+
+  async function readPickedRefBytes(ref, maxBytes) {
+    var id = typeof ref === 'string' ? ref : (ref && typeof ref === 'object' ? (ref.ref || ref.id || '') : '');
+    if (!id) throw new Error('Invalid file reference');
+    var cap = typeof maxBytes === 'number' && maxBytes > 0 ? maxBytes : 64 * 1024 * 1024;
+    var chunks = [];
+    var total = 0;
+    var pos = 0;
+    var mime = 'application/octet-stream';
+    while (true) {
+      var res = await hostCallAsync('files.op', ['read_chunk', JSON.stringify([id, pos, CHUNK_BYTES])]);
+      if (res && typeof res.type === 'string' && res.type) mime = res.type;
+      if (res && typeof res.size === 'number' && res.size > cap) {
+        throw new Error('File exceeds maxBytes (' + cap + ')');
+      }
+      var b64 = res && typeof res.base64 === 'string' ? res.base64 : '';
+      if (!b64) break;
+      var part = bytesFromB64(b64);
+      if (part.byteLength === 0) break;
+      total += part.byteLength;
+      if (total > cap) throw new Error('File exceeds maxBytes (' + cap + ')');
+      chunks.push(part);
+      pos += part.byteLength;
+      if (res && typeof res.size === 'number' && pos >= res.size) break;
+    }
+    var out = new Uint8Array(total);
+    var off = 0;
+    for (var i = 0; i < chunks.length; i++) {
+      out.set(chunks[i], off);
+      off += chunks[i].byteLength;
+    }
+    return { bytes: out, mime: mime };
+  }
+
   var softnFiles = {
     pick: async function (opts) {
       var o = opts || {};
@@ -343,6 +382,123 @@ export const GUEST_BUNDLE_MODULES_SOURCE = String.raw`
       }
       var handles = res.files.map(makePickedFileHandle);
       return o.multiple ? handles : handles[0];
+    },
+    // SoftN v1 callback-compatible file picker & readers (pickFile, openFile, readText, readBase64, readZipText, saveFile)
+    pickFile: function (opts, cb) {
+      if (typeof opts === 'function') { cb = opts; opts = {}; }
+      var o = opts || {};
+      var acceptArg = Array.isArray(o.accept)
+        ? o.accept
+        : typeof o.accept === 'string' && o.accept.trim()
+          ? o.accept.split(',').map(function (s) { return s.trim(); }).filter(Boolean)
+          : undefined;
+      var p = hostCallAsync('files.op', ['pick', JSON.stringify([{ multiple: !!o.multiple, accept: acceptArg }])])
+        .then(function (res) {
+          var list = res && Array.isArray(res.files)
+            ? res.files.map(function (f) {
+                return {
+                  id: f.id,
+                  ref: f.id,
+                  name: f.name,
+                  size: f.size,
+                  type: f.type || 'application/octet-stream',
+                  lastModified: f.lastModified || 0,
+                };
+              })
+            : [];
+          if (typeof cb === 'function') {
+            try { cb(list); } finally { notifyLegacyRender('files'); }
+          }
+          return list;
+        }, function (err) {
+          var out = { error: err && err.message ? err.message : String(err) };
+          if (typeof cb === 'function') {
+            try { cb(out); } finally { notifyLegacyRender('files'); }
+          }
+          return out;
+        });
+      return p;
+    },
+    openFile: function (opts, cb) {
+      return softnFiles.pickFile(opts, cb);
+    },
+    readText: function (ref, opts, cb) {
+      if (typeof opts === 'function') { cb = opts; opts = {}; }
+      var p = readPickedRefBytes(ref, opts && opts.maxBytes)
+        .then(function (r) {
+          var text = new g.TextDecoder().decode(r.bytes);
+          if (typeof cb === 'function') {
+            try { cb(text); } finally { notifyLegacyRender('files'); }
+          }
+          return text;
+        }, function (err) {
+          var out = { error: err && err.message ? err.message : String(err) };
+          if (typeof cb === 'function') {
+            try { cb(out); } finally { notifyLegacyRender('files'); }
+          }
+          return out;
+        });
+      return p;
+    },
+    readBase64: function (ref, opts, cb) {
+      if (typeof opts === 'function') { cb = opts; opts = {}; }
+      var p = readPickedRefBytes(ref, opts && opts.maxBytes)
+        .then(function (r) {
+          var dataUrl = 'data:' + (r.mime || 'application/octet-stream') + ';base64,' + b64FromBytes(r.bytes);
+          if (typeof cb === 'function') {
+            try { cb(dataUrl); } finally { notifyLegacyRender('files'); }
+          }
+          return dataUrl;
+        }, function (err) {
+          var out = { error: err && err.message ? err.message : String(err) };
+          if (typeof cb === 'function') {
+            try { cb(out); } finally { notifyLegacyRender('files'); }
+          }
+          return out;
+        });
+      return p;
+    },
+    readZipText: function (ref, cb) {
+      var id = typeof ref === 'string' ? ref : (ref && typeof ref === 'object' ? (ref.ref || ref.id || '') : '');
+      var p = hostCallAsync('files.op', ['read_zip_text', JSON.stringify([id])])
+        .then(function (res) {
+          if (typeof cb === 'function') {
+            try { cb(res); } finally { notifyLegacyRender('files'); }
+          }
+          return res;
+        }, function (err) {
+          var out = { error: err && err.message ? err.message : String(err) };
+          if (typeof cb === 'function') {
+            try { cb(out); } finally { notifyLegacyRender('files'); }
+          }
+          return out;
+        });
+      return p;
+    },
+    saveFile: function (name, data, opts, cb) {
+      if (typeof opts === 'function') { cb = opts; opts = {}; }
+      var o = opts && typeof opts === 'object' ? opts : {};
+      var mime = o.mime || o.type || 'application/octet-stream';
+      var saveOpts = { name: String(name || 'download.bin'), type: mime, maxBytes: o.maxBytes };
+      if (typeof data === 'string') saveOpts.text = data;
+      else if (data !== undefined) saveOpts.bytes = data;
+      else saveOpts.text = '';
+      return softnFiles.save(saveOpts).then(
+        function (res) {
+          var out = Object.assign({ ok: true, name: saveOpts.name }, res && typeof res === 'object' ? res : {});
+          if (typeof cb === 'function') {
+            try { cb(out); } finally { notifyLegacyRender('files'); }
+          }
+          return out;
+        },
+        function (err) {
+          var out = { ok: false, error: err && err.message ? err.message : String(err) };
+          if (typeof cb === 'function') {
+            try { cb(out); } finally { notifyLegacyRender('files'); }
+          }
+          return out;
+        }
+      );
     },
     createWriter: async function (opts) {
       var o = opts || {};
@@ -415,7 +571,8 @@ export const GUEST_BUNDLE_MODULES_SOURCE = String.raw`
       if (typeof o.target === 'string') {
         targetId = o.target.replace(/^#/, '');
       } else if (o.target && typeof o.target === 'object') {
-        if (typeof o.target._softnId === 'number') targetNodeId = o.target._softnId;
+        if (typeof o.target.__softnNode === 'number') targetNodeId = o.target.__softnNode;
+        else if (typeof o.target._softnId === 'number') targetNodeId = o.target._softnId;
         else if (typeof o.target.id === 'string') targetId = o.target.id;
       }
       if (!targetId && !targetNodeId) {
@@ -479,11 +636,74 @@ export const GUEST_BUNDLE_MODULES_SOURCE = String.raw`
     },
   };
 
+  // SoftN v1 callback-compatible network helper (softn.net.fetch) routed through sandboxed fetch()
+  var softnNet = {
+    fetch: function (url, opts, cb) {
+      if (typeof opts === 'function') { cb = opts; opts = {}; }
+      var o = opts && typeof opts === 'object' ? opts : {};
+      var fetchInit = {};
+      if (o.method) fetchInit.method = String(o.method);
+      var hdrs = {};
+      if (o.headers && typeof o.headers === 'object') {
+        var hKeys = Object.keys(o.headers);
+        for (var hi = 0; hi < hKeys.length; hi++) hdrs[hKeys[hi]] = String(o.headers[hKeys[hi]]);
+      }
+      if (o.body !== undefined && o.body !== null) {
+        if (typeof o.body === 'string' || o.body instanceof Uint8Array || o.body instanceof ArrayBuffer) {
+          fetchInit.body = o.body;
+        } else {
+          fetchInit.body = JSON.stringify(o.body);
+          var hasCt = Object.keys(hdrs).some(function (k) { return k.toLowerCase() === 'content-type'; });
+          if (!hasCt) hdrs['Content-Type'] = 'application/json';
+        }
+      }
+      if (Object.keys(hdrs).length > 0) fetchInit.headers = hdrs;
+      return Promise.resolve().then(function () {
+        if (typeof g.fetch !== 'function') throw new Error('fetch is not available');
+        return g.fetch(String(url || ''), fetchInit);
+      }).then(function (resp) {
+        return resp.text().then(function (text) {
+          var outHeaders = {};
+          if (resp.headers && typeof resp.headers.forEach === 'function') {
+            resp.headers.forEach(function (v, k) { outHeaders[k] = v; });
+          }
+          var result = {
+            ok: !!resp.ok,
+            status: Number(resp.status) || 0,
+            statusText: String(resp.statusText || ''),
+            headers: outHeaders,
+            body: text,
+            text: text,
+          };
+          if (typeof cb === 'function') {
+            try { cb(result); } finally { notifyLegacyRender('net'); }
+          }
+          return result;
+        });
+      }).catch(function (err) {
+        var result = {
+          ok: false,
+          status: 0,
+          statusText: '',
+          headers: {},
+          body: '',
+          text: '',
+          error: err && err.message ? err.message : String(err),
+        };
+        if (typeof cb === 'function') {
+          try { cb(result); } finally { notifyLegacyRender('net'); }
+        }
+        return result;
+      });
+    },
+  };
+
   g.softn = g.softn || {};
   g.softn.bundle = softnBundle;
   g.softn.files = softnFiles;
   g.softn.apps = softnApps;
   g.softn.runtime = softnRuntime;
+  if (!g.softn.net) g.softn.net = softnNet;
 
   __softnModules.define('softn:bundle', async function (__exports) {
     __exports.bundle = softnBundle;
@@ -496,6 +716,12 @@ export const GUEST_BUNDLE_MODULES_SOURCE = String.raw`
   __softnModules.define('softn:files', async function (__exports) {
     __exports.files = softnFiles;
     __exports.pick = softnFiles.pick;
+    __exports.pickFile = softnFiles.pickFile;
+    __exports.openFile = softnFiles.openFile;
+    __exports.readText = softnFiles.readText;
+    __exports.readBase64 = softnFiles.readBase64;
+    __exports.readZipText = softnFiles.readZipText;
+    __exports.saveFile = softnFiles.saveFile;
     __exports.createWriter = softnFiles.createWriter;
     __exports.save = softnFiles.save;
     __exports.default = softnFiles;

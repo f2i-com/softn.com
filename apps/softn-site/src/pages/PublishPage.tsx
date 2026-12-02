@@ -19,7 +19,7 @@ export function PublishPage({ route, categories, onCategories, categoriesError, 
   // "Publish another" starts a new form: a fresh mount, so nothing of the
   // last one — its file, its fields, the app it remixed — is carried over.
   const [form, setForm] = useState(0);
-  if (updateOf) return <UpdatePage slug={updateOf} categories={categories} categoriesError={categoriesError} onRetryCategories={onRetryCategories} />;
+  if (updateOf) return <UpdatePage key={updateOf} slug={updateOf} categories={categories} categoriesError={categoriesError} onRetryCategories={onRetryCategories} />;
   return (
     <NewAppPage
       key={form}

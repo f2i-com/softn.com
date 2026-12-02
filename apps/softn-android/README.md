@@ -33,8 +33,8 @@ node examples/mobile-fieldkit/build.mjs
 npm run android:pack -- examples/mobile-fieldkit/mobile-fieldkit.softn --abi x86_64
 
 # Pin a specific Zipp Browser release or embed a local android-webview.zip archive:
-npm run android:pack -- examples/mobile-fieldkit/mobile-fieldkit.softn --abi all --webview-tag v0.1.2
-npm run android:pack -- examples/mobile-fieldkit/mobile-fieldkit.softn --abi all --webview-zip path/to/zipp-browser-v0.1.2-android-webview.zip
+npm run android:pack -- examples/mobile-fieldkit/mobile-fieldkit.softn --abi all --webview-tag v0.1.6
+npm run android:pack -- examples/mobile-fieldkit/mobile-fieldkit.softn --abi all --webview-zip path/to/zipp-browser-v0.1.6-android-webview.zip
 
 # Or opt in to cross-compiling the native Rust engine locally via Android NDK:
 npm run android:pack -- examples/mobile-fieldkit/mobile-fieldkit.softn --abi x86_64 --build-local
@@ -46,6 +46,6 @@ npm run android:player -- --abi arm64-v8a
 ## Testing
 
 ```sh
-# Rust engine unit + full-stack integration tests (including opal-sales.softn)
+# Rust engine unit + full-stack integration tests
 cargo test --manifest-path apps/softn-android/rust/Cargo.toml
 ```

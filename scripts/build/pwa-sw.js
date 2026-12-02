@@ -23,6 +23,11 @@ const config = self.__SOFTN_SW__;
 // answers documents with the cross-origin isolation headers, and a listener
 // registered ahead of it would answer first.
 if (config.importScripts.length) importScripts(...config.importScripts);
+// Service Worker spec forbids asynchronous importScripts() after initial script
+// evaluation. Load the classic-upgrade scanner synchronously at top-level only
+// on worker updates (when an active worker already exists), so fresh installs
+// never fetch it and upgrade installs never throw InvalidStateError/NetworkError.
+if (config.classicUpgrade && self.registration?.active) importScripts(config.classicUpgrade);
 
 if (config.autoUpdate) {
   self.skipWaiting();
@@ -98,8 +103,7 @@ if (config.classicAssets) {
       if (!self.registration.active) return;
       if (config.classicTags) {
         const names = await installedClassicGroups(self.indexedDB, config.classicTags, (bytes, tags) => {
-          if (!self.softnClassicUpgrade) importScripts(config.classicUpgrade);
-          return self.softnClassicUpgrade.scan(bytes, tags);
+          return self.softnClassicUpgrade ? self.softnClassicUpgrade.scan(bytes, tags) : [];
         });
         await keepGroups(names);
         if (names.includes('script')) {

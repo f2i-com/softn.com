@@ -9,14 +9,10 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-vi.mock('@softn/runtime-shell/bundleProcessor', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  loadXDBData: vi.fn(async () => {}),
-}));
-import { loadApplication } from '@softn/single-shell';
+import { loadContainerApplication } from '@softn/single-shell/loadContainer';
 const base = 'https://example.test/nested/runtime.config.json';
 afterEach(() => vi.unstubAllGlobals());
-it('ships a sample whose event handler and state are included in the composed source', async () => {
+it('ships a sample whose event handler and state are included in the bundle text', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'single-example-'));
   try {
     mkdirSync(join(dir, 'public'));
@@ -35,9 +31,10 @@ it('ships a sample whose event handler and state are included in the composed so
             : bytes
         )
     );
-    const app = await loadApplication(base, new AbortController().signal);
-    expect(app.source).toContain('let sampleClicks = 0');
-    expect(app.source).toContain('function increment()');
+    const app = await loadContainerApplication(base, new AbortController().signal);
+    const allText = [...app.textFiles.values()].join('\n');
+    expect(allText).toContain('let sampleClicks = 0');
+    expect(allText).toContain('function increment()');
     app.assets.dispose();
   } finally {
     rmSync(dir, { recursive: true, force: true });

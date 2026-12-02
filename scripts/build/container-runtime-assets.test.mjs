@@ -157,7 +157,12 @@ test('a build of an app alone names its own folder by the digest and writes exac
   const plugin = containerRuntimeAssetPlugin({ runtimeDistRoot: runtime, env: {} });
   const digest = containerRuntimeDigest(runtime);
   const config = plugin.config({}, { command: 'build' });
-  assert.deepEqual(config, { define: { [`import.meta.env.${CONTAINER_RUNTIME_ENV}`]: JSON.stringify(`assets/container-runtime/${digest}/`) } });
+  assert.deepEqual(config, {
+    define: {
+      [`import.meta.env.${CONTAINER_RUNTIME_ENV}`]: JSON.stringify(`assets/container-runtime/${digest}/`),
+      __SOFTN_INLINE_WORKER__: 'false',
+    },
+  });
   plugin.configResolved({ root: temp, build: { outDir: 'app' } });
   // A folder a previous build named does not stay beside this one's.
   const stale = path.join(temp, 'app', 'assets', 'container-runtime', '000000000000');
@@ -204,15 +209,21 @@ test('in the site build an app names the shared folder and keeps none of its own
   assert.deepEqual(plugin.config({}, { command: 'build' }), {
     define: {
       [`import.meta.env.${CONTAINER_RUNTIME_ENV}`]: JSON.stringify(`/shared/container-runtime/${digest}/`),
+      __SOFTN_INLINE_WORKER__: 'false',
       'import.meta.env.VITE_SOFTN_CONTAINER_WORKER': JSON.stringify(`container-worker-${digest}.js`),
+      'import.meta.env.VITE_SOFTN_BACKEND_WORKER': JSON.stringify(`backend-worker-${digest}.js`),
     },
   });
   plugin.configResolved({ root: temp, build: { outDir: 'web' } });
   plugin.writeBundle({});
   assert.equal(fs.existsSync(path.join(temp, 'web', 'assets', 'container-runtime')), false);
   const entry = `container-worker-${digest}.js`;
+  const backendEntry = `backend-worker-${digest}.js`;
   assert.equal(fs.readFileSync(path.join(temp, 'web', entry), 'utf8'), `import "/shared/container-runtime/${digest}/container-worker.js";\n`);
-  assert.ok(precacheEntries(path.join(temp, 'web'), { globPatterns: ['**/*.js'] }).some(({ url }) => url === entry));
+  assert.equal(fs.readFileSync(path.join(temp, 'web', backendEntry), 'utf8'), `import "/shared/container-runtime/${digest}/backend-worker.js";\n`);
+  const precached = precacheEntries(path.join(temp, 'web'), { globPatterns: ['**/*.js'] });
+  assert.ok(precached.some(({ url }) => url === entry));
+  assert.ok(precached.some(({ url }) => url === backendEntry));
   // What an app that installs everything precaches: the shared folder's files, by address.
   assert.deepEqual(sharedContainerPrecache(env, runtime), HOSTED.map((name) => ({ url: `/shared/container-runtime/${digest}/${name}`, revision: null })));
   assert.deepEqual(sharedContainerPrecache({}, runtime), []);

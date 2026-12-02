@@ -537,7 +537,42 @@ export class RemoteBackendTransport implements BackendTransport {
     credentials?: RequestCredentials;
     timeoutMs?: number;
   }) {
-    this.baseUrl = options.baseUrl.replace(/\/+$/, '');
+    const rawBase = String(options.baseUrl ?? '').trim();
+    if (
+      rawBase &&
+      // eslint-disable-next-line no-control-regex
+      (rawBase.includes('?') || rawBase.includes('#') || /[\u0000-\u001f\u007f\s]/.test(rawBase))
+    ) {
+      throw new Error(`Invalid RemoteBackendTransport baseUrl: ${options.baseUrl}`);
+    }
+    if (rawBase && /^[a-z][a-z0-9+.-]*:/i.test(rawBase)) {
+      let parsed: URL;
+      try {
+        parsed = new URL(rawBase);
+      } catch {
+        throw new Error(`Invalid RemoteBackendTransport baseUrl: ${options.baseUrl}`);
+      }
+      if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password || parsed.search || parsed.hash) {
+        throw new Error(`Invalid RemoteBackendTransport baseUrl: ${options.baseUrl}`);
+      }
+      this.baseUrl = parsed.href.replace(/\/+$/, '');
+    } else if (rawBase) {
+      if (rawBase.startsWith('//') || rawBase.includes('\\')) {
+        throw new Error(`Invalid RemoteBackendTransport baseUrl: ${options.baseUrl}`);
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(rawBase, 'https://softn.invalid');
+      } catch {
+        throw new Error(`Invalid RemoteBackendTransport baseUrl: ${options.baseUrl}`);
+      }
+      if (parsed.origin !== 'https://softn.invalid' || parsed.username || parsed.password || parsed.search || parsed.hash) {
+        throw new Error(`Invalid RemoteBackendTransport baseUrl: ${options.baseUrl}`);
+      }
+      this.baseUrl = rawBase.replace(/\/+$/, '');
+    } else {
+      this.baseUrl = '';
+    }
     this.extraHeaders = options.headers ?? {};
     this.credentials = options.credentials ?? 'same-origin';
     this.timeoutMs = typeof options.timeoutMs === 'number' && options.timeoutMs > 0 ? options.timeoutMs : DEFAULT_REMOTE_TIMEOUT_MS;

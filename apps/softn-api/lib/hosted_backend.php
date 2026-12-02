@@ -83,6 +83,7 @@ final class HostedBackend
     ];
 
     private const MAX_RESPONSE_HEADERS = 128;
+    private const MAX_SET_COOKIE_HEADERS = 8;
     private const MAX_RESPONSE_HEADER_LEN = 8192;
     private const MAX_RESPONSE_BODY_BYTES = 16 * 1024 * 1024;
     private const MAX_STDOUT_BYTES = 24 * 1024 * 1024;
@@ -91,15 +92,102 @@ final class HostedBackend
     private static function isBlockedResponseHeader(string $lower): bool
     {
         if (isset(self::STRIP_RESPONSE_HEADERS[$lower])) return true;
-        return str_starts_with($lower, 'x-accel-')
+        return str_starts_with($lower, 'access-control-')
+            || str_starts_with($lower, 'x-accel-')
             || str_starts_with($lower, 'x-sendfile')
             || str_starts_with($lower, 'x-litespeed-')
             || str_starts_with($lower, 'x-lighttpd-');
     }
 
     /**
+     * Reconstruct a bounded RFC 7578 multipart/form-data payload when PHP has already
+     * parsed php://input into $_POST / $_FILES under enable_post_data_reading=On.
+     *
+     * @return array{body: string, contentType: string}
+     */
+    private static function rebuildMultipartBody(int $limit): array
+    {
+        $boundary = 'softn-mp-' . bin2hex(random_bytes(12));
+        $buf = '';
+        $append = static function (string $chunk) use (&$buf, $limit): void {
+            if (strlen($buf) + strlen($chunk) > $limit) {
+                throw new ApiError(413, 'The request body exceeds the maximum allowed size.');
+            }
+            $buf .= $chunk;
+        };
+        $escapeParam = static fn(string $s): string => strtr($s, ["\r" => '', "\n" => '', "\0" => '', '\\' => '\\\\', '"' => '\"']);
+        $emitField = static function (string $name, mixed $val) use (&$emitField, $append, $boundary, $escapeParam): void {
+            if (is_array($val)) {
+                foreach ($val as $k => $sub) {
+                    $emitField($name . '[' . (string) $k . ']', $sub);
+                }
+                return;
+            }
+            $append("--$boundary\r\nContent-Disposition: form-data; name=\"" . $escapeParam($name) . "\"\r\n\r\n" . (string) $val . "\r\n");
+        };
+        foreach ($_POST as $k => $v) {
+            $emitField((string) $k, $v);
+        }
+        $emitFile = static function (string $field, mixed $name, mixed $type, mixed $tmp, mixed $err) use (&$emitFile, $append, $boundary, $escapeParam, $limit, &$buf): void {
+            if (is_array($tmp)) {
+                foreach ($tmp as $k => $subTmp) {
+                    $emitFile(
+                        $field . '[' . (string) $k . ']',
+                        is_array($name) ? ($name[$k] ?? '') : '',
+                        is_array($type) ? ($type[$k] ?? 'application/octet-stream') : 'application/octet-stream',
+                        $subTmp,
+                        is_array($err) ? ($err[$k] ?? UPLOAD_ERR_NO_FILE) : UPLOAD_ERR_NO_FILE
+                    );
+                }
+                return;
+            }
+            $errCode = (int) $err;
+            if ($errCode === UPLOAD_ERR_NO_FILE) return;
+            if ($errCode === UPLOAD_ERR_INI_SIZE || $errCode === UPLOAD_ERR_FORM_SIZE) {
+                throw new ApiError(413, 'The uploaded file exceeds the maximum allowed size.');
+            }
+            if ($errCode !== UPLOAD_ERR_OK || !is_string($tmp) || $tmp === '' || !is_uploaded_file($tmp)) {
+                throw new ApiError(400, 'File upload failed.');
+            }
+            $sz = @filesize($tmp);
+            if ($sz === false || $sz < 0 || strlen($buf) + $sz > $limit) {
+                throw new ApiError(413, 'The uploaded file exceeds the maximum allowed size.');
+            }
+            $bytes = @file_get_contents($tmp);
+            if (!is_string($bytes)) {
+                throw new ApiError(400, 'Could not read uploaded file.');
+            }
+            $safeName = $escapeParam((string) $name);
+            $safeType = trim((string) preg_replace('/[\r\n\0]+/', '', (string) ($type ?: 'application/octet-stream')));
+            if ($safeType === '') $safeType = 'application/octet-stream';
+            $append("--$boundary\r\nContent-Disposition: form-data; name=\"" . $escapeParam($field) . "\"; filename=\"$safeName\"\r\nContent-Type: $safeType\r\n\r\n");
+            $append($bytes);
+            $append("\r\n");
+        };
+        foreach ($_FILES as $field => $info) {
+            if (!is_array($info)) continue;
+            $emitFile(
+                (string) $field,
+                $info['name'] ?? '',
+                $info['type'] ?? 'application/octet-stream',
+                $info['tmp_name'] ?? '',
+                $info['error'] ?? UPLOAD_ERR_NO_FILE
+            );
+        }
+        $append("--$boundary--\r\n");
+        return ['body' => $buf, 'contentType' => "multipart/form-data; boundary=$boundary"];
+    }
+
+    /** Per-app cookie name prefix isolating hosted app cookies from ambient origin/parent-domain cookies. */
+    private static function cookiePrefixFor(string $slug): string
+    {
+        return 'softn_app_' . substr(hash('sha256', $slug), 0, 8) . '_';
+    }
+
+    /**
      * Scope a guest backend's Set-Cookie header strictly to `/api/apps/{slug}/backend`
-     * so one hosted app can never overwrite directory cookies or sibling apps' cookies.
+     * with a per-app name prefix so one hosted app can never overwrite directory cookies
+     * or sibling apps' cookies, and ambient site cookies are never forwarded to guests.
      */
     private static function scopeSetCookie(string $raw, string $slug, bool $https): ?string
     {
@@ -114,22 +202,30 @@ final class HostedBackend
         if ($name === '' || !preg_match('/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]+$/', $name)) return null;
         // __Host- cookies require Path=/; never allow a guest backend to claim root path.
         if (stripos($name, '__Host-') === 0) return null;
+        if (stripos($name, '__Secure-') === 0 && !$https) return null;
 
-        $attrs = ["$name=$value"];
+        $scopedName = self::cookiePrefixFor($slug) . $name;
+        $attrs = ["$scopedName=$value"];
         $hasHttpOnly = false;
         for ($i = 1; $i < count($parts); $i++) {
             $attr = trim($parts[$i]);
             if ($attr === '') continue;
             $aEq = strpos($attr, '=');
             $aKey = strtolower(trim($aEq === false ? $attr : substr($attr, 0, $aEq)));
-            if ($aKey === 'domain' || $aKey === 'path' || $aKey === 'samesite' || $aKey === 'secure') {
-                continue;
-            }
+            $aVal = $aEq === false ? '' : trim(substr($attr, $aEq + 1));
             if ($aKey === 'httponly') {
                 $hasHttpOnly = true;
                 continue;
             }
-            $attrs[] = $attr;
+            // Strict attribute allowlist: permit only validated Max-Age and Expires from guests.
+            if ($aKey === 'max-age' && preg_match('/^-?\d{1,12}$/', $aVal) === 1) {
+                $attrs[] = "Max-Age=$aVal";
+                continue;
+            }
+            if ($aKey === 'expires' && $aVal !== '' && strlen($aVal) <= 64 && preg_match('/^[A-Za-z0-9,:\- ]+$/', $aVal) === 1) {
+                $attrs[] = "Expires=$aVal";
+                continue;
+            }
         }
         $attrs[] = "Path=/api/apps/$slug/backend";
         $attrs[] = 'SameSite=Lax';
@@ -139,14 +235,38 @@ final class HostedBackend
     }
 
     /** @param array<string, string> $headers @return array<string, string> */
-    private static function scrubRequestHeaders(array $headers): array
+    private static function scrubRequestHeaders(array $headers, string $slug): array
     {
+        $cookiePrefix = self::cookiePrefixFor($slug);
+        $prefixLen = strlen($cookiePrefix);
         $safe = [];
         foreach ($headers as $k => $v) {
             $lower = strtolower((string) $k);
             if ($lower === '' || isset(self::STRIP_REQUEST_HEADERS[$lower])) continue;
             if (str_starts_with($lower, 'x-forwarded-') || str_starts_with($lower, 'x-formlogic')) continue;
             if ($lower === 'authorization' && self::isBrowserSignIn((string) $v)) continue;
+            if ($lower === 'cookie') {
+                // Forward ONLY cookies minted for this exact hosted app (stripping its prefix),
+                // discarding all ambient site, SSO, WAF, and parent-domain cookies.
+                $kept = [];
+                foreach (explode(';', (string) $v) as $pair) {
+                    $trimmed = trim($pair);
+                    if ($trimmed === '') continue;
+                    $eq = strpos($trimmed, '=');
+                    if ($eq === false || $eq === 0) continue;
+                    $cName = trim(substr($trimmed, 0, $eq));
+                    if (str_starts_with($cName, $cookiePrefix)) {
+                        $origName = substr($cName, $prefixLen);
+                        if ($origName !== '') {
+                            $kept[] = $origName . '=' . substr($trimmed, $eq + 1);
+                        }
+                    }
+                }
+                if ($kept !== []) {
+                    $safe['cookie'] = implode('; ', $kept);
+                }
+                continue;
+            }
             $safe[$lower] = (string) $v;
         }
         return $safe;
@@ -196,7 +316,19 @@ final class HostedBackend
 
         // Read the raw request body BEFORE acquiring catalog.lock (LOCK_EX) so a slow-POST
         // client trickling up to 10 MiB over the network cannot stall the entire directory.
-        $rawBody = ($req->method === 'GET' || $req->method === 'HEAD') ? '' : $req->body();
+        $rebuiltMultipartContentType = null;
+        if ($req->method === 'GET' || $req->method === 'HEAD') {
+            $rawBody = '';
+        } else {
+            $reqCt = strtolower((string) ($req->header('content-type') ?? ''));
+            if (str_starts_with($reqCt, 'multipart/form-data') && ($_POST !== [] || $_FILES !== [])) {
+                $rebuilt = self::rebuildMultipartBody($req->bodyLimit());
+                $rawBody = $rebuilt['body'];
+                $rebuiltMultipartContentType = $rebuilt['contentType'];
+            } else {
+                $rawBody = $req->body();
+            }
+        }
 
         $slug = Apps::resolveSlug($slugGiven);
         $row = Apps::requireBundle($slug);
@@ -247,8 +379,26 @@ final class HostedBackend
                 throw new ApiError(503, 'Could not prepare hosted backend data folder.');
             }
 
-            $rawReqPath = parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
-            $hadTrailingSlash = is_string($rawReqPath) && $subpath !== '' && str_ends_with($rawReqPath, '/');
+            $rawReqUri = (string) ($_SERVER['REQUEST_URI'] ?? '');
+            $rawReqPath = explode('?', $rawReqUri, 2)[0];
+            if (
+                str_starts_with($rawReqPath, '//')
+                || preg_match('/%(?![0-9a-f]{2})/i', $rawReqPath)
+                || preg_match('/%(?:[01][0-9a-f]|7f|2e|2f|5c|3f|23)/i', $rawReqPath)
+            ) {
+                throw new ApiError(400, 'Invalid encoded path characters in backend request.');
+            }
+            if (
+                str_contains($subpath, '\\')
+                || str_contains($subpath, '?')
+                || str_contains($subpath, '#')
+                || preg_match('/[\x00-\x1f\x7f]/', $subpath)
+                || !preg_match('//u', $subpath)
+                || preg_match('/(?:^|\/)\.\.(?:\/|$)/', $subpath)
+            ) {
+                throw new ApiError(400, 'Invalid path in backend request.');
+            }
+            $hadTrailingSlash = $subpath !== '' && str_ends_with($rawReqPath, '/');
             $cleanSubpath = '/' . ltrim($subpath, '/');
             if ($hadTrailingSlash && !str_ends_with($cleanSubpath, '/')) {
                 $cleanSubpath .= '/';
@@ -256,6 +406,11 @@ final class HostedBackend
             $queryString = (string) ($_SERVER['QUERY_STRING'] ?? '');
             $host = (string) ($_SERVER['HTTP_HOST'] ?? 'localhost');
             $https = Request::isHttps();
+            $reqHeaders = self::scrubRequestHeaders($req->headers, $slug);
+            if ($rebuiltMultipartContentType !== null) {
+                $reqHeaders['content-type'] = $rebuiltMultipartContentType;
+                $reqHeaders['content-length'] = (string) strlen($rawBody);
+            }
 
             $payload = [
                 'slug' => $slug,
@@ -265,7 +420,7 @@ final class HostedBackend
                     'method' => $req->method,
                     'path' => $cleanSubpath,
                     'queryString' => $queryString,
-                    'headers' => self::scrubRequestHeaders($req->headers),
+                    'headers' => $reqHeaders,
                     'bodyBase64' => $rawBody !== '' ? base64_encode($rawBody) : '',
                     'client_ip' => $req->ip,
                     'rate_key' => $rateKey,
@@ -276,12 +431,13 @@ final class HostedBackend
 
             $result = self::runZippSandbox($payload);
             $status = is_int($result['status'] ?? null) ? $result['status'] : 200;
-            if ($status < 100 || $status > 599) $status = 502;
+            if ($status < 200 || $status > 599) $status = 502;
             $rawHeaders = is_array($result['headers'] ?? null) ? $result['headers'] : [];
             $outHeaders = [];
             $hasCacheControl = false;
             $hasContentType = false;
             $headerCount = 0;
+            $setCookieCount = 0;
             foreach ($rawHeaders as $pair) {
                 if ($headerCount >= self::MAX_RESPONSE_HEADERS) break;
                 if (!is_array($pair) || count($pair) < 2) continue;
@@ -292,21 +448,52 @@ final class HostedBackend
                 $name = $rawName;
                 $lower = strtolower($name);
                 if (self::isBlockedResponseHeader($lower)) continue;
-                $val = str_replace(["\r", "\n", "\0"], '', (string) $pair[1]);
+                $val = (string) preg_replace('/[\x00-\x1F\x7F]+/', '', (string) $pair[1]);
                 if (strlen($val) > self::MAX_RESPONSE_HEADER_LEN) continue;
+                if ($lower === 'location') {
+                    // Preserve safe relative/same-origin redirects on 201 and 3xx so SSR PRG flows work,
+                    // while blocking 200 CGI local-redirect tricks and open/script redirects.
+                    if ($status !== 201 && ($status < 300 || $status > 399)) continue;
+                    $trimmedLoc = ltrim($val);
+                    $locLower = strtolower($trimmedLoc);
+                    if (
+                        $trimmedLoc === '' ||
+                        str_starts_with($trimmedLoc, '//') ||
+                        str_starts_with($trimmedLoc, '/\\') ||
+                        str_starts_with($trimmedLoc, '\\') ||
+                        str_starts_with($locLower, 'javascript:') ||
+                        str_starts_with($locLower, 'data:') ||
+                        str_starts_with($locLower, 'vbscript:')
+                    ) {
+                        continue;
+                    }
+                    $outHeaders[] = ['Location', $trimmedLoc];
+                    $headerCount++;
+                    continue;
+                }
                 if ($lower === 'set-cookie') {
+                    if ($setCookieCount >= self::MAX_SET_COOKIE_HEADERS) continue;
                     $scoped = self::scopeSetCookie($val, $slug, $https);
                     if ($scoped === null) continue;
                     $outHeaders[] = ['Set-Cookie', $scoped];
+                    $setCookieCount++;
                     $headerCount++;
                     continue;
                 }
                 if ($lower === 'cache-control') $hasCacheControl = true;
-                if ($lower === 'content-type') $hasContentType = true;
+                if ($lower === 'content-type') {
+                    $hasContentType = true;
+                    // Never serve executable JavaScript MIME types (all 16 WHATWG §4.3 types)
+                    // from an untrusted guest backend on the directory's origin.
+                    $mediaType = strtolower(trim(explode(';', $val, 2)[0]));
+                    if (preg_match('/^(?:text|application)\/(?:x-)?(?:java|ecma)script(?:1\.[0-5])?$|^text\/(?:j|live)script$/', $mediaType) === 1) {
+                        $val = 'text/plain; charset=utf-8';
+                    }
+                }
                 $outHeaders[] = [$name, $val];
                 $headerCount++;
             }
-            if (!$hasContentType) {
+            if (!$hasContentType && $status !== 204 && $status !== 304) {
                 $outHeaders[] = ['Content-Type', 'application/octet-stream'];
             }
             if (!$hasCacheControl) {

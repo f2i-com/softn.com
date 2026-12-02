@@ -27,6 +27,21 @@ thread_local! {
         RefCell::new(HashMap::new());
 }
 
+fn jni_catch<R>(default: R, f: impl FnOnce() -> R) -> R {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(v) => v,
+        Err(p) => {
+            let msg = p
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| p.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("unknown panic");
+            log::error!("SoftN JNI boundary caught panic: {msg}");
+            default
+        }
+    }
+}
+
 fn with_engine<R>(
     handle: jlong,
     default: R,
@@ -35,7 +50,7 @@ fn with_engine<R>(
     if handle <= 0 {
         return default;
     }
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    jni_catch(None, || {
         LOCAL_ENGINES.with(|cell| {
             let Ok(mut map) = cell.try_borrow_mut() else {
                 log::error!("SoftN JNI re-entrant engine borrow refused (handle={handle})");
@@ -44,19 +59,8 @@ fn with_engine<R>(
             let eng = map.get_mut(&handle)?;
             Some(f(eng))
         })
-    })) {
-        Ok(Some(v)) => v,
-        Ok(None) => default,
-        Err(p) => {
-            let msg = p
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| p.downcast_ref::<String>().map(String::as_str))
-                .unwrap_or("unknown panic");
-            log::error!("SoftN JNI call panicked: {msg}");
-            default
-        }
-    }
+    })
+    .unwrap_or(default)
 }
 
 fn init_android_logging() {
@@ -99,54 +103,50 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeCreate(
     density: jfloat,
     device_info_json: JString,
 ) -> jlong {
-    init_android_logging();
+    jni_catch(0, || {
+        init_android_logging();
 
-    let Ok(bytes) = env.convert_byte_array(&bundle_bytes) else {
-        log::error!("nativeCreate: failed to read bundle bytes");
-        return 0;
-    };
-    let Some(data_dir_str) = java_string(&mut env, &data_dir) else {
-        log::error!("nativeCreate: failed to read dataDir");
-        return 0;
-    };
-    let data_dir_path = PathBuf::from(data_dir_str);
+        let Ok(bytes) = env.convert_byte_array(&bundle_bytes) else {
+            log::error!("nativeCreate: failed to read bundle bytes");
+            return 0;
+        };
+        let Some(data_dir_str) = java_string(&mut env, &data_dir) else {
+            log::error!("nativeCreate: failed to read dataDir");
+            return 0;
+        };
+        let data_dir_path = PathBuf::from(data_dir_str);
 
-    let host_info: HostDeviceInfo = java_string(&mut env, &device_info_json)
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+        let host_info: HostDeviceInfo = java_string(&mut env, &device_info_json)
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
 
-    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        SoftnMobileEngine::load_bundle(
+        match SoftnMobileEngine::load_bundle(
             &bytes,
             &data_dir_path,
             width.max(1) as u32,
             height.max(1) as u32,
             density.max(1.0),
             host_info,
-        )
-    }));
-
-    match res {
-        Ok(Ok(engine)) => {
-            log::info!("SoftN Mobile Engine booted: {}", engine.bundle_info_json());
-            let id = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
-            if id <= 0 {
-                return 0;
+        ) {
+            Ok(engine) => {
+                log::info!("SoftN Mobile Engine booted: {}", engine.bundle_info_json());
+                let id = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
+                if id <= 0 {
+                    return 0;
+                }
+                LOCAL_ENGINES.with(|cell| {
+                    if let Ok(mut map) = cell.try_borrow_mut() {
+                        map.insert(id, engine);
+                    }
+                });
+                id
             }
-            LOCAL_ENGINES.with(|cell| {
-                cell.borrow_mut().insert(id, engine);
-            });
-            id
+            Err(err) => {
+                log::error!("SoftN Mobile Engine boot failed: {err}");
+                0
+            }
         }
-        Ok(Err(err)) => {
-            log::error!("SoftN Mobile Engine boot failed: {err}");
-            0
-        }
-        Err(_) => {
-            log::error!("SoftN Mobile Engine panicked during nativeCreate");
-            0
-        }
-    }
+    })
 }
 
 #[no_mangle]
@@ -158,8 +158,10 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeResize(
     height: jint,
     density: jfloat,
 ) {
-    with_engine(handle, (), |eng| {
-        eng.resize(width.max(1) as u32, height.max(1) as u32, density.max(1.0));
+    jni_catch((), || {
+        with_engine(handle, (), |eng| {
+            eng.resize(width.max(1) as u32, height.max(1) as u32, density.max(1.0));
+        });
     });
 }
 
@@ -170,20 +172,22 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeRender(
     handle: jlong,
     rgba_buffer: JByteBuffer,
 ) -> jboolean {
-    let Ok(ptr) = env.get_direct_buffer_address(&rgba_buffer) else {
-        log::error!("nativeRender: buffer is not a direct ByteBuffer");
-        return JNI_FALSE;
-    };
-    let Ok(cap) = env.get_direct_buffer_capacity(&rgba_buffer) else {
-        return JNI_FALSE;
-    };
-    if ptr.is_null() || cap == 0 {
-        return JNI_FALSE;
-    }
-    let slice = unsafe { std::slice::from_raw_parts_mut(ptr, cap) };
+    jni_catch(JNI_FALSE, || {
+        let Ok(ptr) = env.get_direct_buffer_address(&rgba_buffer) else {
+            log::error!("nativeRender: buffer is not a direct ByteBuffer");
+            return JNI_FALSE;
+        };
+        let Ok(cap) = env.get_direct_buffer_capacity(&rgba_buffer) else {
+            return JNI_FALSE;
+        };
+        if ptr.is_null() || cap == 0 {
+            return JNI_FALSE;
+        }
+        let slice = unsafe { std::slice::from_raw_parts_mut(ptr, cap) };
 
-    let ok = with_engine(handle, false, |eng| eng.render_rgba(slice));
-    if ok { JNI_TRUE } else { JNI_FALSE }
+        let ok = with_engine(handle, false, |eng| eng.render_rgba(slice));
+        if ok { JNI_TRUE } else { JNI_FALSE }
+    })
 }
 
 #[no_mangle]
@@ -194,8 +198,10 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeTap(
     x: jfloat,
     y: jfloat,
 ) -> jstring {
-    let out = with_engine(handle, "{}".to_string(), |eng| result_to_json(&eng.on_tap(x, y)));
-    jstr(&mut env, &out)
+    jni_catch(std::ptr::null_mut(), || {
+        let out = with_engine(handle, "{}".to_string(), |eng| result_to_json(&eng.on_tap(x, y)));
+        jstr(&mut env, &out)
+    })
 }
 
 #[no_mangle]
@@ -205,8 +211,10 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeScroll(
     handle: jlong,
     delta_y: jfloat,
 ) -> jboolean {
-    let moved = with_engine(handle, false, |eng| eng.on_scroll(delta_y));
-    if moved { JNI_TRUE } else { JNI_FALSE }
+    jni_catch(JNI_FALSE, || {
+        let moved = with_engine(handle, false, |eng| eng.on_scroll(delta_y));
+        if moved { JNI_TRUE } else { JNI_FALSE }
+    })
 }
 
 #[no_mangle]
@@ -217,8 +225,10 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeScroll2D(
     delta_x: jfloat,
     delta_y: jfloat,
 ) -> jboolean {
-    let moved = with_engine(handle, false, |eng| eng.on_scroll_2d(delta_x, delta_y));
-    if moved { JNI_TRUE } else { JNI_FALSE }
+    jni_catch(JNI_FALSE, || {
+        let moved = with_engine(handle, false, |eng| eng.on_scroll_2d(delta_x, delta_y));
+        if moved { JNI_TRUE } else { JNI_FALSE }
+    })
 }
 
 #[no_mangle]
@@ -229,8 +239,10 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativePointerDown(
     x: jfloat,
     y: jfloat,
 ) -> jboolean {
-    let captured = with_engine(handle, false, |eng| eng.on_pointer_down(x, y));
-    if captured { JNI_TRUE } else { JNI_FALSE }
+    jni_catch(JNI_FALSE, || {
+        let captured = with_engine(handle, false, |eng| eng.on_pointer_down(x, y));
+        if captured { JNI_TRUE } else { JNI_FALSE }
+    })
 }
 
 #[no_mangle]
@@ -241,10 +253,12 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativePointerMove(
     x: jfloat,
     y: jfloat,
 ) -> jstring {
-    let out = with_engine(handle, "{}".to_string(), |eng| {
-        result_to_json(&eng.on_pointer_move(x, y))
-    });
-    jstr(&mut env, &out)
+    jni_catch(std::ptr::null_mut(), || {
+        let out = with_engine(handle, "{}".to_string(), |eng| {
+            result_to_json(&eng.on_pointer_move(x, y))
+        });
+        jstr(&mut env, &out)
+    })
 }
 
 #[no_mangle]
@@ -255,10 +269,12 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativePointerUp(
     x: jfloat,
     y: jfloat,
 ) -> jstring {
-    let out = with_engine(handle, "{}".to_string(), |eng| {
-        result_to_json(&eng.on_pointer_up(x, y))
-    });
-    jstr(&mut env, &out)
+    jni_catch(std::ptr::null_mut(), || {
+        let out = with_engine(handle, "{}".to_string(), |eng| {
+            result_to_json(&eng.on_pointer_up(x, y))
+        });
+        jstr(&mut env, &out)
+    })
 }
 
 #[no_mangle]
@@ -269,10 +285,12 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeSelectOption(
     flid: jint,
     index: jint,
 ) -> jstring {
-    let out = with_engine(handle, "{}".to_string(), |eng| {
-        result_to_json(&eng.on_select_option(flid as u32, index))
-    });
-    jstr(&mut env, &out)
+    jni_catch(std::ptr::null_mut(), || {
+        let out = with_engine(handle, "{}".to_string(), |eng| {
+            result_to_json(&eng.on_select_option(flid as u32, index))
+        });
+        jstr(&mut env, &out)
+    })
 }
 
 #[no_mangle]
@@ -282,11 +300,13 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeTextInput(
     handle: jlong,
     text: JString,
 ) -> jstring {
-    let txt = java_string(&mut env, &text).unwrap_or_default();
-    let out = with_engine(handle, "{}".to_string(), |eng| {
-        result_to_json(&eng.on_text_input(&txt))
-    });
-    jstr(&mut env, &out)
+    jni_catch(std::ptr::null_mut(), || {
+        let txt = java_string(&mut env, &text).unwrap_or_default();
+        let out = with_engine(handle, "{}".to_string(), |eng| {
+            result_to_json(&eng.on_text_input(&txt))
+        });
+        jstr(&mut env, &out)
+    })
 }
 
 #[no_mangle]
@@ -295,10 +315,12 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeSubmitIme(
     _class: JClass,
     handle: jlong,
 ) -> jstring {
-    let out = with_engine(handle, "{}".to_string(), |eng| {
-        result_to_json(&eng.on_submit_ime())
-    });
-    jstr(&mut env, &out)
+    jni_catch(std::ptr::null_mut(), || {
+        let out = with_engine(handle, "{}".to_string(), |eng| {
+            result_to_json(&eng.on_submit_ime())
+        });
+        jstr(&mut env, &out)
+    })
 }
 
 #[no_mangle]
@@ -310,11 +332,13 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeResolveDeviceCal
     ok: jboolean,
     payload_json: JString,
 ) -> jstring {
-    let payload = java_string(&mut env, &payload_json).unwrap_or_default();
-    let out = with_engine(handle, "{}".to_string(), |eng| {
-        result_to_json(&eng.resolve_device_call(request_id as u64, ok == JNI_TRUE, &payload))
-    });
-    jstr(&mut env, &out)
+    jni_catch(std::ptr::null_mut(), || {
+        let payload = java_string(&mut env, &payload_json).unwrap_or_default();
+        let out = with_engine(handle, "{}".to_string(), |eng| {
+            result_to_json(&eng.resolve_device_call(request_id as u64, ok == JNI_TRUE, &payload))
+        });
+        jstr(&mut env, &out)
+    })
 }
 
 #[no_mangle]
@@ -323,10 +347,12 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeDrainPendingCall
     _class: JClass,
     handle: jlong,
 ) -> jstring {
-    let out = with_engine(handle, "[]".to_string(), |eng| {
-        serde_json::to_string(&eng.drain_pending_calls()).unwrap_or_else(|_| "[]".to_string())
-    });
-    jstr(&mut env, &out)
+    jni_catch(std::ptr::null_mut(), || {
+        let out = with_engine(handle, "[]".to_string(), |eng| {
+            serde_json::to_string(&eng.drain_pending_calls()).unwrap_or_else(|_| "[]".to_string())
+        });
+        jstr(&mut env, &out)
+    })
 }
 
 #[no_mangle]
@@ -335,8 +361,10 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeTick(
     _class: JClass,
     handle: jlong,
 ) -> jstring {
-    let out = with_engine(handle, "{}".to_string(), |eng| result_to_json(&eng.tick()));
-    jstr(&mut env, &out)
+    jni_catch(std::ptr::null_mut(), || {
+        let out = with_engine(handle, "{}".to_string(), |eng| result_to_json(&eng.tick()));
+        jstr(&mut env, &out)
+    })
 }
 
 #[no_mangle]
@@ -345,8 +373,10 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeGetBundleInfo(
     _class: JClass,
     handle: jlong,
 ) -> jstring {
-    let out = with_engine(handle, json!({}).to_string(), |eng| eng.bundle_info_json());
-    jstr(&mut env, &out)
+    jni_catch(std::ptr::null_mut(), || {
+        let out = with_engine(handle, json!({}).to_string(), |eng| eng.bundle_info_json());
+        jstr(&mut env, &out)
+    })
 }
 
 #[no_mangle]
@@ -355,8 +385,10 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeClearCache(
     _class: JClass,
     handle: jlong,
 ) -> jstring {
-    let out = with_engine(handle, r#"{"ok":false}"#.to_string(), |eng| eng.clear_cache());
-    jstr(&mut env, &out)
+    jni_catch(std::ptr::null_mut(), || {
+        let out = with_engine(handle, r#"{"ok":false}"#.to_string(), |eng| eng.clear_cache());
+        jstr(&mut env, &out)
+    })
 }
 
 #[no_mangle]
@@ -365,10 +397,12 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeClearSiteData(
     _class: JClass,
     handle: jlong,
 ) -> jstring {
-    let out = with_engine(handle, r#"{"ok":false}"#.to_string(), |eng| {
-        eng.clear_site_data()
-    });
-    jstr(&mut env, &out)
+    jni_catch(std::ptr::null_mut(), || {
+        let out = with_engine(handle, r#"{"ok":false}"#.to_string(), |eng| {
+            eng.clear_site_data()
+        });
+        jstr(&mut env, &out)
+    })
 }
 
 #[no_mangle]
@@ -377,14 +411,14 @@ pub extern "system" fn Java_com_softn_android_SoftnNative_nativeDestroy(
     _class: JClass,
     handle: jlong,
 ) {
-    if handle <= 0 {
-        return;
-    }
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    jni_catch((), || {
+        if handle <= 0 {
+            return;
+        }
         LOCAL_ENGINES.with(|cell| {
             if let Ok(mut map) = cell.try_borrow_mut() {
                 drop(map.remove(&handle));
             }
         });
-    }));
+    });
 }

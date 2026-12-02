@@ -203,8 +203,14 @@ export function containerRuntimeAssetPlugin({ runtimeDistRoot = defaultContainer
       // Absolute for the site's shared folder; otherwise relative to the app's base, which
       // the app puts in front (a single-app build's base is `./`).
       const folder = sharedBase ? `${sharedBase}${digest}/` : `${CONTAINER_RUNTIME_DIR}/${digest}/`;
-      const define = { [`import.meta.env.${CONTAINER_RUNTIME_ENV}`]: JSON.stringify(folder) };
-      if (sharedBase) define['import.meta.env.VITE_SOFTN_CONTAINER_WORKER'] = JSON.stringify(`container-worker-${digest}.js`);
+      const define = {
+        [`import.meta.env.${CONTAINER_RUNTIME_ENV}`]: JSON.stringify(folder),
+        __SOFTN_INLINE_WORKER__: 'false',
+      };
+      if (sharedBase) {
+        define['import.meta.env.VITE_SOFTN_CONTAINER_WORKER'] = JSON.stringify(`container-worker-${digest}.js`);
+        define['import.meta.env.VITE_SOFTN_BACKEND_WORKER'] = JSON.stringify(`backend-worker-${digest}.js`);
+      }
       return { define };
     },
     configResolved(config) {
@@ -268,8 +274,10 @@ export function containerRuntimeAssetPlugin({ runtimeDistRoot = defaultContainer
         // blob worker importing the shared module can still go to the network offline.
         // The local entry and its shared imports all run under this host's worker.
         const worker = `container-worker-${digest}.js`;
+        const backendWorker = `backend-worker-${digest}.js`;
         fs.mkdirSync(destination, { recursive: true });
         fs.writeFileSync(path.join(destination, worker), `import ${JSON.stringify(`${sharedBase}${digest}/container-worker.js`)};\n`);
+        fs.writeFileSync(path.join(destination, backendWorker), `import ${JSON.stringify(`${sharedBase}${digest}/backend-worker.js`)};\n`);
         return;
       }
       const own = path.join(destination, ...CONTAINER_RUNTIME_DIR.split('/'));

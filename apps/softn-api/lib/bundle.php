@@ -419,10 +419,11 @@ final class Bundle
                 $backendRoot = $normRel($manifest['backend']['root']);
             } elseif (is_string($manifest['backend']['entry'] ?? null)) {
                 $entryClean = $normRel($manifest['backend']['entry']);
-                if (str_contains($entryClean, '/')) {
-                    $entryDir = explode('/', $entryClean)[0];
-                    $feRoots = ['assets', 'css', 'js', 'public', 'static', 'dist', 'frontend', 'src'];
-                    if ($entryDir !== '' && !in_array($entryDir, $feRoots, true)) {
+                $lastSlash = strrpos($entryClean, '/');
+                if ($lastSlash !== false) {
+                    $entryDir = substr($entryClean, 0, $lastSlash);
+                    $feRoots = ['assets', 'css', 'js', 'public', 'static', 'dist', 'frontend'];
+                    if ($entryDir !== '' && $entryDir !== $frontendRoot && !in_array($entryDir, $feRoots, true)) {
                         $backendRoot = $entryDir;
                     }
                 }
@@ -464,6 +465,25 @@ final class Bundle
             throw new ApiError(503, 'Cannot create client bundle archive.');
         }
         try {
+            $hasHtmlEntry = false;
+            $hasZeroConfigSsr = false;
+            for ($i = 0; $i < $src->numFiles; $i++) {
+                $scanName = (string) $src->getNameIndex($i);
+                if ($scanName === '' || str_ends_with($scanName, '/')) continue;
+                $scanRel = $prefix !== '' && str_starts_with($scanName, $prefix) ? substr($scanName, strlen($prefix)) : $scanName;
+                $scanLower = $normRel($scanRel);
+                if (str_ends_with($scanLower, '.html') || str_ends_with($scanLower, '.htm')) {
+                    $hasHtmlEntry = true;
+                }
+                if (
+                    $scanLower === 'index.php' ||
+                    $scanLower === 'public/index.php' ||
+                    preg_match('#^[^/]+\.php$#', $scanLower) === 1 ||
+                    in_array($scanLower, ['src/main.rs', 'server/src/main.rs', 'backend/src/main.rs'], true)
+                ) {
+                    $hasZeroConfigSsr = true;
+                }
+            }
             $written = 0;
             $hasSetMtime = method_exists($dst, 'setMtimeIndex');
             for ($i = 0; $i < $src->numFiles; $i++) {
@@ -472,7 +492,43 @@ final class Bundle
                 $rel = $prefix !== '' && str_starts_with($name, $prefix) ? substr($name, strlen($prefix)) : $name;
                 if ($manifestEntry !== null && $name === $manifestEntry) {
                     $cleanManifest = is_array($manifest) ? $manifest : [];
+                    $origBackend = is_array($cleanManifest['backend'] ?? null) ? $cleanManifest['backend'] : null;
+                    $origSsrEntry = ($cleanManifest['ssrEntry'] ?? false) === true
+                        || (is_string($cleanManifest['ssrEntry'] ?? null) && trim($cleanManifest['ssrEntry']) !== '');
+                    $origMain = is_string($cleanManifest['main'] ?? null) ? strtolower(trim($cleanManifest['main'])) : '';
                     unset($cleanManifest['backend'], $cleanManifest['server'], $cleanManifest['databases'], $cleanManifest['ssrEntry']);
+                    if ($origBackend !== null) {
+                        $clientRouting = [];
+                        if (isset($origBackend['mode']) && in_array($origBackend['mode'], ['api', 'ssr'], true)) {
+                            $clientRouting['mode'] = $origBackend['mode'];
+                        } else {
+                            $bRuntime = is_string($origBackend['runtime'] ?? null) ? strtolower(trim($origBackend['runtime'])) : '';
+                            $bEntry = is_string($origBackend['entry'] ?? null) ? strtolower(trim($origBackend['entry'])) : '';
+                            if (
+                                $origSsrEntry ||
+                                ($origMain !== '' && ($origMain === $bEntry || str_ends_with($origMain, '.php') || str_ends_with($origMain, '.phtml'))) ||
+                                ($bRuntime === 'php' && !$hasHtmlEntry)
+                            ) {
+                                $clientRouting['mode'] = 'ssr';
+                            }
+                        }
+                        if (is_array($origBackend['routes'] ?? null)) {
+                            $routes = array_values(array_filter($origBackend['routes'], 'is_string'));
+                            if ($routes !== []) $clientRouting['routes'] = $routes;
+                        }
+                        if (is_array($origBackend['interceptOrigins'] ?? null)) {
+                            $origins = array_values(array_filter($origBackend['interceptOrigins'], 'is_string'));
+                            if ($origins !== []) $clientRouting['interceptOrigins'] = $origins;
+                        }
+                        if ($clientRouting !== []) {
+                            $cleanManifest['backendRouting'] = $clientRouting;
+                        }
+                    } elseif (!$hasHtmlEntry && $hasZeroConfigSsr) {
+                        $cleanManifest['backendRouting'] = [
+                            'mode' => 'ssr',
+                            'routes' => ['/'],
+                        ];
+                    }
                     $cleanManifest['engine'] = 2;
                     $dst->addFromString($rel, json_encode($cleanManifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
                     if ($hasSetMtime) $dst->setMtimeIndex($written, 315532800);
@@ -492,6 +548,18 @@ final class Bundle
                 $bytes = $src->getFromIndex($i);
                 if (!is_string($bytes)) continue;
                 $dst->addFromString($rel, $bytes);
+                if ($hasSetMtime) $dst->setMtimeIndex($written, 315532800);
+                $written++;
+            }
+            if ($manifestEntry === null && !$hasHtmlEntry && $hasZeroConfigSsr) {
+                $syntheticManifest = [
+                    'engine' => 2,
+                    'backendRouting' => [
+                        'mode' => 'ssr',
+                        'routes' => ['/'],
+                    ],
+                ];
+                $dst->addFromString('manifest.json', json_encode($syntheticManifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
                 if ($hasSetMtime) $dst->setMtimeIndex($written, 315532800);
                 $written++;
             }

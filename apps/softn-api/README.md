@@ -538,8 +538,8 @@ is contended for real), runs concurrent list, read, publish, update and
 mixed load, and prints p50/p95 latency, lock wait and hold, cache rebuild
 time and disk usage as a table and as JSON. `--api <dir>` measures a copy
 of another revision, which is how a before/after pair is made without
-touching the working tree; `--label` names the run in the JSON. The runs
-behind the thresholds below are in `bench/results-2026-09-11.json`
+touching the working tree; `--label` names the run in the JSON. The thresholds
+below come from the historical 2026-09-11 benchmark runs
 (before and after the round-2 repair, 100 and 1,000 apps, with the machine
 they ran on); the numbers depend on the machine. Note what the design
 implies before reading them: every request re-reads every `app.json` under
@@ -551,7 +551,7 @@ inspects every bundle once.
 `timings.thresholds` on `/api/health` names what a request should stay
 under, so an operator's probe can compare its own request's numbers with
 them. There is no alerting here: the probe decides what to do. The values
-come from the 1,000-app "after" run in `bench/results-2026-09-11.json`
+come from the historical 1,000-app "after" benchmark run of 2026-09-11
 (Ryzen 9 9950X3D, Windows 11, PHP 8.4.15, four `php -S` workers, eight
 requests in flight):
 

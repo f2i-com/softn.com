@@ -7,19 +7,16 @@
  * inside SoftN containers and writes standard `.db` bytes back into `.softn` bundles.
  */
 
-import type { DatabaseConfig, LoadedXdbBindings, XdbWasmConnection } from '@softn/container';
+import type { DatabaseConfig, LoadedXdbBindings, XdbWasmConnection } from '@softn/container/backend';
 
-type LoadXdbWasm = typeof import('@softn/container').loadXdbWasm;
+type LoadXdbWasm = typeof import('@softn/container/backend').loadXdbWasm;
 
 /**
- * The engine's loader, imported when a database is first opened: a static
- * import of @softn/container put all of it (about 460 KB) in the first load of
- * every editor screen that can reach a database, Studio's agent tools and Data
- * tab among them, though most visits never open one. Every caller awaits the
- * engine already, and the container is the same chunk the previews import.
+ * The engine's loader, imported lazily from the slim `@softn/container/backend`
+ * subpath when a database is first opened.
  */
 async function loadXdbWasm(...args: Parameters<LoadXdbWasm>): ReturnType<LoadXdbWasm> {
-  const { loadXdbWasm: load } = await import('@softn/container');
+  const { loadXdbWasm: load } = await import('@softn/container/backend');
   return load(...args);
 }
 

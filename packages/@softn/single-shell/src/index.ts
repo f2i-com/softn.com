@@ -1,12 +1,25 @@
-export { Application, Failure, Loading, SingleApp, type LoadedPage, type RunnableApplication } from './SingleApp';
-export { loadPageApplication, withoutRuntimeScripts, type PageSource } from './page';
-export { loadApplication, type ConfigSource, type LoadedApplication } from './load';
 export {
-  assembleApplication,
+  mountApplication,
+  mountSingleApp,
+  renderFailure,
+  renderLoading,
+  type LoadedPage,
+  type MountSingleAppOptions,
+  type RunnableApplication,
+} from './mountSingleApp';
+export {
+  loadContainerApplication,
+  loadPageContainerApplication,
+  type ConfigSource,
+  type LoadedContainerPage,
+  type PageSource,
+} from './loadContainer';
+export {
+  assembleContainerApplication,
   mark,
-  type AssembleInput,
-  type AssembledApplication,
-} from './assemble';
+  type AssembleContainerInput,
+  type AssembledContainerApplication,
+} from './assembleContainer';
 export {
   digest,
   fetchBytes,
@@ -16,7 +29,8 @@ export {
   type DirectoryConfig,
   type SingleConfig,
 } from './config';
-export { installFavicon } from './favicon';
+export { installFavicon, isSafeIconUrl } from './favicon';
+export { adoptHeadMetas, pageHeadMetas, type HeadMeta } from './headMetas';
 export { watchForStall, STALL_MS, STALLED_MESSAGE, DOWNLOAD_CEILING_MS, TOO_SLOW_MESSAGE, type StallWatch } from './stall';
 export { loadHost, type HostBackendCall, type HostFactory } from './host';
-export type { AssetResolver, BundleManifest } from '@softn/runtime-shell/bundleProcessor';
+export type { AssetResolver, BundleManifest } from '@softn/runtime-shell/bundleFiles';

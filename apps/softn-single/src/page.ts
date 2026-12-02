@@ -8,6 +8,7 @@ import { adoptHeadMetas, pageHeadMetas } from '@softn/single-shell/headMetas';
 interface PageBoot {
   pageUrl: string;
   runtimeScripts: string[];
+  runtimeBase?: string;
 }
 
 declare global {
@@ -37,7 +38,10 @@ async function boot(): Promise<void> {
   root.id = 'root';
   document.body.appendChild(root);
   document.documentElement.removeAttribute('data-softn-page-loading');
-  shell.mountPageApp(root, page);
+  const runtimeBase =
+    window.__softnPage?.runtimeBase ??
+    (typeof import.meta.url === 'string' ? new URL('./', import.meta.url).href : undefined);
+  shell.mountPageApp(root, page, runtimeBase);
 }
 
 void boot().catch((error: unknown) => {

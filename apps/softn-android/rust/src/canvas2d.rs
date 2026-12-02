@@ -629,12 +629,19 @@ pub(crate) fn sanitize_svg_for_raster(raw: &[u8]) -> Option<Vec<u8>> {
             let tag_raw = text[i + 2..i + 2 + rel_end].trim();
             let local = tag_raw.rsplit(':').next().unwrap_or(tag_raw);
             if local.eq_ignore_ascii_case("style") && in_style {
-                let sanitized_css = sanitize_svg_css_urls(&style_buf).replace("]]>", "");
+                let sanitized_css = sanitize_svg_css_urls(&style_buf);
                 style_buf.clear();
                 if !sanitized_css.is_empty() {
-                    out.push_str("<![CDATA[");
-                    out.push_str(&sanitized_css);
-                    out.push_str("]]>");
+                    // Emit XML-escaped text instead of `<![CDATA[...]]>` so no character sequence
+                    // (including collapsed `]]>` after `@import` stripping) can ever break out of `<style>`.
+                    for ch in sanitized_css.chars() {
+                        match ch {
+                            '&' => out.push_str("&amp;"),
+                            '<' => out.push_str("&lt;"),
+                            '>' => out.push_str("&gt;"),
+                            _ => out.push(ch),
+                        }
+                    }
                 }
                 in_style = false;
             }
@@ -2108,5 +2115,17 @@ mod tests {
         // Well-formed attributes still pass through byte for byte.
         let ok = br#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height='2'/></svg>"#;
         assert_eq!(sanitize_svg_for_raster(ok).as_deref(), Some(&ok[..]));
+    }
+
+    #[test]
+    fn sanitize_svg_for_raster_prevents_style_cdata_breakout() {
+        // Valid XML CDATA inside `<style>` whose sanitized text constructs `]]><image .../>`
+        // (e.g. across a stripped `@import` token) must be XML-escaped, never CDATA-wrapped,
+        // so it can never inject raw XML elements like `<image href="/etc/passwd"/>`.
+        let breakout = br#"<svg xmlns="http://www.w3.org/2000/svg"><style><![CDATA[]]]]@import;>><image href="/etc/passwd"/>rect{fill:red}]]></style></svg>"#;
+        let clean = String::from_utf8(sanitize_svg_for_raster(breakout).unwrap()).unwrap();
+        assert!(!clean.contains("<![CDATA["), "style must be XML-escaped, not CDATA-wrapped: {clean}");
+        assert!(!clean.contains("<image"), "raw <image> tag must not survive inside <style>: {clean}");
+        assert!(clean.contains("&lt;image"), "angle brackets inside <style> must be XML-escaped: {clean}");
     }
 }

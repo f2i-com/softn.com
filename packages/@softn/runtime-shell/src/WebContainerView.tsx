@@ -1,7 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Capability } from '@softn/bundle-format/capabilities';
 import type { PermissionConfig } from '@softn/core';
-import type { ContainerBootStatus, ContainerPageMeta, ContainerPermissions, SoftNContainerHandle } from '@softn/container';
+import type {
+  ContainerBootStatus,
+  ContainerPageMeta,
+  ContainerPermissions,
+  SoftNContainerHandle,
+  SoftNContainerOptions,
+} from '@softn/container';
 import { hostedContainerOptions } from './containerHost';
 
 export interface WebContainerViewProps {
@@ -29,6 +35,8 @@ export interface WebContainerViewProps {
   persistStorage?: boolean;
   /** Optional remote multi-user backend URL (replaces local in-browser backend worker). */
   backendUrl?: string;
+  /** Optional host-mediated external fetch handler (e.g. Tauri desktop native `net_fetch`). */
+  netFetchHandler?: SoftNContainerOptions['netFetchHandler'];
   /** Shown while engine WASM & initial scripts boot. Can be a render function receiving live boot status. */
   loading?: React.ReactNode | ((status: ContainerBootStatus | null) => React.ReactNode);
   /** Rendered if container startup fails fatally. */
@@ -72,6 +80,7 @@ export function WebContainerView({
   theme = 'auto',
   persistStorage = true,
   backendUrl,
+  netFetchHandler,
   loading,
   error: renderError,
   onStatus,
@@ -109,6 +118,12 @@ export function WebContainerView({
   grantedRef.current = grantedCapabilities;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const netFetchHandlerRef = useRef(netFetchHandler);
+  netFetchHandlerRef.current = netFetchHandler;
+
+  const hasNetFetchHandler = Boolean(netFetchHandler);
 
   useEffect(() => {
     const el = hostRef.current;
@@ -133,7 +148,16 @@ export function WebContainerView({
           appId,
           ...(storagePrefix ? { storagePrefix } : {}),
           ...(backendUrl ? { backendUrl } : {}),
-          theme,
+          ...(netFetchHandlerRef.current
+            ? {
+                netFetchHandler: (req) => {
+                  const fn = netFetchHandlerRef.current;
+                  if (!fn) return Promise.reject(new Error('No host network handler available'));
+                  return fn(req);
+                },
+              }
+            : {}),
+          theme: themeRef.current,
           persistStorage,
           // The host's own PermissionBar asks; the container never does. What the person has
           // already allowed is in place before the app's first script runs (a grant applied
@@ -171,6 +195,7 @@ export function WebContainerView({
         // Whatever changed while it started (the person pressed Allow during the boot).
         mounted.setGrantedCapabilities(grantedRef.current as Capability[]);
         mounted.setActive(activeRef.current);
+        mounted.setTheme?.(themeRef.current);
         const normPage = initialPage ? initialPage.replace(/^\//, '') : '';
         const normCurrent = mounted.currentPath.replace(/^\//, '');
         if (initialPage && initialPage !== mounted.manifest.main && normCurrent !== normPage && !/\.html?$/i.test(initialPage)) {
@@ -193,7 +218,12 @@ export function WebContainerView({
       handleRef.current?.dispose();
       handleRef.current = null;
     };
-  }, [source, runtimeUrl, appId, storagePrefix, backendUrl, theme, persistStorage, declaredPermissions, initialPage, precomputedDigest]);
+  }, [source, runtimeUrl, appId, storagePrefix, backendUrl, persistStorage, declaredPermissions, initialPage, precomputedDigest, hasNetFetchHandler]);
+
+  // Update theme in-place without disposing or remounting the container
+  useEffect(() => {
+    handleRef.current?.setTheme?.(theme);
+  }, [theme]);
 
   // Dynamically upgrade/revoke capabilities in-place when user clicks Allow on host PermissionBar
   useEffect(() => {

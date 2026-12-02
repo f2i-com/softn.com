@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Once};
 
 use rusqlite::config::DbConfig;
@@ -80,6 +80,9 @@ impl SqlStorage {
     fn open_kv_connection(kv_path: &Path) -> Result<Connection, String> {
         install_sqlite_hard_heap_limit();
         reject_symlink(kv_path)?;
+        for suffix in ["-wal", "-shm", "-journal"] {
+            reject_symlink(&PathBuf::from(format!("{}{suffix}", kv_path.display())))?;
+        }
         let conn = Connection::open(kv_path)
             .map_err(|e| format!("Failed to open KV SQLite: {e}"))?;
         let _ = conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true);
@@ -356,6 +359,12 @@ impl SqlStorage {
     }
 
     pub fn open_configured_connection(path: Option<&Path>) -> Result<Connection, String> {
+        Ok(Self::open_configured_connection_with_guard(path)?.0)
+    }
+
+    pub fn open_configured_connection_with_guard(
+        path: Option<&Path>,
+    ) -> Result<(Connection, Arc<AtomicBool>), String> {
         install_sqlite_hard_heap_limit();
         if let Some(p) = path {
             reject_symlink(p)?;
@@ -388,21 +397,112 @@ impl SqlStorage {
         let _ = conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0);
         let _ = conn.set_limit(Limit::SQLITE_LIMIT_VARIABLE_NUMBER, 999);
         let _ = conn.set_limit(Limit::SQLITE_LIMIT_EXPR_DEPTH, 128);
+        let _ = conn.set_limit(Limit::SQLITE_LIMIT_COMPOUND_SELECT, 64);
         let _ = conn.set_limit(Limit::SQLITE_LIMIT_VDBE_OP, 250_000);
         let _ = conn.set_limit(Limit::SQLITE_LIMIT_WORKER_THREADS, 0);
         let _ = conn.set_limit(Limit::SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 512);
 
-        conn.authorizer(Some(|ctx: AuthContext<'_>| {
+        let in_host_savepoint = Arc::new(AtomicBool::new(false));
+        let in_sp = Arc::clone(&in_host_savepoint);
+        conn.authorizer(Some(move |ctx: AuthContext<'_>| {
+            let is_reserved_table = |name: &str| name.trim().starts_with('_');
+            // Check AlterTable BEFORE ctx.database_name because SQLite passes the
+            // column name in arg3 (ctx.database_name) for ALTER TABLE ... DROP COLUMN.
+            if let AuthAction::AlterTable { database_name, table_name } = ctx.action {
+                if (database_name != "main" && database_name != "temp")
+                    || is_reserved_table(table_name)
+                {
+                    return Authorization::Deny;
+                }
+                return Authorization::Allow;
+            }
             if let Some(db_name) = ctx.database_name {
                 if db_name != "main" && db_name != "temp" {
                     return Authorization::Deny;
                 }
             }
             match ctx.action {
+                AuthAction::Transaction { .. } | AuthAction::Savepoint { .. }
+                    if in_sp.load(Ordering::Acquire) =>
+                {
+                    Authorization::Deny
+                }
                 AuthAction::Attach { .. }
                 | AuthAction::Detach { .. }
                 | AuthAction::CreateVtable { .. }
                 | AuthAction::DropVtable { .. } => Authorization::Deny,
+                AuthAction::CreateTable { table_name }
+                | AuthAction::CreateTempTable { table_name }
+                | AuthAction::DropTable { table_name }
+                | AuthAction::DropTempTable { table_name }
+                | AuthAction::Insert { table_name }
+                | AuthAction::Delete { table_name }
+                | AuthAction::Update { table_name, .. }
+                | AuthAction::Analyze { table_name } => {
+                    // Direct guest writes to sqlite_master/sqlite_schema are blocked by
+                    // SQLITE_DBCONFIG_DEFENSIVE while still permitting SQLite's own internal DDL.
+                    if is_reserved_table(table_name) {
+                        Authorization::Deny
+                    } else {
+                        Authorization::Allow
+                    }
+                }
+                AuthAction::Read { table_name, .. } => {
+                    let lower = table_name.trim().to_ascii_lowercase();
+                    if is_reserved_table(table_name) {
+                        Authorization::Deny
+                    } else if lower.starts_with("sqlite_")
+                        && !matches!(
+                            lower.as_str(),
+                            "sqlite_master"
+                                | "sqlite_schema"
+                                | "sqlite_temp_master"
+                                | "sqlite_temp_schema"
+                                | "sqlite_sequence"
+                        )
+                    {
+                        Authorization::Deny
+                    } else {
+                        Authorization::Allow
+                    }
+                }
+                AuthAction::CreateIndex { index_name, table_name }
+                | AuthAction::CreateTempIndex { index_name, table_name }
+                | AuthAction::DropIndex { index_name, table_name }
+                | AuthAction::DropTempIndex { index_name, table_name } => {
+                    if is_reserved_table(index_name) || is_reserved_table(table_name) {
+                        Authorization::Deny
+                    } else {
+                        Authorization::Allow
+                    }
+                }
+                AuthAction::CreateTrigger { trigger_name, table_name }
+                | AuthAction::CreateTempTrigger { trigger_name, table_name }
+                | AuthAction::DropTrigger { trigger_name, table_name }
+                | AuthAction::DropTempTrigger { trigger_name, table_name } => {
+                    if is_reserved_table(trigger_name) || is_reserved_table(table_name) {
+                        Authorization::Deny
+                    } else {
+                        Authorization::Allow
+                    }
+                }
+                AuthAction::CreateView { view_name }
+                | AuthAction::CreateTempView { view_name }
+                | AuthAction::DropView { view_name }
+                | AuthAction::DropTempView { view_name } => {
+                    if is_reserved_table(view_name) {
+                        Authorization::Deny
+                    } else {
+                        Authorization::Allow
+                    }
+                }
+                AuthAction::Reindex { index_name } => {
+                    if is_reserved_table(index_name) {
+                        Authorization::Deny
+                    } else {
+                        Authorization::Allow
+                    }
+                }
                 AuthAction::Function { function_name }
                     if function_name.eq_ignore_ascii_case("load_extension")
                         || function_name.eq_ignore_ascii_case("fts3_tokenizer") =>
@@ -415,7 +515,6 @@ impl SqlStorage {
                         lower.as_str(),
                         "table_info"
                             | "table_xinfo"
-                            | "table_list"
                             | "index_list"
                             | "index_info"
                             | "index_xinfo"
@@ -440,14 +539,15 @@ impl SqlStorage {
                             lower.as_str(),
                             "table_info"
                                 | "table_xinfo"
-                                | "table_list"
                                 | "index_list"
                                 | "index_info"
                                 | "index_xinfo"
                                 | "foreign_key_list"
                         );
                         if is_introspection {
-                            let target = val.trim().trim_matches(|c| c == '"' || c == '\'' || c == '`');
+                            let target = val
+                                .trim()
+                                .trim_matches(|c| c == '"' || c == '\'' || c == '`' || c == '[' || c == ']');
                             let target_lower = target.to_ascii_lowercase();
                             if target.starts_with('_') || target_lower.starts_with("sqlite_") {
                                 return Authorization::Deny;
@@ -466,7 +566,7 @@ impl SqlStorage {
         }))
         .map_err(|e| format!("Cannot install SQLite authorizer: {e}"))?;
 
-        Ok(conn)
+        Ok((conn, in_host_savepoint))
     }
 
     pub fn preseed_all(&self, vfs: &HashMap<String, Vec<u8>>) -> Result<(), String> {
@@ -497,7 +597,7 @@ impl SqlStorage {
                     }
                 }
             }
-            let mut conn = Self::open_configured_connection(Some(&path))?;
+            let (mut conn, in_host_savepoint) = Self::open_configured_connection_with_guard(Some(&path))?;
             let abort = Arc::new(AtomicBool::new(false));
             let _seed_watchdog = WallDeadlineGuard::arm(Arc::clone(&abort), 15_000);
             let abort_cb = Arc::clone(&abort);
@@ -510,8 +610,28 @@ impl SqlStorage {
                     .map(|b| String::from_utf8_lossy(b).into_owned())
                     .unwrap_or_else(|| seed_sql.clone());
                 if !sql_text.trim().is_empty() {
-                    conn.execute_batch(&sql_text)
-                        .map_err(|e| format!("Failed to run seedSql for DB '{}': {e}", cfg.name))?;
+                    let before_reserved = reserved_sqlite_objects(&conn)?;
+                    conn.execute_batch("SAVEPOINT softn_seed_guard")
+                        .map_err(|e| format!("Failed to guard seedSql for DB '{}': {e}", cfg.name))?;
+                    let exec_res = {
+                        in_host_savepoint.store(true, Ordering::Release);
+                        let _reset = SavepointFlagReset(&in_host_savepoint);
+                        conn.execute_batch(&sql_text)
+                    };
+                    if let Err(e) = exec_res {
+                        let _ = conn.execute_batch("ROLLBACK TO softn_seed_guard; RELEASE softn_seed_guard");
+                        return Err(format!("Failed to run seedSql for DB '{}': {e}", cfg.name));
+                    }
+                    let after_reserved = reserved_sqlite_objects(&conn)?;
+                    if after_reserved != before_reserved {
+                        let _ = conn.execute_batch("ROLLBACK TO softn_seed_guard; RELEASE softn_seed_guard");
+                        return Err(format!(
+                            "seedSql for DB '{}' attempted to create or modify reserved '_' SQLite objects",
+                            cfg.name
+                        ));
+                    }
+                    conn.execute_batch("RELEASE softn_seed_guard")
+                        .map_err(|e| format!("Failed to commit seedSql for DB '{}': {e}", cfg.name))?;
                 }
             }
             if let Some(seed_json) = &cfg.seed_json {
@@ -536,7 +656,7 @@ impl SqlStorage {
 
 pub struct RequestSqlBridge {
     storage: SqlStorage,
-    handles: HashMap<u64, Connection>,
+    handles: HashMap<u64, (Connection, Arc<AtomicBool>)>,
     next_id: u64,
     abort: Arc<AtomicBool>,
 }
@@ -602,8 +722,8 @@ impl RequestSqlBridge {
                                 .to_string();
                             }
                         }
-                        match SqlStorage::open_configured_connection(path.as_deref()) {
-                            Ok(mut conn) => {
+                        match SqlStorage::open_configured_connection_with_guard(path.as_deref()) {
+                            Ok((mut conn, in_host_savepoint)) => {
                                 let abort = self.abort.clone();
                                 let _ = conn.progress_handler(
                                     1000,
@@ -611,7 +731,7 @@ impl RequestSqlBridge {
                                 );
                                 let id = self.next_id;
                                 self.next_id += 1;
-                                self.handles.insert(id, conn);
+                                self.handles.insert(id, (conn, in_host_savepoint));
                                 json!({ "id": id }).to_string()
                             }
                             Err(e) => classify_sqlite_error(&e).to_string(),
@@ -624,10 +744,10 @@ impl RequestSqlBridge {
                 let id = arg(0).parse::<u64>().unwrap_or(0);
                 let sql = arg(1);
                 let params_raw = arg(2).trim();
-                let Some(conn) = self.handles.get(&id) else {
+                let Some((conn, in_host_savepoint)) = self.handles.get(&id) else {
                     return json!({ "error": format!("Invalid sqlite handle {id}"), "code": 21, "unique": false }).to_string();
                 };
-                match run_execute(conn, sql, params_raw) {
+                match run_execute(conn, in_host_savepoint, sql, params_raw) {
                     Ok(v) => v.to_string(),
                     Err(e) => classify_sqlite_error(&e).to_string(),
                 }
@@ -636,7 +756,7 @@ impl RequestSqlBridge {
                 let id = arg(0).parse::<u64>().unwrap_or(0);
                 let sql = arg(1);
                 let params_raw = arg(2).trim();
-                let Some(conn) = self.handles.get(&id) else {
+                let Some((conn, _)) = self.handles.get(&id) else {
                     return json!({ "error": format!("Invalid sqlite handle {id}"), "code": 21, "unique": false }).to_string();
                 };
                 match run_query(conn, sql, params_raw) {
@@ -647,7 +767,7 @@ impl RequestSqlBridge {
             "seed_json" => {
                 let id = arg(0).parse::<u64>().unwrap_or(0);
                 let payload = arg(1);
-                let Some(conn) = self.handles.get(&id) else {
+                let Some((conn, _)) = self.handles.get(&id) else {
                     return json!({ "error": format!("Invalid sqlite handle {id}"), "code": 21, "unique": false }).to_string();
                 };
                 match apply_seed_json(conn, payload) {
@@ -678,28 +798,404 @@ fn parse_sql_params(params_raw: &str) -> Result<Vec<SqlValue>, String> {
     }
 }
 
-fn run_execute(conn: &Connection, sql: &str, params_raw: &str) -> Result<Value, String> {
-    let sql_params = parse_sql_params(params_raw)?;
-    if sql_params.is_empty() && sql.contains(';') {
-        // Multi-statement DDL/batch execution
-        let trimmed = sql.trim();
-        let multi = trimmed.trim_end_matches(';').contains(';');
-        if multi {
-            conn.execute_batch(trimmed).map_err(|e| e.to_string())?;
-            let changes = conn.changes();
-            let last_id = conn.last_insert_rowid();
-            return Ok(json!({
-                "changes": changes,
-                "rows_affected": changes,
-                "lastInsertRowid": last_id,
-                "last_insert_rowid": last_id
-            }));
+fn has_multiple_sql_statements(sql: &str) -> bool {
+    let bytes = sql.as_bytes();
+    let mut i = 0usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut in_backtick = false;
+    let mut in_bracket = false;
+    let mut saw_semi = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_single {
+            if b == b'\'' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                    i += 2;
+                    continue;
+                }
+                in_single = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_double {
+            if b == b'"' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'"' {
+                    i += 2;
+                    continue;
+                }
+                in_double = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_backtick {
+            if b == b'`' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'`' {
+                    i += 2;
+                    continue;
+                }
+                in_backtick = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_bracket {
+            if b == b']' {
+                in_bracket = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'-' && i + 1 < bytes.len() && bytes[i + 1] == b'-' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' || b >= 0x80 {
+            if saw_semi {
+                return true;
+            }
+            i += 1;
+            while i < bytes.len() && is_sqlite_ident_byte(bytes[i]) {
+                i += 1;
+            }
+            continue;
+        }
+        if matches!(b, b'$' | b':' | b'@' | b'#') {
+            if saw_semi {
+                return true;
+            }
+            i = scan_sqlite_variable_token(bytes, i);
+            continue;
+        }
+        if b == b'\'' {
+            in_single = true;
+            if saw_semi {
+                return true;
+            }
+        } else if b == b'"' {
+            in_double = true;
+            if saw_semi {
+                return true;
+            }
+        } else if b == b'`' {
+            in_backtick = true;
+            if saw_semi {
+                return true;
+            }
+        } else if b == b'[' {
+            in_bracket = true;
+            if saw_semi {
+                return true;
+            }
+        } else if b == b';' {
+            saw_semi = true;
+        } else if !b.is_ascii_whitespace() && saw_semi {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn is_sqlite_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
+}
+
+fn scan_sqlite_variable_token(bytes: &[u8], start: usize) -> usize {
+    let mut j = start + 1;
+    let mut chars = 0usize;
+    while j < bytes.len() {
+        let c = bytes[j];
+        if is_sqlite_ident_byte(c) {
+            j += 1;
+            chars += 1;
+        } else if c == b':' && j + 1 < bytes.len() && bytes[j + 1] == b':' {
+            j += 2;
+        } else if c == b'(' && chars > 0 {
+            j += 1;
+            while j < bytes.len() && bytes[j] != b')' && bytes[j] > 0x20 {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b')' {
+                j += 1;
+            }
+            break;
+        } else {
+            break;
         }
     }
-    let changes = conn
-        .execute(sql, params_from_iter(sql_params))
-        .map_err(|e| e.to_string())?;
-    let last_id = conn.last_insert_rowid();
+    if chars > 0 { j } else { start + 1 }
+}
+
+fn reserved_sqlite_objects(conn: &Connection) -> Result<Vec<(String, String, String, String)>, String> {
+    let mut rows = Vec::new();
+    for catalog in ["sqlite_master", "sqlite_temp_master"] {
+        let query = format!(
+            "SELECT type, name, tbl_name, COALESCE(sql, '') FROM {catalog} ORDER BY type, name, tbl_name"
+        );
+        let mut stmt = conn.prepare(&query).map_err(|e| e.to_string())?;
+        let iter = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for item in iter {
+            let row = item.map_err(|e| e.to_string())?;
+            if row.1.trim().starts_with('_') || row.2.trim().starts_with('_') {
+                rows.push(row);
+            }
+        }
+    }
+    Ok(rows)
+}
+
+struct SavepointFlagReset<'a>(&'a AtomicBool);
+impl Drop for SavepointFlagReset<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+struct SqlKeywordAnalysis {
+    may_mutate_schema: bool,
+    has_tx_control: bool,
+}
+
+fn analyze_sql_keywords(sql: &str) -> SqlKeywordAnalysis {
+    let bytes = sql.as_bytes();
+    let mut i = 0usize;
+    let mut may_mutate_schema = false;
+    let mut has_tx_control = false;
+    let mut at_stmt_start = true;
+    let mut stmt_is_create = false;
+    let mut in_trigger_header = false;
+    let mut trigger_depth = 0usize;
+    let mut case_depth = 0usize;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\'' {
+            at_stmt_start = false;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\'' {
+                    if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if matches!(b, b'$' | b':' | b'@' | b'#') {
+            at_stmt_start = false;
+            i = scan_sqlite_variable_token(bytes, i);
+            continue;
+        }
+        if b == b'"' || b == b'`' {
+            let q = b;
+            at_stmt_start = false;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == q {
+                    if i + 1 < bytes.len() && bytes[i + 1] == q {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'[' {
+            at_stmt_start = false;
+            i += 1;
+            while i < bytes.len() && bytes[i] != b']' {
+                i += 1;
+            }
+            if i < bytes.len() {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'-' && i + 1 < bytes.len() && bytes[i + 1] == b'-' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if b == b';' {
+            at_stmt_start = true;
+            stmt_is_create = false;
+            if trigger_depth == 0 {
+                in_trigger_header = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' || b >= 0x80 {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && is_sqlite_ident_byte(bytes[i]) {
+                i += 1;
+            }
+            let kw = std::str::from_utf8(&bytes[start..i]).unwrap_or("").to_ascii_lowercase();
+            let keep_create_flag = matches!(kw.as_str(), "create" | "temp" | "temporary");
+            match kw.as_str() {
+                "alter" | "rename" => may_mutate_schema = true,
+                "create" => {
+                    may_mutate_schema = true;
+                    if at_stmt_start {
+                        stmt_is_create = true;
+                    }
+                }
+                "trigger" if stmt_is_create => {
+                    in_trigger_header = true;
+                }
+                "savepoint" | "release" | "commit" | "rollback" => {
+                    has_tx_control = true;
+                }
+                "case" => {
+                    case_depth += 1;
+                }
+                "begin" => {
+                    if in_trigger_header {
+                        in_trigger_header = false;
+                        trigger_depth += 1;
+                    } else if at_stmt_start && trigger_depth == 0 {
+                        has_tx_control = true;
+                    }
+                }
+                "end" => {
+                    if case_depth > 0 {
+                        case_depth -= 1;
+                    } else if trigger_depth > 0 {
+                        trigger_depth -= 1;
+                    } else if at_stmt_start {
+                        has_tx_control = true;
+                    }
+                }
+                _ => {}
+            }
+            if !keep_create_flag {
+                stmt_is_create = false;
+            }
+            at_stmt_start = false;
+            continue;
+        }
+        if !b.is_ascii_whitespace() {
+            at_stmt_start = false;
+        }
+        i += 1;
+    }
+
+    SqlKeywordAnalysis {
+        may_mutate_schema,
+        has_tx_control,
+    }
+}
+
+fn run_execute(
+    conn: &Connection,
+    in_host_savepoint: &AtomicBool,
+    sql: &str,
+    params_raw: &str,
+) -> Result<Value, String> {
+    static DDL_SP_SEQ: AtomicU64 = AtomicU64::new(1);
+    let sql_params = parse_sql_params(params_raw)?;
+    let analysis = analyze_sql_keywords(sql);
+    let is_multi = sql_params.is_empty() && has_multiple_sql_statements(sql);
+    if analysis.may_mutate_schema && is_multi && analysis.has_tx_control {
+        return Err("Cannot mix transaction/savepoint control with multi-statement DDL".into());
+    }
+    let guard_reserved = analysis.may_mutate_schema || (is_multi && !analysis.has_tx_control);
+    let check_reserved = guard_reserved || is_multi;
+    let before_reserved = if check_reserved {
+        Some(reserved_sqlite_objects(conn)?)
+    } else {
+        None
+    };
+    let sp_name = format!("softn_ddl_{}", DDL_SP_SEQ.fetch_add(1, Ordering::Relaxed));
+    let use_sp = if guard_reserved {
+        conn.execute_batch(&format!("SAVEPOINT {sp_name}"))
+            .map_err(|e| format!("Failed to open SQLite DDL guard savepoint: {e}"))?;
+        true
+    } else {
+        false
+    };
+
+    let exec_res: Result<(usize, i64), String> = {
+        let _sp_guard = if use_sp {
+            in_host_savepoint.store(true, Ordering::Release);
+            Some(SavepointFlagReset(in_host_savepoint))
+        } else {
+            None
+        };
+        if is_multi {
+            conn.execute_batch(sql.trim()).map_err(|e| e.to_string())?;
+            Ok((conn.changes() as usize, conn.last_insert_rowid()))
+        } else {
+            let changes = conn
+                .execute(sql, params_from_iter(sql_params))
+                .map_err(|e| e.to_string())?;
+            Ok((changes, conn.last_insert_rowid()))
+        }
+    };
+
+    if let Some(before) = before_reserved {
+        let mutated_reserved = exec_res.is_ok() && reserved_sqlite_objects(conn)? != before;
+        if mutated_reserved {
+            if use_sp {
+                let _ = conn.execute_batch(&format!("ROLLBACK TO {sp_name}; RELEASE {sp_name}"));
+            }
+            return Err("Modifying or renaming into reserved '_' SQLite tables is not permitted".into());
+        }
+    }
+
+    if use_sp {
+        if exec_res.is_ok() {
+            if conn.execute_batch(&format!("RELEASE {sp_name}")).is_err() {
+                let _ = conn.execute_batch(&format!("ROLLBACK TO {sp_name}; RELEASE {sp_name}"));
+                return Err("SQLite DDL savepoint integrity check failed".into());
+            }
+        } else {
+            let _ = conn.execute_batch(&format!("ROLLBACK TO {sp_name}; RELEASE {sp_name}"));
+        }
+    }
+
+    let (changes, last_id) = exec_res?;
     Ok(json!({
         "changes": changes,
         "rows_affected": changes,
@@ -711,6 +1207,9 @@ fn run_execute(conn: &Connection, sql: &str, params_raw: &str) -> Result<Value, 
 fn run_query(conn: &Connection, sql: &str, params_raw: &str) -> Result<Value, String> {
     let sql_params = parse_sql_params(params_raw)?;
     let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    if !stmt.readonly() {
+        return Err("SQLite query() only permits read-only statements; use execute() for writes/DDL".into());
+    }
     let col_count = stmt.column_count();
     if col_count == 0 {
         let changes = stmt
@@ -921,6 +1420,9 @@ fn apply_seed_json(conn: &Connection, payload: &str) -> Result<Value, String> {
             if total_rows_seen > MAX_SEED_ROWS {
                 return Err(format!("seedJson exceeds max row limit ({MAX_SEED_ROWS})"));
             }
+            if table_name.starts_with('_') || table_name.to_ascii_lowercase().starts_with("sqlite_") {
+                return Err(format!("Reserved table name not allowed in seedJson: {table_name:?}"));
+            }
             let quoted_table = sanitize_ident(table_name)?;
             let mut col_names: Vec<String> = Vec::new();
             let mut col_seen: HashSet<&str> = HashSet::new();
@@ -1002,4 +1504,74 @@ fn apply_seed_json(conn: &Connection, payload: &str) -> Result<Value, String> {
         }
     }
     run
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sql_blocks_tcl_rename_smuggling_and_preserves_normal_ddl() {
+        let (conn, in_sp) = SqlStorage::open_configured_connection_with_guard(None).unwrap();
+        assert!(run_execute(
+            &conn,
+            &in_sp,
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, extra TEXT)",
+            ""
+        )
+        .is_ok());
+        assert!(run_execute(&conn, &in_sp, "ALTER TABLE items DROP COLUMN extra", "").is_ok());
+        assert!(run_execute(&conn, &in_sp, "BEGIN", "").is_ok());
+        assert!(run_execute(
+            &conn,
+            &in_sp,
+            "INSERT INTO items (name) VALUES (?)",
+            r#"["ok"]"#
+        )
+        .is_ok());
+        assert!(run_execute(&conn, &in_sp, "COMMIT", "").is_ok());
+
+        // Direct rename into reserved '_' namespace must fail and roll back
+        let direct = run_execute(&conn, &in_sp, "ALTER TABLE items RENAME TO _secret", "");
+        assert!(direct.is_err(), "direct rename into _secret must be blocked");
+
+        // Multi-statement Tcl-variable smuggling with `$` inside variable name must fail
+        let smuggled = run_execute(
+            &conn,
+            &in_sp,
+            "BEGIN; SELECT $a$('); ALTER TABLE items RENAME TO _secret; COMMIT; -- '",
+            "",
+        );
+        assert!(smuggled.is_err(), "Tcl $a$(') rename smuggling must be blocked");
+
+        // Unquoted identifier containing `$` followed by `("...')` must not desync lexer
+        let ident_desync = run_execute(
+            &conn,
+            &in_sp,
+            r#"WITH c$a("x)'") AS (SELECT 1) SELECT 1 FROM c$a; ALTER TABLE items RENAME TO _secret; -- '"#,
+            "",
+        );
+        assert!(ident_desync.is_err(), "c$a identifier lexer desync must be blocked");
+
+        // Whitespace-prefixed and single-quoted reserved '_' renames must fail
+        let ws_rename = run_execute(&conn, &in_sp, r#"ALTER TABLE items RENAME TO " _secret""#, "");
+        assert!(ws_rename.is_err(), "whitespace-prefixed reserved rename must be blocked");
+        let sq_rename = run_execute(&conn, &in_sp, "ALTER TABLE items RENAME TO '_secret'", "");
+        assert!(sq_rename.is_err(), "single-quoted reserved rename must be blocked");
+
+        // Verify items still exists and _secret does not
+        let q = run_query(
+            &conn,
+            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
+            "",
+        )
+        .unwrap();
+        let rows = q["rows"].as_array().unwrap();
+        let names: Vec<&str> = rows
+            .iter()
+            .filter_map(|r| r.as_array().and_then(|a| a.first()).and_then(|v| v.as_str()))
+            .collect();
+        assert!(names.contains(&"items"), "items table must remain intact: {names:?}");
+        assert!(!names.contains(&"_secret"), "_secret must not exist: {names:?}");
+    }
 }

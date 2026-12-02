@@ -109,6 +109,8 @@ const ZIPP_DOM_SHIM: &str =
     include_str!("../../../../../zipp-browser/apps/browser/src/dom_shim.js");
 const ZIPP_IDB_SHIM: &str =
     include_str!("../../../../../zipp-browser/apps/browser/src/indexeddb_shim.js");
+const ZIPP_CANVAS_CORE_SHIM: &str =
+    include_str!("../../../../../zipp-browser/apps/browser/src/canvas_core_shim.js");
 const ZIPP_WEBGL_SHIM: &str =
     include_str!("../../../../../zipp-browser/apps/browser/src/webgl_shim.js");
 const ZIPP_CANVAS2D_SHIM: &str =
@@ -312,9 +314,17 @@ function __zippDispatchEvent(handlerNid, targetNid, type) {
         }
     };
     ev.nativeEvent = ev;
-    for (var i = 0; i < handlers.length; i++) {
-        try { handlers[i](ev); }
-        catch (e) { env.log("error", "handler for " + type + " threw: " + ((e && (e.stack || e.message)) || e)); }
+    var snap = handlers.slice();
+    for (var i = 0; i < snap.length; i++) {
+        var h = snap[i];
+        var fn = (h && typeof h === "object" && h.fn) ? h.fn : h;
+        if (h && typeof h === "object" && h.once && currentTarget && typeof currentTarget.removeEventListener === "function") {
+            currentTarget.removeEventListener(type, h.orig || h.fn, !!h.cap);
+        }
+        try {
+            if (typeof fn === "function") fn.call(currentTarget, ev);
+            else if (fn && typeof fn.handleEvent === "function") fn.handleEvent(ev);
+        } catch (e) { env.log("error", "handler for " + type + " threw: " + ((e && (e.stack || e.message)) || e)); }
         if (immediateStopped) break;
     }
     return defaultPrevented;
@@ -1894,6 +1904,15 @@ impl SoftnMobileEngine {
         }
         self.storage.clear_local_storage();
         self.storage.clear_xdb_collections();
+        let _budget = self.renew_frontend_budget();
+        if let Some(ref mut st) = self.js_state {
+            let _ = stacker::maybe_grow(512 * 1024, 16 * 1024 * 1024, || {
+                st.call_global("__softnClearLiveStorage", &[])
+            });
+        }
+        if let Some(ref backend) = self.backend {
+            backend.clear_runtime_state();
+        }
         let _ = std::fs::remove_dir_all(self.app_data_dir.join("idb"));
         let _ = std::fs::remove_file(self.app_data_dir.join("rust_vfs_overlay.json"));
         self.blobs.clear();
@@ -2392,7 +2411,7 @@ fn boot_frontend_vm(
     let logical_h_str = logical_h.to_string();
 
     let template = format!(
-        "{HOST_PRELUDE_JS}\n{ZIPP_CONSOLE_SHIM}\n{ZIPP_CLONE_JS}\n{ZIPP_DOM_SHIM}\n{ZIPP_IDB_SHIM}\n{ZIPP_WEBGL_SHIM}\n{ZIPP_CANVAS2D_SHIM}\n{SOFTN_PRELUDE_JS}"
+        "{HOST_PRELUDE_JS}\n{ZIPP_CONSOLE_SHIM}\n{ZIPP_CLONE_JS}\n{ZIPP_DOM_SHIM}\n{ZIPP_IDB_SHIM}\n{ZIPP_CANVAS_CORE_SHIM}\n{ZIPP_WEBGL_SHIM}\n{ZIPP_CANVAS2D_SHIM}\n{SOFTN_PRELUDE_JS}"
     );
     let shim = replace_placeholders_single_pass(
         &template,
@@ -2474,23 +2493,10 @@ fn boot_frontend_vm(
 
     // Allocate the instrumentation recorder FIRST (`set_limits`) so `set_heap_limit`,
     // `set_output_limit`, `set_dynamic_code_limits`, and wall-clock `abort` are all active!
-    // On x86-64 with the native JIT enabled, `zipp-vm` pins a 256 MiB register reservation
-    // on the first `run_init()` entry (`reserve_jit_regs`) and counts its capacity in
-    // `audit_heap_bytes()`. Account for that static reservation on x86-64 so guest heap
-    // growth stays strictly capped at `FRONTEND_HEAP_LIMIT_BYTES` (128 MiB) on every arch.
     // Per-interaction re-entry uses `renew_step_budget()` so these ceilings are never dropped.
     st.set_limits(FRONTEND_BOOT_STEP_BUDGET, Some(Arc::clone(&abort)));
-    const JIT_REG_RESERVE_BYTES: usize = if cfg!(target_arch = "x86_64") {
-        256 * 1024 * 1024
-    } else {
-        0
-    };
     let heap_baseline = st.heap_bytes();
-    st.set_heap_limit(
-        heap_baseline
-            .saturating_add(JIT_REG_RESERVE_BYTES)
-            .saturating_add(FRONTEND_HEAP_LIMIT_BYTES),
-    );
+    st.set_heap_limit(heap_baseline.saturating_add(FRONTEND_HEAP_LIMIT_BYTES));
     st.set_output_limit(32 * 1024 * 1024);
     st.set_dynamic_code_limits(256 * 1024, 1024 * 1024, 64, 512, 256);
 
@@ -2532,6 +2538,23 @@ fn boot_frontend_vm(
             "random" => {
                 let n: usize = arg(0).parse().unwrap_or(0).min(65536);
                 Ok(random_hex(n))
+            }
+            "crypto_digest" => {
+                let alg = arg(0);
+                let len: usize = arg(1).parse().unwrap_or(0);
+                if len > MAX_SINGLE_BLOB_BYTES {
+                    return Err("RangeError: crypto_digest input exceeds 32 MiB limit".into());
+                }
+                if len == 0 {
+                    crypto_digest_hex(alg, &[])
+                } else {
+                    let (addr, count, ty) = ctx.typed_array_region("__zippHostBytes")?;
+                    if ty != 1 || len > count || addr == 0 {
+                        return Err("RangeError: crypto_digest buffer mismatch".into());
+                    }
+                    let slice = unsafe { std::slice::from_raw_parts(addr as *const u8, len) };
+                    crypto_digest_hex(alg, slice)
+                }
             }
             "parse_html" => {
                 let raw = arg(0);
@@ -3178,6 +3201,27 @@ fn random_hex(n: usize) -> String {
     out
 }
 
+fn crypto_digest_hex(alg: &str, data: &[u8]) -> Result<String, String> {
+    use sha2::{Digest, Sha256, Sha384, Sha512};
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let encode = |bytes: &[u8]| -> String {
+        let mut out = String::with_capacity(bytes.len() * 2);
+        for &b in bytes {
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 15) as usize] as char);
+        }
+        out
+    };
+    match alg.trim().to_ascii_uppercase().as_str() {
+        "SHA-256" | "SHA256" => Ok(encode(&Sha256::digest(data))),
+        "SHA-384" | "SHA384" => Ok(encode(&Sha384::digest(data))),
+        "SHA-512" | "SHA512" => Ok(encode(&Sha512::digest(data))),
+        other => Err(format!(
+            "NotSupportedError: unsupported digest algorithm {other:?}"
+        )),
+    }
+}
+
 fn is_valid_http_header_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 256
@@ -3435,6 +3479,7 @@ fn handle_softn_fetch_bytes(
         .iter()
         .any(|(k, _)| k.eq_ignore_ascii_case("authorization"));
 
+    let raw_url = raw_url.trim();
     let send_same_origin_cookies = credentials != "omit";
     // 1. Check backend interceptOrigins first (matches `handle_softn_fetch`).
     if let Some(be) = backend {
@@ -3469,9 +3514,12 @@ fn handle_softn_fetch_bytes(
         }
     }
 
+    let is_http_scheme = (raw_url.len() >= 7
+        && raw_url.as_bytes()[..7].eq_ignore_ascii_case(b"http://"))
+        || (raw_url.len() >= 8 && raw_url.as_bytes()[..8].eq_ignore_ascii_case(b"https://"));
     let local_part = if let Some(rest) = strip_virtual_origin(raw_url) {
         Some(rest)
-    } else if !raw_url.starts_with("http://") && !raw_url.starts_with("https://") {
+    } else if !is_http_scheme {
         Some(raw_url)
     } else {
         None
@@ -3639,6 +3687,7 @@ fn handle_softn_fetch(
             }
         }
     }
+    let raw_url = raw_url.trim();
     let send_same_origin_cookies = credentials != "omit";
     let has_auth_hdr = headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("authorization"));
 
@@ -3670,9 +3719,12 @@ fn handle_softn_fetch(
     }
 
     // 2. Relative or virtual origin URL
+    let is_http_scheme = (raw_url.len() >= 7
+        && raw_url.as_bytes()[..7].eq_ignore_ascii_case(b"http://"))
+        || (raw_url.len() >= 8 && raw_url.as_bytes()[..8].eq_ignore_ascii_case(b"https://"));
     let local_part = if let Some(rest) = strip_virtual_origin(raw_url) {
         Some(rest)
-    } else if !raw_url.starts_with("http://") && !raw_url.starts_with("https://") {
+    } else if !is_http_scheme {
         Some(raw_url)
     } else {
         None

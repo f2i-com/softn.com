@@ -15,9 +15,11 @@
 
 const MAX_CONCURRENT_SOUNDS = 32;
 const MAX_FINISHED_OUTCOMES = 256;
+const MAX_WATCHERS_PER_SOUND = 32;
 const MAX_STREAMS = 4;
 const MAX_BLOCK_SECONDS = 2;
 const MAX_QUEUED_SECONDS = 4;
+const MAX_STREAM_B64_CHARS = 4 * 1024 * 1024;
 
 const SAFE_DATA_AUDIO_RE =
   /^data:(?:audio\/(?:wav|wave|x-wav|mpeg|mp3|ogg|webm|mp4|aac|flac|opus)|application\/ogg)(?:;[^,]*)?,/i;
@@ -111,12 +113,14 @@ export interface AudioStreamBlock {
 
 export interface HostAudioControllerOptions {
   resolveVfsBlobUrl?: (path: string) => string | null;
+  resolveRuntimeBlobUrl?: (blobId: string) => string | null;
   checkExternalUrl?: (url: string) => { allowed: boolean; normalizedUrl?: string; reason?: string };
 }
 
 interface PlayingSound {
   el: HTMLAudioElement;
   volume: number;
+  remote: boolean;
   watchers: Array<(outcome: AudioEndOutcome) => void>;
   unlocker?: () => void;
   pausedByHost?: boolean;
@@ -138,6 +142,7 @@ interface ActiveAudioStream {
 
 export class HostAudioController {
   private readonly resolveVfsBlobUrl: (path: string) => string | null;
+  private readonly resolveRuntimeBlobUrl: (blobId: string) => string | null;
   private readonly checkExternalUrl: (url: string) => { allowed: boolean; normalizedUrl?: string; reason?: string };
   private readonly playing = new Map<string, PlayingSound>();
   private readonly finished = new Map<string, AudioEndOutcome>();
@@ -150,17 +155,25 @@ export class HostAudioController {
 
   constructor(options: HostAudioControllerOptions = {}) {
     this.resolveVfsBlobUrl = options.resolveVfsBlobUrl ?? (() => null);
+    this.resolveRuntimeBlobUrl = options.resolveRuntimeBlobUrl ?? (() => null);
     this.checkExternalUrl = options.checkExternalUrl ?? (() => ({ allowed: false, reason: 'Network audio blocked' }));
   }
 
   private resolveAudioSource(rawSrc: unknown): { url: string; remote: boolean; reason?: string } {
-    const s = String(rawSrc ?? '').trim();
+    let s = String(rawSrc ?? '').trim();
     if (!s) return { url: '', remote: false, reason: 'empty audio source' };
     if (/^data:/i.test(s)) {
       if (SAFE_DATA_AUDIO_RE.test(s)) {
         return { url: s, remote: false };
       }
       return { url: '', remote: false, reason: 'Unsupported or unsafe data: audio MIME type' };
+    }
+    // Resolve container runtime blobs (`blob:https://app.softn.local/<id>`), while rejecting arbitrary host blob: URLs.
+    const runtimeBlobMatch = s.match(/^blob:https:\/\/app\.softn\.local\/([A-Za-z0-9_-]+)$/i);
+    if (runtimeBlobMatch) {
+      const resolved = this.resolveRuntimeBlobUrl(runtimeBlobMatch[1]);
+      if (resolved) return { url: resolved, remote: false };
+      return { url: '', remote: false, reason: `Unknown runtime audio blob: ${s}` };
     }
     if (/^blob:/i.test(s)) {
       return {
@@ -169,7 +182,12 @@ export class HostAudioController {
         reason: 'Direct blob: audio URLs are not permitted; pass a VFS path or data:audio/ URI',
       };
     }
-    if (/^https?:\/\//i.test(s) || s.startsWith('//')) {
+    // Strip container virtual origin (`https://app.softn.local/...`) before external checks so
+    // `new Audio(new URL('./sfx/click.mp3', import.meta.url).href)` resolves against the bundle VFS.
+    if (/^https:\/\/app\.softn\.local(?:\/|$)/i.test(s)) {
+      s = s.replace(/^https:\/\/app\.softn\.local\/?/i, '').split(/[?#]/)[0];
+      if (!s) return { url: '', remote: false, reason: 'empty audio source' };
+    } else if (/^https?:\/\//i.test(s) || s.startsWith('//')) {
       const normalized = s.startsWith('//') ? `https:${s}` : s;
       const decision = this.checkExternalUrl(normalized);
       if (!decision?.allowed) {
@@ -232,7 +250,7 @@ export class HostAudioController {
     }
 
     const handle = `snd-${++this.seq}`;
-    const entry: PlayingSound = { el, volume: own, watchers: [] };
+    const entry: PlayingSound = { el, volume: own, remote, watchers: [] };
     this.playing.set(handle, entry);
 
     el.addEventListener(
@@ -257,24 +275,29 @@ export class HostAudioController {
       { once: true }
     );
 
+    const releaseEl = () => {
+      try {
+        el.pause();
+        el.src = '';
+      } catch {
+        /* ignore */
+      }
+    };
+
     if (this.paused) {
       if (el.loop) {
         entry.pausedByHost = true;
         return { played: false, pending: true, handle, reason: 'container paused' };
       }
       this.playing.delete(handle);
+      releaseEl();
       return { played: false, reason: 'container paused' };
     }
 
     try {
       await el.play();
       if (this.disposed || !this.playing.has(handle)) {
-        try {
-          el.pause();
-          el.src = '';
-        } catch {
-          /* ignore */
-        }
+        releaseEl();
         return { played: false, reason: 'stopped during startup' };
       }
       if (this.paused) {
@@ -288,12 +311,7 @@ export class HostAudioController {
       return { played: true, handle };
     } catch (err) {
       if (this.disposed || !this.playing.has(handle)) {
-        try {
-          el.pause();
-          el.src = '';
-        } catch {
-          /* ignore */
-        }
+        releaseEl();
         return { played: false, reason: 'stopped during startup' };
       }
       const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : undefined;
@@ -303,9 +321,11 @@ export class HostAudioController {
           return { played: false, blocked: true, pending: true, handle };
         }
         this.playing.delete(handle);
+        releaseEl();
         return { played: false, blocked: true, reason: 'the page has not been interacted with yet' };
       }
       this.playing.delete(handle);
+      releaseEl();
       return { played: false, reason: name || 'could not play' };
     }
   }
@@ -393,10 +413,25 @@ export class HostAudioController {
     return { stopped: count };
   }
 
+  stopRemoteSounds(): number {
+    let count = 0;
+    for (const [handle, sound] of [...this.playing.entries()]) {
+      if (!sound.remote) continue;
+      try {
+        sound.el.pause();
+        sound.el.src = '';
+      } catch {
+        /* ignore */
+      }
+      this.finish(handle, { handle, status: 'stopped', reason: 'Network permission revoked' });
+      count++;
+    }
+    return count;
+  }
+
   setVolume(value: unknown): { volume: number } {
-    const num = Number(value);
-    if (!Number.isFinite(num)) return { volume: this.masterVolume };
-    this.masterVolume = Math.max(0, Math.min(1, num));
+    if (typeof value !== 'number' || !Number.isFinite(value)) return { volume: this.masterVolume };
+    this.masterVolume = Math.max(0, Math.min(1, value));
     for (const sound of this.playing.values()) {
       sound.el.volume = sound.volume * this.masterVolume;
     }
@@ -411,6 +446,9 @@ export class HostAudioController {
     if (done) return Promise.resolve(done);
     const sound = this.playing.get(handle);
     if (!sound) return Promise.resolve({ handle, status: 'ended', known: false });
+    if (sound.watchers.length >= MAX_WATCHERS_PER_SOUND) {
+      return Promise.resolve({ handle, status: 'error', reason: 'too many watchers on sound handle' });
+    }
     return new Promise((resolve) => {
       sound.watchers.push(resolve);
     });
@@ -419,7 +457,7 @@ export class HostAudioController {
   setPaused(paused: boolean): void {
     if (this.disposed || this.paused === paused) return;
     this.paused = paused;
-    for (const sound of this.playing.values()) {
+    for (const [handle, sound] of this.playing.entries()) {
       try {
         if (paused) {
           if (!sound.el.paused) {
@@ -428,7 +466,12 @@ export class HostAudioController {
           }
         } else if (sound.pausedByHost) {
           sound.pausedByHost = false;
-          void sound.el.play().catch(() => {});
+          void sound.el.play().catch((err) => {
+            const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
+            if (name === 'NotAllowedError' && sound.el.loop && this.playing.has(handle) && !this.disposed) {
+              this.armUnlock(handle, sound.el);
+            }
+          });
         }
       } catch {
         /* ignore */
@@ -440,11 +483,32 @@ export class HostAudioController {
           if (st.ctx.state === 'running') void st.ctx.suspend().catch(() => {});
         } else if (st.ctx.state === 'suspended') {
           void st.ctx.resume().catch(() => {});
+          this.armStreamUnlock(st);
         }
       } catch {
         /* ignore */
       }
     }
+  }
+
+  private armStreamUnlock(st: ActiveAudioStream): void {
+    if (typeof window === 'undefined' || this.disposed || st.unlock) return;
+    const unlock = () => {
+      if (!this.streams.has(st.id)) {
+        window.removeEventListener('pointerdown', unlock, true);
+        window.removeEventListener('keydown', unlock, true);
+        st.unlock = null;
+        return;
+      }
+      if (this.paused) return;
+      void st.ctx.resume().catch(() => {});
+      window.removeEventListener('pointerdown', unlock, true);
+      window.removeEventListener('keydown', unlock, true);
+      st.unlock = null;
+    };
+    st.unlock = unlock;
+    window.addEventListener('pointerdown', unlock, { capture: true });
+    window.addEventListener('keydown', unlock, { capture: true });
   }
 
   // ---- Gapless Web Audio PCM Streaming (`<AudioStream>`) ----
@@ -491,16 +555,7 @@ export class HostAudioController {
 
     if (ctx.state === 'suspended' && typeof window !== 'undefined' && !this.paused) {
       void ctx.resume().catch(() => {});
-      const unlock = () => {
-        if (!this.streams.has(streamId)) return;
-        if (!this.paused) void ctx.resume().catch(() => {});
-        window.removeEventListener('pointerdown', unlock, true);
-        window.removeEventListener('keydown', unlock, true);
-        st.unlock = null;
-      };
-      st.unlock = unlock;
-      window.addEventListener('pointerdown', unlock, { capture: true, once: true });
-      window.addEventListener('keydown', unlock, { capture: true, once: true });
+      this.armStreamUnlock(st);
     } else if (this.paused && ctx.state === 'running') {
       void ctx.suspend().catch(() => {});
     }
@@ -562,8 +617,11 @@ export class HostAudioController {
     } else {
       const b64 = obj.pcm || obj.data || '';
       if (!b64 || typeof b64 !== 'string') return;
-      const bytes = decodeBase64ToUint8(b64);
       const bps = isFloat ? 4 : 2;
+      const maxDecodedBytes = Math.ceil(rate * MAX_BLOCK_SECONDS * channels * bps);
+      const maxB64Chars = Math.min(MAX_STREAM_B64_CHARS, Math.ceil((maxDecodedBytes * 4) / 3) + 64);
+      if (b64.length > maxB64Chars) return;
+      const bytes = decodeBase64ToUint8(b64);
       frameCount = Math.floor(bytes.byteLength / (bps * channels));
       if (obj.frames && obj.frames > 0) frameCount = Math.min(frameCount, Math.floor(obj.frames));
       if (frameCount <= 0) return;
@@ -598,7 +656,8 @@ export class HostAudioController {
     for (let ch = 0; ch < channels; ch++) {
       const dst = audioBuf.getChannelData(ch);
       for (let f = 0; f < frameCount; f++) {
-        dst[f] = Number(interleavedFloat[f * channels + ch]) || 0;
+        const raw = Number(interleavedFloat[f * channels + ch]);
+        dst[f] = Number.isFinite(raw) ? (raw < -1 ? -1 : raw > 1 ? 1 : raw) : 0;
       }
     }
 

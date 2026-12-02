@@ -56,6 +56,13 @@ export interface BackendConfig {
   phpMode?: 'sapi' | 'worker';
 }
 
+/** Client-safe routing hints kept in a withheld-backend client manifest when `backend` itself is stripped. */
+export interface ClientBackendRoutingConfig {
+  mode?: 'api' | 'ssr';
+  routes?: string[];
+  interceptOrigins?: string[];
+}
+
 /** One versioned non-destructive SQL migration entry in `manifest.json`. */
 export interface DatabaseMigrationConfig {
   /** Monotonically increasing positive integer schema version (e.g. `2`, `3`). */
@@ -447,6 +454,8 @@ export interface ContainerManifest {
   theme?: 'light' | 'dark' | 'auto';
   /** Optional embedded backend configuration (Rust, PHP, JS/TS, Python). */
   backend?: BackendConfig;
+  /** Client-safe routing hints kept when `backend` is withheld on a remote server. */
+  backendRouting?: ClientBackendRoutingConfig;
   /** Optional directory prefix for frontend static files inside a full-stack archive (e.g. `"app/dist"`). */
   frontendRoot?: string;
   /** Optional SQLite databases managed by XDB WASM (`xdb-rs`). */
@@ -669,6 +678,24 @@ export interface ContainerPageMeta {
   lang?: string;
 }
 
+/** Request forwarded from a container Worker to an embedding host's native `netFetchHandler`. */
+export interface ContainerNetFetchRequest {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  bodyBase64?: string;
+}
+
+/** Response returned by an embedding host's `netFetchHandler` to the container Worker. */
+export interface ContainerNetFetchResponse {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  headers: Record<string, string>;
+  base64?: string;
+  body?: string;
+}
+
 /** Configuration for mounting a SoftN v2 container. */
 export interface SoftNContainerOptions {
   /** `.softn` ZIP bytes, URL to a `.softn` archive, or unpacked file map. */
@@ -679,6 +706,13 @@ export interface SoftNContainerOptions {
   runtimeUrl?: string;
   /** Dedicated-worker entry in the host's service-worker scope when its runtime files are shared. */
   workerUrl?: string;
+  /** Dedicated backend-worker entry in the host's service-worker scope when its runtime files are shared. */
+  backendWorkerUrl?: string;
+  /**
+   * Optional host-mediated external HTTP/HTTPS fetch handler (e.g. Tauri desktop native `net_fetch`
+   * when strict WebView `connect-src` CSP blocks direct Worker `fetch()`).
+   */
+  netFetchHandler?: (req: ContainerNetFetchRequest) => Promise<ContainerNetFetchResponse>;
   /**
    * A tier's engine from the host instead of from `runtimeUrl`'s `engines/` folder: its bytes, a
    * compiled module, an address, or a function that answers one of those. A function is asked
@@ -719,6 +753,12 @@ export interface SoftNContainerOptions {
    * which such a host need not ship.
    */
   hostThree?: () => Promise<unknown>;
+  /**
+   * Optional companion to `hostThree`: loads the host's bundled `GLTFLoader` module
+   * compiled against the same `three` instance. When omitted, the container loads
+   * `${runtimeUrl}vendor/gltf-loader.js` instead.
+   */
+  hostGltfLoader?: () => Promise<unknown>;
   /**
    * What happens when the app asks to save a file to the person's disk (a link with
    * `download` to a blob it made). `'ask'` (the default): a bar drawn by the container, above
@@ -892,6 +932,10 @@ export type HostToWorkerMsg =
       hasSqliteWorkspace?: boolean;
       /** Whether a server-backed directory `softnStorage` bridge is available via `softn.backend.call`. */
       hasDirectoryStorage?: boolean;
+      /** Whether external `fetch()` requests should route through the host's `net.fetch` bridge. */
+      hasHostNetFetch?: boolean;
+      /** Explicit embedding page origin (needed for CSWSH checks when the worker runs in an opaque origin). */
+      embeddingOrigin?: string;
       /** Host-reported runtime capability & limit contract for `softn:runtime`. */
       runtimeCapabilities?: RuntimeCapabilitiesInfo;
       limits: Required<ContainerLimits>;

@@ -122,12 +122,15 @@ export class AppAudio {
       }
     } else if (!fromAsset && !/^(?:blob|data):/i.test(src)) {
       const hasBundleResolver = typeof this.assetFunction() === 'function';
-      const trimmed = src.trim();
+      let start = 0;
+      let end = src.length;
+      while (start < end && src.charCodeAt(start) <= 0x20) start++;
+      while (end > start && src.charCodeAt(end - 1) <= 0x20) end--;
+      const cleaned = src.slice(start, end).replace(/\\/g, '/');
       const escapesBase =
-        trimmed.startsWith('/') ||
-        trimmed.startsWith('\\') ||
-        /(?:^|[\\/])\.\.(?:$|[\\/])/.test(trimmed) ||
-        /%(?:2e|2f|5c)/i.test(trimmed);
+        cleaned.startsWith('/') ||
+        /(?:^|\/)\.\.(?:$|\/|\?|#)/.test(cleaned) ||
+        /%(?:2e|2f|5c)/i.test(cleaned);
       if (hasBundleResolver || escapesBase) {
         return { played: false, reason: `no such sound: ${rawSrc}` };
       }

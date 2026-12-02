@@ -297,10 +297,24 @@ const runtimeManifest = (prefix, extra = {}) => {
   return JSON.stringify({ formatVersion: 1, zipp: manifestZipp, ...extra, files }, null, 2) + '\n';
 };
 
+// Strip site-build env vars that could alter Vite asset paths or emit sourcemaps
+// in the standalone FormLogic release archive.
+const cleanBuildEnv = (extra = {}) => {
+  const env = { ...process.env, ...extra };
+  delete env.SOFTN_SHARED_ASSETS;
+  delete env.SOFTN_SHARED_CONTAINER_RUNTIME;
+  delete env.SOFTN_SOURCEMAPS;
+  return env;
+};
+
 try {
   // hosted-runtime/: apps/formlogic-host as FormLogic builds it.
-  run('build apps/formlogic-host', process.execPath, [vite, 'build', 'apps/formlogic-host', '--config', 'apps/formlogic-host/vite.config.ts'], { cwd: root });
-  addTree(path.join(root, 'apps/formlogic-host/dist'), 'hosted-runtime', { skip: (r) => r.endsWith('.map') });
+  const hostEnv = cleanBuildEnv();
+  delete hostEnv.VITE_BASE;
+  run('build apps/formlogic-host', process.execPath, [vite, 'build', 'apps/formlogic-host', '--config', 'apps/formlogic-host/vite.config.ts'], { cwd: root, env: hostEnv });
+  addTree(path.join(root, 'apps/formlogic-host/dist'), 'hosted-runtime', {
+    skip: (r) => r.endsWith('.map') || r.startsWith('.vite/') || r.includes('/.vite/'),
+  });
   dropEngineCopies('hosted-runtime');
   add('hosted-runtime/LICENSE', fs.readFileSync(path.join(root, 'LICENSE')));
   add('hosted-runtime/NOTICE', fs.readFileSync(path.join(root, 'NOTICE')));
@@ -320,10 +334,12 @@ try {
     const outDirKind = path.join(stage, 'app-editors', kind);
     run(`build apps/softn-${kind} as a hosted editor`, process.execPath, [vite, 'build', '--outDir', outDirKind], {
       cwd: path.join(root, `apps/softn-${kind}`),
-      env: { ...process.env, VITE_BASE: `/app-editors/${kind}/`, VITE_FORMLOGIC_EDITOR: '1', TAURI_ENV_PLATFORM: '' },
+      env: cleanBuildEnv({ VITE_BASE: `/app-editors/${kind}/`, VITE_FORMLOGIC_EDITOR: '1', TAURI_ENV_PLATFORM: '' }),
     });
     if (!fs.existsSync(path.join(outDirKind, 'index.html'))) fail(`${kind} built no index.html`);
-    addTree(outDirKind, `app-editors/${kind}`, { skip: (r) => r.endsWith('.map') });
+    addTree(outDirKind, `app-editors/${kind}`, {
+      skip: (r) => r.endsWith('.map') || r.startsWith('.vite/') || r.includes('/.vite/'),
+    });
     dropEngineCopies(`app-editors/${kind}`);
     add(`app-editors/${kind}/runtime-manifest.json`, Buffer.from(runtimeManifest(`app-editors/${kind}`)));
   }

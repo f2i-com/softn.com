@@ -140,6 +140,7 @@ export function PublishModal({
     setSuggesting(false);
     setThumbFile(null);
     setNotes('');
+    setTags('');
     setAuthor(savedAuthorName());
     setCopiedLink(false);
     setCopiedKey(false);

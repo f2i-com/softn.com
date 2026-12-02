@@ -341,14 +341,9 @@ describe.skipIf(!built)('softn-web build graph', () => {
     return precached;
   }
 
-  it('caches the container’s inline session on use', () => {
+  it('omits the Node/Vitest inline worker-runtime fallback from browser builds', () => {
     const matches = Object.entries(manifest).filter(([key]) => /\/container\/dist\/worker-runtime-[^/]+\.js$/.test(key));
-    expect(matches).toHaveLength(1);
-    const [, chunk] = matches[0];
-    expect(chunk.isDynamicEntry).toBe(true);
-    expect(precachedUrls().has(chunk.file)).toBe(false);
-    expect(keptOnceFetched(chunk.file)).toBe('CacheFirst');
-    expect(keptOnceFetched(`shared/${chunk.file}`)).toBe('CacheFirst');
+    expect(matches).toHaveLength(0);
   });
 
   it('keeps the full WASM engine out of shell installs and caches it on demand in either deployment', () => {

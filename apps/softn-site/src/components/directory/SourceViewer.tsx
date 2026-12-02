@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { getSource, type SourceFile, type SourceFileKind } from '../../lib/api';
+import { getSource, sourceFileUrl, type SourceFile, type SourceFileKind } from '../../lib/api';
 import { formatBytes } from '../../lib/format';
 import { Code, languageOf } from '../../lib/highlight';
 import { copyText } from '../../lib/share';
@@ -25,12 +25,7 @@ function fileBadgeLabel(file: SourceFile, kind: SourceFileKind): string | null {
   return null;
 }
 
-function buildSourceFileUrl(slug: string, filePath: string, version?: number, download = false): string {
-  const qs = new URLSearchParams({ path: filePath });
-  if (version) qs.set('v', String(version));
-  if (download) qs.set('download', '1');
-  return `/api/apps/${encodeURIComponent(slug)}/source/file?${qs}`;
-}
+const buildSourceFileUrl = sourceFileUrl;
 
 /**
  * Every file in the bundle, readable or playable in place. This is the promise

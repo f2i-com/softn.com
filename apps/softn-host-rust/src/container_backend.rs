@@ -1148,6 +1148,26 @@ fn apply_backrefs(sub: &str, rule_groups: &[String], cond_groups: &[String]) -> 
     out
 }
 
+fn sanitize_htaccess_redirect_location(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|&c| !c.is_control() && c != '\0')
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return "/".to_owned();
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if low.starts_with("javascript:") || low.starts_with("data:") || low.starts_with("vbscript:") {
+        return "/".to_owned();
+    }
+    if trimmed.starts_with("//") || trimmed.starts_with("/\\") || trimmed.starts_with('\\') {
+        let rest = trimmed.trim_start_matches(|c| c == '/' || c == '\\');
+        return format!("/{rest}");
+    }
+    trimmed.to_owned()
+}
+
 fn evaluate_htaccess_chain(
     htaccess_map: &HashMap<String, ParsedHtaccess>,
     pathname: &str,
@@ -1171,6 +1191,12 @@ fn evaluate_htaccess_chain(
     let mut cur_path = clean;
     let mut cur_query = query.to_owned();
 
+    let lookup_ht = |dir: &str| -> Option<&ParsedHtaccess> {
+        htaccess_map
+            .get(dir)
+            .or_else(|| htaccess_map.get(&dir.to_ascii_lowercase()))
+    };
+
     let check_access = |path_to_check: &str| -> Option<HtaccessEval> {
         let mut active_prefixes = vec![String::new()];
         let mut acc = String::new();
@@ -1179,14 +1205,14 @@ fn evaluate_htaccess_chain(
                 acc.push('/');
             }
             acc.push_str(seg);
-            if htaccess_map.contains_key(&acc) {
+            if lookup_ht(&acc).is_some() {
                 active_prefixes.push(acc.clone());
             }
         }
         let trimmed = path_to_check.trim_matches('/');
         let segs: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
         for prefix in &active_prefixes {
-            let Some(ht) = htaccess_map.get(prefix) else {
+            let Some(ht) = lookup_ht(prefix) else {
                 continue;
             };
             if ht.deny_all.iter().any(|methods| methods.applies(method)) {
@@ -1223,7 +1249,7 @@ fn evaluate_htaccess_chain(
                         let groups: Vec<String> = (1..caps.len())
                             .map(|idx| caps.get(idx).map(|m| m.as_str().to_owned()).unwrap_or_default())
                             .collect();
-                        let loc = apply_backrefs(target, &groups, &[]);
+                        let loc = sanitize_htaccess_redirect_location(&apply_backrefs(target, &groups, &[]));
                         return Some(HtaccessEval::Redirect(rm.status, loc));
                     }
                 }
@@ -1244,7 +1270,7 @@ fn evaluate_htaccess_chain(
                 acc.push('/');
             }
             acc.push_str(seg);
-            if htaccess_map.contains_key(&acc) {
+            if lookup_ht(&acc).is_some() {
                 prefixes.push(acc.clone());
             }
         }
@@ -1252,7 +1278,7 @@ fn evaluate_htaccess_chain(
         let mut rewrote_any = false;
 
         for prefix in prefixes {
-            let Some(ht) = htaccess_map.get(&prefix) else {
+            let Some(ht) = lookup_ht(&prefix) else {
                 continue;
             };
             if !ht.rewrite_engine || ht.rules.is_empty() {
@@ -1263,12 +1289,14 @@ fn evaluate_htaccess_chain(
             } else {
                 format!("/{}/", ht.dir_prefix)
             };
+            let cur_lower = cur_path.to_ascii_lowercase();
+            let dir_lower = ht.dir_prefix.to_ascii_lowercase();
             let mut local_path = if ht.dir_prefix.is_empty() {
                 cur_path.trim_start_matches('/').to_owned()
-            } else if cur_path == format!("/{}", ht.dir_prefix) {
+            } else if cur_lower == format!("/{dir_lower}") {
                 String::new()
-            } else if let Some(rest) = cur_path.strip_prefix(&prefix_slashes) {
-                rest.to_owned()
+            } else if cur_lower.starts_with(&format!("/{dir_lower}/")) {
+                cur_path[ht.dir_prefix.len() + 2..].to_owned()
             } else {
                 continue;
             };
@@ -1400,12 +1428,12 @@ fn evaluate_htaccess_chain(
                     None => cur_query.clone(),
                 };
                 if let Some(code) = rule.redirect_status {
-                    let loc = if next_query.is_empty() {
+                    let raw_loc = if next_query.is_empty() {
                         sub_path.to_owned()
                     } else {
                         format!("{sub_path}?{next_query}")
                     };
-                    return HtaccessEval::Redirect(code, loc);
+                    return HtaccessEval::Redirect(code, sanitize_htaccess_redirect_location(&raw_loc));
                 }
                 let raw_next = if sub_path.starts_with('/') {
                     sub_path.to_owned()
@@ -1430,17 +1458,22 @@ fn evaluate_htaccess_chain(
                     return blocked;
                 }
 
-                local_path = if !ht.dir_prefix.is_empty() {
-                    next_full
-                        .strip_prefix(&prefix_slashes)
-                        .unwrap_or_else(|| next_full.trim_start_matches('/'))
-                        .to_owned()
-                } else {
-                    next_full.trim_start_matches('/').to_owned()
-                };
-                cur_path = next_full;
+                cur_path = next_full.clone();
                 cur_query = next_query;
                 rewrote_any = true;
+                if !ht.dir_prefix.is_empty() {
+                    if next_full.len() >= prefix_slashes.len()
+                        && next_full.is_char_boundary(prefix_slashes.len())
+                        && next_full[..prefix_slashes.len()].eq_ignore_ascii_case(&prefix_slashes)
+                    {
+                        local_path = next_full[prefix_slashes.len()..].to_owned();
+                    } else {
+                        // Rewrote outside this subdirectory's scope; let the outer pass evaluate the destination chain.
+                        break;
+                    }
+                } else {
+                    local_path = next_full.trim_start_matches('/').to_owned();
+                }
                 if rule.last {
                     break;
                 }
@@ -1558,6 +1591,9 @@ impl SqlStorageConfig {
         }
 
         // Flatten to safe filename under `<data_dir>/databases/`
+        if chosen_key.starts_with('.') || chosen_key.ends_with('.') || chosen_key.ends_with(|c: char| c.is_ascii_whitespace()) {
+            return Err("Invalid database name".into());
+        }
         let safe_name: String = chosen_key
             .chars()
             .map(|c| {
@@ -1568,9 +1604,42 @@ impl SqlStorageConfig {
                 }
             })
             .collect();
-        let filename = if safe_name.is_empty() || safe_name.starts_with('.') {
-            format!("db_{safe_name}.sqlite")
-        } else if safe_name.ends_with(".db") || safe_name.ends_with(".sqlite") || safe_name.ends_with(".sqlite3") {
+        if safe_name.is_empty()
+            || safe_name.starts_with('.')
+            || safe_name.ends_with('.')
+            || safe_name.contains("..")
+        {
+            return Err("Invalid database name".into());
+        }
+        let stem_lower = safe_name.split('.').next().unwrap_or("").to_ascii_lowercase();
+        if matches!(
+            stem_lower.as_str(),
+            "con"
+                | "prn"
+                | "aux"
+                | "nul"
+                | "com1"
+                | "com2"
+                | "com3"
+                | "com4"
+                | "com5"
+                | "com6"
+                | "com7"
+                | "com8"
+                | "com9"
+                | "lpt1"
+                | "lpt2"
+                | "lpt3"
+                | "lpt4"
+                | "lpt5"
+                | "lpt6"
+                | "lpt7"
+                | "lpt8"
+                | "lpt9"
+        ) {
+            return Err("Invalid database name".into());
+        }
+        let filename = if safe_name.ends_with(".db") || safe_name.ends_with(".sqlite") || safe_name.ends_with(".sqlite3") {
             safe_name
         } else {
             format!("{safe_name}.db")
@@ -1590,6 +1659,8 @@ impl SqlStorageConfig {
         };
         conn.busy_timeout(Duration::from_secs(5))
             .map_err(|e| format!("Cannot configure SQLite timeout: {e}"))?;
+        conn.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
+            .map_err(|e| format!("Cannot enable SQLite defensive mode: {e}"))?;
         let pragmas = if path.is_some() {
             "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA max_page_count=131072;"
         } else {
@@ -1612,6 +1683,15 @@ impl SqlStorageConfig {
         // extension loading, virtual tables, host-reserved `_*` objects, unsafe PRAGMAs,
         // and transaction/savepoint tampering while a host DDL savepoint guard is active.
         conn.authorizer(Some(move |ctx: AuthContext<'_>| {
+            // Check `AlterTable` BEFORE `ctx.database_name`: SQLite passes the dropped column
+            // name in `ctx.database_name` for `ALTER TABLE ... DROP COLUMN`.
+            if let AuthAction::AlterTable { database_name, table_name } = ctx.action {
+                return if (database_name == "main" || database_name == "temp") && !table_name.starts_with('_') {
+                    Authorization::Allow
+                } else {
+                    Authorization::Deny
+                };
+            }
             if let Some(db_name) = ctx.database_name {
                 if db_name != "main" && db_name != "temp" {
                     return Authorization::Deny;
@@ -1641,7 +1721,7 @@ impl SqlStorageConfig {
                 | AuthAction::DropTable { table_name }
                 | AuthAction::CreateTempTable { table_name }
                 | AuthAction::DropTempTable { table_name }
-                | AuthAction::AlterTable { table_name, .. }
+                | AuthAction::Analyze { table_name }
                     if table_name.starts_with('_') =>
                 {
                     Authorization::Deny
@@ -1765,6 +1845,13 @@ impl SqlStorageConfig {
                     seed_steps > 50_000_000 || Instant::now() >= seed_deadline
                 }),
             );
+            let remove_fresh_db_with_sidecars = |p: &Path| {
+                let _ = fs::remove_file(p);
+                let ps = p.to_string_lossy();
+                for suffix in ["-wal", "-shm", "-journal"] {
+                    let _ = fs::remove_file(format!("{ps}{suffix}"));
+                }
+            };
             if let Some(seed_sql) = &cfg.seed_sql {
                 let norm = normalize_vfs_key(seed_sql);
                 let sql_text = vfs
@@ -1773,12 +1860,10 @@ impl SqlStorageConfig {
                     .unwrap_or_else(|| seed_sql.clone());
                 if !sql_text.trim().is_empty() {
                     let analysis = analyze_sql_keywords(&sql_text);
-                    let has_rename = analysis.has_rename;
-                    let has_explicit_tx = analysis.has_tx_control;
-                    if has_rename && has_explicit_tx {
+                    if analysis.has_rename && analysis.has_tx_control {
                         drop(conn);
                         if !db_existed_before {
-                            let _ = fs::remove_file(&path);
+                            remove_fresh_db_with_sidecars(&path);
                         }
                         return Err(format!(
                             "seedSql for DB '{}' cannot mix transaction/savepoint control with RENAME",
@@ -1786,59 +1871,56 @@ impl SqlStorageConfig {
                         ));
                     }
                     let reserved_before = reserved_sqlite_objects(&conn);
-                    let use_sp = (has_rename || !has_explicit_tx)
-                        && conn.execute_batch("SAVEPOINT softn_seed_guard").is_ok();
+                    // Always enforce a host savepoint around seedSql so no DDL/RENAME can commit
+                    // into the host-reserved `_` namespace before the post-execution diff runs.
+                    if let Err(e) = conn.execute_batch("SAVEPOINT softn_seed_guard") {
+                        drop(conn);
+                        if !db_existed_before {
+                            remove_fresh_db_with_sidecars(&path);
+                        }
+                        return Err(format!("Failed to open seedSql savepoint for DB '{}': {e}", cfg.name));
+                    }
                     let exec_res = {
-                        let _guard = if use_sp {
-                            in_host_savepoint.store(true, Ordering::Release);
-                            Some(SavepointFlagReset(&in_host_savepoint))
-                        } else {
-                            None
-                        };
+                        in_host_savepoint.store(true, Ordering::Release);
+                        let _guard = SavepointFlagReset(&in_host_savepoint);
                         conn.execute_batch(&sql_text)
                     };
                     if let Err(e) = exec_res {
-                        if use_sp {
-                            let _ = conn.execute_batch(
-                                "ROLLBACK TO softn_seed_guard; RELEASE softn_seed_guard",
-                            );
-                        }
+                        let _ = conn.execute_batch(
+                            "ROLLBACK TO softn_seed_guard; RELEASE softn_seed_guard",
+                        );
                         drop(conn);
                         if !db_existed_before {
-                            let _ = fs::remove_file(&path);
+                            remove_fresh_db_with_sidecars(&path);
                         }
                         return Err(format!("Failed to run seedSql for DB '{}': {e}", cfg.name));
                     }
                     let reserved_after = reserved_sqlite_objects(&conn);
                     if reserved_after.iter().any(|n| !reserved_before.contains(n)) {
-                        if use_sp {
-                            let _ = conn.execute_batch(
-                                "ROLLBACK TO softn_seed_guard; RELEASE softn_seed_guard",
-                            );
-                        }
+                        let _ = conn.execute_batch(
+                            "ROLLBACK TO softn_seed_guard; RELEASE softn_seed_guard",
+                        );
                         drop(conn);
                         if !db_existed_before {
-                            let _ = fs::remove_file(&path);
+                            remove_fresh_db_with_sidecars(&path);
                         }
                         return Err(format!(
                             "seedSql for DB '{}' attempted to create or rename a host-reserved _-prefixed object",
                             cfg.name
                         ));
                     }
-                    if use_sp {
-                        if let Err(e) = conn.execute_batch("RELEASE softn_seed_guard") {
-                            let _ = conn.execute_batch(
-                                "ROLLBACK TO softn_seed_guard; RELEASE softn_seed_guard",
-                            );
-                            drop(conn);
-                            if !db_existed_before {
-                                let _ = fs::remove_file(&path);
-                            }
-                            return Err(format!(
-                                "Failed to commit seedSql savepoint for DB '{}': {e}",
-                                cfg.name
-                            ));
+                    if let Err(e) = conn.execute_batch("RELEASE softn_seed_guard") {
+                        let _ = conn.execute_batch(
+                            "ROLLBACK TO softn_seed_guard; RELEASE softn_seed_guard",
+                        );
+                        drop(conn);
+                        if !db_existed_before {
+                            remove_fresh_db_with_sidecars(&path);
                         }
+                        return Err(format!(
+                            "Failed to commit seedSql savepoint for DB '{}': {e}",
+                            cfg.name
+                        ));
                     }
                 }
             }
@@ -1859,7 +1941,7 @@ impl SqlStorageConfig {
                     if let Err(e) = apply_seed_json(&conn, &payload, None) {
                         drop(conn);
                         if !db_existed_before {
-                            let _ = fs::remove_file(&path);
+                            remove_fresh_db_with_sidecars(&path);
                         }
                         return Err(e);
                     }
@@ -1982,16 +2064,50 @@ fn sanitize_ident(name: &str) -> Result<String, String> {
 fn reserved_sqlite_objects(conn: &Connection) -> HashSet<String> {
     let mut set = HashSet::new();
     for (prefix, catalog) in [("main", "sqlite_master"), ("temp", "sqlite_temp_master")] {
-        let q = format!("SELECT name FROM {catalog} WHERE name LIKE '\\_%' ESCAPE '\\'");
+        let q = format!("SELECT name, COALESCE(tbl_name, '') FROM {catalog}");
         if let Ok(mut stmt) = conn.prepare(&q) {
-            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
-                for name in rows.flatten() {
-                    set.insert(format!("{prefix}:{name}"));
+            if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+                for (name, tbl_name) in rows.flatten() {
+                    if name.trim().starts_with('_') || tbl_name.trim().starts_with('_') {
+                        set.insert(format!("{prefix}:{name}"));
+                    }
                 }
             }
         }
     }
     set
+}
+
+fn is_sqlite_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
+}
+
+/// Consume a SQLite variable token (`$name`, `:name`, `@name`, `#name`, plus Tcl `(...)` suffix)
+/// matching SQLite's `sqlite3GetToken`: only consumes `(...)` up to whitespace/control or `)`.
+fn scan_sqlite_variable_token(bytes: &[u8], start: usize) -> usize {
+    let mut j = start + 1;
+    let mut chars = 0usize;
+    while j < bytes.len() {
+        let c = bytes[j];
+        if is_sqlite_ident_byte(c) {
+            j += 1;
+            chars += 1;
+        } else if c == b':' && j + 1 < bytes.len() && bytes[j + 1] == b':' {
+            j += 2;
+        } else if c == b'(' && chars > 0 {
+            j += 1;
+            while j < bytes.len() && bytes[j] != b')' && bytes[j] > 0x20 {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b')' {
+                j += 1;
+            }
+            break;
+        } else {
+            break;
+        }
+    }
+    if chars > 0 { j } else { start + 1 }
 }
 
 struct SqlKeywordAnalysis {
@@ -2031,6 +2147,14 @@ fn analyze_sql_keywords(sql: &str) -> SqlKeywordAnalysis {
                 }
                 i += 1;
             }
+            continue;
+        }
+        // SQLite variable tokens (`$name(...)`, `:name(...)`, `@name(...)`, `#name(...)`)
+        // only start a variable when NOT preceded by an identifier character (identifiers with
+        // embedded `$` like `c$a` are consumed in full by the identifier branch below).
+        if matches!(b, b'$' | b':' | b'@' | b'#') {
+            at_stmt_start = false;
+            i = scan_sqlite_variable_token(bytes, i);
             continue;
         }
         if b == b'"' || b == b'`' {
@@ -2085,10 +2209,10 @@ fn analyze_sql_keywords(sql: &str) -> SqlKeywordAnalysis {
             i += 1;
             continue;
         }
-        if b.is_ascii_alphabetic() || b == b'_' {
+        if b.is_ascii_alphabetic() || b == b'_' || b >= 0x80 {
             let start = i;
             i += 1;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+            while i < bytes.len() && is_sqlite_ident_byte(bytes[i]) {
                 i += 1;
             }
             let kw = std::str::from_utf8(&bytes[start..i]).unwrap_or("").to_ascii_lowercase();
@@ -2157,6 +2281,8 @@ fn has_multiple_statements(sql: &str) -> bool {
     let mut i = 0;
     let mut in_single = false;
     let mut in_double = false;
+    let mut in_backtick = false;
+    let mut in_bracket = false;
     let mut saw_semi = false;
     while i < bytes.len() {
         let b = bytes[i];
@@ -2182,6 +2308,24 @@ fn has_multiple_statements(sql: &str) -> bool {
             i += 1;
             continue;
         }
+        if in_backtick {
+            if b == b'`' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'`' {
+                    i += 2;
+                    continue;
+                }
+                in_backtick = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_bracket {
+            if b == b']' {
+                in_bracket = false;
+            }
+            i += 1;
+            continue;
+        }
         if b == b'-' && i + 1 < bytes.len() && bytes[i + 1] == b'-' {
             i += 2;
             while i < bytes.len() && bytes[i] != b'\n' {
@@ -2197,6 +2341,23 @@ fn has_multiple_statements(sql: &str) -> bool {
             i = (i + 2).min(bytes.len());
             continue;
         }
+        if b.is_ascii_alphabetic() || b == b'_' || b >= 0x80 {
+            if saw_semi {
+                return true;
+            }
+            i += 1;
+            while i < bytes.len() && is_sqlite_ident_byte(bytes[i]) {
+                i += 1;
+            }
+            continue;
+        }
+        if matches!(b, b'$' | b':' | b'@' | b'#') {
+            if saw_semi {
+                return true;
+            }
+            i = scan_sqlite_variable_token(bytes, i);
+            continue;
+        }
         if b == b'\'' {
             in_single = true;
             if saw_semi {
@@ -2204,6 +2365,16 @@ fn has_multiple_statements(sql: &str) -> bool {
             }
         } else if b == b'"' {
             in_double = true;
+            if saw_semi {
+                return true;
+            }
+        } else if b == b'`' {
+            in_backtick = true;
+            if saw_semi {
+                return true;
+            }
+        } else if b == b'[' {
+            in_bracket = true;
             if saw_semi {
                 return true;
             }
@@ -2359,7 +2530,7 @@ fn apply_seed_json(
 
 struct RequestSqlBridge {
     config: SqlStorageConfig,
-    handles: HashMap<u64, (Connection, Arc<AtomicBool>)>,
+    handles: HashMap<u64, (Connection, Arc<AtomicBool>, Option<PathBuf>)>,
     next_id: u64,
     abort: Arc<AtomicBool>,
 }
@@ -2430,7 +2601,7 @@ impl RequestSqlBridge {
                                 );
                                 let id = self.next_id;
                                 self.next_id += 1;
-                                self.handles.insert(id, (conn, in_host_savepoint));
+                                self.handles.insert(id, (conn, in_host_savepoint, path));
                                 json!({ "id": id }).to_string()
                             }
                             Err(e) => classify_sqlite_error(&e).to_string(),
@@ -2443,7 +2614,7 @@ impl RequestSqlBridge {
                 let id = arg(0).parse::<u64>().unwrap_or(0);
                 let sql = arg(1);
                 let params_raw = arg(2).trim();
-                let Some((conn, in_host_savepoint)) = self.handles.get(&id) else {
+                let Some((conn, in_host_savepoint, _)) = self.handles.get(&id) else {
                     return json!({ "error": format!("invalid sqlite connection handle {id}"), "code": 21, "unique": false }).to_string();
                 };
                 match Self::run_execute(conn, in_host_savepoint, sql, params_raw) {
@@ -2455,7 +2626,7 @@ impl RequestSqlBridge {
                 let id = arg(0).parse::<u64>().unwrap_or(0);
                 let sql = arg(1);
                 let params_raw = arg(2).trim();
-                let Some((conn, _)) = self.handles.get(&id) else {
+                let Some((conn, _, _)) = self.handles.get(&id) else {
                     return json!({ "error": format!("invalid sqlite connection handle {id}"), "code": 21, "unique": false }).to_string();
                 };
                 match Self::run_query(conn, sql, params_raw) {
@@ -2466,7 +2637,7 @@ impl RequestSqlBridge {
             "seed_json" => {
                 let id = arg(0).parse::<u64>().unwrap_or(0);
                 let payload = arg(1);
-                let Some((conn, _)) = self.handles.get(&id) else {
+                let Some((conn, _, _)) = self.handles.get(&id) else {
                     return json!({ "error": format!("invalid sqlite connection handle {id}"), "code": 21, "unique": false }).to_string();
                 };
                 match apply_seed_json(conn, payload, Some(&self.abort)) {
@@ -2496,6 +2667,8 @@ impl RequestSqlBridge {
                             let bytes = fs::metadata(&src).map(|m| m.len()).unwrap_or(0);
                             return json!({ "bytes": bytes }).to_string();
                         }
+                        // Close open handles pointing at `dst` before overwriting on disk (prevents SQLITE_CORRUPT).
+                        self.handles.retain(|_, (_, _, p)| p.as_deref() != Some(dst.as_path()));
                         // Flush WAL journal on source DB before copying (never create missing src).
                         if let Ok(ckpt) = Connection::open_with_flags(&src, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE) {
                             let _ = ckpt.execute_batch("PRAGMA busy_timeout=3000; PRAGMA wal_checkpoint(TRUNCATE);");
@@ -2534,6 +2707,8 @@ impl RequestSqlBridge {
                         if self.config.is_configured_db_path(&path) {
                             return json!({ "error": "cannot remove configured primary database", "code": 1, "unique": false }).to_string();
                         }
+                        // Close open handles pointing at `path` before unlinking (prevents Windows lock errors / SQLITE_IOERR).
+                        self.handles.retain(|_, (_, _, p)| p.as_deref() != Some(path.as_path()));
                         let removed = if path.exists() {
                             fs::remove_file(&path).is_ok()
                         } else {
@@ -2610,13 +2785,23 @@ impl RequestSqlBridge {
         if may_mutate_schema && is_multi && analysis.has_tx_control {
             return Err("Cannot mix transaction/savepoint control with multi-statement DDL".into());
         }
-        let reserved_before = if may_mutate_schema {
+        // Guard both detected DDL and all non-tx multi-statement batches with a host savepoint
+        // (failing closed if SAVEPOINT cannot open), and check reserved objects on every multi-statement batch.
+        let guard_reserved = may_mutate_schema || (is_multi && !analysis.has_tx_control);
+        let check_reserved = guard_reserved || is_multi;
+        let reserved_before = if check_reserved {
             Some(reserved_sqlite_objects(conn))
         } else {
             None
         };
         let sp_name = format!("softn_ddl_{}", DDL_SP_SEQ.fetch_add(1, Ordering::Relaxed));
-        let use_sp = may_mutate_schema && conn.execute_batch(&format!("SAVEPOINT {sp_name}")).is_ok();
+        let use_sp = if guard_reserved {
+            conn.execute_batch(&format!("SAVEPOINT {sp_name}"))
+                .map_err(|e| format!("Failed to open SQLite DDL guard savepoint: {e}"))?;
+            true
+        } else {
+            false
+        };
 
         let exec_res: Result<Value, String> = {
             let _sp_guard = if use_sp {
@@ -3210,6 +3395,7 @@ fn clamp_response_body(body: Vec<u8>) -> Result<Vec<u8>, ContainerHttpResponse> 
 fn execute_php_request(
     req: &ContainerHttpRequest,
     backend: &ContainerBackendConfig,
+    frontend_root: Option<&str>,
     vfs: &Arc<HashMap<String, Vec<u8>>>,
     vfs_dirs: &HashSet<String>,
     overlay: &Arc<Mutex<PhpVfsOverlay>>,
@@ -3242,6 +3428,12 @@ fn execute_php_request(
         format!("/{}", req.path)
     };
     let mut target_query = req.query.clone();
+
+    let entry_key = normalize_vfs_key(&backend.entry);
+    let entry_lower = entry_key.to_ascii_lowercase();
+    let fe_root = frontend_root
+        .map(normalize_vfs_key)
+        .filter(|s| !s.is_empty() && (entry_key.is_empty() || entry_key.contains('/')));
 
     if !req.htaccess_evaluated && !htaccess_map.is_empty() {
         match evaluate_htaccess_chain(
@@ -3277,36 +3469,109 @@ fn execute_php_request(
                 target_query = query;
             }
         }
+        // When PHP webroot is scoped inside `frontendRoot` (e.g. `public/`), also evaluate
+        // `public/.htaccess` before front-controller fallback so rules there cannot be bypassed.
+        if let Some(ref fe) = fe_root {
+            let fe_prefix = format!("/{fe}");
+            let fe_prefix_slash = format!("/{fe}/");
+            let already_scoped = target_path.eq_ignore_ascii_case(&fe_prefix)
+                || (target_path.len() >= fe_prefix_slash.len()
+                    && target_path.is_char_boundary(fe_prefix_slash.len())
+                    && target_path[..fe_prefix_slash.len()].eq_ignore_ascii_case(&fe_prefix_slash));
+            if !already_scoped {
+                let scoped = format!("/{fe}{target_path}");
+                match evaluate_htaccess_chain(
+                    htaccess_map,
+                    &scoped,
+                    &target_query,
+                    &req.method,
+                    &req.host,
+                    req.https,
+                    &lower_headers,
+                    vfs,
+                    vfs_dirs,
+                ) {
+                    HtaccessEval::Deny(status) => {
+                        return ContainerHttpResponse {
+                            status,
+                            headers: vec![("Content-Type".into(), "text/plain; charset=utf-8".into())],
+                            body: b"Forbidden".to_vec(),
+                        };
+                    }
+                    HtaccessEval::Redirect(status, location) => {
+                        return ContainerHttpResponse {
+                            status,
+                            headers: vec![
+                                ("Location".into(), location),
+                                ("Content-Type".into(), "text/plain; charset=utf-8".into()),
+                            ],
+                            body: Vec::new(),
+                        };
+                    }
+                    HtaccessEval::Rewrite { pathname, query } => {
+                        if pathname != scoped {
+                            target_path = pathname;
+                        }
+                        target_query = query;
+                    }
+                }
+            }
+        }
     }
 
-    let rel = normalize_vfs_key(&target_path);
-    let rel_lower = rel.to_ascii_lowercase();
-    let entry_key = normalize_vfs_key(&backend.entry);
-    let entry_lower = entry_key.to_ascii_lowercase();
-    let is_private_dir = rel_lower != entry_lower
-        && (rel_lower.starts_with("server/")
-            || rel_lower.starts_with("backend/")
-            || rel_lower.starts_with("private/")
-            || rel_lower.starts_with("db/")
-            || rel_lower.starts_with("database/")
-            || rel_lower.starts_with("migrations/")
-            || rel_lower.split('/').any(|seg| seg.starts_with('.'))
-            || private_dir_prefixes.iter().any(|p| rel_lower.starts_with(p)));
-    let script_key: Option<String> = if !rel.is_empty()
-        && !is_private_dir
-        && vfs.contains_key(&rel)
-        && (rel.ends_with(".php") || rel.ends_with(".phtml"))
-    {
-        Some(rel.clone())
-    } else if !rel.is_empty() && !is_private_dir && vfs.contains_key(&format!("{rel}.php")) {
-        Some(format!("{rel}.php"))
-    } else if vfs.contains_key(&entry_key) {
-        Some(entry_key.clone())
-    } else {
-        None
+    let resolve_script = |tpath: &str| -> (Option<String>, bool) {
+        let rel = normalize_vfs_key(tpath);
+        let candidate_rel = match (&fe_root, rel.is_empty()) {
+            (_, true) => String::new(),
+            (Some(fe), false) => {
+                if rel.eq_ignore_ascii_case(fe) {
+                    fe.clone()
+                } else if rel.get(..fe.len()).is_some_and(|p| p.eq_ignore_ascii_case(fe))
+                    && rel.as_bytes().get(fe.len()) == Some(&b'/')
+                {
+                    format!("{fe}{}", &rel[fe.len()..])
+                } else {
+                    format!("{fe}/{rel}")
+                }
+            }
+            (None, false) => rel.clone(),
+        };
+        let rel_lower = candidate_rel.to_ascii_lowercase();
+        let is_outside_fe_root = fe_root.as_ref().is_some_and(|fe| {
+            let fe_lower = fe.to_ascii_lowercase();
+            !rel_lower.starts_with(&format!("{fe_lower}/"))
+        });
+        let is_private_dir = rel_lower != entry_lower
+            && (is_outside_fe_root
+                || rel_lower.starts_with("server/")
+                || rel_lower.starts_with("backend/")
+                || rel_lower.starts_with("private/")
+                || rel_lower.starts_with("db/")
+                || rel_lower.starts_with("database/")
+                || rel_lower.starts_with("migrations/")
+                || rel_lower.split('/').any(|seg| seg.starts_with('.'))
+                || private_dir_prefixes.iter().any(|p| rel_lower.starts_with(p)));
+        if !candidate_rel.is_empty()
+            && !is_private_dir
+            && vfs.contains_key(&candidate_rel)
+            && (rel_lower.ends_with(".php") || rel_lower.ends_with(".phtml"))
+        {
+            (Some(candidate_rel), false)
+        } else if !candidate_rel.is_empty()
+            && !is_private_dir
+            && vfs.contains_key(&format!("{candidate_rel}.php"))
+        {
+            (Some(format!("{candidate_rel}.php")), false)
+        } else if vfs.contains_key(&entry_key) {
+            (Some(entry_key.clone()), true)
+        } else {
+            (None, false)
+        }
     };
 
-    let Some(script_key) = script_key else {
+    let (script_key, is_entry_fallback) = resolve_script(&target_path);
+
+    let Some(mut script_key) = script_key else {
         return ContainerHttpResponse {
             status: 404,
             headers: vec![("Content-Type".into(), "text/plain; charset=utf-8".into())],
@@ -3314,11 +3579,13 @@ fn execute_php_request(
         };
     };
 
-    // Re-evaluate `.htaccess` access rules against the resolved script path (e.g., `/config` -> `/config.php`)
-    // so `<FilesMatch>` / `RewriteRule [F]` rules cannot be bypassed via extensionless PHP resolution.
+    // Re-evaluate `.htaccess` access rules against directly/extensionlessly resolved scripts
+    // (e.g., `/config` -> `/config.php`) so `<FilesMatch>` / `RewriteRule [F]` / `RedirectMatch`
+    // rules cannot be bypassed via extensionless PHP resolution, without triggering `Deny` or
+    // canonical `/index.php -> /` redirect loops on manifest `backend.entry` fallback.
     let resolved_script_path = format!("/{script_key}");
-    if !htaccess_map.is_empty() && resolved_script_path != target_path {
-        if let HtaccessEval::Deny(status) = evaluate_htaccess_chain(
+    if !is_entry_fallback && !htaccess_map.is_empty() && resolved_script_path != target_path {
+        match evaluate_htaccess_chain(
             htaccess_map,
             &resolved_script_path,
             &target_query,
@@ -3329,11 +3596,32 @@ fn execute_php_request(
             vfs,
             vfs_dirs,
         ) {
-            return ContainerHttpResponse {
-                status,
-                headers: vec![("Content-Type".into(), "text/plain; charset=utf-8".into())],
-                body: b"Forbidden".to_vec(),
-            };
+            HtaccessEval::Deny(status) => {
+                return ContainerHttpResponse {
+                    status,
+                    headers: vec![("Content-Type".into(), "text/plain; charset=utf-8".into())],
+                    body: b"Forbidden".to_vec(),
+                };
+            }
+            HtaccessEval::Redirect(status, loc) => {
+                return ContainerHttpResponse {
+                    status,
+                    headers: vec![
+                        ("Location".into(), loc),
+                        ("Content-Type".into(), "text/plain; charset=utf-8".into()),
+                    ],
+                    body: Vec::new(),
+                };
+            }
+            HtaccessEval::Rewrite { pathname, query } => {
+                if pathname != resolved_script_path {
+                    target_path = pathname;
+                    target_query = query;
+                    if let (Some(rewritten_script), _) = resolve_script(&target_path) {
+                        script_key = rewritten_script;
+                    }
+                }
+            }
         }
     }
 
@@ -4050,6 +4338,7 @@ pub struct ContainerBackendRuntime {
     pub frontend_root: Option<String>,
     pub main_file: Option<String>,
     pub ssr_entry: bool,
+    backend_entry_route: String,
     private_exact_paths: HashSet<String>,
     private_dir_prefixes: Vec<String>,
     vfs: Arc<HashMap<String, Vec<u8>>>,
@@ -4150,16 +4439,17 @@ impl ContainerBackendRuntime {
         };
         sql_cfg.preseed_all(&vfs)?;
 
-        // Parse any `.htaccess` files in the bundle
+        // Parse any `.htaccess` files in the bundle (keyed case-insensitively on lowercase dir prefix)
         let mut htaccess_map = HashMap::new();
         for (path, bytes) in vfs.iter() {
-            if path == ".htaccess" || path.ends_with("/.htaccess") {
-                let prefix = if path == ".htaccess" {
+            let lower_path = path.to_ascii_lowercase();
+            if lower_path == ".htaccess" || lower_path.ends_with("/.htaccess") {
+                let prefix = if lower_path == ".htaccess" {
                     ""
                 } else {
                     &path[..path.len() - "/.htaccess".len()]
                 };
-                htaccess_map.insert(prefix.to_owned(), parse_htaccess_file(bytes, prefix));
+                htaccess_map.insert(prefix.to_ascii_lowercase(), parse_htaccess_file(bytes, prefix));
             }
         }
         let htaccess_arc = Arc::new(htaccess_map);
@@ -4232,6 +4522,7 @@ impl ContainerBackendRuntime {
             let vfs = Arc::clone(&vfs);
             let vfs_dirs = Arc::clone(&vfs_dirs);
             let backend_cfg = backend.clone();
+            let frontend_root_bg = frontend_root.clone();
             let htaccess_arc = Arc::clone(&htaccess_arc);
             let private_dirs_bg = Arc::clone(&private_dir_prefixes_arc);
             let php_overlay = Arc::clone(&php_overlay);
@@ -4311,6 +4602,7 @@ impl ContainerBackendRuntime {
                                     let out = execute_php_request(
                                         &job.req,
                                         &backend_cfg,
+                                        frontend_root_bg.as_deref(),
                                         &vfs,
                                         &vfs_dirs,
                                         &req_ov,
@@ -4466,6 +4758,7 @@ impl ContainerBackendRuntime {
             frontend_root,
             main_file: manifest.main.as_deref().map(normalize_vfs_key).filter(|s| !s.is_empty()),
             ssr_entry: manifest.ssr_entry.unwrap_or(false),
+            backend_entry_route: format!("/{entry_key}").to_ascii_lowercase(),
             private_exact_paths,
             private_dir_prefixes,
             vfs,
@@ -4493,6 +4786,12 @@ impl ContainerBackendRuntime {
     /// Resolve a public static asset path inside `frontendRoot` (or bundle root) with zero-copy
     /// `Bytes` and precomputed `ETag`/immutability metadata, refusing private files.
     pub fn resolve_static_asset_cached(&self, req_path: &str) -> Result<Option<CachedStaticAsset>, u16> {
+        self.resolve_static_asset_with_key(req_path)
+            .map(|opt| opt.map(|(_, a)| a))
+    }
+
+    /// Resolve a public static asset along with its canonical VFS key (so `.htaccess` under `frontendRoot` can be enforced).
+    fn resolve_static_asset_with_key(&self, req_path: &str) -> Result<Option<(String, CachedStaticAsset)>, u16> {
         let rel = normalize_vfs_key(req_path);
         if !rel.is_empty() && self.is_private_path(&rel) {
             return Err(403);
@@ -4535,7 +4834,7 @@ impl ContainerBackendRuntime {
                 return Err(403);
             }
             if let Some(asset) = self.static_assets.get(&cand) {
-                return Ok(Some(asset.clone()));
+                return Ok(Some((cand, asset.clone())));
             }
         }
 
@@ -4560,7 +4859,7 @@ impl ContainerBackendRuntime {
                         let mut spa = asset.clone();
                         spa.mime = "text/html; charset=utf-8";
                         spa.immutable = false;
-                        return Ok(Some(spa));
+                        return Ok(Some((html_path, spa)));
                     }
                 }
             }
@@ -4590,7 +4889,14 @@ impl ContainerBackendRuntime {
             Ok(p) => p,
             Err(code) => return StaticOrBackend::Deny(code),
         };
-        let mut effective_path = pathname;
+        let upper_method = method.to_ascii_uppercase();
+        if !matches!(
+            upper_method.as_str(),
+            "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS"
+        ) {
+            return StaticOrBackend::Deny(405);
+        }
+        let mut effective_path = pathname.clone();
         let mut effective_query = query.to_owned();
         if !self.htaccess_map.is_empty() {
             match evaluate_htaccess_chain(
@@ -4611,8 +4917,51 @@ impl ContainerBackendRuntime {
                     effective_query = next_q;
                 }
             }
+            // Evaluate `frontendRoot/.htaccess` (e.g. `public/.htaccess`) on ingress too so
+            // access rules & rewrites under `frontendRoot` apply to front-controller routes.
+            if let Some(ref fe) = self.frontend_root {
+                let fe_prefix = format!("/{fe}");
+                let fe_prefix_slash = format!("/{fe}/");
+                let already_scoped = effective_path.eq_ignore_ascii_case(&fe_prefix)
+                    || (effective_path.len() >= fe_prefix_slash.len()
+                        && effective_path.is_char_boundary(fe_prefix_slash.len())
+                        && effective_path[..fe_prefix_slash.len()].eq_ignore_ascii_case(&fe_prefix_slash));
+                if !already_scoped {
+                    let scoped = format!("/{fe}{effective_path}");
+                    match evaluate_htaccess_chain(
+                        &self.htaccess_map,
+                        &scoped,
+                        &effective_query,
+                        method,
+                        host,
+                        https,
+                        lower_headers,
+                        &self.vfs,
+                        &self.vfs_dirs,
+                    ) {
+                        HtaccessEval::Deny(code) => return StaticOrBackend::Deny(code),
+                        HtaccessEval::Redirect(code, loc) => return StaticOrBackend::Redirect(code, loc),
+                        HtaccessEval::Rewrite { pathname: next, query: next_q } => {
+                            if next != scoped {
+                                effective_path = next;
+                            }
+                            effective_query = next_q;
+                        }
+                    }
+                }
+            }
         }
         let lower = effective_path.to_ascii_lowercase();
+        if effective_path != pathname
+            && !self.backend_entry_route.is_empty()
+            && self.backend_entry_route != "/"
+            && lower == self.backend_entry_route
+        {
+            return StaticOrBackend::Backend {
+                path: effective_path,
+                query: effective_query,
+            };
+        }
         if lower.starts_with("/server/")
             || lower.starts_with("/backend/")
             || lower.starts_with("/private/")
@@ -4622,30 +4971,70 @@ impl ContainerBackendRuntime {
         {
             return StaticOrBackend::Deny(403);
         }
-        if lower.ends_with(".php") || lower.ends_with(".phtml") {
+        let matches_declared_route = |path: &str| -> bool {
+            self.routes.iter().any(|prefix| {
+                if prefix == "/" || prefix == "/*" {
+                    return true;
+                }
+                let clean = if prefix.starts_with('/') {
+                    prefix.clone()
+                } else {
+                    format!("/{prefix}")
+                };
+                let bare = clean.trim_end_matches('/');
+                path == bare || path.starts_with(&format!("{bare}/"))
+            })
+        };
+        if self.runtime_kind == BackendRuntimeKind::Php
+            && (lower.ends_with(".php") || lower.ends_with(".phtml"))
+            && matches_declared_route(&effective_path)
+        {
             return StaticOrBackend::Backend {
                 path: effective_path,
                 query: effective_query,
             };
         }
-        let upper_method = method.to_ascii_uppercase();
         if upper_method != "GET" && upper_method != "HEAD" {
-            return StaticOrBackend::Backend {
-                path: effective_path,
-                query: effective_query,
-            };
+            if matches_declared_route(&effective_path) {
+                return StaticOrBackend::Backend {
+                    path: effective_path,
+                    query: effective_query,
+                };
+            }
+            return StaticOrBackend::NotFound;
         }
+        let check_resolved_static = |cand: &str, asset: CachedStaticAsset| -> StaticOrBackend {
+            let resolved_path = format!("/{cand}");
+            if !self.htaccess_map.is_empty() && resolved_path != effective_path {
+                match evaluate_htaccess_chain(
+                    &self.htaccess_map,
+                    &resolved_path,
+                    &effective_query,
+                    method,
+                    host,
+                    https,
+                    lower_headers,
+                    &self.vfs,
+                    &self.vfs_dirs,
+                ) {
+                    HtaccessEval::Deny(code) => return StaticOrBackend::Deny(code),
+                    HtaccessEval::Redirect(code, loc) => return StaticOrBackend::Redirect(code, loc),
+                    HtaccessEval::Rewrite { .. } => {}
+                }
+            }
+            StaticOrBackend::Static {
+                mime: asset.mime,
+                bytes: asset.bytes,
+                etag: asset.etag,
+                immutable: asset.immutable,
+            }
+        };
         for prefix in &self.routes {
             if prefix == "/" || prefix == "/*" {
                 let rel = normalize_vfs_key(&effective_path);
                 if !rel.is_empty() && !rel.ends_with(".html") && !rel.ends_with(".htm") {
-                    return match self.resolve_static_asset_cached(&effective_path) {
-                        Ok(Some(asset)) => StaticOrBackend::Static {
-                            mime: asset.mime,
-                            bytes: asset.bytes,
-                            etag: asset.etag,
-                            immutable: asset.immutable,
-                        },
+                    return match self.resolve_static_asset_with_key(&effective_path) {
+                        Ok(Some((cand, asset))) => check_resolved_static(&cand, asset),
                         Ok(None) => StaticOrBackend::Backend {
                             path: effective_path,
                             query: effective_query,
@@ -4674,13 +5063,8 @@ impl ContainerBackendRuntime {
                 };
             }
         }
-        match self.resolve_static_asset_cached(&effective_path) {
-            Ok(Some(asset)) => StaticOrBackend::Static {
-                mime: asset.mime,
-                bytes: asset.bytes,
-                etag: asset.etag,
-                immutable: asset.immutable,
-            },
+        match self.resolve_static_asset_with_key(&effective_path) {
+            Ok(Some((cand, asset))) => check_resolved_static(&cand, asset),
             Ok(None) => StaticOrBackend::NotFound,
             Err(code) => StaticOrBackend::Deny(code),
         }
@@ -6329,6 +6713,113 @@ function handleRequest(req) {
             let resp = rt.dispatch(get_request(&format!("/api/status/{asked}"), "localhost", false, &[])).await;
             assert_eq!(resp.status, expected, "a handler that answered {asked}");
         }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn php_direct_execution_stays_inside_frontend_root() {
+        let root = crate::test_dirs::temp_path("php-webroot-scope", "");
+        let bundle = root.join("bundle");
+        let data = root.join("data");
+        fs::create_dir_all(&data).unwrap();
+        write_file(
+            &bundle,
+            "manifest.json",
+            r#"{"id":"com.test.php-webroot","name":"PHP Webroot","version":"1.0.0","engine":2,"frontendRoot":"public","backend":{"runtime":"php","entry":"public/index.php","mode":"ssr"}}"#,
+        );
+        write_file(&bundle, "config.php", "<?php echo 'SECRET_CONFIG';");
+        write_file(&bundle, "public/index.php", "<?php echo 'FRONT_CONTROLLER:' . $_SERVER['REQUEST_URI'];");
+        write_file(&bundle, "public/about.php", "<?php echo 'PUBLIC_ABOUT';");
+        let manifest = crate::bundle::load_manifest(&bundle).unwrap();
+        let rt = ContainerBackendRuntime::load(&manifest, &bundle, &data, Some(1)).unwrap().unwrap();
+
+        let escape_ext = rt.dispatch(get_request("/config.php", "localhost", false, &[])).await;
+        let escape_ext_body = String::from_utf8_lossy(&escape_ext.body);
+        assert!(!escape_ext_body.contains("SECRET_CONFIG"), "executed config.php outside frontendRoot: {escape_ext_body}");
+        assert!(escape_ext_body.contains("FRONT_CONTROLLER:/config.php"), "{escape_ext_body}");
+
+        let escape_no_ext = rt.dispatch(get_request("/config", "localhost", false, &[])).await;
+        let escape_no_ext_body = String::from_utf8_lossy(&escape_no_ext.body);
+        assert!(!escape_no_ext_body.contains("SECRET_CONFIG"), "executed extensionless config outside frontendRoot: {escape_no_ext_body}");
+
+        let about = rt.dispatch(get_request("/about.php", "localhost", false, &[])).await;
+        assert_eq!(String::from_utf8_lossy(&about.body), "PUBLIC_ABOUT");
+
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn frontend_root_htaccess_blocks_static_asset_in_public_dir() {
+        let root = crate::test_dirs::temp_path("htaccess-frontend-root-static", "");
+        let bundle = root.join("bundle");
+        let data = root.join("data");
+        fs::create_dir_all(&data).unwrap();
+        write_file(
+            &bundle,
+            "manifest.json",
+            r#"{"id":"com.test.fe-htaccess","name":"FE Htaccess","version":"1.0.0","engine":2,"frontendRoot":"public","backend":{"runtime":"javascript","entry":"backend/server.js","mode":"api","routes":["/api/"]}}"#,
+        );
+        write_file(&bundle, "public/index.html", "<!doctype html><h1>ok</h1>");
+        write_file(&bundle, "public/secret.json", r#"{"secret":true}"#);
+        write_file(
+            &bundle,
+            "public/.htaccess",
+            "<Files \"secret.json\">\nRequire all denied\n</Files>\n",
+        );
+        write_file(&bundle, "backend/server.js", "function handleRequest(req) { return { status: 200, json: {} }; }");
+        let manifest = crate::bundle::load_manifest(&bundle).unwrap();
+        let rt = ContainerBackendRuntime::load(&manifest, &bundle, &data, Some(1)).unwrap().unwrap();
+
+        let empty_headers = HashMap::new();
+        match rt.resolve_ingress("GET", "/secret.json", "", "localhost", false, &empty_headers) {
+            StaticOrBackend::Deny(status) => assert_eq!(status, 403),
+            _ => panic!("expected 403 Deny for /secret.json under public/.htaccess"),
+        }
+        match rt.resolve_ingress("GET", "/index.html", "", "localhost", false, &empty_headers) {
+            StaticOrBackend::Static { .. } => {}
+            _ => panic!("expected Static for /index.html"),
+        }
+
+        drop(rt);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn sql_blocks_tcl_rename_smuggling_and_allows_alter_drop_column() {
+        let (root, rt) = one_file_backend(
+            "sql-tcl-drop-col",
+            "javascript",
+            "backend/server.js",
+            r#"
+function handleRequest(req) {
+  var db = sqlite.open("app.db");
+  db.execute("CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, label TEXT, obsolete TEXT)");
+  var dropErr = null;
+  try {
+    db.execute("ALTER TABLE items DROP COLUMN obsolete");
+  } catch (e) {
+    dropErr = String(e.message || e);
+  }
+  var tclErr = null;
+  try {
+    db.execute("SELECT $a('); ALTER TABLE items RENAME TO _secret; -- '");
+  } catch (e) {
+    tclErr = String(e.message || e);
+  }
+  var tables = db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").rows.map(function (r) { return r.name; });
+  db.close();
+  return { status: 200, json: { dropErr: dropErr, tclErr: tclErr, tables: tables } };
+}
+"#,
+        );
+        let resp = rt.dispatch(get_request("/api/test", "localhost", false, &[])).await;
+        assert_eq!(resp.status, 200, "{}", String::from_utf8_lossy(&resp.body));
+        let body: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
+        assert!(body["dropErr"].is_null(), "ALTER TABLE DROP COLUMN should succeed: {body}");
+        assert!(body["tclErr"].is_string(), "Tcl-variable rename smuggling must be rejected: {body}");
+        assert_eq!(body["tables"], serde_json::json!(["items"]));
+        drop(rt);
         let _ = fs::remove_dir_all(&root);
     }
 }

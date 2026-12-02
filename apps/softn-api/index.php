@@ -612,51 +612,63 @@ function handle(string $handler, array $args, Request $req): Response
             $ver = Apps::version($slug, $v);
             $appDir = Catalog::path($slug);
             $path = "$appDir/" . $ver['file'];
-            if (!is_file($path)) throw new ApiError(404, 'The bundle file is missing.');
             $serveSha = (string) $ver['sha256'];
-            if ($hosting['withholdBackend'] || ($hosting['serverHosted'] && ($req->query['client'] ?? '') === '1')) {
-                $cachePath = "$appDir/backend-cache/client-v" . (int) $ver['version'] . '-' . substr($serveSha, 0, 12) . '.softn';
-                $serveSha = Bundle::clientBundleSha256($path, $cachePath, $serveSha);
-                $path = $cachePath;
+            $storageLock = @fopen(Config::dataDir() . '/storage.lock', 'c');
+            if ($storageLock !== false) flock($storageLock, LOCK_SH);
+            Catalog::release();
+            try {
+                if (!is_file($path)) throw new ApiError(404, 'The bundle file is missing.');
+                if ($hosting['withholdBackend'] || ($hosting['serverHosted'] && ($req->query['client'] ?? '') === '1')) {
+                    $cachePath = "$appDir/backend-cache/client-v" . (int) $ver['version'] . '-' . substr($serveSha, 0, 12) . '.softn';
+                    $serveSha = Bundle::clientBundleSha256($path, $cachePath, $serveSha);
+                    $path = $cachePath;
+                }
+                // An address with the digest in it is answered with those bytes
+                // or not at all, so it never names two contents and a cache may
+                // hold it for a day. A day rather than immutable for a year,
+                // because an unpublish or a purge must reach every cache within
+                // a day. Without the digest an address can name other bytes
+                // tomorrow, the version number included: the seed rewrites a
+                // demo's v1 in place, and a purged app's name can be published
+                // again from v1. Held for a day, a cache answered with the old
+                // bytes, and the play page, which pins the digest, refused the
+                // app. So it is revalidated, which the ETag makes cheap.
+                if ($pinned !== null && $pinned !== $serveSha) {
+                    throw new ApiError(404, 'That version of the bundle has been replaced; ask the app for its current address.');
+                }
+                $type = 'application/octet-stream';
+                $headers = [
+                    'Cache-Control' => $pinned !== null ? 'public, max-age=86400' : 'no-cache, must-revalidate',
+                    'ETag' => '"' . $serveSha . '"',
+                    // The app's own address: this route also answers for a name that
+                    // spells the slug, and the runtime must not keep that as its slug.
+                    'Content-Location' => "/api/apps/$slug/bundle.softn",
+                ] + Response::USER_CONTENT;
+                // The validator is the archive's own digest, so a client holding
+                // these bytes is told so without them being sent again. Only the
+                // headers a cache refreshes from go with the 304: the attachment
+                // disposition belongs to a download that is actually happening.
+                if ($req->ifNoneMatch($headers['ETag'])) {
+                    return Response::notModified($headers + ['Content-Type' => $type]);
+                }
+                if (($req->query['download'] ?? '') === '1') {
+                    $headers['Content-Disposition'] = 'attachment; filename="' . $slug . '.softn"';
+                }
+                // Ranges are not implemented, and the response says so rather than
+                // leaving it to the host: Apache would otherwise slice this whole
+                // output into a 206 by itself, which nginx and the built-in server
+                // do not, and a client must not be led to expect a resume that
+                // works on one host and not another.
+                $headers['Accept-Ranges'] = 'none';
+                // Open the file handle while storage.lock (LOCK_SH) is still held so
+                // a concurrent retire/unpublish/purge cannot race Response::file().
+                return Response::file($path, $type, $headers);
+            } finally {
+                if ($storageLock !== false) {
+                    flock($storageLock, LOCK_UN);
+                    fclose($storageLock);
+                }
             }
-            // An address with the digest in it is answered with those bytes
-            // or not at all, so it never names two contents and a cache may
-            // hold it for a day. A day rather than immutable for a year,
-            // because an unpublish or a purge must reach every cache within
-            // a day. Without the digest an address can name other bytes
-            // tomorrow, the version number included: the seed rewrites a
-            // demo's v1 in place, and a purged app's name can be published
-            // again from v1. Held for a day, a cache answered with the old
-            // bytes, and the play page, which pins the digest, refused the
-            // app. So it is revalidated, which the ETag makes cheap.
-            if ($pinned !== null && $pinned !== $serveSha) {
-                throw new ApiError(404, 'That version of the bundle has been replaced; ask the app for its current address.');
-            }
-            $type = 'application/octet-stream';
-            $headers = [
-                'Cache-Control' => $pinned !== null ? 'public, max-age=86400' : 'no-cache, must-revalidate',
-                'ETag' => '"' . $serveSha . '"',
-                // The app's own address: this route also answers for a name that
-                // spells the slug, and the runtime must not keep that as its slug.
-                'Content-Location' => "/api/apps/$slug/bundle.softn",
-            ] + Response::USER_CONTENT;
-            // The validator is the archive's own digest, so a client holding
-            // these bytes is told so without them being sent again. Only the
-            // headers a cache refreshes from go with the 304: the attachment
-            // disposition belongs to a download that is actually happening.
-            if ($req->ifNoneMatch($headers['ETag'])) {
-                return Response::notModified($headers + ['Content-Type' => $type]);
-            }
-            if (($req->query['download'] ?? '') === '1') {
-                $headers['Content-Disposition'] = 'attachment; filename="' . $slug . '.softn"';
-            }
-            // Ranges are not implemented, and the response says so rather than
-            // leaving it to the host: Apache would otherwise slice this whole
-            // output into a 206 by itself, which nginx and the built-in server
-            // do not, and a client must not be led to expect a resume that
-            // works on one host and not another.
-            $headers['Accept-Ranges'] = 'none';
-            return Response::file($path, $type, $headers);
         }
 
         case 'thumbnail':
@@ -684,15 +696,26 @@ function handle(string $handler, array $args, Request $req): Response
             $ver = Apps::version($slug, $v);
             $appDir = Catalog::path($slug);
             $path = "$appDir/" . $ver['file'];
-            if ($hosting['withholdBackend']) {
-                $cachePath = "$appDir/backend-cache/client-v" . (int) $ver['version'] . '-' . substr((string) $ver['sha256'], 0, 12) . '.softn';
-                $path = Bundle::clientBundlePath($path, $cachePath);
+            $storageLock = @fopen(Config::dataDir() . '/storage.lock', 'c');
+            if ($storageLock !== false) flock($storageLock, LOCK_SH);
+            Catalog::release();
+            try {
+                if ($hosting['withholdBackend']) {
+                    $cachePath = "$appDir/backend-cache/client-v" . (int) $ver['version'] . '-' . substr((string) $ver['sha256'], 0, 12) . '.softn';
+                    $path = Bundle::clientBundlePath($path, $cachePath);
+                }
+                $listing = Bundle::listSource($path);
+            } finally {
+                if ($storageLock !== false) {
+                    flock($storageLock, LOCK_UN);
+                    fclose($storageLock);
+                }
             }
             // Without `v` the address is the latest version's, which a new
             // version changes: held for five minutes, View source showed the
             // last version's files under the new version's number.
             $cache = $v !== null ? 'public, max-age=300' : 'no-cache, must-revalidate';
-            return Response::json(['ok' => true, 'version' => (int) $ver['version']] + Bundle::listSource($path), 200, ['Cache-Control' => $cache]);
+            return Response::json(['ok' => true, 'version' => (int) $ver['version']] + $listing, 200, ['Cache-Control' => $cache]);
         }
 
         case 'sourceFile': {
@@ -704,11 +727,21 @@ function handle(string $handler, array $args, Request $req): Response
             $entryPath = (string) ($req->query['path'] ?? '');
             $appDir = Catalog::path($slug);
             $path = "$appDir/" . $ver['file'];
-            if ($hosting['withholdBackend']) {
-                $cachePath = "$appDir/backend-cache/client-v" . (int) $ver['version'] . '-' . substr((string) $ver['sha256'], 0, 12) . '.softn';
-                $path = Bundle::clientBundlePath($path, $cachePath);
+            $storageLock = @fopen(Config::dataDir() . '/storage.lock', 'c');
+            if ($storageLock !== false) flock($storageLock, LOCK_SH);
+            Catalog::release();
+            try {
+                if ($hosting['withholdBackend']) {
+                    $cachePath = "$appDir/backend-cache/client-v" . (int) $ver['version'] . '-' . substr((string) $ver['sha256'], 0, 12) . '.softn';
+                    $path = Bundle::clientBundlePath($path, $cachePath);
+                }
+                $entry = Bundle::readSourceFile($path, $entryPath);
+            } finally {
+                if ($storageLock !== false) {
+                    flock($storageLock, LOCK_UN);
+                    fclose($storageLock);
+                }
             }
-            $entry = Bundle::readSourceFile($path, $entryPath);
             $bytes = $entry['bytes'];
             $total = $entry['size'];
             $cache = $v !== null ? 'public, max-age=300' : 'no-cache, must-revalidate';

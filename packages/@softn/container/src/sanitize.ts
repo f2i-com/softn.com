@@ -139,7 +139,7 @@ function isPrivateOrLocalIpv4(v4: [number, number, number, number]): boolean {
   );
 }
 
-function isPrivateOrLocalHost(hostname: string): boolean {
+export function isPrivateOrLocalHost(hostname: string): boolean {
   if (
     hostname === 'localhost' ||
     hostname.endsWith('.localhost') ||
@@ -298,6 +298,7 @@ export function isExternalUrlAllowed(
     if (cleanRule.startsWith('*.')) {
       if (isPrivate || isEmbeddingHost) return false;
       const suffix = cleanRule.slice(2);
+      if (!suffix.includes('.')) return false;
       return hostname === suffix || hostname.endsWith(`.${suffix}`);
     }
     return cleanRule === hostname;
@@ -371,19 +372,36 @@ export function isSafeSvgDataUrl(raw: string): boolean {
   if (commaIdx < 0) return false;
   const header = trimmed.slice(0, commaIdx).toLowerCase();
   const payload = trimmed.slice(commaIdx + 1);
-  if (!header.startsWith('data:image/svg+xml')) return false;
+  const headerParts = header.split(';').map((p) => p.trim()).filter(Boolean);
+  if (headerParts[0] !== 'data:image/svg+xml') return false;
+  let isBase64 = false;
+  for (let i = 1; i < headerParts.length; i++) {
+    const part = headerParts[i];
+    if (part === 'base64') {
+      isBase64 = true;
+    } else if (/^(?:charset=)?(?:"?utf-?8"?)$/i.test(part)) {
+      // UTF-8 only (including ubiquitous `;utf8` shorthand); reject UTF-16 or arbitrary charsets
+    } else {
+      return false;
+    }
+  }
   let decoded: string;
   try {
-    if (header.split(';').some((p) => p.trim() === 'base64')) {
+    if (isBase64) {
       const bin = atob(payload.replace(/\s+/g, ''));
       if (bin.length > 2 * 1024 * 1024) return false;
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      decoded = new TextDecoder().decode(bytes);
+      // Reject UTF-16 BOMs or invalid UTF-8 byte sequences
+      if (bytes.length >= 2 && ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff))) {
+        return false;
+      }
+      decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     } else {
       decoded = decodeURIComponent(payload);
     }
   } catch {
+    if (isBase64) return false;
     try {
       decoded = payload.replace(/%([0-9a-fA-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
     } catch {
@@ -404,10 +422,13 @@ export function isSafeSvgDataUrl(raw: string): boolean {
   const compact = lower.replace(/[\u0000-\u001f\u007f]/g, '');
   // eslint-disable-next-line no-control-regex -- strip control/tab/newline splits
   const compactCss = cssLower.replace(/[\u0000-\u001f\u007f]/g, '');
-  if (/<\/?(?:[a-z0-9_-]+:)?(?:script|foreignobject|iframe|object|embed|feimage|set|animate|animatemotion|animatetransform)\b/i.test(lower)) {
+  const forbiddenTagRe =
+    /<\/?(?:[a-z0-9_-]+:)?(?:script|foreignobject|iframe|object|embed|feimage|use|image|style|handler|set|animate[a-z]*)\b|<!(?:doctype|entity)\b|<\?xml-stylesheet\b/i;
+  if (forbiddenTagRe.test(lower) || forbiddenTagRe.test(compact)) {
     return false;
   }
-  if (/(?:^|[^a-z0-9_-])on[a-z]+\s*=/i.test(lower)) return false;
+  const eventHandlerRe = /(?:^|[^a-z0-9_-])on[a-z]+\s*=/i;
+  if (eventHandlerRe.test(lower) || eventHandlerRe.test(compact)) return false;
   const hasDanger = (s: string) =>
     /(?:^|[^a-z0-9_-])url\(\s*['"]?(?!#)/i.test(s) ||
     s.includes('@import') ||
@@ -805,7 +826,16 @@ function currentViewport(): ViewportTuple {
 function stylesheetMedia(el: Element): string {
   const media = (el.getAttribute('media') ?? '').trim();
   if (!media || /^all$/i.test(media) || el.hasAttribute('onload')) return '';
-  return /^[\w\s(),:./<>=+-]+$/.test(media) ? media : '';
+  if (!/^[\w\s(),:./<>=+-]+$/.test(media)) return '';
+  let depth = 0;
+  for (let i = 0; i < media.length; i++) {
+    if (media[i] === '(') depth++;
+    else if (media[i] === ')') {
+      depth--;
+      if (depth < 0) return '';
+    }
+  }
+  return depth === 0 ? media : '';
 }
 
 /** `css` applied only to `media` ('' for all media). */

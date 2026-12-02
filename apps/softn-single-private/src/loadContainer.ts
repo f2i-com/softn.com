@@ -32,15 +32,22 @@ export async function loadServedContainerApplication(
   const { raw: _manifest, ...app } = await assembleContainerApplication({
     textFiles,
     readManifest: () => {
+      const rawM = pack.manifest as unknown as Record<string, unknown>;
       const feRoot =
-        typeof (pack.manifest as unknown as Record<string, unknown>).frontendRoot === 'string'
-          ? String((pack.manifest as unknown as Record<string, unknown>).frontendRoot)
+        typeof rawM.frontendRoot === 'string'
+          ? String(rawM.frontendRoot)
               .replace(/\\/g, '/')
               .replace(/^\/+|\/+$/g, '')
           : '';
+      const isRemoteSsr =
+        backendUrl !== undefined &&
+        Boolean(rawM.backendRouting && typeof rawM.backendRouting === 'object' && (rawM.backendRouting as { mode?: unknown }).mode === 'ssr');
       return normalizeManifest<BundleManifest>(
         pack.manifest,
-        (path) => textFiles.has(path) || (feRoot !== '' && textFiles.has(`${feRoot}/${path.replace(/^\/+/, '')}`))
+        (path) =>
+          textFiles.has(path) ||
+          (feRoot !== '' && textFiles.has(`${feRoot}/${path.replace(/^\/+/, '')}`)) ||
+          (isRemoteSsr && path === pack.manifest.main)
       );
     },
     sidecar: pack.declared !== null ? () => Promise.resolve(pack.declared) : undefined,

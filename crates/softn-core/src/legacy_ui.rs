@@ -53,7 +53,6 @@ struct CompileCollector {
     /// Map visited `.ui` path -> first compiled component name so aliased imports delegate
     visited_ui_comp: BTreeMap<String, String>,
     visited_logic: BTreeSet<String>,
-    bind_vars: BTreeSet<String>,
     python_files: Vec<String>,
     diagnostics: Vec<String>,
 }
@@ -186,7 +185,6 @@ pub fn compile_legacy_ui(
         visited_ui: BTreeSet::new(),
         visited_ui_comp: BTreeMap::new(),
         visited_logic: BTreeSet::new(),
-        bind_vars: BTreeSet::new(),
         python_files: Vec::new(),
         diagnostics: Vec::new(),
     };
@@ -210,7 +208,6 @@ pub fn compile_legacy_ui(
     }
 
     let root_nodes = process_ui_file(ui_source, ui_path, archive, &mut col);
-    collect_bind_vars(&root_nodes, &mut col.bind_vars);
 
     let comp_names: BTreeSet<String> = col.components.keys().cloned().collect();
     let root_expr = emit_nodes_expr(&root_nodes, &comp_names);
@@ -223,18 +220,6 @@ pub fn compile_legacy_ui(
         }
         comp_defs.push_str(&format!(
             "function __ui_comp_{name}(__props) {{\n  const props = __props || {{}};\n  const children = props.children != null ? props.children : null;\n  return {body_expr};\n}}\n"
-        ));
-    }
-
-    // Emit top-level `:bind={varName}` setters (only simple identifiers; member/loop bindings are emitted inline)
-    let mut binders = String::new();
-    for var in &col.bind_vars {
-        if !is_valid_js_ident(var) {
-            continue;
-        }
-        binders.push_str(&format!(
-            "  {}: function(__v) {{ {var} = __v; }},\n",
-            serde_json::to_string(var).unwrap()
         ));
     }
 
@@ -316,15 +301,23 @@ function __syncData() {{
 
 __syncData();
 
-const __bindSetters = {{
-{binders}}};
-
 const __uiPrev = [];
 function __captureUiState() {{
 {ui_capture_lines}}}
 function __syncUiStateDirty() {{
   let __d = false;
 {ui_dirty_checks}  return __d;
+}}
+
+function __safeRenderUi() {{
+  try {{ __renderUi(); }} catch (_) {{}}
+}}
+function __formatHandlerErr(fnName, __err) {{
+  const __msg = (__err && __err.message) ? __err.message : String(__err);
+  if (__msg.indexOf('failed in ') === 0) return __err instanceof Error ? __err : new Error(__msg);
+  const __e = new Error('failed in ' + (fnName || 'handler') + ': ' + __msg);
+  if (__err && __err.stack) {{ try {{ __e.stack = __err.stack; }} catch (_) {{}} }}
+  return __e;
 }}
 
 function __wrapEv(fn) {{
@@ -334,12 +327,10 @@ function __wrapEv(fn) {{
     try {{
       __r = fn.apply(this, arguments);
     }} catch (__err) {{
-      __renderUi();
-      const __fnName = fn.name || 'handler';
-      const __msg = (__err && __err.message) ? __err.message : String(__err);
-      throw new Error(__msg.indexOf('failed in ') === 0 ? __msg : ('failed in ' + __fnName + ': ' + __msg));
+      __safeRenderUi();
+      throw __formatHandlerErr(fn.name, __err);
     }}
-    if (__r && typeof __r.then === 'function') __r.finally(__renderUi);
+    if (__r && typeof __r.then === 'function') __r.then(__safeRenderUi, __safeRenderUi);
     __renderUi();
     return __r;
   }};
@@ -351,16 +342,18 @@ function __invokeHandler(fnOrResult, ev) {{
     try {{
       __r = fnOrResult(ev);
     }} catch (__err) {{
-      __renderUi();
-      const __fnName = fnOrResult.name || 'handler';
-      const __msg = (__err && __err.message) ? __err.message : String(__err);
-      throw new Error(__msg.indexOf('failed in ') === 0 ? __msg : ('failed in ' + __fnName + ': ' + __msg));
+      __safeRenderUi();
+      throw __formatHandlerErr(fnOrResult.name, __err);
     }}
   }}
   if (__r && typeof __r.then === 'function') {{
-    __r.finally(__renderUi);
+    __r.then(__safeRenderUi, __safeRenderUi);
   }}
   __renderUi();
+}}
+
+function __renderMoveUi() {{
+{move_fallback}
 }}
 
 function __invokeMoveHandler(fnOrResult, ev) {{
@@ -369,14 +362,12 @@ function __invokeMoveHandler(fnOrResult, ev) {{
     try {{
       __r = fnOrResult(ev);
     }} catch (__err) {{
-      {move_fallback}
-      const __fnName = fnOrResult.name || 'handler';
-      const __msg = (__err && __err.message) ? __err.message : String(__err);
-      throw new Error(__msg.indexOf('failed in ') === 0 ? __msg : ('failed in ' + __fnName + ': ' + __msg));
+      try {{ __renderMoveUi(); }} catch (_) {{}}
+      throw __formatHandlerErr(fnOrResult.name, __err);
     }}
   }}
   if (__r && typeof __r.then === 'function') {{
-    __r.finally(__renderUi);
+    __r.then(__safeRenderUi, __safeRenderUi);
   }}
 {move_fallback}
 }}
@@ -419,7 +410,7 @@ if (typeof db.subscribe === 'function') {{
 if (typeof _init === 'function') {{
   try {{
     const __initRes = _init();
-    if (__initRes && typeof __initRes.then === 'function') __initRes.finally(__renderUi);
+    if (__initRes && typeof __initRes.then === 'function') __initRes.then(__safeRenderUi, __safeRenderUi);
   }} catch (e) {{ console.error('[SoftN v1 _init]', e); }}
 }}
 __renderUi();
@@ -718,11 +709,15 @@ fn extract_top_level_declared_vars(logic: &str, include_const_and_fn: bool) -> B
                         continue;
                     }
                     if decl_brace == 0 && decl_paren == 0 && decl_bracket == 0 {
-                        if c == b';' || c == b'\n' {
+                        if c == b';' || (c == b'\n' && !expect_ident) {
                             i += 1;
                             break;
                         }
                         if expect_ident {
+                            if c == b'\n' {
+                                i += 1;
+                                continue;
+                            }
                             if is_ident_start(c) {
                                 let ns = i;
                                 while i < len && is_ident_char(bytes[i]) {
@@ -731,8 +726,13 @@ fn extract_top_level_declared_vars(logic: &str, include_const_and_fn: bool) -> B
                                 vars.insert(logic[ns..i].to_string());
                                 expect_ident = false;
                                 continue;
+                            } else if c == b'{' || c == b'[' {
+                                // Collect top-level (and nested) destructured binding identifiers
+                                // (`const { audio, a: { b = "x,y" } } = ...`, `let [x, [y]] = ...`)
+                                i = collect_destructured_bindings(logic, i, &mut vars);
+                                expect_ident = false;
+                                continue;
                             } else {
-                                // Destructuring (`let [a, b] = ...`) — bail out safely
                                 break;
                             }
                         }
@@ -761,8 +761,323 @@ fn extract_top_level_declared_vars(logic: &str, include_const_and_fn: bool) -> B
     vars
 }
 
+fn skip_js_string_or_comment(bytes: &[u8], i: usize) -> Option<usize> {
+    let len = bytes.len();
+    if i >= len {
+        return None;
+    }
+    let b = bytes[i];
+    if b == b'"' || b == b'\'' || b == b'`' {
+        let mut p = i + 1;
+        while p < len {
+            if bytes[p] == b'\\' {
+                p = (p + 2).min(len);
+            } else if bytes[p] == b {
+                return Some(p + 1);
+            } else {
+                p += 1;
+            }
+        }
+        return Some(len);
+    }
+    if b == b'/' && i + 1 < len {
+        if bytes[i + 1] == b'/' {
+            let mut p = i + 2;
+            while p < len && bytes[p] != b'\n' {
+                p += 1;
+            }
+            return Some(p);
+        }
+        if bytes[i + 1] == b'*' {
+            let mut p = i + 2;
+            while p + 1 < len && !(bytes[p] == b'*' && bytes[p + 1] == b'/') {
+                p += 1;
+            }
+            return Some(if p + 1 < len { p + 2 } else { len });
+        }
+    }
+    None
+}
+
+fn collect_destructured_bindings(logic: &str, start: usize, vars: &mut BTreeSet<String>) -> usize {
+    let bytes = logic.as_bytes();
+    let len = bytes.len();
+    if start >= len {
+        return start;
+    }
+    let open = bytes[start];
+    let close = if open == b'{' { b'}' } else { b']' };
+    let mut i = start + 1;
+    let mut in_key = open == b'{';
+    let mut last_ident: Option<String> = None;
+
+    while i < len {
+        if let Some(next) = skip_js_string_or_comment(bytes, i) {
+            i = next;
+            continue;
+        }
+        let dc = bytes[i];
+        if dc == close {
+            if let Some(id) = last_ident.take() {
+                vars.insert(id);
+            }
+            return i + 1;
+        }
+        if dc == b'{' || dc == b'[' {
+            // Nested object/array destructuring pattern (e.g. `{ svc: { audio } }` or `[[a, b]]`)
+            // or computed property key `[expr]: binding` when in object key position.
+            if open == b'{' && in_key && dc == b'[' {
+                // Skip computed key `[...]` without recording its expression as a binding.
+                let mut bdepth = 1usize;
+                i += 1;
+                while i < len && bdepth > 0 {
+                    if let Some(next) = skip_js_string_or_comment(bytes, i) {
+                        i = next;
+                        continue;
+                    }
+                    if bytes[i] == b'[' {
+                        bdepth += 1;
+                    } else if bytes[i] == b']' {
+                        bdepth -= 1;
+                    }
+                    i += 1;
+                }
+                last_ident = None;
+                continue;
+            }
+            last_ident = None;
+            i = collect_destructured_bindings(logic, i, vars);
+            continue;
+        }
+        if dc == b':' && open == b'{' && in_key {
+            last_ident = None;
+            in_key = false;
+            i += 1;
+            continue;
+        }
+        if dc == b'=' {
+            if let Some(id) = last_ident.take() {
+                vars.insert(id);
+            }
+            // Skip default initializer while honoring strings, comments, and balanced brackets.
+            i += 1;
+            let mut p = 0usize;
+            while i < len {
+                if let Some(next) = skip_js_string_or_comment(bytes, i) {
+                    i = next;
+                    continue;
+                }
+                let ic = bytes[i];
+                if ic == b'(' || ic == b'[' || ic == b'{' {
+                    p += 1;
+                } else if ic == b')' || ic == b']' || ic == b'}' {
+                    if p == 0 && ic == close {
+                        break;
+                    }
+                    p = p.saturating_sub(1);
+                } else if ic == b',' && p == 0 {
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if dc == b',' {
+            if let Some(id) = last_ident.take() {
+                vars.insert(id);
+            }
+            in_key = open == b'{';
+            i += 1;
+            continue;
+        }
+        if is_ident_start(dc) {
+            let ns = i;
+            while i < len && is_ident_char(bytes[i]) {
+                i += 1;
+            }
+            last_ident = Some(logic[ns..i].to_string());
+            continue;
+        }
+        i += 1;
+    }
+    if let Some(id) = last_ident {
+        vars.insert(id);
+    }
+    len
+}
+
 fn logic_declares_var(logic: &str, name: &str) -> bool {
     extract_top_level_declared_vars(logic, true).contains(name)
+}
+
+fn match_raw_block_open(src: &str, pos: usize) -> Option<(&'static str, usize)> {
+    let bytes = &src.as_bytes()[pos..];
+    for tag in ["logic", "style"] {
+        let tlen = tag.len();
+        if bytes.len() > 1 + tlen
+            && bytes[0] == b'<'
+            && bytes[1..1 + tlen].eq_ignore_ascii_case(tag.as_bytes())
+        {
+            let next_b = bytes[1 + tlen];
+            if !next_b.is_ascii_whitespace() && next_b != b'>' && next_b != b'/' {
+                continue;
+            }
+            // Scan to closing `>` of the opening tag, respecting quoted attribute values.
+            let mut i = 1 + tlen;
+            let mut quote: Option<u8> = None;
+            while i < bytes.len() {
+                let b = bytes[i];
+                if let Some(q) = quote {
+                    if b == q {
+                        quote = None;
+                    }
+                } else if b == b'"' || b == b'\'' {
+                    quote = Some(b);
+                } else if b == b'>' {
+                    // Self-closing `<logic src="..." />` has no raw body.
+                    let mut back = i;
+                    while back > 1 + tlen && bytes[back - 1].is_ascii_whitespace() {
+                        back -= 1;
+                    }
+                    if back > 1 + tlen && bytes[back - 1] == b'/' {
+                        return None;
+                    }
+                    return Some((tag, pos + i + 1));
+                }
+                i += 1;
+            }
+        }
+    }
+    None
+}
+
+/// Finds `(close_tag_start, close_tag_end)` for a raw `<logic>` / `<style>` block
+/// while skipping single/double/template strings, JS regex literals, and `//` / `/* ... */`
+/// comments so literals containing `"</logic>"`, `"</style>"`, or quotes never mis-parse the block.
+fn find_raw_block_close_span(src: &str, start: usize, tag: &str) -> Option<(usize, usize)> {
+    let bytes = src.as_bytes();
+    let len = bytes.len();
+    let tlen = tag.len();
+    let is_logic = tag.eq_ignore_ascii_case("logic");
+    let mut i = start;
+    let mut prev_sig: Option<u8> = None;
+    while i + 2 + tlen < len {
+        let b = bytes[i];
+        if b == b'/' && i + 1 < len {
+            if bytes[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(len);
+                continue;
+            }
+            if is_logic && bytes[i + 1] == b'/' {
+                i += 2;
+                while i < len && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if is_logic && can_precede_regex(prev_sig) {
+                if let Some(after_re) = try_skip_regex_literal(bytes, i) {
+                    i = after_re;
+                    prev_sig = Some(b'/');
+                    continue;
+                }
+            }
+        }
+        if b == b'\'' || b == b'"' || (is_logic && b == b'`') {
+            let quote = b;
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(len);
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            prev_sig = Some(quote);
+            continue;
+        }
+        if b == b'<'
+            && bytes[i + 1] == b'/'
+            && bytes[i + 2..i + 2 + tlen].eq_ignore_ascii_case(tag.as_bytes())
+        {
+            let mut j = i + 2 + tlen;
+            while j < len && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < len && bytes[j] == b'>' {
+                return Some((i, j + 1));
+            }
+        }
+        if !b.is_ascii_whitespace() {
+            prev_sig = Some(b);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_raw_block_close(src: &str, start: usize, tag: &str) -> Option<usize> {
+    find_raw_block_close_span(src, start, tag).map(|(_, end)| end)
+}
+
+fn strip_html_comments_preserving_lines(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let bytes = src.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut seg_start = 0usize;
+    while i < len {
+        if bytes[i] == b'<' {
+            // Preserve live `<logic>...</logic>` and `<style>...</style>` blocks verbatim so
+            // strings like `"<!--"` inside JS or CSS never trigger HTML comment stripping.
+            if let Some((tag, body_start)) = match_raw_block_open(src, i) {
+                let end = find_raw_block_close(src, body_start, tag).unwrap_or(len);
+                i = end;
+                continue;
+            }
+            if src[i..].starts_with("<!--") {
+                out.push_str(&src[seg_start..i]);
+                let after_open = i + 4;
+                if let Some(rel_end) = src[after_open..].find("-->") {
+                    for b in bytes[after_open..after_open + rel_end].iter() {
+                        if *b == b'\n' {
+                            out.push('\n');
+                        }
+                    }
+                    i = after_open + rel_end + 3;
+                    seg_start = i;
+                    continue;
+                }
+                for b in bytes[after_open..].iter() {
+                    if *b == b'\n' {
+                        out.push('\n');
+                    }
+                }
+                return out;
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&src[seg_start..]);
+    out
+}
+
+fn splice_preserving_lines(before: &str, removed_len_newlines: usize, after: &str) -> String {
+    let mut out = String::with_capacity(before.len() + removed_len_newlines + after.len());
+    out.push_str(before);
+    for _ in 0..removed_len_newlines {
+        out.push('\n');
+    }
+    out.push_str(after);
+    out
 }
 
 fn process_ui_file(
@@ -771,10 +1086,18 @@ fn process_ui_file(
     archive: Option<&ContainerArchive>,
     col: &mut CompileCollector,
 ) -> Vec<UiNode> {
-    let mut rest = ui_source.to_string();
+    // Strip HTML comments FIRST (preserving newlines) so commented-out <logic>/<data>/<style>/<import>
+    // blocks are never compiled or executed and diagnostic line numbers stay exact.
+    let mut rest = strip_html_comments_preserving_lines(ui_source);
 
     // 1. Extract `<logic src="..." />` and inline `<logic>...</logic>`
     while let Some((before, (attrs, body), after)) = extract_tag_block(&rest, "logic") {
+        let removed_nl = rest.len()
+            .saturating_sub(before.len() + after.len());
+        let nl_count = rest.as_bytes()[before.len()..before.len() + removed_nl]
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count();
         let lang_is_python = extract_attr(&attrs, "lang")
             .or_else(|| extract_attr(&attrs, "type"))
             .is_some_and(|l| l.eq_ignore_ascii_case("python") || l.eq_ignore_ascii_case("py") || l.eq_ignore_ascii_case("text/python"));
@@ -807,11 +1130,16 @@ fn process_ui_file(
                 col.logic_code.push('\n');
             }
         }
-        rest = format!("{before}{after}");
+        rest = splice_preserving_lines(&before, nl_count, &after);
     }
 
     // 2. Extract `<data>...</data>` collection declarations
     while let Some((before, (_attrs, body), after)) = extract_tag_block(&rest, "data") {
+        let removed_nl = rest.len().saturating_sub(before.len() + after.len());
+        let nl_count = rest.as_bytes()[before.len()..before.len() + removed_nl]
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count();
         let mut scan = body.as_str();
         while let Some(pos) = scan.find("<collection") {
             let tail = &scan[pos..];
@@ -825,14 +1153,19 @@ fn process_ui_file(
             }
             scan = &tail[end.min(tail.len())..];
         }
-        rest = format!("{before}{after}");
+        rest = splice_preserving_lines(&before, nl_count, &after);
     }
 
     // 3. Extract `<style>...</style>`
     while let Some((before, (_attrs, body), after)) = extract_tag_block(&rest, "style") {
+        let removed_nl = rest.len().saturating_sub(before.len() + after.len());
+        let nl_count = rest.as_bytes()[before.len()..before.len() + removed_nl]
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count();
         col.css.push_str(&body);
         col.css.push('\n');
-        rest = format!("{before}{after}");
+        rest = splice_preserving_lines(&before, nl_count, &after);
     }
 
     // 4. Strip `//` single-line comments from template markup (preserving URLs like `https://` & quoted strings)
@@ -841,12 +1174,17 @@ fn process_ui_file(
     // 5. Extract `<import Name from="./path.ui" />` directives recursively!
     let mut local_imports: Vec<(String, String)> = Vec::new();
     while let Some((before, attrs, after)) = extract_import_tag(&rest) {
+        let removed_nl = rest.len().saturating_sub(before.len() + after.len());
+        let nl_count = rest.as_bytes()[before.len()..before.len() + removed_nl]
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count();
         if let Some((comp_name, from_path)) = parse_import_attrs(&attrs) {
             if is_valid_js_ident(&comp_name) {
                 local_imports.push((comp_name, from_path));
             }
         }
-        rest = format!("{before}{after}");
+        rest = splice_preserving_lines(&before, nl_count, &after);
     }
 
     let mut deferred_components: Vec<(String, Vec<UiNode>)> = Vec::new();
@@ -861,7 +1199,6 @@ fn process_ui_file(
                     col.visited_ui_comp.insert(resolved.clone(), comp_name.clone());
                     if let Some(sub_src) = arch.read_text(&resolved).map(str::to_string) {
                         let sub_nodes = process_ui_file(&sub_src, &resolved, archive, col);
-                        collect_bind_vars(&sub_nodes, &mut col.bind_vars);
                         deferred_components.push((comp_name.clone(), sub_nodes));
                     }
                 } else if !col.components.contains_key(&comp_name) {
@@ -1084,7 +1421,31 @@ fn extract_tag_block(src: &str, tag: &str) -> Option<(String, (String, String), 
                 continue;
             }
         }
-        let gt = src[after_name..].find('>')? + after_name;
+        let gt = {
+            let b = src.as_bytes();
+            let mut k = after_name;
+            let mut quote: u8 = 0;
+            let mut found_gt = None;
+            while k < b.len() {
+                let c = b[k];
+                if quote != 0 {
+                    if c == b'\\' && k + 1 < b.len() {
+                        k += 2;
+                        continue;
+                    }
+                    if c == quote {
+                        quote = 0;
+                    }
+                } else if c == b'"' || c == b'\'' {
+                    quote = c;
+                } else if c == b'>' {
+                    found_gt = Some(k);
+                    break;
+                }
+                k += 1;
+            }
+            found_gt?
+        };
         let attrs = src[after_name..gt].trim().to_string();
         if attrs.ends_with('/') {
             let clean_attrs = attrs.trim_end_matches('/').trim().to_string();
@@ -1094,13 +1455,32 @@ fn extract_tag_block(src: &str, tag: &str) -> Option<(String, (String, String), 
                 src[gt + 1..].to_string(),
             ));
         }
-        let close_pat = format!("</{tag}>");
-        let close_pos = lower[gt + 1..].find(&close_pat)? + gt + 1;
+        let (close_pos, close_end) = if tag == "logic" || tag == "style" {
+            find_raw_block_close_span(src, gt + 1, tag)?
+        } else {
+            let close_pat = format!("</{tag}");
+            let mut scan = gt + 1;
+            let mut found = None;
+            while let Some(rel_c) = lower[scan..].find(&close_pat) {
+                let c_pos = scan + rel_c;
+                let mut k = c_pos + close_pat.len();
+                let b = src.as_bytes();
+                while k < b.len() && b[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if k < b.len() && b[k] == b'>' {
+                    found = Some((c_pos, k + 1));
+                    break;
+                }
+                scan = c_pos + close_pat.len();
+            }
+            found?
+        };
         let body = src[gt + 1..close_pos].to_string();
         return Some((
             src[..start].to_string(),
             (attrs, body),
-            src[close_pos + close_pat.len()..].to_string(),
+            src[close_end..].to_string(),
         ));
     }
     None
@@ -1219,6 +1599,48 @@ fn decode_ui_entities(s: &str) -> String {
     out
 }
 
+fn can_precede_regex(prev_sig: Option<u8>) -> bool {
+    matches!(
+        prev_sig,
+        None | Some(b'(' | b'[' | b'{' | b',' | b';' | b':' | b'?' | b'=' | b'!' | b'&' | b'|' | b'^' | b'~' | b'+' | b'-' | b'*' | b'%' | b'<' | b'>')
+    )
+}
+
+fn try_skip_regex_literal(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'/') {
+        return None;
+    }
+    let next = *bytes.get(start + 1)?;
+    if next == b'/' || next == b'*' || next == b'\n' || next == b'\r' {
+        return None;
+    }
+    let mut i = start + 1;
+    let mut in_class = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\n' || b == b'\r' {
+            return None;
+        }
+        if b == b'\\' {
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if b == b'[' {
+            in_class = true;
+        } else if b == b']' {
+            in_class = false;
+        } else if b == b'/' && !in_class {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
 fn is_likely_invalid_js_expr(expr: &str) -> bool {
     let t = expr.trim();
     if t.is_empty() {
@@ -1229,6 +1651,7 @@ fn is_likely_invalid_js_expr(expr: &str) -> bool {
     let mut depth_p = 0i32;
     let mut depth_k = 0i32;
     let mut depth_b = 0i32;
+    let mut prev_sig: Option<u8> = None;
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'"' || b == b'\'' || b == b'`' {
@@ -1249,6 +1672,7 @@ fn is_likely_invalid_js_expr(expr: &str) -> bool {
             if !closed {
                 return true;
             }
+            prev_sig = Some(q);
             continue;
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
@@ -1264,6 +1688,13 @@ fn is_likely_invalid_js_expr(expr: &str) -> bool {
             }
             i = (i + 2).min(bytes.len());
             continue;
+        }
+        if b == b'/' && can_precede_regex(prev_sig) {
+            if let Some(after_re) = try_skip_regex_literal(bytes, i) {
+                i = after_re;
+                prev_sig = Some(b'/');
+                continue;
+            }
         }
         match b {
             b'(' => depth_p += 1,
@@ -1289,6 +1720,9 @@ fn is_likely_invalid_js_expr(expr: &str) -> bool {
             }
             _ => {}
         }
+        if !b.is_ascii_whitespace() {
+            prev_sig = Some(b);
+        }
         i += 1;
     }
     if depth_p != 0 || depth_k != 0 || depth_b != 0 {
@@ -1299,7 +1733,8 @@ fn is_likely_invalid_js_expr(expr: &str) -> bool {
     match last {
         b'+' => prev != Some(b'+'),
         b'-' => prev != Some(b'-'),
-        b'*' | b'%' | b'=' | b'&' | b'|' | b'^' | b'?' | b':' | b',' | b'.' => true,
+        b'.' => !prev.is_some_and(|p| p.is_ascii_digit()),
+        b'*' | b'%' | b'=' | b'&' | b'|' | b'^' | b'?' | b':' | b',' => true,
         _ => false,
     }
 }
@@ -1314,6 +1749,7 @@ fn parse_ui_template_with_diagnostics(
         bytes: src.as_bytes(),
         pos: 0,
         depth: 0,
+        open_tags: Vec::new(),
         ui_path,
         diagnostics,
     };
@@ -1327,6 +1763,7 @@ struct UiParser<'a, 'd> {
     bytes: &'a [u8],
     pos: usize,
     depth: usize,
+    open_tags: Vec<String>,
     ui_path: &'a str,
     diagnostics: &'d mut Vec<String>,
 }
@@ -1359,9 +1796,11 @@ impl<'a, 'd> UiParser<'a, 'd> {
         self.pos += 1;
         let start = self.pos;
         let mut depth = 1usize;
+        let mut prev_sig: Option<u8> = None;
+        let mut tpl_brace_depths: Vec<usize> = Vec::new();
         while self.pos < self.bytes.len() && depth > 0 {
             let b = self.bytes[self.pos];
-            if b == b'"' || b == b'\'' || b == b'`' {
+            if b == b'"' || b == b'\'' {
                 let q = b;
                 self.pos += 1;
                 while self.pos < self.bytes.len() {
@@ -1374,7 +1813,56 @@ impl<'a, 'd> UiParser<'a, 'd> {
                         self.pos += 1;
                     }
                 }
+                prev_sig = Some(q);
                 continue;
+            }
+            if b == b'`' {
+                self.pos += 1;
+                while self.pos < self.bytes.len() {
+                    if self.bytes[self.pos] == b'\\' {
+                        self.pos = (self.pos + 2).min(self.bytes.len());
+                    } else if self.bytes[self.pos] == b'$'
+                        && self.pos + 1 < self.bytes.len()
+                        && self.bytes[self.pos + 1] == b'{'
+                    {
+                        self.pos += 2;
+                        tpl_brace_depths.push(depth);
+                        depth += 1;
+                        prev_sig = Some(b'{');
+                        break;
+                    } else if self.bytes[self.pos] == b'`' {
+                        self.pos += 1;
+                        prev_sig = Some(b'`');
+                        break;
+                    } else {
+                        self.pos += 1;
+                    }
+                }
+                continue;
+            }
+            if b == b'/' && self.pos + 1 < self.bytes.len() && self.bytes[self.pos + 1] == b'/' {
+                self.pos += 2;
+                while self.pos < self.bytes.len() && self.bytes[self.pos] != b'\n' {
+                    self.pos += 1;
+                }
+                continue;
+            }
+            if b == b'/' && self.pos + 1 < self.bytes.len() && self.bytes[self.pos + 1] == b'*' {
+                self.pos += 2;
+                while self.pos + 1 < self.bytes.len()
+                    && !(self.bytes[self.pos] == b'*' && self.bytes[self.pos + 1] == b'/')
+                {
+                    self.pos += 1;
+                }
+                self.pos = (self.pos + 2).min(self.bytes.len());
+                continue;
+            }
+            if b == b'/' && can_precede_regex(prev_sig) {
+                if let Some(after_re) = try_skip_regex_literal(self.bytes, self.pos) {
+                    self.pos = after_re;
+                    prev_sig = Some(b'/');
+                    continue;
+                }
             }
             if b == b'{' {
                 depth += 1;
@@ -1385,6 +1873,35 @@ impl<'a, 'd> UiParser<'a, 'd> {
                     self.pos += 1;
                     return (inner, true);
                 }
+                if tpl_brace_depths.last() == Some(&depth) {
+                    tpl_brace_depths.pop();
+                    self.pos += 1;
+                    // Resume scanning the enclosing template literal text after `${...}` closes
+                    while self.pos < self.bytes.len() {
+                        if self.bytes[self.pos] == b'\\' {
+                            self.pos = (self.pos + 2).min(self.bytes.len());
+                        } else if self.bytes[self.pos] == b'$'
+                            && self.pos + 1 < self.bytes.len()
+                            && self.bytes[self.pos + 1] == b'{'
+                        {
+                            self.pos += 2;
+                            tpl_brace_depths.push(depth);
+                            depth += 1;
+                            prev_sig = Some(b'{');
+                            break;
+                        } else if self.bytes[self.pos] == b'`' {
+                            self.pos += 1;
+                            prev_sig = Some(b'`');
+                            break;
+                        } else {
+                            self.pos += 1;
+                        }
+                    }
+                    continue;
+                }
+            }
+            if !b.is_ascii_whitespace() {
+                prev_sig = Some(b);
             }
             self.pos += 1;
         }
@@ -1403,9 +1920,10 @@ impl<'a, 'd> UiParser<'a, 'd> {
         self.pos += 1;
         let start = self.pos;
         let mut depth = 1usize;
+        let mut prev_sig: Option<u8> = Some(b'(');
         while self.pos < self.bytes.len() && depth > 0 {
             let b = self.bytes[self.pos];
-            if b == b'"' || b == b'\'' {
+            if b == b'"' || b == b'\'' || b == b'`' {
                 let q = b;
                 self.pos += 1;
                 while self.pos < self.bytes.len() {
@@ -1418,7 +1936,18 @@ impl<'a, 'd> UiParser<'a, 'd> {
                         self.pos += 1;
                     }
                 }
+                prev_sig = Some(q);
                 continue;
+            }
+            if b == b'/' && can_precede_regex(prev_sig) {
+                if let Some(after_re) = try_skip_regex_literal(self.bytes, self.pos) {
+                    self.pos = after_re;
+                    prev_sig = Some(b'/');
+                    continue;
+                }
+            }
+            if !b.is_ascii_whitespace() {
+                prev_sig = Some(b);
             }
             match b {
                 b'(' => depth += 1,
@@ -1565,8 +2094,20 @@ impl<'a, 'd> UiParser<'a, 'd> {
                 let name = tail[2..name_end].trim();
                 if stop_tag == Some(name) {
                     self.pos = end_gt;
+                    break;
                 }
-                break;
+                if self.open_tags.iter().any(|t| t == name) {
+                    // Belongs to an open ancestor; let that ancestor consume it cleanly.
+                    break;
+                }
+                // Stray/unmatched closing tag: record diagnostic and skip instead of truncating the document.
+                let (line, col) = self.line_col(self.pos);
+                self.diagnostics.push(format!(
+                    "{}, line {}, column {}: Unexpected closing tag: </{}>",
+                    self.ui_path, line, col, name
+                ));
+                self.pos = end_gt;
+                continue;
             }
 
             // HTML Comment
@@ -1782,7 +2323,9 @@ impl<'a, 'd> UiParser<'a, 'd> {
             Vec::new()
         } else {
             self.depth += 1;
+            self.open_tags.push(raw_tag.clone());
             let ch = self.parse_nodes(Some(&raw_tag), Some(nstart));
+            self.open_tags.pop();
             self.depth -= 1;
             ch
         };
@@ -1800,10 +2343,7 @@ impl<'a, 'd> UiParser<'a, 'd> {
                 match val {
                     Some(AttrVal::Str(s) | AttrVal::Expr(s)) => {
                         let t = s.trim().trim_matches('"').trim_matches('\'').trim();
-                        if !t.is_empty()
-                            && t.bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
-                        {
+                        if is_valid_js_ident(t) {
                             Some(t.to_string())
                         } else {
                             None
@@ -1814,11 +2354,7 @@ impl<'a, 'd> UiParser<'a, 'd> {
             };
             let (item_from_in, list) = if let Some((lhs, rhs)) = list_raw.split_once(" in ") {
                 let lhs_t = lhs.trim();
-                if !lhs_t.is_empty()
-                    && lhs_t
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
-                {
+                if is_valid_js_ident(lhs_t) {
                     (Some(lhs_t.to_string()), rhs.trim().to_string())
                 } else {
                     (None, list_raw)
@@ -1840,33 +2376,6 @@ impl<'a, 'd> UiParser<'a, 'd> {
             });
         }
         Some(elem)
-    }
-}
-
-fn collect_bind_vars(nodes: &[UiNode], out: &mut BTreeSet<String>) {
-    for n in nodes {
-        match n {
-            UiNode::Element { bind, children, .. } => {
-                if let Some(v) = bind {
-                    out.insert(v.clone());
-                }
-                collect_bind_vars(children, out);
-            }
-            UiNode::If {
-                branches,
-                else_branch,
-            } => {
-                for (_, b) in branches {
-                    collect_bind_vars(b, out);
-                }
-                collect_bind_vars(else_branch, out);
-            }
-            UiNode::Each { body, empty, .. } => {
-                collect_bind_vars(body, out);
-                collect_bind_vars(empty, out);
-            }
-            _ => {}
-        }
     }
 }
 
@@ -2004,8 +2513,7 @@ fn emit_node_expr(node: &UiNode, components: &BTreeSet<String>) -> String {
                 let assign_stmt = if is_safe_bind_lvalue(bvar) {
                     format!("{bvar} = __v;")
                 } else {
-                    let setter = serde_json::to_string(bvar).unwrap();
-                    format!("if (__bindSetters[{setter}]) __bindSetters[{setter}](__v);")
+                    String::new()
                 };
                 let bind_body = format!(
                     "const __v = __ev && __ev.target ? (__ev.target.type === 'checkbox' ? __ev.target.checked : __ev.target.value) : (__ev && __ev.value !== undefined ? __ev.value : __ev); {assign_stmt} __renderUi();"
@@ -2048,12 +2556,12 @@ fn emit_node_expr(node: &UiNode, components: &BTreeSet<String>) -> String {
                     format!("{invoker}({code}, __ev);")
                 } else if looks_like_statements(code) {
                     if is_move_ev {
-                        format!("{{ {code} }} if (__syncUiStateDirty()) __renderUi();")
+                        format!("try {{ {code} }} catch (__err) {{ try {{ __renderMoveUi(); }} catch (_) {{}} throw __err; }} __renderMoveUi();")
                     } else {
-                        format!("{{ {code} }} __renderUi();")
+                        format!("try {{ {code} }} catch (__err) {{ __safeRenderUi(); throw __err; }} __renderUi();")
                     }
                 } else {
-                    format!("const __res = ({code}); {invoker}(__res, __ev);")
+                    format!("let __res; try {{ __res = ({code}); }} catch (__err) {{ __safeRenderUi(); throw __err; }} {invoker}(__res, __ev);")
                 };
                 let full_body = if let Some((b_ev, ref b_body)) = bind_handler {
                     if on_key == b_ev && !bind_chained {
@@ -2245,7 +2753,7 @@ mod tests {
         assert!(compiled.js.contains("\"checked\": (item.done)"));
         assert!(compiled.js.contains("\"onChange\": function(__ev)"));
         assert!(compiled.js.contains("\"title\": \"A & B\""));
-        assert!(compiled.js.contains("{ if (x < 5) { x++; }; console.log(x); } __renderUi();"));
+        assert!(compiled.js.contains("try { if (x < 5) { x++; }; console.log(x); } catch (__err) { __safeRenderUi(); throw __err; } __renderUi();"));
     }
 
     #[test]
@@ -2327,5 +2835,92 @@ mod tests {
             partial.js.contains("\"Still drawn\""),
             "partial valid siblings must still render"
         );
+    }
+
+    #[test]
+    fn strips_commented_blocks_handles_regex_and_trailing_decimal_and_destructuring() {
+        let src = r#"<!-- <logic>throw new Error("commented out");</logic> -->
+<!-- <data><collection name="ghost" as="ghost" /></data> -->
+<logic>
+let {
+  storage,
+  audio
+} = globalThis.custom || {};
+let pattern = "a}b";
+</logic>
+<App>
+  <Text>{1.}</Text>
+  <Text>{/a\}b/.test(pattern) ? "ok" : "no"}</Text>
+  <button @click={async () => { pattern = "done"; }}>Run</button>
+</App>"#;
+        let compiled = compile_legacy_ui(src, "ui/main.ui", None);
+        assert!(
+            compiled.diagnostics.is_empty(),
+            "unexpected diagnostics: {:?}",
+            compiled.diagnostics
+        );
+        assert!(!compiled.js.contains("commented out"));
+        assert!(!compiled.js.contains("\"ghost\""));
+        assert!(!compiled.js.contains("__bindSetters"));
+        assert!(!compiled.js.contains("const storage = globalThis.softn.storage;"));
+        assert!(!compiled.js.contains("const audio = globalThis.softn.audio;"));
+        assert!(compiled.js.contains(".then(__safeRenderUi, __safeRenderUi)"));
+        assert!(compiled.js.contains("/a\\}b/.test(pattern)"));
+    }
+
+    #[test]
+    fn preserves_html_comment_markers_inside_logic_and_handles_complex_destructuring() {
+        let src = r#"<!-- <logic>let ignored = 1;</logic> -->
+<logic>
+let marker = "<!-- not an html comment";
+let {
+  storage = "x,y}", // comment with } and audio
+  svc: { audio = `a}b` } = {},
+} = globalThis.custom || {};
+</logic>
+<App>
+  <Text>{marker}</Text>
+</App>"#;
+        let compiled = compile_legacy_ui(src, "ui/main.ui", None);
+        assert!(
+            compiled.diagnostics.is_empty(),
+            "unexpected diagnostics: {:?}",
+            compiled.diagnostics
+        );
+        assert!(!compiled.js.contains("let ignored = 1"));
+        assert!(compiled.js.contains("<!-- not an html comment"));
+        assert!(!compiled.js.contains("const storage = globalThis.softn.storage;"));
+        assert!(!compiled.js.contains("const audio = globalThis.softn.audio;"));
+    }
+
+    #[test]
+    fn handles_multibyte_utf8_near_angle_brackets_and_regex_quotes_in_logic() {
+        // Regression test: `</a> · <a ...>` puts the 2-byte UTF-8 `·` at byte offset 5..7
+        // after `<`, which previously panicked inside `match_raw_block_open` on `&rest[1..6]`.
+        let src = r#"<logic>
+let rx = /don't break "on" quotes/;
+let label = "ready";
+</logic>
+<App>
+  <p><a href="https://example.com">FormLogic</a> · <a href="https://softn.com">SoftN</a> — ⚡</p>
+  <Text>{label}</Text>
+</App>"#;
+        let compiled = compile_legacy_ui(src, "ui/title.ui", None);
+        assert!(
+            compiled.diagnostics.is_empty(),
+            "unexpected diagnostics: {:?}",
+            compiled.diagnostics
+        );
+        assert!(compiled.js.contains("/don't break \"on\" quotes/"));
+        assert!(compiled.js.contains("·"));
+
+        // Stray closing tag records a diagnostic instead of truncating the rest of the template.
+        let stray = compile_legacy_ui("<App><p>Before</p></stray><p>After</p></App>", "ui/stray.ui", None);
+        assert!(
+            stray.diagnostics.iter().any(|d| d.contains("Unexpected closing tag: </stray>")),
+            "expected unexpected closing tag diagnostic, got: {:?}",
+            stray.diagnostics
+        );
+        assert!(stray.js.contains("After"), "template after stray closing tag must still compile");
     }
 }

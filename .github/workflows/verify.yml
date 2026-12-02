@@ -282,12 +282,13 @@ jobs:
           restore-keys: container-rust-${{ runner.os }}-
       - name: Test and clippy softn-core
         run: |
-          cargo test --locked --manifest-path crates/softn-core/Cargo.toml
-          cargo clippy --locked --manifest-path crates/softn-core/Cargo.toml --all-targets -- -D warnings
+          cargo test --no-default-features --locked --manifest-path crates/softn-core/Cargo.toml
+          cargo test --all-features --locked --manifest-path crates/softn-core/Cargo.toml
+          cargo clippy --all-features --locked --manifest-path crates/softn-core/Cargo.toml --all-targets -- -D warnings
       - name: Test and clippy softn-wasm
         run: |
-          cargo test --locked --manifest-path crates/softn-wasm/Cargo.toml
-          cargo clippy --locked --manifest-path crates/softn-wasm/Cargo.toml --all-targets -- -D warnings
+          cargo test --all-features --locked --manifest-path crates/softn-wasm/Cargo.toml
+          cargo clippy --all-features --locked --manifest-path crates/softn-wasm/Cargo.toml --all-targets -- -D warnings
 
   # The private backend host is Rust and lives outside the npm workspaces;
   # nothing else runs its tests, and they need no Node. XDB comes from this

@@ -1453,6 +1453,12 @@ impl Context {
                 }
                 "getBufferSubData" => {
                     let target = u(1);
+                    if !self.is_valid_buffer_target(target) {
+                        return Err(format!("InvalidEnumError: unsupported getBufferSubData target {target:#x}"));
+                    }
+                    let Some(b) = self.bound_buffer_for(target) else {
+                        return Err("InvalidOperationError: getBufferSubData requires a bound buffer".into());
+                    };
                     let offset = int(2);
                     let len_f = num(3);
                     if offset < 0 || !len_f.is_finite() || len_f < 0.0 {
@@ -1462,6 +1468,8 @@ impl Context {
                     if len > MAX_READ_BYTES || len > i32::MAX as usize {
                         return Err(format!("InvalidOperationError: getBufferSubData length {len} exceeds 64 MiB limit"));
                     }
+                    let held = self.buffer_bytes.get(&b).copied().unwrap_or(0);
+                    let _ = webgl_draw::sub_data_start(held, offset, len)?;
                     let mut buf = vec![0u8; len];
                     if !self.es {
                         self.gl.get_buffer_sub_data(target, offset, &mut buf);
@@ -1842,7 +1850,10 @@ impl Context {
                 }
                 "activeTexture" => {
                     let unit = u(1);
-                    self.state.active_texture_unit = unit.saturating_sub(glow::TEXTURE0);
+                    if unit < glow::TEXTURE0 || unit - glow::TEXTURE0 >= 192 {
+                        return Err(format!("InvalidEnumError: unsupported activeTexture unit {unit:#x}"));
+                    }
+                    self.state.active_texture_unit = unit - glow::TEXTURE0;
                     self.gl.active_texture(unit);
                 }
                 "texParameteri" => self.gl.tex_parameter_i32(u(1), u(2), int(3)),
@@ -2116,9 +2127,15 @@ impl Context {
                     }
                 }
                 "bindFramebuffer" => {
+                    let target = u(1);
+                    if !matches!(
+                        target,
+                        glow::FRAMEBUFFER | glow::DRAW_FRAMEBUFFER | glow::READ_FRAMEBUFFER
+                    ) {
+                        return Err(format!("InvalidEnumError: unsupported bindFramebuffer target {target:#x}"));
+                    }
                     // Null is the canvas: its offscreen framebuffer.
                     let fb = if u(2) == 0 { Some(self.fbo) } else { self.framebuffers.get(&u(2)).copied() };
-                    let target = u(1);
                     if target != glow::READ_FRAMEBUFFER {
                         self.state.draw_fb = fb;
                     }

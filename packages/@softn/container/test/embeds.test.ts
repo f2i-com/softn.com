@@ -455,6 +455,50 @@ describe('an app nested in an app’s page', () => {
     expect(nestedPermissions(sneaky, outer)).toEqual({ permissions: {} });
   });
 
+  it('intersects scoped sub-policies (net, bluetooth, storage, sync, location) and drops disjoint grants in nestedPermissions', () => {
+    const outer: ContainerPermissions = {
+      permissions: {
+        net: { enabled: true, allowed_hosts: ['*.example.com', 'api.trusted.org'], allow_http: true },
+        bluetooth: { enabled: true, services: ['180D', '180F'] },
+        storage: { enabled: true, collections: { notes: 'read', tasks: 'write' } },
+        sync: { enabled: true, roomCollections: ['notes', 'tasks'] },
+        location: { enabled: true, precision: 'coarse' },
+      },
+    };
+    const inner: ContainerPermissions = {
+      permissions: {
+        net: { enabled: true, allowed_hosts: ['sub.example.com', 'evil.net'], allow_http: false },
+        bluetooth: { enabled: true, services: ['180f', '9999'] },
+        storage: { enabled: true, collections: { notes: 'write', tasks: 'write', secrets: 'write' } },
+        sync: { enabled: true, roomCollections: ['tasks', 'secrets'] },
+        location: { enabled: true, precision: 'fine' },
+      },
+    };
+    const narrowed = nestedPermissions(inner, outer);
+    expect(narrowed).toEqual({
+      permissions: {
+        net: { enabled: true, allowed_hosts: ['sub.example.com'] },
+        bluetooth: { enabled: true, services: ['180f'] },
+        storage: { enabled: true, collections: { notes: 'read', tasks: 'write' } },
+        sync: { enabled: true, roomCollections: ['tasks'] },
+        location: { enabled: true, precision: 'coarse' },
+      },
+    });
+    // Disjoint host/service/collection scopes drop the capability completely.
+    const disjoint = nestedPermissions(
+      {
+        permissions: {
+          net: { enabled: true, allowed_hosts: ['other.invalid'] },
+          bluetooth: { enabled: true, services: ['ffff'] },
+          storage: { enabled: true, collections: { private: 'read' } },
+          sync: { enabled: true, roomCollections: ['private'] },
+        },
+      },
+      outer,
+    );
+    expect(disjoint).toEqual({ permissions: {} });
+  });
+
   it('runs in a box of its own in the app’s page, and keeps its data apart from the app’s and from itself opened alone', async () => {
     const clock = child('clock');
     const { handle, said, errors } = await mount({

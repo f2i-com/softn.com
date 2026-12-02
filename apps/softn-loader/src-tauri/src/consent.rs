@@ -146,6 +146,18 @@ impl Consent {
         }
     }
 
+    /// The person closed the open bundle (returned to Home): revoke any standing
+    /// network or peer-sync grants immediately.
+    pub fn bundle_closed(&self) {
+        if let Ok(mut standing) = self.standing.lock() {
+            standing.opened += 1;
+            standing.app = None;
+            standing.net = None;
+            standing.peer_sync = None;
+            standing.local_hosts.clear();
+        }
+    }
+
     fn who(standing: &Standing) -> String {
         match &standing.app {
             Some(name) => format!("\"{}\"", name),

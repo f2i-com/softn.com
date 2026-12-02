@@ -1033,6 +1033,7 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       this.ended = false;
       this.preload = 'auto';
       this._handle = null;
+      this._playGen = 0;
       this._listeners = Object.create(null);
     };
     GuestAudio.prototype.addEventListener = function (type, fn, opts) {
@@ -1062,6 +1063,7 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     };
     GuestAudio.prototype.load = function () {};
     GuestAudio.prototype.pause = function () {
+      this._playGen++;
       this.paused = true;
       if (this._handle) {
         var h = this._handle;
@@ -1073,15 +1075,21 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       var self = this;
       if (!self.src) return Promise.resolve();
       if (self._handle) { audio.stop(self._handle); self._handle = null; }
+      var gen = ++self._playGen;
       self.paused = false;
       self.ended = false;
       var vol = self.muted ? 0 : self.volume;
       return audio.play(self.src, { volume: vol, loop: !!self.loop, rate: self.playbackRate }).then(function (res) {
+        if (self._playGen !== gen) {
+          if (res && res.handle) audio.stop(res.handle);
+          return { played: false, reason: 'superseded' };
+        }
         if (res && res.handle) {
           self._handle = res.handle;
           if (res.played) self._emit('play');
           audio.whenEnded(res.handle).then(function (out) {
             if (self._handle === res.handle) self._handle = null;
+            if (self._playGen !== gen) return;
             self.paused = true;
             if (out && out.status === 'ended') {
               self.ended = true;

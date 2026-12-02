@@ -28,6 +28,8 @@ const MAX_PENDING_OPS_PER_CANVAS = 4096;
 const clampDrawingSize = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.min(MAX_DRAWING_SIDE, Math.floor(value))) : 1;
 
+declare const __SOFTN_INLINE_WORKER__: boolean | undefined;
+
 let threeModulePromise: Promise<typeof import('three')> | null = null;
 
 /**
@@ -43,7 +45,12 @@ function loadHostThree(runtimeUrl?: string, hostThree?: () => Promise<unknown>):
   if (!threeModulePromise) {
     const base = (runtimeUrl ?? '/runtime/').replace(/\/?$/, '/');
     const fromFolder = (): Promise<typeof import('three')> =>
-      (import(/* @vite-ignore */ `${base}vendor/three.js`) as Promise<typeof import('three')>).catch(() => import('three'));
+      (import(/* @vite-ignore */ `${base}vendor/three.js`) as Promise<typeof import('three')>).catch((err) => {
+        if (typeof __SOFTN_INLINE_WORKER__ === 'undefined' || __SOFTN_INLINE_WORKER__) {
+          return import('three');
+        }
+        throw err;
+      });
     threeModulePromise = hostThree ? (hostThree() as Promise<typeof import('three')>).catch(fromFolder) : fromFolder();
     // A load that failed is tried again by the next scene, not remembered.
     threeModulePromise.catch(() => {
@@ -59,16 +66,23 @@ export class SplitRealmSceneHost {
   private readonly archive: ContainerArchive;
   private readonly runtimeUrl?: string;
   private readonly hostThree?: () => Promise<unknown>;
+  private readonly hostGltfLoader?: () => Promise<unknown>;
   private loading = false;
   private disposed = false;
   private inflightGltf = 0;
   /** Three.js could not be loaded for this mount; a later mount asks again. */
   private unavailable = false;
 
-  constructor(archive: ContainerArchive, runtimeUrl?: string, hostThree?: () => Promise<unknown>) {
+  constructor(
+    archive: ContainerArchive,
+    runtimeUrl?: string,
+    hostThree?: () => Promise<unknown>,
+    hostGltfLoader?: () => Promise<unknown>
+  ) {
     this.archive = archive;
     this.runtimeUrl = runtimeUrl;
     this.hostThree = hostThree;
+    this.hostGltfLoader = hostGltfLoader;
   }
 
   enqueue(canvas: HTMLCanvasElement, canvasId: number, ops: ThreeSceneOp[]): void {
@@ -326,16 +340,25 @@ export class SplitRealmSceneHost {
           if (blobUrl && this.inflightGltf < 8) {
             this.inflightGltf++;
             const baseRuntimeUrl = (this.runtimeUrl ?? '/runtime/').replace(/\/?$/, '/');
-            const loadGltfModule = (): Promise<{ GLTFLoader: typeof import('three/examples/jsm/loaders/GLTFLoader.js').GLTFLoader }> =>
-              this.hostThree
-                ? import('three/examples/jsm/loaders/GLTFLoader.js').catch(
-                    () => import(/* @vite-ignore */ `${baseRuntimeUrl}vendor/gltf-loader.js`)
-                  )
-                : (
-                    import(/* @vite-ignore */ `${baseRuntimeUrl}vendor/gltf-loader.js`) as Promise<{
-                      GLTFLoader: typeof import('three/examples/jsm/loaders/GLTFLoader.js').GLTFLoader;
-                    }>
-                  ).catch(() => import('three/examples/jsm/loaders/GLTFLoader.js'));
+            const loadGltfModule = (): Promise<{ GLTFLoader: typeof import('three/examples/jsm/loaders/GLTFLoader.js').GLTFLoader }> => {
+              const fromFolder = () =>
+                import(/* @vite-ignore */ `${baseRuntimeUrl}vendor/gltf-loader.js`) as Promise<{
+                  GLTFLoader: typeof import('three/examples/jsm/loaders/GLTFLoader.js').GLTFLoader;
+                }>;
+              if (this.hostGltfLoader) {
+                return (
+                  this.hostGltfLoader() as Promise<{
+                    GLTFLoader: typeof import('three/examples/jsm/loaders/GLTFLoader.js').GLTFLoader;
+                  }>
+                ).catch(fromFolder);
+              }
+              return fromFolder().catch((err) => {
+                if (typeof __SOFTN_INLINE_WORKER__ === 'undefined' || __SOFTN_INLINE_WORKER__) {
+                  return import('three/examples/jsm/loaders/GLTFLoader.js');
+                }
+                throw err;
+              });
+            };
             void loadGltfModule()
               .then(({ GLTFLoader }) => {
                 // A model names its buffers and textures by address, and the loader fetches
@@ -344,20 +367,43 @@ export class SplitRealmSceneHost {
                 // loader asks for is the model itself, a `data:` address, a file of the
                 // app's beside the model, or nothing.
                 const base = blobUrl.slice(0, blobUrl.lastIndexOf('/') + 1);
+                const blobUuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
                 const manager = new THREE.LoadingManager();
                 manager.setURLModifier((url) => {
                   if (url === blobUrl || /^data:/i.test(url)) return url;
                   if (url.startsWith(base)) {
+                    const tail = url.slice(base.length);
                     try {
-                      const beside = this.archive.getBlobUrl(decodeURIComponent(url.slice(base.length)), path);
+                      const beside = this.archive.getBlobUrl(decodeURIComponent(tail), path);
                       if (beside) return beside;
                     } catch {
                       // Malformed percent-encoding -> block
                     }
+                    // Transient same-origin blob: UUID minted by GLTFLoader for embedded .glb
+                    // bufferView textures (any guest-authored blob:/http(s): URIs in glTF JSON
+                    // are stripped by the plugin registered below before parsing starts).
+                    if (blobUuidRe.test(tail)) return url;
                   }
                   return 'data:,';
                 });
                 const loader = new GLTFLoader(manager);
+                loader.register((parser) => {
+                  const json = (parser as unknown as { json?: { buffers?: Array<{ uri?: unknown }>; images?: Array<{ uri?: unknown }> } })?.json;
+                  if (json && typeof json === 'object') {
+                    for (const list of [json.buffers, json.images]) {
+                      if (!Array.isArray(list)) continue;
+                      for (const item of list) {
+                        if (item && typeof item.uri === 'string') {
+                          const trimmed = item.uri.trim();
+                          if (/^(?:blob:|https?:|\/\/|file:|javascript:|vbscript:)/i.test(trimmed)) {
+                            item.uri = 'data:application/octet-stream;base64,';
+                          }
+                        }
+                      }
+                    }
+                  }
+                  return { name: 'softn-uri-guard' };
+                });
                 loader.load(
                   blobUrl,
                   (gltf) => {

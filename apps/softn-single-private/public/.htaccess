@@ -17,7 +17,7 @@ DirectoryIndex index.php
 # second line is what a backup leaves here.
 <IfModule mod_alias.c>
     RedirectMatch 404 "/\.(?!well-known(?:/|$))"
-    RedirectMatch 404 "(?i)(?:/config\.json|\.(?:bak|old|orig|save|sql(?:\.gz)?|sqlite3?(?:-wal|-shm)?|db|tar|tar\.gz|tgz|zip))$"
+    RedirectMatch 404 "(?i)(?:/config\.json|\.(?:bak|old|orig|save|sql(?:\.gz)?|(?:sqlite3?|db)(?:-wal|-shm|-journal)?|tar|tar\.gz|tgz|zip))$"
 </IfModule>
 AddType application/wasm .wasm
 AddType text/javascript .mjs
@@ -42,9 +42,8 @@ AddType text/javascript .mjs
     <FilesMatch "\.(?:js|wasm)(?:\.(?:br|gz))?$">
         Header set Cache-Control "public, max-age=31536000, immutable" "expr=%{REQUEST_URI} =~ m#/container-runtime/[0-9a-f]{12}/#"
     </FilesMatch>
-    # The service worker may control the whole directory and must never be stale.
+    # The service worker must never be stale.
     <FilesMatch "^sw\.js$">
-        Header set Service-Worker-Allowed "/"
         Header set Cache-Control "no-cache"
     </FilesMatch>
 </IfModule>

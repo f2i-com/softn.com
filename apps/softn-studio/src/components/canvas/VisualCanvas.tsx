@@ -82,7 +82,7 @@ const StudioWebContainerPreview: React.FC<{
   onError: (err: Error) => void;
 }> = ({ files, activePage, theme, declaredPermissions, grantedCapabilities, onConsole, onError }) => {
   const hostRef = useRef<HTMLDivElement>(null);
-  const handleRef = useRef<import('@softn/container').SoftNContainerHandle | null>(null);
+  const handleRef = useRef<import('@softn/container/mount').SoftNContainerHandle | null>(null);
   const [bootStatus, setBootStatus] = useState<string | null>(null);
 
   const vfsSource = useMemo(() => containerSource(files), [files]);
@@ -104,7 +104,7 @@ const StudioWebContainerPreview: React.FC<{
 
     void (async () => {
       try {
-        const [{ mountSoftNContainer }, source] = await Promise.all([import('@softn/container'), webPreviewEntries(vfsSource)]);
+        const [{ mountSoftNContainer }, source] = await Promise.all([import('@softn/container/mount'), webPreviewEntries(vfsSource)]);
         if (cancelled) return;
         const mounted = await mountSoftNContainer(el, {
           source,
@@ -116,7 +116,7 @@ const StudioWebContainerPreview: React.FC<{
           // first script runs.
           permissionMode: 'deny',
           initialGrantedCapabilities: grantedRef.current as import('@softn/bundle-format/capabilities').Capability[],
-          permissionsOverride: (declaredPermissions ?? undefined) as import('@softn/container').ContainerPermissions | undefined,
+          permissionsOverride: (declaredPermissions ?? undefined) as import('@softn/container/mount').ContainerPermissions | undefined,
           onStatus: (status) => {
             if (!cancelled) setBootStatus(status.phase === 'ready' ? null : status.message || null);
           },

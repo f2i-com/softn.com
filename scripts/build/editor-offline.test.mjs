@@ -92,6 +92,7 @@ for (const app of ['softn-studio', 'softn-builder']) {
     if (sharedWorker) {
       const digest = sharedWorker.split('/').at(-2);
       assert.ok(urls.has(`container-worker-${digest}.js`), 'the preview worker starts inside the editor’s offline scope');
+      assert.ok(urls.has(`backend-worker-${digest}.js`), 'the backend worker starts inside the editor’s offline scope');
       for (const file of files.filter((file) => file.startsWith('workers/'))) {
         if (file.endsWith('-worker.js')) assert.ok(classic.has(file), file);
         else assert.ok(urls.has(file), file);

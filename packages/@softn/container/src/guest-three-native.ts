@@ -555,7 +555,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       return null;
     };
 
-    NativeWebGLRenderer.prototype._uniformSig = function (v) {
+    NativeWebGLRenderer.prototype._uniformSig = function (v, depth) {
       if (v === null || v === undefined) return 'n';
       var t = typeof v;
       if (t === 'number' || t === 'boolean' || t === 'string') return String(v);
@@ -565,6 +565,24 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       if (v.isColor) return 'c:' + v.r + ',' + v.g + ',' + v.b;
       if (v.isTexture) return 'tex:' + (this._texIds.get(v) || 0) + ':' + v.version;
       if (v.isMatrix3 || v.isMatrix4) return 'm:' + v.elements.join(',');
+      if (ArrayBuffer.isView(v)) {
+        var bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+        var h1 = 0x811c9dc5;
+        var h2 = 0x9e3779b1;
+        for (var bi = 0; bi < bytes.length; bi++) {
+          var b = bytes[bi];
+          h1 = Math.imul(h1 ^ b, 0x01000193) >>> 0;
+          h2 = Math.imul((h2 + b + (bi & 255)) >>> 0, 0x85ebca6b) >>> 0;
+        }
+        return 'ta:' + (v.constructor ? v.constructor.name : '') + ':' + bytes.length + ':' + h1 + ':' + h2;
+      }
+      if (Array.isArray(v)) {
+        var d = depth || 0;
+        if (d > 4) return 'arr:' + v.length;
+        var parts = [];
+        for (var ai = 0; ai < v.length; ai++) parts.push(this._uniformSig(v[ai], d + 1));
+        return 'arr:' + v.length + ':' + parts.join('|');
+      }
       return '';
     };
 

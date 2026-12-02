@@ -12,94 +12,13 @@
  * modules during local Node/Vitest runs.
  */
 
-import type { ExtractedScript, ZippEngineTier } from './types';
+import type { ZippEngineTier } from './types';
+import { ENGINE_FILENAMES, engineFileFor, glueFileFor, selectEngineTier } from './engine-tier';
+
+export { engineFileFor, glueFileFor, selectEngineTier };
 
 const GLUE_SECTION = 'zipp.glue';
 const META_SECTION = 'zipp.meta';
-
-const ENGINE_FILENAMES: Readonly<Record<ZippEngineTier, string>> = {
-  lite: 'zipp-javascript-lite.wasm',
-  javascript: 'zipp-javascript.wasm',
-  typescript: 'zipp-typescript.wasm',
-  python: 'zipp-python-base.wasm',
-  'python-torch': 'zipp-python-base.wasm',
-  php: 'zipp-php.wasm',
-  rust: 'zipp-rust.wasm',
-};
-
-const GLUE_FILE_BY_VARIANT: Readonly<Record<string, string>> = {
-  lite: 'zipp-javascript-lite.glue.js',
-  javascript: 'zipp-javascript.glue.js',
-  'javascript-typescript': 'zipp-typescript.glue.js',
-  'javascript-python-base': 'zipp-python-base.glue.js',
-  'javascript-php': 'zipp-php.glue.js',
-  'javascript-rust': 'zipp-rust.glue.js',
-};
-
-/** A tier's engine file in `engines/`, where the host does not supply the tier's engine itself. */
-export function engineFileFor(tier: ZippEngineTier): string {
-  return ENGINE_FILENAMES[tier];
-}
-
-/** The bindings file in `engines/` for the engine that was compiled, whatever tier asked for it. */
-export function glueFileFor(tier: ZippEngineTier, meta: Record<string, unknown> | null): string {
-  const variant = typeof meta?.variant === 'string' ? meta.variant : '';
-  return GLUE_FILE_BY_VARIANT[variant] ?? ENGINE_FILENAMES[tier].replace(/\.wasm$/, '.glue.js');
-}
-
-/**
- * What the lite engine answers differently from the full one, with no error to say so: it has
- * no `Intl` or `Temporal` (those throw), and its locale methods fall back to the plain ones
- * (`(1234.5).toLocaleString()` is "1234.5", a date's is its `toString()`, `localeCompare`
- * ignores its options, `toLocaleUpperCase('tr')` is `toUpperCase()`). A script that names any
- * of them runs on the full engine, wherever in the app it is.
- */
-const NEEDS_FULL_JAVASCRIPT =
-  /\b(?:Intl|Temporal)\b|\.(?:toLocale(?:String|DateString|TimeString|UpperCase|LowerCase)|localeCompare)\b/;
-
-/** Inspect extracted scripts & manifest to pick the smallest sufficient ZIPP engine tier. */
-export function selectEngineTier(
-  scripts: readonly ExtractedScript[],
-  textFiles: Readonly<Record<string, string>>,
-  pythonPackages?: readonly string[]
-): ZippEngineTier {
-  let hasPython = false;
-  let wantsTorch = Boolean(pythonPackages?.includes('torch'));
-  let hasTypeScript = false;
-  let wantsIntlOrTemporal = false;
-
-  for (const s of scripts) {
-    if (s.language === 'python') {
-      hasPython = true;
-      if (/\bimport\s+torch\b|\bfrom\s+torch\b/.test(s.code)) wantsTorch = true;
-    } else if (s.language === 'typescript') {
-      hasTypeScript = true;
-    }
-    if (NEEDS_FULL_JAVASCRIPT.test(s.code)) {
-      wantsIntlOrTemporal = true;
-    }
-  }
-
-  // Also scan any VFS module files referenced in the archive
-  for (const [path, content] of Object.entries(textFiles)) {
-    if (/\.py$/i.test(path)) {
-      hasPython = true;
-      if (/\bimport\s+torch\b|\bfrom\s+torch\b/.test(content)) wantsTorch = true;
-    } else if (/\.(?:ts|tsx|mts)$/i.test(path)) {
-      hasTypeScript = true;
-    } else if (/\.(?:js|mjs|jsx)$/i.test(path) && !wantsIntlOrTemporal) {
-      // The same test as an inline script's: a module the page imports is the app as well.
-      // (Files were held only to `Intl` and `Temporal`, so a module that formatted a price
-      // with toLocaleString ran on lite and printed it unformatted.)
-      if (NEEDS_FULL_JAVASCRIPT.test(content)) wantsIntlOrTemporal = true;
-    }
-  }
-
-  if (hasPython) return wantsTorch ? 'python-torch' : 'python';
-  if (hasTypeScript) return 'typescript';
-  if (wantsIntlOrTemporal) return 'javascript';
-  return 'lite';
-}
 
 export type ZippHostBridge =
   | { call: (kind: string, args: string[]) => unknown }

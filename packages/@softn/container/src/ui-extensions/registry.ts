@@ -36,7 +36,7 @@ export function ensureUiExtension(tagName: string, runtimeUrl = '/runtime/'): Pr
   return promise;
 }
 
-async function loadBuiltinExtension(tag: string, _runtimeUrl: string): Promise<void> {
+async function loadBuiltinExtension(tag: string, runtimeUrl: string): Promise<void> {
   if (typeof customElements === 'undefined' || customElements.get(tag)) return;
 
   switch (tag) {
@@ -57,7 +57,7 @@ async function loadBuiltinExtension(tag: string, _runtimeUrl: string): Promise<v
     }
     case 'softn-scene3d': {
       const { defineSoftnScene3D } = await import('./legacy-elements-impl.js');
-      defineSoftnScene3D();
+      defineSoftnScene3D(runtimeUrl);
       return;
     }
     case 'softn-pixelcanvas': {

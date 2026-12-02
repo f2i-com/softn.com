@@ -13,8 +13,8 @@ that barrel imported every component statically — `threed/Scene3D.tsx` with
 Three.js, four model loaders, OrbitControls, the room environment and five
 post-processing modules among them. The web build therefore had one entry
 chunk of 1,780,427 bytes carrying Three.js for every app, a form or a scene
-alike, and the service worker precached it for every visitor. (The 0.0.7
-release measured in `scripts/bench/results/baseline-0.0.7/` reads 1,764,885;
+alike, and the service worker precached it for every visitor. (The historical 0.0.7
+release baseline measured 1,764,885;
 the tree has grown since.)
 
 After this change the web entry closure is 732,413 bytes and the standalone

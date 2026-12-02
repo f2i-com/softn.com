@@ -34,8 +34,9 @@ self.addEventListener('fetch', (event) => {
   const NETWORK_WAIT_MS = 3000;
   const MODEL_CACHE = 'softn-models-v1';
   const fromSiteCaches = async (request) => {
-    for (const name of await caches.keys()) {
-      if (name === MODEL_CACHE) continue;
+    const names = (await caches.keys()).filter((name) => name !== MODEL_CACHE);
+    names.sort((a, b) => Number(b.startsWith('workbox-precache')) - Number(a.startsWith('workbox-precache')));
+    for (const name of names) {
       const ignoreSearch = name.startsWith('workbox-precache');
       const res = await (await caches.open(name)).match(request, { ignoreSearch });
       if (res) return res;

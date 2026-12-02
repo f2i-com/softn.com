@@ -33,18 +33,18 @@ import {
   type EmbedBudget,
   type FontScopeContext,
 } from './host-policy';
+import type { LocalBackendTransport } from './local-backend-transport';
 import {
   PLATFORM_MAX_PERSISTED_SQLITE_DBS,
   PLATFORM_MAX_SINGLE_SQLITE_BYTES,
   PLATFORM_MAX_TOTAL_PERSISTED_SQLITE_BYTES,
-  type LocalBackendTransport,
-} from './local-backend-transport';
+} from './sqlite-limits';
 import { isSafeVirtualRoute, loadContainerSession, saveContainerSession, type PersistedContainerSession } from './session-store';
-import { extractSanitizedFontFaces, isExternalUrlAllowed, prepareHtmlDocument, targetsEmbeddingHost } from './sanitize';
+import { extractSanitizedFontFaces, isExternalUrlAllowed, isPrivateOrLocalHost, prepareHtmlDocument, targetsEmbeddingHost } from './sanitize';
 import { FRAME_BASE_CSS, PAGE_BASE_CSS } from './ui-css';
 import { ensureUiExtension } from './ui-extensions/registry';
 import type { VirtualNavBarController } from './virtual-nav-bar';
-import { selectEngineTier } from './zipp-loader';
+import { selectEngineTier } from './engine-tier';
 import {
   SoftNContainerError,
   type AppDeploymentOffer,
@@ -71,7 +71,9 @@ import {
 import type { SplitRealmSceneHost } from './vendor/webgl-scene-host';
 import { startModuleWorker } from './worker-start';
 
-const RUNTIME_VERSION = '0.0.55';
+declare const __SOFTN_INLINE_WORKER__: boolean | undefined;
+
+const RUNTIME_VERSION = '0.0.56';
 const PLATFORM_MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
 const PLATFORM_MAX_WORKSPACE_DBS = 32;
 
@@ -136,7 +138,7 @@ export interface SoftNContainerHandle {
   /** Grant or revoke capabilities dynamically. */
   setGrantedCapabilities(caps: Capability[]): void;
   /** Update the container's active light/dark theme dynamically (applied to `softn:ui.css` viewports and future navigations). */
-  setTheme?(theme: 'light' | 'dark'): void;
+  setTheme?(theme: 'light' | 'dark' | 'auto'): void;
   /**
    * Whether the app is on screen. While it is not (a tab behind another, a preview that is
    * covered) it is asked for no frames and its timers wait, so an animation or a poll that
@@ -220,6 +222,54 @@ const NESTED_STOPPED = 'The nested app was stopped before it had started.';
  * is part of it, and is allowed nothing that was not in that question. Deployment privileges
  * (`app-deploy`) are never delegated to nested or previewed apps.
  */
+function isRestrictedExactHost(rule: string): boolean {
+  if (!rule || rule === '*' || rule.startsWith('*.')) return false;
+  if (isPrivateOrLocalHost(rule)) return true;
+  if (targetsEmbeddingHost(`https://${rule}/`)) return true;
+  return false;
+}
+
+function intersectHostAllowlists(outerHosts?: string[], innerHosts?: string[]): string[] | undefined | null {
+  const clean = (list?: string[]): string[] =>
+    Array.isArray(list) ? list.map((h) => h.trim().toLowerCase().replace(/\.+$/, '')).filter(Boolean) : [];
+  const outer = clean(outerHosts);
+  const inner = clean(innerHosts);
+  const outerWildAll = outer.length === 0 || outer.includes('*');
+  const innerWildAll = inner.length === 0 || inner.includes('*');
+  if (outerWildAll && innerWildAll) return outer.length > 0 ? [...outer] : undefined;
+  const hostCoveredBy = (candidate: string, rules: string[], allowRestrictedFromWildcard: boolean): boolean =>
+    rules.some((rule) => {
+      if (rule === candidate) return true;
+      if (!allowRestrictedFromWildcard && isRestrictedExactHost(candidate)) return false;
+      if (rule === '*') return true;
+      if (rule.startsWith('*.')) {
+        const suffix = rule.slice(2);
+        if (!suffix.includes('.')) return false;
+        if (candidate.startsWith('*.')) {
+          const candSuffix = candidate.slice(2);
+          return candSuffix === suffix || candSuffix.endsWith(`.${suffix}`);
+        }
+        return candidate === suffix || candidate.endsWith(`.${suffix}`);
+      }
+      return false;
+    });
+  if (outerWildAll) {
+    // Outer's wildcard `*` / omitted allowlist does NOT grant private/loopback/LAN/embedding hosts;
+    // never promote an inner exact rule for a restricted host unless outer explicitly named it.
+    const filtered = inner.filter((h) => outer.includes(h) || !isRestrictedExactHost(h));
+    return filtered.length > 0 ? filtered : null;
+  }
+  if (innerWildAll) return [...outer];
+  const result = new Set<string>();
+  for (const h of inner) {
+    if (hostCoveredBy(h, outer, false)) result.add(h);
+  }
+  for (const h of outer) {
+    if (hostCoveredBy(h, inner, true)) result.add(h);
+  }
+  return result.size > 0 ? [...result] : null;
+}
+
 export function nestedPermissions(declared: ContainerPermissions, outer: ContainerPermissions): ContainerPermissions {
   const asked = declared.permissions ?? {};
   const had = outer.permissions ?? {};
@@ -227,8 +277,104 @@ export function nestedPermissions(declared: ContainerPermissions, outer: Contain
     typeof entry === 'object' && entry !== null && (entry as { enabled?: unknown }).enabled === true;
   const permissions: NonNullable<ContainerPermissions['permissions']> = {};
   for (const name of Object.keys(asked)) {
-    if (BLOCKED_SESSION_KEYS.has(name) || name === 'app-deploy') continue;
-    if (enabled(asked[name]) && Object.prototype.hasOwnProperty.call(had, name) && enabled(had[name])) permissions[name] = had[name];
+    if (BLOCKED_SESSION_KEYS.has(name) || name === 'app-deploy' || name === 'app-preview') continue;
+    const childEntry = asked[name];
+    if (!enabled(childEntry) || !Object.prototype.hasOwnProperty.call(had, name)) continue;
+    const outerEntry = had[name];
+    if (!enabled(outerEntry)) continue;
+    if (name === 'net') {
+      const oNet = outerEntry as { enabled: true; allowed_hosts?: string[]; allow_http?: boolean };
+      const cNet = childEntry as { enabled: true; allowed_hosts?: string[]; allow_http?: boolean };
+      const intersectedHosts = intersectHostAllowlists(oNet.allowed_hosts, cNet.allowed_hosts);
+      if (intersectedHosts === null) continue;
+      const merged: { enabled: true; allowed_hosts?: string[]; allow_http?: boolean } = { enabled: true };
+      if (intersectedHosts !== undefined) merged.allowed_hosts = intersectedHosts;
+      if (oNet.allow_http === true && cNet.allow_http === true) merged.allow_http = true;
+      permissions.net = merged;
+    } else if (name === 'bluetooth') {
+      const oBle = outerEntry as { enabled: true; services?: unknown };
+      const cBle = childEntry as { enabled: true; services?: unknown };
+      const oSvc = Array.isArray(oBle.services) ? oBle.services.filter((s): s is string => typeof s === 'string' && s.trim().length > 0) : [];
+      const cSvc = Array.isArray(cBle.services) ? cBle.services.filter((s): s is string => typeof s === 'string' && s.trim().length > 0) : [];
+      if (oSvc.length > 0 && cSvc.length > 0) {
+        const oSet = new Set(oSvc.map((s) => s.trim().toLowerCase()));
+        const inter = cSvc.filter((s) => oSet.has(s.trim().toLowerCase()));
+        if (inter.length === 0) continue;
+        permissions.bluetooth = { enabled: true, services: inter };
+      } else if (oSvc.length > 0 || cSvc.length > 0) {
+        permissions.bluetooth = { enabled: true, services: oSvc.length > 0 ? [...oSvc] : [...cSvc] };
+      } else {
+        permissions.bluetooth = { enabled: true };
+      }
+    } else if (name === 'storage') {
+      const oSt = outerEntry as { enabled: true; collections?: Record<string, string> };
+      const cSt = childEntry as { enabled: true; collections?: Record<string, string> };
+      const toSafeMap = (raw: unknown): Record<string, string> | null => {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+        const out: Record<string, string> = {};
+        for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+          if (typeof v === 'string' && v.trim().length > 0) out[k] = v.trim();
+        }
+        return Object.keys(out).length > 0 ? out : null;
+      };
+      const oMap = toSafeMap(oSt.collections);
+      const cMap = toSafeMap(cSt.collections);
+      const policyRank = (p: string): number => {
+        const n = p.toLowerCase();
+        if (n === 'read' || n === 'read-only') return 1;
+        if (n === 'append' || n === 'append-only') return 2;
+        if (n === 'write' || n === 'read-write' || n === 'readwrite') return 3;
+        return 0;
+      };
+      if (oMap && cMap) {
+        const inter: Record<string, string> = {};
+        for (const [k, cv] of Object.entries(cMap)) {
+          if (!Object.prototype.hasOwnProperty.call(oMap, k)) continue;
+          const ov = oMap[k];
+          if (ov === cv) {
+            inter[k] = ov;
+          } else {
+            const or = policyRank(ov);
+            const cr = policyRank(cv);
+            if (or > 0 && cr > 0) {
+              inter[k] = or <= cr ? ov : cv;
+            }
+          }
+        }
+        if (Object.keys(inter).length === 0) continue;
+        permissions.storage = { enabled: true, collections: inter };
+      } else if (oMap || cMap) {
+        permissions.storage = { enabled: true, collections: { ...(oMap ?? cMap)! } };
+      } else {
+        permissions.storage = { enabled: true };
+      }
+    } else if (name === 'sync') {
+      const oSy = outerEntry as { enabled: true; roomCollections?: unknown };
+      const cSy = childEntry as { enabled: true; roomCollections?: unknown };
+      const oCols = Array.isArray(oSy.roomCollections) ? oSy.roomCollections.filter((s): s is string => typeof s === 'string' && s.trim().length > 0) : [];
+      const cCols = Array.isArray(cSy.roomCollections) ? cSy.roomCollections.filter((s): s is string => typeof s === 'string' && s.trim().length > 0) : [];
+      if (oCols.length > 0 && cCols.length > 0) {
+        const oSet = new Set(oCols);
+        const inter = cCols.filter((s) => oSet.has(s));
+        if (inter.length === 0) continue;
+        permissions.sync = { enabled: true, roomCollections: inter };
+      } else if (oCols.length > 0 || cCols.length > 0) {
+        permissions.sync = { enabled: true, roomCollections: oCols.length > 0 ? [...oCols] : [...cCols] };
+      } else {
+        permissions.sync = { enabled: true };
+      }
+    } else if (name === 'location') {
+      const oLoc = outerEntry as { enabled: true; precision?: 'coarse' | 'fine' };
+      const cLoc = childEntry as { enabled: true; precision?: 'coarse' | 'fine' };
+      const precision =
+        oLoc.precision === 'coarse' || cLoc.precision === 'coarse'
+          ? 'coarse'
+          : oLoc.precision ?? cLoc.precision;
+      permissions.location = precision ? { enabled: true, precision } : { enabled: true };
+    } else {
+      permissions[name] = { enabled: true };
+    }
   }
   return { permissions };
 }
@@ -927,7 +1073,7 @@ export async function mountSoftNContainer(
   /** Current active viewport and theme state for live `handle.setTheme(mode)` updates. */
   let currentViewportEl: HTMLElement | null = null;
   let currentUsesSoftnUiCss = false;
-  let themeOverride: 'light' | 'dark' | undefined;
+  let themeOverride: 'light' | 'dark' | 'auto' | undefined;
   /**
    * A file an app nested in this one asks to save. The person is asked where this app's own
    * question is put: by the host, or in this mount's own frame, which for the app the person
@@ -1050,6 +1196,8 @@ export async function mountSoftNContainer(
   };
   /** The databases this tab holds for the app's side (a lock across the site's tabs), each let go of by its function. */
   const idbHolds = new Map<string, () => void>();
+  /** Waiters coalesced onto an already in-flight `navigator.locks.request` / `holdByLease` for the same DB name. */
+  const idbHoldWaiters = new Map<string, Array<() => Promise<boolean>>>();
   /** Those held by a lease (no locks in this browser): what a write under it checks is still this tab's. */
   const idbFences = new Map<string, LeaseFence>();
   /** Holds asked for and not given yet (scoped per page session via `idbHoldEpoch`). */
@@ -1220,6 +1368,34 @@ export async function mountSoftNContainer(
       void give();
       return;
     }
+    // If this container already holds an exclusive cross-tab lock/lease for `name`, do NOT
+    // re-enter `navigator.locks.request` for the same exclusive lock name (which would deadlock
+    // permanently waiting on itself); simply reuse the active hold and refresh parts.
+    if (idbHolds.has(name)) {
+      void give();
+      return;
+    }
+    // If another `idb-hold` for `name` is already awaiting `navigator.locks.request` / `holdByLease`,
+    // coalesce onto that single exclusive lock acquisition to prevent self-deadlock.
+    const inflightWaiters = idbHoldWaiters.get(name);
+    if (inflightWaiters) {
+      inflightWaiters.push(give);
+      return;
+    }
+    const waiters: Array<() => Promise<boolean>> = [give];
+    idbHoldWaiters.set(name, waiters);
+    const flushWaiters = async (): Promise<boolean> => {
+      if (idbHoldWaiters.get(name) === waiters) idbHoldWaiters.delete(name);
+      let anyTold = false;
+      for (const w of waiters.splice(0)) {
+        try {
+          if (await w()) anyTold = true;
+        } catch {
+          // Ignore stale waiter
+        }
+      }
+      return anyTold;
+    };
     const holdEpoch = idbHoldEpoch;
     idbHoldsAsked++;
     let asking = true;
@@ -1241,20 +1417,23 @@ export async function mountSoftNContainer(
       void holdByLease(storageBase, name, () => disposed || currentTransport !== asker)
         .then((lease) => {
           answered();
-          if (!lease) return;
+          if (!lease) {
+            if (idbHoldWaiters.get(name) === waiters) idbHoldWaiters.delete(name);
+            return;
+          }
           const release = () => {
             if (idbFences.get(name) === lease.fence) idbFences.delete(name);
             lease.release();
           };
           registerHold(release);
           idbFences.set(name, lease.fence);
-          return give().then((told) => {
+          return flushWaiters().then((told) => {
             if (!told && idbHolds.get(name) === release) releaseIdb(name);
           });
         })
         .catch(() => {
           answered();
-          void give();
+          void flushWaiters();
         });
       return;
     }
@@ -1267,11 +1446,12 @@ export async function mountSoftNContainer(
             given = true;
             answered();
             if (disposed || currentTransport !== asker) {
+              if (idbHoldWaiters.get(name) === waiters) idbHoldWaiters.delete(name);
               release();
               return;
             }
             registerHold(release);
-            void give().then((told) => {
+            void flushWaiters().then((told) => {
               // Asked for by a session that is gone: let go of at once.
               if (!told && idbHolds.get(name) === release) releaseIdb(name);
             });
@@ -1280,7 +1460,7 @@ export async function mountSoftNContainer(
       .catch(() => {
         answered();
         // The browser would not hold it: the app's side goes on without.
-        if (!given) void give();
+        if (!given) void flushWaiters();
       });
   };
   const releaseIdb = (name: string) => {
@@ -1445,6 +1625,9 @@ export async function mountSoftNContainer(
     }
   >();
   let previewSeq = 1;
+  let pendingPreviews = 0;
+  let offerAsked = false;
+  const pendingPreviewByTarget = new WeakMap<HTMLElement, { cancel: () => void }>();
   const pickedFiles = new Map<string, HostPickedFile>();
   let pickedFileSeq = 1;
   const fileWriters = new Map<
@@ -1474,6 +1657,7 @@ export async function mountSoftNContainer(
   const audioHost = new HostAudioController({
     resolveVfsBlobUrl: (relPath: string) =>
       archive.getBlobUrl(relPath, currentPageEntryPath) ?? archive.getBlobUrl(relPath),
+    resolveRuntimeBlobUrl: (blobId: string) => archive.getRuntimeBlobUrl(blobId),
     checkExternalUrl: (rawUrl: string) => {
       if (targetsEmbeddingHost(rawUrl)) {
         return { allowed: false, reason: 'Host-origin audio URL is not permitted' };
@@ -1507,13 +1691,14 @@ export async function mountSoftNContainer(
     currentViewportEl = null;
     currentUsesSoftnUiCss = false;
     disposeAllPreviews();
-    artifactRegistry.dispose();
+    artifactRegistry.clear();
     pickedFiles.clear();
     fileWriters.clear();
     workspaceSqliteHandles.clear();
     // Databases the session held are let go of, once what it wrote is kept: started again, it holds none.
     idbHoldEpoch++;
     idbHoldsAsked = 0;
+    idbHoldWaiters.clear();
     for (const release of idbHolds.values()) void idbWriting.then(release, release);
     idbHolds.clear();
     for (const wd of pendingWatchdogs.values()) clearTimeout(wd);
@@ -1582,7 +1767,19 @@ export async function mountSoftNContainer(
   const backendRouting =
     buildBackendRoutingConfig(archive.manifest.backend) ??
     (backendTransport
-      ? { enabled: true, mode: 'api' as const, routes: ['/api/', '/ws'], interceptOrigins: [] }
+      ? archive.manifest.backendRouting
+        ? {
+            enabled: true,
+            mode: archive.manifest.backendRouting.mode ?? ('api' as const),
+            routes:
+              archive.manifest.backendRouting.routes && archive.manifest.backendRouting.routes.length > 0
+                ? archive.manifest.backendRouting.routes
+                : archive.manifest.backendRouting.mode === 'ssr'
+                  ? ['/']
+                  : ['/api/', '/ws'],
+            interceptOrigins: archive.manifest.backendRouting.interceptOrigins ?? [],
+          }
+        : { enabled: true, mode: 'api' as const, routes: ['/api/', '/ws'], interceptOrigins: [] }
       : undefined);
 
   const resolveXdbSource = async (): Promise<ZippEngineSource | undefined> => {
@@ -1621,6 +1818,7 @@ export async function mountSoftNContainer(
         textFiles: backendVfs.textFiles,
         binaryFiles: backendVfs.binaryFiles,
         runtimeUrl,
+        ...(options.backendWorkerUrl ? { workerUrl: options.backendWorkerUrl } : {}),
         isolation: useWorkerIsolation ? 'worker' : 'inline',
         xdbModule: xdbSource,
         xdbGlueUrl: options.xdbGlueUrl,
@@ -1676,6 +1874,7 @@ export async function mountSoftNContainer(
         textFiles: {},
         binaryFiles: {},
         runtimeUrl,
+        ...(options.backendWorkerUrl ? { workerUrl: options.backendWorkerUrl } : {}),
         isolation: useWorkerIsolation ? 'worker' : 'inline',
         xdbModule: xdbSource,
         xdbGlueUrl: options.xdbGlueUrl,
@@ -1723,6 +1922,7 @@ export async function mountSoftNContainer(
     idbChannel?.close();
     idbChannel = null;
     teardownPage();
+    artifactRegistry.dispose();
     audioHost.dispose();
     if (deviceBridge && !options.deviceBridge) {
       try { deviceBridge.dispose?.(); } catch { /* ignore */ }
@@ -1820,6 +2020,7 @@ export async function mountSoftNContainer(
           textFiles: backendVfs.textFiles,
           binaryFiles: backendVfs.binaryFiles,
           runtimeUrl,
+          ...(options.backendWorkerUrl ? { workerUrl: options.backendWorkerUrl } : {}),
           isolation: useWorkerIsolation ? 'worker' : 'inline',
           engineModule: backendEngineSource,
           xdbModule: xdbSource,
@@ -2220,6 +2421,27 @@ export async function mountSoftNContainer(
       clearRaf();
       clearInitWatchdog();
       audioHost.silence();
+      if (answerNestedSave) {
+        const dismissNested = answerNestedSave;
+        answerNestedSave = null;
+        dismissNested(false);
+      }
+      if (cancelActiveSave) {
+        const dismissSave = cancelActiveSave;
+        cancelActiveSave = null;
+        dismissSave();
+      }
+      if (saveEl) {
+        saveEl.remove();
+        saveEl = null;
+      }
+      disposeAllPreviews();
+      pickedFiles.clear();
+      fileWriters.clear();
+      workspaceSqliteHandles.clear();
+      threeHost?.dispose();
+      threeHost = null;
+      threeHostPromise = null;
       idbHoldEpoch++;
       idbHoldsAsked = 0;
       for (const release of idbHolds.values()) void idbWriting.then(release, release);
@@ -2247,7 +2469,11 @@ export async function mountSoftNContainer(
           const restart = overrideHtml !== undefined
             ? navigateTo(currentUrlPath, false)
             : mountPage(pagePath, undefined, virtualUrlPath);
-          void restart.catch((err) => options.onError?.(err instanceof Error ? err : new Error(String(err))));
+          void restart.catch((err) => {
+            const error = err instanceof Error ? err : new Error(String(err));
+            options.onError?.(error);
+            showStopped(error.message || reason);
+          });
         })
       );
       frameEl.insertBefore(holder, boxEl);
@@ -2280,15 +2506,15 @@ export async function mountSoftNContainer(
     });
 
     // Resolve theme (`themeOverride` -> `options.theme` -> `manifest.theme` -> system)
+    const requestedTheme = themeOverride ?? options.theme;
     const effectiveTheme =
-      themeOverride ??
-      (options.theme && options.theme !== 'auto'
-        ? options.theme
+      requestedTheme && requestedTheme !== 'auto'
+        ? requestedTheme
         : archive.manifest.theme && archive.manifest.theme !== 'auto'
           ? archive.manifest.theme
           : typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
             ? 'dark'
-            : 'light');
+            : 'light';
 
     // The page's styles, in the page's root.
     const styleEl = document.createElement('style');
@@ -2308,7 +2534,9 @@ export async function mountSoftNContainer(
             grantedCapabilities: [...grantedCaps],
           });
           // The apps nested in this one are allowed what it now is (each of what it asks for itself).
-          for (const child of nestedControls) child.setGrantedCapabilities([...grantedCaps]);
+          for (const child of nestedControls) {
+      child.setGrantedCapabilities([...grantedCaps].filter((cap) => cap !== 'app-deploy' && cap !== 'app-preview'));
+    }
           restylePageForNet?.();
         } else {
           consentDenied = true;
@@ -2402,7 +2630,7 @@ export async function mountSoftNContainer(
           threeHostPromise = import('./vendor/webgl-scene-host')
             .then(({ SplitRealmSceneHost: HostCtor }) => {
               if (disposed || !owns() || currentPatcher !== patcher) return null;
-              threeHost = new HostCtor(archive, runtimeUrl, options.hostThree);
+              threeHost = new HostCtor(archive, runtimeUrl, options.hostThree, options.hostGltfLoader);
               return threeHost;
             })
             .catch((err) => {
@@ -2431,6 +2659,7 @@ export async function mountSoftNContainer(
       embeds,
       embedBudget,
       hasArtifact: (id) => artifactRegistry.has(id),
+      runtimeUrl,
       callbacks: {
         onRequestCapability: (cap: string) => {
           if (cap === 'files') return grantedCaps.has('files');
@@ -2484,10 +2713,13 @@ export async function mountSoftNContainer(
             source: bytes.slice(),
             runtimeUrl,
             workerUrl: options.workerUrl,
+            backendWorkerUrl: options.backendWorkerUrl,
+            netFetchHandler: options.netFetchHandler,
             engineWasm: options.engineWasm,
             xdbWasm: options.xdbWasm,
             xdbGlueUrl: options.xdbGlueUrl,
             hostThree: options.hostThree,
+            hostGltfLoader: options.hostGltfLoader,
             deviceBridge: options.deviceBridge,
             downloads: options.downloads,
             // A file it asks to save is asked about where this app's own are (askForNested).
@@ -2528,7 +2760,7 @@ export async function mountSoftNContainer(
               nestedControls.add(told);
               // What this app is allowed, and whether it is on screen, as they are now: either
               // may have changed since the nested app was asked for.
-              told.setGrantedCapabilities([...grantedCaps]);
+              told.setGrantedCapabilities([...grantedCaps].filter((cap) => cap !== 'app-deploy' && cap !== 'app-preview'));
               if (paused) told.setActive(false);
             },
           });
@@ -2754,14 +2986,14 @@ export async function mountSoftNContainer(
     });
     currentPatcher = patcher;
 
-    // The page's own stylesheets were read before the person allowed the network, without the
-    // pictures and fonts of the sites the app declared: read again once they have (the patcher
-    // does the same for what the app's script set). They stayed without them until the next page.
+    // The page's own stylesheets are sanitized according to whether `net` is currently granted;
+    // re-sanitize in either direction whenever `net` is granted or revoked.
     let styledWithNet = grantedCaps.has('net');
     restylePageForNet = () => {
-      if (styledWithNet || disposed || !owns() || currentPatcher !== patcher || !grantedCaps.has('net')) return;
-      styledWithNet = true;
-      const again = prepareHtmlDocument(html, pagePath, archive, permissions, true, fontScope, embeds);
+      const nowWithNet = grantedCaps.has('net');
+      if (styledWithNet === nowWithNet || disposed || !owns() || currentPatcher !== patcher) return;
+      styledWithNet = nowWithNet;
+      const again = prepareHtmlDocument(html, pagePath, archive, permissions, nowWithNet, fontScope, embeds);
       styleEl.textContent = [PAGE_BASE_CSS, ...again.styles].join('\n');
       staticFontFaces = again.styles.map((s) => extractSanitizedFontFaces(s, fontScope.prefix)).filter(Boolean).join('\n');
       syncHostFonts();
@@ -2952,6 +3184,7 @@ export async function mountSoftNContainer(
             break;
 
           case 'audio-stream':
+            if (!currentTransport) break;
             if (msg.cmd === 'push') {
               audioHost.pushStream(msg.streamId, msg.payload as AudioStreamBlock);
             } else if (msg.cmd === 'update') {
@@ -3129,6 +3362,99 @@ export async function mountSoftNContainer(
                 sender.post({ type: 'host-reply', requestId, ok, ...(ok ? { result } : { error }) });
               }
             };
+            if (msg.kind === 'net.fetch') {
+              if (!options.netFetchHandler) {
+                reply(false, undefined, 'No host network handler is configured for this container');
+                break;
+              }
+              const payload = msg.payload ?? {};
+              const url = String(payload.url ?? '');
+              if (!isExternalUrlAllowed(url, permissions.permissions?.net, grantedCaps.has('net'))) {
+                reply(false, undefined, `Network access to ${url} is not permitted by this container`);
+                break;
+              }
+              const methodUpper = String(payload.method ?? 'GET').toUpperCase();
+              if (!/^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(methodUpper)) {
+                reply(false, undefined, `Disallowed HTTP method: ${methodUpper}`);
+                break;
+              }
+              if (typeof payload.bodyBase64 === 'string' && payload.bodyBase64.length > MAX_BACKEND_FETCH_BODY_B64) {
+                reply(false, undefined, 'Network request body exceeds maximum size limit');
+                break;
+              }
+              const FORBIDDEN_HOST_NET_HEADERS = new Set([
+                'cookie', 'host', 'origin', 'referer', 'content-length',
+                'transfer-encoding', 'connection', 'upgrade', 'te', 'trailer', 'keep-alive', 'x-real-ip',
+              ]);
+              const rawHeaders: Record<string, string> = {};
+              if (payload.headers && typeof payload.headers === 'object') {
+                for (const [k, v] of Object.entries(payload.headers as Record<string, unknown>)) {
+                  const lower = k.toLowerCase();
+                  const val = String(v);
+                  if (
+                    !/^[a-z0-9-]+$/.test(lower) ||
+                    FORBIDDEN_HOST_NET_HEADERS.has(lower) ||
+                    lower.startsWith('sec-') ||
+                    lower.startsWith('proxy-') ||
+                    lower.startsWith('x-forwarded-') ||
+                    lower.startsWith('x-formlogic') ||
+                    /[\r\n\0]/.test(k) ||
+                    /[\r\n\0]/.test(val)
+                  ) {
+                    continue;
+                  }
+                  rawHeaders[k] = val;
+                }
+              }
+              void options
+                .netFetchHandler({
+                  url,
+                  method: methodUpper,
+                  headers: rawHeaders,
+                  ...(typeof payload.bodyBase64 === 'string' && payload.bodyBase64.length > 0
+                    ? { bodyBase64: payload.bodyBase64 }
+                    : {}),
+                })
+                .then(
+                  (resp) => {
+                    if (!grantedCaps.has('net')) {
+                      reply(false, undefined, 'Network permission was revoked');
+                      return;
+                    }
+                    const hdrObj: Record<string, string> = Object.create(null) as Record<string, string>;
+                    for (const [k, v] of Object.entries(resp.headers ?? {})) {
+                      const lower = k.toLowerCase();
+                      if (lower === 'set-cookie') continue;
+                      hdrObj[lower] = String(v);
+                    }
+                    const maxRespB64 = MAX_BACKEND_FETCH_BODY_B64;
+                    let base64 = '';
+                    if (typeof resp.base64 === 'string') {
+                      if (resp.base64.length > maxRespB64) {
+                        reply(false, undefined, 'Network response exceeds maximum size limit');
+                        return;
+                      }
+                      base64 = resp.base64;
+                    } else if (typeof resp.body === 'string' && resp.body.length > 0) {
+                      const encoded = new TextEncoder().encode(resp.body);
+                      if (Math.ceil(encoded.byteLength / 3) * 4 > maxRespB64) {
+                        reply(false, undefined, 'Network response exceeds maximum size limit');
+                        return;
+                      }
+                      base64 = bytesToBase64(encoded);
+                    }
+                    reply(true, {
+                      ok: Boolean(resp.ok),
+                      status: Number(resp.status) || 0,
+                      statusText: String(resp.statusText ?? ''),
+                      headers: hdrObj,
+                      base64,
+                    });
+                  },
+                  (err) => reply(false, undefined, err instanceof Error ? err.message : String(err))
+                );
+              break;
+            }
             if (msg.kind === 'backend.fetch') {
               if (!backendTransport) {
                 reply(false, undefined, 'No backend transport is configured for this container');
@@ -3299,12 +3625,12 @@ export async function mountSoftNContainer(
                   reply(false, undefined, 'Direct frontend SQLite access is disabled when a backend is configured');
                   break;
                 }
-              } else if (WORKSPACE_SQLITE_OP_SET.has(op) || isCreateTemp) {
+              } else if (WORKSPACE_SQLITE_OP_SET.has(op) || isCreateTemp || targetsWorkspaceHandle) {
                 if (!grantedCaps.has('sqlite-workspace')) {
-                  reply(false, undefined, 'Permission "sqlite-workspace" is required to create temporary SQLite databases or import SQLite binaries');
+                  reply(false, undefined, 'Permission "sqlite-workspace" is required to use temporary SQLite workspaces or import SQLite binaries');
                   break;
                 }
-              } else if (!allowFrontendSqlite && !targetsWorkspaceHandle) {
+              } else if (!allowFrontendSqlite) {
                 reply(false, undefined, 'Direct frontend SQLite access is disabled when a backend is configured');
                 break;
               }
@@ -3388,11 +3714,22 @@ export async function mountSoftNContainer(
                   bytes,
                 };
                 let approved = false;
+                if (saveEl || saveAsked) {
+                  throw new Error('Another save confirmation is already pending');
+                }
+                if (nested && !currentPatcher?.consumeActivation()) {
+                  throw new Error('Saving files requires a direct user click or key press inside the app');
+                }
                 if (options.onSaveRequest) {
-                  approved = (await Promise.resolve().then(() => options.onSaveRequest!(request))) === true;
+                  saveAsked = true;
+                  try {
+                    approved = (await Promise.resolve().then(() => options.onSaveRequest!(request))) === true;
+                  } finally {
+                    saveAsked = false;
+                  }
                 } else {
-                  if (saveEl || saveAsked) {
-                    throw new Error('Another save confirmation is already pending');
+                  if (!currentPatcher?.consumeActivation()) {
+                    throw new Error('Saving files requires a direct user click or key press inside the app');
                   }
                   saveAsked = true;
                   approved = await new Promise<boolean>((resolveSave) => {
@@ -3459,10 +3796,20 @@ export async function mountSoftNContainer(
                     if (!grantedCaps.has('files')) {
                       throw new Error('Permission "files" is required to pick files from the host');
                     }
-                    const pickOpts =
+                    const rawPickOpts =
                       fargs[0] && typeof fargs[0] === 'object' && !Array.isArray(fargs[0])
-                        ? (fargs[0] as { accept?: string[]; multiple?: boolean; maxBytes?: number })
+                        ? (fargs[0] as { accept?: string[] | string; multiple?: boolean; maxBytes?: number })
                         : {};
+                    const normalizedAccept = Array.isArray(rawPickOpts.accept)
+                      ? rawPickOpts.accept.map((s) => String(s)).filter(Boolean)
+                      : typeof rawPickOpts.accept === 'string' && rawPickOpts.accept.trim()
+                        ? rawPickOpts.accept.split(',').map((s) => s.trim()).filter(Boolean)
+                        : undefined;
+                    const pickOpts: { accept?: string[]; multiple?: boolean; maxBytes?: number } = {
+                      ...(normalizedAccept && normalizedAccept.length > 0 ? { accept: normalizedAccept } : {}),
+                      ...(rawPickOpts.multiple !== undefined ? { multiple: Boolean(rawPickOpts.multiple) } : {}),
+                      ...(rawPickOpts.maxBytes !== undefined ? { maxBytes: rawPickOpts.maxBytes } : {}),
+                    };
                     let chosen: HostPickedFile[];
                     if (options.onPickFiles) {
                       chosen = (await options.onPickFiles(pickOpts)) ?? [];
@@ -3474,8 +3821,8 @@ export async function mountSoftNContainer(
                         const input = document.createElement('input');
                         input.type = 'file';
                         if (pickOpts.multiple) input.multiple = true;
-                        if (Array.isArray(pickOpts.accept) && pickOpts.accept.length > 0) {
-                          input.accept = pickOpts.accept.map((s) => String(s)).join(',');
+                        if (pickOpts.accept && pickOpts.accept.length > 0) {
+                          input.accept = pickOpts.accept.join(',');
                         }
                         input.addEventListener('change', () => {
                           const list = Array.from(input.files ?? []).map((f) => ({
@@ -3512,16 +3859,51 @@ export async function mountSoftNContainer(
                     return { files: metaList };
                   }
                   case 'read_chunk': {
+                    if (!grantedCaps.has('files')) {
+                      throw new Error('Permission "files" is required to read files from the host');
+                    }
                     const id = String(fargs[0] ?? '');
                     const file = pickedFiles.get(id);
                     if (!file) throw new Error('Unknown or closed file handle');
                     const offset = Math.max(0, Math.floor(Number(fargs[1] ?? 0)));
                     const length = Math.max(0, Math.min(4 * 1024 * 1024, Math.floor(Number(fargs[2] ?? 512 * 1024))));
+                    const fileType = file.type || 'application/octet-stream';
                     if (offset >= file.size || length === 0) {
-                      return { base64: '', byteLength: 0 };
+                      return { base64: '', byteLength: 0, size: file.size, type: fileType };
                     }
                     const chunk = await file.slice(offset, Math.min(file.size, offset + length));
-                    return { base64: bytesToBase64(chunk), byteLength: chunk.byteLength };
+                    return { base64: bytesToBase64(chunk), byteLength: chunk.byteLength, size: file.size, type: fileType };
+                  }
+                  case 'read_zip_text': {
+                    if (!grantedCaps.has('files')) {
+                      throw new Error('Permission "files" is required to read files from the host');
+                    }
+                    const id = String(fargs[0] ?? '');
+                    const file = pickedFiles.get(id);
+                    if (!file) throw new Error('Unknown or closed file handle');
+                    const MAX_ZIP_PICK_BYTES = 16 * 1024 * 1024;
+                    if (file.size > MAX_ZIP_PICK_BYTES) {
+                      throw new Error(`Archive exceeds ${MAX_ZIP_PICK_BYTES} byte limit`);
+                    }
+                    const raw = await file.slice(0, file.size);
+                    const hash = await sha256Hex(raw);
+                    const entries = openBundleArchive(raw).readAll();
+                    const files: Record<string, string> = Object.create(null);
+                    const dec = new TextDecoder('utf-8', { fatal: false });
+                    let totalChars = 0;
+                    let count = 0;
+                    for (const [entryPath, bytes] of entries) {
+                      if (count >= 512) break;
+                      if (entryPath.startsWith('__MACOSX/') || BLOCKED_SESSION_KEYS.has(entryPath)) continue;
+                      const text = dec.decode(bytes);
+                      totalChars += text.length;
+                      if (totalChars > MAX_ZIP_PICK_BYTES) {
+                        throw new Error('Decoded archive text exceeds limit');
+                      }
+                      files[entryPath] = text;
+                      count++;
+                    }
+                    return { files, hash };
                   }
                   case 'close': {
                     pickedFiles.delete(String(fargs[0] ?? ''));
@@ -3617,7 +3999,7 @@ export async function mountSoftNContainer(
                     if (!grantedCaps.has('app-preview')) {
                       throw new Error('Permission "app-preview" is required to preview dynamically generated apps');
                     }
-                    if (activePreviews.size >= MAX_NESTED_APPS || embedBudget.apps >= MAX_TREE_NESTED_APPS) {
+                    if (activePreviews.size + pendingPreviews >= MAX_NESTED_APPS || embedBudget.apps >= MAX_TREE_NESTED_APPS) {
                       throw new Error(`Maximum concurrent app previews reached (${MAX_NESTED_APPS})`);
                     }
                     const spec = (aargs[0] && typeof aargs[0] === 'object' ? aargs[0] : {}) as {
@@ -3637,6 +4019,12 @@ export async function mountSoftNContainer(
                     if (!targetEl) {
                       throw new Error('Preview target element not found inside this container');
                     }
+                    // Cancel any in-flight preview mount targeting the same element before starting a new one.
+                    const priorPending = pendingPreviewByTarget.get(targetEl);
+                    if (priorPending) {
+                      priorPending.cancel();
+                      pendingPreviewByTarget.delete(targetEl);
+                    }
                     // Dispose any existing preview mounted inside the same target element
                     for (const [existingId, existing] of [...activePreviews]) {
                       if (existing.target === targetEl) {
@@ -3644,7 +4032,46 @@ export async function mountSoftNContainer(
                         activePreviews.delete(existingId);
                       }
                     }
-                    const record = await artifactRegistry.register(rawBytes);
+                    // Reserve slot and tree budget synchronously before awaiting async registration/mount.
+                    let mountCancelled = false;
+                    let budgetReserved = true;
+                    let pendingReserved = true;
+                    const releasePending = () => {
+                      if (!pendingReserved) return;
+                      pendingReserved = false;
+                      pendingPreviews = Math.max(0, pendingPreviews - 1);
+                      if (pendingPreviewByTarget.get(targetEl) === pendingToken) {
+                        pendingPreviewByTarget.delete(targetEl);
+                      }
+                    };
+                    const releaseBudget = () => {
+                      if (!budgetReserved) return;
+                      budgetReserved = false;
+                      embedBudget.apps = Math.max(0, embedBudget.apps - 1);
+                    };
+                    const pendingToken = {
+                      cancel: () => {
+                        mountCancelled = true;
+                      },
+                    };
+                    pendingPreviews++;
+                    embedBudget.apps++;
+                    pendingPreviewByTarget.set(targetEl, pendingToken);
+
+                    let record: Awaited<ReturnType<typeof artifactRegistry.register>>;
+                    try {
+                      record = await artifactRegistry.register(rawBytes);
+                    } catch (err) {
+                      releasePending();
+                      releaseBudget();
+                      throw err;
+                    }
+                    if (mountCancelled || disposed || !owns() || currentPatcher !== patcher || !grantedCaps.has('app-preview')) {
+                      releasePending();
+                      releaseBudget();
+                      artifactRegistry.remove(record.id);
+                      throw new Error('Preview mount cancelled or permission revoked');
+                    }
                     const previewHostEl = document.createElement('div');
                     previewHostEl.setAttribute('data-softn-dynamic-preview', record.id);
                     previewHostEl.style.cssText = 'display:block;width:100%;height:100%;min-height:160px;';
@@ -3662,10 +4089,13 @@ export async function mountSoftNContainer(
                       source: record.bytes.slice(),
                       runtimeUrl,
                       workerUrl: options.workerUrl,
+                      backendWorkerUrl: options.backendWorkerUrl,
+                      netFetchHandler: options.netFetchHandler,
                       engineWasm: options.engineWasm,
                       xdbWasm: options.xdbWasm,
                       xdbGlueUrl: options.xdbGlueUrl,
                       hostThree: options.hostThree,
+                      hostGltfLoader: options.hostGltfLoader,
                       deviceBridge: options.deviceBridge,
                       downloads: options.downloads,
                       onSaveRequest: askForNested,
@@ -3691,31 +4121,33 @@ export async function mountSoftNContainer(
                       depth: nestingDepth + 1,
                       outer: strippedOuter,
                       budget: embedBudget,
-                      stopped: () => stopped || disposed || !owns() || currentPatcher !== patcher,
+                      stopped: () => stopped || mountCancelled || disposed || !owns() || currentPatcher !== patcher || !grantedCaps.has('app-preview'),
                       attach: (told) => {
                         controls = told;
                         nestedControls.add(told);
+                        told.setGrantedCapabilities([...grantedCaps].filter((c) => c !== 'app-deploy' && c !== 'app-preview'));
                         if (paused) told.setActive(false);
                       },
                     });
-                    embedBudget.apps++;
                     let childHandle: SoftNContainerHandle;
                     try {
                       childHandle = await mountSoftNContainer(previewHostEl, childOptions);
                     } catch (err) {
-                      embedBudget.apps = Math.max(0, embedBudget.apps - 1);
+                      releasePending();
+                      releaseBudget();
                       if (controls) nestedControls.delete(controls);
                       artifactRegistry.remove(record.id);
                       previewHostEl.remove();
                       throw err;
                     }
+                    releasePending();
                     const previewId = `prv_${previewSeq++}`;
                     let previewDisposed = false;
                     const disposePreview = () => {
                       if (previewDisposed) return;
                       previewDisposed = true;
                       stopped = true;
-                      embedBudget.apps = Math.max(0, embedBudget.apps - 1);
+                      releaseBudget();
                       if (controls) nestedControls.delete(controls);
                       try {
                         childHandle.dispose();
@@ -3725,9 +4157,9 @@ export async function mountSoftNContainer(
                       artifactRegistry.remove(record.id);
                       previewHostEl.remove();
                     };
-                    if (disposed || !owns() || currentPatcher !== patcher) {
+                    if (mountCancelled || disposed || !owns() || currentPatcher !== patcher || !grantedCaps.has('app-preview')) {
                       disposePreview();
-                      throw new Error('Container disposed during preview mount');
+                      throw new Error('Preview mount cancelled or permission revoked');
                     }
                     activePreviews.set(previewId, {
                       handle: childHandle,
@@ -3743,6 +4175,9 @@ export async function mountSoftNContainer(
                     };
                   }
                   case 'preview_navigate': {
+                    if (!grantedCaps.has('app-preview')) {
+                      throw new Error('Permission "app-preview" is required to navigate an app preview');
+                    }
                     const previewId = String(aargs[0] ?? '');
                     const path = String(aargs[1] ?? '/');
                     const preview = activePreviews.get(previewId);
@@ -3766,6 +4201,9 @@ export async function mountSoftNContainer(
                     if (!grantedCaps.has('app-deploy')) {
                       throw new Error('Permission "app-deploy" is required to offer an application bundle to the host');
                     }
+                    if (offerAsked) {
+                      throw new Error('Another app deployment offer is already pending');
+                    }
                     const spec = (aargs[0] && typeof aargs[0] === 'object' ? aargs[0] : {}) as {
                       bytes?: Uint8Array | ArrayBuffer;
                       name?: string;
@@ -3785,42 +4223,50 @@ export async function mountSoftNContainer(
                     if (rawBytes.byteLength > limits.maxBundleBytes) {
                       throw new Error(`Application bundle (${rawBytes.byteLength} bytes) exceeds maximum allowed size (${limits.maxBundleBytes} bytes)`);
                     }
-                    const copy = rawBytes.slice();
-                    const checked = openBundleArchive(copy);
-                    checked.release();
-                    const validation = validateBundleBytes(copy);
-                    if (!validation.valid) {
-                      throw new Error(`Cannot offer invalid .softn bundle: ${validation.errors.join('; ')}`);
-                    }
-                    const sha256 = await sha256Hex(copy);
-                    const summary = summarizeBundleArtifact(copy, validation.inspection);
-                    if (!options.onOfferApp) {
-                      return {
-                        ok: false,
-                        status: 'unsupported',
-                        message: 'This host does not support application publishing.',
+                    offerAsked = true;
+                    try {
+                      const copy = rawBytes.slice();
+                      const checked = openBundleArchive(copy);
+                      checked.release();
+                      const validation = validateBundleBytes(copy);
+                      if (!validation.valid) {
+                        throw new Error(`Cannot offer invalid .softn bundle: ${validation.errors.join('; ')}`);
+                      }
+                      const sha256 = await sha256Hex(copy);
+                      if (disposed || !owns() || currentPatcher !== patcher || !grantedCaps.has('app-deploy')) {
+                        throw new Error('App deployment offer cancelled or permission revoked');
+                      }
+                      const summary = summarizeBundleArtifact(copy, validation.inspection);
+                      if (!options.onOfferApp) {
+                        return {
+                          ok: false,
+                          status: 'unsupported',
+                          message: 'This host does not support application publishing.',
+                        };
+                      }
+                      const offer: AppDeploymentOffer = {
+                        name: hostLabel(spec.name || summary.manifest.name || 'Generated App') || 'Generated App',
+                        operation: spec.operation === 'update' ? 'update' : 'create',
+                        ...(typeof spec.targetAppId === 'string' && spec.targetAppId.trim()
+                          ? { targetAppId: spec.targetAppId.trim() }
+                          : {}),
+                        bytes: copy,
+                        size: copy.byteLength,
+                        sha256,
+                        manifest: summary.manifest,
+                        summary: {
+                          frontend: summary.frontend,
+                          backend: summary.backend,
+                          database: summary.database,
+                          fileCount: summary.fileCount,
+                          size: summary.size,
+                        },
+                        ...(spec.metadata && typeof spec.metadata === 'object' ? { metadata: spec.metadata } : {}),
                       };
+                      return await Promise.resolve().then(() => options.onOfferApp!(offer));
+                    } finally {
+                      offerAsked = false;
                     }
-                    const offer: AppDeploymentOffer = {
-                      name: hostLabel(spec.name || summary.manifest.name || 'Generated App') || 'Generated App',
-                      operation: spec.operation === 'update' ? 'update' : 'create',
-                      ...(typeof spec.targetAppId === 'string' && spec.targetAppId.trim()
-                        ? { targetAppId: spec.targetAppId.trim() }
-                        : {}),
-                      bytes: copy,
-                      size: copy.byteLength,
-                      sha256,
-                      manifest: summary.manifest,
-                      summary: {
-                        frontend: summary.frontend,
-                        backend: summary.backend,
-                        database: summary.database,
-                        fileCount: summary.fileCount,
-                        size: summary.size,
-                      },
-                      ...(spec.metadata && typeof spec.metadata === 'object' ? { metadata: spec.metadata } : {}),
-                    };
-                    return options.onOfferApp(offer);
                   }
                   default:
                     throw new Error(`Unsupported apps op: ${aop}`);
@@ -3891,6 +4337,16 @@ export async function mountSoftNContainer(
                   break;
                 }
               }
+              const deviceRequiredCap: Capability | null =
+                method === 'isAvailable'
+                  ? null
+                  : namespace === 'camera' ||
+                      namespace === 'bluetooth' ||
+                      namespace === 'location' ||
+                      namespace === 'haptics' ||
+                      namespace === 'notifications'
+                    ? (namespace as Capability)
+                    : null;
               void loadDeviceBridge()
                 .then((mod) => {
                   if (disposed || !owns() || currentPatcher !== patcher) {
@@ -3900,7 +4356,15 @@ export async function mountSoftNContainer(
                   return mod.dispatchDeviceBridgeCall(deviceBridge, namespace, method, params, grantedCaps, permissions);
                 })
                 .then(
-                  (res) => { if (!disposed && owns() && currentPatcher === patcher) reply(true, res); },
+                  (res) => {
+                    if (!disposed && owns() && currentPatcher === patcher) {
+                      if (deviceRequiredCap && !grantedCaps.has(deviceRequiredCap)) {
+                        reply(false, undefined, `${deviceRequiredCap} permission was revoked`);
+                        return;
+                      }
+                      reply(true, res);
+                    }
+                  },
                   (err) => { if (!disposed && owns() && currentPatcher === patcher) reply(false, undefined, err instanceof Error ? err.message : String(err)); }
                 );
               break;
@@ -4144,6 +4608,10 @@ export async function mountSoftNContainer(
           hasSqlite: !archive.manifest.backend && !options.backendTransport && !options.backendUrl,
           hasSqliteWorkspace: grantedCaps.has('sqlite-workspace'),
           hasDirectoryStorage: Boolean(options.hasDirectoryStorage),
+          hasHostNetFetch: Boolean(options.netFetchHandler),
+          ...(typeof location !== 'undefined' && location.origin && location.origin !== 'null'
+            ? { embeddingOrigin: location.origin }
+            : {}),
           limits,
         };
 
@@ -4178,7 +4646,7 @@ export async function mountSoftNContainer(
           worker.postMessage(initMsg);
           // A page the app moved to while it was not on screen starts as the last one was left.
           if (paused) worker.postMessage({ type: 'pause' } satisfies HostToWorkerMsg);
-        } else {
+        } else if (typeof __SOFTN_INLINE_WORKER__ === 'undefined' || __SOFTN_INLINE_WORKER__) {
           const { ContainerWorkerSession } = await import('./worker-runtime');
           if (disposed || !owns() || currentPatcher !== patcher) { resolveReady(); return; }
           const inlineSession = new ContainerWorkerSession(
@@ -4194,6 +4662,8 @@ export async function mountSoftNContainer(
           };
           await inlineSession.handleMessage(initMsg);
           if (paused) void inlineSession.handleMessage({ type: 'pause' });
+        } else {
+          throw new Error('Container Worker failed to start');
         }
       };
 
@@ -4231,12 +4701,51 @@ export async function mountSoftNContainer(
     for (const bar of Array.from(frameEl.children)) {
       if (bar.hasAttribute('data-softn-container-consent')) bar.remove();
     }
+    if (!grantedCaps.has('net')) {
+      audioHost.stopRemoteSounds();
+    }
+    if (!grantedCaps.has('mic')) {
+      currentPatcher?.stopActiveMicrophones();
+    }
+    if (!grantedCaps.has('files')) {
+      pickedFiles.clear();
+    }
+    if (!grantedCaps.has('app-preview')) {
+      for (const preview of [...activePreviews.values()]) {
+        try {
+          preview.dispose();
+        } catch {
+          // Ignore preview teardown error
+        }
+      }
+      activePreviews.clear();
+    }
+    if (!grantedCaps.has('sqlite-workspace')) {
+      workspaceSqliteHandles.clear();
+      if (workspaceSqliteTransport) {
+        try {
+          workspaceSqliteTransport.dispose();
+        } catch {
+          // Ignore workspace transport teardown error
+        }
+        workspaceSqliteTransport = null;
+      }
+    }
+    if (!grantedCaps.has('bluetooth')) {
+      try {
+        deviceBridge?.revokeCapability?.('bluetooth');
+      } catch {
+        // Ignore BLE teardown error
+      }
+    }
     currentPatcher?.updatePermissions(permissions, grantedCaps.has('net'), grantedCaps.has('files'));
     currentTransport?.post({
       type: 'permissions-updated',
       grantedCapabilities: [...grantedCaps],
     });
-    for (const child of nestedControls) child.setGrantedCapabilities([...grantedCaps]);
+    for (const child of nestedControls) {
+      child.setGrantedCapabilities([...grantedCaps].filter((cap) => cap !== 'app-deploy' && cap !== 'app-preview'));
+    }
     restylePageForNet?.();
   };
   const setActiveNow = (active: boolean): void => {
@@ -4249,6 +4758,10 @@ export async function mountSoftNContainer(
       // A frame already asked of the browser is taken back, and owed.
       if (rafHandle !== null) frameOwed = true;
       clearRaf();
+      // Backgrounded tabs throttle worker timers/scheduling; cancel active turn watchdogs
+      // so a hidden tab cannot falsely terminate a paused container.
+      for (const wd of pendingWatchdogs.values()) clearTimeout(wd);
+      pendingWatchdogs.clear();
       currentTransport?.post({ type: 'pause' });
     } else {
       currentTransport?.post({ type: 'resume' });
@@ -4325,7 +4838,7 @@ export async function mountSoftNContainer(
           await mountPage(archive.manifest.main, undefined, restoredUrlPath);
         }
       }
-    } else if (archive.manifest.ssrEntry && backendTransport) {
+    } else if ((archive.manifest.ssrEntry || archive.manifest.backend?.mode === 'ssr' || archive.manifest.backendRouting?.mode === 'ssr') && backendTransport) {
       await navigateTo('/', true);
     } else {
       const initialFrontendPath = archive.toFrontendVfsPath(archive.manifest.main);
@@ -4340,6 +4853,9 @@ export async function mountSoftNContainer(
       await localBackendTransport.ready;
     }
   } catch (err) {
+    if (owns() && legacyUiDiagnostics.length > 0) {
+      options.onError?.(new Error(`This page has a mistake — ${legacyUiDiagnostics.join('; ')}`));
+    }
     disposeContainer();
     throw err;
   }
@@ -4394,11 +4910,19 @@ export async function mountSoftNContainer(
       return localBackendTransport.getPersistenceStatus(dbName);
     },
     setGrantedCapabilities: setGranted,
-    setTheme(nextTheme: 'light' | 'dark') {
+    setTheme(nextTheme: 'light' | 'dark' | 'auto') {
       if (disposed) return;
       themeOverride = nextTheme;
+      const resolved: 'light' | 'dark' =
+        nextTheme !== 'auto'
+          ? nextTheme
+          : archive.manifest.theme && archive.manifest.theme !== 'auto'
+            ? archive.manifest.theme
+            : typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light';
       if (currentViewportEl && currentUsesSoftnUiCss) {
-        currentViewportEl.setAttribute('data-theme', nextTheme);
+        currentViewportEl.setAttribute('data-theme', resolved);
       }
     },
     setActive: setActiveNow,

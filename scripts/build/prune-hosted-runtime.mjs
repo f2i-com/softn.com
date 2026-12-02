@@ -23,7 +23,7 @@ const USES_THREE_RE =
 const USES_WEBGL_RE =
   /\b(?:webgl2?|experimental-webgl|WebGLRenderingContext|WebGL2RenderingContext|WebGLRenderer)\b|['"](?:three(?:\/[^'"]*)?|softn-vendor:three|babylonjs|@babylonjs\/core|pixi\.js|regl|twgl\.js|playcanvas)['"]|getContext\s*\(\s*(?!['"]2d['"])/;
 const USES_IDB_RE =
-  /\b(?:indexedDB|webkitIndexedDB|mozIndexedDB|IDBKeyRange|IDBDatabase|IDBRequest|IDBTransaction|IDBObjectStore|IDBIndex|IDBCursor|Dexie|localforage|openDB)\b|['"](?:idb|dexie|localforage)['"]/;
+  /\b(?:indexedDB|webkitIndexedDB|mozIndexedDB|IDBFactory|IDBKeyRange|IDBDatabase|IDBRequest|IDBTransaction|IDBObjectStore|IDBIndex|IDBCursor|Dexie|localforage|openDB)\b|['"](?:idb|dexie|localforage)['"]/;
 const USES_REACT_VENDOR_RE =
   /['"](?:react|react-dom(?:\/client)?|react\/jsx(?:-dev)?-runtime|softn-vendor:react[^'"]*)['"]/;
 const USES_WORKER_SCOPE_RE = /\b(?:new\s+Worker|SharedWorker)\s*\(/;
@@ -157,6 +157,9 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
   let hasZeroConfigSqlite = false;
   let hasZeroConfigPhp = false;
   let hasZeroConfigRust = false;
+  let hasZeroConfigJs = false;
+  let hasZeroConfigTs = false;
+  let hasZeroConfigPython = false;
   let vfsNeedsFullJs = false;
 
   const uiTexts = [];
@@ -165,23 +168,60 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
   const allTexts = [];
 
   // Check zero-config browser-local backend/database files across ALL client entries when
-  // `!remoteHostedBackend`, since `names` excludes `server/` and `backend/` prefixes.
+  // `!remoteHostedBackend`, matching `packages/@softn/container/src/archive.ts` discovery rules
+  // so stray files (e.g. a root `contact.php` beside `index.html`, or a bare `Cargo.toml`)
+  // never falsely trigger backend engine reuse and prune needed frontend JS WASM engines.
+  const hasExplicitBackend = Boolean(manifest?.backend) || Boolean(manifest?.server);
   if (!remoteHostedBackend) {
+    const exactNames = new Set(allClientNames);
     for (const name of allClientNames) {
       const lower = name.toLowerCase();
-      if (/\.(?:db|sqlite|sqlite3)$/i.test(lower) || lower === 'schema.sql' || lower.endsWith('/schema.sql')) {
+      if (
+        /\.(?:db|sqlite|sqlite3)$/i.test(lower) ||
+        lower === 'schema.sql' ||
+        lower.endsWith('/schema.sql') ||
+        lower === 'seed.sql' ||
+        lower.endsWith('/seed.sql') ||
+        /^(?:db|database|migrations)\/[^/]+\.(?:json|sql)$/.test(lower)
+      ) {
         hasZeroConfigSqlite = true;
       }
-      if ((lower.endsWith('.php') || lower.endsWith('.phtml')) && (!lower.includes('/') || /^(?:server|backend)\//.test(lower))) {
-        hasZeroConfigPhp = true;
-      }
-      if (
-        lower === 'cargo.toml' ||
-        lower === 'main.rs' ||
-        lower === 'src/main.rs' ||
-        /^(?:server|backend)\/(?:cargo\.toml|.*\.rs)$/.test(lower)
-      ) {
+    }
+    if (!hasExplicitBackend) {
+      const rustEntry = ['server/src/main.rs', 'backend/src/main.rs', 'src/main.rs'].find((p) =>
+        exactNames.has(p)
+      );
+      const hasRootHtml = exactNames.has('index.html') || exactNames.has('app.html');
+      if (rustEntry) {
         hasZeroConfigRust = true;
+      } else if (
+        !hasRootHtml &&
+        (exactNames.has('index.php') || allClientNames.some((n) => !n.includes('/') && /\.php$/i.test(n)))
+      ) {
+        hasZeroConfigPhp = true;
+      } else {
+        const phpBackendEntry =
+          ['backend/index.php', 'server/index.php', 'api/index.php'].find((p) => exactNames.has(p)) ??
+          allClientNames.find((n) => /^api\/[^/]+\.php$/i.test(n));
+        const tsBackendEntry = [
+          'backend/server.ts',
+          'backend/index.ts',
+          'server/index.ts',
+          'server/server.ts',
+        ].find((p) => exactNames.has(p));
+        const jsBackendEntry = [
+          'backend/server.js',
+          'backend/index.js',
+          'server/index.js',
+          'server/server.js',
+        ].find((p) => exactNames.has(p));
+        const pyBackendEntry = ['backend/app.py', 'backend/server.py', 'server/app.py'].find((p) =>
+          exactNames.has(p)
+        );
+        if (phpBackendEntry) hasZeroConfigPhp = true;
+        else if (tsBackendEntry) hasZeroConfigTs = true;
+        else if (jsBackendEntry) hasZeroConfigJs = true;
+        else if (pyBackendEntry) hasZeroConfigPython = true;
       }
     }
   }
@@ -215,7 +255,7 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
         }
       } else if (/\.(?:js|mjs|cjs|jsx|ts|tsx|mts|vue|py|logic)$/i.test(lower)) {
         scriptTexts.push(txt);
-        if (/\.(?:js|mjs|jsx|vue|logic)$/i.test(lower) && NEEDS_FULL_JAVASCRIPT_RE.test(txt)) {
+        if (/\.(?:js|mjs|cjs|jsx|vue|logic)$/i.test(lower) && NEEDS_FULL_JAVASCRIPT_RE.test(txt)) {
           vfsNeedsFullJs = true;
         }
       }
@@ -263,22 +303,46 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
   const classicMarkup = [combinedUi, ...htmlPages].join('\n');
 
   const backendRuntime = String(manifest?.backend?.runtime ?? manifest?.backend?.type ?? manifest?.server?.runtime ?? '').toLowerCase();
-  const hasEmbeddedBackend = !remoteHostedBackend && (Boolean(manifest?.backend) || Boolean(manifest?.server) || hasZeroConfigPhp || hasZeroConfigRust);
+  const hasEmbeddedBackend =
+    !remoteHostedBackend &&
+    (Boolean(manifest?.backend) ||
+      Boolean(manifest?.server) ||
+      hasZeroConfigPhp ||
+      hasZeroConfigRust ||
+      hasZeroConfigJs ||
+      hasZeroConfigTs ||
+      hasZeroConfigPython);
   const usesBrowserPhpBackend =
     !remoteHostedBackend && (backendRuntime === 'php' || hasZeroConfigPhp);
   const usesBrowserRustBackend =
     !remoteHostedBackend && (backendRuntime === 'rust' || hasZeroConfigRust);
+  const usesBrowserTsBackend =
+    !remoteHostedBackend &&
+    (backendRuntime === 'typescript' || backendRuntime === 'ts' || hasZeroConfigTs);
   const usesContainerSqlite =
     hasEmbeddedBackend ||
+    /\bsoftn:sqlite\b/i.test(combinedText) ||
+    hasCapability(manifest, permissionsJson, 'sqlite-workspace') ||
     (!remoteHostedBackend && (
       (Array.isArray(manifest?.databases) && manifest.databases.length > 0) ||
       hasZeroConfigSqlite ||
-      /\bsoftn:sqlite\b/i.test(combinedText) ||
       hasCapability(manifest, permissionsJson, 'sqlite')
     ));
 
-  const usesThree = hasGlbOrGltf || USES_THREE_RE.test(combinedText);
-  const usesWebgl = usesThree || USES_WEBGL_RE.test(combinedScripts) || USES_WEBGL_RE.test(combinedUi);
+  // When a remote hosted backend serves dynamic SSR HTML (templates live on the server and were
+  // stripped from clientFiles), keep standard frontend runtime chunks so SSR pages have every
+  // container feature they may render, while still dropping browser-side backend WASM engines.
+  const isDynamicRemoteSsr =
+    remoteHostedBackend &&
+    htmlPages.length === 0 &&
+    !hasUiPages &&
+    (manifest?.backend?.mode === 'ssr' ||
+      Boolean(manifest?.ssrEntry) ||
+      Boolean(manifest?.backend) ||
+      Boolean(manifest?.server));
+
+  const usesThree = isDynamicRemoteSsr || hasGlbOrGltf || USES_THREE_RE.test(combinedText) || /\bsoftn-scene3d\b/i.test(combinedText);
+  const usesWebgl = isDynamicRemoteSsr || usesThree || USES_WEBGL_RE.test(combinedScripts) || USES_WEBGL_RE.test(combinedUi);
   const usesQrScanner =
     /<QRReader\b/i.test(classicMarkup) ||
     hasCapability(manifest, permissionsJson, 'qr');
@@ -286,14 +350,21 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
   const usesAi = hasCapability(manifest, permissionsJson, 'ai') || USES_AI_RE.test(combinedText);
   const usesSync = hasCapability(manifest, permissionsJson, 'sync') || USES_SYNC_RE.test(combinedText);
   const usesWasm = hasWasmFile || USES_WASM_RE.test(combinedText);
-  const usesWorkerScope = USES_WORKER_SCOPE_RE.test(combinedScripts);
-  const usesIndexedDb = usesWorkerScope || USES_IDB_RE.test(combinedScripts);
-  const usesReactVendor = hasJsx || USES_REACT_VENDOR_RE.test(combinedScripts);
-  const usesContainerChart = /\bsoftn-chart\b/i.test(combinedText);
-  const usesContainerDatagrid = /\bsoftn-datagrid\b/i.test(combinedText);
+  const usesWorkerScope = isDynamicRemoteSsr || USES_WORKER_SCOPE_RE.test(combinedScripts);
+  const usesIndexedDb = isDynamicRemoteSsr || usesWorkerScope || USES_IDB_RE.test(combinedScripts);
+  const usesReactVendor = isDynamicRemoteSsr || hasJsx || USES_REACT_VENDOR_RE.test(combinedScripts);
+  const usesContainerChart = isDynamicRemoteSsr || /<(?:Line|Bar|Pie|Area|Radar)?Chart\b|<Sparkline\b|\bsoftn-chart\b/i.test(combinedText);
+  const usesContainerDatagrid = isDynamicRemoteSsr || /<DataGrid\b|\bsoftn-datagrid\b/i.test(combinedText);
   const usesContainerVendors =
+    isDynamicRemoteSsr ||
     usesThree ||
     /['"](?:preact(?:\/[^'"]*)?|htm|marked|softn-vendor:(?:preact|htm|marked|three)[^'"]*)['"]/.test(combinedScripts);
+  const usesDeviceBridge =
+    isDynamicRemoteSsr ||
+    ['camera', 'mic', 'qr', 'bluetooth', 'location', 'haptics', 'notifications', 'accel', 'clipboard'].some((cap) =>
+      hasCapability(manifest, permissionsJson, cap)
+    ) ||
+    /\bsoftn\s*\.\s*(?:device|camera|bluetooth|location|haptics|notifications|clipboard)\b/i.test(combinedText);
 
   // Classic .ui optional component features (QRReader is in its own `qr-reader` chunk)
   const classicFeatures = {};
@@ -309,14 +380,18 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
     hasEmbeddedBackend &&
     !usesBrowserPhpBackend &&
     !usesBrowserRustBackend &&
-    backendRuntime !== 'typescript';
+    !usesBrowserTsBackend;
   const browserBackendReusesFrontendJs = usesBrowserPhpBackend || usesBrowserRustBackend;
   const containerNeedsLiteEngine =
+    isDynamicRemoteSsr ||
     (hasHtmlPages && containerTiers.has('lite') && !browserBackendReusesFrontendJs) ||
-    (hasUiPages && !anyPagePython && !vfsNeedsFullJs);
+    (hasUiPages && !anyPagePython && !hasTypeScriptVfs && !vfsNeedsFullJs);
   const containerNeedsTypescriptEngine =
-    hasHtmlPages && (containerTiers.has('typescript') || (!remoteHostedBackend && backendRuntime === 'typescript'));
+    (hasHtmlPages && containerTiers.has('typescript')) ||
+    (hasUiPages && hasTypeScriptVfs) ||
+    usesBrowserTsBackend;
   const needsFullCoreWasm =
+    isDynamicRemoteSsr ||
     (hasUiPages && (anyPagePython || vfsNeedsFullJs)) ||
     browserBackendUsesCoreWasm ||
     (hasHtmlPages &&
@@ -343,9 +418,11 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
     usesContainerChart,
     usesContainerDatagrid,
     usesContainerSqlite,
+    hasEmbeddedBackend,
     usesBrowserPhpBackend,
     usesBrowserRustBackend,
     usesContainerVendors,
+    usesDeviceBridge,
     classicFeatures,
     containerNeedsLiteEngine,
     containerNeedsTypescriptEngine,
@@ -382,7 +459,7 @@ export function shouldPruneWebrootAsset(relPath, needs) {
     ) {
       return true;
     }
-    if (/^assets\/container-runtime\/[^/]+\/vendor\/(?:three|gltf-loader)\.js$/.test(norm)) {
+    if (/^assets\/container-runtime\/[^/]+\/vendor\/(?:three|gltf-loader|scene3d-engine)\.js$/.test(norm)) {
       return true;
     }
     if (/^assets\/container-runtime\/[^/]+\/worker-chunks\/(?:three-worker-host|guest-three-native)-[^/]+\.js$/.test(norm)) {
@@ -400,7 +477,13 @@ export function shouldPruneWebrootAsset(relPath, needs) {
 
   // 3. QR Scanner (@yudiel/react-qr-scanner + 919 KB zxing_reader.wasm)
   if (!needs.usesQrScanner) {
-    if (matchesChunk(norm, 'qr-reader') || matchesChunk(norm, 'zxing_reader')) return true;
+    if (
+      matchesChunk(norm, 'qr-reader') ||
+      matchesChunk(norm, 'vendor-qr-scanner') ||
+      matchesChunk(norm, 'zxing_reader')
+    ) {
+      return true;
+    }
   }
 
   // 4. Python Torch WASM (2.1 MB)
@@ -435,7 +518,13 @@ export function shouldPruneWebrootAsset(relPath, needs) {
 
   // 6. Peer / server XDB sync
   if (!needs.usesSync) {
-    if (matchesChunk(norm, 'xdb-sync') || matchesChunk(norm, 'xdb-server-sync')) return true;
+    if (
+      matchesChunk(norm, 'xdb-sync') ||
+      matchesChunk(norm, 'xdb-server-sync') ||
+      matchesChunk(norm, 'vendor-sync')
+    ) {
+      return true;
+    }
   }
 
   // 7. Guest WASM host
@@ -465,10 +554,23 @@ export function shouldPruneWebrootAsset(relPath, needs) {
   }
 
   // 9. Pure legacy .ui app (compiled natively by softn_wasm into @softn/container — zero React!)
-  // Keep container-worker, pkg/softn_wasm*, guest-legacy-v1, and the lite engine; prune unused classic feature chunks.
+  // Keep container-worker, pkg/softn_wasm*, guest-legacy-v1, and the lite engine; prune unused classic feature chunks and core-runtime workers.
   if (needs.hasUiPages && !needs.hasHtmlPages) {
     for (const [feature, needed] of Object.entries(needs.classicFeatures)) {
       if (!needed && matchesChunk(norm, feature)) return true;
+    }
+    if (norm.startsWith('assets/core-runtime/')) {
+      const keepTorch =
+        needs.usesTorch &&
+        (norm === 'assets/core-runtime/zipp_torch.wasm' ||
+          /^assets\/core-runtime\/zipp_torch-[^/]+\.js$/.test(norm) ||
+          norm.startsWith('assets/core-runtime/wasm-zipp-torch/'));
+      const keepAi =
+        needs.usesAi &&
+        (norm === 'assets/core-runtime/runtime/model-worker.js' ||
+          norm.startsWith('assets/core-runtime/runtime/models/') ||
+          norm.startsWith('assets/core-runtime/wasm-gguf/'));
+      if (!keepTorch && !keepAi) return true;
     }
   }
 
@@ -506,12 +608,21 @@ export function shouldPruneWebrootAsset(relPath, needs) {
     if (/\/worker-chunks\/datagrid-[^/]+\.js$/.test(norm) && !needs.usesContainerDatagrid) return true;
   }
 
-  // 12. Inline fallback copies of container optional chunks in assets/
+  // 12. Inline fallback copies & optional UI extension chunks in assets/
+  if (matchesChunk(norm, 'worker-runtime') || matchesChunk(norm, 'backend-runtime') || matchesChunk(norm, 'zipp_wasm')) {
+    return true;
+  }
+  if (!needs.usesContainerChart && matchesChunk(norm, 'chart')) return true;
+  if (!needs.usesContainerDatagrid && matchesChunk(norm, 'datagrid')) return true;
   if (!needs.usesIndexedDb && matchesChunk(norm, 'guest-indexeddb')) return true;
   if (!needs.usesReactVendor && matchesChunk(norm, 'guest-react-vendor')) return true;
   if (!needs.hasJsx && matchesChunk(norm, 'jsx-transform')) return true;
   if (!needs.usesWorkerScope && matchesChunk(norm, 'guest-worker-scope')) return true;
   if (!needs.usesContainerVendors && matchesChunk(norm, 'guest-vendors')) return true;
+  if (!needs.hasEmbeddedBackend && !needs.usesContainerSqlite && matchesChunk(norm, 'local-backend-transport')) {
+    return true;
+  }
+  if (!needs.usesDeviceBridge && matchesChunk(norm, 'device-bridge')) return true;
 
   return false;
 }

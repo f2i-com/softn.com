@@ -46,8 +46,6 @@ const DEPLOYED_WORKSPACES = [
 // inventory to what the deployed apps import, so the next one is named.
 const EMITTED_BUILD_PACKAGES = [
   '@tauri-apps/api',
-  '@tauri-apps/plugin-dialog',
-  '@tauri-apps/plugin-fs',
   'workbox-cacheable-response',
   'workbox-core',
   'workbox-expiration',

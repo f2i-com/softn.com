@@ -6,11 +6,8 @@
  * document itself; without the viewport a page drew at 980 pixels on a phone.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-vi.mock('@softn/runtime-shell/bundleProcessor', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  loadXDBData: vi.fn(async () => {}),
-}));
-import { adoptHeadMetas, loadPageApplication, pageHeadMetas } from '../src/page';
+import { adoptHeadMetas, pageHeadMetas } from '../src/headMetas';
+import { loadPageContainerApplication } from '../src/loadContainer';
 
 const SITE = 'https://example.test/notes/';
 
@@ -77,7 +74,7 @@ describe('the page’s layout metas, in the document', () => {
       const url = new URL(String(input));
       return url.pathname === '/notes/index.html' ? new Response(page) : new Response('not here', { status: 404 });
     });
-    await loadPageApplication({ pageUrl: `${SITE}index.html`, runtimeScripts: [`${SITE}softn/softn.js`] }, new AbortController().signal);
+    await loadPageContainerApplication({ pageUrl: `${SITE}index.html`, runtimeScripts: [`${SITE}softn/softn.js`] }, new AbortController().signal);
     expect(headMetas()).toEqual([{ name: 'viewport', content: 'width=device-width, initial-scale=1', media: null }]);
   });
 });

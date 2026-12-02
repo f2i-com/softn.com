@@ -958,19 +958,47 @@ fn normalize_htaccess_path(raw: &str) -> Option<String> {
     }
 }
 
-fn check_files_denies(ht: &ParsedHtaccess, path: &str, method: &str) -> bool {
+fn check_files_denies<F>(ht: &ParsedHtaccess, path: &str, method: &str, is_file: &F) -> bool
+where
+    F: Fn(&str) -> bool,
+{
     let trimmed = path.trim_end_matches('/');
-    let filename = trimmed.rsplit('/').next().unwrap_or("");
-    for fd in &ht.files_denies {
-        let pat = if fd.is_regex {
-            fd.pattern.clone()
-        } else {
-            glob_to_regex(&fd.pattern)
-        };
-        match eval_pattern_strict(&pat, filename, false) {
-            PatternMatch::Matched(_) if method_denied(&fd.methods, method) => return true,
-            PatternMatch::ErrorOrBudget => return true,
-            _ => {}
+    let mut names_to_check: Vec<&str> = Vec::new();
+    let final_name = trimmed.rsplit('/').next().unwrap_or("");
+    if !final_name.is_empty() {
+        names_to_check.push(final_name);
+    }
+    // Also check intermediate PATH_INFO file segments (e.g. `/config.php/extra` when `/config.php` exists).
+    let stripped = trimmed.trim_start_matches('/');
+    if stripped.contains('/') {
+        let mut prefix = String::new();
+        let parts: Vec<&str> = stripped.split('/').collect();
+        for (idx, seg) in parts.iter().enumerate() {
+            if idx + 1 >= parts.len() {
+                break;
+            }
+            if seg.is_empty() {
+                continue;
+            }
+            prefix.push('/');
+            prefix.push_str(seg);
+            if is_file(&prefix) || is_file(prefix.trim_start_matches('/')) {
+                names_to_check.push(seg);
+            }
+        }
+    }
+    for filename in names_to_check {
+        for fd in &ht.files_denies {
+            let pat = if fd.is_regex {
+                fd.pattern.clone()
+            } else {
+                glob_to_regex(&fd.pattern)
+            };
+            match eval_pattern_strict(&pat, filename, false) {
+                PatternMatch::Matched(_) if method_denied(&fd.methods, method) => return true,
+                PatternMatch::ErrorOrBudget => return true,
+                _ => {}
+            }
         }
     }
     false
@@ -1010,6 +1038,31 @@ fn expand_backrefs(sub: &str, rule_caps: &[String], cond_caps: &[String]) -> Str
 }
 
 /// Evaluate a parsed `.htaccess` file against `req` with VFS probes `is_file` and `is_dir`.
+fn check_redirect_matches(ht: &ParsedHtaccess, path: &str) -> Option<HtaccessOutcome> {
+    for rm in &ht.redirect_matches {
+        match eval_pattern_strict(&rm.pattern, path, false) {
+            PatternMatch::Matched(caps) => {
+                if rm.status >= 400 {
+                    return Some(HtaccessOutcome::Deny { status: rm.status });
+                }
+                if let Some(ref target) = rm.target {
+                    let expanded = expand_backrefs(target, &caps, &[]);
+                    if let Some(safe_loc) = sanitize_redirect_location(&expanded) {
+                        return Some(HtaccessOutcome::Redirect {
+                            status: rm.status,
+                            location: safe_loc,
+                        });
+                    }
+                    return Some(HtaccessOutcome::Deny { status: 403 });
+                }
+            }
+            PatternMatch::ErrorOrBudget => return Some(HtaccessOutcome::Deny { status: 403 }),
+            PatternMatch::NoMatch => {}
+        }
+    }
+    None
+}
+
 pub fn evaluate_htaccess<F, D>(
     ht: &ParsedHtaccess,
     req: &HtaccessRequest,
@@ -1041,31 +1094,14 @@ where
             return HtaccessOutcome::Deny { status: 403 };
         }
     }
-    if check_files_denies(ht, &norm_path, &req.method) {
+    if check_files_denies(ht, &norm_path, &req.method, &is_file) {
         return HtaccessOutcome::Deny { status: 403 };
     }
-    for rm in &ht.redirect_matches {
-        match eval_pattern_strict(&rm.pattern, &norm_path, false) {
-            PatternMatch::Matched(caps) => {
-                if rm.status >= 400 {
-                    return HtaccessOutcome::Deny { status: rm.status };
-                }
-                if let Some(ref target) = rm.target {
-                    let expanded = expand_backrefs(target, &caps, &[]);
-                    if let Some(safe_loc) = sanitize_redirect_location(&expanded) {
-                        return HtaccessOutcome::Redirect {
-                            status: rm.status,
-                            location: safe_loc,
-                        };
-                    }
-                    return HtaccessOutcome::Deny { status: 403 };
-                }
-            }
-            PatternMatch::ErrorOrBudget => return HtaccessOutcome::Deny { status: 403 },
-            PatternMatch::NoMatch => {}
-        }
+    if let Some(outcome) = check_redirect_matches(ht, &norm_path) {
+        return outcome;
     }
 
+    let orig_path = norm_path.clone();
     let mut cur_path = norm_path;
     let mut cur_query = req.query.clone();
 
@@ -1141,9 +1177,33 @@ where
             return HtaccessOutcome::Deny { status: 410 };
         }
         if rule.substitution != "-" {
-            let target = expand_backrefs(&rule.substitution, &rule_caps, &cond_caps);
+            let expanded_vars = expand_vars(&rule.substitution, req, &cur_path, &cur_query);
+            let target = expand_backrefs(&expanded_vars, &rule_caps, &cond_caps);
+            let (new_p, new_q) = match target.split_once('?') {
+                Some((p, q)) => (p.to_string(), Some(q.to_string())),
+                None => (target, None),
+            };
+            let next_query = match new_q {
+                Some(nq) => {
+                    if rule.qsa && !cur_query.is_empty() {
+                        if nq.is_empty() {
+                            cur_query.clone()
+                        } else {
+                            format!("{nq}&{cur_query}")
+                        }
+                    } else {
+                        nq
+                    }
+                }
+                None => cur_query.clone(),
+            };
             if let Some(status) = rule.redirect_status {
-                if let Some(safe_loc) = sanitize_redirect_location(&target) {
+                let raw_loc = if next_query.is_empty() {
+                    new_p
+                } else {
+                    format!("{new_p}?{next_query}")
+                };
+                if let Some(safe_loc) = sanitize_redirect_location(&raw_loc) {
                     return HtaccessOutcome::Redirect {
                         status,
                         location: safe_loc,
@@ -1151,10 +1211,6 @@ where
                 }
                 return HtaccessOutcome::Deny { status: 403 };
             }
-            let (new_p, new_q) = match target.split_once('?') {
-                Some((p, q)) => (p.to_string(), Some(q.to_string())),
-                None => (target, None),
-            };
             let candidate = if new_p.starts_with('/') {
                 new_p
             } else if let Some(ref base) = ht.rewrite_base {
@@ -1167,13 +1223,13 @@ where
             let Some(clean_candidate) = normalize_htaccess_path(&candidate) else {
                 return HtaccessOutcome::Deny { status: 403 };
             };
+            let escaped_scope = !scope_prefix.is_empty()
+                && !clean_candidate.starts_with(&format!("/{scope_prefix}/"))
+                && clean_candidate != format!("/{scope_prefix}");
             cur_path = clean_candidate;
-            if let Some(nq) = new_q {
-                cur_query = if rule.qsa && !cur_query.is_empty() {
-                    format!("{nq}&{cur_query}")
-                } else {
-                    nq
-                };
+            cur_query = next_query;
+            if escaped_scope {
+                break;
             }
         }
         if rule.last || rule.end {
@@ -1181,9 +1237,14 @@ where
         }
     }
 
-    // Re-evaluate <FilesMatch> denials on the rewritten path so rewrites cannot expose denied files.
-    if check_files_denies(ht, &cur_path, &req.method) {
+    // Re-evaluate <FilesMatch> denials and RedirectMatch on the rewritten path so rewrites cannot bypass access rules.
+    if check_files_denies(ht, &cur_path, &req.method, &is_file) {
         return HtaccessOutcome::Deny { status: 403 };
+    }
+    if cur_path != orig_path {
+        if let Some(outcome) = check_redirect_matches(ht, &cur_path) {
+            return outcome;
+        }
     }
 
     HtaccessOutcome::Allow {
@@ -1248,5 +1309,72 @@ mod tests {
     fn fails_closed_on_mismatched_tags() {
         let ht = parse_htaccess("", "<Files \"*.db\">\nRequire all denied\n");
         assert!(ht.fail_closed);
+    }
+
+    #[test]
+    fn preserves_redirect_query_expands_vars_and_stops_on_subdir_escape() {
+        let ht = parse_htaccess(
+            "",
+            "RewriteEngine On\nRewriteRule ^old/(.*)$ /new/$1?ref=1 [R=301,QSA,L]\n",
+        );
+        let redir = evaluate_htaccess(
+            &ht,
+            &HtaccessRequest {
+                path: "/old/page".into(),
+                query: "a=2".into(),
+                method: "GET".into(),
+                host: "example.test".into(),
+                headers: BTreeMap::new(),
+            },
+            |_| false,
+            |_| false,
+        );
+        assert_eq!(
+            redir,
+            HtaccessOutcome::Redirect {
+                status: 301,
+                location: "/new/page?ref=1&a=2".into(),
+            }
+        );
+
+        let sub = parse_htaccess(
+            "sub",
+            "RewriteEngine On\nRewriteRule ^foo$ /other/bar\nRewriteRule ^other/bar$ /broken [F]\n",
+        );
+        let escaped = evaluate_htaccess(
+            &sub,
+            &HtaccessRequest {
+                path: "/sub/foo".into(),
+                query: "".into(),
+                method: "GET".into(),
+                host: "example.test".into(),
+                headers: BTreeMap::new(),
+            },
+            |_| false,
+            |_| false,
+        );
+        assert_eq!(
+            escaped,
+            HtaccessOutcome::Allow {
+                path: "/other/bar".into(),
+                query: "".into(),
+            }
+        );
+
+        // PATH_INFO on a denied file must still match `<Files>`
+        let fht = parse_htaccess("", "<Files \"config.php\">\nRequire all denied\n</Files>\n");
+        let path_info_res = evaluate_htaccess(
+            &fht,
+            &HtaccessRequest {
+                path: "/config.php/extra".into(),
+                query: "".into(),
+                method: "GET".into(),
+                host: "example.test".into(),
+                headers: BTreeMap::new(),
+            },
+            |p| p == "/config.php" || p == "config.php",
+            |_| false,
+        );
+        assert_eq!(path_info_res, HtaccessOutcome::Deny { status: 403 });
     }
 }

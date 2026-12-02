@@ -99,6 +99,10 @@ const engine = engineLabel(info.zipp ?? {});
 const archiveName = `softn-website-${tag}-zipp-${engine}${development ? '-development' : ''}.zip`;
 // The plain-language explainer at the root of the archive, written into
 // dist/ first so the archive and the directory it is verified against agree.
+// Remove any stale precompressed twins beside README.md so hosts never serve
+// an older compressed copy instead of the freshly generated explainer.
+fs.rmSync(path.join(distDir, `${FRONT_DOOR}.br`), { force: true });
+fs.rmSync(path.join(distDir, `${FRONT_DOOR}.gz`), { force: true });
 fs.writeFileSync(path.join(distDir, FRONT_DOOR), startHere('site', { tag, engine }));
 
 // Sorted, forward-slash, relative — the same order and names on every OS.

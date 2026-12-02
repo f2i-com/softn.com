@@ -1,16 +1,60 @@
 //! Zero-config `.softn` archive abstraction, VFS path resolver, MIME registry,
 //! manifest/permission loader, and tiered ZIPP WASM engine selector.
 
+#[cfg(feature = "full")]
 use crate::capabilities::{inspect_declaration, DeclarationReport};
+#[cfg(feature = "full")]
 use crate::zip::{extract_zip, ValidatedZip};
 use crate::VIRTUAL_ORIGIN;
+#[cfg(feature = "full")]
 use base64::engine::general_purpose::STANDARD as B64;
+#[cfg(feature = "full")]
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 const UNSAFE_SEGMENTS: &[&str] = &["__proto__", "constructor", "prototype"];
+
+pub const MAX_ZIP_INPUT_BYTES: usize = 200 * 1024 * 1024;
+pub const MAX_ZIP_ENTRIES: usize = 10_000;
+pub const MAX_ZIP_FILE_BYTES: usize = 50 * 1024 * 1024;
+pub const MAX_ZIP_TOTAL_BYTES: usize = 500 * 1024 * 1024;
+
+/// Normalize and strictly validate an archive entry path. Returns `None` for directories,
+/// `Err` for hostile paths (traversal, NUL, drive letters, prototype-polluting segments).
+pub fn validate_entry_path(raw: &str) -> Result<Option<String>, String> {
+    if raw.contains('\0') {
+        return Err("Archive entry path contains NUL byte".into());
+    }
+    let normalized = raw.replace('\\', "/");
+    if normalized.ends_with('/') {
+        return Ok(None);
+    }
+    if normalized.starts_with('/') {
+        return Err(format!("Absolute archive path rejected: {raw}"));
+    }
+    if normalized.len() >= 2 && normalized.as_bytes()[0].is_ascii_alphabetic() && normalized.as_bytes()[1] == b':' {
+        return Err(format!("Drive-prefixed archive path rejected: {raw}"));
+    }
+    let mut parts = Vec::new();
+    for seg in normalized.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err(format!("Path traversal rejected in archive: {raw}"));
+        }
+        if UNSAFE_SEGMENTS.contains(&seg) {
+            return Err(format!("Reserved JS property segment rejected: {raw}"));
+        }
+        parts.push(seg);
+    }
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(parts.join("/")))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -155,6 +199,7 @@ fn default_version() -> String {
     "1.0.0".to_string()
 }
 
+#[cfg(feature = "full")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchiveSummary {
@@ -180,6 +225,7 @@ pub struct ContainerArchive {
     pub engine_tier: ZippEngineTier,
     pub manifest: ContainerManifest,
     pub raw_permissions: Value,
+    #[cfg(feature = "full")]
     pub permissions: DeclarationReport,
     pub text_files: BTreeMap<String, String>,
     pub binary_files: BTreeMap<String, Vec<u8>>,
@@ -613,6 +659,7 @@ pub fn select_engine_tier(
 
 impl ContainerArchive {
     /// Open and validate a `.softn` / `.zip` archive from raw bytes.
+    #[cfg(feature = "full")]
     pub fn from_zip_bytes(bytes: &[u8]) -> Result<Self, String> {
         let ValidatedZip {
             sha256_id,
@@ -648,6 +695,7 @@ impl ContainerArchive {
         } else {
             serde_json::json!({ "permissions": {} })
         };
+        #[cfg(feature = "full")]
         let permissions = inspect_declaration(&raw_permissions);
 
         // Parse optional `manifest.json` or perform zero-config discovery
@@ -674,6 +722,7 @@ impl ContainerArchive {
             engine_tier,
             manifest,
             raw_permissions,
+            #[cfg(feature = "full")]
             permissions,
             text_files,
             binary_files,
@@ -892,6 +941,7 @@ impl ContainerArchive {
         self.binary_files.get(path).cloned()
     }
 
+    #[cfg(feature = "full")]
     pub fn read_base64(&self, path: &str) -> Option<String> {
         self.read_bytes(path).map(|b| B64.encode(b))
     }
@@ -919,6 +969,7 @@ impl ContainerArchive {
         Some(direct)
     }
 
+    #[cfg(feature = "full")]
     pub fn summary(&self) -> ArchiveSummary {
         let mut files: Vec<String> = self
             .text_files
@@ -951,7 +1002,7 @@ impl ContainerArchive {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "full"))]
 mod tests {
     use super::*;
     use crate::zip::create_zip;

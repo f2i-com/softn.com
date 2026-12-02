@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo } from 'react';
 import { PublishModal, type EditorBundleBuild } from '@softn/editor-shared/PublishModal';
 import { useVFSStore, useWorkspaceStore } from '../../stores';
-import { buildBundle } from '../../lib/exportBundle';
+import { buildRunnableBundle } from '../../lib/exportBundle';
 
 function readManifestDescription(files: Map<string, { content: string | Uint8Array }>): string {
   const mf = files.get('manifest.json');
@@ -29,10 +29,10 @@ export function StudioPublishDialog({
 
   const description = useMemo(() => (isOpen ? readManifestDescription(files) : ''), [isOpen, files]);
 
-  const buildStudioBundle = useCallback((): EditorBundleBuild => {
+  const buildStudioBundle = useCallback(async (): Promise<EditorBundleBuild> => {
     const currentFiles = useVFSStore.getState().files;
     const currentName = useWorkspaceStore.getState().projectName;
-    const bytes = buildBundle(currentFiles);
+    const bytes = await buildRunnableBundle(currentFiles);
     const safeName = (currentName || 'app').replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'app';
     return { bytes, fileName: `${safeName}.softn` };
   }, []);

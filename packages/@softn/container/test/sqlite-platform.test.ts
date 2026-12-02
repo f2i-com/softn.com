@@ -556,4 +556,58 @@ describe('SoftN SQLite Platform Enhancements (Lossless Codec, Workspaces, Persis
     expect(handle.shadowRoot.querySelector('#api-ok')?.textContent).toBe('backend_secrets=1');
     handle.dispose();
   }, 30_000);
+
+  it('hardens read-only PRAGMA/CTE checks, implicit-PK foreign_key_check, and wrapper eviction on copy/remove', async () => {
+    const bindings = await loadXdbWasm({ explicitSource: XDB_WASM, glueUrl: XDB_GLUE });
+    const mgr = new XdbSqlManager({
+      bindings,
+      databases: [{ name: 'app', file: 'app.db' }],
+    });
+    const rw = mgr.open('app.db');
+    if ('error' in rw) throw new Error(rw.error);
+    expect(
+      mgr.execute(
+        rw.id,
+        'CREATE TABLE parents (id INTEGER PRIMARY KEY); CREATE TABLE children (id INTEGER PRIMARY KEY, pid INTEGER REFERENCES parents); INSERT INTO children VALUES (1, 999);'
+      )
+    ).not.toHaveProperty('error');
+
+    // Implicit-PK FK violation detected via native PRAGMA foreign_key_check
+    const check = mgr.integrityCheck(rw.id, { checkForeignKeys: true });
+    if ('error' in check) throw new Error(check.error);
+    expect(check.ok).toBe(false);
+    expect(check.foreignKeyViolations.length).toBe(1);
+    expect(check.foreignKeyViolations[0]).toMatchObject({
+      table: 'children',
+      column: 'pid',
+      referencesTable: 'parents',
+      referencesColumn: 'id',
+      count: 1,
+    });
+
+    // Read-only wrapper on a scratch DB
+    const scratchCopy = mgr.copy('app.db', 'scratch.db');
+    if ('error' in scratchCopy) throw new Error(scratchCopy.error);
+    const ro = mgr.open('scratch.db', { readOnly: true });
+    if ('error' in ro) throw new Error(ro.error);
+
+    // Function-call mutating PRAGMAs blocked on read-only handle
+    expect(mgr.execute(ro.id, 'PRAGMA user_version(42)')).toMatchObject({ code: 8 });
+    expect(mgr.execute(ro.id, 'PRAGMA query_only(0)')).toMatchObject({ code: 8 });
+    expect(mgr.execute(ro.id, 'PRAGMA foreign_keys(1)')).toMatchObject({ code: 8 });
+    // Read-only CTE and introspection PRAGMA allowed
+    const cte = mgr.query(ro.id, 'WITH t(a) AS (SELECT 7) SELECT a FROM t');
+    if ('error' in cte) throw new Error(cte.error);
+    expect(cte.rows).toEqual([[7]]);
+    const info = mgr.query(ro.id, 'PRAGMA table_info(parents)');
+    expect(info).not.toHaveProperty('error');
+
+    // Removing scratch.db must evict read-only shallow wrapper handle too (no WASM UAF)
+    const removed = mgr.remove('scratch.db');
+    expect(removed).toEqual({ ok: true, removed: true });
+    const afterRemove = mgr.query(ro.id, 'SELECT 1');
+    expect(afterRemove).toMatchObject({ code: 21 });
+
+    mgr.dispose();
+  });
 });

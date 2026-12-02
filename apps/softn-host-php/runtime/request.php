@@ -623,6 +623,7 @@ function softn_runner_result(string $output): ?array {
 function softn_container_header_withheld(string $lk): bool {
     static $names=[
         'status'=>true,'transfer-encoding'=>true,'connection'=>true,'content-length'=>true,
+        'upgrade'=>true,'keep-alive'=>true,'te'=>true,'trailer'=>true,'proxy-authorization'=>true,
         'service-worker-allowed'=>true,'content-security-policy'=>true,
         'content-security-policy-report-only'=>true,'x-content-type-options'=>true,
         'x-frame-options'=>true,'referrer-policy'=>true,

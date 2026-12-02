@@ -294,6 +294,19 @@ impl DataIdentity {
         state.open.started = None;
     }
 
+    /// The person closed the open bundle (e.g. returned to Home): drop any active
+    /// bundle selection and unbind data access immediately so lingering page code
+    /// cannot keep reading/writing the closed app's database.
+    pub fn bundle_closed(&self) {
+        let mut state = self.lock();
+        state.open.opened += 1;
+        state.open.chosen = None;
+        state.open.digest = None;
+        state.open.asked = None;
+        state.open.started = None;
+        state.bound = None;
+    }
+
     /// The page was handed `bytes` read from `path`. When that is the file the person chose,
     /// their digest is the identity of the bundle open now.
     pub fn bundle_read(&self, path: &Path, bytes: &[u8]) {

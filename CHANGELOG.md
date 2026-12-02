@@ -6,6 +6,14 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
+## v0.0.56
+
+- Upgrades the browser engines, FormLogic runtime package, vendored model stack, Android runtime, and Rust/WASI backend runners to **ZIPP v0.0.45** (`9de074ec`) and upgrades the Android native runtime (`apps/softn-android`) to **`zipp-browser` v0.1.6** (`6d07b618`, with `zipp-vm` `safe-sandbox`, `canvas_core_shim.js`, `crypto_digest`, listener-descriptor event dispatch, and hardened `pack-apk.mjs` validation).
+- Shrinks the **Rust/WASM Container Kernel** (`crates/softn-core` + `crates/softn-wasm`) from **573 KB to 238 KB** (~93 KB Brotli) by gating archive/hash helpers behind an optional `full` feature and stripping debug/dwarf/producers sections with `wasm-opt`, while expanding `softn-core` coverage across legacy `.ui`, HTML/JSX, `.htaccess`, capabilities, and XDB.
+- Completes the zero-React cleanup of **`@softn/single-shell`** and adds slim code-split sub-entries to `@softn/container` (`backend`, `runtime-needs`, `engine-tier`, `sqlite-limits`) and `@softn/runtime-shell` (`singleContainerHost`), reducing single-app and hosted runtime footprints alongside updated `prune-hosted-runtime.mjs` pruning and PWA/offline caching in `@softn/web` and `@softn/single-private`.
+- Hardens runtime security and compatibility across `apps/softn-host-rust` (`container_backend.rs`, `http.rs`, `private_backend.rs`, `bundle.rs`), `apps/softn-api`, `apps/softn-host-php`, `apps/softn-single-private` PHP serving, `apps/softn-loader` native fetch/consent/identity checks, `apps/formlogic-host`, `apps/softn-site`, and `crates/softn-xdb`.
+- Cleans up retired legacy example suites and historical audit/benchmark snapshots, optimizes static PNG assets, resolves lockfile security advisories (`cross-spawn`, `ws`, `minimatch`), and hardens CI workflows (`apt-get` retries and `--no-default-features` / `--all-features` Rust kernel checks).
+
 ## v0.0.55
 
 - Upgrades the browser engines, FormLogic runtime package, vendored model stack, and Rust/WASI backend runners to **ZIPP v0.0.44** (`4ad340bc`) and upgrades the browser container SQLite engine to **XDB SQLite 3 WASM v0.1.4** (adding native `PRAGMA foreign_keys` / `ON DELETE CASCADE` / `PRAGMA foreign_key_check`, full SQLite triggers, `REINDEX`, `ANALYZE`, `VACUUM INTO`, `EXPLAIN QUERY PLAN`, and 5-pass adversarial audit hardening).

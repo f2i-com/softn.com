@@ -124,13 +124,14 @@ pub async fn import_records(
 pub async fn reset_collection(
     db_manager: State<'_, SharedDbManager>,
     network: State<'_, SharedNetworkState>,
+    control: State<'_, SharedNetworkControl>,
     identity: State<'_, DataIdentity>,
     app_id: Option<String>,
     collection: String,
     scope: Option<String>,
 ) -> Result<u64, String> {
     let app_id = identity.require(app_id.as_deref())?;
-    xdb::tauri::reset_collection(db_manager, network, Some(app_id), collection, scope).await
+    xdb::tauri::reset_collection(db_manager, network, control, Some(app_id), collection, scope).await
 }
 
 #[tauri::command]

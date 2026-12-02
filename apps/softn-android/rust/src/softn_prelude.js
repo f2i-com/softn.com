@@ -9,6 +9,7 @@
 
 // Top-level global slot bindings (zipp-vm resolves bare global identifiers at compile time)
 var __softnBuiltins = Object.create(null);
+var __softnClearLiveStorage = function () {};
 var __softnResolveDeviceCall = function () { return false; };
 var __softnDeliverWsFrames = function () { return 0; };
 var __getDynamicHeadStyles = function () { return ""; };
@@ -635,6 +636,12 @@ var softn = {};
     subscribe: function () { return function () {}; }
   };
 
+  __softnClearLiveStorage = function () {
+    lsData = Object.create(null);
+    xdbData = Object.create(null);
+  };
+  g.__softnClearLiveStorage = __softnClearLiveStorage;
+
   // ── 5. Direct `softn:sqlite` helper (for frontend-only SQLite apps) ────
   var softnSqlite = {
     open: function (name) {
@@ -1150,9 +1157,17 @@ var softn = {};
         var byType = cur._id !== undefined ? __eventHandlers[cur._id] : null;
         var list = byType && byType[type];
         if (list) {
-          for (var i = 0; i < list.length; i++) {
-            try { list[i].call(cur, ev); }
-            catch (e) { env.log("error", "pointer " + type + " threw: " + ((e && (e.stack || e.message)) || e)); }
+          var snap = list.slice();
+          for (var i = 0; i < snap.length; i++) {
+            var h = snap[i];
+            var fn = (h && typeof h === "object" && h.fn) ? h.fn : h;
+            if (h && typeof h === "object" && h.once && typeof cur.removeEventListener === "function") {
+              cur.removeEventListener(type, h.orig || h.fn, !!h.cap);
+            }
+            try {
+              if (typeof fn === "function") fn.call(cur, ev);
+              else if (fn && typeof fn.handleEvent === "function") fn.handleEvent(ev);
+            } catch (e) { env.log("error", "pointer " + type + " threw: " + ((e && (e.stack || e.message)) || e)); }
             if (stopped) break;
           }
         }

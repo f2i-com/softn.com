@@ -53,6 +53,9 @@ pub const REPAIR_INTERVAL: Duration = Duration::from_secs(30);
 pub const MAX_COLLECTIONS_PER_PASS: usize = 200;
 /// Collections requested per repair tick (round-robin over the local set).
 pub const REPAIR_BATCH: usize = 25;
+/// Maximum serialized gossipsub sync payload size (8 MiB; libp2p's default 64 KiB
+/// drops larger Yrs CRDT collection state updates).
+pub const MAX_GOSSIPSUB_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(NetworkBehaviour)]
 pub struct XdbBehaviour {
@@ -399,6 +402,7 @@ impl NetworkNode {
         let gossipsub_config = gossipsub::ConfigBuilder::default()
             .heartbeat_interval(Duration::from_secs(1))
             .validation_mode(ValidationMode::Strict)
+            .max_transmit_size(MAX_GOSSIPSUB_MESSAGE_BYTES)
             .message_id_fn(|message: &gossipsub::Message| {
                 gossipsub::MessageId::from(
                     format!("{:?}{:?}", message.source, message.sequence_number).into_bytes(),
@@ -571,14 +575,23 @@ impl NetworkNode {
         queued
     }
 
-    fn local_collections(db: &SharedDb) -> Vec<String> {
+    fn local_collections(db: &SharedDb, limit: Option<usize>) -> Vec<String> {
         match db.lock() {
-            Ok(db_lock) => db_lock
-                .get_collections()
-                .unwrap_or_default()
-                .into_iter()
-                .take(MAX_COLLECTIONS_PER_PASS)
-                .collect(),
+            Ok(db_lock) => {
+                // Use the full catalog (including collections reset to empty that
+                // only have an epoch row) sorted deterministically so repair
+                // cursors walk every collection without skipping reset epochs.
+                let mut names: Vec<String> = db_lock
+                    .catalog()
+                    .unwrap_or_default()
+                    .into_keys()
+                    .collect();
+                names.sort();
+                if let Some(max) = limit {
+                    names.truncate(max);
+                }
+                names
+            }
             Err(_) => Vec::new(),
         }
     }
@@ -816,7 +829,7 @@ impl NetworkNode {
                     if !gate.permits(SyncActivity::Reconcile) {
                         continue;
                     }
-                    let all = Self::local_collections(&db);
+                    let all = Self::local_collections(&db, None);
                     let window = repair_window(&all, &mut repair_cursor, REPAIR_BATCH);
                     Self::reconcile_locally(&mut swarm, &topic, &db, &local_peer_id, &stats, &window, true, &gate);
                     if let Ok(mut s) = stats.lock() {
@@ -899,6 +912,16 @@ impl NetworkNode {
                                                         continue;
                                                     }
                                                     let local_epoch = db_lock.get_epoch(collection).unwrap_or(0);
+                                                    if *epoch > crate::db::MAX_EPOCH
+                                                        || (*epoch > local_epoch
+                                                            && *epoch - local_epoch > crate::db::MAX_EPOCH_STEP)
+                                                    {
+                                                        warn!(
+                                                            "Ignoring SyncRequest for {} with out-of-range epoch {} (local {})",
+                                                            collection, epoch, local_epoch
+                                                        );
+                                                        continue;
+                                                    }
                                                     if *epoch < local_epoch {
                                                         // The requester is behind a reset: tell it, then
                                                         // give it the whole post-reset state.
@@ -907,6 +930,9 @@ impl NetworkNode {
                                                             epoch: local_epoch,
                                                             origin_id: local_peer_id.to_string(),
                                                         }, &stats);
+                                                        if !db_lock.has_doc(collection).unwrap_or(false) {
+                                                            continue;
+                                                        }
                                                         db_lock.get_full_state(collection).map(|update| (update, local_epoch))
                                                     } else if *epoch > local_epoch {
                                                         // We are behind: ask so the peer sends its reset + state.
@@ -923,6 +949,9 @@ impl NetworkNode {
                                                         }
                                                         continue;
                                                     } else {
+                                                        if !db_lock.has_doc(collection).unwrap_or(false) {
+                                                            continue;
+                                                        }
                                                         db_lock.get_updates_since(collection, state_vector).map(|update| (update, local_epoch))
                                                     }
                                                 }
@@ -933,6 +962,10 @@ impl NetworkNode {
                                             };
                                             match reply {
                                                 Ok((update, local_epoch)) => {
+                                                    // Skip sending empty no-op Yrs updates ([0, 0]).
+                                                    if update.is_empty() || update == [0u8, 0u8] {
+                                                        continue;
+                                                    }
                                                     let response = NetworkMessage::SyncResponse {
                                                         collection: collection.clone(),
                                                         update,
@@ -1010,7 +1043,7 @@ impl NetworkNode {
                                 // While a restore is unresolved the connection is kept but
                                 // nothing is announced or requested (R3-XD-01).
                                 if gate.permits(SyncActivity::Reconcile) {
-                                    let all = Self::local_collections(&db);
+                                    let all = Self::local_collections(&db, Some(MAX_COLLECTIONS_PER_PASS));
                                     Self::reconcile_locally(&mut swarm, &topic, &db, &local_peer_id, &stats, &all, true, &gate);
                                     if let Ok(mut s) = stats.lock() {
                                         s.last_announce_at = Some(now_rfc3339());
@@ -1069,7 +1102,7 @@ impl NetworkNode {
                                 debug!("Synchronization paused; ignoring reconcile request");
                                 continue;
                             }
-                            let all = Self::local_collections(&db);
+                            let all = Self::local_collections(&db, Some(MAX_COLLECTIONS_PER_PASS));
                             Self::reconcile_locally(&mut swarm, &topic, &db, &local_peer_id, &stats, &all, true, &gate);
                             if let Ok(mut s) = stats.lock() {
                                 s.last_announce_at = Some(now_rfc3339());

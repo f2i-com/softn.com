@@ -497,8 +497,9 @@ fn tokenize_html(html: &str) -> Vec<HtmlToken> {
             }
         }
 
-        // Raw-text elements (`<script>`, `<style>`, `<title>`, `<textarea>`, `<xmp>`) read verbatim until closing tag.
-        if !self_closing && matches!(lower_tag.as_str(), "script" | "style" | "title" | "textarea" | "xmp") {
+        // Raw-text elements (`<script>`, `<style>`, `<title>`, `<textarea>`, `<xmp>`, including prefixed `svg:style`) read verbatim until closing tag.
+        let local_lower_tag = lower_tag.rsplit_once(':').map(|(_, r)| r).unwrap_or(&lower_tag);
+        if !self_closing && matches!(local_lower_tag, "script" | "style" | "title" | "textarea" | "xmp") {
             let close_pat = format!("</{lower_tag}");
             let close_bytes = close_pat.as_bytes();
             let raw_end = {
@@ -602,6 +603,7 @@ pub fn prepare_html_document(
                 self_closing,
             } => {
                 let lower = name.to_ascii_lowercase();
+                let local_lower = lower.rsplit_once(':').map(|(_, r)| r).unwrap_or(&lower);
                 if let Some(top_forbidden) = skip_forbidden_stack.last() {
                     if !self_closing && &lower == top_forbidden {
                         skip_forbidden_stack.push(lower);
@@ -699,7 +701,7 @@ pub fn prepare_html_document(
                     }
                     continue;
                 }
-                if lower == "style" {
+                if local_lower == "style" {
                     if !self_closing {
                         in_style = true;
                         style_buf.clear();
@@ -780,7 +782,7 @@ pub fn prepare_html_document(
                 }
 
                 // Forbidden element check (including `svg:script`, `iframe`, `object`, `softn-app`, etc.)
-                let ns = if lower == "svg" || svg_depth > 0 {
+                let ns = if local_lower == "svg" || svg_depth > 0 {
                     Some("svg")
                 } else {
                     None
@@ -791,16 +793,24 @@ pub fn prepare_html_document(
                     }
                     continue;
                 };
+                if safe_tag.eq_ignore_ascii_case("style") {
+                    if !self_closing {
+                        skip_forbidden_stack.push(lower);
+                    }
+                    continue;
+                }
                 if in_head {
                     continue;
                 }
-                if lower == "svg" && !self_closing {
+                if local_lower == "svg" && !self_closing {
                     svg_depth += 1;
                 }
 
                 let mut clean_attrs = BTreeMap::new();
                 let mut handlers = BTreeMap::new();
-                let is_anchor = safe_tag == "a";
+                let is_anchor = safe_tag.eq_ignore_ascii_case("a");
+                let is_use = safe_tag.eq_ignore_ascii_case("use");
+                let is_img = safe_tag.eq_ignore_ascii_case("img");
 
                 for (k, v) in attrs {
                     let kl = k.to_ascii_lowercase();
@@ -827,7 +837,16 @@ pub fn prepare_html_document(
                         continue;
                     }
                     if URL_ATTRS.contains(&kl.as_str()) {
-                        if lower == "img" && kl == "src" && is_safe_img_svg_data_url(&v) {
+                        if is_use && (kl == "href" || kl == "xlink:href") {
+                            let trimmed = v.trim();
+                            if trimmed.starts_with('#') && !trimmed.chars().any(|c| c.is_control()) {
+                                clean_attrs.insert(if ns.is_some() { k } else { kl }, trimmed.to_string());
+                            } else {
+                                blocked_urls.push(v);
+                            }
+                            continue;
+                        }
+                        if is_img && kl == "src" && is_safe_img_svg_data_url(&v) {
                             clean_attrs.insert("src".into(), v.trim().to_string());
                             continue;
                         }
@@ -869,6 +888,7 @@ pub fn prepare_html_document(
                 }
             }
             HtmlToken::EndTag(lower) => {
+                let local_lower = lower.rsplit_once(':').map(|(_, r)| r).unwrap_or(&lower);
                 if let Some(top_forbidden) = skip_forbidden_stack.last() {
                     if &lower == top_forbidden {
                         skip_forbidden_stack.pop();
@@ -883,7 +903,7 @@ pub fn prepare_html_document(
                     in_title = false;
                     continue;
                 }
-                if lower == "style" && in_style {
+                if local_lower == "style" && in_style {
                     in_style = false;
                     let san = sanitize_css(&style_buf, |u| {
                         sanitize_asset_url(
@@ -936,7 +956,7 @@ pub fn prepare_html_document(
                     }
                     continue;
                 }
-                if lower == "svg" {
+                if local_lower == "svg" {
                     svg_depth = svg_depth.saturating_sub(1);
                 }
                 if let Some(pos) = stack.iter().rposition(|f| f.tag_lower == lower) {
@@ -1083,14 +1103,15 @@ pub fn validate_dom_ops_stateful(
                 let Some(safe_tag) = host_element_name(raw_tag, ns) else {
                     continue;
                 };
-                if safe_tag == "style" {
+                if safe_tag.eq_ignore_ascii_case("style") {
                     state.style_ids.insert(id);
                 } else {
                     state.style_ids.remove(&id);
                 }
                 state.node_tags.insert(id, safe_tag.clone());
-                let is_anchor = safe_tag == "a";
-                let is_img = safe_tag == "img";
+                let is_anchor = safe_tag.eq_ignore_ascii_case("a");
+                let is_img = safe_tag.eq_ignore_ascii_case("img");
+                let is_use = safe_tag.eq_ignore_ascii_case("use");
                 let mut clean_attrs = serde_json::Map::new();
                 if let Some(attr_obj) = arr.get(3).and_then(|v| v.as_object()) {
                     for (k, v) in attr_obj {
@@ -1099,6 +1120,7 @@ pub fn validate_dom_ops_stateful(
                             v.as_str().unwrap_or(""),
                             is_anchor,
                             is_img,
+                            is_use,
                             base_page,
                             policy,
                             archive,
@@ -1131,15 +1153,20 @@ pub fn validate_dom_ops_stateful(
                     continue;
                 };
                 let val_str = arr.get(3).and_then(|v| v.as_str()).unwrap_or("");
-                let (is_anchor, is_img) = match state.node_tags.get(&id) {
-                    Some(tag) => (tag == "a", tag == "img"),
-                    None => (false, false),
+                let (is_anchor, is_img, is_use) = match state.node_tags.get(&id) {
+                    Some(tag) => (
+                        tag.eq_ignore_ascii_case("a"),
+                        tag.eq_ignore_ascii_case("img"),
+                        tag.eq_ignore_ascii_case("use"),
+                    ),
+                    None => (false, false, false),
                 };
                 if let Some((ck, cv)) = sanitize_single_attr(
                     name,
                     val_str,
                     is_anchor,
                     is_img,
+                    is_use,
                     base_page,
                     policy,
                     archive,
@@ -1194,8 +1221,9 @@ pub fn validate_dom_ops_stateful(
                 if id <= 1 {
                     continue;
                 }
-                state.node_tags.remove(&id);
-                state.style_ids.remove(&id);
+                // Keep `id` tracked in `node_tags` and `style_ids` across detach (`rm`) so a
+                // detached `<style>` or `<use>` node cannot be re-targeted untracked in later ops
+                // (only an explicit `["e", id, ...]` replacement updates its tag/style classification).
                 safe_ops.push(op.clone());
             }
             "x" | "m" => {
@@ -1516,14 +1544,39 @@ fn is_safe_img_svg_data_url(raw: &str) -> bool {
         return false;
     };
     let header_lower = header.to_ascii_lowercase();
-    if !header_lower.starts_with("data:image/svg+xml") {
+    let mut header_parts = header_lower.split(';').map(str::trim).filter(|p| !p.is_empty());
+    if header_parts.next() != Some("data:image/svg+xml") {
         return false;
     }
-    let decoded = if header_lower.split(';').any(|p| p.trim() == "base64") {
+    let mut is_base64 = false;
+    for part in header_parts {
+        if part == "base64" {
+            is_base64 = true;
+        } else if part == "utf8"
+            || part == "utf-8"
+            || part == "charset=utf-8"
+            || part == "charset=utf8"
+            || part == "charset=\"utf-8\""
+            || part == "charset=\"utf8\""
+        {
+            // UTF-8 only (including ubiquitous `;utf8` shorthand); reject UTF-16 or arbitrary charsets
+        } else {
+            return false;
+        }
+    }
+    let decoded = if is_base64 {
         let Some(bytes) = decode_base64_small(payload, 2 * 1024 * 1024) else {
             return false;
         };
-        String::from_utf8_lossy(&bytes).into_owned()
+        if bytes.len() >= 2
+            && ((bytes[0] == 0xff && bytes[1] == 0xfe) || (bytes[0] == 0xfe && bytes[1] == 0xff))
+        {
+            return false;
+        }
+        let Ok(utf8) = std::str::from_utf8(&bytes) else {
+            return false;
+        };
+        utf8.to_owned()
     } else {
         percent_decode_loose(payload)
     };
@@ -1560,29 +1613,36 @@ fn is_safe_img_svg_data_url(raw: &str) -> bool {
             || s.contains("//")
     };
     if has_forbidden_svg_tag(&lower_no_ns)
+        || has_forbidden_svg_tag(&compact)
         || has_dangerous_ref(&compact)
         || has_dangerous_ref(&compact_css)
     {
         return false;
     }
-    let bytes = lower.as_bytes();
-    for i in 0..bytes.len().saturating_sub(3) {
-        if bytes[i] == b'o'
-            && bytes[i + 1] == b'n'
-            && bytes[i + 2].is_ascii_alphabetic()
-            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
-        {
-            let mut j = i + 2;
-            while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
-                j += 1;
-            }
-            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                j += 1;
-            }
-            if j < bytes.len() && bytes[j] == b'=' {
-                return false;
+    let has_event_handler = |s: &str| {
+        let bytes = s.as_bytes();
+        for i in 0..bytes.len().saturating_sub(3) {
+            if bytes[i] == b'o'
+                && bytes[i + 1] == b'n'
+                && bytes[i + 2].is_ascii_alphabetic()
+                && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+            {
+                let mut j = i + 2;
+                while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+                    j += 1;
+                }
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'=' {
+                    return true;
+                }
             }
         }
+        false
+    };
+    if has_event_handler(&lower) || has_event_handler(&compact) {
+        return false;
     }
     true
 }
@@ -1593,6 +1653,7 @@ fn sanitize_single_attr(
     val: &str,
     is_anchor: bool,
     is_img: bool,
+    is_use: bool,
     base_page: &str,
     policy: &EgressPolicy,
     archive: Option<&ContainerArchive>,
@@ -1613,6 +1674,14 @@ fn sanitize_single_attr(
         return Some((if lower == "style" { "style".into() } else { name.to_string() }, san.css));
     }
     if URL_ATTRS.contains(&lower.as_str()) {
+        if is_use && (lower == "href" || lower == "xlink:href") {
+            let trimmed = val.trim();
+            if trimmed.starts_with('#') && !trimmed.chars().any(|c| c.is_control()) {
+                return Some((lower, trimmed.to_string()));
+            }
+            blocked_urls.push(val.to_string());
+            return None;
+        }
         if is_img && lower == "src" && is_safe_img_svg_data_url(val) {
             return Some((lower, val.trim().to_string()));
         }
@@ -1683,9 +1752,13 @@ mod tests {
             serde_json::json!(["a", 11, "href", "\u{0001}javascript:alert(4)", true]),
             serde_json::json!(["e", 12, "img", { "src": "data:image/svg+xml,<svg onbegin=alert(1)/>" }]),
             serde_json::json!(["e", 13, "img", { "src": "data:image/svg+xml,<svg style='background:u\\72l(https:\\2f\\2f evil.test/x)'/>" }]),
+            serde_json::json!(["e", 14, "img", { "src": "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Crect%20width%3D%224%22%20height%3D%224%22%2F%3E%3C%2Fsvg%3E" }]),
+            serde_json::json!(["e", 15, "img", { "src": "data:image/svg+xml;charset=utf-16,%3Csvg%2F%3E" }]),
+            serde_json::json!(["e", 16, "use", { "href": "https://evil.test/s.svg#x" }, "svg"]),
+            serde_json::json!(["e", 17, "use", { "href": "#local-icon" }, "svg"]),
         ];
         let safe = validate_dom_ops(&ops, "index.html", &policy, None);
-        assert_eq!(safe.len(), 3);
+        assert_eq!(safe.len(), 7);
         assert_eq!(safe[0][2], "div");
         assert!(safe[0][3].get("onclick").is_none());
         assert_eq!(safe[0][3]["class"], "ok");
@@ -1693,5 +1766,46 @@ mod tests {
         assert!(safe[1][3].get("src").is_none());
         assert_eq!(safe[2][2], "img");
         assert!(safe[2][3].get("src").is_none());
+        assert_eq!(safe[3][2], "img");
+        assert!(safe[3][3].get("src").is_some());
+        assert_eq!(safe[4][2], "img");
+        assert!(safe[4][3].get("src").is_none());
+        assert_eq!(safe[5][2], "use");
+        assert!(safe[5][3].get("href").is_none());
+        assert_eq!(safe[6][2], "use");
+        assert_eq!(safe[6][3]["href"], "#local-icon");
+    }
+
+    #[test]
+    fn sanitizes_namespaced_svg_style_and_use_and_preserves_rm_tracking() {
+        let html = r##"
+            <div>
+                <svg>
+                    <svg:style>@import url("https://evil.test/x.css"); :host { color: red; }</svg:style>
+                    <svg:use href="https://evil.test/icons.svg#a" />
+                    <svg:use href="#local-ok" />
+                </svg>
+            </div>
+        "##;
+        let policy = EgressPolicy::default();
+        let prep = prepare_html_document(html, "index.html", &policy, None);
+        let serialized = serde_json::to_string(&prep.body_children).unwrap();
+        assert!(!serialized.contains("\"style\""), "raw style node leaked: {serialized}");
+        assert!(!serialized.contains("evil.test"), "external svg:use leaked: {serialized}");
+        assert!(serialized.contains("#local-ok"), "local fragment svg:use missing: {serialized}");
+        assert!(!prep.styles.is_empty(), "svg:style should be sanitized into styles");
+        assert!(!prep.styles[0].contains("evil.test"));
+        assert!(!prep.styles[0].contains(":host {"));
+
+        // Stateful validator keeps `<style>` tracked even across `rm`
+        let mut state = DomValidatorState::default();
+        let ops = vec![
+            serde_json::json!(["e", 5, "STYLE", {}, "svg"]),
+            serde_json::json!(["rm", 5]),
+            serde_json::json!(["t", 5, "@import url(https://evil.test);"]),
+            serde_json::json!(["c", 5, [6]]),
+        ];
+        let safe = validate_dom_ops_stateful(&ops, "index.html", &policy, None, &mut state);
+        assert_eq!(safe.len(), 2, "t and c ops on detached style must still be blocked: {safe:?}");
     }
 }

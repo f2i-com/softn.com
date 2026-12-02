@@ -1,6 +1,6 @@
 # FormLogic runtime repair
 
-SoftN v0.0.21 (`073339d`, ZIPP v0.0.24) ships the storage/XDB and migration repairs and the composition-event correction that were qualified on 2026-10-13 as a candidate on `cf10cf1` (ZIPP 0.0.23; [the record](QUALIFICATION_STATUS.md)). It ships them with `afb03bc`, which gave a FormLogic without acknowledged storage back the storage it had (the candidate counted every save there as failed). The FormLogic side of the pair is FormLogic's `809f80a1` and later, which negotiates storage protocol 1. v0.0.20 has none of this.
+SoftN v0.0.21 (`073339d`, ZIPP v0.0.24) ships the storage/XDB and migration repairs and the composition-event correction that were qualified on 2026-10-13 as a candidate on `cf10cf1` (ZIPP 0.0.23). It ships them with `afb03bc`, which gave a FormLogic without acknowledged storage back the storage it had (the candidate counted every save there as failed). The FormLogic side of the pair is FormLogic's `809f80a1` and later, which negotiates storage protocol 1. v0.0.20 has none of this.
 
 ## Hosted storage contract
 

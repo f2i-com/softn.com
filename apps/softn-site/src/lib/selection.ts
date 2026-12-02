@@ -103,6 +103,8 @@ export interface SelectionController {
   select(files: File[], options?: SelectOptions): Promise<SelectionOutcome>;
   /** Read and inspect one item again, leaving the others as they are. */
   retry(index: number): Promise<void>;
+  /** Remove one item from the current selection so remaining indices stay aligned. */
+  remove(index: number): void;
   /** Nothing chosen. Anything still being read is discarded when it arrives. */
   clear(): void;
 }
@@ -177,10 +179,16 @@ export function createSelectionController(deps: SelectionDeps = {}): SelectionCo
     return { file, info, status: 'ready', digest };
   };
 
+  let nextItemId = 0;
+  let itemIds: number[] = [];
+
   // Only applied while `gen` is still the current generation; a result for
-  // an older choice is dropped on the floor.
-  const apply = (gen: number, index: number, item: SelectionItem) => {
+  // an older choice is dropped on the floor. Locating by stable itemId keeps
+  // concurrent retry/remove calls from patching the wrong shifted index.
+  const applyById = (gen: number, itemId: number, item: SelectionItem) => {
     if (gen !== generation) return;
+    const index = itemIds.indexOf(itemId);
+    if (index === -1) return;
     set({ ...state, items: state.items.map((it, i) => (i === index ? item : it)) });
   };
 
@@ -214,6 +222,8 @@ export function createSelectionController(deps: SelectionDeps = {}): SelectionCo
       if (!admission.ok) return { outcome: 'rejected', reason: admission.reason };
       const gen = options.ticket ?? (generation += 1);
       const digest = files.length === 1 ? options.digest : undefined;
+      const ids = files.map(() => ++nextItemId);
+      itemIds = [...ids];
       set({
         generation: gen,
         mode: files.length === 1 ? 'single' : 'batch',
@@ -222,19 +232,32 @@ export function createSelectionController(deps: SelectionDeps = {}): SelectionCo
       await runPool(
         gen,
         files.map((_, i) => i),
-        async (i) => apply(gen, i, await inspectOne(files[i], digest)),
+        async (i) => applyById(gen, ids[i], await inspectOne(files[i], digest)),
       );
       return gen === generation ? { outcome: 'settled', generation: gen } : { outcome: 'superseded' };
     },
     async retry(index) {
       const gen = generation;
       const current = state.items[index];
-      if (!current) return;
-      apply(gen, index, { ...current, info: null, status: 'inspecting', error: undefined, cause: undefined });
-      apply(gen, index, await inspectOne(current.file, current.digest));
+      const itemId = itemIds[index];
+      if (!current || itemId === undefined) return;
+      applyById(gen, itemId, { ...current, info: null, status: 'inspecting', error: undefined, cause: undefined });
+      applyById(gen, itemId, await inspectOne(current.file, current.digest));
+    },
+    remove(index) {
+      if (index < 0 || index >= state.items.length) return;
+      const next = state.items.filter((_, i) => i !== index);
+      itemIds = itemIds.filter((_, i) => i !== index);
+      if (next.length === 0) {
+        generation += 1;
+        set({ generation, mode: 'none', items: [] });
+      } else {
+        set({ ...state, items: next });
+      }
     },
     clear() {
       generation += 1;
+      itemIds = [];
       set({ generation, mode: 'none', items: [] });
     },
   };

@@ -16,6 +16,7 @@ import { parseHtaccess, type ParsedHtaccess } from './htaccess';
 import type {
   BackendConfig,
   BackendRuntimeKind,
+  ClientBackendRoutingConfig,
   ContainerManifest,
   ContainerMode,
   ContainerPermissions,
@@ -613,7 +614,18 @@ export class ContainerArchive {
     const dbs = this.manifest.databases;
     if (Array.isArray(dbs)) {
       for (const db of dbs) {
-        const candidates = [db.file, db.seedSql, typeof db.seedJson === 'string' ? db.seedJson : undefined];
+        const candidates: Array<string | undefined> = [
+          db.file,
+          db.seedSql,
+          typeof db.seedJson === 'string' ? db.seedJson : undefined,
+        ];
+        if (Array.isArray(db.migrations)) {
+          for (const m of db.migrations) {
+            if (m && typeof m === 'object' && typeof m.file === 'string') {
+              candidates.push(m.file);
+            }
+          }
+        }
         for (const c of candidates) {
           if (typeof c === 'string' && c.length > 0 && !c.trimStart().startsWith('{') && !c.trimStart().startsWith('[')) {
             const cn = c.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
@@ -627,7 +639,7 @@ export class ContainerArchive {
     return false;
   }
 
-  /** Redact backend secrets (`backend.env`, inline database seeds) from `manifest.json` before exposing to frontend. */
+  /** Redact backend secrets (`backend.env`, inline database seeds & migrations) from `manifest.json` before exposing to frontend. */
   private redactManifestForFrontend(rawText: string): string {
     try {
       const parsed = JSON.parse(rawText) as Record<string, unknown>;
@@ -647,6 +659,14 @@ export class ContainerArchive {
           const safeDb = { ...(entry as Record<string, unknown>) };
           if ('seedSql' in safeDb) { delete safeDb.seedSql; changed = true; }
           if ('seedJson' in safeDb) { delete safeDb.seedJson; changed = true; }
+          if (Array.isArray(safeDb.migrations)) {
+            safeDb.migrations = safeDb.migrations.map((m) => {
+              if (!m || typeof m !== 'object' || Array.isArray(m)) return m;
+              const safeMig = { ...(m as Record<string, unknown>) };
+              if ('sql' in safeMig) { delete safeMig.sql; changed = true; }
+              return safeMig;
+            });
+          }
           return safeDb;
         });
       }
@@ -765,6 +785,7 @@ export class ContainerArchive {
     'text/plain',
     'text/css',
     'text/csv',
+    'text/vtt',
     'application/json',
     'application/octet-stream',
     'application/wasm',
@@ -1108,6 +1129,7 @@ const BACKEND_PRIVATE_EXTENSIONS = new Set([
   'php', 'phtml', 'phar', 'php5', 'php7', 'php8', 'pht', 'phps',
   'inc', 'tpl', 'rs', 'sql', 'db', 'sqlite', 'sqlite3',
   'htaccess', 'htpasswd', 'env', 'ini', 'bak', 'log', 'sh',
+  'pem', 'key', 'secret',
 ]);
 
 export function isBackendPrivatePath(path: string, hasBackend: boolean, backendRootWithSlash: string): boolean {
@@ -1118,8 +1140,14 @@ export function isBackendPrivatePath(path: string, hasBackend: boolean, backendR
     base === '.htpasswd' ||
     base === '.env' ||
     base.startsWith('.env.') ||
+    base === '.npmrc' ||
+    base === '.yarnrc' ||
+    base === '.pypirc' ||
+    base === '.netrc' ||
     base === 'cargo.toml' ||
     base === 'cargo.lock' ||
+    base === 'composer.json' ||
+    base === 'composer.lock' ||
     base === 'database.seed.json' ||
     /\.(?:db|sqlite|sqlite3)-(?:wal|shm|journal)$/.test(base)
   ) {
@@ -1161,6 +1189,20 @@ function normalizeManifestPath(raw: string): string {
     else parts.push(seg);
   }
   return parts.join('/');
+}
+
+function parseClientBackendRouting(raw: unknown): ClientBackendRoutingConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const mode = obj.mode === 'ssr' || obj.mode === 'api' ? obj.mode : undefined;
+  const routes = Array.isArray(obj.routes)
+    ? obj.routes.filter((r): r is string => typeof r === 'string')
+    : undefined;
+  const interceptOrigins = Array.isArray(obj.interceptOrigins)
+    ? obj.interceptOrigins.filter((o): o is string => typeof o === 'string')
+    : undefined;
+  if (!mode && !routes && !interceptOrigins) return undefined;
+  return { mode, routes, interceptOrigins };
 }
 
 function parseExplicitBackend(raw: unknown): BackendConfig | undefined {
@@ -1339,8 +1381,9 @@ function buildContainerMeta(
     }
   }
 
-  // Parse explicit backend / frontendRoot / databases from manifest.json
+  // Parse explicit backend / backendRouting / frontendRoot / databases from manifest.json
   let backend = parseExplicitBackend(rawManifest?.backend);
+  const clientBackendRouting = parseClientBackendRouting(rawManifest?.backendRouting);
   let frontendRoot =
     typeof rawManifest?.frontendRoot === 'string'
       ? normalizeManifestPath(rawManifest.frontendRoot) || undefined
@@ -1445,6 +1488,9 @@ function buildContainerMeta(
       main = 'index.html';
     } else if (names.has('app.html')) {
       main = 'app.html';
+    } else if (!backend && clientBackendRouting?.mode === 'ssr') {
+      main = '__remote_ssr__';
+      ssrEntry = true;
     } else if (backend && (backend.mode === 'ssr' || backend.runtime === 'php')) {
       main = backend.entry;
       ssrEntry = true;
@@ -1466,7 +1512,7 @@ function buildContainerMeta(
     ssrEntry = true;
   }
 
-  if (!main || !names.has(main)) {
+  if (!main || (!names.has(main) && !(ssrEntry && clientBackendRouting?.mode === 'ssr'))) {
     throw new Error('Container has no entry point (expected index.html, index.php, or manifest.json "main")');
   }
 
@@ -1540,6 +1586,7 @@ function buildContainerMeta(
     pythonPackages,
     theme: themeMode,
     backend,
+    ...(clientBackendRouting ? { backendRouting: clientBackendRouting } : {}),
     frontendRoot,
     databases,
     ssrEntry: ssrEntry || undefined,

@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.Inflater
 import android.text.Editable
@@ -583,10 +584,8 @@ class MainActivity : AppCompatActivity() {
                             val nextCursor = cursor + 46 + nameLen + extraLen + commentLen
                             if (nextCursor > cdEnd || nextCursor <= cursor) break
                             val rawName = String(bytes, cursor + 46, nameLen, Charsets.UTF_8)
-                            var norm = rawName.replace('\\', '/').trimStart('/')
-                            while (norm.startsWith("./")) {
-                                norm = norm.removePrefix("./")
-                            }
+                            val segments = rawName.replace('\\', '/').split('/').filter { it.isNotEmpty() && it != "." }
+                            val norm = if (segments.any { it == ".." }) "" else segments.joinToString("/")
                             if (norm == "manifest.json" || norm == "permission.json") {
                                 val entryBytes = extractSmallZipEntry(bytes, localOffset, method, compSize)
                                 if (entryBytes != null) {
@@ -1015,20 +1014,19 @@ class MainActivity : AppCompatActivity() {
             return false
         }
         val latch = CountDownLatch(1)
-        val captured = AtomicBoolean(false)
-        val timedOut = AtomicBoolean(false)
+        // Atomic state machine: 0=PENDING, 1=CAPTURED, 2=NOT_CAPTURED, 3=TIMED_OUT
+        val state = AtomicInteger(0)
         engineHandler.post {
             try {
                 val h = engineHandle
                 if (h != 0L && !destroyed.get()) {
                     val didCapture = SoftnNative.nativePointerDown(h, x, y)
-                    if (timedOut.get()) {
-                        if (didCapture) {
-                            SoftnNative.nativePointerUp(h, x, y)
-                        }
-                    } else {
-                        captured.set(didCapture)
+                    val targetState = if (didCapture) 1 else 2
+                    if (!state.compareAndSet(0, targetState) && didCapture) {
+                        SoftnNative.nativePointerUp(h, x, y)
                     }
+                } else {
+                    state.compareAndSet(0, 2)
                 }
             } finally {
                 latch.countDown()
@@ -1039,11 +1037,10 @@ class MainActivity : AppCompatActivity() {
         } catch (_: InterruptedException) {
             false
         }
-        if (!finished) {
-            timedOut.set(true)
+        if (!finished && state.compareAndSet(0, 3)) {
             return false
         }
-        return captured.get()
+        return state.get() == 1
     }
 
     private fun dispatchPointerMove(x: Float, y: Float) {

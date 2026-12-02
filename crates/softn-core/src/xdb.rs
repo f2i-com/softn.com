@@ -18,7 +18,10 @@ pub struct XdbRecord {
 }
 
 const BLOCKED_COLLECTIONS: &[&str] = &["__proto__", "constructor", "prototype"];
+const MAX_XDB_COLLECTIONS: usize = 256;
 const MAX_XDB_RECORDS_PER_COLLECTION: usize = 50_000;
+const MAX_XDB_RECORD_BYTES: usize = 1024 * 1024;
+const MAX_XDB_JSON_BYTES: usize = 32 * 1024 * 1024;
 
 fn is_valid_xdb_collection(name: &str) -> bool {
     !name.is_empty() && name.len() <= 128 && !BLOCKED_COLLECTIONS.contains(&name)
@@ -37,6 +40,9 @@ impl XdbStore {
 
     /// Hydrate records from a `.xdb` JSON file (`{"collection":"tasks","records":[...]}`).
     pub fn load_xdb_json(&mut self, json_str: &str, now_ms: i64) -> Result<usize, String> {
+        if json_str.len() > MAX_XDB_JSON_BYTES {
+            return Err("XDB seed exceeds maximum allowed size".into());
+        }
         let val: Value =
             serde_json::from_str(json_str).map_err(|e| format!("Invalid .xdb JSON: {e}"))?;
         let collection = val
@@ -47,13 +53,16 @@ impl XdbStore {
         if !is_valid_xdb_collection(&collection) {
             return Err(format!("Invalid XDB collection name: '{collection}'"));
         }
+        if !self.collections.contains_key(&collection) && self.collections.len() >= MAX_XDB_COLLECTIONS {
+            return Err("Maximum XDB collection count exceeded".into());
+        }
         let records = val
             .get("records")
             .and_then(|v| v.as_array())
             .ok_or_else(|| "Missing 'records' array in .xdb file".to_string())?;
 
         let list = self.collections.entry(collection.clone()).or_default();
-        let mut seen_ids: std::collections::HashSet<String> =
+        let mut seen_ids: std::collections::BTreeSet<String> =
             list.iter().map(|r| r.id.clone()).collect();
         let mut loaded = 0usize;
         for item in records {
@@ -91,6 +100,9 @@ impl XdbStore {
                 }
                 Value::Object(m)
             };
+            if serde_json::to_string(&data).is_ok_and(|s| s.len() > MAX_XDB_RECORD_BYTES) {
+                continue;
+            }
             if seen_ids.insert(id.clone()) {
                 list.push(XdbRecord {
                     id,
@@ -125,12 +137,21 @@ impl XdbStore {
         None
     }
 
-    pub fn create(&mut self, collection: &str, data: Value, now_ms: i64) -> XdbRecord {
-        let safe_col = if is_valid_xdb_collection(collection) {
-            collection
-        } else {
-            "items"
-        };
+    pub fn create(&mut self, collection: &str, data: Value, now_ms: i64) -> Result<XdbRecord, String> {
+        if !is_valid_xdb_collection(collection) {
+            return Err(format!("Invalid XDB collection name: '{collection}'"));
+        }
+        let safe_col = collection;
+        if !self.collections.contains_key(safe_col) && self.collections.len() >= MAX_XDB_COLLECTIONS {
+            return Err("Maximum XDB collection count exceeded".into());
+        }
+        if serde_json::to_string(&data).is_ok_and(|s| s.len() > MAX_XDB_RECORD_BYTES) {
+            return Err("XDB record payload exceeds maximum allowed size".into());
+        }
+        let list = self.collections.entry(safe_col.to_string()).or_default();
+        if list.len() >= MAX_XDB_RECORDS_PER_COLLECTION {
+            return Err(format!("Collection '{safe_col}' reached maximum record limit"));
+        }
         self.seq += 1;
         let id = format!("rec_{}_{}", now_ms, self.seq);
         let rec = XdbRecord {
@@ -140,23 +161,26 @@ impl XdbStore {
             created_at: now_ms,
             updated_at: now_ms,
         };
-        let list = self.collections.entry(safe_col.to_string()).or_default();
-        if list.len() < MAX_XDB_RECORDS_PER_COLLECTION {
-            list.push(rec.clone());
-        }
-        rec
+        list.push(rec.clone());
+        Ok(rec)
     }
 
     pub fn update(&mut self, id: &str, patch: Value, now_ms: i64) -> Option<XdbRecord> {
         for list in self.collections.values_mut() {
             if let Some(rec) = list.iter_mut().find(|r| r.id == id) {
-                if let (Some(dst), Some(src)) = (rec.data.as_object_mut(), patch.as_object()) {
+                let next_data = if let (Some(dst), Some(src)) = (rec.data.as_object(), patch.as_object()) {
+                    let mut merged = dst.clone();
                     for (k, v) in src {
-                        dst.insert(k.clone(), v.clone());
+                        merged.insert(k.clone(), v.clone());
                     }
+                    Value::Object(merged)
                 } else {
-                    rec.data = patch;
+                    patch
+                };
+                if serde_json::to_string(&next_data).is_ok_and(|s| s.len() > MAX_XDB_RECORD_BYTES) {
+                    return None;
                 }
+                rec.data = next_data;
                 rec.updated_at = now_ms;
                 return Some(rec.clone());
             }
@@ -180,11 +204,17 @@ impl XdbStore {
     }
 
     pub fn import_snapshot_json(&mut self, json: &str) -> Result<(), String> {
+        if json.len() > MAX_XDB_JSON_BYTES {
+            return Err("XDB snapshot exceeds maximum allowed size".into());
+        }
         let parsed: XdbStore =
             serde_json::from_str(json).map_err(|e| format!("Invalid XDB snapshot: {e}"))?;
         let mut clean_cols = BTreeMap::new();
         let mut total_seen: u64 = 0;
         for (col, records) in parsed.collections {
+            if clean_cols.len() >= MAX_XDB_COLLECTIONS {
+                break;
+            }
             if !is_valid_xdb_collection(&col) {
                 continue;
             }
@@ -192,6 +222,9 @@ impl XdbStore {
             let mut seen_ids = std::collections::BTreeSet::new();
             for mut rec in records.into_iter().take(MAX_XDB_RECORDS_PER_COLLECTION) {
                 if rec.id.is_empty() || !seen_ids.insert(rec.id.clone()) {
+                    continue;
+                }
+                if serde_json::to_string(&rec.data).is_ok_and(|s| s.len() > MAX_XDB_RECORD_BYTES) {
                     continue;
                 }
                 rec.collection = col.clone();
@@ -216,12 +249,15 @@ mod tests {
         let mut store = XdbStore::new();
         let seed = r#"{"collection":"tasks","records":[{"id":"t1","title":"Ship WASM","done":false}]}"#;
         assert_eq!(store.load_xdb_json(seed, 100).unwrap(), 1);
-        let created = store.create("tasks", json!({"title":"Zero React","done":true}), 200);
+        let created = store.create("tasks", json!({"title":"Zero React","done":true}), 200).unwrap();
         assert_eq!(store.query("tasks").len(), 2);
         let updated = store.update("t1", json!({"done":true}), 300).unwrap();
         assert_eq!(updated.data["done"], true);
         assert_eq!(updated.data["title"], "Ship WASM");
         assert!(store.delete(&created.id));
         assert_eq!(store.query("tasks").len(), 1);
+        assert!(store.create("__proto__", json!({}), 400).is_err());
+        let huge = "x".repeat(MAX_XDB_RECORD_BYTES + 16);
+        assert!(store.create("tasks", json!({"blob": huge}), 500).is_err());
     }
 }

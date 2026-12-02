@@ -29,17 +29,32 @@ export interface StallWatch {
 }
 
 export function watchForStall(controller: AbortController, ms: number = STALL_MS, ceilingMs: number = DOWNLOAD_CEILING_MS): StallWatch {
-  const stall = () => controller.abort(new Error(STALLED_MESSAGE));
-  let timer = setTimeout(stall, ms);
-  const ceiling = setTimeout(() => controller.abort(new Error(TOO_SLOW_MESSAGE)), ceilingMs);
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let ceiling: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    if (timer !== undefined) clearTimeout(timer);
+    if (ceiling !== undefined) clearTimeout(ceiling);
+    timer = undefined;
+    ceiling = undefined;
+  };
+  const stall = () => {
+    stop();
+    controller.abort(new Error(STALLED_MESSAGE));
+  };
+  timer = setTimeout(stall, ms);
+  ceiling = setTimeout(() => {
+    stop();
+    controller.abort(new Error(TOO_SLOW_MESSAGE));
+  }, ceilingMs);
   return {
     touch() {
-      clearTimeout(timer);
+      if (stopped) return;
+      if (timer !== undefined) clearTimeout(timer);
       timer = setTimeout(stall, ms);
     },
-    stop() {
-      clearTimeout(timer);
-      clearTimeout(ceiling);
-    },
+    stop,
   };
 }

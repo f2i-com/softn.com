@@ -18,7 +18,7 @@
  * in their address and the chunks by their hashed names, and only when all of them are held
  * does the result say `ready`. The app's own files are in the app cache already.
  */
-import type { ContainerRuntimeNeeds, ZippEngineTier } from '@softn/container';
+import type { ContainerRuntimeNeeds, ZippEngineTier } from '@softn/container/runtime-needs';
 import { hostedContainerFiles, hostedContainerOptions, usesHostEngine } from '@softn/runtime-shell/containerHost';
 import { installFullEngine } from './installFullEngine';
 import type { OfflineInstallResult } from './offlineInstall';
@@ -95,7 +95,7 @@ async function performInstall(app: ContainerInstallApp, options: ContainerInstal
     return result;
   }
 
-  const container = await (options.container ?? (() => import('@softn/container') as Promise<ContainerInstallModule>))();
+  const container = await (options.container ?? (() => import('@softn/container/runtime-needs') as Promise<ContainerInstallModule>))();
   const needs = await container.containerRuntimeNeeds(app.source);
   if (signal?.aborted) return cancelled();
   const host = (options.host ?? hostedContainerOptions)();
@@ -111,8 +111,9 @@ async function performInstall(app: ContainerInstallApp, options: ContainerInstal
   const files = hostedContainerFiles(needs.tiers, container, host.runtimeUrl, {
     backend: Boolean(needs.sqlite),
     legacyUi: Boolean(needs.legacyUi),
+    backendTier: needs.backendTier,
   });
-  const fullEngine = usesHostEngine(needs.tiers)
+  const fullEngine = usesHostEngine(needs.tiers, needs.backendTier)
     ? (options.installFullEngine ?? installFullEngine)(signal).then(() => true, () => false)
     : true;
   let workerScriptText = '';

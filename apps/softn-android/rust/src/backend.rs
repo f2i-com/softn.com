@@ -34,6 +34,10 @@ const RUST_WORKER_RECV_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_OVERLAY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_OVERLAY_ENTRIES: usize = 4096;
 const MAX_WS_OUTBOX: usize = 1024;
+const MAX_RESPONSE_HEADERS: usize = 128;
+const MAX_RESPONSE_HEADER_NAME_BYTES: usize = 256;
+const MAX_RESPONSE_HEADER_VALUE_BYTES: usize = 8192;
+const MAX_RESPONSE_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 /// Shared zero-idle-wakeup wall-time watchdog for all sandboxed backend executions.
 /// Sleeps indefinitely on a Condvar when no request is in flight and flips `abort` if a
@@ -288,6 +292,9 @@ enum RustWorkerCmd {
         payload: Value,
         reply: mpsc::Sender<Value>,
     },
+    ResetOverlay {
+        reply: mpsc::Sender<()>,
+    },
     Shutdown,
 }
 
@@ -507,29 +514,42 @@ impl LocalContainerBackend {
         };
 
         let rel = normalize_vfs_path(&target_path);
-        let rel_lower = rel.to_ascii_lowercase();
+        let direct_rel = if !self.frontend_root.is_empty() {
+            let fe_prefix = format!("{}/", self.frontend_root);
+            if rel.starts_with(&fe_prefix) {
+                rel.clone()
+            } else {
+                normalize_vfs_path(&format!("{}/{}", self.frontend_root, rel))
+            }
+        } else {
+            rel.clone()
+        };
+        let direct_lower = direct_rel.to_ascii_lowercase();
+        let fe_lower = self.frontend_root.to_ascii_lowercase();
+        let in_frontend_root = self.frontend_root.is_empty()
+            || direct_lower.starts_with(&format!("{fe_lower}/"));
         let backend_root_private = self.config.root.as_deref().is_some_and(|raw_root| {
             let root = normalize_vfs_path(raw_root).to_ascii_lowercase();
-            let fe_root = self.frontend_root.to_ascii_lowercase();
             !root.is_empty()
-                && root != fe_root
-                && (rel_lower == root || rel_lower.starts_with(&format!("{root}/")))
+                && root != fe_lower
+                && (direct_lower == root || direct_lower.starts_with(&format!("{root}/")))
         });
-        let is_private_dir = backend_root_private
-            || rel_lower.starts_with("server/")
-            || rel_lower.starts_with("backend/")
-            || rel_lower.starts_with("private/")
-            || rel_lower.starts_with("db/")
-            || rel_lower.starts_with("database/")
-            || rel_lower.starts_with("migrations/")
-            || rel_lower.split('/').any(|seg| seg.starts_with('.'));
+        let is_private_dir = !in_frontend_root
+            || backend_root_private
+            || direct_lower.starts_with("server/")
+            || direct_lower.starts_with("backend/")
+            || direct_lower.starts_with("private/")
+            || direct_lower.starts_with("db/")
+            || direct_lower.starts_with("database/")
+            || direct_lower.starts_with("migrations/")
+            || direct_lower.split('/').any(|seg| seg.starts_with('.'));
         let entry_key = normalize_vfs_path(&self.config.entry);
-        let script_key = if !rel.is_empty()
+        let script_key = if !direct_rel.is_empty()
             && !is_private_dir
-            && self.vfs.contains_key(&rel)
-            && (rel_lower.ends_with(".php") || rel_lower.ends_with(".phtml"))
+            && self.vfs.contains_key(&direct_rel)
+            && (direct_lower.ends_with(".php") || direct_lower.ends_with(".phtml"))
         {
-            rel
+            direct_rel
         } else if self.vfs.contains_key(&entry_key) {
             entry_key
         } else {
@@ -609,6 +629,16 @@ impl LocalContainerBackend {
             .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
             .unwrap_or_default();
 
+        // Snapshot the shared PHP overlay into a per-request isolated copy so
+        // failed/timed-out requests never pollute shared state and concurrent
+        // requests never observe unsanitized writes mid-execution.
+        let initial_ov = self
+            .php_overlay
+            .lock()
+            .map(|ov| clone_php_overlay(&ov))
+            .unwrap_or_default();
+        let req_overlay = Arc::new(Mutex::new(clone_php_overlay(&initial_ov)));
+
         let config = PhpProgramConfig {
             file: format!("/{script_key}"),
             base_dir: req_base_dir,
@@ -617,7 +647,7 @@ impl LocalContainerBackend {
             sapi_request_json: Some(sapi_obj.to_string()),
             vfs: None,
             vfs_arc: Some(Arc::clone(&self.vfs)),
-            vfs_overlay: Some(Arc::clone(&self.php_overlay)),
+            vfs_overlay: Some(Arc::clone(&req_overlay)),
             allow_native_fs: false,
             stream_stdout: false,
         };
@@ -643,10 +673,13 @@ impl LocalContainerBackend {
         let resource_err = st.resource_limit_error().map(|s| s.to_owned());
         let raw_bytes = st.take_php_output();
 
-        // Enforce PHP overlay path & memory bounds after every request so a script
-        // cannot overwrite `.php`/`.htaccess`/`.env` or exhaust RAM via VFS writes.
-        if let Ok(mut ov) = self.php_overlay.lock() {
-            sanitize_php_overlay(&mut ov, &self.config.entry);
+        // Only merge sanitized overlay mutations back into shared state when the
+        // request finished within sandbox limits without error.
+        if resource_err.is_none() && init_res.is_ok() {
+            if let Ok(mut req_ov) = req_overlay.lock() {
+                let final_ov = std::mem::take(&mut *req_ov);
+                merge_php_overlay(&self.php_overlay, &initial_ov, final_ov, &self.config.entry);
+            }
         }
 
         let take_resp_slot = st
@@ -713,6 +746,17 @@ impl LocalContainerBackend {
                 .as_bytes()
                 .to_vec()
         };
+
+        if body.len() > MAX_RESPONSE_BODY_BYTES {
+            return BackendHttpResponse {
+                status: 502,
+                headers: vec![("Content-Type".into(), "text/plain; charset=utf-8".into())],
+                body: format!(
+                    "Backend response body exceeded maximum limit ({MAX_RESPONSE_BODY_BYTES} bytes)"
+                )
+                .into_bytes(),
+            };
+        }
 
         BackendHttpResponse {
             status,
@@ -1024,6 +1068,25 @@ impl LocalContainerBackend {
                             let res = worker.handle_control(payload);
                             let _ = reply.send(res);
                         }
+                        RustWorkerCmd::ResetOverlay { reply } => {
+                            let _ = fs::remove_file(&worker.overlay_path);
+                            worker.ws_outbox.clear();
+                            worker.abort.store(false, Ordering::SeqCst);
+                            match Self::boot_rust_worker(
+                                &cfg_owned,
+                                &vfs_owned,
+                                &sql_owned,
+                                Arc::clone(&worker.abort),
+                            ) {
+                                Ok(fresh) => {
+                                    worker = fresh;
+                                }
+                                Err(_) => {
+                                    worker.last_overlay_hash = None;
+                                }
+                            }
+                            let _ = reply.send(());
+                        }
                         RustWorkerCmd::Shutdown => break,
                     }
                 }
@@ -1124,6 +1187,23 @@ impl LocalContainerBackend {
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Clear in-memory backend state (PHP VFS overlay, legacy session cookies, and
+    /// Rust worker overlay hash / persisted overlay file) during `clear_site_data`.
+    pub fn clear_runtime_state(&self) {
+        if let Ok(mut overlay) = self.php_overlay.lock() {
+            *overlay = PhpVfsOverlay::default();
+        }
+        if let Ok(mut jar) = self.cookies.lock() {
+            jar.clear();
+        }
+        if let Some(ref handle) = self.rust_worker {
+            let (tx, rx) = mpsc::channel();
+            if handle.tx.send(RustWorkerCmd::ResetOverlay { reply: tx }).is_ok() {
+                let _ = rx.recv_timeout(RUST_WORKER_RECV_TIMEOUT);
+            }
+        }
     }
 }
 
@@ -1288,6 +1368,103 @@ fn is_protected_overlay_path(p: &str, backend_entry: Option<&str>) -> bool {
     false
 }
 
+fn clone_php_overlay(src: &PhpVfsOverlay) -> PhpVfsOverlay {
+    PhpVfsOverlay {
+        writes: src.writes.clone(),
+        deleted: src.deleted.clone(),
+        dirs: src.dirs.clone(),
+        total_bytes: src.total_bytes,
+    }
+}
+
+fn merge_php_overlay(
+    shared_overlay: &Mutex<PhpVfsOverlay>,
+    initial: &PhpVfsOverlay,
+    mut final_req: PhpVfsOverlay,
+    backend_entry: &str,
+) {
+    final_req
+        .writes
+        .retain(|k, _| !is_protected_overlay_path(k, Some(backend_entry)));
+    final_req
+        .deleted
+        .retain(|k| !is_protected_overlay_path(k, Some(backend_entry)));
+    final_req
+        .dirs
+        .retain(|k| !is_protected_overlay_path(k, Some(backend_entry)));
+
+    let removed: Vec<String> = initial
+        .writes
+        .keys()
+        .filter(|k| !final_req.writes.contains_key(*k))
+        .cloned()
+        .collect();
+    let deleted: Vec<String> = final_req
+        .deleted
+        .iter()
+        .filter(|d| !initial.deleted.contains(*d))
+        .cloned()
+        .collect();
+    let undeleted: Vec<String> = initial
+        .deleted
+        .iter()
+        .filter(|d| !final_req.deleted.contains(*d))
+        .cloned()
+        .collect();
+    let dirs_added: Vec<String> = final_req
+        .dirs
+        .iter()
+        .filter(|d| !initial.dirs.contains(*d))
+        .cloned()
+        .collect();
+    let dirs_removed: Vec<String> = initial
+        .dirs
+        .iter()
+        .filter(|d| !final_req.dirs.contains(*d))
+        .cloned()
+        .collect();
+    let writes_changed: Vec<(String, Vec<u8>)> = final_req
+        .writes
+        .into_iter()
+        .filter(|(k, v)| initial.writes.get(k) != Some(v))
+        .collect();
+
+    if removed.is_empty()
+        && deleted.is_empty()
+        && undeleted.is_empty()
+        && dirs_added.is_empty()
+        && dirs_removed.is_empty()
+        && writes_changed.is_empty()
+    {
+        return;
+    }
+
+    let Ok(mut shared) = shared_overlay.lock() else {
+        return;
+    };
+    for k in removed {
+        shared.writes.remove(&k);
+    }
+    for d in undeleted {
+        shared.deleted.remove(&d);
+    }
+    for d in deleted {
+        shared.writes.remove(&d);
+        shared.deleted.insert(d);
+    }
+    for d in dirs_removed {
+        shared.dirs.remove(&d);
+    }
+    for d in dirs_added {
+        shared.dirs.insert(d);
+    }
+    for (k, bytes) in writes_changed {
+        shared.deleted.remove(&k);
+        shared.writes.insert(k, bytes);
+    }
+    sanitize_php_overlay(&mut shared, backend_entry);
+}
+
 fn sanitize_php_overlay(overlay: &mut PhpVfsOverlay, backend_entry: &str) {
     overlay
         .writes
@@ -1295,6 +1472,15 @@ fn sanitize_php_overlay(overlay: &mut PhpVfsOverlay, backend_entry: &str) {
     overlay
         .deleted
         .retain(|k| !is_protected_overlay_path(k, Some(backend_entry)));
+    overlay
+        .dirs
+        .retain(|k| !is_protected_overlay_path(k, Some(backend_entry)));
+    if overlay.dirs.len() > MAX_OVERLAY_ENTRIES {
+        let mut dirs: Vec<String> = overlay.dirs.iter().cloned().collect();
+        dirs.sort();
+        dirs.truncate(MAX_OVERLAY_ENTRIES);
+        overlay.dirs = dirs.into_iter().collect();
+    }
     if overlay.deleted.len() > MAX_OVERLAY_ENTRIES {
         let mut dels: Vec<String> = overlay.deleted.iter().cloned().collect();
         dels.sort();
@@ -1419,7 +1605,10 @@ fn persist_rust_vfs_overlay(
 ) -> Option<[u8; 32]> {
     let (writes, deleted, dirs) = st.snapshot_rust_vfs_overlay();
     if writes.is_empty() && deleted.is_empty() && dirs.is_empty() {
-        return prev_hash;
+        if prev_hash.is_some() || path.exists() {
+            let _ = fs::remove_file(path);
+        }
+        return None;
     }
 
     let mut clean_writes: Vec<(String, Vec<u8>)> = Vec::new();
@@ -1456,7 +1645,10 @@ fn persist_rust_vfs_overlay(
     clean_dirs.truncate(MAX_OVERLAY_ENTRIES);
 
     if clean_writes.is_empty() && clean_deleted.is_empty() && clean_dirs.is_empty() {
-        return prev_hash;
+        if prev_hash.is_some() || path.exists() {
+            let _ = fs::remove_file(path);
+        }
+        return None;
     }
 
     // Fast change-detection before doing any hex encoding or JSON serialization.
@@ -1555,6 +1747,16 @@ fn parse_script_response(raw: &str) -> BackendHttpResponse {
         .unwrap_or("")
         .as_bytes()
         .to_vec();
+    if body.len() > MAX_RESPONSE_BODY_BYTES {
+        return BackendHttpResponse {
+            status: 502,
+            headers: vec![("Content-Type".into(), "text/plain; charset=utf-8".into())],
+            body: format!(
+                "Backend response body exceeded maximum limit ({MAX_RESPONSE_BODY_BYTES} bytes)"
+            )
+            .into_bytes(),
+        };
+    }
     BackendHttpResponse {
         status,
         headers,
@@ -1562,18 +1764,57 @@ fn parse_script_response(raw: &str) -> BackendHttpResponse {
     }
 }
 
+fn is_rfc9110_header_token(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_RESPONSE_HEADER_NAME_BYTES
+        && name.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+}
+
 fn parse_headers_json(val: &Value) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    let sanitize = |s: &str| s.replace(['\r', '\n', '\0'], "");
+    let sanitize_val = |s: &str| {
+        let cleaned = s.replace(['\r', '\n', '\0'], "");
+        if cleaned.len() > MAX_RESPONSE_HEADER_VALUE_BYTES {
+            let mut end = MAX_RESPONSE_HEADER_VALUE_BYTES;
+            while end > 0 && !cleaned.is_char_boundary(end) {
+                end -= 1;
+            }
+            cleaned[..end].to_string()
+        } else {
+            cleaned
+        }
+    };
     match val {
         Value::Array(arr) => {
             for item in arr {
+                if out.len() >= MAX_RESPONSE_HEADERS {
+                    break;
+                }
                 if let Some(pair) = item.as_array() {
                     if pair.len() >= 2 {
                         if let (Some(k), Some(v)) = (pair[0].as_str(), pair[1].as_str()) {
-                            let ck = sanitize(k);
-                            if !ck.is_empty() {
-                                out.push((ck, sanitize(v)));
+                            let ck = k.trim();
+                            if is_rfc9110_header_token(ck) {
+                                out.push((ck.to_string(), sanitize_val(v)));
                             }
                         }
                     }
@@ -1582,14 +1823,17 @@ fn parse_headers_json(val: &Value) -> Vec<(String, String)> {
         }
         Value::Object(map) => {
             for (k, v) in map {
-                let ck = sanitize(k);
-                if ck.is_empty() {
+                if out.len() >= MAX_RESPONSE_HEADERS {
+                    break;
+                }
+                let ck = k.trim();
+                if !is_rfc9110_header_token(ck) {
                     continue;
                 }
                 if let Some(s) = v.as_str() {
-                    out.push((ck, sanitize(s)));
+                    out.push((ck.to_string(), sanitize_val(s)));
                 } else {
-                    out.push((ck, sanitize(&v.to_string())));
+                    out.push((ck.to_string(), sanitize_val(&v.to_string())));
                 }
             }
         }

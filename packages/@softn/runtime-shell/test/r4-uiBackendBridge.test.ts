@@ -21,7 +21,7 @@ interface Started {
 const started: Started[] = [];
 let failNext = false;
 
-vi.mock('@softn/container', () => {
+vi.mock('@softn/container/backend', () => {
   class LocalBackendTransport {
     readonly ready: Promise<void>;
     private resolveReady!: () => void;

@@ -120,12 +120,17 @@ describe('remote images against the bundle permission', () => {
     expect(container.querySelector('img')?.getAttribute('src')).toBe('https://cdn.example/x.png');
   });
 
-  it('keeps a bundle-relative image either way', () => {
+  it('withholds host-root relative images and keeps inline data: images without net', () => {
+    const dataUrl = 'data:image/png;base64,iVBORw0KGgo=';
     const { container } = mount(
       <CapabilityProvider value={NO_NET}>
-        <MarkdownEditor value="![x](/logo.png)" viewMode="preview" />
+        <MarkdownEditor value={`![host](/logo.png)\n\n![inline](${dataUrl})`} viewMode="preview" />
       </CapabilityProvider>
     );
-    expect(container.querySelector('img')?.getAttribute('src')).toBe('/logo.png');
+    const imgs = container.querySelectorAll('img');
+    expect(imgs.length).toBe(2);
+    expect(imgs[0].getAttribute('src')).toBeNull();
+    expect(imgs[0].getAttribute('data-softn-withheld-src')).toBe('/logo.png');
+    expect(imgs[1].getAttribute('src')).toBe(dataUrl);
   });
 });

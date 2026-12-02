@@ -20,21 +20,24 @@ import {
   getCachedApp,
   getCachedApps,
   copyAppData,
+  copyContainerIndexedDb,
   currentBuildId,
-  exportAppData,
-  importAppData,
+  exportAppDataAsync,
+  importAppDataAsync,
   readAppDataSnapshot,
   recoverInterruptedImports,
   snapshotCounts,
   describeSnapshotCounts,
+  hasContainerIndexedDbData,
   hasStoredData,
+  hasStoredDataAsync,
   holdsNothingOfItsOwn,
   isDirectorySlug,
   isOfflineReady,
   getCachedAppByAddress,
   getCachedAppByName,
   getCachedAppByOrigin,
-  removeAppData,
+  removeAppDataAsync,
   removeCachedApp,
   restoreAppStorageBackup,
   restoreCachedApp,
@@ -959,12 +962,13 @@ function App(): React.ReactElement {
    * older build still has its own to go back to if the update turns out wrong.
    */
   const handleAdoptData = useCallback(
-    (from: CachedApp, to: CachedApp) => {
+    async (from: CachedApp, to: CachedApp) => {
       if (!from.origin || !to.origin) return;
       if (!canChangeAppData(to)) return;
       // Into a build that holds nothing of its own, as Home offered it; what
-      // it holds may have changed since Home was drawn.
-      if (!holdsNothingOfItsOwn(to.origin)) {
+      // it holds may have changed since Home was drawn (check both localStorage and container IDB/SQLite).
+      const toHasIdb = await hasContainerIndexedDbData(to.origin);
+      if (!holdsNothingOfItsOwn(to.origin) || toHasIdb) {
         setError(new Error(`Nothing was changed: v${to.version} now has data of its own, which bringing v${from.version}'s forward would replace.`));
         setActiveTabId(null);
         return;
@@ -976,9 +980,11 @@ function App(): React.ReactElement {
       // and the person deleted.
       const seeded = hasStoredData(to.origin);
       if (seeded && !window.confirm(`Bring your data forward from v${from.version}? The sample records v${to.version} came with are replaced by it.`)) return;
-      if (seeded) removeAppData(to.origin);
+      const toBackup = await captureAppStorageBackup(to.origin);
+      await removeAppDataAsync(to.origin);
       const result = copyAppData(from.origin, to.origin);
       if (!result.ok) {
+        await restoreAppStorageBackup(toBackup);
         // Whole or not at all: the destination is as it was, and the user
         // stays where they can try again rather than being sent into an
         // update that carries some of their records and none of the rest.
@@ -986,14 +992,13 @@ function App(): React.ReactElement {
         setError(
           new Error(
             `Your data could not be brought forward from v${from.version} to v${to.version}: ${result.error ?? 'unknown error'} ` +
-              (seeded
-                ? `v${from.version} still has its data; v${to.version}'s sample records were cleared, and come back the next time it opens.`
-                : `Nothing was changed: v${from.version} still has its data, and v${to.version} is as it was.`)
+              `Nothing was changed: v${from.version} still has its data, and v${to.version} is as it was.`
           )
         );
         setActiveTabId(null);
         return;
       }
+      await copyContainerIndexedDb(from.origin, to.origin);
       debug(
         `[SoftN Web] Copied ${result.copied} of ${result.total} stored keys from "${from.name}" v${from.version} to v${to.version}${result.skipped ? ` (${result.skipped} already there)` : ''}.`
       );
@@ -1054,8 +1059,8 @@ function App(): React.ReactElement {
    * has stored, named for it, so it can be kept, moved to another browser or
    * put back after an update turns out wrong.
    */
-  const handleExportData = useCallback((app: CachedApp) => {
-    const snapshot = exportAppData(app);
+  const handleExportData = useCallback(async (app: CachedApp) => {
+    const snapshot = await exportAppDataAsync(app);
     if (!snapshot) {
       setError(new Error('This build has no identity to export data for.'));
       setActiveTabId(null);
@@ -1105,11 +1110,11 @@ function App(): React.ReactElement {
           `Import its ${held} anyway? The data v${app.version} has now will be replaced.`
       );
       if (!allowDifferentApp) return;
-    } else if (hasStoredData(app.origin)) {
+    } else if (await hasStoredDataAsync(app.origin)) {
       const replace = window.confirm(`Replace the data "${app.name}" v${app.version} has now with the ${held} in ${file.name}?`);
       if (!replace) return;
     }
-    const result = importAppData(read.snapshot, app, { allowDifferentApp });
+    const result = await importAppDataAsync(read.snapshot, app, { allowDifferentApp });
     if (!result.ok) {
       setError(new Error(`Nothing was imported and "${app.name}" v${app.version} is as it was. ${result.error ?? ''}`));
       setActiveTabId(null);
@@ -1126,7 +1131,7 @@ function App(): React.ReactElement {
     if (!going || !canChangeAppData(going)) return;
     const storage = await captureAppStorageBackup(going.origin);
     const edits = going.origin ? await peekEdits(going.origin) : null;
-    const dropped = removeAppData(going.origin);
+    const dropped = await removeAppDataAsync(going.origin);
     if (going.origin) await forgetAppSync(going.origin);
     await removeCachedApp(id);
     if (going.origin) await forgetEdits(going.origin);
@@ -1279,7 +1284,7 @@ function App(): React.ReactElement {
     for (const going of all) {
       const storage = await captureAppStorageBackup(going.origin);
       const edits = going.origin ? await peekEdits(going.origin) : null;
-      removeAppData(going.origin);
+      await removeAppDataAsync(going.origin);
       if (going.origin) await forgetAppSync(going.origin);
       await removeCachedApp(going.id);
       if (going.origin) await forgetEdits(going.origin);
@@ -1912,7 +1917,7 @@ function App(): React.ReactElement {
               onOpenUrl={(url) => { void openFromUrl(url, claimNavigation()); }}
               onRemove={handleRemove}
               onRemoveAll={() => { void handleRemoveAll(); }}
-              onAdoptData={handleAdoptData}
+              onAdoptData={(from, to) => { void handleAdoptData(from, to); }}
               onExportData={handleExportData}
               onImportData={(app, file) => void handleImportData(app, file)}
             />

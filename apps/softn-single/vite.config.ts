@@ -1,5 +1,4 @@
 import { defineConfig } from 'vite';
-import { coreWorkerAssetPlugin } from '../../scripts/build/core-worker-assets.mjs';
 import { containerRuntimeAssetPlugin } from '../../scripts/build/container-runtime-assets.mjs';
 import { scriptPolicyPlugin } from '../../scripts/build/script-policy.mjs';
 import { sharedRenderBuiltUrl, woff2OnlyFontsPlugin } from '../../scripts/build/shared-assets.mjs';
@@ -11,8 +10,8 @@ export default defineConfig({
   // (`/play/`), where the directory serves it for every app in the catalogue.
   base: process.env.VITE_BASE || './',
   // Zero React runtime: compiles and runs both v2 containers and legacy v1 .ui
-  // bundles natively through @softn/container + crates/softn-wasm.
-  plugins: [woff2OnlyFontsPlugin(), coreWorkerAssetPlugin(), containerRuntimeAssetPlugin(), scriptPolicyPlugin()],
+  // bundles natively through @softn/container + crates/softn-wasm (no core-runtime workers).
+  plugins: [woff2OnlyFontsPlugin(), containerRuntimeAssetPlugin(), scriptPolicyPlugin()],
   // In the site build, what this builds by its address in the site's one folder of
   // built files (scripts/build/shared-assets.mjs); elsewhere, Vite's own URLs.
   experimental: { renderBuiltUrl: sharedRenderBuiltUrl },

@@ -379,7 +379,7 @@ final class Pages
      * @param array<string, mixed> $row @param array<string, mixed> $ver
      * @return array<string, mixed>
      */
-    public static function playConfig(array $row, array $ver, bool $forceLocal = false): array
+    public static function playConfig(array $row, array $ver, bool $forceLocal = false, ?string $resolvedAppDir = null): array
     {
         $slug = (string) $row['slug'];
         $name = (string) $row['name'];
@@ -398,7 +398,7 @@ final class Pages
         $bundleUrl = "/api/apps/$slug/bundle.softn?v=" . (int) $ver['version'] . '&sha256=' . $ver['sha256'];
         $bundleSha = (string) $ver['sha256'];
         if ($hosting['withholdBackend']) {
-            $appDir = Catalog::path($slug);
+            $appDir = $resolvedAppDir ?? Catalog::path($slug);
             $srcPath = $appDir . '/' . (string) $ver['file'];
             $cachePath = $appDir . '/backend-cache/client-v' . (int) $ver['version'] . '-' . substr($bundleSha, 0, 12) . '.softn';
             Bundle::clientBundlePath($srcPath, $cachePath);
@@ -458,9 +458,9 @@ final class Pages
             // something: a shared link to an app since unpublished should say so.
             return self::problem($err->getMessage(), $err->status);
         }
-        $cfg = self::playConfig($row, $ver, $forceLocal);
-        // Hold storage.lock (LOCK_SH) before releasing catalog.lock so a concurrent
-        // retire/move cannot remove `$appDir` while reading/caching bundle entries.
+        // Hold storage.lock (LOCK_SH) BEFORE releasing catalog.lock and BEFORE any
+        // withheld-backend client-bundle ZIP re-packaging or prerendering so a concurrent
+        // retire/move cannot remove `$appDir` and slow ZIP I/O never stalls the directory.
         $storageLock = self::holdStorageAndReleaseCatalog();
         $html = (string) file_get_contents($shell);
         $appName = (string) $row['name'];
@@ -468,6 +468,7 @@ final class Pages
         $origin = self::origin();
         $linkBase = "/play/$slug";
         try {
+            $cfg = self::playConfig($row, $ver, $forceLocal, $appDir);
             $prerender = self::prerenderFor(
                 $slug,
                 $row,
@@ -908,12 +909,17 @@ final class Pages
 
         // Preload `@softn/container/mount` chunk in parallel with `bundle.softn` for v2 apps,
         // and preload `legacy-ui-*.js` + `pkg/softn_wasm_bg.wasm` for legacy `.ui` apps compiled in WASM.
+        $hasSharedAssetsDir = is_dir($docRoot . '/shared/assets');
         if ($isWebContainer && is_string($manifest['containerMountUrl']) && $manifest['containerMountUrl'] !== '') {
-            $out .= '    <link rel="modulepreload" crossorigin href="' . $e($manifest['containerMountUrl']) . '" />' . "\n";
+            if (!$hasSharedAssetsDir || is_file($docRoot . $manifest['containerMountUrl'])) {
+                $out .= '    <link rel="modulepreload" crossorigin href="' . $e($manifest['containerMountUrl']) . '" />' . "\n";
+            }
         }
         if (!$isWebContainer) {
             if (is_string($manifest['legacyUiChunkUrl'] ?? null) && $manifest['legacyUiChunkUrl'] !== '') {
-                $out .= '    <link rel="modulepreload" crossorigin href="' . $e($manifest['legacyUiChunkUrl']) . '" />' . "\n";
+                if (!$hasSharedAssetsDir || is_file($docRoot . $manifest['legacyUiChunkUrl'])) {
+                    $out .= '    <link rel="modulepreload" crossorigin href="' . $e($manifest['legacyUiChunkUrl']) . '" />' . "\n";
+                }
             }
             if (is_string($manifest['wasmKernelUrl'] ?? null) && $manifest['wasmKernelUrl'] !== '') {
                 if (is_file($docRoot . $manifest['wasmKernelUrl'])) {
@@ -926,32 +932,39 @@ final class Pages
         $rt = !$hasServerBackend && is_string($row['backend_runtime'] ?? null)
             ? strtolower(trim($row['backend_runtime']))
             : '';
-        $engineFile = null;
+        $engineFiles = [];
         $needsXdb = false;
         $needsFullCore = false;
         if ($rt !== '') {
-            $engineFile = match ($rt) {
+            $backendEngine = match ($rt) {
                 'php' => 'zipp-php.wasm',
                 'rust' => 'zipp-rust.wasm',
                 'typescript' => 'zipp-typescript.wasm',
                 default => null,
             };
+            if ($backendEngine !== null) {
+                $engineFiles[$backendEngine] = true;
+            }
             $needsFullCore = in_array($rt, ['javascript', 'python'], true);
-            $needsXdb = $engineFile !== null || $needsFullCore;
-        } elseif ($engineTier === 'none') {
+            $needsXdb = $backendEngine !== null || $needsFullCore;
+        }
+        if ($engineTier === 'none' && $rt === '') {
             return $out;
-        } elseif ($engineTier === 'lite') {
-            $engineFile = 'zipp-javascript-lite.wasm';
+        }
+        if ($engineTier === 'lite') {
+            $engineFiles['zipp-javascript-lite.wasm'] = true;
         } elseif ($engineTier === 'typescript') {
-            $engineFile = 'zipp-typescript.wasm';
-        } elseif ($engineTier === 'full') {
+            $engineFiles['zipp-typescript.wasm'] = true;
+        } elseif ($engineTier === 'full' && !in_array($rt, ['php', 'rust', 'typescript'], true)) {
             $needsFullCore = true;
         }
 
         $runtimeBase = $manifest['runtimeBase'];
-        if ($runtimeBase !== '' && $engineFile !== null) {
-            if (is_file($docRoot . $runtimeBase . $engineFile)) {
-                $out .= '    <link rel="preload" href="' . $e($runtimeBase . $engineFile) . '" as="fetch" crossorigin="anonymous" />' . "\n";
+        if ($runtimeBase !== '') {
+            foreach (array_keys($engineFiles) as $engineFile) {
+                if (is_file($docRoot . $runtimeBase . $engineFile)) {
+                    $out .= '    <link rel="preload" href="' . $e($runtimeBase . $engineFile) . '" as="fetch" crossorigin="anonymous" />' . "\n";
+                }
             }
         }
         if ($needsFullCore && is_string($manifest['fullEngineUrl']) && $manifest['fullEngineUrl'] !== '') {

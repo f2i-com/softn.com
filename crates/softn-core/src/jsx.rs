@@ -119,6 +119,53 @@ impl<'a> JsxTranspiler<'a> {
                 continue;
             }
 
+            // Regex literal (when `/` follows an expression-start token and is not a comment)
+            if b == b'/'
+                && self.bytes.get(self.pos + 1) != Some(&b'/')
+                && self.bytes.get(self.pos + 1) != Some(&b'*')
+                && can_start_jsx(&prev_tok)
+            {
+                let start = self.pos;
+                self.pos += 1;
+                let mut in_class = false;
+                let mut closed = false;
+                while self.pos < self.bytes.len() {
+                    let c = self.bytes[self.pos];
+                    if c == b'\n' || c == b'\r' {
+                        break;
+                    }
+                    if c == b'\\' {
+                        self.pos = (self.pos + 2).min(self.bytes.len());
+                        continue;
+                    }
+                    if c == b'[' {
+                        in_class = true;
+                        self.pos += 1;
+                        continue;
+                    }
+                    if c == b']' && in_class {
+                        in_class = false;
+                        self.pos += 1;
+                        continue;
+                    }
+                    if c == b'/' && !in_class {
+                        self.pos += 1;
+                        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_alphabetic() {
+                            self.pos += 1;
+                        }
+                        closed = true;
+                        break;
+                    }
+                    self.pos += 1;
+                }
+                if closed {
+                    out.push_str(&self.src[start..self.pos]);
+                    prev_tok = "regex".into();
+                    continue;
+                }
+                self.pos = start;
+            }
+
             // Strings
             if b == b'\'' || b == b'"' {
                 let start = self.pos;
@@ -139,21 +186,39 @@ impl<'a> JsxTranspiler<'a> {
                 continue;
             }
 
-            // Template literal
+            // Template literal (recursively transpiling `${...}` interpolations & nested templates)
             if b == b'`' {
-                let start = self.pos;
+                out.push('`');
                 self.pos += 1;
+                let mut chunk_start = self.pos;
                 while self.pos < self.bytes.len() {
-                    if self.bytes[self.pos] == b'\\' {
+                    let c = self.bytes[self.pos];
+                    if c == b'\\' {
                         self.pos = (self.pos + 2).min(self.bytes.len());
-                    } else if self.bytes[self.pos] == b'`' {
+                    } else if c == b'$' && self.bytes.get(self.pos + 1) == Some(&b'{') {
+                        out.push_str(&self.src[chunk_start..self.pos]);
+                        out.push_str("${");
+                        self.pos += 2;
+                        let expr = self.transform_code(true);
+                        out.push_str(&expr);
+                        if self.bytes.get(self.pos) == Some(&b'}') {
+                            out.push('}');
+                            self.pos += 1;
+                        }
+                        chunk_start = self.pos;
+                    } else if c == b'`' {
+                        out.push_str(&self.src[chunk_start..self.pos]);
+                        out.push('`');
                         self.pos += 1;
+                        chunk_start = self.pos;
                         break;
                     } else {
                         self.pos += 1;
                     }
                 }
-                out.push_str(&self.src[start..self.pos]);
+                if chunk_start < self.pos {
+                    out.push_str(&self.src[chunk_start..self.pos]);
+                }
                 prev_tok = "tpl".into();
                 continue;
             }
@@ -501,5 +566,14 @@ mod tests {
         assert!(out.contains("{...extra, \"title\": \"Hi\"}"), "got: {out}");
         assert!(out.contains("globalThis.__softnJsx(\"svg\", {\"viewBox\": \"0 0 24 24\"}"), "got: {out}");
         assert!(out.contains("label)"), "got: {out}");
+    }
+
+    #[test]
+    fn preserves_regex_with_angle_brackets_and_transpiles_template_expressions() {
+        let src = r#"const re = /(<div\/>)/; const msg = `hello ${<span/>} ${`nested`}`; "#;
+        let out = transform_jsx(src);
+        assert!(out.contains("/(<div\\/>)/"), "regex corrupted: {out}");
+        assert!(out.contains("globalThis.__softnJsx(\"span\", null)"), "template expr missed: {out}");
+        assert!(out.contains("`${`nested`}`") || out.contains("${`nested`}"), "nested template corrupted: {out}");
     }
 }

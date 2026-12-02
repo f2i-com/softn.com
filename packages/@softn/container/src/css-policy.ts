@@ -218,7 +218,10 @@ export function rewriteCss(css: string, mapUrl: (address: string) => string | nu
         // To the end of the rule: its `;`, or wherever a block would begin or the sheet ends.
         let end = rule.end;
         while (end < css.length && css[end] !== ';' && css[end] !== '{' && css[end] !== '}') {
-          if (css[end] === '"' || css[end] === "'") end = readString(css, end).end;
+          if (css[end] === '/' && css[end + 1] === '*') {
+            const close = css.indexOf('*/', end + 2);
+            end = close >= 0 ? close + 2 : css.length;
+          } else if (css[end] === '"' || css[end] === "'") end = readString(css, end).end;
           else if (css[end] === '(') end = skipBalanced(css, end);
           else if (css[end] === '\\') end = readEscape(css, end).end;
           else end++;
@@ -228,7 +231,7 @@ export function rewriteCss(css: string, mapUrl: (address: string) => string | nu
         i = end;
         continue;
       }
-      if (rule.name === 'namespace') {
+      if (rule.name.toLowerCase() === 'namespace') {
         // A namespace's name, written as an address and never fetched: kept. Read as an
         // address, it became `about:blank`, and `@namespace url(http://www.w3.org/1999/xhtml)`
         // left no element in the namespace the sheet's selectors name: none of it applied.

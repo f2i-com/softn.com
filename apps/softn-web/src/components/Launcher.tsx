@@ -1,6 +1,6 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_URLS } from '@softn/brand';
-import { currentBuildId, groupByApp, hasStoredData, holdsNothingOfItsOwn, isOfflineReady, storedKeys, type CachedApp } from '../lib/appCache';
+import { currentBuildId, groupByApp, hasContainerIndexedDbData, hasStoredData, holdsNothingOfItsOwn, isOfflineReady, storedKeys, type CachedApp } from '../lib/appCache';
 import { DirectoryShelf } from './DirectoryShelf';
 
 /*
@@ -152,14 +152,37 @@ export function Launcher({
   const groups = useMemo(() => groupByApp(apps), [apps]);
   // What each build holds is read as it is drawn, from every stored key read
   // once for the drawing, and asked once of each build: a card asked of an
+  // Track v2 container SQLite / guest IndexedDB state asynchronously per origin so SQLite-only
+  // web containers expose Export data, "has data", remove warnings, and data-adoption affordances.
+  const [idbOrigins, setIdbOrigins] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    let cancelled = false;
+    const origins = Array.from(new Set(apps.map((a) => a.origin).filter((o): o is string => Boolean(o))));
+    if (origins.length === 0) {
+      setIdbOrigins(new Set());
+      return;
+    }
+    void Promise.all(
+      origins.map(async (origin) => ((await hasContainerIndexedDbData(origin)) ? origin : null))
+    ).then((hits) => {
+      if (cancelled) return;
+      setIdbOrigins(new Set(hits.filter((o): o is string => o !== null)));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [apps]);
   // older build up to six times, and each question walked every key.
   const keys = storedKeys();
   const used = new Map<string | undefined, boolean>();
   const hasData = (origin: string | undefined): boolean => {
+    if (origin && idbOrigins.has(origin)) return true;
     let has = used.get(origin);
     if (has === undefined) used.set(origin, (has = hasStoredData(origin, keys)));
     return has;
   };
+  const holdsNothing = (origin: string | undefined): boolean =>
+    !(origin && idbOrigins.has(origin)) && holdsNothingOfItsOwn(origin, keys);
   const [search, setSearch] = useState('');
   const query = groups.length > 1 ? search.trim().toLowerCase() : '';
   const visibleGroups = query ? groups.filter(({ name }) => name.toLowerCase().includes(query)) : groups;
@@ -340,8 +363,8 @@ export function Launcher({
                   // This build is asked first, and the older ones only if it holds
                   // nothing: each question reads the records it is asked about.
                   const dataSource =
-                    olderVersions.length > 0 && holdsNothingOfItsOwn(app.origin, keys)
-                      ? olderVersions.find((v) => !holdsNothingOfItsOwn(v.origin, keys))
+                    olderVersions.length > 0 && holdsNothing(app.origin)
+                      ? olderVersions.find((v) => !holdsNothing(v.origin))
                       : undefined;
                   const offline = offlineStatus(app, installing);
                   const engines = offline.state === 'ready' ? installedEngines(app.offline?.features ?? []) : [];

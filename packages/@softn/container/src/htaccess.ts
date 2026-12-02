@@ -878,9 +878,11 @@ function evaluateHtaccessAccessGuards(
       if (vfs.isFile(prefix)) basenamesToCheck.add(segs[i]);
     }
     for (const candidate of basenamesToCheck) {
-      const cappedCandidate = candidate.slice(0, MAX_HTACCESS_REGEX_INPUT_LEN);
+      if (candidate.length > MAX_HTACCESS_REGEX_INPUT_LEN) {
+        return { action: 'deny', status: 403 };
+      }
       for (const { matcher } of denyFiles) {
-        if (matcher.test(cappedCandidate)) {
+        if (matcher.test(candidate)) {
           return { action: 'deny', status: 403 };
         }
       }
@@ -889,20 +891,37 @@ function evaluateHtaccessAccessGuards(
 
   // 3. RedirectMatch directives: one to a status of 400 or more refuses what it matches with
   //    that status (e.g. `RedirectMatch 404 ^/content/themes/[^/]+/src/`).
-  const cappedCleanPathname = cleanPathname.slice(0, MAX_HTACCESS_REGEX_INPUT_LEN);
+  if (htaccess.redirectMatches.length > 0 && cleanPathname.length > MAX_HTACCESS_REGEX_INPUT_LEN) {
+    return { action: 'deny', status: 403 };
+  }
   for (const rm of htaccess.redirectMatches) {
-    const m = rm.regex.exec(cappedCleanPathname);
+    const m = rm.regex.exec(cleanPathname);
     if (m) {
       if (rm.status >= 400) {
         return { action: 'deny', status: rm.status };
       }
       if (rm.target) {
-        const loc = applyBackrefs(rm.target, m.slice(1).map((g) => g ?? ''), [], false);
+        const loc = sanitizeRedirectTarget(applyBackrefs(rm.target, m.slice(1).map((g) => g ?? ''), [], false));
         return { action: 'redirect', status: rm.status, location: loc };
       }
     }
   }
   return null;
+}
+
+function sanitizeRedirectTarget(raw: string): string {
+  // eslint-disable-next-line no-control-regex
+  const clean = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (!clean) return '/';
+  const lower = clean.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:')) {
+    return '/';
+  }
+  // Collapse protocol-relative `//host`, `/\host`, or `\\host` to a single leading `/` (prevents open redirect)
+  if (clean.startsWith('//') || clean.startsWith('/\\') || clean.startsWith('\\')) {
+    return '/' + clean.replace(/^[/\\]+/, '');
+  }
+  return clean;
 }
 
 /**
@@ -953,9 +972,12 @@ export function evaluateHtaccess(
     let stopAll = false;
 
     for (const rule of htaccess.rules) {
+      if (localPath.length > MAX_HTACCESS_REGEX_INPUT_LEN) {
+        return { action: 'deny', status: 403 };
+      }
       // A rule is for a path its pattern matches, or for one it does not when it is negated,
       // which then has no groups: its `$1`…`$9` are empty.
-      const m = rule.regex.exec(localPath.slice(0, MAX_HTACCESS_REGEX_INPUT_LEN));
+      const m = rule.regex.exec(localPath);
       if (rule.negated ? m !== null : m === null) continue;
 
       const relForProbe = htaccess.dirPrefix
@@ -1045,7 +1067,7 @@ export function evaluateHtaccess(
           : subPath.startsWith('/')
             ? subPath
             : `${htaccess.rewriteBase ? htaccess.rewriteBase.replace(/\/?$/, '/') : prefixWithSlashes}${subPath}`;
-        const location = nextQuery ? `${locBase}?${nextQuery}` : locBase;
+        const location = sanitizeRedirectTarget(nextQuery ? `${locBase}?${nextQuery}` : locBase);
         return { action: 'redirect', status: rule.redirectStatus ?? 302, location };
       }
 

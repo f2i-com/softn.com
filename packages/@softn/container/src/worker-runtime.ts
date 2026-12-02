@@ -111,6 +111,8 @@ interface AppWorker {
   /** The modules its engine has, apart from the app's. */
   defined: Set<string>;
   over: boolean;
+  /** True when the host page explicitly called `worker.terminate()` (drops queued outgoing messages). */
+  terminated: boolean;
   /** Messages for it that came before it started, what they hold, and whether the app was told some were not sent. */
   waiting: string[];
   waitingChars: number;
@@ -200,7 +202,7 @@ const UTF8_ENCODER = new TextEncoder();
 
 const FORBIDDEN_EXTERNAL_HEADERS = new Set([
   'cookie', 'host', 'origin', 'referer', 'content-length',
-  'transfer-encoding', 'connection', 'upgrade', 'te', 'trailer', 'keep-alive',
+  'transfer-encoding', 'connection', 'upgrade', 'te', 'trailer', 'keep-alive', 'x-real-ip',
 ]);
 
 function filterExternalRequestHeaders(headers: HeadersInit | undefined): Record<string, string> | undefined {
@@ -221,6 +223,8 @@ function filterExternalRequestHeaders(headers: HeadersInit | undefined): Record<
       FORBIDDEN_EXTERNAL_HEADERS.has(lower) ||
       lower.startsWith('sec-') ||
       lower.startsWith('proxy-') ||
+      lower.startsWith('x-forwarded-') ||
+      lower.startsWith('x-formlogic') ||
       /[\r\n\0]/.test(k) ||
       /[\r\n\0]/.test(v)
     ) {
@@ -261,6 +265,7 @@ const BUILTIN_MODULES = [
   'softn:net',
   'softn:backend',
   'softn:api',
+  'softn:audio',
   'softn:sqlite',
   'softn:bundle',
   'softn:files',
@@ -273,6 +278,10 @@ const BUILTIN_MODULES = [
   'softn:haptics',
   'softn:notifications',
 ];
+
+const ALLOWED_AUDIO_OPS = new Set(['play', 'stop', 'stopAll', 'setVolume', 'whenEnded']);
+const MAX_AUDIO_STREAM_PAYLOAD_CHARS = 3 * 1024 * 1024;
+const MAX_PENDING_HOST_REQS = 256;
 
 const ALLOWED_SQLITE_OPS = new Set([
   'open',
@@ -462,16 +471,21 @@ function requestBody(opts: StreamRequest): BodyInit | undefined {
   return typeof opts.bodyBase64 === 'string' ? base64ToBytes(opts.bodyBase64) : opts.body;
 }
 
-/** The origin of the page the app is embedded in: the Worker's own origin, which is the page's. */
+/** Explicit embedding page origin provided by host `init` (needed when the worker runs in an opaque origin). */
+let explicitEmbeddingOrigin = '';
+
+/** The origin of the page the app is embedded in: the Worker's own origin, or host-supplied fallback for opaque origins. */
 function embeddingOrigin(): string {
   try {
     const here = (globalThis as { location?: { origin?: string; href?: string } }).location;
-    if (!here) return '';
-    const origin = here.origin && here.origin !== 'null' ? here.origin : new URL(String(here.href)).origin;
-    return origin && origin !== 'null' ? origin : '';
+    if (here) {
+      const origin = here.origin && here.origin !== 'null' ? here.origin : new URL(String(here.href)).origin;
+      if (origin && origin !== 'null') return origin;
+    }
   } catch {
-    return '';
+    // Fall through to host-supplied embeddingOrigin
   }
+  return explicitEmbeddingOrigin;
 }
 
 /** The host of the page the app is embedded in: the Worker's own origin, which is the page's. */
@@ -770,6 +784,8 @@ export class ContainerWorkerSession {
   private readonly turnsWaiting: Array<{ run: () => void; waitFor: Promise<void> | null }> = [];
   /** The hold in force, by its number (0: none); and what holding has cost lately. */
   private holding = 0;
+  private holdTimer?: ReturnType<typeof setTimeout>;
+  private lastRepliedTurnId = -1;
   private holdSeq = 0;
   private holdWindowStart = Number.NEGATIVE_INFINITY;
   private heldInWindow = 0;
@@ -791,6 +807,8 @@ export class ContainerWorkerSession {
   private readonly idbBatchPrev = new Map<number, Map<string, string | undefined>>();
   private idbBatchPrevBytes = 0;
   private idbKeptWaiters: Array<{ id: number; callId: number }> = [];
+  /** Monotonic generation per DB name so a new `idb.hold` cancels any deferred `idb.release` microtask. */
+  private readonly idbHoldGen = new Map<string, number>();
   /** A commit's writes, kept when it ends (all or none); null when none is under way. */
   private idbStaged: Map<string, string | null> | null = null;
   private idbStagedChars = 0;
@@ -830,6 +848,7 @@ export class ContainerWorkerSession {
   private taskHead = 0;
   private taskChannel: MessageChannel | null = null;
   private tasksPending = false;
+  private tasksTimer?: ReturnType<typeof setTimeout>;
   private tasksYielded = 0;
   /** Session-wide and external-net AbortControllers for cancelling in-flight fetches on dispose or net revoke. */
   private readonly sessionAbort = new AbortController();
@@ -851,12 +870,14 @@ export class ContainerWorkerSession {
   private readonly bodies = new Map<string, PendingBody>();
   private readonly heldTimers = new Map<number, number>();
   private pendingIdbTicks = 0;
+  private readonly idbTickTimers = new Set<ReturnType<typeof setTimeout>>();
   private pausedIdbTicks = 0;
   private readonly heldIdbTicks: number[] = [];
   private backendRouting?: BackendRoutingConfig;
   private hasSqlite = false;
   private hasSqliteWorkspace = false;
   private hasDirectoryStorage = false;
+  private hasHostNetFetch = false;
   private maxBundleBytes = 64 * 1024 * 1024;
   private maxSqliteBytes = 64 * 1024 * 1024;
   private bundleService = new BundleBuilderService();
@@ -903,6 +924,9 @@ export class ContainerWorkerSession {
         const hadNet = this.grantedCapabilities.has('net');
         this.grantedCapabilities = new Set(msg.grantedCapabilities);
         this.hasSqliteWorkspace = this.grantedCapabilities.has('sqlite-workspace');
+        if (!this.hasSqliteWorkspace) {
+          this.workspaceSqliteHandles.clear();
+        }
         if (hadNet && !this.grantedCapabilities.has('net')) {
           this.revokeExternalNet();
         }
@@ -998,6 +1022,10 @@ export class ContainerWorkerSession {
     this.hasSqlite = Boolean(msg.hasSqlite);
     this.hasSqliteWorkspace = Boolean(msg.hasSqliteWorkspace);
     this.hasDirectoryStorage = Boolean(msg.hasDirectoryStorage);
+    this.hasHostNetFetch = Boolean(msg.hasHostNetFetch);
+    if (typeof msg.embeddingOrigin === 'string' && msg.embeddingOrigin && msg.embeddingOrigin !== 'null') {
+      explicitEmbeddingOrigin = msg.embeddingOrigin;
+    }
     this.maxBundleBytes = Math.min(Math.max(1024 * 1024, msg.limits.maxBundleBytes ?? 64 * 1024 * 1024), 128 * 1024 * 1024);
     this.maxSqliteBytes = Math.min(Math.max(1024 * 1024, msg.limits.sqliteMaxDatabaseBytes ?? 64 * 1024 * 1024), 256 * 1024 * 1024);
     this.bundleService.dispose();
@@ -1886,19 +1914,32 @@ export class ContainerWorkerSession {
       const eventBits = typeof bitsRaw === 'number' ? bitsRaw : 0;
       this.drainTurn(turnId, eventBits);
     } catch (err) {
-      // Flush any DOM updates rendered before the handler threw (when the engine survived),
-      // then report the error so the host updates UI state alongside the error notice.
-      if (!this.engineStopped() && !this.disposed) {
-        try {
-          this.drainTurn(turnId, 0);
-        } catch {
-          if (!this.disposed) this.postToHost({ type: 'ops', ops: [], turnId, eventBits: 0 });
-        }
-      } else if (!this.disposed) {
-        this.postToHost({ type: 'ops', ops: [], turnId, eventBits: 0 });
+      // Flush only already-queued DOM ops rendered before the handler threw (without
+      // re-pumping microtasks or sending a duplicate reply if drainTurn already answered).
+      if (!this.disposed && this.lastRepliedTurnId !== turnId) {
+        this.flushQueuedOpsForTurn(turnId);
       }
       this.reportGuestError('event', err);
     }
+  }
+
+  private flushQueuedOpsForTurn(turnId: number): void {
+    const allOps: ShellOp[] = [];
+    if (!this.engineStopped() && this.engine) {
+      try {
+        for (let pages = 0; pages < 16; pages++) {
+          if (allOps.length >= MAX_OPS_PER_TURN) break;
+          const page = this.callGuest('__softnContainerTake', [false]);
+          if (!Array.isArray(page) || page.length === 0) break;
+          for (let i = 0; i < page.length; i++) allOps.push(page[i] as ShellOp);
+        }
+        if (this.mirrorCanvases && allOps.length > 0) this.mirrorOps(allOps);
+      } catch {
+        // Ignore secondary flush failure; still answer turnId below.
+      }
+    }
+    this.lastRepliedTurnId = turnId;
+    this.postToHost({ type: 'ops', ops: allOps, turnId, eventBits: 0 });
   }
 
   /**
@@ -1936,13 +1977,15 @@ export class ContainerWorkerSession {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const go = () => {
           if (timer !== undefined) clearTimeout(timer);
+          if (this.holdTimer === timer) this.holdTimer = undefined;
           timer = undefined;
-          if (this.holding !== hold) return;
+          if (this.holding !== hold || this.disposed) return;
           this.holding = 0;
           this.heldInWindow += performance.now() - now;
           this.pumpTurns();
         };
         timer = setTimeout(go, allowance);
+        this.holdTimer = timer;
         waitFor.then(go, go);
         return;
       }
@@ -2208,6 +2251,7 @@ export class ContainerWorkerSession {
     const wantsRaf = Boolean(this.callGuest('__softnContainerWantsRaf', []));
 
     if (allOps.length > 0 || turnId !== undefined || wantsRaf || rafReply) {
+      if (turnId !== undefined) this.lastRepliedTurnId = turnId;
       this.postToHost({
         type: 'ops',
         ops: allOps,
@@ -2324,7 +2368,9 @@ export class ContainerWorkerSession {
         const importerUrl = args[1] ?? '';
         const importerPath = importerUrl.startsWith(VIRTUAL_ORIGIN + '/')
           ? importerUrl.slice(VIRTUAL_ORIGIN.length + 1)
-          : 'index.html';
+          : /^https?:\/\//i.test(importerUrl)
+            ? importerUrl
+            : 'index.html';
         const resolved = resolveModuleSpecifier(
           specifier,
           importerPath,
@@ -2385,18 +2431,36 @@ export class ContainerWorkerSession {
             }
             const blocks: string[] = [];
             if (!defined.has(resolved.url)) {
-              // No redirects, as for the app's own fetches: a host the app was granted could
-              // answer with a redirect to one it was not, whose script would then be run.
-              const resp = await fetch(resolved.url, {
-                credentials: 'omit',
-                redirect: 'error',
-                referrerPolicy: 'no-referrer',
-                cache: cacheModeFor(resolved.url, undefined),
-                signal: this.netAbort.signal,
-              });
-              if (!resp.ok) throw new Error(`HTTP ${resp.status} loading ${resolved.url}`);
-              const remoteSrc = await textWithin(resp, MAX_REMOTE_SCRIPT_BYTES);
-              await this.collectModuleGraph(remoteSrc, 'index.html', resolved.url, blocks, collected, undefined, defined);
+              let remoteSrc: string;
+              if (this.hasHostNetFetch) {
+                const reply = (await this.requestHost('net.fetch', {
+                  url: resolved.url,
+                  method: 'GET',
+                  headers: {},
+                })) as { ok: boolean; status: number; base64: string };
+                if (!this.grantedCapabilities.has('net') || this.netAbort.signal.aborted) {
+                  throw new Error(`Remote module import aborted or net permission revoked: ${resolved.url}`);
+                }
+                if (!reply.ok) throw new Error(`HTTP ${reply.status} loading ${resolved.url}`);
+                const rawBytes = base64ToBytes(reply.base64 || '');
+                if (rawBytes.byteLength > MAX_REMOTE_SCRIPT_BYTES) {
+                  throw new Error(`Remote script exceeded ${MAX_REMOTE_SCRIPT_BYTES} byte limit`);
+                }
+                remoteSrc = new TextDecoder().decode(rawBytes);
+              } else {
+                // No redirects, as for the app's own fetches: a host the app was granted could
+                // answer with a redirect to one it was not, whose script would then be run.
+                const resp = await fetch(resolved.url, {
+                  credentials: 'omit',
+                  redirect: 'error',
+                  referrerPolicy: 'no-referrer',
+                  cache: cacheModeFor(resolved.url, undefined),
+                  signal: this.netAbort.signal,
+                });
+                if (!resp.ok) throw new Error(`HTTP ${resp.status} loading ${resolved.url}`);
+                remoteSrc = await textWithin(resp, MAX_REMOTE_SCRIPT_BYTES);
+              }
+              await this.collectModuleGraph(remoteSrc, resolved.url, resolved.url, blocks, collected, undefined, defined);
             }
             this.resolveCallbackAndFlush(callId, this.moduleReply(resolved.url, blocks, collected, 'remote', defined));
             return;
@@ -2520,6 +2584,32 @@ export class ContainerWorkerSession {
           return;
         }
         try {
+          const netSignal = this.netAbort.signal;
+          if (this.hasHostNetFetch) {
+            const bodyBase64 = await this.encodeRequestBodyBase64(rawOpts);
+            const reply = (await this.requestHost('net.fetch', {
+              url,
+              method: rawOpts.method ?? 'GET',
+              headers: filterExternalRequestHeaders(rawOpts.headers) ?? {},
+              bodyBase64,
+            })) as {
+              ok: boolean;
+              status: number;
+              statusText: string;
+              headers: Record<string, string>;
+              base64: string;
+            };
+            if (!this.grantedCapabilities.has('net') || netSignal.aborted) {
+              this.resolveCallbackAndFlush(callId, {
+                ok: false,
+                status: 0,
+                error: 'Network permission was revoked',
+              });
+              return;
+            }
+            this.resolveCallbackAndFlush(callId, reply);
+            return;
+          }
           // A body of bytes (a blob, a form with a file in it) comes as base64: the bridge carries text.
           const resp = await fetch(url, {
             method: rawOpts.method ?? 'GET',
@@ -2529,7 +2619,7 @@ export class ContainerWorkerSession {
             credentials: 'omit',
             redirect: 'error',
             referrerPolicy: 'no-referrer',
-            signal: this.netAbort.signal,
+            signal: netSignal,
           });
           const headersObj: Record<string, string> = {};
           resp.headers.forEach((v, k) => {
@@ -2946,6 +3036,8 @@ export class ContainerWorkerSession {
           this.resolveCallbackAndFlush(callId, { ok: true });
           return;
         }
+        // Bump hold generation synchronously so any queued deferred `idb.release` for `name` is cancelled.
+        this.idbHoldGen.set(name, (this.idbHoldGen.get(name) ?? 0) + 1);
         this.postToHost({ type: 'idb-hold', id: callId, name });
         return;
       }
@@ -2964,9 +3056,14 @@ export class ContainerWorkerSession {
 
       case 'idb.release': {
         // After what was written before it, which is sent when its turn is over.
+        // Capture the current hold generation so a subsequent `idb.hold` before both microtasks
+        // drain cancels this stale release and never drops the active cross-tab lock.
         const name = String(args[0] ?? '');
+        const gen = this.idbHoldGen.get(name) ?? 0;
         queueMicrotask(() => queueMicrotask(() => {
-          if (!this.disposed) this.postToHost({ type: 'idb-release', name });
+          if (!this.disposed && (this.idbHoldGen.get(name) ?? 0) === gen) {
+            this.postToHost({ type: 'idb-release', name });
+          }
         }));
         this.resolveCallbackAndFlush(callId, { ok: true });
         return;
@@ -3003,7 +3100,10 @@ export class ContainerWorkerSession {
 
       case 'worker.end': {
         const worker = this.appWorkers.get(args[0] ?? '');
-        if (worker) this.endAppWorker(worker);
+        if (worker) {
+          worker.terminated = true;
+          this.endAppWorker(worker);
+        }
         this.resolveCallbackAndFlush(callId, { ok: true });
         return;
       }
@@ -3035,7 +3135,13 @@ export class ContainerWorkerSession {
           return;
         }
         const maxSingle = Math.max(this.maxBundleBytes, this.maxSqliteBytes);
-        const chunk = b64 ? base64ToBytes(b64) : new Uint8Array(0);
+        let chunk: Uint8Array;
+        try {
+          chunk = b64 ? base64ToBytes(b64) : new Uint8Array(0);
+        } catch {
+          this.resolveCallbackAndFlush(callId, { error: 'Invalid base64 payload' });
+          return;
+        }
         if (entry.received + chunk.byteLength > maxSingle || this.stagedUploadBytes + chunk.byteLength > MAX_STAGED_TOTAL_BYTES) {
           this.stagedUploads.delete(token);
           this.stagedUploadBytes = Math.max(0, this.stagedUploadBytes - entry.received);
@@ -3100,9 +3206,9 @@ export class ContainerWorkerSession {
           this.resolveCallbackAndFlush(callId, { error: 'SQLite is not enabled in this container' });
           return;
         }
-        if ((WORKSPACE_SQLITE_OPS.has(op) || isCreateTemp) && !this.hasSqliteWorkspace && !this.grantedCapabilities.has('sqlite-workspace')) {
+        if ((WORKSPACE_SQLITE_OPS.has(op) || isCreateTemp || targetsWorkspaceHandle) && !this.hasSqliteWorkspace && !this.grantedCapabilities.has('sqlite-workspace')) {
           this.resolveCallbackAndFlush(callId, {
-            error: 'Permission "sqlite-workspace" is required to create temporary SQLite databases or import SQLite binaries',
+            error: 'Permission "sqlite-workspace" is required to use temporary SQLite workspaces or import SQLite binaries',
           });
           return;
         }
@@ -3217,7 +3323,13 @@ export class ContainerWorkerSession {
         }
         const transfer: Transferable[] = [];
         if (op === 'writer_write' && typeof opArgs[1] === 'string') {
-          const chunk = base64ToBytes(opArgs[1]);
+          let chunk: Uint8Array;
+          try {
+            chunk = base64ToBytes(opArgs[1]);
+          } catch {
+            this.resolveCallbackAndFlush(callId, { error: 'Invalid base64 payload' });
+            return;
+          }
           opArgs = [opArgs[0], chunk];
           if (chunk.byteOffset === 0 && chunk.byteLength === chunk.buffer.byteLength) {
             transfer.push(chunk.buffer);
@@ -3299,6 +3411,10 @@ export class ContainerWorkerSession {
 
       case 'audio.op': {
         const op = String(args[0] ?? '');
+        if (!ALLOWED_AUDIO_OPS.has(op)) {
+          this.resolveCallbackAndFlush(callId, { played: false, error: `Unsupported audio operation: ${op}` });
+          return;
+        }
         let payload: Record<string, unknown> = {};
         try {
           const parsed = JSON.parse(args[1] ?? '{}');
@@ -3306,7 +3422,7 @@ export class ContainerWorkerSession {
         } catch {
           payload = {};
         }
-        void this.requestHost('audio.op', { op, ...payload }).then(
+        void this.requestHost('audio.op', { ...payload, op }).then(
           (result) => this.resolveCallbackAndFlush(callId, result),
           (err) => this.resolveCallbackAndFlush(callId, { played: false, error: err instanceof Error ? err.message : String(err) })
         );
@@ -3333,21 +3449,31 @@ export class ContainerWorkerSession {
         const streamId = String(args[0] ?? '');
         const cmdRaw = String(args[1] ?? '');
         const cmd = cmdRaw === 'push' || cmdRaw === 'update' || cmdRaw === 'close' ? cmdRaw : null;
-        if (streamId && cmd) {
+        const rawArg = typeof args[2] === 'string' ? args[2] : '';
+        if (streamId && cmd && rawArg.length <= MAX_AUDIO_STREAM_PAYLOAD_CHARS) {
           let payload: Record<string, unknown> = {};
-          if (args[2]) {
+          if (rawArg) {
             try {
-              const parsed = JSON.parse(args[2]);
+              const parsed = JSON.parse(rawArg);
               payload = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
                 ? (parsed as Record<string, unknown>)
                 : { pcm: String(parsed) };
             } catch {
-              payload = { pcm: args[2] };
+              payload = { pcm: rawArg };
             }
           }
           this.postToHost({ type: 'audio-stream', streamId, cmd, payload });
         }
-        this.resolveCallbackAndFlush(callId, { ok: true });
+        if (this.draining && this.engine && !this.disposed) {
+          try {
+            this.engine.resolveHostCallback(callId, { ok: true });
+            this.drainAgain = true;
+          } catch (err) {
+            this.reportGuestError('async-callback', err);
+          }
+        } else {
+          this.resolveCallbackAndFlush(callId, { ok: true });
+        }
         return;
       }
 
@@ -3365,11 +3491,13 @@ export class ContainerWorkerSession {
         }
         if (this.paused) this.pausedIdbTicks++;
         this.pendingIdbTicks++;
-        setTimeout(() => {
+        const tickTimer = setTimeout(() => {
+          this.idbTickTimers.delete(tickTimer);
           this.pendingIdbTicks = Math.max(0, this.pendingIdbTicks - 1);
           if (this.disposed) return;
           this.resolveCallbackAndFlush(callId, { ok: true });
         }, 0);
+        this.idbTickTimers.add(tickTimer);
         return;
       }
 
@@ -3480,6 +3608,9 @@ export class ContainerWorkerSession {
 
   private requestHost(kind: string, payload: Record<string, unknown>, transfer?: Transferable[]): Promise<unknown> {
     if (this.disposed) return Promise.reject(new Error('Container worker is disposed'));
+    if (this.pendingHostReqs.size >= MAX_PENDING_HOST_REQS) {
+      return Promise.reject(new Error('Too many concurrent host requests'));
+    }
     const requestId = this.nextHostReqId++;
     return new Promise<unknown>((resolve, reject) => {
       this.pendingHostReqs.set(requestId, { resolve, reject });
@@ -3560,6 +3691,41 @@ export class ContainerWorkerSession {
       this.pumpStream(id);
     };
     try {
+      if (this.hasHostNetFetch) {
+        const bodyBase64 = await this.encodeRequestBodyBase64(opts, sent);
+        const reply = (await this.requestHost('net.fetch', {
+          url,
+          method: opts.method ?? 'GET',
+          headers: filterExternalRequestHeaders(opts.headers) ?? {},
+          bodyBase64,
+        })) as {
+          ok: boolean;
+          status: number;
+          statusText: string;
+          headers: Record<string, string>;
+          base64: string;
+        };
+        if (stream.over || stream.abort.signal.aborted || !this.grantedCapabilities.has('net')) {
+          if (!stream.over) {
+            push({ t: 'error', message: 'Network request aborted or permission revoked' });
+            stream.over = true;
+          }
+          return;
+        }
+        push({
+          t: 'head',
+          ok: reply.ok,
+          status: reply.status,
+          statusText: reply.statusText,
+          headers: reply.headers ?? {},
+        });
+        if (reply.base64 && !stream.over) {
+          push({ t: 'chunk', base64: reply.base64 }, reply.base64.length);
+        }
+        push({ t: 'end' });
+        stream.over = true;
+        return;
+      }
       const resp = await fetch(url, {
         method: opts.method ?? 'GET',
         headers: filterExternalRequestHeaders(opts.headers),
@@ -3982,7 +4148,9 @@ export class ContainerWorkerSession {
           const importerUrl = String(args[1] ?? '');
           const importerPath = importerUrl.startsWith(VIRTUAL_ORIGIN + '/')
             ? importerUrl.slice(VIRTUAL_ORIGIN.length + 1)
-            : 'index.html';
+            : /^https?:\/\//i.test(importerUrl)
+              ? importerUrl
+              : 'index.html';
           const res = resolveModuleSpecifier(
             specifier,
             importerPath,
@@ -4405,14 +4573,17 @@ export class ContainerWorkerSession {
       }
       code = text;
     }
-    // Its program defines the built-in modules, as the app's does: not taken again for it.
+    // AppWorkers only inject GUEST_EXTENSIONS_SOURCE (not GUEST_BUNDLE_MODULES_SOURCE), so
+    // exclude softn:bundle/files/apps/runtime from worker.defined.
+    const WORKER_ONLY_EXCLUDED = new Set(['softn:bundle', 'softn:files', 'softn:apps', 'softn:runtime']);
     const worker: AppWorker = {
       id,
       engine: null,
       timers: new Map(),
       heldTimers: new Map(),
-      defined: new Set(BUILTIN_MODULES),
+      defined: new Set(BUILTIN_MODULES.filter((m) => !WORKER_ONLY_EXCLUDED.has(m))),
       over: false,
+      terminated: false,
       waiting: [],
       waitingChars: 0,
       waitingCount: 0,
@@ -4676,6 +4847,7 @@ export class ContainerWorkerSession {
           this.postTask(() => {
             worker.queuedChars = Math.max(0, worker.queuedChars - weight);
             worker.queuedCount = Math.max(0, worker.queuedCount - 1);
+            if (worker.terminated) return;
             this.toApp('__softnContainerWorkerMessage', [worker.id, packed]);
           });
         }
@@ -4688,6 +4860,7 @@ export class ContainerWorkerSession {
           const message = String(args[0] ?? '').slice(0, MAX_WORKER_ERROR_CHARS);
           this.postTask(() => {
             worker.errorCount = Math.max(0, worker.errorCount - 1);
+            if (worker.terminated) return;
             this.toApp('__softnContainerWorkerError', [worker.id, message]);
           });
         }
@@ -4862,17 +5035,35 @@ export class ContainerWorkerSession {
     ) {
       return { error: `Network access to ${url} is not permitted by this container` };
     }
-    // As a module from another site is: without the person's cookies, and not by a redirect
-    // (a host the app was granted could send it on to one it was not).
-    const response = await fetch(url, {
-      credentials: 'omit',
-      redirect: 'error',
-      referrerPolicy: 'no-referrer',
-      cache: cacheModeFor(url, undefined),
-      signal: this.netAbort.signal,
-    });
-    if (!response.ok) return { error: `HTTP ${response.status} loading ${url}` };
-    const text = await textWithin(response, MAX_REMOTE_SCRIPT_BYTES);
+    let text: string;
+    if (this.hasHostNetFetch) {
+      const reply = (await this.requestHost('net.fetch', {
+        url,
+        method: 'GET',
+        headers: {},
+      })) as { ok: boolean; status: number; base64: string };
+      if (!this.grantedCapabilities.has('net') || this.netAbort.signal.aborted) {
+        return { error: `Network access to ${url} aborted or permission revoked` };
+      }
+      if (!reply.ok) return { error: `HTTP ${reply.status} loading ${url}` };
+      const rawBytes = base64ToBytes(reply.base64 || '');
+      if (rawBytes.byteLength > MAX_REMOTE_SCRIPT_BYTES) {
+        return { error: `Remote script exceeded ${MAX_REMOTE_SCRIPT_BYTES} byte limit` };
+      }
+      text = new TextDecoder().decode(rawBytes);
+    } else {
+      // As a module from another site is: without the person's cookies, and not by a redirect
+      // (a host the app was granted could send it on to one it was not).
+      const response = await fetch(url, {
+        credentials: 'omit',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer',
+        cache: cacheModeFor(url, undefined),
+        signal: this.netAbort.signal,
+      });
+      if (!response.ok) return { error: `HTTP ${response.status} loading ${url}` };
+      text = await textWithin(response, MAX_REMOTE_SCRIPT_BYTES);
+    }
     return this.scriptReady(text, url);
   }
 
@@ -4927,7 +5118,11 @@ export class ContainerWorkerSession {
     // before it looks at its timers). Through timers alone, a browser waits 4 ms for each.
     if (now - this.tasksYielded > 16 || typeof MessageChannel !== 'function') {
       this.tasksYielded = now;
-      setTimeout(() => this.runTasks(), 0);
+      if (this.tasksTimer !== undefined) clearTimeout(this.tasksTimer);
+      this.tasksTimer = setTimeout(() => {
+        this.tasksTimer = undefined;
+        this.runTasks();
+      }, 0);
       return;
     }
     if (!this.taskChannel) {
@@ -5505,9 +5700,16 @@ export class ContainerWorkerSession {
         return;
       }
       // Never from the browser's copy of an earlier answer (one fetched with cookies may be there).
+      const netSignal = this.netAbort.signal;
       picture.decoding = this.decodeInTurn(() => {
-        if (this.disposed || this.mirrorPictures.get(ref) !== picture) {
+        if (
+          this.disposed ||
+          this.mirrorPictures.get(ref) !== picture ||
+          netSignal.aborted ||
+          !this.grantedCapabilities.has('net')
+        ) {
           picture.decoding = null;
+          if (netSignal.aborted || !this.grantedCapabilities.has('net')) picture.failed = true;
           return Promise.resolve();
         }
         return fetch(picture.src, {
@@ -5516,7 +5718,7 @@ export class ContainerWorkerSession {
           cache: 'no-store',
           redirect: 'error',
           referrerPolicy: 'no-referrer',
-          signal: this.netAbort.signal,
+          signal: netSignal,
         })
           .then(async (response) => {
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -5761,6 +5963,16 @@ export class ContainerWorkerSession {
 
   dispose(): void {
     clearTimeout(this.notifyDbTimer);
+    if (this.holdTimer !== undefined) {
+      clearTimeout(this.holdTimer);
+      this.holdTimer = undefined;
+    }
+    if (this.tasksTimer !== undefined) {
+      clearTimeout(this.tasksTimer);
+      this.tasksTimer = undefined;
+    }
+    for (const t of this.idbTickTimers) clearTimeout(t);
+    this.idbTickTimers.clear();
     if (this.disposed) return;
     for (const worker of [...this.appWorkers.values()]) this.endAppWorker(worker);
     this.disposed = true;

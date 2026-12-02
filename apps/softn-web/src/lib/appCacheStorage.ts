@@ -424,62 +424,75 @@ function openContainerStoreDb(name: string, storeName: string, version = CONTAIN
   });
 }
 
-function clearContainerIndexedDb(prefix: string): void {
-  if (typeof indexedDB === 'undefined') return;
-  void openContainerStoreDb('softn-container-session', 'sessions').then((db) => {
-    if (!db) return;
-    try {
-      const tx = db.transaction('sessions', 'readwrite');
-      tx.objectStore('sessions').delete(prefix);
-      tx.oncomplete = () => { try { db.close(); } catch { /* ignore */ } };
-      tx.onerror = () => { try { db.close(); } catch { /* ignore */ } };
-      tx.onabort = () => { try { db.close(); } catch { /* ignore */ } };
-    } catch {
-      try { db.close(); } catch { /* ignore */ }
-    }
-  });
-  void openContainerStoreDb('softn-container-sqlite', 'blobs').then((db) => {
-    if (!db) return;
-    try {
-      const tx = db.transaction('blobs', 'readwrite');
-      const store = tx.objectStore('blobs');
-      const curReq = store.openCursor();
-      curReq.onsuccess = () => {
-        const cur = curReq.result;
-        if (!cur) return;
-        if (String(cur.key).startsWith(prefix)) cur.delete();
-        cur.continue();
-      };
-      tx.oncomplete = () => { try { db.close(); } catch { /* ignore */ } };
-      tx.onerror = () => { try { db.close(); } catch { /* ignore */ } };
-      tx.onabort = () => { try { db.close(); } catch { /* ignore */ } };
-    } catch {
-      try { db.close(); } catch { /* ignore */ }
-    }
-  });
-  void openContainerStoreDb('softn-container', 'idb').then((db) => {
-    if (!db) return;
-    try {
-      const tx = db.transaction('idb', 'readwrite');
-      const store = tx.objectStore('idb');
-      const range =
-        typeof IDBKeyRange !== 'undefined'
-          ? IDBKeyRange.bound([prefix, ''], [prefix, '\uffff'])
-          : undefined;
-      const curReq = store.openCursor(range);
-      curReq.onsuccess = () => {
-        const cur = curReq.result;
-        if (!cur) return;
-        if (Array.isArray(cur.key) && cur.key[0] === prefix) cur.delete();
-        cur.continue();
-      };
-      tx.oncomplete = () => { try { db.close(); } catch { /* ignore */ } };
-      tx.onerror = () => { try { db.close(); } catch { /* ignore */ } };
-      tx.onabort = () => { try { db.close(); } catch { /* ignore */ } };
-    } catch {
-      try { db.close(); } catch { /* ignore */ }
-    }
-  });
+function clearContainerIndexedDb(prefix: string): Promise<void> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve();
+  const clearSession = openContainerStoreDb('softn-container-session', 'sessions').then(
+    (db) =>
+      new Promise<void>((resolve) => {
+        if (!db) { resolve(); return; }
+        const done = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
+        try {
+          const tx = db.transaction('sessions', 'readwrite');
+          tx.objectStore('sessions').delete(prefix);
+          tx.oncomplete = done;
+          tx.onerror = done;
+          tx.onabort = done;
+        } catch {
+          done();
+        }
+      })
+  );
+  const clearBlobs = openContainerStoreDb('softn-container-sqlite', 'blobs').then(
+    (db) =>
+      new Promise<void>((resolve) => {
+        if (!db) { resolve(); return; }
+        const done = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
+        try {
+          const tx = db.transaction('blobs', 'readwrite');
+          const store = tx.objectStore('blobs');
+          const curReq = store.openCursor();
+          curReq.onsuccess = () => {
+            const cur = curReq.result;
+            if (!cur) return;
+            if (String(cur.key).startsWith(prefix)) cur.delete();
+            cur.continue();
+          };
+          tx.oncomplete = done;
+          tx.onerror = done;
+          tx.onabort = done;
+        } catch {
+          done();
+        }
+      })
+  );
+  const clearIdb = openContainerStoreDb('softn-container', 'idb').then(
+    (db) =>
+      new Promise<void>((resolve) => {
+        if (!db) { resolve(); return; }
+        const done = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
+        try {
+          const tx = db.transaction('idb', 'readwrite');
+          const store = tx.objectStore('idb');
+          const range =
+            typeof IDBKeyRange !== 'undefined'
+              ? IDBKeyRange.bound([prefix, ''], [prefix, '\uffff'])
+              : undefined;
+          const curReq = store.openCursor(range);
+          curReq.onsuccess = () => {
+            const cur = curReq.result;
+            if (!cur) return;
+            if (Array.isArray(cur.key) && cur.key[0] === prefix) cur.delete();
+            cur.continue();
+          };
+          tx.oncomplete = done;
+          tx.onerror = done;
+          tx.onabort = done;
+        } catch {
+          done();
+        }
+      })
+  );
+  return Promise.all([clearSession, clearBlobs, clearIdb]).then(() => undefined);
 }
 
 /** Snapshot of one build's localStorage and container IndexedDB state for Undo after removal. */
@@ -621,60 +634,65 @@ async function writeContainerIndexedDb(
   session: unknown,
   blobs: Array<[IDBValidKey, unknown]>,
   idbParts: Array<[IDBValidKey, unknown]> = []
-): Promise<void> {
+): Promise<number> {
+  let written = 0;
   if (session !== undefined) {
     const db = await openContainerStoreDb('softn-container-session', 'sessions');
     if (db) {
-      await new Promise<void>((resolve) => {
+      const ok = await new Promise<boolean>((resolve) => {
         try {
           const tx = db.transaction('sessions', 'readwrite');
           tx.objectStore('sessions').put(session, prefix);
-          tx.oncomplete = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
-          tx.onerror = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
-          tx.onabort = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
+          tx.oncomplete = () => { try { db.close(); } catch { /* ignore */ } resolve(true); };
+          tx.onerror = () => { try { db.close(); } catch { /* ignore */ } resolve(false); };
+          tx.onabort = () => { try { db.close(); } catch { /* ignore */ } resolve(false); };
         } catch {
           try { db.close(); } catch { /* ignore */ }
-          resolve();
+          resolve(false);
         }
       });
+      if (ok) written += 1;
     }
   }
   if (blobs.length > 0) {
     const db = await openContainerStoreDb('softn-container-sqlite', 'blobs');
     if (db) {
-      await new Promise<void>((resolve) => {
+      const ok = await new Promise<boolean>((resolve) => {
         try {
           const tx = db.transaction('blobs', 'readwrite');
           const store = tx.objectStore('blobs');
           for (const [k, v] of blobs) store.put(v, k);
-          tx.oncomplete = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
-          tx.onerror = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
-          tx.onabort = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
+          tx.oncomplete = () => { try { db.close(); } catch { /* ignore */ } resolve(true); };
+          tx.onerror = () => { try { db.close(); } catch { /* ignore */ } resolve(false); };
+          tx.onabort = () => { try { db.close(); } catch { /* ignore */ } resolve(false); };
         } catch {
           try { db.close(); } catch { /* ignore */ }
-          resolve();
+          resolve(false);
         }
       });
+      if (ok) written += blobs.length;
     }
   }
   if (idbParts.length > 0) {
     const db = await openContainerStoreDb('softn-container', 'idb');
     if (db) {
-      await new Promise<void>((resolve) => {
+      const ok = await new Promise<boolean>((resolve) => {
         try {
           const tx = db.transaction('idb', 'readwrite');
           const store = tx.objectStore('idb');
           for (const [k, v] of idbParts) store.put(v, k);
-          tx.oncomplete = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
-          tx.onerror = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
-          tx.onabort = () => { try { db.close(); } catch { /* ignore */ } resolve(); };
+          tx.oncomplete = () => { try { db.close(); } catch { /* ignore */ } resolve(true); };
+          tx.onerror = () => { try { db.close(); } catch { /* ignore */ } resolve(false); };
+          tx.onabort = () => { try { db.close(); } catch { /* ignore */ } resolve(false); };
         } catch {
           try { db.close(); } catch { /* ignore */ }
-          resolve();
+          resolve(false);
         }
       });
+      if (ok) written += idbParts.length;
     }
   }
+  return written;
 }
 
 /** Capture an app's localStorage and container IndexedDB state before removal so Undo can restore it. */
@@ -745,6 +763,65 @@ export function removeAppData(origin: string | undefined): number {
   } catch {
     // Storage unavailable; the cache record still goes.
   }
-  clearContainerIndexedDb(containerStoragePrefix(origin));
+  void clearContainerIndexedDb(containerStoragePrefix(origin));
   return removed;
+}
+
+/** Remove all localStorage and container IndexedDB/SQLite data for an origin, awaiting IDB commits. */
+export async function removeAppDataAsync(origin: string | undefined): Promise<number> {
+  if (!origin) return 0;
+  let removed = 0;
+  try {
+    for (const store of appDataStores(origin)) {
+      for (const key of storeKeys(store)) {
+        localStorage.removeItem(key);
+        removed += 1;
+      }
+    }
+    for (const key of syncKeysForOrigin(origin)) {
+      localStorage.removeItem(key);
+      removed += 1;
+    }
+  } catch {
+    // Storage unavailable; the cache record still goes.
+  }
+  await clearContainerIndexedDb(containerStoragePrefix(origin));
+  return removed;
+}
+
+/** Exported container IndexedDB helpers used by portable snapshots and Launcher checks. */
+export { readContainerIndexedDb, writeContainerIndexedDb, clearContainerIndexedDb };
+
+/** Whether a v2 container build has any stored SQLite, guest IndexedDB, or session data. */
+export async function hasContainerIndexedDbData(origin: string | undefined): Promise<boolean> {
+  if (!origin || typeof indexedDB === 'undefined') return false;
+  try {
+    const data = await readContainerIndexedDb(containerStoragePrefix(origin));
+    return data.blobs.length > 0 || data.idbParts.length > 0 || data.session !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a build has any stored state in either localStorage or v2 container IndexedDB. */
+export async function hasStoredDataAsync(origin: string | undefined): Promise<boolean> {
+  if (hasStoredData(origin)) return true;
+  return hasContainerIndexedDbData(origin);
+}
+
+/** Copy container IndexedDB (SQLite blobs, guest IDB parts, and session) from one origin to another. */
+export async function copyContainerIndexedDb(fromOrigin: string, toOrigin: string): Promise<number> {
+  if (!fromOrigin || !toOrigin || fromOrigin === toOrigin || typeof indexedDB === 'undefined') return 0;
+  const fromPrefix = containerStoragePrefix(fromOrigin);
+  const toPrefix = containerStoragePrefix(toOrigin);
+  const data = await readContainerIndexedDb(fromPrefix);
+  const rekeyedBlobs: Array<[IDBValidKey, unknown]> = data.blobs.map(([k, v]) => {
+    const ks = String(k);
+    return [ks.startsWith(fromPrefix) ? toPrefix + ks.slice(fromPrefix.length) : k, v];
+  });
+  const rekeyedIdbParts: Array<[IDBValidKey, unknown]> = data.idbParts.map(([k, v]) =>
+    Array.isArray(k) && k[0] === fromPrefix ? [[toPrefix, ...k.slice(1)], v] : [k, v]
+  );
+  if (data.session === undefined && rekeyedBlobs.length === 0 && rekeyedIdbParts.length === 0) return 0;
+  return writeContainerIndexedDb(toPrefix, data.session, rekeyedBlobs, rekeyedIdbParts);
 }

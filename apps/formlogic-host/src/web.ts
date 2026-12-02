@@ -1,6 +1,6 @@
-import { mountSoftNContainer, SoftNContainerError, type SoftNContainerHandle } from '@softn/container';
+import { mountSoftNContainer, SoftNContainerError, type SoftNContainerHandle } from '@softn/container/mount';
 import { manifestRunsInContainer } from '@softn/bundle-format/engine';
-import { containerRuntimeUrl } from '@softn/runtime-shell/containerHost';
+import { containerRuntimeUrl } from '@softn/runtime-shell/singleContainerHost';
 import type { Capability } from '@softn/bundle-format/capabilities';
 import { declaredThemeMode } from './appTheme';
 import { createBackendQueue, BACKEND_UNREADABLE } from './backendQueue';
@@ -167,9 +167,13 @@ window.addEventListener('message', async event => {
     };
     const initialPlace = readPlace(data.place);
     const validPlaceFile =
-      initialPlace?.file && Object.prototype.hasOwnProperty.call(source, initialPlace.file)
+      initialPlace?.file &&
+      /\.html?$/i.test(initialPlace.file) &&
+      Object.prototype.hasOwnProperty.call(source, initialPlace.file)
         ? initialPlace.file
         : null;
+    let initialMainFile: string | null = null;
+    let pendingInitialSection = initialPlace?.section && (initialPlace.file === null || validPlaceFile !== null) ? initialPlace.section : null;
     container = await mountSoftNContainer(target, {
       source, appId: data.appId, runtimeUrl, storage: store.storage,
       hostName: 'formlogic',
@@ -178,13 +182,28 @@ window.addEventListener('message', async event => {
       ...(hostBackend ? { backendTransport: hostBackend } : {}),
       onOfferApp: createBinaryAppOfferHandler((action, input) => calls.call(action, input)),
       initialPage: validPlaceFile ?? undefined,
-      ...(initialPlace?.section && (initialPlace.file === null || validPlaceFile !== null)
+      ...(pendingInitialSection
         ? {
-            initialPath: `/${validPlaceFile ?? ''}${initialPlace.section ? `#${encodeURIComponent(initialPlace.section)}` : ''}`,
+            initialPath: `/${validPlaceFile ?? ''}${pendingInitialSection ? `#${encodeURIComponent(pendingInitialSection)}` : ''}`,
           }
         : {}),
       onPageChange: (page, manifest) => {
-        emitPlace(writePlace({ file: page === manifest.main ? null : page, section: null }));
+        initialMainFile = manifest.main;
+        const section = pendingInitialSection;
+        pendingInitialSection = null;
+        emitPlace(writePlace({ file: page === manifest.main ? null : page, section }));
+      },
+      onRouteChange: (urlPath) => {
+        try {
+          const parsed = new URL(urlPath || '/', 'https://app.softn.local/');
+          const rawFile = parsed.pathname.replace(/^\/+/, '');
+          const file = !rawFile || rawFile === initialMainFile || /^index\.html?$/i.test(rawFile) ? null : rawFile;
+          const rawHash = parsed.hash.replace(/^#/, '');
+          const section = rawHash ? decodeURIComponent(rawHash) : null;
+          emitPlace(writePlace({ file, section }));
+        } catch {
+          // Ignore malformed virtual routes
+        }
       },
       onExternalLink: href => {
         if (closed || !shown) return;
@@ -198,15 +217,22 @@ window.addEventListener('message', async event => {
         post({ type: 'link', href: clean });
       },
       engineWasm: { javascript: fullEngine, python: pythonEngine, 'python-torch': pythonEngine },
-      hostThree: () => import('three'), permissionMode: 'deny', permissionsOverride: permissions,
+      hostThree: () => import('three'),
+      hostGltfLoader: () => import('three/examples/jsm/loaders/GLTFLoader.js'),
+      permissionMode: 'deny', permissionsOverride: permissions,
       initialGrantedCapabilities: grantedCaps, downloads: allowFiles ? 'ask' : 'deny',
       theme: (() => {
         const declared = declaredThemeMode(parsedManifest) ?? (parsedManifest && typeof parsedManifest === 'object' ? (parsedManifest as { theme?: unknown }).theme : undefined);
         if (declared === 'light' || declared === 'dark') return declared;
         return data.dark === true ? 'dark' : 'light';
       })(),
-      // Uploads, the app's own routes and FormLogic's page calls (wallet, listening, offers).
-      backendCall: frameBackendCall((action, input) => calls.call(action, input)),
+      // Uploads, the app's own routes and FormLogic's page calls (wallet, listening).
+      // Direct `formlogicOfferBundle` offers are blocked here so every deployment goes through
+      // `@softn/container`'s `onOfferApp` path (enforcing `app-deploy`, ZIP validation, and real SHA-256).
+      backendCall: frameBackendCall((action, input) => calls.call(action, input), {
+        allowOfferBundle: false,
+        allowOfferStatus: permissions.permissions?.['app-deploy']?.enabled === true,
+      }),
       onConsole: (level, text) => {
         const safeText = String(text).slice(0, 1200);
         try {

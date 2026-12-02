@@ -265,3 +265,95 @@ test('Second-pass pruner accuracy: legacy .ui/.logic Intl keeps full core WASM, 
   assert.ok(htmlLegacyEntries['webroot/assets/container-runtime/0123456789ab/pkg/softn_wasm_bg.wasm']);
   assert.ok(htmlLegacyEntries['webroot/assets/container-runtime/0123456789ab/worker-chunks/guest-legacy-v1-AbCd1234.js']);
 });
+
+test('Final-audit pruner accuracy: sqlite-workspace with remote backend, softn-scene3d, and legacy .ui Chart/DataGrid keep required runtime assets', () => {
+  // 1. Remote backend + client-side sqlite-workspace still needs browser SQLite + backend-worker
+  const sqliteRemoteNeeds = analyzeHostedAppNeeds(
+    {
+      id: 'remote-sql',
+      name: 'Remote SQL',
+      main: 'index.html',
+      capabilities: ['sqlite-workspace'],
+      backend: { runtime: 'php', entry: 'api/index.php' },
+    },
+    { 'index.html': b('<!doctype html><script>softn.sqlite.query("SELECT 1")</script>'), 'api/index.php': b('<?php echo "ok";') },
+    { remoteHostedBackend: true }
+  );
+  assert.equal(sqliteRemoteNeeds.usesContainerSqlite, true);
+  assert.equal(shouldPruneWebrootAsset('assets/container-runtime/0123456789ab/backend-worker.js', sqliteRemoteNeeds), false);
+  assert.equal(shouldPruneWebrootAsset('assets/container-runtime/0123456789ab/xdb/xdb_wasm.js', sqliteRemoteNeeds), false);
+
+  // 2. <softn-scene3d> custom element keeps Three.js vendor files
+  const sceneNeeds = analyzeHostedAppNeeds(
+    { id: 'scene-3d', name: 'Scene', main: 'index.html' },
+    { 'index.html': b('<!doctype html><softn-scene3d></softn-scene3d>') }
+  );
+  assert.equal(sceneNeeds.usesThree, true);
+  assert.equal(shouldPruneWebrootAsset('assets/container-runtime/0123456789ab/vendor/three.module.min.js', sceneNeeds), false);
+
+  // 3. Legacy .ui <LineChart> and <DataGrid> keep container chart & datagrid chunks
+  const legacyWidgetNeeds = analyzeHostedAppNeeds(
+    { id: 'dash', name: 'Dash', main: 'ui/main.ui' },
+    { 'ui/main.ui': b('<App><LineChart data={[]} /><DataGrid rows={[]} /></App>') }
+  );
+  assert.equal(legacyWidgetNeeds.usesContainerChart, true);
+  assert.equal(legacyWidgetNeeds.usesContainerDatagrid, true);
+  assert.equal(shouldPruneWebrootAsset('assets/container-runtime/0123456789ab/worker-chunks/chart-AbCd1234.js', legacyWidgetNeeds), false);
+  assert.equal(shouldPruneWebrootAsset('assets/container-runtime/0123456789ab/worker-chunks/datagrid-AbCd1234.js', legacyWidgetNeeds), false);
+});
+
+test('Zero-config backend discovery parity and optional chunk pruning (vendor-sync, vendor-qr-scanner, local-backend-transport, device-bridge)', () => {
+  // Stray root contact.php alongside index.html does NOT trigger zero-config PHP or prune lite JS engine
+  const strayPhpNeeds = analyzeHostedAppNeeds(
+    { id: 'site', name: 'Site', main: 'index.html' },
+    { 'index.html': b('<!doctype html><script>document.title="hi"</script>'), 'contact.php': b('<?php echo 1;') }
+  );
+  assert.equal(strayPhpNeeds.usesBrowserPhpBackend, false);
+  assert.equal(strayPhpNeeds.containerNeedsLiteEngine, true);
+  assert.equal(shouldPruneWebrootAsset('assets/container-runtime/0123456789ab/engines/zipp-javascript-lite.wasm', strayPhpNeeds), false);
+
+  // Bare Cargo.toml without src/main.rs does NOT trigger zero-config Rust
+  const strayCargoNeeds = analyzeHostedAppNeeds(
+    { id: 'cargo-doc', name: 'Cargo Doc', main: 'index.html' },
+    { 'index.html': b('<!doctype html><script>document.title="hi"</script>'), 'Cargo.toml': b('[package]\nname="doc"') }
+  );
+  assert.equal(strayCargoNeeds.usesBrowserRustBackend, false);
+  assert.equal(strayCargoNeeds.containerNeedsLiteEngine, true);
+
+  // Plain static app prunes unused vendor-sync, vendor-qr-scanner, local-backend-transport, and device-bridge
+  assert.equal(shouldPruneWebrootAsset('assets/vendor-sync-AbCd1234.js', strayPhpNeeds), true);
+  assert.equal(shouldPruneWebrootAsset('assets/vendor-qr-scanner-AbCd1234.js', strayPhpNeeds), true);
+  assert.equal(shouldPruneWebrootAsset('assets/local-backend-transport-AbCd1234.js', strayPhpNeeds), true);
+  assert.equal(shouldPruneWebrootAsset('assets/device-bridge-AbCd1234.js', strayPhpNeeds), true);
+
+  // App declaring camera keeps device-bridge; app with sqlite keeps local-backend-transport
+  const hwNeeds = analyzeHostedAppNeeds(
+    { id: 'hw', name: 'HW', main: 'index.html', capabilities: ['camera', 'sqlite'] },
+    { 'index.html': b('<!doctype html><script>softn.device.camera()</script>') }
+  );
+  assert.equal(shouldPruneWebrootAsset('assets/device-bridge-AbCd1234.js', hwNeeds), false);
+  assert.equal(shouldPruneWebrootAsset('assets/local-backend-transport-AbCd1234.js', hwNeeds), false);
+});
+
+test('Remote dynamic SSR with no client HTML activates fallback retention, and .ui + .ts keeps TypeScript engine', () => {
+  // 1. Remote SSR app whose HTML templates live on the server (stripped from clientFiles)
+  const ssrNeeds = analyzeHostedAppNeeds(
+    { id: 'ssr-php', name: 'SSR PHP', main: 'index.php', backend: { runtime: 'php', mode: 'ssr', entry: 'index.php' } },
+    { 'manifest.json': b('{}') },
+    { remoteHostedBackend: true }
+  );
+  assert.equal(ssrNeeds.usesThree, true);
+  assert.equal(ssrNeeds.containerNeedsLiteEngine, true);
+  assert.equal(ssrNeeds.needsFullCoreWasm, true);
+  assert.equal(ssrNeeds.usesBrowserPhpBackend, false);
+  assert.equal(shouldPruneWebrootAsset('assets/container-runtime/0123456789ab/engines/zipp-php.wasm', ssrNeeds), true);
+
+  // 2. Classic .ui app with TypeScript VFS module retains zipp-typescript.wasm
+  const uiTsNeeds = analyzeHostedAppNeeds(
+    { id: 'ui-ts', name: 'UI TS', main: 'ui/main.ui' },
+    { 'ui/main.ui': b('<App><Text>hi</Text></App>'), 'src/helper.ts': b('export const x: number = 1;') }
+  );
+  assert.equal(uiTsNeeds.containerNeedsTypescriptEngine, true);
+  assert.equal(uiTsNeeds.containerNeedsLiteEngine, false);
+  assert.equal(shouldPruneWebrootAsset('assets/container-runtime/0123456789ab/engines/zipp-typescript.wasm', uiTsNeeds), false);
+});

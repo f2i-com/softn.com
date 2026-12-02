@@ -1237,3 +1237,232 @@ test('a seed that fails on a new database leaves no database behind', {skip: (!h
   assert.equal(fixed.status, 200, fixed.bodyText);
   assert.deepEqual(JSON.parse(fixed.bodyText), {items: ['from-seed'], tags: ['seeded']});
 });
+
+test('SQLite -- comments terminate only on LF (not bare CR), blocking host-namespace rename smuggling', {skip: !hasCoreWasm && 'ZIPP WASM engines not built'}, t => {
+  const root = makeBackendFixture(t, {
+    'manifest.json': JSON.stringify({
+      engine: 2,
+      id: 'sql-cr-guard',
+      name: 'SQL CR Guard',
+      version: '1.0.0',
+      main: 'public/index.html',
+      frontendRoot: 'public',
+      backend: {runtime: 'javascript', entry: 'backend/api.js', mode: 'api', routes: ['/api/']},
+    }),
+    'public/index.html': '<!doctype html><h1>ok</h1>',
+    'backend/api.js': `
+function handleRequest(req) {
+  if (req.path === '/api/test') {
+    var db = sqlite.open('app.db');
+    db.execute('CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY)');
+    var err = null;
+    try {
+      // Bare CR after -- does NOT end a SQLite line comment; previously the JS stripper
+      // stopped at \\r, opening a fake string literal so SQLite executed ALTER TABLE ... RENAME TO _secret.
+      db.execute("-- '\\r'\\nALTER TABLE items RENAME TO _secret");
+    } catch (e) {
+      err = String(e.message || e);
+    }
+    var rows = db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").rows;
+    db.close();
+    return { status: 200, headers: [['Content-Type', 'application/json']], body: JSON.stringify({ err: err, tables: rows.map(function (r) { return r.name; }) }) };
+  }
+  return { status: 404, body: 'not found' };
+}
+`,
+  }, 'sql-cr-guard');
+
+  const res = runRunner(root, {
+    path: '/api/test',
+    method: 'GET',
+    queryString: '',
+    headers: {},
+    bodyBase64: '',
+    client_ip: '127.0.0.1',
+  });
+  assert.equal(res.status, 200, res.bodyText);
+  const data = JSON.parse(res.bodyText);
+  assert.ok(data.err, `expected smuggled ALTER TABLE RENAME TO _secret to be rejected, got: ${res.bodyText}`);
+  assert.deepEqual(data.tables, ['items']);
+});
+
+test('SQLite Tcl-variable rename smuggling and Windows reserved/trailing-dot DB filenames are rejected', {skip: !hasCoreWasm && 'ZIPP WASM engines not built'}, t => {
+  const root = makeBackendFixture(t, {
+    'manifest.json': JSON.stringify({
+      engine: 2,
+      id: 'sql-tcl-and-dbname-guard',
+      name: 'SQL Tcl & DB Name Guard',
+      version: '1.0.0',
+      main: 'public/index.html',
+      frontendRoot: 'public',
+      backend: {runtime: 'javascript', entry: 'backend/api.js', mode: 'api', routes: ['/api/']},
+    }),
+    'public/index.html': '<!doctype html><h1>ok</h1>',
+    'backend/api.js': `
+function handleRequest(req) {
+  if (req.path === '/api/test') {
+    var db = sqlite.open('app.db');
+    db.execute('CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY)');
+    var tclErr = null;
+    try {
+      // Tcl variable syntax $a(') and $a$(') contain an unescaped single quote inside (...),
+      // which must not fool quote tracking into hiding a following ALTER TABLE ... RENAME TO _secret.
+      db.execute("SELECT $a('); ALTER TABLE items RENAME TO _secret; -- '");
+    } catch (e) {
+      tclErr = String(e.message || e);
+    }
+    var tclDollarErr = null;
+    try {
+      db.execute("BEGIN; SELECT $a$('); ALTER TABLE items RENAME TO _secret; COMMIT; -- '");
+    } catch (e) {
+      tclDollarErr = String(e.message || e);
+    }
+    var tables = db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").rows.map(function (r) { return r.name; });
+    db.close();
+    var badNames = {};
+    for (var i = 0; i < 3; i++) {
+      var bad = ['app.db.', 'CON.db', 'aux.sqlite'][i];
+      try {
+        var h = sqlite.open(bad);
+        h.close();
+        badNames[bad] = 'ALLOWED';
+      } catch (e) {
+        badNames[bad] = 'REJECTED';
+      }
+    }
+    return { status: 200, headers: [['Content-Type', 'application/json']], body: JSON.stringify({ tclErr: tclErr, tclDollarErr: tclDollarErr, tables: tables, badNames: badNames }) };
+  }
+  return { status: 404, body: 'not found' };
+}
+`,
+  }, 'sql-tcl-and-dbname-guard');
+
+  const res = runRunner(root, {
+    path: '/api/test',
+    method: 'GET',
+    queryString: '',
+    headers: {},
+    bodyBase64: '',
+    client_ip: '127.0.0.1',
+  });
+  assert.equal(res.status, 200, res.bodyText);
+  const data = JSON.parse(res.bodyText);
+  assert.ok(data.tclErr, `expected Tcl-variable rename smuggling to fail, got: ${res.bodyText}`);
+  assert.ok(data.tclDollarErr, `expected $a$(') BEGIN/COMMIT Tcl rename smuggling to fail, got: ${res.bodyText}`);
+  assert.deepEqual(data.tables, ['items']);
+  assert.deepEqual(data.badNames, {'app.db.': 'REJECTED', 'CON.db': 'REJECTED', 'aux.sqlite': 'REJECTED'});
+});
+
+test('PHP .htaccess rewritten query strings and front-controller entry fallback work without redirect loops', {skip: (!hasCoreWasm || !hasPhpWasm) && 'ZIPP WASM engines not built'}, t => {
+  const root = makeBackendFixture(t, {
+    'manifest.json': JSON.stringify({
+      engine: 2,
+      id: 'php-htaccess-qsa-front',
+      name: 'PHP Htaccess QSA Front',
+      version: '1.0.0',
+      main: 'public/index.php',
+      frontendRoot: 'public',
+      backend: {runtime: 'php', entry: 'backend/index.php', mode: 'ssr', routes: ['/']},
+    }),
+    '.htaccess': 'RewriteEngine On\nRewriteRule ^index\\.php$ / [R=301,L]\nRewriteRule ^users/([0-9]+)$ /profile?id=$1 [L,QSA]\n',
+    'backend/.htaccess': 'Require all denied\n',
+    'backend/index.php': '<?php header("Content-Type: application/json"); echo json_encode(["qs" => $_SERVER["QUERY_STRING"] ?? "", "id" => $_GET["id"] ?? null, "tab" => $_GET["tab"] ?? null]);',
+  }, 'php-htaccess-qsa-front');
+
+  const res = runRunner(root, {
+    path: '/users/42',
+    method: 'GET',
+    queryString: 'tab=bio',
+    headers: {},
+    bodyBase64: '',
+    client_ip: '127.0.0.1',
+  });
+  assert.equal(res.status, 200, res.bodyText);
+  const data = JSON.parse(res.bodyText);
+  assert.equal(data.id, '42');
+  assert.equal(data.tab, 'bio');
+  assert.equal(data.qs, 'id=42&tab=bio');
+});
+
+test('SQL guards block $-identifier lexer desync, whitespace-prefixed and single-quoted reserved renames, and frontendRoot .htaccess denies front-controller fallback', {skip: (!hasCoreWasm || !hasPhpWasm) && 'ZIPP WASM engines not built'}, t => {
+  const root = makeBackendFixture(t, {
+    'manifest.json': JSON.stringify({
+      engine: 2,
+      id: 'sql-desync-and-fe-htaccess',
+      name: 'SQL Desync & FE Htaccess',
+      version: '1.0.0',
+      main: 'public/index.php',
+      frontendRoot: 'public',
+      backend: {runtime: 'javascript', entry: 'backend/api.js', mode: 'api', routes: ['/api/']},
+    }),
+    'public/.htaccess': '<Files "secret.txt">\nRequire all denied\n</Files>\nRewriteEngine On\nRewriteRule ^admin - [F]\n',
+    'public/index.html': '<!doctype html><h1>ok</h1>',
+    'backend/api.js': `
+function handleRequest(req) {
+  if (req.path === '/api/sql-audit') {
+    var db = sqlite.open('app.db');
+    db.execute('CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY)');
+    var attempts = {
+      dollarIdent: "WITH c$a(\\"x)'\\") AS (SELECT 1) SELECT 1 FROM c$a; ALTER TABLE items RENAME TO _secret; -- '",
+      leadingSpace: 'ALTER TABLE items RENAME TO " _secret"',
+      singleQuoted: "ALTER TABLE items RENAME TO '_secret'",
+    };
+    var results = {};
+    for (var k in attempts) {
+      try {
+        db.execute(attempts[k]);
+        results[k] = 'ALLOWED';
+      } catch (e) {
+        results[k] = 'REJECTED';
+      }
+    }
+    var tables = db.query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").rows.map(function (r) { return r.name; });
+    db.close();
+    return { status: 200, headers: [['Content-Type', 'application/json']], body: JSON.stringify({ results: results, tables: tables }) };
+  }
+  return { status: 404, body: 'not found' };
+}
+`,
+  }, 'sql-desync-and-fe-htaccess');
+
+  const res = runRunner(root, {
+    path: '/api/sql-audit',
+    method: 'GET',
+    queryString: '',
+    headers: {},
+    bodyBase64: '',
+    client_ip: '127.0.0.1',
+  });
+  assert.equal(res.status, 200, res.bodyText);
+  const data = JSON.parse(res.bodyText);
+  assert.deepEqual(data.results, {
+    dollarIdent: 'REJECTED',
+    leadingSpace: 'REJECTED',
+    singleQuoted: 'REJECTED',
+  });
+  assert.deepEqual(data.tables, ['items']);
+
+  // Also verify frontendRoot/.htaccess blocks requests before PHP front-controller fallback.
+  const phpRoot = makeBackendFixture(t, {
+    'manifest.json': JSON.stringify({
+      engine: 2,
+      id: 'fe-htaccess-front-deny',
+      name: 'FE Htaccess Front Deny',
+      version: '1.0.0',
+      main: 'public/index.php',
+      frontendRoot: 'public',
+      backend: {runtime: 'php', entry: 'public/index.php', mode: 'ssr', routes: ['/']},
+    }),
+    'public/.htaccess': 'RewriteEngine On\nRewriteRule ^admin - [F]\n',
+    'public/index.php': '<?php echo "FRONT";',
+  }, 'fe-htaccess-front-deny');
+  const blocked = runRunner(phpRoot, {
+    path: '/admin/panel',
+    method: 'GET',
+    queryString: '',
+    headers: {},
+    bodyBase64: '',
+    client_ip: '127.0.0.1',
+  });
+  assert.equal(blocked.status, 403, blocked.bodyText);
+});

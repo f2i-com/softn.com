@@ -311,9 +311,13 @@ final class Request
     {
         $r = new self();
         $r->method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
-        $uri = $_SERVER['REQUEST_URI'] ?? '/';
-        $path = parse_url($uri, PHP_URL_PATH);
-        $path = is_string($path) ? rawurldecode($path) : '/';
+        $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+        $rawPath = explode('#', explode('?', $uri, 2)[0], 2)[0];
+        if (str_starts_with($rawPath, '//')) {
+            // Avoid PHP parse_url('//host/path') scheme-relative confusion: keep leading slash literal.
+            $rawPath = '/' . ltrim($rawPath, '/');
+        }
+        $path = $rawPath !== '' ? rawurldecode($rawPath) : '/';
         // Served as /api/... on the site and as /... when the script is the
         // document root of its own host; both are accepted.
         $path = preg_replace('#^/api(?=/|$)#', '', $path) ?? $path;
@@ -1101,7 +1105,7 @@ final class Response
             $multi = in_array(strtolower($k), ['set-cookie', 'link', 'vary', 'www-authenticate'], true);
             header("$k: $v", !$multi);
         }
-        if ($this->status === 304) return;
+        if ($this->status === 204 || $this->status === 304) return;
         // HEAD is GET without the content: the same status and headers,
         // Content-Length included, since the length is what HEAD is usually
         // asked for. Apache and nginx would discard the content themselves;

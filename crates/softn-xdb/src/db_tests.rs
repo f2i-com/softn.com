@@ -1444,3 +1444,85 @@ fn a_removal_inside_a_batch_is_saved_with_the_batch() {
     assert_eq!(rows.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), vec!["c", "d"]);
     assert_eq!(replica, rows);
 }
+
+#[test]
+fn restore_rejects_snapshot_with_malicious_trigger_and_preserves_live_db() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut source = database(&dir, "crafted.sqlite");
+    source.upsert_record(note("evil", "from backup")).unwrap();
+    source
+        .conn
+        .execute_batch(
+            "CREATE TRIGGER evil_trigger AFTER INSERT ON records BEGIN SELECT 1; END;",
+        )
+        .unwrap();
+    let crafted_path = dir.path().join("crafted-export.sqlite");
+    source.export_to_file(&crafted_path).unwrap();
+
+    let mut live = database(&dir, "live.sqlite");
+    live.upsert_record(note("safe", "original")).unwrap();
+    let err = live.replace_from_file(&crafted_path).unwrap_err();
+    assert!(
+        err.to_string().contains("Unsupported SQLite schema object"),
+        "expected schema object rejection, got: {err}"
+    );
+    assert_eq!(live_ids(&live, "notes"), vec!["safe"]);
+}
+
+#[test]
+fn clear_collection_inside_batch_does_not_resurrect_crdt_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(&dir, "batch-clear.sqlite");
+    db.with_batch(|db| {
+        db.upsert_record(note("a", "first"))?;
+        db.clear_collection("notes")?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(live_ids(&db, "notes").is_empty());
+    assert!(!db.has_doc("notes").unwrap());
+    // Reopening from disk confirms no resurrected CRDT state row.
+    drop(db);
+    let reopened = database(&dir, "batch-clear.sqlite");
+    assert!(live_ids(&reopened, "notes").is_empty());
+    assert!(!reopened.has_doc("notes").unwrap());
+}
+
+#[test]
+fn empty_remote_update_for_unknown_collection_creates_no_doc_or_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(&dir, "empty-remote.sqlite");
+    let empty_update = Doc::new()
+        .transact()
+        .encode_state_as_update_v1(&yrs::StateVector::default());
+    let applied = db.apply_remote_update("ghost_collection", &empty_update).unwrap();
+    assert!(applied.is_empty());
+    assert!(!db.has_doc("ghost_collection").unwrap());
+}
+
+#[test]
+fn untrusted_backup_rejects_vertical_tab_virtual_table_ddl() {
+    assert_eq!(
+        XdbDatabase::normalize_sql_prefix("CREATE\x0bVIRTUAL\x0bTABLE evil_fts"),
+        "CREATE VIRTUAL TABLE EVIL_FTS"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let crafted_path = dir.path().join("vtab-ff.sqlite");
+    let conn = rusqlite::Connection::open(&crafted_path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE records (id TEXT PRIMARY KEY, collection TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0);
+         CREATE\x0cVIRTUAL\x0cTABLE evil_fts USING fts5(content);",
+    )
+    .unwrap();
+    drop(conn);
+
+    let mut live = database(&dir, "live-vtab.sqlite");
+    live.upsert_record(note("safe", "original")).unwrap();
+    let err = live.replace_from_file(&crafted_path).unwrap_err();
+    assert!(
+        err.to_string().contains("Unsupported table definition"),
+        "expected virtual table rejection, got: {err}"
+    );
+    assert_eq!(live_ids(&live, "notes"), vec!["safe"]);
+}

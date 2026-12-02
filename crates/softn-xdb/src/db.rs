@@ -3,6 +3,7 @@
 
 use rusqlite::{
     backup::{Backup, StepResult, NO_PROGRESS},
+    config::DbConfig,
     params, Connection, OpenFlags, OptionalExtension, MAIN_DB,
 };
 use serde::{Deserialize, Serialize};
@@ -37,11 +38,11 @@ pub type DbResult<T> = Result<T, DbError>;
 /// resets of a collection may reach. Past it the next epoch would run past SQLite's integer
 /// (stored as a negative number, read back as 0) and past what the page reads exactly as a
 /// number. One reset at a time, no collection comes near it.
-const MAX_EPOCH: u64 = 1 << 53;
+pub(crate) const MAX_EPOCH: u64 = 1 << 53;
 
 /// How far past this node's epoch of a collection a peer's reset may name. Honest peers'
 /// epochs differ by the resets one of them missed while away.
-const MAX_EPOCH_STEP: u64 = 1 << 20;
+pub(crate) const MAX_EPOCH_STEP: u64 = 1 << 20;
 
 /// The longest id a page may give a record it creates (`create_record_with_id`), in bytes:
 /// what server sync carries (`sync-protocol.json` `maxIdBytes`).
@@ -168,7 +169,10 @@ pub struct XdbDatabase {
 /// snapshot on disk, which is behind by exactly these.
 #[derive(Default)]
 struct Batch {
-    pending: HashMap<String, Vec<Vec<u8>>>,
+    /// Per-collection log of batched operations: `Some(update)` appends a CRDT
+    /// update, while `None` records a `clear_collection` reset so nested
+    /// savepoint rollbacks can undo a clear in O(1) via `truncate`.
+    pending: HashMap<String, Vec<Option<Vec<u8>>>>,
 }
 
 impl Batch {
@@ -327,14 +331,109 @@ impl XdbDatabase {
         result
     }
 
+    fn normalize_sql_prefix(sql: &str) -> String {
+        let bytes = sql.as_bytes();
+        let mut out = String::with_capacity(sql.len().min(64));
+        let mut i = 0usize;
+        let mut last_ws = true;
+        while i < bytes.len() && out.len() < 48 {
+            let b = bytes[i];
+            if b == b'-' && i + 1 < bytes.len() && bytes[i + 1] == b'-' {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                if !last_ws {
+                    out.push(' ');
+                    last_ws = true;
+                }
+                continue;
+            }
+            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+                if !last_ws {
+                    out.push(' ');
+                    last_ws = true;
+                }
+                continue;
+            }
+            // SQLite treats vertical tab (0x0B) as SQL whitespace (`sqlite3CtypeMap[0x0b] == 0x01`),
+            // unlike Rust's `u8::is_ascii_whitespace()`.
+            if b.is_ascii_whitespace() || b == 0x0b {
+                if !last_ws {
+                    out.push(' ');
+                    last_ws = true;
+                }
+                i += 1;
+                continue;
+            }
+            if b.is_ascii() {
+                out.push((b as char).to_ascii_uppercase());
+                last_ws = false;
+                i += 1;
+            } else {
+                let ch = sql[i..].chars().next().unwrap();
+                out.push(ch);
+                last_ws = false;
+                i += ch.len_utf8();
+            }
+        }
+        out
+    }
+
+    /// Open an untrusted SQLite snapshot strictly read-only with SQLite's
+    /// defensive mode and `trusted_schema = OFF`, and reject any non-data
+    /// schema objects (triggers, views, or virtual tables) before reading rows.
+    pub(crate) fn open_untrusted_readonly(source_path: &PathBuf) -> DbResult<Connection> {
+        let source = Connection::open_with_flags(source_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        source.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+        source.execute_batch("PRAGMA trusted_schema = OFF;")?;
+        {
+            let mut stmt = source.prepare(
+                "SELECT type, name, COALESCE(sql, '') FROM sqlite_master",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            for entry in rows {
+                let (obj_type, obj_name, sql) = entry?;
+                let ty = obj_type.to_ascii_lowercase();
+                if ty != "table" && ty != "index" {
+                    return Err(DbError::InvalidOperation(format!(
+                        "Unsupported SQLite schema object '{obj_type}' ('{obj_name}') in snapshot"
+                    )));
+                }
+                if ty == "table" {
+                    let norm = Self::normalize_sql_prefix(&sql);
+                    if norm.starts_with("CREATE VIRTUAL TABLE")
+                        || (!sql.trim().is_empty() && !norm.starts_with("CREATE TABLE "))
+                    {
+                        return Err(DbError::InvalidOperation(format!(
+                            "Unsupported table definition '{obj_name}' in snapshot"
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(source)
+    }
+
     fn replace_from_file_staged(
         &mut self,
         source_path: &PathBuf,
         staging_path: &PathBuf,
         prepare: impl FnOnce(&Connection) -> DbResult<()>,
     ) -> DbResult<()> {
-        let source = Connection::open_with_flags(source_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        // Hold one read snapshot through validation and copy.
+        let source = Self::open_untrusted_readonly(source_path)?;
+        // Hold one read snapshot through validation and logical row copy.
         source.execute_batch("BEGIN")?;
         let integrity: String = source.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
         if integrity != "ok" {
@@ -343,54 +442,55 @@ impl XdbDatabase {
             )));
         }
         // The core tables every supported snapshot revision has; newer tables
-        // (collection_epochs) are added by the staging migration below.
+        // (collection_epochs) are copied when present and initialized cleanly.
+        let source_tables = Self::table_names(&source)?;
         for table in ["records", "crdt_state", "sync_log"] {
-            if !Self::table_names(&source)?.iter().any(|t| t == table) {
+            if !source_tables.iter().any(|t| t == table) {
                 return Err(DbError::InvalidOperation(format!(
                     "Unsupported snapshot: missing table '{table}'"
                 )));
             }
         }
+        let has_epochs = source_tables.iter().any(|t| t == "collection_epochs");
 
-        // 1. Copy the immutable source into a private staging database.
-        let mut staging = Connection::open(staging_path)?;
-        {
-            let backup = Backup::new(&source, &mut staging)?;
-            if backup.step(-1)? != StepResult::Done {
-                return Err(DbError::InvalidOperation(
-                    "Snapshot is busy; try importing again".into(),
-                ));
-            }
-        }
-        drop(source);
-
-        // 2. Migrate the staging copy forward and validate it completely.
+        // 1. Initialize a clean staging database with ONLY our trusted schema,
+        //    then copy validated rows logically via parameterized INSERTs so
+        //    attacker-controlled triggers, views, indexes, or extra tables can
+        //    never enter staging or the live database.
+        let staging = Connection::open(staging_path)?;
         Self::initialize_schema(&staging)?;
-        let tables = Self::table_names(&staging)?;
-        for table in Self::REQUIRED_TABLES {
-            if !tables.iter().any(|t| t == table) {
-                return Err(DbError::InvalidOperation(format!(
-                    "Snapshot migration did not produce table '{table}'"
-                )));
+        staging.execute_batch("BEGIN IMMEDIATE")?;
+
+        {
+            let mut src_records = source.prepare(
+                "SELECT id, collection, data, created_at, updated_at, deleted FROM records",
+            )?;
+            let mut dst_records = staging.prepare(
+                "INSERT INTO records (id, collection, data, created_at, updated_at, deleted) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            let mut rows = src_records.query([])?;
+            while let Some(row) = rows.next()? {
+                let record = record_from_row(row)?;
+                let raw_data: String = row.get(2)?;
+                let deleted: i64 = row.get(5)?;
+                dst_records.execute(params![
+                    &record.id,
+                    &record.collection,
+                    &raw_data,
+                    &record.created_at,
+                    &record.updated_at,
+                    deleted
+                ])?;
             }
         }
-        staging.prepare(
-            "SELECT id, collection, data, created_at, updated_at, deleted FROM records LIMIT 0",
-        )?;
-        staging.prepare("SELECT collection, state_vector, doc_state FROM crdt_state LIMIT 0")?;
-        staging.prepare(
-            "SELECT id, peer_id, collection, timestamp, update_data FROM sync_log LIMIT 0",
-        )?;
-        staging.prepare("SELECT collection, epoch, origin, reset_at FROM collection_epochs LIMIT 0")?;
+
         {
-            let mut records = staging
-                .prepare("SELECT id, collection, data, created_at, updated_at, deleted FROM records")?;
-            for record in records.query_map([], record_from_row)? {
-                record?;
-            }
-            let mut states =
-                staging.prepare("SELECT collection, state_vector, doc_state FROM crdt_state")?;
-            let snapshots = states.query_map([], |row| {
+            let mut src_states =
+                source.prepare("SELECT collection, state_vector, doc_state FROM crdt_state")?;
+            let mut dst_states = staging.prepare(
+                "INSERT INTO crdt_state (collection, state_vector, doc_state) VALUES (?1, ?2, ?3)",
+            )?;
+            let snapshots = src_states.query_map([], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, Vec<u8>>(1)?,
@@ -408,13 +508,67 @@ impl XdbDatabase {
                     .apply_update(update)
                     .map_err(|e| DbError::Crdt(e.to_string()))?;
                 Self::records_from_doc(&collection, &doc)?;
+                dst_states.execute(params![&collection, &state_vector, &doc_state])?;
             }
         }
-        // A snapshot's epochs become this database's. One past MAX_EPOCH (from a build
-        // before the cap, or a made file) is brought down to it rather than refused: a
-        // refused snapshot left a journaled restore that could neither complete nor roll
-        // back. (A negative one, which a wrap under that build stored, already reads as 0.)
-        staging.execute("UPDATE collection_epochs SET epoch = ?1 WHERE epoch > ?1", params![MAX_EPOCH as i64])?;
+
+        {
+            let mut src_log = source.prepare(
+                "SELECT id, peer_id, collection, timestamp, update_data FROM sync_log",
+            )?;
+            let mut dst_log = staging.prepare(
+                "INSERT INTO sync_log (id, peer_id, collection, timestamp, update_data) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            let log_rows = src_log.query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Vec<u8>>(4)?,
+                ))
+            })?;
+            for row in log_rows {
+                let (id, peer_id, collection, timestamp, update_data) = row?;
+                dst_log.execute(params![id, &peer_id, &collection, &timestamp, &update_data])?;
+            }
+        }
+
+        if has_epochs {
+            let mut src_epochs = source
+                .prepare("SELECT collection, epoch, origin, reset_at FROM collection_epochs")?;
+            let mut dst_epochs = staging.prepare(
+                "INSERT INTO collection_epochs (collection, epoch, origin, reset_at) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            let epoch_rows = src_epochs.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })?;
+            for row in epoch_rows {
+                let (collection, epoch, origin, reset_at) = row?;
+                // Clamp epochs past MAX_EPOCH (e.g. from older builds or crafted
+                // files) rather than refusing; negative values already read as 0.
+                let clamped_epoch = epoch.min(MAX_EPOCH as i64);
+                dst_epochs.execute(params![&collection, clamped_epoch, &origin, &reset_at])?;
+            }
+        }
+
+        staging.execute_batch("COMMIT")?;
+        drop(source);
+
+        // 2. Verify all required tables exist on the staging copy.
+        let tables = Self::table_names(&staging)?;
+        for table in Self::REQUIRED_TABLES {
+            if !tables.iter().any(|t| t == table) {
+                return Err(DbError::InvalidOperation(format!(
+                    "Snapshot migration did not produce table '{table}'"
+                )));
+            }
+        }
 
         // 3. The caller's preparation (reset epochs for an authoritative
         //    restore) is written into the staging copy and re-validated, so
@@ -471,7 +625,7 @@ impl XdbDatabase {
         source_path: &PathBuf,
     ) -> DbResult<AuthoritativeRestorePlan> {
         self.require_distinct_path(source_path)?;
-        let source = Connection::open_with_flags(source_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let source = Self::open_untrusted_readonly(source_path)?;
         let snapshot = Self::catalog_of(&source)?;
         drop(source);
         let before = self.catalog()?;
@@ -678,12 +832,25 @@ impl XdbDatabase {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.with_transaction(|this| {
                 let result = f(this)?;
-                let touched: Vec<String> = this
+                let touched: Vec<(String, bool)> = this
                     .batch
                     .as_ref()
-                    .map(|batch| batch.pending.keys().cloned().collect())
+                    .map(|batch| {
+                        batch
+                            .pending
+                            .iter()
+                            .map(|(collection, ops)| {
+                                // Skip saving CRDT state when the last batched op was a clear.
+                                let cleared_only = matches!(ops.last(), Some(None));
+                                (collection.clone(), cleared_only)
+                            })
+                            .collect()
+                    })
                     .unwrap_or_default();
-                for collection in touched {
+                for (collection, cleared_only) in touched {
+                    if cleared_only {
+                        continue;
+                    }
                     // Loaded again, with what the batch wrote, if a rollback dropped it.
                     this.get_or_create_doc(&collection)?;
                     if let Some(doc) = this.docs.get(&collection) {
@@ -722,7 +889,7 @@ impl XdbDatabase {
                 .pending
                 .entry(collection.to_string())
                 .or_default()
-                .push(update.to_vec());
+                .push(Some(update.to_vec()));
             return Ok(());
         }
         if let Some(doc) = self.docs.get(collection) {
@@ -763,35 +930,48 @@ impl XdbDatabase {
         if !self.docs.contains_key(collection) {
             let doc = Doc::new();
 
-            // Try to load existing CRDT state
-            let state: Option<Vec<u8>> = self
-                .conn
-                .query_row(
-                    "SELECT doc_state FROM crdt_state WHERE collection = ?1",
-                    params![collection],
-                    |row| row.get(0),
-                )
-                .optional()?;
+            let batch_ops = self
+                .batch
+                .as_ref()
+                .and_then(|batch| batch.pending.get(collection));
+            let cleared_in_batch = batch_ops
+                .and_then(|ops| ops.iter().rposition(Option::is_none));
 
-            if let Some(state_bytes) = state {
-                let update = Update::decode_v1(&state_bytes).map_err(|e| {
-                    DbError::Crdt(format!("Invalid saved CRDT state for {collection}: {e}"))
-                })?;
-                let mut txn = doc.transact_mut();
-                txn.apply_update(update)
-                    .map_err(|e| DbError::Crdt(e.to_string()))?;
+            if cleared_in_batch.is_none() {
+                // Try to load existing CRDT state
+                let state: Option<Vec<u8>> = self
+                    .conn
+                    .query_row(
+                        "SELECT doc_state FROM crdt_state WHERE collection = ?1",
+                        params![collection],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+
+                if let Some(state_bytes) = state {
+                    let update = Update::decode_v1(&state_bytes).map_err(|e| {
+                        DbError::Crdt(format!("Invalid saved CRDT state for {collection}: {e}"))
+                    })?;
+                    let mut txn = doc.transact_mut();
+                    txn.apply_update(update)
+                        .map_err(|e| DbError::Crdt(e.to_string()))?;
+                }
             }
 
             // Inside a batch the snapshot on disk is behind by what the
             // batch has written so far (with_batch). A document dropped by
-            // a rollback gets those writes back here.
-            if let Some(updates) = self.batch.as_ref().and_then(|batch| batch.pending.get(collection)) {
-                let mut txn = doc.transact_mut();
-                for bytes in updates {
-                    let update = Update::decode_v1(bytes)
-                        .map_err(|e| DbError::Crdt(format!("Invalid batched update for {collection}: {e}")))?;
-                    txn.apply_update(update)
-                        .map_err(|e| DbError::Crdt(e.to_string()))?;
+            // a rollback gets those writes back here (after the last clear).
+            if let Some(ops) = batch_ops {
+                let start = cleared_in_batch.map_or(0, |idx| idx + 1);
+                if start < ops.len() {
+                    let mut txn = doc.transact_mut();
+                    for bytes in ops[start..].iter().flatten() {
+                        let update = Update::decode_v1(bytes).map_err(|e| {
+                            DbError::Crdt(format!("Invalid batched update for {collection}: {e}"))
+                        })?;
+                        txn.apply_update(update)
+                            .map_err(|e| DbError::Crdt(e.to_string()))?;
+                    }
                 }
             }
 
@@ -1578,7 +1758,12 @@ impl XdbDatabase {
         // of re-upserting the whole collection. A duplicate delivery changes
         // no key and therefore writes nothing. A key the update took out of
         // the map is a record the peer removed for good (`remove_records`).
-        let (updated_records, removed): (Vec<Record>, Vec<String>) = {
+        //
+        // If this node does not yet hold the collection, apply onto a temporary
+        // Doc first so empty/no-op updates for unknown collections cannot leak
+        // unbounded empty docs into memory or `crdt_state`.
+        let already_held = self.has_doc(collection)?;
+        let (updated_records, removed): (Vec<Record>, Vec<String>) = if already_held {
             let doc = self.get_or_create_doc(collection)?;
             let changed: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
             let map = doc.get_or_insert_map("records");
@@ -1613,6 +1798,44 @@ impl XdbDatabase {
                     None => keys.iter().cloned().collect(),
                 }
             };
+            (records, removed)
+        } else {
+            let temp_doc = Doc::new();
+            let changed: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+            let map = temp_doc.get_or_insert_map("records");
+            let sink = changed.clone();
+            let subscription = map.observe(move |txn, event| {
+                if let Ok(mut keys) = sink.lock() {
+                    for key in event.keys(txn).keys() {
+                        keys.insert(key.to_string());
+                    }
+                }
+            });
+            {
+                let mut txn = temp_doc.transact_mut();
+                txn.apply_update(update)
+                    .map_err(|e| DbError::Crdt(e.to_string()))?;
+            }
+            drop(subscription);
+
+            let keys = changed
+                .lock()
+                .map(|k| k.clone())
+                .unwrap_or_default();
+            let records = Self::records_from_doc_keys(collection, &temp_doc, &keys)?;
+            let removed: Vec<String> = if records.len() == keys.len() {
+                Vec::new()
+            } else {
+                let txn = temp_doc.transact();
+                match txn.get_map("records") {
+                    Some(map) => keys.iter().filter(|key| map.get(&txn, key.as_str()).is_none()).cloned().collect(),
+                    None => keys.iter().cloned().collect(),
+                }
+            };
+            if records.is_empty() && removed.is_empty() {
+                return Ok(Vec::new());
+            }
+            self.docs.insert(collection.to_string(), temp_doc);
             (records, removed)
         };
 
@@ -1748,18 +1971,27 @@ impl XdbDatabase {
         Ok(records)
     }
 
+    /// Whether this database holds a CRDT document for `collection` in memory
+    /// or persisted in `crdt_state`.
+    pub fn has_doc(&self, collection: &str) -> DbResult<bool> {
+        Ok(self.docs.contains_key(collection)
+            || self
+                .conn
+                .query_row(
+                    "SELECT 1 FROM crdt_state WHERE collection = ?1",
+                    params![collection],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some())
+    }
+
     /// The collection's document when this database has one, in memory or saved; None for
     /// a collection it has never held. Asking about a collection makes none: a peer names
     /// any collection it likes (up to 200 an announcement), and each name it asked after was
     /// a document made and kept in memory for as long as the database was open.
     fn held_doc(&mut self, collection: &str) -> DbResult<Option<&mut Doc>> {
-        let held = self.docs.contains_key(collection)
-            || self
-                .conn
-                .query_row("SELECT 1 FROM crdt_state WHERE collection = ?1", params![collection], |_| Ok(()))
-                .optional()?
-                .is_some();
-        if !held {
+        if !self.has_doc(collection)? {
             return Ok(None);
         }
         self.get_or_create_doc(collection).map(Some)
@@ -1811,8 +2043,16 @@ impl XdbDatabase {
             "DELETE FROM crdt_state WHERE collection = ?1",
             params![collection],
         )?;
-        // Reset the in-memory CRDT doc
+        // Reset the in-memory CRDT doc and record a clear marker if inside a batch
+        // so committing the batch will not replay pre-clear updates back to disk.
         self.docs.remove(collection);
+        if let Some(batch) = self.batch.as_mut() {
+            batch
+                .pending
+                .entry(collection.to_string())
+                .or_default()
+                .push(None);
+        }
         Ok(())
     }
 

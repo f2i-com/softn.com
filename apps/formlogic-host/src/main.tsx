@@ -7,6 +7,7 @@ import { declaredThemeMode } from './appTheme';
 import { installAppStorage, storageLimits, STORAGE_LIMITS, STORAGE_PROTOCOL } from './storage';
 import { grantedPermissions, type FramePermissions } from './permissions';
 import { createBackendQueue, BACKEND_UNREADABLE } from './backendQueue';
+import { frameBackendCall } from './containerBridge';
 import { acceptEngine, acceptZippAddress, acceptZippBytes, bundleLanguages, documentEngines, readyEngines, requireBundleLanguages, requireEngineLanguages, servableEngines, zippIdentities } from './engineInit';
 import { createNativeNetFetch } from './nativeFetch';
 import { zippDirectory } from './framePolicy';
@@ -73,6 +74,9 @@ function backendCall(action: string, input: Record<string, unknown>): Promise<un
   if (!port || terminated) return Promise.resolve({ error: 'The app is not connected to its backend yet.' });
   return calls.call(action, input);
 }
+// Guest-facing backendCall enforces the same strict allowlist as the v2 web frame so classic v1
+// apps cannot invoke reserved internal frame actions (`nativeStorage`, `containerHttp`, etc.).
+const guestBackendCall = frameBackendCall(backendCall, { allowOfferBundle: false, allowOfferStatus: false });
 function terminate(): void {
   if (terminated) return;
   terminated = true;
@@ -250,9 +254,11 @@ window.addEventListener('message', async event => {
     // A newer version of the app, told apart by its type before anything is read as an answer:
     // its id is the parent's own, and may be a number one of the frame's calls has.
     if (event.data?.type === 'formlogic:update') { updates.receive(event.data); return; }
-    if (event.data?.type === 'formlogic:navigate' && typeof event.data.to === 'string') {
-      if (navigatePlace) navigatePlace(event.data.to);
-      else navigateWhenOpen = event.data.to;
+    if (event.data?.type === 'formlogic:navigate') {
+      if (typeof event.data.to === 'string') {
+        if (navigatePlace) navigatePlace(event.data.to);
+        else navigateWhenOpen = event.data.to;
+      }
       return;
     }
     if (event.data?.type !== undefined) return;
@@ -415,7 +421,7 @@ window.addEventListener('message', async event => {
           onPageChange={name => { if (shown === page) { section = name; tellPlace(); } }}
           permissionConfig={framePermissions} scriptExecutionMode="main"
           assetResolver={resolveAsset} functions={{asset: (...args: unknown[]) => resolveAsset(String(args[0] ?? ""))}}
-          backendCall={backendCall} netFetchHandler={netFetchHandler}
+          backendCall={guestBackendCall} netFetchHandler={netFetchHandler}
           importResolver={page.imports}
           // Before its first page is drawn the app has not opened; after it, it is drawn and
           // what went wrong shows inside it.
@@ -535,4 +541,4 @@ window.addEventListener('message', async event => {
 // Uint8Array or an ArrayBuffer) as well as base64 text, in `init.assets` and in an update's `assets`,
 // file by file, so a parent need not turn its files into text and back. Either way the page is given
 // `blob:` addresses (media.ts). A parent that reads none sends text, which works as it always did.
-parent.postMessage({ type: 'formlogic:ready', nativeProtocol: 1, storageProtocol: STORAGE_PROTOCOL, zipp: identities['zipp-web-python'], engines: readyEngines(served, identities), shown: 1, zippGlue: 1, zippGlueExports: ZIPP_GLUE_EXPORTS, update: 1, places: 1, links: 1, mediaBytes: 1 }, '*');
+parent.postMessage({ type: 'formlogic:ready', nativeProtocol: 1, storageProtocol: STORAGE_PROTOCOL, zipp: identities['zipp-web-python'], engines: readyEngines(served, identities), shown: 1, zippGlue: 1, zippGlueExports: ZIPP_GLUE_EXPORTS, update: 1, places: 1, navigate: 1, links: 1, mediaBytes: 1 }, '*');

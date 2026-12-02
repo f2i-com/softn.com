@@ -1,5 +1,5 @@
 import { mountSingleApp } from '@softn/single-shell/mount';
-import type { ConfigSource } from '@softn/single-shell/load';
+import type { ConfigSource } from '@softn/single-shell/loadContainer';
 import '@softn/single-shell/style.css';
 
 /**

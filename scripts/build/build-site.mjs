@@ -1055,6 +1055,10 @@ for (const app of APPS) {
     containerMountUrl: mountChunkName ? `${sharedBase}${mountChunkName}` : null,
   };
   fs.writeFileSync(path.join(outDir, PLAY.into, 'runtime-manifest.json'), JSON.stringify(playRuntimeManifest) + '\n');
+  // Strip Vite build manifests from the assembled site root so workspace paths aren't deployed.
+  for (const sub of ['', ...APPS.map((app) => app.into), PLAY.into]) {
+    fs.rmSync(path.join(outDir, sub, '.vite'), { recursive: true, force: true });
+  }
   console.log(`\nWhat the site and its four apps built, once: ${kept.names.length} files in ${SHARED_ASSETS} (the builds held ${kept.copies} between them)`);
   console.log(`The web container's ${runtime.files.length} files, once: ${runtime.url}`);
 }

@@ -647,14 +647,14 @@ async function renderV2ContainerHeadless(
   host.style.cssText = 'position:fixed;left:-99999px;top:0;width:1024px;height:768px;pointer-events:none;';
   document.body.appendChild(host);
   try {
-    const { mountSoftNContainer } = await import('@softn/container');
+    const { mountSoftNContainer } = await import('@softn/container/mount');
     const isNode = typeof process !== 'undefined' && typeof (process as { versions?: { node?: string } }).versions?.node === 'string';
     const handle = await mountSoftNContainer(host, {
       source: await webPreviewEntries(containerSource(files)),
       // In a browser, the build's own folder and core's engine for the Python tiers; under Node
       // (the agent's tests) the container finds its package's files itself.
       ...(isNode ? {} : hostedContainerOptions()),
-      isolation: 'inline',
+      isolation: isNode ? 'inline' : 'worker',
       persistStorage: false,
       permissionMode: 'deny',
       onConsole: (level, line) => {

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { zipSync, strToU8 } from 'fflate';
-import { generateLeastPrivilegeManifest, parseArgs, validatePackageId } from './pack-apk.mjs';
+import { generateLeastPrivilegeManifest, inspectSoftnBundle, parseArgs, validatePackageId } from './pack-apk.mjs';
 import {
   ensureAndroidWebView,
   extractVerifiedAndroidWebView,
@@ -220,4 +220,29 @@ test('manifest generator blocks XML comment injection, enforces cleartext=false,
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
+});
+
+test('inspectSoftnBundle normalizes ./ archive prefixes and falls back to manifest.permissions', () => {
+  const prefixedZip = zipSync({
+    './manifest.json': strToU8(JSON.stringify({ id: 'prefixed-app', name: 'Prefixed App', version: '2.0.0' })),
+    '././permission.json': strToU8(
+      JSON.stringify({ permissions: { camera: { enabled: true }, net: { enabled: true } } })
+    ),
+  });
+  const prefixed = inspectSoftnBundle(prefixedZip, 'fallback');
+  assert.equal(prefixed.name, 'Prefixed App');
+  assert.equal(prefixed.version, '2.0.0');
+  assert.deepEqual(prefixed.capabilities.sort(), ['camera', 'net']);
+
+  const legacyZip = zipSync({
+    'manifest.json': strToU8(
+      JSON.stringify({
+        id: 'legacy-app',
+        name: 'Legacy App',
+        permissions: { haptics: { enabled: true } },
+      })
+    ),
+  });
+  const legacy = inspectSoftnBundle(legacyZip, 'fallback');
+  assert.deepEqual(legacy.capabilities, ['haptics']);
 });

@@ -6,7 +6,7 @@
  * cookie-gated answers from the server and a redeployed application is seen on
  * the next visit. Paths are taken from the registration scope, so a deployment
  * under a sub-directory works unchanged. Bump VERSION when this file changes. */
-var VERSION = 'softn-serve-sw-5';
+var VERSION = 'softn-serve-sw-6';
 var base = new URL(self.registration.scope).pathname;
 var CACHE_NAME = base === '/' ? VERSION : VERSION + ':' + base;
 
@@ -26,7 +26,6 @@ var precache = [
   base + 'pwa-icons/icon-512.png',
   base + 'pwa-icons/icon-maskable-512.png',
   base + 'apple-touch-icon.png',
-  base + 'share.png',
 ];
 
 function isOwnStaleCache(key) {
@@ -100,10 +99,12 @@ self.addEventListener('fetch', function (event) {
       fetch(request).then(function (response) {
         if (response.ok) {
           var copy = response.clone();
-          cacheableAsset(url.pathname, copy).then(function (ok) {
-            if (!ok) return;
-            caches.open(CACHE_NAME).then(function (cache) { return cache.put(request, copy); }).catch(function () {});
-          });
+          event.waitUntil(
+            cacheableAsset(url.pathname, copy).then(function (ok) {
+              if (!ok) return;
+              return caches.open(CACHE_NAME).then(function (cache) { return cache.put(request, copy); });
+            }).catch(function () {})
+          );
         }
         return response;
       }).catch(function (error) {
@@ -124,10 +125,12 @@ self.addEventListener('fetch', function (event) {
         return fetch(request).then(function (response) {
           if (response.ok) {
             var copy = response.clone();
-            cacheableAsset(url.pathname, copy).then(function (ok) {
-              if (!ok) return;
-              caches.open(CACHE_NAME).then(function (cache) { return cache.put(request, copy); }).catch(function () {});
-            });
+            event.waitUntil(
+              cacheableAsset(url.pathname, copy).then(function (ok) {
+                if (!ok) return;
+                return caches.open(CACHE_NAME).then(function (cache) { return cache.put(request, copy); });
+              }).catch(function () {})
+            );
           }
           return response;
         });

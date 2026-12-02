@@ -19,7 +19,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { LoadedXdbBindings } from '@softn/container';
 
 const xdb = vi.hoisted(() => ({ bindings: null as LoadedXdbBindings | null }));
-vi.mock('@softn/container', () => ({ loadXdbWasm: async () => xdb.bindings }));
+vi.mock('@softn/container/backend', () => ({ loadXdbWasm: async () => xdb.bindings }));
 
 import { SqliteDatabaseAdmin } from '../src/SqliteDatabaseAdmin';
 import { SqliteSession, type ProjectSqliteDatabase } from '../src/sqliteDatabase';

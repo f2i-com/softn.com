@@ -38,10 +38,9 @@ export default defineConfig({
     // What runs as script: this deployment's files only (scripts/build/script-policy.mjs).
     scriptPolicyPlugin(),
     // public/demos/ is the dev server's launcher catalogue; a build carries none.
-    // Nor public/business-demos/, a local folder of bundles (ignored by git) that
-    // examples/modula-suite and scripts/demos/manage-data.mjs read from the
-    // checkout: nothing the runtime serves asks for it, and where it exists a
-    // build carried its 7 MB of bundles to /web/business-demos/.
+    // Nor public/business-demos/, an optional local folder of bundles (ignored by git)
+    // that scripts/demos/manage-data.mjs may read from the checkout: nothing the runtime
+    // serves asks for it, and where it exists a build carried its bundles to /web/business-demos/.
     devOnlyPublicPlugin(['demos', 'business-demos']),
     softnPwa({
       registerType: 'autoUpdate',
@@ -78,7 +77,11 @@ export default defineConfig({
       workbox: {
         classicRoots: ['src/components/UiAppSurface.tsx', 'src/lib/offlineInstall.ts'],
         classicRuntime: true,
-        classicSharedRoots: ['../../packages/@softn/container/dist/mount.js', '../../packages/@softn/container/dist/index.js'],
+        classicSharedRoots: [
+          '../../packages/@softn/container/dist/mount.js',
+          '../../packages/@softn/container/dist/backend.js',
+          '../../packages/@softn/container/dist/runtime-needs.js',
+        ],
         // Every document the worker serves gets the isolation headers, from
         // the precache as much as from the network — see public/coi.js.
         importScripts: ['coi.js'],

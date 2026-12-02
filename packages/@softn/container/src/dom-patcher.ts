@@ -371,6 +371,8 @@ export class HostDomPatcher {
   private readonly budget: EmbedBudget;
   /** Checks whether a host-registered `softn-artifact:<id>` exists for this container. */
   private readonly hasArtifact?: (id: string) => boolean;
+  /** Host-supplied runtime asset base URL for lazy UI extension engines (never guest-controlled). */
+  private readonly runtimeUrl?: string;
   /** The frames the app's page has, each with the address the app last asked it for (as written). */
   private readonly frames = new Map<HTMLIFrameElement, string>();
   /** The frames made in the turn being applied: on no page yet, and not ones to let go of for room. */
@@ -420,6 +422,8 @@ export class HostDomPatcher {
     embedBudget?: EmbedBudget;
     /** Checks whether a host-registered `softn-artifact:<id>` exists for this container. */
     hasArtifact?: (id: string) => boolean;
+    /** Host-supplied runtime asset base URL for lazy UI extension engines (never guest-controlled). */
+    runtimeUrl?: string;
     callbacks: DomPatcherCallbacks;
   }) {
     this.viewportEl = params.viewportEl;
@@ -434,6 +438,7 @@ export class HostDomPatcher {
     this.embeds = { frames: params.embeds?.frames === true, apps: params.embeds?.apps === true };
     this.budget = params.embedBudget ?? newEmbedBudget();
     this.hasArtifact = params.hasArtifact;
+    this.runtimeUrl = params.runtimeUrl;
     this.callbacks = params.callbacks;
     if (params.headEl) this.nodes.set(GUEST_HEAD_ID, params.headEl);
 
@@ -443,6 +448,7 @@ export class HostDomPatcher {
 
   updatePermissions(permissions: ContainerPermissions, netGranted: boolean, filesGranted = this.filesGranted): void {
     const netAllowedNow = netGranted && !this.netGranted;
+    const netRevokedNow = !netGranted && this.netGranted;
     this.permissions = permissions;
     this.netGranted = netGranted;
     this.filesGranted = filesGranted;
@@ -451,6 +457,142 @@ export class HostDomPatcher {
     // allowed is emptied, and one asked for before the person said yes is shown now.
     for (const [frame, wanted] of this.frames) this.showFrame(frame, wanted);
     if (netAllowedNow) this.applyRefusedForNet();
+    if (netRevokedNow) this.revokeNetResources();
+  }
+
+  /** Stop all active `<softn-microphone>` elements when `mic` capability is revoked. */
+  stopActiveMicrophones(): void {
+    for (const node of this.nodes.values()) {
+      if (node instanceof Element && node.localName.toLowerCase() === 'softn-microphone') {
+        try {
+          (node as Element & { _stopCapture?: (emit: boolean) => void })._stopCapture?.(false);
+        } catch {
+          // Ignore element teardown errors
+        }
+      }
+    }
+  }
+
+  /** Abort in-flight remote image loads and re-sanitize stylesheets & external media when `net` is revoked. */
+  private revokeNetResources(): void {
+    for (const ac of this.readableAborts.values()) {
+      try {
+        ac.abort();
+      } catch {
+        // Ignore
+      }
+    }
+    this.readableAborts.clear();
+    for (const img of [...this.readableUrls.keys()]) {
+      this.letGoOfReadable(img);
+      img.removeAttribute('src');
+    }
+    // Evict externally fetched images cached for Canvas2D drawImage so revoked `net` takes effect immediately.
+    for (const [name, img] of [...this.imageCache.entries()]) {
+      const bare = name.startsWith('cors:') ? name.slice(5) : name;
+      if (/^(?:https?:)?\/\//i.test(bare.trim()) || /^(?:https?:)?\/\//i.test((img.getAttribute('src') ?? '').trim())) {
+        this.dropImage(name);
+        this.letGoOfReadable(img);
+        try {
+          img.removeAttribute('src');
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    this.inlineStyleCache.clear();
+    for (const sheet of this.styleSheets.keys()) this.writeStyleSheet(sheet);
+    for (const [el, link] of this.links) this.writeLinkedSheet(el, link);
+    const stripSrcsetRemote = (node: Element, attr: string): boolean => {
+      const cur = node.getAttribute(attr);
+      if (!cur) return false;
+      const kept: string[] = [];
+      let droppedAny = false;
+      for (const part of cur.split(',')) {
+        const trimmed = part.trim();
+        if (!trimmed) continue;
+        const urlTok = trimmed.split(/\s+/)[0] ?? '';
+        if (/^(?:https?:)?\/\//i.test(urlTok)) {
+          droppedAny = true;
+        } else {
+          kept.push(trimmed);
+        }
+      }
+      if (droppedAny) {
+        if (kept.length > 0) node.setAttribute(attr, kept.join(', '));
+        else node.removeAttribute(attr);
+      }
+      return droppedAny;
+    };
+    const SVG_PAINT_RECHECK = ['fill', 'stroke', 'filter', 'mask', 'clip-path', 'marker-start', 'marker-mid', 'marker-end'];
+    for (const node of this.nodes.values()) {
+      if (!(node instanceof Element)) continue;
+      const tag = node.localName.toLowerCase();
+      if (tag === 'softn-scene3d') {
+        try {
+          (node as unknown as { revokeNetUrls?: () => void }).revokeNetUrls?.();
+        } catch {
+          // Ignore
+        }
+      }
+      const inlineStyle = node.getAttribute('style');
+      if (inlineStyle) {
+        this.applySafeAttribute(node, tag, 'style', inlineStyle);
+      }
+      for (const paintAttr of SVG_PAINT_RECHECK) {
+        const paintVal = node.getAttribute(paintAttr);
+        if (paintVal && /url\s*\(/i.test(paintVal)) {
+          this.applySafeAttribute(node, tag, paintAttr, paintVal);
+        }
+      }
+      if (tag === 'image' || tag === 'feimage') {
+        for (const attr of ['href', 'xlink:href']) {
+          const cur = node.getAttribute(attr);
+          if (cur && /^(?:https?:)?\/\//i.test(cur.trim())) {
+            node.removeAttribute(attr);
+          }
+        }
+      } else if (tag === 'track' || (tag === 'input' && (node.getAttribute('type') ?? '').toLowerCase() === 'image')) {
+        const cur = node.getAttribute('src');
+        if (cur && /^(?:https?:)?\/\//i.test(cur.trim())) {
+          node.removeAttribute('src');
+        }
+      } else if (tag === 'link') {
+        stripSrcsetRemote(node, 'imagesrcset');
+      } else if (tag === 'img' || tag === 'video' || tag === 'audio' || tag === 'source') {
+        let strippedMedia = false;
+        for (const attr of ['src', 'poster', 'srcset']) {
+          const cur = node.getAttribute(attr);
+          if (!cur) continue;
+          if (attr === 'srcset') {
+            if (stripSrcsetRemote(node, 'srcset')) strippedMedia = true;
+          } else if (/^(?:https?:)?\/\//i.test(cur.trim())) {
+            node.removeAttribute(attr);
+            strippedMedia = true;
+          }
+        }
+        if (strippedMedia && (tag === 'video' || tag === 'audio')) {
+          try {
+            const media = node as HTMLMediaElement;
+            if (typeof media.pause === 'function') media.pause();
+            if (typeof media.load === 'function') media.load();
+          } catch {
+            // Ignore jsdom / media errors
+          }
+        } else if (strippedMedia && tag === 'source') {
+          const parent = node.parentElement;
+          if (parent && (parent.localName.toLowerCase() === 'video' || parent.localName.toLowerCase() === 'audio')) {
+            try {
+              const media = parent as HTMLMediaElement;
+              if (typeof media.pause === 'function') media.pause();
+              if (typeof media.load === 'function') media.load();
+            } catch {
+              // Ignore
+            }
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -1016,6 +1158,10 @@ export class HostDomPatcher {
               this.dirtyStyleSheets.add(parent as Element);
               break;
             }
+            // Defense-in-depth: never reconcile raw child text into an untracked <style> element.
+            if (parent.nodeType === Node.ELEMENT_NODE && (parent as Element).localName.toLowerCase() === 'style') {
+              break;
+            }
             this.reconcileChildren(parent as Element, childIds);
             break;
           }
@@ -1444,17 +1590,33 @@ export class HostDomPatcher {
   private dropShadowRoot(root: ShadowRoot): void {
     this.shadowRoots.delete(root);
     this.rootsOffPage.delete(root);
+    const ownRootId = this.rootIds.get(root);
+    if (ownRootId !== undefined && this.nodes.get(ownRootId) === root) {
+      this.nodes.delete(ownRootId);
+    }
     this.rootIds.delete(root);
     for (const { type, fn, capture } of this.listening) {
       root.removeEventListener(type, fn, capture);
     }
+    // Recursively tear down any nested guest shadow roots inside this tree before clearing children.
+    for (const desc of root.querySelectorAll('*')) {
+      const nestedRoot = desc.shadowRoot;
+      if (nestedRoot && this.shadowRoots.has(nestedRoot)) {
+        this.dropShadowRoot(nestedRoot);
+      }
+    }
     for (const sheet of root.querySelectorAll('style')) {
+      sheet.textContent = '';
       if (this.deleteStyleSheet(sheet) || this.links.delete(sheet)) {
         this.callbacks.onStyleFonts?.(sheet, '');
       }
       this.shadowSheets.delete(sheet);
       this.writtenSheets.delete(sheet);
       this.dirtyStyleSheets.delete(sheet);
+      const sheetId = Number(sheet.getAttribute(NODE_ID_ATTR));
+      if (Number.isInteger(sheetId) && this.nodes.get(sheetId) === sheet) {
+        this.nodes.delete(sheetId);
+      }
     }
     root.replaceChildren();
   }
@@ -1688,7 +1850,7 @@ export class HostDomPatcher {
         } finally {
           this.readableLoading -= loading;
         }
-        if (this.disposed) throw new Error('not kept');
+        if (this.disposed || !this.netGranted) throw new Error('not kept');
         // Asked for another address since: this one is not shown.
         if (!current()) return;
         // One kept for each image, the one it shows, and all of them held to a total: an image
@@ -1703,8 +1865,8 @@ export class HostDomPatcher {
         let url: string;
         if (rawType === 'image/svg+xml') {
           const buf = new Uint8Array(await blob.arrayBuffer());
-          // Re-check after async arrayBuffer() yield so disposed/superseded loads never leak.
-          if (this.disposed || !current()) return;
+          // Re-check after async arrayBuffer() yield so disposed/revoked/superseded loads never leak.
+          if (this.disposed || !this.netGranted || !current()) return;
           url = `data:image/svg+xml;base64,${buf.byteLength > 0 ? bytesToBase64(buf) : 'IA=='}`;
         } else {
           const safeType =
@@ -3223,6 +3385,9 @@ export class HostDomPatcher {
       ext._softnResolveVfs = (relPath: string) => this.archive.getBlobUrl(relPath, this.entryPath);
       ext._softnCheckExternalUrl = (rawUrl: string) =>
         !targetsEmbeddingHost(rawUrl) && isExternalUrlAllowed(rawUrl, this.permissions.permissions?.net, this.netGranted);
+      if (lower === 'softn-scene3d' && this.runtimeUrl) {
+        ext._softnRuntimeUrl = this.runtimeUrl;
+      }
     } else if (lower === 'softn-microphone' || lower === 'softn-filechooser') {
       ext._softnRequestCap = async (cap: string) => {
         if (this.disposed) return false;

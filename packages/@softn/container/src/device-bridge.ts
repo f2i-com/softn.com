@@ -103,6 +103,7 @@ export interface ContainerDeviceBridge {
     notify(options: { title: string; body?: string; id?: number }): Promise<{ ok: boolean; id: number }>;
   };
 
+  revokeCapability?(cap: Capability): void;
   dispose?(): void;
 }
 
@@ -198,10 +199,10 @@ export function createWebDeviceBridge(): ContainerDeviceBridge {
       return {
         platform: 'web',
         engine: 'softn-web-container',
-        osVersion: nav?.platform ?? 'browser',
-        model: nav?.userAgent ?? 'Web Browser',
-        screenWidth: typeof window !== 'undefined' ? window.innerWidth : 0,
-        screenHeight: typeof window !== 'undefined' ? window.innerHeight : 0,
+        osVersion: 'web',
+        model: 'SoftN Web Container',
+        screenWidth: 0,
+        screenHeight: 0,
         devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
       };
     },
@@ -300,12 +301,13 @@ export function createWebDeviceBridge(): ContainerDeviceBridge {
           throw new Error('Web Bluetooth is not available in this browser');
         }
         const services = Array.isArray(options?.services) ? options.services.filter(Boolean) : [];
+        const filter: Record<string, unknown> = {};
+        if (services.length > 0) filter.services = services;
+        if (options?.namePrefix) filter.namePrefix = options.namePrefix;
         const reqOpts: Record<string, unknown> =
-          services.length > 0
-            ? { filters: [{ services }], optionalServices: services }
-            : options?.namePrefix
-              ? { filters: [{ namePrefix: options.namePrefix }] }
-              : { acceptAllDevices: true };
+          Object.keys(filter).length > 0
+            ? { filters: [filter], ...(services.length > 0 ? { optionalServices: services } : {}) }
+            : { acceptAllDevices: true };
         const dev = await nav.bluetooth.requestDevice(reqOpts);
         // Kept after a disconnect, as the browser keeps it: the person chose it, and the app
         // connects to it again by its id (as it does on Android). Forgotten when the link
@@ -444,6 +446,19 @@ export function createWebDeviceBridge(): ContainerDeviceBridge {
         });
         return { ok: true, id };
       },
+    },
+
+    revokeCapability(cap) {
+      if (cap === 'bluetooth') {
+        for (const dev of bleDevices.values()) {
+          try {
+            if (dev.gatt?.connected) dev.gatt.disconnect();
+          } catch {
+            // Ignore BLE disconnect errors during revocation
+          }
+        }
+        bleDevices.clear();
+      }
     },
 
     dispose() {
@@ -630,10 +645,29 @@ export async function dispatchDeviceBridgeCall(
     case 'location': {
       if (!bridge.location) throw new Error('Location bridge is unavailable on this host');
       if (method === 'getCurrentPosition') {
-        return await bridge.location.getCurrentPosition({
-          highAccuracy: Boolean(params.highAccuracy),
+        const coarse = permissions.permissions?.location?.precision === 'coarse';
+        const pos = await bridge.location.getCurrentPosition({
+          highAccuracy: coarse ? false : Boolean(params.highAccuracy),
           timeoutMs: typeof params.timeoutMs === 'number' ? params.timeoutMs : undefined,
         });
+        if (coarse && pos && typeof pos === 'object') {
+          const lat = typeof pos.latitude === 'number' && Number.isFinite(pos.latitude)
+            ? Math.round(pos.latitude * 100) / 100
+            : pos.latitude;
+          const lng = typeof pos.longitude === 'number' && Number.isFinite(pos.longitude)
+            ? Math.round(pos.longitude * 100) / 100
+            : pos.longitude;
+          const acc = typeof pos.accuracy === 'number' && Number.isFinite(pos.accuracy)
+            ? Math.max(pos.accuracy, 1000)
+            : 1000;
+          return {
+            latitude: lat,
+            longitude: lng,
+            accuracy: acc,
+            timestamp: pos.timestamp,
+          };
+        }
+        return pos;
       }
       throw new Error(`Unknown location method: ${method}`);
     }

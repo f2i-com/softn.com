@@ -332,6 +332,13 @@ describe('Zero-React Rust/WASM Legacy v1 .ui Execution', () => {
       encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" fill="red"/></svg>');
     expect(isSafeSvgDataUrl(safeSvg)).toBe(true);
 
+    const safeUtf8ShorthandSvg =
+      'data:image/svg+xml;utf8,' +
+      encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#0b1519"/></svg>');
+    expect(isSafeSvgDataUrl(safeUtf8ShorthandSvg)).toBe(true);
+    expect(isSafeSvgDataUrl('data:image/svg+xml;utf8,<svg onload=alert(1)/>')).toBe(false);
+    expect(isSafeSvgDataUrl('data:image/svg+xml;charset=utf-16,<svg/>')).toBe(false);
+
     expect(sameSite('127.0.0.1', 'localhost')).toBe(true);
     expect(sameSite('[::1]', '127.0.0.1')).toBe(true);
     expect(sameSite('app.example.com', 'evil.example.org')).toBe(false);
@@ -516,5 +523,100 @@ describe('Zero-React Rust/WASM Legacy v1 .ui Execution', () => {
       URL.createObjectURL = origCreateObjectURL;
       URL.revokeObjectURL = origRevokeObjectURL;
     }
+  });
+
+  it('compiles legacy .ui bundles containing multi-byte UTF-8 near angle brackets and renders data:image/svg+xml;utf8 images', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const svgUrl =
+      'data:image/svg+xml;utf8,' +
+      encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#0b1519"/></svg>');
+    const handle = await mountSoftNContainer(host, {
+      isolation: 'inline',
+      source: {
+        'manifest.json': JSON.stringify({ name: 'Utf8SurveyApp', version: '1.0.0', main: 'ui/main.ui' }),
+        'ui/main.ui': `
+          <logic>
+            let atlasSrc = ${JSON.stringify(svgUrl)};
+          </logic>
+          <App>
+            <p id="credits"><a href="https://example.com">FormLogic</a> · <a href="https://softn.com">SoftN</a></p>
+            <img id="atlas" src={atlasSrc} alt="Survey map" />
+          </App>
+        `,
+      },
+    });
+    const img = handle.shadowRoot.querySelector('#atlas') as HTMLImageElement | null;
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute('src')).toBe(svgUrl);
+    expect(handle.shadowRoot.querySelector('#credits')?.textContent).toContain('·');
+    handle.dispose();
+    host.remove();
+  });
+
+  it('prevents nested container net loopback/LAN promotion and storage.collections escalation', async () => {
+    const { nestedPermissions } = await import('../src/softn-app');
+    const outerWild = {
+      permissions: {
+        net: { enabled: true as const },
+        storage: { enabled: true as const, collections: { notes: 'read-write' } },
+      },
+    };
+    const innerPrivate = {
+      permissions: {
+        net: { enabled: true as const, allowed_hosts: ['127.0.0.1', 'localhost', '192.168.1.5'] },
+        storage: { enabled: true as const, collections: { notes: 'append-only' } },
+      },
+    };
+    const merged = nestedPermissions(innerPrivate, outerWild);
+    expect(merged.permissions?.net).toBeUndefined();
+    expect(merged.permissions?.storage?.collections?.notes).toBe('append-only');
+  });
+
+  it('exposes SoftN v1 softn.files.* and softn.net.fetch shims inside compiled legacy .ui apps', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const saved: Array<{ name: string; text: string }> = [];
+    const handle = await mountSoftNContainer(host, {
+      isolation: 'inline',
+      permissionMode: 'preapproved',
+      onSaveRequest: async (req) => {
+        saved.push({ name: req.name, text: new TextDecoder().decode(req.bytes) });
+        return true;
+      },
+      source: {
+        'manifest.json': JSON.stringify({ name: 'LegacyFilesApp', version: '1.0.0', main: 'ui/main.ui' }),
+        'permission.json': JSON.stringify({ permissions: { files: { enabled: true } } }),
+        'ui/main.ui': `
+          <logic>
+            let status = "init";
+            let hasApis = (
+              typeof softn.files.pickFile === "function" &&
+              typeof softn.files.readText === "function" &&
+              typeof softn.files.readBase64 === "function" &&
+              typeof softn.files.readZipText === "function" &&
+              typeof softn.files.saveFile === "function" &&
+              typeof softn.net.fetch === "function"
+            ) ? "yes" : "no";
+            function doSave() {
+              softn.files.saveFile("colony.json", '{"sol":1}', { mime: "application/json" }, function(r) {
+                status = r && r.ok ? ("saved:" + r.name) : ("err:" + (r && r.error));
+              });
+            }
+          </logic>
+          <App>
+            <Button id="save-btn" @click={doSave}>Save</Button>
+            <Text id="api-check">{hasApis}|{status}</Text>
+          </App>
+        `,
+      },
+    });
+    expect(handle.shadowRoot.querySelector('#api-check')?.textContent).toBe('yes|init');
+    (handle.shadowRoot.querySelector('#save-btn') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(handle.shadowRoot.querySelector('#api-check')?.textContent).toBe('yes|saved:colony.json');
+    expect(saved).toEqual([{ name: 'colony.json', text: '{"sol":1}' }]);
+    handle.dispose();
+    host.remove();
   });
 });

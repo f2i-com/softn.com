@@ -5,7 +5,7 @@ import {
   type ContainerBootStatus,
   type ContainerPermissions,
   type SoftNContainerHandle,
-} from '@softn/container';
+} from '@softn/container/mount';
 import type { PermissionConfig } from '@softn/core';
 import { hostedContainerOptions } from '@softn/runtime-shell/containerHost';
 import { webPreviewEntries } from '@softn/editor-shared/prepareWebSource';

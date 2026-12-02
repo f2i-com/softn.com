@@ -287,17 +287,26 @@ function resolveForJudgement(url: string): string {
  * the bar is unanswered and nothing remote goes out; otherwise the URL must
  * not be egress at all, or `net` must be enabled and permit the destination.
  */
+function trimAsciiControlAndSpace(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) <= 0x20) start++;
+  while (end > start && value.charCodeAt(end - 1) <= 0x20) end--;
+  return value.slice(start, end);
+}
+
 /**
  * Whether `url` is a root-relative host path (`/api/...`, `/...`) or parent-traversal
  * relative path (`../...`) that would fire a credentialed same-origin request against
  * the embedding host rather than referencing a bundle-local relative asset.
  */
 export function isHostRootOrTraversalPath(url: string): boolean {
-  const trimmed = url.trim();
-  if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+  // Strip ASCII C0 controls and whitespace (matching WHATWG URL parsing) and normalize backslashes.
+  const cleaned = trimAsciiControlAndSpace(url).replace(/\\/g, '/');
+  if (!cleaned || cleaned.startsWith('#') || cleaned.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(cleaned)) {
     return false;
   }
-  return trimmed.startsWith('/') || /(?:^|\/)\.\.(?:\/|$|\?|#)/.test(trimmed);
+  return cleaned.startsWith('/') || /(?:^|\/)\.\.(?:\/|$|\?|#)/.test(cleaned);
 }
 
 export function describeMarkupEgress(
@@ -366,10 +375,26 @@ export function filterSignalingUrls(
  */
 export function markupUrlJudge(config: EgressConfig | null | undefined): MarkupUrlJudge | undefined {
   if (!config) return undefined;
+  const allowFetchUrl = (rawUrl: string): boolean => {
+    const cleaned = trimAsciiControlAndSpace(rawUrl);
+    if (!cleaned) return false;
+    if (cleaned.startsWith('#') || /^(?:data|blob):/i.test(cleaned)) return true;
+    if (isRemoteUrl(cleaned)) return describeMarkupEgress(cleaned, config).allowed;
+    // Block root-relative, traversal, and unresolved relative host paths in raw HTML/SVG markup
+    // (which has no bundle asset resolver and would fire credentialed same-origin GETs).
+    return false;
+  };
   return (url, attribute, tag) => {
     if (attribute === 'href' && tag === 'a') return !(config.consentPending && isRemoteUrl(url));
-    if (attribute === 'srcset') return describeSrcSetEgress(url, config).allowed;
-    return describeMarkupEgress(url, config).allowed;
+    if (attribute === 'srcset') {
+      for (const candidate of url.split(',')) {
+        const target = candidate.trim().split(/\s+/)[0] ?? '';
+        if (!target) continue;
+        if (!allowFetchUrl(target)) return false;
+      }
+      return true;
+    }
+    return allowFetchUrl(url);
   };
 }
 

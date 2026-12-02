@@ -116,3 +116,48 @@ export function createNativeFetch(config: PermissionConfig, invoke: NativeInvoke
     });
   }) as typeof fetch;
 }
+
+/**
+ * Container `netFetchHandler` backed by Rust `net_fetch`, letting v2 Web Containers
+ * perform permitted external HTTP/HTTPS requests under Tauri's strict `connect-src` CSP
+ * while enforcing native OS consent, DNS pinning, and SSRF protection.
+ */
+export function createNativeContainerNetFetch(
+  getConfig: () => PermissionConfig | null,
+  invoke: NativeInvoke
+): (req: { url: string; method: string; headers: Record<string, string>; bodyBase64?: string }) => Promise<{
+  ok: boolean;
+  status: number;
+  statusText: string;
+  headers: Record<string, string>;
+  base64?: string;
+  body?: string;
+}> {
+  return async (req) => {
+    const config = getConfig();
+    if (!config) throw new Error('Network access not permitted: no active app permission config');
+    const refused = refuseUngranted(config);
+    if (refused) throw refused;
+    const verdict = describeNetDestination(req.url, config.permissions.net);
+    if (!verdict.allowed) throw new Error(verdict.reason);
+
+    const reply = (await invoke('net_fetch', {
+      request: {
+        url: req.url,
+        method: req.method || 'GET',
+        headers: headerRecord(req.headers),
+        ...(req.bodyBase64 ? { bodyBase64: req.bodyBase64 } : {}),
+        binaryResponse: true,
+        ...nativePolicy(config),
+      },
+    })) as NetFetchResult & { bodyBase64?: string };
+    return {
+      ok: Boolean(reply.ok),
+      status: Number(reply.status) || 0,
+      statusText: reply.statusText ?? '',
+      headers: reply.headers ?? {},
+      ...(typeof reply.bodyBase64 === 'string' ? { base64: reply.bodyBase64 } : {}),
+      body: reply.body,
+    };
+  };
+}

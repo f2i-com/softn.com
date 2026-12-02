@@ -249,3 +249,32 @@ test('the registration hook does nothing where the worker is turned off', () => 
   assert.match(hookSource({ base: '/studio/', enabled: true }), /"\/studio\/sw\.js"/);
   assert.doesNotMatch(hookSource({ base: '/', enabled: false }), /serviceWorker/);
 });
+
+test('classicUpgrade scanner is imported synchronously at top-level only when upgrading an active worker', async () => {
+  const code = await buildWorker(
+    [{ url: 'index.html', revision: 'a' }],
+    {
+      ...workerConfig({ registerType: 'autoUpdate' }),
+      classicAssets: { renderer: ['assets/renderer.js'] },
+      classicTags: { Input: 'controls' },
+      classicUpgrade: 'classic-upgrade-abcdef123456.js',
+      fullEngine: 'assets/zipp_wasm_bg-12345678.wasm',
+    }
+  );
+  const runWithActive = (active) => {
+    const imported = [];
+    const self = {
+      location: new URL('https://softn.test/web/sw.js'),
+      registration: { scope: 'https://softn.test/web/', active },
+      addEventListener: () => {},
+      skipWaiting: () => {},
+      clients: { claim: () => {} },
+      importScripts: (...urls) => imported.push(...urls),
+    };
+    self.self = self;
+    vm.runInNewContext(code, Object.assign(self, { URL, Request, Response, Headers, console, caches: {} }));
+    return imported;
+  };
+  assert.deepEqual(runWithActive(null), [], 'fresh install must not import classicUpgrade');
+  assert.deepEqual(runWithActive({ state: 'activated' }), ['classic-upgrade-abcdef123456.js'], 'upgrade must import classicUpgrade synchronously at top level');
+});

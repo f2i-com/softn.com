@@ -164,10 +164,17 @@ pub struct SoftnBundle {
     pub vfs: Arc<HashMap<String, Vec<u8>>>,
 }
 
-/// Strip `VIRTUAL_ORIGIN` only when it matches the full origin boundary (not e.g.
-/// `https://app.softn.local.evil.com/...`).
+/// Strip `VIRTUAL_ORIGIN` (ASCII case-insensitively) only when it matches the full origin boundary
+/// (not e.g. `https://app.softn.local.evil.com/...`).
 pub fn strip_virtual_origin(raw: &str) -> Option<&str> {
-    let rest = raw.strip_prefix(VIRTUAL_ORIGIN)?;
+    let trimmed = raw.trim();
+    let prefix_len = VIRTUAL_ORIGIN.len();
+    if trimmed.len() < prefix_len
+        || !trimmed.as_bytes()[..prefix_len].eq_ignore_ascii_case(VIRTUAL_ORIGIN.as_bytes())
+    {
+        return None;
+    }
+    let rest = &trimmed[prefix_len..];
     if rest.is_empty()
         || rest.starts_with('/')
         || rest.starts_with('?')

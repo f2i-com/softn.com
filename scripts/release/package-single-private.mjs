@@ -38,21 +38,21 @@ try {
   // The plain-language explainer, first thing in the archive; DEPLOYMENT.md is the detailed guide it points to.
   fs.writeFileSync(path.join(stagingDir, FRONT_DOOR), startHere('private', { tag: 'v' + version }));
   const entries = {};
-  const collect = (dir, relative = '', skipPrivate = false) => {
+  const collect = (dir, relative = '') => {
     for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (item.name === '.vite') continue;
       const key = relative + item.name;
-      if (item.isDirectory()) collect(path.join(dir, item.name), key + '/', skipPrivate);
+      if (item.isDirectory()) collect(path.join(dir, item.name), key + '/');
       else if (item.isFile()) {
         if (key.endsWith('.map')) continue;
-        if (skipPrivate && key.startsWith('private/')) continue;
         entries[key] = fs.readFileSync(path.join(dir, item.name));
       }
     }
   };
-  collect(stagingDir, '', false);
-  // Only include webroot/ from dist (private/ is assembled from releasePrivateFiles below, and
-  // licences/guides are staged in stagingDir without mutating dist/ in place).
-  collect(dist, '', true);
+  collect(stagingDir, '');
+  // Explicitly collect only webroot/ from dist (private/ is assembled from releasePrivateFiles below,
+  // and licences/guides are staged in stagingDir without mutating dist/ in place).
+  collect(path.join(dist, 'webroot'), 'webroot/');
   for (const [name, bytes] of Object.entries(
     releasePrivateFiles(fs.readFileSync(path.join(dist, 'private/shell.html')))
   ))

@@ -83,7 +83,7 @@ export const PACKAGES = [
       'You want to keep an app\'s `.softn` file off every URL. Take `softn-app-private-<tag>.zip`.',
     ],
     inside: [
-      { path: 'index.html, assets/', what: 'The landing page and the directory pages.' },
+      { path: 'index.html, assets/, shared/', what: 'The landing page, directory pages, and shared runtime chunks.' },
       { path: 'web/', what: 'The web runtime: opens and runs a `.softn` app in the browser.' },
       { path: 'builder/', what: 'The visual editor.' },
       { path: 'studio/', what: 'The AI studio (brings its own provider key).' },

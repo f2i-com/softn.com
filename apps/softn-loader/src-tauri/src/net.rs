@@ -71,6 +71,12 @@ pub struct NetRequest {
     pub headers: Option<HashMap<String, String>>,
     #[serde(default)]
     pub body: Option<String>,
+    /// Optional base64-encoded binary request body (used by v2 containers).
+    #[serde(default)]
+    pub body_base64: Option<String>,
+    /// When true, return lossless `bodyBase64` (and omit UTF-8 `body`) to avoid IPC double-encoding.
+    #[serde(default)]
+    pub binary_response: bool,
     #[serde(default)]
     pub timeout_ms: Option<f64>,
     /// The granted `net.allow_http`.
@@ -89,7 +95,94 @@ pub struct NetResponse {
     pub status: u16,
     pub status_text: String,
     pub body: String,
+    /// Base64-encoded lossless response bytes (populated only when `binaryResponse: true`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body_base64: Option<String>,
     pub headers: HashMap<String, String>,
+}
+
+fn b64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 0x3f) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 0x3f) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn b64_decode(input: &str) -> Result<Vec<u8>, String> {
+    let max_b64 = MAX_RESPONSE_BYTES.div_ceil(3) * 4;
+    let mut clean = Vec::with_capacity(input.len().min(max_b64));
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if clean.len() == max_b64 {
+            return Err("Network request body is too large".to_string());
+        }
+        clean.push(b);
+    }
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !clean.len().is_multiple_of(4) {
+        return Err("Invalid base64 request body".to_string());
+    }
+    let trailing_pad = if clean[clean.len() - 1] == b'=' {
+        if clean[clean.len() - 2] == b'=' { 2 } else { 1 }
+    } else {
+        0
+    };
+    let decoded_len = (clean.len() / 4) * 3 - trailing_pad;
+    if decoded_len > MAX_RESPONSE_BYTES {
+        return Err("Network request body is too large".to_string());
+    }
+    let val = |b: u8| -> Option<u32> {
+        match b {
+            b'A'..=b'Z' => Some((b - b'A') as u32),
+            b'a'..=b'z' => Some((b - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((b - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(decoded_len);
+    let num_chunks = clean.len() / 4;
+    for (idx, chunk) in clean.chunks_exact(4).enumerate() {
+        let is_last = idx + 1 == num_chunks;
+        let c0 = val(chunk[0]).ok_or_else(|| "Invalid base64 request body".to_string())?;
+        let c1 = val(chunk[1]).ok_or_else(|| "Invalid base64 request body".to_string())?;
+        let pad2 = chunk[2] == b'=';
+        let pad3 = chunk[3] == b'=';
+        if (pad2 || pad3) && !is_last {
+            return Err("Invalid base64 request body".to_string());
+        }
+        if pad2 && !pad3 {
+            return Err("Invalid base64 request body".to_string());
+        }
+        let c2 = if pad2 { 0 } else { val(chunk[2]).ok_or_else(|| "Invalid base64 request body".to_string())? };
+        let c3 = if pad3 { 0 } else { val(chunk[3]).ok_or_else(|| "Invalid base64 request body".to_string())? };
+        if (pad2 && (c1 & 0x0f) != 0) || (pad3 && (c2 & 0x03) != 0) {
+            return Err("Invalid base64 request body".to_string());
+        }
+        let n = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+        out.push(((n >> 16) & 0xff) as u8);
+        if !pad2 {
+            out.push(((n >> 8) & 0xff) as u8);
+        }
+        if !pad3 {
+            out.push((n & 0xff) as u8);
+        }
+    }
+    Ok(out)
 }
 
 /// Whether the granted `net` entry permits this URL, in the runtime's words.
@@ -335,7 +428,12 @@ fn outgoing(client: &reqwest::Client, request: NetRequest) -> Result<reqwest::Re
         }
         outgoing = outgoing.header(name, value);
     }
-    if let Some(body) = request.body.filter(|body| !body.is_empty()) {
+    if let Some(b64) = request.body_base64.filter(|s| !s.is_empty()) {
+        outgoing = outgoing.body(b64_decode(&b64)?);
+    } else if let Some(body) = request.body.filter(|body| !body.is_empty()) {
+        if body.len() > MAX_RESPONSE_BYTES {
+            return Err("Network request body is too large".to_string());
+        }
         outgoing = outgoing.body(body);
     }
     Ok(outgoing)
@@ -382,6 +480,7 @@ pub async fn net_fetch(
 
 /// Send one request to `destination` and read its response under the size cap.
 async fn send(request: NetRequest, destination: &Destination) -> Result<NetResponse, String> {
+    let binary_response = request.binary_response;
     let timeout = timeout_for(request.timeout_ms);
     let mut response = outgoing(&client(timeout, destination)?, request)?
         .send()
@@ -425,11 +524,18 @@ async fn send(request: NetRequest, destination: &Destination) -> Result<NetRespo
         bytes.extend_from_slice(&chunk);
     }
 
+    let (body, body_base64) = if binary_response {
+        (String::new(), Some(b64_encode(&bytes)))
+    } else {
+        (String::from_utf8_lossy(&bytes).into_owned(), None)
+    };
+
     Ok(NetResponse {
         ok: status.is_success(),
         status: status.as_u16(),
         status_text: status.canonical_reason().unwrap_or("").to_string(),
-        body: String::from_utf8_lossy(&bytes).into_owned(),
+        body,
+        body_base64,
         headers,
     })
 }
@@ -546,6 +652,8 @@ mod tests {
             method: Some("post".to_string()),
             headers: Some(headers.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect()),
             body: Some("{}".to_string()),
+            body_base64: None,
+            binary_response: false,
             timeout_ms: None,
             allow_http: false,
             allowed_hosts: hosts(&["api.example.com"]),
@@ -622,6 +730,8 @@ mod tests {
             method: None,
             headers: None,
             body: None,
+            body_base64: None,
+            binary_response: false,
             timeout_ms: None,
             allow_http: false,
             allowed_hosts: hosts(&["api.example.com"]),
@@ -631,7 +741,7 @@ mod tests {
     }
 
     fn to(url: &str, allowed: &[&str]) -> NetRequest {
-        NetRequest { url: url.to_string(), method: None, headers: None, body: None, timeout_ms: None, allow_http: true, allowed_hosts: hosts(allowed) }
+        NetRequest { url: url.to_string(), method: None, headers: None, body: None, body_base64: None, binary_response: false, timeout_ms: None, allow_http: true, allowed_hosts: hosts(allowed) }
     }
 
     fn lookup(request: &NetRequest, found: Lookup) -> Result<Destination, String> {
@@ -702,5 +812,24 @@ mod tests {
         }
         assert!(is_local_host("localhost") && is_local_host("printer.local") && is_local_host("192.168.1.20") && is_local_host("[::1]"));
         assert!(!is_local_host("api.example.com") && !is_local_host("93.184.216.34"));
+    }
+
+    #[test]
+    fn b64_decode_enforces_exact_cap_and_rejects_malformed_padding() {
+        // Exact 10 MiB payload must succeed even though its padded quad count rounds up to 10 MiB + 2
+        let exact_bytes = vec![0x5a_u8; MAX_RESPONSE_BYTES];
+        let exact_b64 = b64_encode(&exact_bytes);
+        let decoded = b64_decode(&exact_b64).expect("exact MAX_RESPONSE_BYTES payload must decode");
+        assert_eq!(decoded.len(), MAX_RESPONSE_BYTES);
+
+        // One byte over the cap must fail cleanly without allocating an unbounded buffer
+        let over_bytes = vec![0x5a_u8; MAX_RESPONSE_BYTES + 1];
+        let over_b64 = b64_encode(&over_bytes);
+        assert!(b64_decode(&over_b64).is_err());
+
+        // Mid-stream padding and non-zero trailing pad bits must be rejected
+        assert!(b64_decode("QQ==QQ==").is_err());
+        assert!(b64_decode("AB==").is_err()); // 0x00, 0x01 -> lower 4 bits of 'B' are non-zero
+        assert_eq!(b64_decode("QQ==").unwrap(), b"A");
     }
 }

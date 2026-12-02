@@ -72,9 +72,23 @@ const MAX_BUNDLE_ZIP_BYTES = 128 * 1024 * 1024;
 const MAX_META_ENTRY_BYTES = 1024 * 1024;
 const MAX_BUNDLE_ENTRIES = 20_000;
 
+const JAVA_RESERVED_KEYWORDS = new Set([
+  'abstract', 'assert', 'boolean', 'break', 'byte', 'case', 'catch', 'char', 'class',
+  'const', 'continue', 'default', 'do', 'double', 'else', 'enum', 'extends', 'false',
+  'final', 'finally', 'float', 'for', 'goto', 'if', 'implements', 'import', 'instanceof',
+  'int', 'interface', 'long', 'native', 'new', 'null', 'package', 'private', 'protected',
+  'public', 'return', 'short', 'static', 'strictfp', 'super', 'switch', 'synchronized',
+  'this', 'throw', 'throws', 'transient', 'true', 'try', 'void', 'volatile', 'while',
+]);
+
 export function validatePackageId(pkg) {
   if (typeof pkg !== 'string' || pkg.length > 128 || !/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(pkg)) {
     throw new Error(`Invalid Android package ID: ${JSON.stringify(pkg)}`);
+  }
+  for (const segment of pkg.split('.')) {
+    if (JAVA_RESERVED_KEYWORDS.has(segment)) {
+      throw new Error(`Invalid Android package ID (reserved Java keyword "${segment}"): ${JSON.stringify(pkg)}`);
+    }
   }
   return pkg;
 }
@@ -132,7 +146,8 @@ export function parseArgs(argv) {
 }
 
 function findJavaHome() {
-  if (process.env.JAVA_HOME && fs.existsSync(path.join(process.env.JAVA_HOME, 'bin', 'java.exe'))) {
+  const javaExe = process.platform === 'win32' ? 'java.exe' : 'java';
+  if (process.env.JAVA_HOME && fs.existsSync(path.join(process.env.JAVA_HOME, 'bin', javaExe))) {
     return process.env.JAVA_HOME;
   }
   const candidates = [
@@ -140,9 +155,10 @@ function findJavaHome() {
     'C:\\Program Files\\Java\\jdk-21',
     'C:\\Program Files\\Java\\jdk-17',
     '/Applications/Android Studio.app/Contents/jbr/Contents/Home',
+    '/usr/lib/jvm/default-java',
   ];
   for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
+    if (fs.existsSync(path.join(c, 'bin', javaExe))) return c;
   }
   return process.env.JAVA_HOME || '';
 }
@@ -154,6 +170,8 @@ function findAndroidHome() {
   if (fs.existsSync(local)) return local;
   const mac = path.join(os.homedir(), 'Library', 'Android', 'sdk');
   if (fs.existsSync(mac)) return mac;
+  const linux = path.join(os.homedir(), 'Android', 'Sdk');
+  if (fs.existsSync(linux)) return linux;
   throw new Error('ANDROID_HOME is not set and Android SDK was not found');
 }
 
@@ -187,60 +205,96 @@ function findGradleBin() {
   return process.platform === 'win32' ? 'gradle.bat' : 'gradle';
 }
 
-function inspectSoftnBundle(bundleBytes, fallbackName) {
+function normalizeZipEntryName(rawName) {
+  return String(rawName || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((seg) => seg !== '' && seg !== '.')
+    .join('/');
+}
+
+export function inspectSoftnBundle(bundleBytes, fallbackName) {
   if (bundleBytes.byteLength > MAX_BUNDLE_ZIP_BYTES) {
     throw new Error(`Bundle exceeds ${MAX_BUNDLE_ZIP_BYTES / (1024 * 1024)} MB limit`);
   }
   let entryCount = 0;
+  const seenMetaNames = new Set();
   const entries = unzipSync(bundleBytes, {
     filter(file) {
       entryCount++;
       if (entryCount > MAX_BUNDLE_ENTRIES) {
         throw new Error(`Bundle exceeds maximum entry count (${MAX_BUNDLE_ENTRIES})`);
       }
-      if (file.name !== 'manifest.json' && file.name !== 'permission.json') {
+      const norm = normalizeZipEntryName(file.name);
+      if (norm !== 'manifest.json' && norm !== 'permission.json') {
         return false;
       }
+      if (seenMetaNames.has(norm)) {
+        throw new Error(`Bundle contains duplicate metadata entry '${norm}'`);
+      }
+      seenMetaNames.add(norm);
       if (file.originalSize > MAX_META_ENTRY_BYTES) {
         throw new Error(`Bundle metadata entry '${file.name}' exceeds 1 MiB limit`);
       }
       return true;
     },
   });
-  let manifest = {};
-  if (entries['manifest.json']) {
-    if (entries['manifest.json'].byteLength > MAX_META_ENTRY_BYTES) {
-      throw new Error(`Bundle metadata entry 'manifest.json' exceeds 1 MiB limit after decompression`);
+  let manifestBytes = null;
+  const permissionEntries = [];
+  for (const [rawKey, bytes] of Object.entries(entries)) {
+    const norm = normalizeZipEntryName(rawKey);
+    if (bytes.byteLength > MAX_META_ENTRY_BYTES) {
+      throw new Error(`Bundle metadata entry '${rawKey}' exceeds 1 MiB limit after decompression`);
     }
+    if (norm === 'manifest.json') {
+      manifestBytes = bytes;
+    } else if (norm === 'permission.json') {
+      permissionEntries.push(bytes);
+    }
+  }
+  let manifest = {};
+  if (manifestBytes) {
     try {
-      manifest = JSON.parse(strFromU8(entries['manifest.json']));
+      manifest = JSON.parse(strFromU8(manifestBytes));
     } catch {
       manifest = {};
     }
   }
-  let permissions = {};
-  if (entries['permission.json']) {
-    if (entries['permission.json'].byteLength > MAX_META_ENTRY_BYTES) {
-      throw new Error(`Bundle metadata entry 'permission.json' exceeds 1 MiB limit after decompression`);
+  const enabledCapSet = new Set();
+  const collectPermissions = (rawPerms) => {
+    if (!rawPerms || typeof rawPerms !== 'object') return;
+    for (const [name, cfg] of Object.entries(rawPerms)) {
+      if (ALLOWED_CAPABILITIES.has(name) && cfg && typeof cfg === 'object' && cfg.enabled === true) {
+        enabledCapSet.add(name);
+      }
     }
-    try {
-      permissions = JSON.parse(strFromU8(entries['permission.json']))?.permissions || {};
-    } catch {
-      permissions = {};
+  };
+  if (permissionEntries.length > 0) {
+    for (const bytes of permissionEntries) {
+      try {
+        collectPermissions(JSON.parse(strFromU8(bytes))?.permissions);
+      } catch {
+        // Ignore malformed duplicate entry; valid entries still contribute.
+      }
     }
+  } else if (manifest && typeof manifest === 'object') {
+    collectPermissions(manifest.permissions);
   }
-  const enabledCaps = Object.entries(permissions)
-    .filter(([name, cfg]) => ALLOWED_CAPABILITIES.has(name) && cfg && typeof cfg === 'object' && cfg.enabled === true)
-    .map(([name]) => name);
+  const enabledCaps = Array.from(enabledCapSet);
 
   const name = sanitizeAppName(typeof manifest.name === 'string' ? manifest.name : '', fallbackName);
   const version = sanitizeVersionName(typeof manifest.version === 'string' ? manifest.version : '');
   const rawId = (typeof manifest.id === 'string' && manifest.id.trim()) || fallbackName;
-  const slug = rawId
+  let slug = rawId
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
+    .slice(0, 60)
+    .replace(/_+$/g, '')
     .replace(/^([0-9])/, 'app_$1') || 'softn_app';
+  if (JAVA_RESERVED_KEYWORDS.has(slug)) {
+    slug = `app_${slug}`;
+  }
 
   return {
     name,
@@ -395,6 +449,14 @@ async function main() {
   const gradleBin = findGradleBin();
 
   const abis = opts.abi === 'all' ? Object.keys(ABI_MAP) : [opts.abi];
+  const selectedAbis = new Set(abis);
+  if (fs.existsSync(JNI_LIBS_DIR)) {
+    for (const entry of fs.readdirSync(JNI_LIBS_DIR)) {
+      if (!selectedAbis.has(entry)) {
+        fs.rmSync(path.join(JNI_LIBS_DIR, entry), { recursive: true, force: true });
+      }
+    }
+  }
   if (opts.buildLocal) {
     for (const abi of abis) {
       buildRustNativeLib(abi, androidHome);
@@ -469,9 +531,17 @@ async function main() {
       ...(stageAssets ? { SOFTN_ASSETS_DIR: stageAssets } : {}),
     };
 
+    const apkDir = path.join(GRADLE_DIR, 'app', 'build', 'outputs', 'apk', opts.mode);
+    const apkCandidates = opts.mode === 'release'
+      ? ['app-release.apk', 'app-release-unsigned.apk']
+      : ['app-debug.apk'];
+    for (const name of apkCandidates) {
+      fs.rmSync(path.join(apkDir, name), { force: true });
+    }
+
     console.log(`[softn-apk] Running Gradle ${task}...`);
     if (process.platform === 'win32') {
-      execFileSync(process.env.ComSpec || 'cmd.exe', ['/c', gradleBin, task, '--no-daemon'], {
+      execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', gradleBin, task, '--no-daemon'], {
         cwd: GRADLE_DIR,
         env,
         stdio: 'inherit',
@@ -484,10 +554,11 @@ async function main() {
       });
     }
 
-    const apkName = opts.mode === 'release' ? 'app-release.apk' : 'app-debug.apk';
-    const builtApk = path.join(GRADLE_DIR, 'app', 'build', 'outputs', 'apk', opts.mode, apkName);
-    if (!fs.existsSync(builtApk)) {
-      throw new Error(`Expected APK not found at ${builtApk}`);
+    const builtApk = apkCandidates
+      .map((name) => path.join(apkDir, name))
+      .find((candidate) => fs.existsSync(candidate));
+    if (!builtApk) {
+      throw new Error(`Expected APK not found in ${apkDir} (checked: ${apkCandidates.join(', ')})`);
     }
 
     const outPath = path.resolve(opts.outPath || path.join(ANDROID_ROOT, 'dist-apk', `${slug}.apk`));

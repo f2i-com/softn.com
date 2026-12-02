@@ -92,9 +92,9 @@ Below the table: the phase marks, the chunks carrying 3D code, and the full requ
 
 `summary.json` holds everything the markdown shows plus the scalar metrics of every run, so two labels can be diffed by script. Per-run JSON under `runs/` (unless `--no-runs`) has the complete request list of each pass.
 
-## The 0.0.7 baseline
+## The 0.0.7 baseline (historical)
 
-`scripts/bench/results/baseline-0.0.7/` is the reference the demand-loading work is measured against: both hosts, all three scenarios, five runs each, `--no-runs`, taken on the tree at `e9fccda` with the phase marks added. Its `summary.json` carries the environment block; a later label is comparable with it only on the same machine and browser.
+The historical `baseline-0.0.7` capture (originally saved under `scripts/bench/results/` — now untracked/local-only) was the reference the demand-loading work was measured against: both hosts, all three scenarios, five runs each, `--no-runs`, taken on the tree at `e9fccda` with the phase marks added. Its `summary.json` carried the environment block; a later label is comparable only on the same machine and browser.
 
 What it shows, before any change: a minimal text-and-form app pulls about 7 MB over the wire in either host — a 1.7 MB entry chunk and the 5 MB scripting engine — and the entry chunk carries Three.js, every model loader and the bloom pass, so the "3D code inside loaded JS" column is 5/5 for `minimal` while no separate 3D chunk URL exists to request. The web host's service worker then precaches about 8.5 MB more in the background. Warm visits move a few kilobytes. Those request lists, not the millisecond columns, are the numbers a code-splitting change has to move.
 
@@ -169,17 +169,13 @@ engine's 5,126 KB wasm and the bundle bytes are unchanged. The build-graph
 tests report an entry closure of 732,413 bytes (web) and 625,726 bytes
 (single), one chunk each, against 1,764,885 bytes for the 0.0.7 build.
 
-`docs/engineering/audits/audit-2026-09-08-response.md` has the tables, the SW-bypassed
-comparison, and the list of what got worse; quote from there with its
-caveats. The two fixes the first run of this label prompted are its rows C05
-(`vendor-three` is Three's core; each addon is its own on-demand chunk) and
-H05 (the sync runtime is not imported to find out that nothing needs it).
+The two fixes prompted by the initial run were C05 (`vendor-three` is Three's core; each addon is its own on-demand chunk) and H05 (the sync runtime is not imported to find out that nothing needs it).
 
-To compare a later change against either label:
+To capture two local labels (`<before>` and `<after>`) and compare them:
 
 ```
 npm run build:packages && npm run build -w @softn/single && npm run build -w @softn/web
-npm run bench -- --host single --label <name> --no-runs
-npm run bench -- --host web --label <name> --no-runs
-node scripts/bench/compare.mjs after-dynamic-loading <name> --out scripts/bench/results/<name>/compare-after-dynamic-loading.md
+npm run bench -- --host single --label <after> --no-runs
+npm run bench -- --host web --label <after> --no-runs
+node scripts/bench/compare.mjs <before> <after> --out scripts/bench/results/<after>/compare.md
 ```

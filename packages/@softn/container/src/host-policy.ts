@@ -424,6 +424,7 @@ const DROPPED_ATTRIBUTES = new Set([
   'attributionsrc',
   'browsingtopics',
   'data-softn-readable',
+  'data-runtime-url',
 ]);
 
 /** Safe CSS color syntax allowed for `<softn-chart color="...">` (no `url(...)` / `var(...)` / injection). */

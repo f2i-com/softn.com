@@ -28,18 +28,18 @@ export interface CompiledLegacyUiBundle {
 
 export interface SoftnWasmExports {
   runtimeVersion(): string;
-  capabilitySchemaVersion(): number;
-  sha256Hex(bytes: Uint8Array): string;
+  capabilitySchemaVersion?(): number;
+  sha256Hex?(bytes: Uint8Array): string;
   compileLegacyUiJson(uiSource: string, uiPath: string): string;
   SoftNArchive: {
-    fromZip(bytes: Uint8Array): SoftnWasmArchiveHandle;
+    fromZip?(bytes: Uint8Array): SoftnWasmArchiveHandle;
     fromFilesJson(filesJson: string, appId?: string): SoftnWasmArchiveHandle;
   };
 }
 
 export interface SoftnWasmArchiveHandle {
   compileLegacyUiBundleJson(pagePath?: string): string;
-  summaryJson(): string;
+  summaryJson?(): string;
   free(): void;
 }
 
@@ -120,14 +120,19 @@ async function initInBrowser(runtimeUrl: string): Promise<SoftnWasmExports> {
   return mod;
 }
 
+function isNodeEnvironment(): boolean {
+  return (
+    typeof process !== 'undefined' &&
+    typeof process.versions === 'object' &&
+    typeof process.versions.node === 'string'
+  );
+}
+
 /**
  * Load and initialize `softn_wasm` once per `runtimeUrl`.
  */
 export function loadSoftnWasmKernel(runtimeUrl = '/runtime/'): Promise<SoftnWasmExports> {
-  const isNode =
-    typeof process !== 'undefined' &&
-    typeof process.versions === 'object' &&
-    typeof process.versions.node === 'string';
+  const isNode = isNodeEnvironment();
   const key = isNode ? '__node__' : normalizeRuntimeBaseUrl(runtimeUrl).href;
   const existing = kernelPromises.get(key);
   if (existing) return existing;
@@ -181,7 +186,19 @@ export async function compileLegacyUiArchive(
   try {
     const raw = wasmArchive.compileLegacyUiBundleJson(pagePath);
     return JSON.parse(raw) as CompiledLegacyUiBundle;
+  } catch (err) {
+    if (err instanceof WebAssembly.RuntimeError) {
+      // A WASM trap can leave wasm-bindgen's borrow/memory state poisoned; evict cached kernel
+      // so future compiles recover cleanly on a fresh WASM instance.
+      const key = isNodeEnvironment() ? '__node__' : normalizeRuntimeBaseUrl(runtimeUrl).href;
+      kernelPromises.delete(key);
+    }
+    throw err;
   } finally {
-    wasmArchive.free();
+    try {
+      wasmArchive.free();
+    } catch {
+      // Never mask the primary error if a WASM trap left the handle borrowed.
+    }
   }
 }

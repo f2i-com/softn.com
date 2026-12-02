@@ -17,9 +17,30 @@ import { readManifest } from '@softn/core/web-host';
 import { assembleContainerApplication, mark } from './assembleContainer';
 import { digest, fetchBytes, localUrl, parseConfig, type SingleConfig } from './config';
 import { adoptHeadMetas, pageHeadMetas } from './headMetas';
-import type { ConfigSource } from './load';
-import type { PageSource } from './page';
 import type { RunnableApplication } from './mountSingleApp';
+
+/**
+ * Where the configuration comes from. A standalone deployment reads the
+ * `runtime.config.json` beside its entry. A directory serving this shell for
+ * one of its apps writes the configuration into the page instead.
+ */
+export interface ConfigSource {
+  configUrl: string;
+  /** The page's inline configuration, as the JSON text it was written as. */
+  inline?: string;
+}
+
+/** Where a page-mode app lives, and which scripts belong to the runtime rather than the app. */
+export interface PageSource {
+  /** The page's address. Its files resolve against the folder it is in. */
+  pageUrl: string;
+  /** The page's text, when the caller has it already. */
+  text?: string;
+  /** The addresses of the scripts that load the runtime: on the page, but no part of the app. */
+  runtimeScripts?: readonly string[];
+  /** Document URL used to resolve relative paths when another page boots this one (`data-page`). */
+  documentUrl?: string;
+}
 
 export type LoadedContainerPage = RunnableApplication & { config: SingleConfig };
 
@@ -367,7 +388,27 @@ export async function loadPageContainerApplication(
   }
 
   const titleMatch = cleanMain.match(/<title[^>]*>([^<]+)<\/title>/i);
-  const pageTitle = titleMatch ? titleMatch[1].trim() : 'SoftN App';
+  const decodeHtmlEntities = (s: string) =>
+    s.replace(/&(?:#x([0-9a-f]+)|#([0-9]+)|([a-z]+));/gi, (m, hex, dec, named) => {
+      if (hex) {
+        const cp = parseInt(hex, 16);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+      }
+      if (dec) {
+        const cp = parseInt(dec, 10);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+      }
+      switch (String(named).toLowerCase()) {
+        case 'amp': return '&';
+        case 'lt': return '<';
+        case 'gt': return '>';
+        case 'quot': return '"';
+        case 'apos': return "'";
+        case 'nbsp': return ' ';
+        default: return m;
+      }
+    });
+  const pageTitle = titleMatch ? decodeHtmlEntities(titleMatch[1].trim()) : 'SoftN App';
   const isUiMain =
     /\.ui$/i.test(mainName) ||
     /<(?:App|logic)\b|<data\b[^>]*>\s*<collection\b|<import\s+[A-Za-z_$][\w$]*\s+from\s*=|^\s*#(?:if|each)\b/im.test(
@@ -380,11 +421,14 @@ export async function loadPageContainerApplication(
     ...(isUiMain ? {} : { engine: 2 }),
   } as BundleManifest;
 
-  // Hash ALL fetched files (main + scripts + styles + assets + manifest + permission) so changing
-  // any sibling file invalidates saved permission grants.
+  // Hash ALL fetched files (main + scripts + styles + binary bytes + manifest + permission)
+  // so changing any sibling file (even same-length binary edits) invalidates saved permission grants.
+  const binaryHashes = await Promise.all(
+    [...binaryFiles.entries()].map(async ([k, b]) => `${k}\0bin:${await digest(b)}`)
+  );
   const sortedFilePayload = [
     ...[...textFiles.entries()].map(([k, v]) => `${k}\0${v}`),
-    ...[...binaryFiles.entries()].map(([k, b]) => `${k}\0bin:${b.byteLength}`),
+    ...binaryHashes,
   ]
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .join('\0');

@@ -141,6 +141,7 @@ export type BackendToHostMsg =
       error?: string;
     }
   | { type: 'sqlite-persist'; dbKey: string; bytes: Uint8Array; meta?: XdbPersistMeta }
+  | { type: 'sqlite-remove'; dbKey: string }
   | { type: 'php-overlay-persist'; overlayJson: string }
   | { type: 'rust-overlay-persist'; overlayJson: string }
   | { type: 'console'; level: 'log' | 'info' | 'warn' | 'error'; text: string }
@@ -173,7 +174,7 @@ function bytesToHexStr(bytes: Uint8Array): string {
 }
 void bytesToHexStr;
 
-const PRIVATE_STATIC_BLOCK = /(?:^|\/)(?:\.htaccess|\.htpasswd|\.env(?:\.[^/]*)?|cargo\.toml|cargo\.lock|manifest\.json|permission\.json|seed\.json|database\.seed\.json)$|\.(?:php|phtml|php5|php7|php8|pht|phps|inc|phar|tpl|rs|db|db-wal|db-shm|db-journal|sqlite|sqlite-wal|sqlite-shm|sqlite-journal|sqlite3|sqlite3-wal|sqlite3-shm|sqlite3-journal|sql|ini|bak|log|sh)$/i;
+const PRIVATE_STATIC_BLOCK = /(?:^|\/)(?:\.[^/]+|cargo\.toml|cargo\.lock|composer\.json|composer\.lock|manifest\.json|permission\.json|seed\.json|database\.seed\.json)$|\.(?:php|phtml|php5|php7|php8|pht|phps|inc|phar|tpl|rs|py|toml|logic|pem|key|secret|db|db-wal|db-shm|db-journal|sqlite|sqlite-wal|sqlite-shm|sqlite-journal|sqlite3|sqlite3-wal|sqlite3-shm|sqlite3-journal|sql|ini|bak|log|sh)$/i;
 
 const PROTECTED_PHP_OVERLAY_EXT_RE = /\.(?:php|phtml|php5|php7|php8|pht|phps|inc|phar|tpl|ini|sql|db|db-wal|db-shm|db-journal|sqlite|sqlite-wal|sqlite-shm|sqlite-journal|sqlite3|sqlite3-wal|sqlite3-shm|sqlite3-journal|sh)$/i;
 const PROTECTED_PHP_OVERLAY_BASE_RE = /^(?:\.htaccess|\.htpasswd|\.env(?:\..*)?|manifest\.json|permission\.json|seed\.json|database\.seed\.json)$/i;
@@ -617,6 +618,7 @@ function normalizeBackendRequestPath(rawPath: string): string {
 export class BackendWorkerSession {
   private readonly postToHost: (msg: BackendToHostMsg) => void;
   private backend?: BackendConfig;
+  private frontendRoot = '';
   private textFiles: Record<string, string> = Object.create(null);
   private binaryFiles: Record<string, Uint8Array> = Object.create(null);
   private vfsDirs = new Set<string>();
@@ -716,6 +718,21 @@ export class BackendWorkerSession {
       this.backend = msg.backend;
       this.textFiles = Object.assign(Object.create(null) as Record<string, string>, msg.textFiles ?? {});
       this.binaryFiles = Object.assign(Object.create(null) as Record<string, Uint8Array>, msg.binaryFiles ?? {});
+      this.frontendRoot = '';
+      if (this.textFiles['manifest.json']) {
+        try {
+          const parsedManifest = JSON.parse(this.textFiles['manifest.json']) as Record<string, unknown>;
+          const rawFe =
+            typeof parsedManifest?.frontendRoot === 'string'
+              ? parsedManifest.frontendRoot
+              : typeof (parsedManifest?.frontend as Record<string, unknown> | undefined)?.root === 'string'
+                ? String((parsedManifest.frontend as Record<string, unknown>).root)
+                : '';
+          this.frontendRoot = rawFe.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        } catch {
+          this.frontendRoot = '';
+        }
+      }
       // Precompute ancestor directory prefixes once so `.htaccess` `-d` probes run in O(1)
       // instead of scanning all VFS keys on every HTTP request.
       this.vfsDirs.clear();
@@ -802,6 +819,11 @@ export class BackendWorkerSession {
         onPersist: (dbKey, bytes, meta) => {
           if (!this.disposed) {
             this.postToHost({ type: 'sqlite-persist', dbKey, bytes, meta });
+          }
+        },
+        onRemove: (dbKey) => {
+          if (!this.disposed) {
+            this.postToHost({ type: 'sqlite-remove', dbKey });
           }
         },
       });
@@ -1569,37 +1591,93 @@ export class BackendWorkerSession {
     }
 
     // 2. Resolve virtual folder / script / static asset path
-    const rel = targetPath.replace(/^\/+/, '').replace(/\/+$/, '');
+    const rawRel = targetPath.replace(/^\/+/, '').replace(/\/+$/, '');
+    const backendEntryNorm = this.backend?.entry
+      ? this.backend.entry.replace(/\\/g, '/').replace(/^\/+/, '')
+      : '';
+    const backendEntryLower = backendEntryNorm.toLowerCase();
+    const backendRootWithSlash = this.backend?.root
+      ? this.backend.root.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') + '/'
+      : '';
+    const rawFeRootClean = this.frontendRoot ? this.frontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '';
+    const feRootClean = rawFeRootClean && (!backendEntryNorm || backendEntryNorm.includes('/')) ? rawFeRootClean : '';
+    const feRootWithSlash = feRootClean ? feRootClean + '/' : '';
+    const rel = feRootClean
+      ? !rawRel
+        ? feRootClean
+        : rawRel.toLowerCase() === feRootClean.toLowerCase() || rawRel.toLowerCase().startsWith(feRootWithSlash.toLowerCase())
+          ? rawRel
+          : `${feRootClean}/${rawRel}`
+      : rawRel;
+    const isPrivateScriptTarget = (candidate: string): boolean => {
+      const lower = candidate.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+      if (!lower) return true;
+      if (backendEntryLower && lower === backendEntryLower) return false;
+      if (/(?:^|\/)\.[^/]/.test(lower)) return true;
+      if (/^(?:__softn_generated__\/)?(?:server|backend|private|db|database|migrations)\//.test(lower)) {
+        return true;
+      }
+      if (backendRootWithSlash && lower.startsWith(backendRootWithSlash.toLowerCase())) {
+        return true;
+      }
+      if (feRootWithSlash && !lower.startsWith(feRootWithSlash.toLowerCase())) {
+        return true;
+      }
+      return false;
+    };
     let scriptToRun: string | null = null;
     let staticFile: string | null = null;
+    let isEntryFallback = false;
 
     if (rel && this.hasArchiveFile(rel)) {
       if (/\.(?:php|phtml)$/i.test(rel)) {
-        scriptToRun = rel;
+        if (!isPrivateScriptTarget(rel)) {
+          scriptToRun = rel;
+        } else if (backendEntryNorm && /\.(?:php|phtml)$/i.test(backendEntryNorm) && this.hasArchiveFile(backendEntryNorm)) {
+          scriptToRun = backendEntryNorm;
+          isEntryFallback = true;
+        } else {
+          return {
+            status: 403,
+            headers: [['Content-Type', 'text/plain; charset=utf-8']],
+            bodyBytes: encodeUtf8('Forbidden'),
+          };
+        }
       } else {
         staticFile = rel;
       }
     } else if (!rel || vfsProbe.isDir(rel)) {
       const idx = this.resolveDirectoryIndex(rel);
       if (idx) {
-        if (/\.(?:php|phtml)$/i.test(idx)) scriptToRun = idx;
-        else staticFile = idx;
+        if (/\.(?:php|phtml)$/i.test(idx)) {
+          if (!isPrivateScriptTarget(idx)) {
+            scriptToRun = idx;
+            isEntryFallback = backendEntryLower !== '' && idx.toLowerCase() === backendEntryLower && !rawRel;
+          } else if (backendEntryNorm && /\.(?:php|phtml)$/i.test(backendEntryNorm) && this.hasArchiveFile(backendEntryNorm)) {
+            scriptToRun = backendEntryNorm;
+            isEntryFallback = true;
+          }
+        } else {
+          staticFile = idx;
+        }
       }
-    } else if (this.hasArchiveFile(`${rel}.php`)) {
+    } else if (this.hasArchiveFile(`${rel}.php`) && !isPrivateScriptTarget(`${rel}.php`)) {
       // Clean extensionless virtual folder script access (e.g. `/admin/users` -> `admin/users.php`)
       scriptToRun = `${rel}.php`;
-    } else if (this.backend?.entry && /\.(?:php|phtml)$/i.test(this.backend.entry)) {
+    } else if (backendEntryNorm && /\.(?:php|phtml)$/i.test(backendEntryNorm)) {
       // Front-controller fallback if no static extension (e.g. SPA/MVC route when no .htaccess)
       const lastSeg = rel.slice(rel.lastIndexOf('/') + 1);
-      if (!lastSeg.includes('.') && this.hasArchiveFile(this.backend.entry)) {
-        scriptToRun = this.backend.entry;
+      if (!lastSeg.includes('.') && this.hasArchiveFile(backendEntryNorm)) {
+        scriptToRun = backendEntryNorm;
+        isEntryFallback = true;
       }
     }
 
-    // Re-evaluate `.htaccess` access rules against the resolved target path whenever
-    // DirectoryIndex, extensionless `.php`, or front-controller fallback changed the target.
+    // Re-evaluate `.htaccess` access rules against directly/extensionlessly resolved targets
+    // (e.g., `/config` -> `/config.php`), skipping manifest `backend.entry` front-controller fallback
+    // so `backend/.htaccess` `Require all denied` or root `/index.php -> /` 301 rules do not break routing.
     const resolvedTarget = scriptToRun ? `/${scriptToRun}` : staticFile ? `/${staticFile}` : null;
-    if (resolvedTarget && resolvedTarget !== targetPath && this.htaccessFiles.size > 0) {
+    if (!isEntryFallback && resolvedTarget && resolvedTarget !== targetPath && this.htaccessFiles.size > 0) {
       const resolvedCheck = evaluateHtaccessChain(
         this.htaccessFiles,
         {
@@ -1619,16 +1697,20 @@ export class BackendWorkerSession {
           bodyBytes: encodeUtf8(statusTextFor(resolvedCheck.status)),
         };
       }
+      if (resolvedCheck.action === 'redirect') {
+        return {
+          status: resolvedCheck.status,
+          headers: [
+            ['Location', resolvedCheck.location],
+            ['Content-Type', 'text/plain; charset=utf-8'],
+          ],
+          bodyBytes: encodeUtf8(''),
+        };
+      }
     }
 
     // 3. Static asset serving (GET/HEAD only, blocking private/backend/manifest/DB files)
     if (staticFile) {
-      const backendRootWithSlash = this.backend?.root
-        ? this.backend.root.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') + '/'
-        : '';
-      const backendEntryLower = this.backend?.entry
-        ? this.backend.entry.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase()
-        : '';
       const isPrivateStatic =
         PRIVATE_STATIC_BLOCK.test(staticFile) ||
         isBackendPrivatePath(staticFile, true, backendRootWithSlash) ||
@@ -2064,6 +2146,27 @@ export class BackendWorkerSession {
 
   private handleWsOpen(msg: Extract<HostToBackendMsg, { type: 'ws-open' }>): void {
     this.restartDisposedEngine();
+    const decodedPath = decodeRequestPath(msg.path);
+    // eslint-disable-next-line no-control-regex
+    if (decodedPath === null || (msg.query && /[\u0000-\u001f\u007f]/.test(msg.query))) {
+      this.postToHost({
+        type: 'ws-event',
+        wsId: msg.wsId,
+        event: { type: 'error', message: 'Invalid WebSocket path' },
+      });
+      this.postToHost({
+        type: 'ws-event',
+        wsId: msg.wsId,
+        event: { type: 'close', code: 1008, reason: 'Bad Request', wasClean: false },
+      });
+      return;
+    }
+    const filteredHeaders: Array<[string, string]> = [];
+    for (const [k, v] of Object.entries(msg.headers ?? {})) {
+      if (backendRequestHeader(k.toLowerCase()) && !/[\r\n\0]/.test(v)) {
+        filteredHeaders.push([k, v]);
+      }
+    }
     if (!this.rustEngine) {
       this.postToHost({
         type: 'ws-event',
@@ -2073,14 +2176,14 @@ export class BackendWorkerSession {
       return;
     }
     try {
-      const uri = msg.query ? `${msg.path}?${msg.query}` : msg.path;
+      const uri = msg.query ? `${decodedPath}?${msg.query}` : decodedPath;
       this.rustEngine.renewInstructionBudget();
       const raw = this.rustEngine.rustDispatchRequest!(
         JSON.stringify({
           __control: 'ws_open',
           wsId: msg.wsId,
           uri,
-          headers: Object.entries(msg.headers ?? {}),
+          headers: filteredHeaders,
         })
       );
       const parsed = JSON.parse(raw) as {

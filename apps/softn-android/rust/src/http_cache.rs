@@ -408,11 +408,17 @@ impl MobileCookieJar {
             if attr.is_empty() {
                 continue;
             }
-            if let Some((k, v)) = attr.split_once('=') {
-                let k_low = k.trim().to_ascii_lowercase();
-                let v = v.trim();
-                match k_low.as_str() {
-                    "domain" => {
+            let (raw_k, raw_v) = match attr.split_once('=') {
+                Some((k, v)) => (k.trim(), Some(v.trim())),
+                None => (attr, None),
+            };
+            let k_low = raw_k.to_ascii_lowercase();
+            match k_low.as_str() {
+                // RFC 6265 §5.2.5–§5.2.6: Secure and HttpOnly apply regardless of any `=value`.
+                "secure" => secure = true,
+                "httponly" => http_only = true,
+                "domain" => {
+                    if let Some(v) = raw_v {
                         let d = v.trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase();
                         if d.is_empty() || is_rejectable_cookie_domain(&d) || !domain_matches(&host, &d) {
                             // RFC 6265 §5.3: reject invalid / public-suffix / non-matching Domain attribute.
@@ -421,10 +427,16 @@ impl MobileCookieJar {
                         domain = d;
                         host_only = false;
                     }
-                    "path" if v.starts_with('/') && v.len() <= 1024 && !has_cookie_ctrl(v) => {
-                        path = v.to_string();
+                }
+                "path" => {
+                    if let Some(v) = raw_v {
+                        if v.starts_with('/') && v.len() <= 1024 && !has_cookie_ctrl(v) {
+                            path = v.to_string();
+                        }
                     }
-                    "max-age" => {
+                }
+                "max-age" => {
+                    if let Some(v) = raw_v {
                         if let Ok(secs) = v.parse::<i64>() {
                             has_max_age = true;
                             if secs <= 0 {
@@ -436,7 +448,9 @@ impl MobileCookieJar {
                             }
                         }
                     }
-                    "expires" => {
+                }
+                "expires" => {
+                    if let Some(v) = raw_v {
                         if !has_max_age {
                             if let Some(ts) = parse_http_date(v) {
                                 if ts <= unix_now() {
@@ -447,14 +461,8 @@ impl MobileCookieJar {
                             }
                         }
                     }
-                    _ => {}
                 }
-            } else {
-                match attr.to_ascii_lowercase().as_str() {
-                    "secure" => secure = true,
-                    "httponly" => http_only = true,
-                    _ => {}
-                }
+                _ => {}
             }
         }
 

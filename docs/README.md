@@ -5,7 +5,7 @@ Two kinds of writing live here, and they are kept apart on purpose.
 | Path | What it is | Who it is for |
 | --- | --- | --- |
 | `content/softn-docs.json` | **The guides softn.com publishes at `/docs/`**: guides covering web starters, full-stack Web Containers, classic apps, the editors, runtime and hosting, authored in one structured JSON file. The generator below turns it into static HTML. | People using SoftN |
-| `engineering/` | Design notes, hosting recipes and audit responses for people working on this repository. Plain Markdown, linked from the root README. | Contributors |
+| `engineering/` | Design notes and hosting recipes for people working on this repository. Plain Markdown, linked from the root README. | Contributors |
 | `rfcs/` | Proposals not yet implemented. | Contributors |
 | `readme-assets/` | The screenshots the root README shows. | — |
 
@@ -63,10 +63,7 @@ When adding a page, add it to exactly one navigation group; the validator
 rejects missing references, duplicate routes, duplicate titles and unknown
 fields.
 
-`engineering/VALIDATION_REPORT.md` records how the edition of 25 September 2026
-was checked against the repository source. The content's `review` block
-records the base commit and scope of later reviews. When revising a guide,
-update that block, the page's `updatedAt` and the relevant `sources` entries.
+The content's `review` block records the base commit and scope of guide reviews. When revising a guide, update that block, the page's `updatedAt` and the relevant `sources` entries.
 
 ## The engineering notes
 
@@ -77,9 +74,8 @@ update that block, the page's `updatedAt` and the relevant `sources` entries.
 | `engineering/SINGLE_APP_RUNTIME.md`, `SINGLE_APP_PRIVATE.md` | Hosting one app on its own, static or PHP-served (copied into those archives as `DEPLOYMENT.md`) |
 | `engineering/DESKTOP_APPS.md` | The Tauri desktop apps and the shared bundle workflow |
 | `engineering/FORMLOGIC_INTEGRATION.md` | The FormLogic starter adapter |
-| `engineering/FORMLOGIC_RUNTIME_REPAIR.md`, `engineering/QUALIFICATION_STATUS.md` | v0.0.21's FormLogic runtime repair (acknowledged storage, STRICT-table migrations on the PHP host, composition events), and the record of its candidate's qualification |
+| `engineering/FORMLOGIC_RUNTIME_REPAIR.md` | v0.0.21's FormLogic runtime repair (acknowledged storage, STRICT-table migrations on the PHP host, composition events) |
 | `engineering/LOCAL_SPEECH.md`, `SCENE3D_*.md`, `ZIPP_LANGUAGES.md`, `zipp-memory-lifecycle.md`, `PERFORMANCE_MEASUREMENT.md` | Subsystem notes |
 | `engineering/xdb/` | The XDB crate (`crates/softn-xdb`): its data model, the three sync paths, the native networking and restore policy, its benchmarks and its September 2026 review |
 | `engineering/hosting-the-poker-authority.md` | Running the optional table authority the poker example uses |
 | `engineering/dependency-maintenance.md` | Keeping the dependency graph current |
-| `engineering/audits/` | Audit reports and the responses to them |

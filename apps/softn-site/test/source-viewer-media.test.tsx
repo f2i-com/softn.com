@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SourceFile } from '../src/lib/api';
 
 const { getSource, copyText } = vi.hoisted(() => ({ getSource: vi.fn(), copyText: vi.fn() }));
-vi.mock('../src/lib/api', () => ({ getSource }));
+vi.mock('../src/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/lib/api')>();
+  return { ...actual, getSource };
+});
 vi.mock('../src/lib/share', () => ({ copyText }));
 import { SourceViewer } from '../src/components/directory/SourceViewer';
 

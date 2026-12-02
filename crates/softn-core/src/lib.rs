@@ -5,16 +5,26 @@
 //! guaranteeing identical security policy enforcement across every runtime surface.
 
 pub mod archive;
+#[cfg(feature = "full")]
 pub mod capabilities;
+#[cfg(feature = "full")]
 pub mod cookies;
+#[cfg(feature = "full")]
 pub mod css;
+#[cfg(feature = "full")]
 pub mod egress;
+#[cfg(feature = "full")]
 pub mod esm;
+#[cfg(feature = "full")]
 pub mod htaccess;
+#[cfg(feature = "full")]
 pub mod html;
+#[cfg(feature = "full")]
 pub mod jsx;
 pub mod legacy_ui;
+#[cfg(feature = "full")]
 pub mod xdb;
+#[cfg(feature = "full")]
 pub mod zip;
 
 pub const RUNTIME_VERSION: &str = "2.0.0";

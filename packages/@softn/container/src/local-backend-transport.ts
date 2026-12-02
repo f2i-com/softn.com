@@ -38,6 +38,20 @@ import type {
   ZippEngineSource,
 } from './types';
 
+import {
+  PLATFORM_MAX_PERSISTED_SQLITE_DBS,
+  PLATFORM_MAX_SINGLE_SQLITE_BYTES,
+  PLATFORM_MAX_TOTAL_PERSISTED_SQLITE_BYTES,
+} from './sqlite-limits';
+
+declare const __SOFTN_INLINE_WORKER__: boolean | undefined;
+
+export {
+  PLATFORM_MAX_PERSISTED_SQLITE_DBS,
+  PLATFORM_MAX_SINGLE_SQLITE_BYTES,
+  PLATFORM_MAX_TOTAL_PERSISTED_SQLITE_BYTES,
+};
+
 const SQLITE_IDB_NAME = 'softn-container-sqlite';
 const SQLITE_IDB_STORE = 'blobs';
 // v2 upgrades any pre-existing empty v1 DB that an older reader opened without onupgradeneeded.
@@ -45,9 +59,6 @@ const SQLITE_IDB_VERSION = 2;
 const DEFAULT_MAX_PERSISTED_SQLITE_DBS = 8;
 const DEFAULT_MAX_SINGLE_SQLITE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_TOTAL_PERSISTED_SQLITE_BYTES = 64 * 1024 * 1024;
-export const PLATFORM_MAX_PERSISTED_SQLITE_DBS = 32;
-export const PLATFORM_MAX_SINGLE_SQLITE_BYTES = 256 * 1024 * 1024;
-export const PLATFORM_MAX_TOTAL_PERSISTED_SQLITE_BYTES = 256 * 1024 * 1024;
 const DEFAULT_LOCAL_FETCH_TIMEOUT_MS = 30_000;
 const LOCAL_ENCODER = new TextEncoder();
 const HEX_TABLE: readonly string[] = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
@@ -609,6 +620,8 @@ export interface LocalBackendTransportOptions {
   textFiles: Record<string, string>;
   binaryFiles: Record<string, Uint8Array>;
   runtimeUrl: string;
+  /** Optional in-scope backend worker entry URL when runtime files are shared across routes. */
+  workerUrl?: string;
   isolation: 'worker' | 'inline';
   engineModule?: ZippEngineSource;
   xdbModule?: ZippEngineSource;
@@ -724,10 +737,29 @@ export class LocalBackendTransport implements BackendTransport {
     try {
       // Spawn the backend Worker immediately so its script downloads and parses
       // in parallel with loading persisted SQLite/overlay blobs from IndexedDB.
+      const rawRuntime = options.runtimeUrl.replace(/\/?$/, '/');
+      // Only resolve relative runtime URLs against document.baseURI when spawning a
+      // dedicated Web Worker (which may live at a different script URL / blob origin).
+      // Inline mode runs in the host context where browsers resolve relative fetches
+      // against document.baseURI natively and Node test harnesses read local paths.
+      const resolvedRuntimeUrl = (() => {
+        if (!useWorker || /^[a-z][a-z0-9+.-]*:/i.test(rawRuntime)) return rawRuntime;
+        const pageBase =
+          typeof document !== 'undefined' && document.baseURI
+            ? document.baseURI
+            : typeof location !== 'undefined' && location.href && /^https?:/i.test(location.href)
+              ? location.href
+              : null;
+        if (!pageBase) return rawRuntime;
+        try {
+          return new URL(rawRuntime, pageBase).href.replace(/\/?$/, '/');
+        } catch {
+          return rawRuntime;
+        }
+      })();
       let workerFailed = false;
       if (useWorker) {
-        const base = options.runtimeUrl.replace(/\/?$/, '/');
-        const workerUrl = `${base}backend-worker.js`;
+        const workerUrl = options.workerUrl || `${resolvedRuntimeUrl}backend-worker.js`;
         const w = startModuleWorker(workerUrl, { name: `softn-backend-${options.appId}` });
         w.addEventListener('message', (ev: MessageEvent<BackendToHostMsg>) => {
           this.handleBackendMessage(ev.data);
@@ -756,7 +788,11 @@ export class LocalBackendTransport implements BackendTransport {
               rustOverlay: undefined,
               cookies: undefined,
             }),
-        useWorker ? Promise.resolve(null) : import('./backend-runtime').then((m) => m.BackendWorkerSession),
+        useWorker
+          ? Promise.resolve(null)
+          : (typeof __SOFTN_INLINE_WORKER__ === 'undefined' || __SOFTN_INLINE_WORKER__)
+            ? import('./backend-runtime').then((m) => m.BackendWorkerSession)
+            : Promise.reject(new Error('Backend Worker unavailable in this browser')),
       ]);
 
       if (this.disposed || this.disposing || workerFailed) return;
@@ -800,7 +836,7 @@ export class LocalBackendTransport implements BackendTransport {
         initialPersistedMeta: persisted.dbMeta,
         initialPhpOverlay: persisted.phpOverlay,
         initialRustOverlay: persisted.rustOverlay,
-        runtimeUrl: options.runtimeUrl,
+        runtimeUrl: resolvedRuntimeUrl,
         engineModule: options.engineModule,
         xdbModule: options.xdbModule,
         xdbGlueUrl: options.xdbGlueUrl,
@@ -913,6 +949,7 @@ export class LocalBackendTransport implements BackendTransport {
           return;
         }
         this.unsavedDbWarned.delete(dbKey);
+        const prevRecordedSize = this.persistedDbSizes.get(dbKey);
         this.persistedDbSizes.set(dbKey, msg.bytes.byteLength);
         const updatedAt = Date.now();
         this.setPersistenceStatus({
@@ -953,6 +990,9 @@ export class LocalBackendTransport implements BackendTransport {
             return savedStatus;
           },
           (err: unknown): SqlitePersistenceStatus => {
+            // Roll back speculative quota tracking if IndexedDB/localStorage write failed or conflicted
+            if (prevRecordedSize === undefined) this.persistedDbSizes.delete(dbKey);
+            else this.persistedDbSizes.set(dbKey, prevRecordedSize);
             const pErr = err instanceof SqlitePersistenceError ? err : null;
             const errState: SqlitePersistenceState = pErr ? pErr.state : isQuotaError(err) ? 'storage-limit-reached' : 'unsaved-changes';
             const message = err instanceof Error ? err.message : String(err);
@@ -972,6 +1012,49 @@ export class LocalBackendTransport implements BackendTransport {
           }
         );
         this.pendingPersistWrites.set(dbKey, writePromise);
+        return;
+      }
+
+      case 'sqlite-remove': {
+        if (!this.persistStorage) return;
+        const dbKey = msg.dbKey;
+        this.persistedDbSizes.delete(dbKey);
+        this.persistedRevisions.delete(dbKey);
+        this.persistenceStatuses.delete(dbKey);
+        this.unsavedDbWarned.delete(dbKey);
+        this.pendingPersistWrites.delete(dbKey);
+        const blobKey = `${this.storagePrefix}sqlite:${dbKey}`;
+        const metaKey = `${this.storagePrefix}sqlite-meta:${dbKey}`;
+        const pendingSlot = coalescedBlobWrites.get(blobKey);
+        if (pendingSlot) pendingSlot.pending = undefined;
+        void (async () => {
+          try {
+            if (pendingSlot) {
+              await pendingSlot.done.catch(() => undefined);
+            }
+            if (!this.storage) {
+              const idb = await openSqliteIdb();
+              if (idb) {
+                await new Promise<void>((resolve) => {
+                  try {
+                    const tx = idb.transaction(SQLITE_IDB_STORE, 'readwrite');
+                    tx.objectStore(SQLITE_IDB_STORE).delete(blobKey);
+                    tx.oncomplete = () => resolve();
+                    tx.onerror = () => resolve();
+                    tx.onabort = () => resolve();
+                  } catch {
+                    resolve();
+                  }
+                });
+              }
+            }
+            const store = this.storage ?? defaultWebStorage();
+            store?.removeItem(blobKey);
+            store?.removeItem(metaKey);
+          } catch {
+            // Best-effort removal
+          }
+        })();
         return;
       }
 
@@ -1271,6 +1354,14 @@ export class LocalBackendTransport implements BackendTransport {
     const pathname = (qIdx >= 0 ? rawPath.slice(0, qIdx) : rawPath) || '/';
     const cleanPath = pathname.startsWith('/') ? pathname : `/${pathname}`;
     const query = qIdx >= 0 ? rawPath.slice(qIdx + 1) : '';
+    // eslint-disable-next-line no-control-regex
+    if (cleanPath.includes('\0') || /[\u0000-\u001f\u007f]/.test(cleanPath) || /[\u0000-\u001f\u007f]/.test(query)) {
+      queueMicrotask(() => {
+        onEvent({ type: 'error', message: 'Invalid local WebSocket path' });
+        onEvent({ type: 'close', code: 1008, reason: 'Invalid path', wasClean: false });
+      });
+      return { send() {}, close() {} };
+    }
     const headers: Record<string, string> = {};
     const jarCookie = this.cookieJar.getCookieHeader(cleanPath, true);
     if (jarCookie) headers['cookie'] = jarCookie;

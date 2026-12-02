@@ -143,6 +143,17 @@ export function resolveModuleSpecifier(
     effective.startsWith('/') ||
     effective.startsWith(VIRTUAL_ORIGIN + '/');
 
+  if (isRelativeOrVfsUrl && /^https?:\/\//i.test(importerPath) && !effective.startsWith(VIRTUAL_ORIGIN + '/')) {
+    try {
+      const resolvedRemote = new URL(effective, importerPath);
+      if (resolvedRemote.protocol === 'https:' || resolvedRemote.protocol === 'http:') {
+        return { kind: 'remote', url: resolvedRemote.href };
+      }
+    } catch {
+      // Fall through to VFS/error
+    }
+  }
+
   if (isRelativeOrVfsUrl) {
     const vfsCandidate = resolveVfsPath(effective, importerPath);
     if (vfsCandidate) {

@@ -85,4 +85,25 @@ test('validates bounded binary app offers (formlogicOfferBundle) before forwardi
   });
   await call('formlogicOfferBundle', { op: 'status' });
   assert.deepEqual(sent.map(([action, input]) => [action, input.op]), [['formlogicOfferBundle', 'offer'], ['formlogicOfferBundle', 'status']]);
+
+  // Direct host frames disable raw `op: 'offer'` via backendCall so offers flow through @softn/container's onOfferApp.
+  const restrictedSent = [];
+  const restricted = frameBackendCall(
+    async (action, input) => {
+      restrictedSent.push([action, input]);
+      return { ok: true };
+    },
+    { allowOfferBundle: false, allowOfferStatus: false },
+  );
+  const offerBlocked = await restricted('formlogicOfferBundle', {
+    op: 'offer',
+    name: 'Bypass Attempt',
+    operation: 'create',
+    bundleBase64: 'UEsDBAo=',
+    sha256: goodSha,
+  });
+  const statusBlocked = await restricted('formlogicOfferBundle', { op: 'status' });
+  assert.equal(typeof offerBlocked.error, 'string');
+  assert.equal(typeof statusBlocked.error, 'string');
+  assert.deepEqual(restrictedSent, []);
 });

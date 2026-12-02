@@ -1,6 +1,6 @@
 {
   "name": "softn",
-  "version": "0.0.55",
+  "version": "0.0.56",
   "private": true,
   "description": "Sandboxed web app runtime, Studio and Builder",
   "license": "Apache-2.0",
@@ -34,9 +34,7 @@
     "build:single": "npm run build:packages && npm run build -w @softn/single",
     "package:single": "node scripts/release/package-single.mjs",
     "build:single-private": "npm run build:packages && npm run build -w @softn/single-private",
-    "build:single-php-serve": "npm run build:single-private",
     "package:single-private": "node scripts/release/package-single-private.mjs",
-    "package:single-php-serve": "npm run package:single-private",
     "package:private-single-php": "node scripts/release/package-private-single-php.mjs",
     "package:formlogic-runtime": "node scripts/release/package-formlogic-runtime.mjs",
     "release:explainers": "node scripts/release/release-explainers.mjs",
@@ -107,11 +105,11 @@
     "esbuild": "^0.28.1",
     "@typescript-eslint/typescript-estree": {
       "minimatch": {
-        ".": "11.0.3",
+        ".": "11.0.10",
         "brace-expansion": "5.0.12"
       }
     },
-    "@isaacs/nonrecursive-glob-match": "1.0.3",
+    "@isaacs/nonrecursive-glob-match": "1.1.0",
     "picomatch": "npm:@ryotsu/picomatch@4.0.7-a"
   }
 }

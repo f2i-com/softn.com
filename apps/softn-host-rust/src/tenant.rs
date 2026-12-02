@@ -528,8 +528,13 @@ fn load_tenant(
     // (as in app.rs).
     let stream = crate::sync::sync_stream();
 
-    // Load runtime
-    let runtime = if let Some(server) = &manifest.server {
+    // Load runtime (skip when `server` only carries config such as `sync.enabled: false`)
+    let runtime = if let Some(server) = manifest.server.as_ref().filter(|s| {
+        s.entry.is_some()
+            || s.scripts.as_ref().is_some_and(|v| !v.is_empty())
+            || s.routes.as_ref().is_some_and(|v| !v.is_empty())
+            || bundle_path.join("server/main.logic").is_file()
+    }) {
         let source = bundle::load_server_scripts(&bundle_path, server)?;
 
         let db_for_factory = db.clone();

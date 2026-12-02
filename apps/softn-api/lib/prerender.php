@@ -574,15 +574,21 @@ final class Prerender
 
     private static function isLegacySoftNMarkup(string $html): bool
     {
-        if (preg_match('/<logic\b|<collection\b|<import\b|#(?:if|each)\s*\(/i', $html) === 1) {
+        // Strip HTML comments, <script>, and <style> blocks before inspecting for SoftN v1 tags
+        // so code samples or commented notes inside plain HTML never trigger legacy mode.
+        $cleaned = preg_replace('/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script\s*>|<style\b[^>]*>[\s\S]*?<\/style\s*>/i', '', $html);
+        if (!is_string($cleaned)) {
+            $cleaned = $html;
+        }
+        if (preg_match('/<logic\b|<collection\b|<import\b|#(?:if|each)\s*\(/i', $cleaned) === 1) {
             return true;
         }
-        if (preg_match('/<data\b[^>]*>[\s\S]*?<collection\b/i', $html) === 1) {
+        if (preg_match('/<data\b[^>]*>[\s\S]*?<collection\b/i', $cleaned) === 1) {
             return true;
         }
         if (
-            preg_match('/^\s*<(?:!doctype\s+html|html\b)/i', $html) !== 1
-            && preg_match('/<(?:App|Stack|Heading|Card|Button|Scene3D)\b/', $html) === 1
+            preg_match('/^\s*<(?:!doctype\s+html|html\b)/i', $cleaned) !== 1
+            && preg_match('/<(?:App|Stack|Heading|Card|Button|Scene3D)\b/', $cleaned) === 1
         ) {
             return true;
         }
@@ -785,7 +791,7 @@ final class Prerender
             foreach ($pages as $route) {
                 $zipName = $routeToZip[$route] ?? null;
                 if (!is_string($zipName)) continue;
-                $headSlice = $zip->getFromName($zipName, 8192);
+                $headSlice = $zip->getFromName($zipName, 65536);
                 if (!is_string($headSlice) || stripos($headSlice, 'robots') === false) continue;
                 $meta = self::extractHtmlPageMeta($headSlice);
                 $rob = $meta['robots'] ?? '';
@@ -1029,6 +1035,19 @@ final class Prerender
             }
             if ($ext === 'html' || $ext === 'htm') {
                 $pageMeta = self::extractHtmlPageMeta($content);
+                if ($bundleMode === 'legacy-ui' && self::isLegacySoftNMarkup($content)) {
+                    $expanded = self::inlineUiImports($zip, $entryName, $content, $prefix);
+                    return array_merge($base, [
+                        'previewHtml' => self::renderUi($expanded, $linkBase, $currentDir),
+                        'sourceType' => 'ui',
+                        'entryFile' => $relEntry,
+                        'found' => true,
+                        'pageTitle' => $pageMeta['title'],
+                        'pageDescription' => $pageMeta['description'],
+                        'pageRobots' => $pageMeta['robots'],
+                        'pageLang' => $pageMeta['lang'],
+                    ]);
+                }
                 $sanitized = self::sanitizeHtml($content, self::MAX_ENTRY_BYTES, $linkBase, $currentDir);
                 $plainLen = strlen(trim(strip_tags($sanitized)));
                 // When root index.html is an empty JS SPA shell (`<div id="app"></div>`), safely
@@ -1587,6 +1606,7 @@ final class Prerender
     {
         static $dropSubtree = [
             'script' => true, 'style' => true, 'noscript' => true, 'template' => true,
+            'logic' => true, 'data' => true,
             'iframe' => true, 'object' => true, 'embed' => true, 'svg' => true, 'math' => true,
             'form' => true, 'textarea' => true, 'select' => true, 'canvas' => true,
             'audio' => true, 'video' => true,

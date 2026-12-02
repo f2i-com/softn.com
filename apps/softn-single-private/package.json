@@ -1,6 +1,6 @@
 {
   "name": "@softn/single-private",
-  "version": "0.0.55",
+  "version": "0.0.56",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -14,6 +14,7 @@
     "@softn/brand": "*",
     "@softn/container": "*",
     "@softn/core": "*",
+    "@softn/runtime-shell": "*",
     "@softn/single-shell": "*"
   },
   "devDependencies": {

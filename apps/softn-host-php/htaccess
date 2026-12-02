@@ -9,8 +9,8 @@ DirectoryIndex index.html
 # is another name, and stays. Neither looks at /api/: these run ahead of the
 # rewrite below, and an address there is the app's own route, whatever it ends in.
 <IfModule mod_alias.c>
-    RedirectMatch 404 "^(?!/api(?:/|$)).*/\.(?!well-known(?:/|$))"
-    RedirectMatch 404 "(?i)^(?!/api(?:/|$)).*(?:/config\.json|\.(?:bak|old|orig|save|sql(?:\.gz)?|sqlite3?(?:-wal|-shm)?|db|tar|tar\.gz|tgz|zip))$"
+    RedirectMatch 404 "^(?!(?:.*/)?api(?:/|$)).*/\.(?!well-known(?:/|$))"
+    RedirectMatch 404 "(?i)^(?!(?:.*/)?api(?:/|$)).*(?:/config\.json|\.(?:bak|old|orig|save|sql(?:\.gz)?|(?:sqlite3?|db)(?:-wal|-shm|-journal)?|tar|tar\.gz|tgz|zip))$"
 </IfModule>
 AddType application/wasm .wasm
 AddType text/javascript .mjs
@@ -26,7 +26,7 @@ AddType text/javascript .mjs
     # The two refusals above see the whole address, so they spare any folder called api. Here the
     # path is this folder's own, and the line above has taken the app's routes.
     RewriteRule (?:^|/)\.(?!well-known(?:/|$)) - [R=404,L]
-    RewriteRule (?:(?:^|/)config\.json|\.(?:bak|old|orig|save|sql(?:\.gz)?|sqlite3?(?:-wal|-shm)?|db|tar|tar\.gz|tgz|zip))$ - [R=404,L,NC]
+    RewriteRule (?:(?:^|/)config\.json|\.(?:bak|old|orig|save|sql(?:\.gz)?|(?:sqlite3?|db)(?:-wal|-shm|-journal)?|tar|tar\.gz|tgz|zip))$ - [R=404,L,NC]
 </IfModule>
 <IfModule mod_headers.c>
     Header always set X-Content-Type-Options "nosniff"
@@ -40,8 +40,8 @@ AddType text/javascript .mjs
     # list that origin after 'self' (and remove X-Frame-Options). Scoped away
     # from /api so Apache does not overwrite api.php's stricter default-src 'none'
     # CSP on 4xx/5xx responses.
-    Header always set Content-Security-Policy "frame-ancestors 'self'" "expr=%{REQUEST_URI} !~ m#^/api(?:/|$)#"
-    Header always set X-Frame-Options "SAMEORIGIN" "expr=%{REQUEST_URI} !~ m#^/api(?:/|$)#"
+    Header always set Content-Security-Policy "frame-ancestors 'self'" "expr=%{REQUEST_FILENAME} !~ m#/api\.php$# && %{REQUEST_URI} !~ m#(?:^|/)api(?:/|$)#"
+    Header always set X-Frame-Options "SAMEORIGIN" "expr=%{REQUEST_FILENAME} !~ m#/api\.php$# && %{REQUEST_URI} !~ m#(?:^|/)api(?:/|$)#"
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
     # Fingerprinted build assets are immutable for a year.
     <FilesMatch "-(?:[A-Za-z0-9_-]{8}|[0-9a-f]{12})\.(?:css|js|mjs|wasm|woff2?|ttf|png|jpe?g|gif|webp|svg)$">

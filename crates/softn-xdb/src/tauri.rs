@@ -23,9 +23,9 @@
 //!         xdb::tauri::get_db_stats,
 //!         xdb::tauri::get_network_status,
 //!         xdb::tauri::request_sync,
-//!         xdb::tauri::export_database,
-//!         xdb::tauri::import_database,
 //!         xdb::tauri::get_db_path,
+//!         // Wrap `xdb::tauri::export_database` / `import_database` behind an OS file
+//!         // picker dialog rather than registering them directly.
 //!     ])
 //!     .run(tauri::generate_context!())
 //!     .expect("error running app");
@@ -285,10 +285,20 @@ impl PendingRestore {
     }
 
     pub fn clear(base_dir: &std::path::Path) -> Result<(), String> {
-        match std::fs::remove_file(Self::path(base_dir)) {
+        let path = Self::path(base_dir);
+        match std::fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.to_string()),
+            Err(e) => {
+                let is_real_dir = std::fs::symlink_metadata(&path)
+                    .map(|meta| meta.file_type().is_dir())
+                    .unwrap_or(false);
+                if is_real_dir {
+                    std::fs::remove_dir_all(&path).map_err(|err| err.to_string())
+                } else {
+                    Err(e.to_string())
+                }
+            }
         }
     }
 }
@@ -304,6 +314,9 @@ pub struct NetworkControl {
     /// Serializes network start/stop/restart lifecycle transitions so startup
     /// auto-init and `set_network_enabled` can never race and orphan a live node.
     lifecycle_lock: tokio::sync::Mutex<()>,
+    /// Serializes restore, recovery, and resume-sync workflows so concurrent
+    /// invocations cannot race on the pending-restore journal or database swaps.
+    restore_lock: tokio::sync::Mutex<()>,
 }
 
 impl NetworkControl {
@@ -326,6 +339,7 @@ impl NetworkControl {
             default_db,
             pending_restore: StdMutex::new(pending),
             lifecycle_lock: tokio::sync::Mutex::new(()),
+            restore_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -568,18 +582,20 @@ impl DbManager {
     /// Get or create a database for the given app ID.
     /// Empty or missing app_id defaults to "_default".
     pub fn get_db(&self, app_id: &str) -> Result<SharedDb, String> {
-        let app_id = sanitize_app_id(app_id);
+        let canonical = sanitize_app_id(app_id);
         let mut dbs = self.databases.lock().map_err(|e| e.to_string())?;
-        if let Some(db) = dbs.get(&app_id) {
+        if let Some(db) = dbs.get(&canonical) {
             return Ok(db.clone());
         }
-        let db_path = self.get_app_path(&app_id);
+        // Pass raw `app_id` (not lowercased `canonical`) so `get_app_path` can locate legacy
+        // mixed-case app directories on case-sensitive filesystems (Linux) without orphaning data.
+        let db_path = self.get_app_path(app_id);
         if let Some(db_dir) = db_path.parent() {
             std::fs::create_dir_all(db_dir).map_err(|e| e.to_string())?;
         }
         info!("Opening per-app database: {:?}", db_path);
         let db = create_shared_db(db_path).map_err(|e| e.to_string())?;
-        dbs.insert(app_id, db.clone());
+        dbs.insert(canonical, db.clone());
         Ok(db)
     }
 
@@ -594,12 +610,25 @@ impl DbManager {
 
     /// Get the database file path for a given app ID.
     pub fn get_app_path(&self, app_id: &str) -> PathBuf {
-        let app_id = sanitize_app_id(app_id);
-        if app_id == "_default" {
-            self.default_db_path.clone()
-        } else {
-            self.base_dir.join("apps").join(&app_id).join("data.sqlite")
+        let canonical = sanitize_app_id(app_id);
+        if canonical == "_default" {
+            return self.default_db_path.clone();
         }
+        let canonical_path = self.base_dir.join("apps").join(&canonical).join("data.sqlite");
+        // Backward compatibility on case-sensitive filesystems (Linux): if a pre-normalization
+        // mixed-case app directory already exists and the canonical lowercase file does not,
+        // keep opening the existing legacy path so existing user data is never orphaned.
+        if !canonical_path.exists() {
+            if let Some(legacy) = sanitize_app_id_legacy_case(app_id) {
+                if legacy != canonical {
+                    let legacy_path = self.base_dir.join("apps").join(&legacy).join("data.sqlite");
+                    if legacy_path.exists() {
+                        return legacy_path;
+                    }
+                }
+            }
+        }
+        canonical_path
     }
 
     /// Get the base directory where all app databases are stored.
@@ -611,22 +640,84 @@ impl DbManager {
 /// Thread-safe shared database manager
 pub type SharedDbManager = Arc<DbManager>;
 
-/// Sanitize an app ID to a safe directory name.
+const MAX_APP_ID_LEN: usize = 128;
+
+/// Sanitize an app ID to a safe, cross-platform directory name.
 fn sanitize_app_id(app_id: &str) -> String {
     let trimmed = app_id.trim();
     if trimmed.is_empty() {
         return "_default".to_string();
     }
-    trimmed
+    let normalized: String = trimmed
         .chars()
+        .take(MAX_APP_ID_LEN)
         .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if normalized.is_empty() {
+        return "_default".to_string();
+    }
+    if is_windows_reserved_device_name(&normalized) {
+        return format!("app_{normalized}");
+    }
+    normalized
+}
+
+/// Preserve pre-normalization mixed-case sanitization for legacy lookup on case-sensitive filesystems.
+fn sanitize_app_id_legacy_case(app_id: &str) -> Option<String> {
+    const MAX_APP_ID_LEN: usize = 128;
+    let trimmed = app_id.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let legacy: String = trimmed
+        .chars()
+        .take(MAX_APP_ID_LEN)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
                 c
             } else {
                 '_'
             }
         })
-        .collect()
+        .collect();
+    if legacy.is_empty() || is_windows_reserved_device_name(&legacy.to_ascii_lowercase()) {
+        return None;
+    }
+    Some(legacy)
+}
+
+fn is_windows_reserved_device_name(name: &str) -> bool {
+    matches!(
+        name,
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    )
 }
 
 fn supports_legacy_sync(app_id: &str) -> bool {
@@ -677,8 +768,18 @@ fn allocate_fork_id_with(
 ) -> Result<String, String> {
     let label = sanitize_app_id(requested_app);
     for _ in 0..16 {
-        let candidate = format!("{}-fork-{}", label, next_id());
-        if db_manager.is_open(&candidate).is_some() {
+        let suffix = next_id();
+        // Truncate `label` so `"{prefix}-fork-{suffix}"` fits within `MAX_APP_ID_LEN` and
+        // `sanitize_app_id(&candidate)` never slices off `-fork-{suffix}` onto the source app's namespace.
+        let max_prefix = MAX_APP_ID_LEN.saturating_sub(6 + suffix.len()).max(1);
+        let mut prefix_end = label.len().min(max_prefix);
+        while prefix_end > 0 && !label.is_char_boundary(prefix_end) {
+            prefix_end -= 1;
+        }
+        let prefix = label[..prefix_end].trim_end_matches(['-', '_', '.']);
+        let safe_prefix = if prefix.is_empty() { "app" } else { prefix };
+        let candidate = sanitize_app_id(&format!("{safe_prefix}-fork-{suffix}"));
+        if candidate == label || db_manager.is_open(&candidate).is_some() {
             continue;
         }
         let path = db_manager.get_app_path(&candidate);
@@ -1147,12 +1248,23 @@ pub async fn import_records(
 pub async fn reset_collection(
     db_manager: State<'_, SharedDbManager>,
     network: State<'_, SharedNetwork>,
+    control: State<'_, SharedNetworkControl>,
     app_id: Option<String>,
     collection: String,
     scope: Option<String>,
 ) -> Result<u64, String> {
+    let _restore_guard = control.restore_lock.lock().await;
     let app_id = app_id.unwrap_or_default();
     let scope = scope.unwrap_or_else(|| "local".to_string());
+    if scope == "replicated"
+        && supports_legacy_sync(&app_id)
+        && (control.gate().is_paused() || control.pending_restore().is_some())
+    {
+        return Err(
+            "Synchronization is paused after a restore; resolve the pending restore with resume_sync before running a replicated reset"
+                .to_string(),
+        );
+    }
     let db = db_manager.get_db(&app_id)?;
     let epoch = {
         let mut db_lock = db.lock().map_err(|e| e.to_string())?;
@@ -1352,6 +1464,7 @@ pub async fn resume_sync(
     network: State<'_, SharedNetwork>,
     control: State<'_, SharedNetworkControl>,
 ) -> Result<bool, String> {
+    let _restore_guard = control.restore_lock.lock().await;
     // Refused for an unreadable record or a restore interrupted before it was
     // applied (R3-XD-02): the record is the only journal, and clearing it
     // would abandon an unknown data state. `recover_restore` handles those.
@@ -1397,6 +1510,7 @@ pub async fn recover_restore(
     control: State<'_, SharedNetworkControl>,
     action: String,
 ) -> Result<RecoveryOutcome, String> {
+    let _restore_guard = control.restore_lock.lock().await;
     let step = control.recovery_plan(&action)?;
     let net = { network.lock().await.clone() };
     let result = match step {
@@ -1518,27 +1632,33 @@ pub async fn export_database(
 ) -> Result<String, String> {
     let db = db_manager.get_db(&app_id.unwrap_or_default())?;
     let export_path = PathBuf::from(&path);
+    let file_name = export_path
+        .file_name()
+        .ok_or("Invalid export path: missing file name")?;
 
     // Canonicalize parent to resolve path traversal (e.g. ../../etc/passwd)
-    let parent = export_path
-        .parent()
-        .ok_or("Invalid export path: no parent directory")?;
+    let parent = match export_path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => std::path::Path::new("."),
+    };
     if !parent.exists() {
         return Err(format!(
             "Export directory does not exist: {}",
             parent.display()
         ));
     }
-    let _canonical = parent
+    let canonical_parent = parent
         .canonicalize()
         .map_err(|e| format!("Invalid export path: {}", e))?;
+    let resolved_path = canonical_parent.join(file_name);
 
     let db_lock = db.lock().map_err(|e| e.to_string())?;
     db_lock
-        .export_to_file(&export_path)
+        .export_to_file(&resolved_path)
         .map_err(|e| e.to_string())?;
-    info!("Exported database to: {}", path);
-    Ok(path)
+    let resolved_display = resolved_path.to_string_lossy().to_string();
+    info!("Exported database to: {}", resolved_display);
+    Ok(resolved_display)
 }
 
 /// Get the database file path for an app
@@ -1580,6 +1700,7 @@ pub async fn import_database(
     source_path: String,
     scope: Option<String>,
 ) -> Result<ImportOutcome, String> {
+    let _restore_guard = control.restore_lock.lock().await;
     let requested_app = app_id.unwrap_or_default();
     let scope = scope.unwrap_or_else(|| "local".to_string());
     if !matches!(scope.as_str(), "local" | "fork" | "replace") {
@@ -1588,12 +1709,9 @@ pub async fn import_database(
     if control.pending_restore().is_some() && supports_legacy_sync(&requested_app) && scope != "fork" {
         return Err("A previous restore of the shared database is still unresolved; call resume_sync (or choose a scope for it) before restoring again".to_string());
     }
-    let app_id = if scope == "fork" {
-        allocate_fork_id(&db_manager, &requested_app)?
-    } else {
-        requested_app.clone()
-    };
-    let db = db_manager.get_db(&app_id)?;
+
+    // Validate the source file BEFORE allocating a fork namespace or opening a
+    // destination database so failed imports never leave orphan directories.
     let source = PathBuf::from(&source_path);
     if !source.exists() {
         return Err("Source file does not exist".to_string());
@@ -1604,10 +1722,10 @@ pub async fn import_database(
         .canonicalize()
         .map_err(|e| format!("Invalid import path: {}", e))?;
 
-    // Validate source database integrity before replacing
-    let source_conn =
-        rusqlite::Connection::open_with_flags(&source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|e| format!("Invalid database file: {}", e))?;
+    // Validate source database schema and integrity under SQLite defensive mode
+    // with trusted_schema = OFF before mutating anything.
+    let source_conn = crate::db::XdbDatabase::open_untrusted_readonly(&source)
+        .map_err(|e| format!("Invalid database file: {}", e))?;
     let integrity: String = source_conn
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .map_err(|e| format!("Integrity check failed: {}", e))?;
@@ -1615,6 +1733,13 @@ pub async fn import_database(
         return Err(format!("Database integrity check failed: {}", integrity));
     }
     drop(source_conn);
+
+    let app_id = if scope == "fork" {
+        allocate_fork_id(&db_manager, &requested_app)?
+    } else {
+        requested_app.clone()
+    };
+    let db = db_manager.get_db(&app_id)?;
 
     // Shared (default) database: the pending-restore record is written and
     // the pause established BEFORE any byte is replaced, whether or not a
@@ -1807,27 +1932,13 @@ fn setup_network_events(app: AppHandle, mut event_rx: broadcast::Receiver<Networ
     });
 }
 
-/// Returns all XDB command handlers for use with `tauri::generate_handler!`
+/// Returns the standard XDB Tauri command handlers for use with `tauri::generate_handler!`.
 ///
-/// ## Example
-///
-/// ```rust,ignore
-/// // In your lib.rs:
-/// .invoke_handler(tauri::generate_handler![
-///     xdb::tauri::create_record,
-///     xdb::tauri::update_record,
-///     xdb::tauri::delete_record,
-///     xdb::tauri::get_record,
-///     xdb::tauri::get_collection,
-///     xdb::tauri::get_collections,
-///     xdb::tauri::get_db_stats,
-///     xdb::tauri::get_network_status,
-///     xdb::tauri::request_sync,
-///     xdb::tauri::export_database,
-///     xdb::tauri::import_database,
-///     xdb::tauri::get_db_path,
-/// ])
-/// ```
+/// Note: `export_database` and `import_database` accept raw filesystem paths and are
+/// intentionally omitted from this macro so WebView pages cannot read or write arbitrary
+/// host files. Hosts that need backup/restore should wrap `xdb::tauri::export_database`
+/// and `xdb::tauri::import_database` behind an OS file picker dialog (as `softn-loader`
+/// does in `scoped_xdb::backup_database` and `restore_database`).
 #[macro_export]
 macro_rules! xdb_commands {
     () => {
@@ -1838,6 +1949,7 @@ macro_rules! xdb_commands {
             $crate::tauri::delete_record,
             $crate::tauri::remove_records,
             $crate::tauri::upsert_record,
+            $crate::tauri::upsert_records,
             $crate::tauri::get_record,
             $crate::tauri::get_collection,
             $crate::tauri::get_collections,
@@ -1852,8 +1964,6 @@ macro_rules! xdb_commands {
             $crate::tauri::recover_restore,
             $crate::tauri::reconcile_network,
             $crate::tauri::request_sync,
-            $crate::tauri::export_database,
-            $crate::tauri::import_database,
             $crate::tauri::get_db_path,
             $crate::tauri::get_db_base_dir,
         ]
@@ -2298,5 +2408,34 @@ mod tests {
         assert_eq!(db.get_collection("notes").unwrap().len(), 1);
         let saved_current = crate::db::XdbDatabase::open(backup).unwrap();
         assert_eq!(saved_current.get_collection("notes").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn sanitize_app_id_normalizes_case_length_and_windows_reserved_names() {
+        assert_eq!(sanitize_app_id("_DEFAULT"), "_default");
+        assert!(supports_legacy_sync("_DEFAULT"));
+        assert_eq!(sanitize_app_id("CON"), "app_con");
+        assert_eq!(sanitize_app_id("LPT1"), "app_lpt1");
+        assert_eq!(sanitize_app_id(&"A".repeat(200)).len(), 128);
+    }
+
+    #[test]
+    fn pending_restore_clear_removes_directory_obstacle() {
+        let dir = tempfile::tempdir().unwrap();
+        let obstacle = PendingRestore::path(dir.path());
+        std::fs::create_dir(&obstacle).unwrap();
+        PendingRestore::clear(dir.path()).unwrap();
+        assert!(!obstacle.exists());
+    }
+
+    #[test]
+    fn allocate_fork_id_truncates_max_length_label_without_source_collision() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = DbManager::new(dir.path().to_path_buf());
+        let long_source = "a".repeat(128);
+        let fork_id = allocate_fork_id_with(&manager, &long_source, || "abcd1234".to_string()).unwrap();
+        assert!(fork_id.len() <= 128, "fork id exceeded MAX_APP_ID_LEN: {}", fork_id.len());
+        assert_ne!(fork_id, long_source, "fork id must never collide with source app id");
+        assert!(fork_id.ends_with("-fork-abcd1234"), "fork id lost suffix: {fork_id}");
     }
 }

@@ -10,7 +10,7 @@ import { READING_LIST_PYTHON } from '../src/examples/readingListPython';
 
 const { register, rendered, themed } = vi.hoisted(() => ({ register: vi.fn(), rendered: [] as SoftNRendererProps[], themed: [] as Array<Record<string, unknown>> }));
 const mountWeb = vi.hoisted(() => vi.fn());
-vi.mock('@softn/container', () => ({ mountSoftNContainer: mountWeb }));
+vi.mock('@softn/container/mount', () => ({ mountSoftNContainer: mountWeb }));
 // The preview registers components as the runtimes do (@softn/components/lazy)
 // and takes the theme provider from the theme entry.
 vi.mock('@softn/components/lazy', () => ({ registerRuntimeComponents: register }));

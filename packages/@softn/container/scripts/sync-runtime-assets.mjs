@@ -13,12 +13,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { build as esbuildBuild, transformSync as esbuildTransformSync } from 'esbuild';
 import {
   CACHE_DIR,
   REPOSITORY,
   ensureReleaseEngine,
   releaseOptions,
 } from '../../core/scripts/fetch-zipp-release.mjs';
+
+function minifyEsmGlue(source, label) {
+  try {
+    const out = esbuildTransformSync(source, {
+      loader: 'js',
+      format: 'esm',
+      minify: true,
+      target: 'es2022',
+    });
+    return out.code;
+  } catch (err) {
+    console.warn(`[container] Could not minify ${label}: ${err.message}`);
+    return source;
+  }
+}
 
 const PKG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = path.resolve(PKG_DIR, '..', '..', '..');
@@ -160,17 +176,18 @@ async function extractGlueForWasm(wasmPath, ownGlue) {
     const mod = await WebAssembly.compile(new Uint8Array(raw));
     const sections = WebAssembly.Module.customSections(mod, 'zipp.glue');
     if (sections.length > 0) {
-      const glueText = new TextDecoder().decode(sections[0]);
+      const glueText = minifyEsmGlue(new TextDecoder().decode(sections[0]), path.basename(glueDest));
       fs.writeFileSync(glueDest, glueText, 'utf8');
-      console.log(`[container] Extracted ${path.basename(glueDest)} (${(glueText.length / 1024).toFixed(1)} KB)`);
+      console.log(`[container] Extracted ${path.basename(glueDest)} (${(glueText.length / 1024).toFixed(1)} KB minified)`);
       return;
     }
   } catch (err) {
     why = `it could not be read as WebAssembly (${err.message})`;
   }
   if (ownGlue && fs.existsSync(ownGlue)) {
-    fs.copyFileSync(ownGlue, glueDest);
-    console.log(`[container] ${path.basename(glueDest)} is ${path.relative(REPO_ROOT, ownGlue)}, the bindings installed with that engine`);
+    const glueText = minifyEsmGlue(fs.readFileSync(ownGlue, 'utf8'), path.basename(glueDest));
+    fs.writeFileSync(glueDest, glueText, 'utf8');
+    console.log(`[container] ${path.basename(glueDest)} (${(glueText.length / 1024).toFixed(1)} KB minified) from ${path.relative(REPO_ROOT, ownGlue)}`);
     return;
   }
   console.error(`[container] ${name} has no bindings: ${why}, and no bindings of its own are installed beside it. The tier cannot run without them.`);
@@ -353,7 +370,12 @@ const xdbBrSrc = xdbRelease?.br ?? findEmbeddedVariant(xdbPkgDirs, '-wasm.wasm.b
 const xdbGlueSrc = xdbRelease?.glue ?? findEmbeddedVariant(xdbPkgDirs, '-wasm.js') ?? findEmbeddedVariant(xdbPkgDirs, 'xdb_wasm.js');
 const stagedXdb = copyFirstExisting([xdbWasmSrc], ENGINES_DIR, 'xdb-wasm.wasm');
 ensureBrotliTwin(stagedXdb, xdbBrSrc, 'xdb-wasm.wasm.br');
-copyFirstExisting([xdbGlueSrc], ENGINES_DIR, 'xdb-wasm.glue.js');
+if (xdbGlueSrc && fs.existsSync(xdbGlueSrc)) {
+  const dest = path.join(ENGINES_DIR, 'xdb-wasm.glue.js');
+  const minified = minifyEsmGlue(fs.readFileSync(xdbGlueSrc, 'utf8'), 'xdb-wasm.glue.js');
+  fs.writeFileSync(dest, minified, 'utf8');
+  console.log(`[container] Staged xdb-wasm.glue.js (${(minified.length / 1024).toFixed(1)} KB minified)`);
+}
 
 // Stage externally hosted vendor libraries (`/runtime/vendor/three.js` + `/runtime/vendor/gltf-loader.js`)
 copyFirstExisting(
@@ -375,20 +397,25 @@ copyFirstExisting(
       'softn_wasm_bg.wasm'
     );
     ensureBrotliTwin(stagedKernelWasm, null, 'softn_wasm_bg.wasm.br', pkgDestDir);
-    copyFirstExisting([path.join(kernelSrcDir, 'softn_wasm.js')], pkgDestDir, 'softn_wasm.js');
+    const kernelJsSrc = path.join(kernelSrcDir, 'softn_wasm.js');
+    if (fs.existsSync(kernelJsSrc)) {
+      const dest = path.join(pkgDestDir, 'softn_wasm.js');
+      const minified = minifyEsmGlue(fs.readFileSync(kernelJsSrc, 'utf8'), 'softn_wasm.js');
+      fs.writeFileSync(dest, minified, 'utf8');
+      console.log(`[container] Staged softn_wasm.js (${(minified.length / 1024).toFixed(1)} KB minified)`);
+    }
   }
 }
 
 // Bundle GLTFLoader + MeshoptDecoder against external `./three.js` so `ThreeWorkerHost`
-// can load `.glb` / `.gltf` models natively inside `container-worker.js` using the exact
-// same Three.js namespace (with zero extra copies of Three.js).
+// and `<softn-scene3d>` can load `.glb` / `.gltf` models using the exact same Three.js
+// namespace (with zero extra copies of Three.js).
 {
   const gltfLoaderSrc = path.join(REPO_ROOT, 'node_modules', 'three', 'examples', 'jsm', 'loaders', 'GLTFLoader.js');
   const meshoptSrc = path.join(REPO_ROOT, 'node_modules', 'three', 'examples', 'jsm', 'libs', 'meshopt_decoder.module.js');
   if (fs.existsSync(gltfLoaderSrc) && fs.existsSync(meshoptSrc)) {
-    const esbuild = await import('esbuild');
     const outFile = path.join(VENDOR_DIR, 'gltf-loader.js');
-    await esbuild.build({
+    await esbuildBuild({
       stdin: {
         contents: `export { GLTFLoader } from ${JSON.stringify(gltfLoaderSrc)};\nexport { MeshoptDecoder } from ${JSON.stringify(meshoptSrc)};\n`,
         resolveDir: path.dirname(gltfLoaderSrc),
@@ -409,5 +436,37 @@ copyFirstExisting(
     });
     const kb = (fs.statSync(outFile).size / 1024).toFixed(1);
     console.log(`[container] Bundled gltf-loader.js (${kb} KB)`);
+  }
+}
+
+// Bundle `<softn-scene3d>` WebGL2 PBR engine against external `./three.js` & `./gltf-loader.js`
+// so host apps (`softn-single`, `softn-single-private`, `softn-web`, `formlogic-host`) never
+// bundle duplicate copies of Three.js or GLTFLoader into their own Vite `assets/`.
+{
+  const scene3dSrc = path.join(PKG_DIR, 'src', 'ui-extensions', 'scene3d-engine.js');
+  if (fs.existsSync(scene3dSrc)) {
+    const outFile = path.join(VENDOR_DIR, 'scene3d-engine.js');
+    await esbuildBuild({
+      entryPoints: [scene3dSrc],
+      bundle: true,
+      format: 'esm',
+      minify: true,
+      target: 'es2022',
+      outfile: outFile,
+      plugins: [
+        {
+          name: 'external-scene3d-vendors',
+          setup(build) {
+            build.onResolve({ filter: /^three$/ }, () => ({ path: './three.js', external: true }));
+            build.onResolve(
+              { filter: /^three\/examples\/jsm\/(?:loaders\/GLTFLoader|libs\/meshopt_decoder\.module)\.js$/ },
+              () => ({ path: './gltf-loader.js', external: true })
+            );
+          },
+        },
+      ],
+    });
+    const kb = (fs.statSync(outFile).size / 1024).toFixed(1);
+    console.log(`[container] Bundled scene3d-engine.js (${kb} KB)`);
   }
 }

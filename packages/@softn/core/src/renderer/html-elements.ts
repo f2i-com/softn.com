@@ -299,7 +299,9 @@ export function showBundleFilesInStyles(
   resolve: ((path: string) => string) | undefined,
   stripUnresolved = false
 ): string {
-  if (!resolve) return css;
+  if (!resolve) {
+    return stripUnresolved ? rewriteCssResources(css, (target) => isRelativeOrRootUrl(target)) : css;
+  }
   let out = css;
   if (/url\(/i.test(out)) {
     out = out.replace(

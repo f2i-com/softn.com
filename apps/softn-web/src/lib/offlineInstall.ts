@@ -53,6 +53,7 @@ import { serviceWorkerControls } from './serviceWorkerControls';
 export { serviceWorkerControls } from './serviceWorkerControls';
 import { installFullEngine } from './installFullEngine';
 import { keepClassicAssets } from '@softn/runtime-shell/classicAssets';
+import { hostedContainerFiles, hostedContainerOptions, usesHostEngine } from '@softn/runtime-shell/containerHost';
 
 export interface OfflineInstallApp {
   /** The cache record's id, which installs dedupe on. */
@@ -387,6 +388,86 @@ async function performInstall(
       );
       if (ok === ABORTED) return cancelled(result);
       if (!ok) result.missing.push(TORCH_PACKAGE);
+    }
+
+    // Classic `.ui` apps that declare `manifest.backend` or `manifest.databases` run an
+    // embedded sandboxed backend via `createUiBackendBridge()` -> `@softn/container/backend`.
+    const rawManifestText = app.textFiles?.get('manifest.json');
+    if (rawManifestText) {
+      let parsedUiManifest: Record<string, unknown> | null = null;
+      try {
+        const parsed = JSON.parse(rawManifestText) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          parsedUiManifest = parsed as Record<string, unknown>;
+        }
+      } catch {
+        parsedUiManifest = null;
+      }
+      const rawBackend =
+        parsedUiManifest?.backend && typeof parsedUiManifest.backend === 'object' && !Array.isArray(parsedUiManifest.backend)
+          ? (parsedUiManifest.backend as { runtime?: unknown })
+          : null;
+      const hasDatabases = Array.isArray(parsedUiManifest?.databases) && parsedUiManifest.databases.length > 0;
+      if (rawBackend || hasDatabases) {
+        result.features.push('ui-backend');
+        const rt = typeof rawBackend?.runtime === 'string' ? rawBackend.runtime.toLowerCase() : '';
+        const backendTier =
+          rt === 'rust'
+            ? ('rust' as const)
+            : rt === 'php'
+              ? ('php' as const)
+              : rt === 'typescript'
+                ? ('typescript' as const)
+                : rt === 'python'
+                  ? ('python' as const)
+                  : rawBackend
+                    ? ('javascript' as const)
+                    : undefined;
+        const tiers = backendTier ? [backendTier] : [];
+        const containerMod = await abortable(
+          import('@softn/container/backend').catch(() => null),
+          signal
+        );
+        if (containerMod === ABORTED) return cancelled(result);
+        const tierMod = await abortable(
+          import('@softn/container/runtime-needs').catch(() => null),
+          signal
+        );
+        if (tierMod === ABORTED) return cancelled(result);
+        if (!containerMod || !tierMod) {
+          result.missing.push('ui-backend');
+        } else {
+          const hostOpts = hostedContainerOptions();
+          const backendFiles = hostedContainerFiles(tiers, tierMod, hostOpts.runtimeUrl, {
+            backend: true,
+            backendTier,
+          });
+          const fetchFn = options.fetch ?? fetch;
+          const fileResults = await abortable(
+            Promise.all(
+              backendFiles.map(async (url) => {
+                try {
+                  const resp = await fetchFn(url, { cache: 'reload', credentials: 'same-origin', signal });
+                  if (resp.ok) await resp.arrayBuffer();
+                  return resp.ok;
+                } catch {
+                  return false;
+                }
+              })
+            ),
+            signal
+          );
+          if (fileResults === ABORTED) return cancelled(result);
+          const needsCoreEngine = backendTier ? usesHostEngine(tiers, backendTier) : false;
+          const coreOk = needsCoreEngine
+            ? await abortable((options.installFullEngine ?? installFullEngine)(signal).then(() => true, () => false), signal)
+            : true;
+          if (coreOk === ABORTED) return cancelled(result);
+          if (!coreOk || fileResults.some((ok) => !ok)) {
+            result.missing.push('ui-backend');
+          }
+        }
+      }
     }
 
     result.ready = result.missing.length === 0 && result.workerAssets !== 'unavailable';

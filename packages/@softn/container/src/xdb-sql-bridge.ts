@@ -486,30 +486,96 @@ export function normalizeDbKey(rawUrl: string): { key: string; inMemory: boolean
   return { key: clean, inMemory: false };
 }
 
-/** Whether `sql` holds another statement after a `;` outside quotes. */
+/** Whether `sql` holds another non-comment statement after a `;` outside quotes/comments. */
 function hasFollowingStatement(sql: string): boolean {
   let inSingle = false;
   let inDouble = false;
-  for (let k = 0; k < sql.length; k++) {
+  let inBacktick = false;
+  let inBracket = false;
+  const n = sql.length;
+  for (let k = 0; k < n; k++) {
     const c = sql[k];
     if (inSingle) {
-      if (c === "'") inSingle = false;
-    } else if (inDouble) {
-      if (c === '"') inDouble = false;
-    } else if (c === "'") {
+      if (c === "'") {
+        if (sql[k + 1] === "'") k++;
+        else inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      if (c === '"') {
+        if (sql[k + 1] === '"') k++;
+        else inDouble = false;
+      }
+      continue;
+    }
+    if (inBacktick) {
+      if (c === '`') {
+        if (sql[k + 1] === '`') k++;
+        else inBacktick = false;
+      }
+      continue;
+    }
+    if (inBracket) {
+      if (c === ']') inBracket = false;
+      continue;
+    }
+    if (c === '-' && sql[k + 1] === '-') {
+      const nl = sql.indexOf('\n', k + 2);
+      k = nl >= 0 ? nl : n;
+      continue;
+    }
+    if (c === '/' && sql[k + 1] === '*') {
+      const end = sql.indexOf('*/', k + 2);
+      k = end >= 0 ? end + 1 : n;
+      continue;
+    }
+    if (c === "'") {
       inSingle = true;
     } else if (c === '"') {
       inDouble = true;
-    } else if (c === ';' && sql.slice(k + 1).trim().length > 0) {
-      return true;
+    } else if (c === '`') {
+      inBacktick = true;
+    } else if (c === '[') {
+      inBracket = true;
+    } else if (/[A-Za-z_]/.test(c) || sql.charCodeAt(k) >= 0x80) {
+      // Consume full unquoted identifier (including embedded `$` like `c$a`) so `$` inside
+      // an identifier is never misparsed as a SQLite Tcl variable sigil.
+      let j = k + 1;
+      while (j < n && (/[A-Za-z0-9_$]/.test(sql[j]) || sql.charCodeAt(j) >= 0x80)) j++;
+      k = j - 1;
+    } else if (c === '$' || c === ':' || c === '@' || c === '#') {
+      // SQLite variable token (`$name`, `:name`, `@name`, `#name`, and Tcl `$name(...)` suffix):
+      // matches SQLite's sqlite3GetToken (stops Tcl `(...)` scanning on whitespace/control chars).
+      let j = k + 1;
+      let chars = 0;
+      while (j < n) {
+        const ch = sql[j];
+        if (/[A-Za-z0-9_$]/.test(ch) || sql.charCodeAt(j) >= 0x80) {
+          j++;
+          chars++;
+        } else if (sql.startsWith('::', j)) {
+          j += 2;
+        } else if (ch === '(' && chars > 0) {
+          j++;
+          while (j < n && sql[j] !== ')' && sql.charCodeAt(j) > 0x20) j++;
+          if (j < n && sql[j] === ')') j++;
+          break;
+        } else {
+          break;
+        }
+      }
+      if (j > k + 1) k = j - 1;
+    } else if (c === ';') {
+      const restIdx = skipSqlLeadingTrivia(sql, k + 1);
+      if (restIdx < n) return true;
     }
   }
   return false;
 }
 
-function isWriteStatement(sql: string): boolean {
-  // Strip leading whitespace and SQL comments (including `--...` without trailing newline).
-  let i = 0;
+function skipSqlLeadingTrivia(sql: string, start: number): number {
+  let i = start;
   const n = sql.length;
   while (i < n) {
     const ch = sql.charCodeAt(i);
@@ -526,27 +592,177 @@ function isWriteStatement(sql: string): boolean {
     }
     break;
   }
-  const rest = sql.slice(i);
+  return i;
+}
+
+const READ_ONLY_BARE_PRAGMAS = new Set([
+  'application_id',
+  'auto_vacuum',
+  'busy_timeout',
+  'cache_size',
+  'cache_spill',
+  'cell_size_check',
+  'checkpoint_fullfsync',
+  'collation_list',
+  'compile_options',
+  'data_version',
+  'database_list',
+  'defer_foreign_keys',
+  'encoding',
+  'foreign_key_check',
+  'foreign_keys',
+  'freelist_count',
+  'fullfsync',
+  'function_list',
+  'ignore_check_constraints',
+  'integrity_check',
+  'journal_mode',
+  'journal_size_limit',
+  'legacy_alter_table',
+  'legacy_file_format',
+  'locking_mode',
+  'max_page_count',
+  'mmap_size',
+  'module_list',
+  'page_count',
+  'page_size',
+  'pragma_list',
+  'query_only',
+  'quick_check',
+  'read_uncommitted',
+  'recursive_triggers',
+  'reverse_unordered_selects',
+  'schema_version',
+  'secure_delete',
+  'synchronous',
+  'table_list',
+  'temp_store',
+  'threads',
+  'trusted_schema',
+  'user_version',
+  'wal_autocheckpoint',
+  'writable_schema',
+]);
+
+const READ_ONLY_CALL_PRAGMAS = new Set([
+  'table_info',
+  'table_xinfo',
+  'table_list',
+  'index_list',
+  'index_info',
+  'index_xinfo',
+  'foreign_key_list',
+  'foreign_key_check',
+  'integrity_check',
+  'quick_check',
+]);
+
+/** True iff a `WITH ...` CTE query's top-level main verb is `SELECT` or `VALUES`. */
+function isReadOnlyCte(sql: string): boolean {
+  const n = sql.length;
+  let i = skipSqlLeadingTrivia(sql, 4); // past 'WITH'
+  // Optional RECURSIVE keyword
+  if (/^RECURSIVE(?![A-Za-z0-9_])/i.test(sql.slice(i))) {
+    i = skipSqlLeadingTrivia(sql, i + 9);
+  }
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inBacktick = false;
+  let inBracket = false;
+  let expectAsOrSelect = false;
+  while (i < n) {
+    const ch = sql[i];
+    if (inSingle) {
+      if (ch === "'") { if (sql[i + 1] === "'") i++; else inSingle = false; }
+      i++; continue;
+    }
+    if (inDouble) {
+      if (ch === '"') { if (sql[i + 1] === '"') i++; else inDouble = false; }
+      i++; continue;
+    }
+    if (inBacktick) {
+      if (ch === '`') { if (sql[i + 1] === '`') i++; else inBacktick = false; }
+      i++; continue;
+    }
+    if (inBracket) {
+      if (ch === ']') inBracket = false;
+      i++; continue;
+    }
+    if (ch === '-' && sql[i + 1] === '-') {
+      const nl = sql.indexOf('\n', i + 2);
+      i = nl >= 0 ? nl + 1 : n;
+      continue;
+    }
+    if (ch === '/' && sql[i + 1] === '*') {
+      const end = sql.indexOf('*/', i + 2);
+      i = end >= 0 ? end + 2 : n;
+      continue;
+    }
+    if (ch === "'") { inSingle = true; i++; continue; }
+    if (ch === '"') { inDouble = true; i++; continue; }
+    if (ch === '`') { inBacktick = true; i++; continue; }
+    if (ch === '[') { inBracket = true; i++; continue; }
+    if (ch === '(') { depth++; i++; continue; }
+    if (ch === ')') {
+      depth--;
+      if (depth === 0) expectAsOrSelect = true;
+      i++; continue;
+    }
+    if (depth === 0 && expectAsOrSelect) {
+      if (ch <= ' ') { i++; continue; }
+      if (ch === ',') {
+        expectAsOrSelect = false;
+        i++; continue;
+      }
+      const tail = sql.slice(i);
+      const asMatch = /^(?:AS(?:\s+(?:NOT\s+)?MATERIALIZED)?)(?![A-Za-z0-9_])/i.exec(tail);
+      if (asMatch) {
+        expectAsOrSelect = false;
+        i += asMatch[0].length;
+        continue;
+      }
+      return /^(?:SELECT|VALUES)(?![A-Za-z0-9_])/i.test(tail);
+    }
+    i++;
+  }
+  return false;
+}
+
+function isWriteStatement(sql: string): boolean {
+  const rest = sql.slice(skipSqlLeadingTrivia(sql, 0));
   if (!rest) return false;
-  // Multi-statement batches containing `;` outside quotes may include writes after a SELECT.
+  // Multi-statement batches containing `;` outside quotes/comments may include writes after a SELECT.
   if (hasFollowingStatement(rest)) return true;
-  const head = rest.slice(0, 24).toUpperCase();
-  if (
-    head.startsWith('SELECT') ||
-    head.startsWith('EXPLAIN') ||
-    head.startsWith('VALUES')
-  ) {
+  const kwMatch = /^([A-Za-z_]+)/.exec(rest);
+  const kw = kwMatch ? kwMatch[1].toUpperCase() : '';
+  if (kw === 'SELECT' || kw === 'EXPLAIN' || kw === 'VALUES') {
     return false;
   }
-  if (head.startsWith('PRAGMA')) {
-    return rest.includes('=');
+  if (kw === 'WITH') {
+    return !isReadOnlyCte(rest);
+  }
+  if (kw === 'PRAGMA') {
+    const cleaned = rest.replace(/;\s*$/, '').trim();
+    const m = /^PRAGMA\s+(?:(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z_][A-Za-z0-9_]*)\s*\.\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*(.*)$/is.exec(cleaned);
+    if (!m) return true;
+    const name = m[1].toLowerCase();
+    const arg = m[2].trim();
+    if (!arg) {
+      return !READ_ONLY_BARE_PRAGMAS.has(name);
+    }
+    if (arg.startsWith('=')) return true;
+    if (arg.startsWith('(') && arg.endsWith(')')) {
+      return !READ_ONLY_CALL_PRAGMAS.has(name);
+    }
+    return true;
   }
   return true;
 }
 
 function classifySqlError(err: unknown): { error: string; code: number; unique: boolean } {
   const msg = err instanceof Error ? err.message : String(err);
-  const isUnique = /UNIQUE constraint failed|PRIMARY KEY constraint failed|unique/i.test(msg);
+  const isUnique = /\bUNIQUE constraint failed\b|\bPRIMARY KEY constraint failed\b|SQLITE_CONSTRAINT_UNIQUE|SQLITE_CONSTRAINT_PRIMARYKEY/i.test(msg);
   const isNotNull = /NOT NULL constraint failed/i.test(msg);
   const isForeignKey = /FOREIGN KEY constraint failed/i.test(msg);
   const isConstraint = isUnique || isNotNull || isForeignKey || /CHECK constraint failed/i.test(msg);
@@ -822,6 +1038,9 @@ export class XdbSqlManager {
       );
 
       for (const mig of pending) {
+        if (!Number.isInteger(mig.version) || mig.version < 0 || mig.version > 0x7fffffff) {
+          throw new Error(`Invalid migration version (${String(mig.version)}) for database "${dbKey}"`);
+        }
         const sqlText = mig.file ? this.findArchiveText(mig.file) : (mig.sql ?? null);
         if (sqlText === null || !sqlText.trim()) {
           throw new Error(`Migration v${mig.version} for database "${dbKey}" has missing or empty SQL${mig.file ? ` (${mig.file})` : ''}`);
@@ -852,6 +1071,9 @@ export class XdbSqlManager {
       }
 
       if (targetVersion > currentVersion) {
+        if (!Number.isInteger(targetVersion) || targetVersion < 0 || targetVersion > 0x7fffffff) {
+          throw new Error(`Invalid target schema version (${String(targetVersion)}) for database "${dbKey}"`);
+        }
         activeConn.execute_json(`PRAGMA user_version = ${targetVersion}`, null);
         currentVersion = targetVersion;
       }
@@ -1076,9 +1298,13 @@ export class XdbSqlManager {
         ? this.createConnection(':memory:', true)
         : this.byKey.get(canonical) ?? this.createConnection(canonical, false);
       if (wantsReadOnly && !inMemory) {
-        // Return an independent read-only view wrapper around the live connection so writers stay unaffected
+        // Return a live read-only view delegating metadata reads (`revision`, `dirty`, `schemaVersion`,
+        // `migrationStatus`) to `base` while keeping `readOnly: true` isolated to this handle.
         const id = this.nextHandleId++;
-        this.handles.set(id, { ...base, readOnly: true });
+        const roView = Object.create(base, {
+          readOnly: { value: true, enumerable: true, writable: false },
+        }) as ManagedDb;
+        this.handles.set(id, roView);
         return { id, readOnly: true };
       }
       if (wantsReadOnly) {
@@ -1704,38 +1930,71 @@ export class XdbSqlManager {
       }
       if (options?.checkForeignKeys !== false) {
         foreignKeysChecked = true;
-        const tableNames = new Set(schema.tables.map((t) => t.name.toLowerCase()));
-        for (const tbl of schema.tables) {
-          for (const fk of tbl.foreignKeys) {
-            if (!tableNames.has(fk.table.toLowerCase())) {
-              foreignKeyViolations.push({
-                table: tbl.name,
-                column: fk.from,
-                referencesTable: fk.table,
-                referencesColumn: fk.to,
-                count: 1,
-              });
-              messages.push(`Foreign key on ${tbl.name}.${fk.from} references missing table ${fk.table}`);
-              continue;
-            }
-            try {
-              const orphanSql = `SELECT COUNT(*) FROM ${quoteIdent(tbl.name)} c LEFT JOIN ${quoteIdent(fk.table)} p ON c.${quoteIdent(fk.from)} = p.${quoteIdent(fk.to)} WHERE c.${quoteIdent(fk.from)} IS NOT NULL AND p.${quoteIdent(fk.to)} IS NULL`;
-              const orphanRes = parseXdbResultJson(managed.conn.execute_json(orphanSql, null), 'legacy');
-              const count = Number(orphanRes.rows[0]?.[0] ?? 0);
-              if (count > 0) {
-                foreignKeyViolations.push({
-                  table: tbl.name,
-                  column: fk.from,
-                  referencesTable: fk.table,
-                  referencesColumn: fk.to,
-                  count,
-                });
-                messages.push(`Foreign key violation: ${count} row(s) in ${tbl.name}.${fk.from} reference missing ${fk.table}.${fk.to}`);
-              }
-            } catch (err) {
-              messages.push(`Foreign key check on ${tbl.name}.${fk.from} failed: ${err instanceof Error ? err.message : String(err)}`);
+        const tablesByLower = new Map(schema.tables.map((t) => [t.name.toLowerCase(), t]));
+        // Prefer XDB/SQLite's native PRAGMA foreign_key_check (handles implicit PK targets & composite FKs).
+        try {
+          const fkCheckRes = parseXdbResultJson(
+            managed.conn.execute_json('PRAGMA foreign_key_check', null),
+            'legacy'
+          );
+          const grouped = new Map<string, { table: string; parent: string; fkid: number; count: number }>();
+          for (const row of fkCheckRes.rows) {
+            const tblName = String(row[0] ?? '');
+            const parentName = String(row[2] ?? '');
+            const fkid = Number(row[3] ?? 0);
+            const gkey = `${tblName}\0${fkid}`;
+            const cur = grouped.get(gkey);
+            if (cur) {
+              cur.count += 1;
+            } else {
+              grouped.set(gkey, { table: tblName, parent: parentName, fkid, count: 1 });
             }
           }
+          for (const item of grouped.values()) {
+            const tbl = tablesByLower.get(item.table.toLowerCase());
+            const parentTbl = tablesByLower.get(item.parent.toLowerCase());
+            const fks = (tbl?.foreignKeys ?? [])
+              .filter((fk) => fk.id === item.fkid)
+              .sort((a, b) => a.seq - b.seq);
+            const fromCol = fks.map((fk) => fk.from).filter(Boolean).join(', ') || `fk#${item.fkid}`;
+            const toCol = fks
+              .map((fk, idx) => fk.to || parentTbl?.primaryKey[idx] || parentTbl?.primaryKey[0] || 'rowid')
+              .filter(Boolean)
+              .join(', ') || 'rowid';
+            foreignKeyViolations.push({
+              table: item.table,
+              column: fromCol,
+              referencesTable: item.parent,
+              referencesColumn: toCol,
+              count: item.count,
+            });
+            messages.push(
+              `Foreign key violation: ${item.count} row(s) in ${item.table}.${fromCol} reference missing ${item.parent}.${toCol}`
+            );
+          }
+          // Also flag schema-declared FKs pointing at non-existent tables (even when child table is empty).
+          for (const tbl of schema.tables) {
+            for (const fk of tbl.foreignKeys) {
+              if (!tablesByLower.has(fk.table.toLowerCase())) {
+                const already = foreignKeyViolations.some(
+                  (v) => v.table.toLowerCase() === tbl.name.toLowerCase() && v.referencesTable.toLowerCase() === fk.table.toLowerCase()
+                );
+                if (!already) {
+                  foreignKeyViolations.push({
+                    table: tbl.name,
+                    column: fk.from,
+                    referencesTable: fk.table,
+                    referencesColumn: fk.to,
+                    count: 1,
+                  });
+                  messages.push(`Foreign key on ${tbl.name}.${fk.from} references missing table ${fk.table}`);
+                }
+              }
+            }
+          }
+        } catch (err) {
+          pragmaOk = false;
+          messages.push(`PRAGMA foreign_key_check failed: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
     } else {
@@ -1897,6 +2156,9 @@ export class XdbSqlManager {
       if (scope.openTransactions.has(m.key)) continue;
       try {
         if (m.conn.in_transaction()) m.conn.execute_json('ROLLBACK', null);
+        // Native PHP & Rust hosts open every request connection with `PRAGMA foreign_keys = ON`;
+        // restore ON between requests so a single request cannot disable FK enforcement for later ones.
+        if (releaseHandles) m.conn.execute_json('PRAGMA foreign_keys = ON', null);
       } catch {
         // ignore
       }
@@ -1951,6 +2213,15 @@ export class XdbSqlManager {
       if (dstKey === srcKey) {
         return { bytes: bytes.byteLength };
       }
+      const dstLower = dstKey.toLowerCase();
+      const baseOf = (k: string) => k.slice(k.lastIndexOf('/') + 1);
+      const isProtectedTarget = this.databases.some((cfg) => {
+        const cfgKey = normalizeDbKey(cfg.file || cfg.name).key.toLowerCase();
+        return cfgKey === dstLower || baseOf(cfgKey) === baseOf(dstLower);
+      });
+      if (isProtectedTarget) {
+        return { error: 'cannot overwrite configured primary database', code: 1, unique: false };
+      }
       if (!this.byKey.has(dstKey) && this.byKey.size >= this.maxOpenDbs) {
         return { error: `Too many distinct SQLite databases open (max ${this.maxOpenDbs})`, code: 14, unique: false };
       }
@@ -1958,7 +2229,7 @@ export class XdbSqlManager {
       const existing = this.byKey.get(dstKey);
       if (existing) {
         for (const [hid, m] of this.handles) {
-          if (m === existing) this.handles.delete(hid);
+          if (m.conn === existing.conn) this.handles.delete(hid);
         }
         try { existing.conn.close(); } catch { /* ignore */ }
         try { existing.conn.free(); } catch { /* ignore */ }
@@ -2018,7 +2289,7 @@ export class XdbSqlManager {
     const existing = this.byKey.get(key);
     if (!existing) return { ok: true, removed: false };
     for (const [hid, m] of this.handles) {
-      if (m === existing) this.handles.delete(hid);
+      if (m.conn === existing.conn) this.handles.delete(hid);
     }
     this.byKey.delete(key);
     this.sharedHandleByKey.delete(key);

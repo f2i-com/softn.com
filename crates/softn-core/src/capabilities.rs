@@ -289,7 +289,19 @@ fn extract_storage_collections(entry: &Map<String, Value>) -> FieldState<&Map<St
 }
 
 /// Returns true if `candidate` host rule is covered by `outer_rule` (so nested does not escalate).
-fn host_rule_within(candidate: &str, outer_rule: &str) -> bool {
+/// Never promotes an exact private/loopback/local host through an outer wildcard (`*` or `*.domain`)
+/// because wildcards disallow private hosts at egress time while exact rules allow them.
+fn host_rule_within(candidate: &str, outer_rule: &str, allow_private_from_wildcard: bool) -> bool {
+    if candidate == outer_rule {
+        return true;
+    }
+    if !allow_private_from_wildcard
+        && candidate != "*"
+        && !candidate.starts_with("*.")
+        && crate::egress::is_private_or_local_host(candidate)
+    {
+        return false;
+    }
     if outer_rule == "*" {
         return true;
     }
@@ -305,7 +317,7 @@ fn host_rule_within(candidate: &str, outer_rule: &str) -> bool {
         }
         return candidate.ends_with(&format!(".{outer_suf}")) && candidate.len() > outer_suf.len() + 1;
     }
-    candidate == outer_rule
+    false
 }
 
 /// Intersect a nested app's declared permissions with the outer app's permissions.
@@ -359,10 +371,22 @@ pub fn nested_permissions(declared: &Value, outer: &Value) -> Value {
                         );
                     }
                     (FieldState::Present(asked_hosts), FieldState::Absent) => {
-                        // Outer unconstrained; preserve nested's own narrower allowlist
+                        // Outer unconstrained (public internet only): never promote exact
+                        // private/loopback/local hosts into nested's allowlist.
+                        let filtered: Vec<String> = asked_hosts
+                            .into_iter()
+                            .filter(|h| {
+                                h == "*"
+                                    || h.starts_with("*.")
+                                    || !crate::egress::is_private_or_local_host(h)
+                            })
+                            .collect();
+                        if filtered.is_empty() {
+                            continue;
+                        }
                         net_obj.insert(
                             "allowed_hosts".to_string(),
-                            Value::Array(asked_hosts.into_iter().map(Value::String).collect()),
+                            Value::Array(filtered.into_iter().map(Value::String).collect()),
                         );
                     }
                     (FieldState::Present(asked_hosts), FieldState::Present(outer_hosts)) => {
@@ -370,12 +394,12 @@ pub fn nested_permissions(declared: &Value, outer: &Value) -> Value {
                         // (an empty allowlist would otherwise mean allow-all in egress.rs).
                         let mut narrowed = Vec::new();
                         for a in &asked_hosts {
-                            if outer_hosts.iter().any(|o| host_rule_within(a, o)) && !narrowed.contains(a) {
+                            if outer_hosts.iter().any(|o| host_rule_within(a, o, false)) && !narrowed.contains(a) {
                                 narrowed.push(a.clone());
                             }
                         }
                         for o in &outer_hosts {
-                            if asked_hosts.iter().any(|a| host_rule_within(o, a)) && !narrowed.contains(o) {
+                            if asked_hosts.iter().any(|a| host_rule_within(o, a, true)) && !narrowed.contains(o) {
                                 narrowed.push(o.clone());
                             }
                         }
@@ -446,6 +470,133 @@ pub fn nested_permissions(declared: &Value, outer: &Value) -> Value {
                         }
                     }
                 }
+            } else if name == "bluetooth" {
+                let canonical_ble_uuid = |raw: &str| -> Option<String> {
+                    let s = raw.trim().to_ascii_lowercase();
+                    if s.is_empty() {
+                        return None;
+                    }
+                    let hex_stripped = s.strip_prefix("0x").unwrap_or(&s);
+                    if hex_stripped.len() == 4 && hex_stripped.chars().all(|c| c.is_ascii_hexdigit()) {
+                        return Some(format!("0000{hex_stripped}-0000-1000-8000-00805f9b34fb"));
+                    }
+                    if hex_stripped.len() == 8 && hex_stripped.chars().all(|c| c.is_ascii_hexdigit()) {
+                        return Some(format!("{hex_stripped}-0000-1000-8000-00805f9b34fb"));
+                    }
+                    Some(s)
+                };
+                let extract_services = |obj: &Map<String, Value>| -> Option<Option<Vec<String>>> {
+                    match obj.get("services") {
+                        None | Some(Value::Null) => Some(None),
+                        Some(Value::Array(arr)) => {
+                            let mut svcs = Vec::new();
+                            for item in arr {
+                                let Some(s) = item.as_str() else {
+                                    return None; // malformed -> fail closed
+                                };
+                                let trimmed = s.trim();
+                                if !trimmed.is_empty() {
+                                    svcs.push(trimmed.to_string());
+                                }
+                            }
+                            if svcs.is_empty() {
+                                Some(None)
+                            } else {
+                                Some(Some(svcs))
+                            }
+                        }
+                        _ => None, // malformed -> fail closed
+                    }
+                };
+                let (Some(asked_svcs), Some(outer_svcs)) = (extract_services(asked_obj), extract_services(outer_obj)) else {
+                    continue;
+                };
+                let mut ble_obj = Map::new();
+                ble_obj.insert("enabled".to_string(), Value::Bool(true));
+                match (asked_svcs, outer_svcs) {
+                    (Some(a), Some(o)) => {
+                        let o_canon: BTreeSet<String> = o.iter().filter_map(|s| canonical_ble_uuid(s)).collect();
+                        let inter: Vec<Value> = a
+                            .into_iter()
+                            .filter(|s| canonical_ble_uuid(s).is_some_and(|c| o_canon.contains(&c)))
+                            .map(Value::String)
+                            .collect();
+                        if inter.is_empty() {
+                            continue;
+                        }
+                        ble_obj.insert("services".to_string(), Value::Array(inter));
+                    }
+                    (None, Some(o)) => {
+                        ble_obj.insert("services".to_string(), Value::Array(o.into_iter().map(Value::String).collect()));
+                    }
+                    (Some(a), None) => {
+                        ble_obj.insert("services".to_string(), Value::Array(a.into_iter().map(Value::String).collect()));
+                    }
+                    (None, None) => {}
+                }
+                out.insert(name.clone(), Value::Object(ble_obj));
+            } else if name == "sync" {
+                let extract_rooms = |obj: &Map<String, Value>| -> Option<Option<Vec<String>>> {
+                    match obj.get("roomCollections") {
+                        None | Some(Value::Null) => Some(None),
+                        Some(Value::Array(arr)) => {
+                            let mut cols = Vec::new();
+                            for item in arr {
+                                let s = item.as_str()?;
+                                let trimmed = s.trim();
+                                if !trimmed.is_empty() {
+                                    cols.push(trimmed.to_string());
+                                }
+                            }
+                            if cols.is_empty() {
+                                Some(None)
+                            } else {
+                                Some(Some(cols))
+                            }
+                        }
+                        _ => None,
+                    }
+                };
+                let (Some(asked_cols), Some(outer_cols)) = (extract_rooms(asked_obj), extract_rooms(outer_obj)) else {
+                    continue;
+                };
+                let mut sy_obj = Map::new();
+                sy_obj.insert("enabled".to_string(), Value::Bool(true));
+                match (asked_cols, outer_cols) {
+                    (Some(a), Some(o)) => {
+                        let o_set: BTreeSet<&str> = o.iter().map(String::as_str).collect();
+                        let inter: Vec<Value> = a
+                            .into_iter()
+                            .filter(|s| o_set.contains(s.as_str()))
+                            .map(Value::String)
+                            .collect();
+                        if inter.is_empty() {
+                            continue;
+                        }
+                        sy_obj.insert("roomCollections".to_string(), Value::Array(inter));
+                    }
+                    (None, Some(o)) => {
+                        sy_obj.insert("roomCollections".to_string(), Value::Array(o.into_iter().map(Value::String).collect()));
+                    }
+                    (Some(a), None) => {
+                        sy_obj.insert("roomCollections".to_string(), Value::Array(a.into_iter().map(Value::String).collect()));
+                    }
+                    (None, None) => {}
+                }
+                out.insert(name.clone(), Value::Object(sy_obj));
+            } else if name == "location" {
+                let mut loc_obj = Map::new();
+                loc_obj.insert("enabled".to_string(), Value::Bool(true));
+                let outer_prec = outer_obj.get("precision").and_then(|v| v.as_str());
+                let asked_prec = asked_obj.get("precision").and_then(|v| v.as_str());
+                if outer_prec == Some("coarse") || asked_prec == Some("coarse") {
+                    loc_obj.insert("precision".to_string(), Value::String("coarse".to_string()));
+                } else if let Some(p) = outer_prec.or(asked_prec) {
+                    if p == "fine" {
+                        loc_obj.insert("precision".to_string(), Value::String("fine".to_string()));
+                    }
+                }
+                out.insert(name.clone(), Value::Object(loc_obj));
             } else {
                 let mut cap_obj = Map::new();
                 cap_obj.insert("enabled".to_string(), Value::Bool(true));
@@ -524,5 +675,36 @@ mod tests {
         let merged2 = nested_permissions(&overlapping, &outer);
         let p2 = merged2.get("permissions").unwrap().as_object().unwrap();
         assert_eq!(p2["net"]["allowed_hosts"], json!(["safe.example"]));
+
+        // Outer unconstrained or wildcard `net` must NEVER promote private/loopback exact hosts
+        let outer_wild = json!({ "permissions": { "net": { "enabled": true } } });
+        let child_loopback = json!({
+            "permissions": {
+                "net": { "enabled": true, "allowed_hosts": ["127.0.0.1", "localhost", "192.168.1.5"] }
+            }
+        });
+        let merged3 = nested_permissions(&child_loopback, &outer_wild);
+        assert!(!merged3["permissions"].as_object().unwrap().contains_key("net"));
+
+        // Bluetooth services, sync roomCollections, and location precision must clamp, never escalate
+        let outer_scoped = json!({
+            "permissions": {
+                "bluetooth": { "enabled": true, "services": ["180d"] },
+                "sync": { "enabled": true, "roomCollections": ["notes"] },
+                "location": { "enabled": true, "precision": "coarse" }
+            }
+        });
+        let child_wide = json!({
+            "permissions": {
+                "bluetooth": { "enabled": true },
+                "sync": { "enabled": true },
+                "location": { "enabled": true, "precision": "fine" }
+            }
+        });
+        let merged4 = nested_permissions(&child_wide, &outer_scoped);
+        let p4 = merged4["permissions"].as_object().unwrap();
+        assert_eq!(p4["bluetooth"]["services"], json!(["180d"]));
+        assert_eq!(p4["sync"]["roomCollections"], json!(["notes"]));
+        assert_eq!(p4["location"]["precision"], json!("coarse"));
     }
 }

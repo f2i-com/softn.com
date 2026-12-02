@@ -456,8 +456,6 @@ export function connectHostedEditor(handlers: { open(bytes: Uint8Array, name: st
         return;
       }
       const reply = (value: unknown) => { if (!disposed) port?.postMessage({ id: data.id, ok: true, value }); };
-      // How FormLogic starts a save; it answers the save itself when done.
-      if (data.method === 'export') takeUpPendingSaves();
       if (busy) { port?.postMessage({ id: data.id, ok: false, error: 'The editor is busy. Try again shortly.' }); return; }
       busy = true;
       try {
@@ -477,6 +475,8 @@ export function connectHostedEditor(handlers: { open(bytes: Uint8Array, name: st
           });
           if (!disposed) { loaded = true; reply({ opened: true }); }
         } else if (data.method === 'export' && loaded) {
+          // How FormLogic starts a save; it answers the save itself when done.
+          takeUpPendingSaves();
           const bytes = await handlers.export();
           if (bytes.byteLength > HOSTED_ARCHIVE_MAX_BYTES) throw new Error('This app exceeds the hosted editor archive limit.');
           reply(bytes);

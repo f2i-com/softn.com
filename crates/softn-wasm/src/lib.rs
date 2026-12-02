@@ -1,42 +1,70 @@
 //! SoftN WebAssembly Container Kernel (`softn_wasm`).
 //!
-//! Exposes the entire `softn-core` security, archive, HTML/CSS sanitizer, ESM linker,
-//! JSX transpiler, `.htaccess` engine, virtual cookie jar, local XDB store, and legacy
-//! v1 `.ui` compiler to Vanilla JS on both the main thread and Dedicated Web Workers.
+//! By default compiles the lean zero-React legacy SoftN v1 `.ui` compiler kernel
+//! (`SoftNArchive::fromFilesJson`, `compileLegacyUiBundleJson`, `compileLegacyUiJson`,
+//! `runtimeVersion`) without pulling ZIP/deflate/SHA/HTML/ESM/XDB crates into the
+//! browser WASM binary. Enable `--features full` for the complete security/archive/XDB
+//! WASM surface.
 
+#[cfg(feature = "full")]
 use base64::engine::general_purpose::STANDARD as B64;
+#[cfg(feature = "full")]
 use base64::Engine as _;
 use serde_json::Value;
 use softn_core::archive::{
-    mime_type_for, resolve_vfs_path, BackendConfig, ContainerArchive, ContainerMode,
+    validate_entry_path, ContainerArchive, MAX_ZIP_ENTRIES, MAX_ZIP_FILE_BYTES, MAX_ZIP_TOTAL_BYTES,
 };
+#[cfg(feature = "full")]
+use softn_core::archive::{mime_type_for, resolve_vfs_path, BackendConfig, ContainerMode};
+#[cfg(feature = "full")]
 use softn_core::capabilities::{
-    describe_capability, inspect_declaration, nested_permissions, CAPABILITIES, CAPABILITY_SCHEMA_VERSION,
+    describe_capability, inspect_declaration, nested_permissions, CAPABILITIES,
+    CAPABILITY_SCHEMA_VERSION,
 };
+#[cfg(feature = "full")]
 use softn_core::cookies::{match_backend_target, VirtualCookieJar};
+#[cfg(feature = "full")]
 use softn_core::css::sanitize_css;
+#[cfg(feature = "full")]
 use softn_core::egress::{check_external_url, check_frame_url, EgressPolicy};
+#[cfg(feature = "full")]
 use softn_core::esm::{resolve_module_specifier, transform_es_module};
+#[cfg(feature = "full")]
 use softn_core::htaccess::{evaluate_htaccess, parse_htaccess, HtaccessRequest};
+#[cfg(feature = "full")]
 use softn_core::html::{
     prepare_html_document, sanitize_asset_url, validate_dom_ops, validate_dom_ops_stateful,
     DomValidatorState,
 };
+#[cfg(feature = "full")]
 use softn_core::jsx::transform_jsx;
 use softn_core::legacy_ui::compile_legacy_ui;
+#[cfg(feature = "full")]
 use softn_core::xdb::XdbStore;
-use softn_core::zip::{
-    create_zip, inspect_zip, sha256_hex, validate_entry_path, MAX_ZIP_ENTRIES, MAX_ZIP_FILE_BYTES,
-    MAX_ZIP_TOTAL_BYTES,
-};
+#[cfg(feature = "full")]
+use softn_core::zip::{create_zip, inspect_zip, sha256_hex};
 use softn_core::RUNTIME_VERSION;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+#[cfg(feature = "full")]
+use std::collections::BTreeSet;
 use wasm_bindgen::prelude::*;
+
+const MAX_FILES_JSON_BYTES: usize = 64 * 1024 * 1024;
 
 fn js_err(msg: impl Into<String>) -> JsValue {
     JsValue::from_str(&msg.into())
 }
 
+#[cfg(feature = "full")]
+fn safe_timestamp_ms(now_ms: f64) -> i64 {
+    if now_ms.is_finite() {
+        now_ms.clamp(i64::MIN as f64, i64::MAX as f64) as i64
+    } else {
+        0
+    }
+}
+
+#[cfg(feature = "full")]
 fn parse_policy(policy_json: &str) -> EgressPolicy {
     if policy_json.trim().is_empty() {
         return EgressPolicy::default();
@@ -49,16 +77,25 @@ pub fn runtime_version() -> String {
     RUNTIME_VERSION.to_string()
 }
 
+#[wasm_bindgen(js_name = compileLegacyUiJson)]
+pub fn wasm_compile_legacy_ui_json(ui_source: &str, ui_path: &str) -> String {
+    let compiled = compile_legacy_ui(ui_source, ui_path, None);
+    serde_json::to_string(&compiled).unwrap_or_else(|_| "{}".into())
+}
+
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = capabilitySchemaVersion)]
 pub fn capability_schema_version() -> u32 {
     CAPABILITY_SCHEMA_VERSION
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = sha256Hex)]
 pub fn wasm_sha256_hex(bytes: &[u8]) -> String {
     sha256_hex(bytes)
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = inspectZipJson)]
 pub fn wasm_inspect_zip_json(bytes: &[u8]) -> Result<String, JsValue> {
     let info = inspect_zip(bytes).map_err(js_err)?;
@@ -66,25 +103,54 @@ pub fn wasm_inspect_zip_json(bytes: &[u8]) -> Result<String, JsValue> {
 }
 
 /// Create a `.softn` ZIP from a JSON object `{ "path": "utf8 text" | { "base64": "..." } }`.
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = createZipFromJson)]
 pub fn wasm_create_zip_from_json(files_json: &str) -> Result<Vec<u8>, JsValue> {
+    if files_json.len() > MAX_FILES_JSON_BYTES {
+        return Err(js_err("Files JSON exceeds maximum allowed size"));
+    }
     let map: BTreeMap<String, Value> =
         serde_json::from_str(files_json).map_err(|e| js_err(format!("Invalid files JSON: {e}")))?;
+    if map.len() > MAX_ZIP_ENTRIES {
+        return Err(js_err(format!("Too many files ({} > {MAX_ZIP_ENTRIES})", map.len())));
+    }
     let mut raw = BTreeMap::new();
+    let mut total = 0usize;
     for (path, val) in map {
+        let Some(clean) = validate_entry_path(&path).map_err(js_err)? else {
+            continue;
+        };
+        if raw.contains_key(&clean) {
+            return Err(js_err(format!("Duplicate normalized file path: {clean}")));
+        }
         let bytes = if let Some(s) = val.as_str() {
+            if s.len() > MAX_ZIP_FILE_BYTES {
+                return Err(js_err(format!("File '{clean}' exceeds maximum allowed size")));
+            }
             s.as_bytes().to_vec()
         } else if let Some(b64) = val.get("base64").and_then(|v| v.as_str()) {
+            let max_b64 = (MAX_ZIP_FILE_BYTES / 3).saturating_mul(4).saturating_add(4);
+            if b64.len() > max_b64 {
+                return Err(js_err(format!("File '{clean}' exceeds maximum allowed size")));
+            }
             B64.decode(b64)
-                .map_err(|e| js_err(format!("Invalid base64 for {path}: {e}")))?
+                .map_err(|e| js_err(format!("Invalid base64 for {clean}: {e}")))?
         } else {
-            return Err(js_err(format!("Unsupported file value for {path}")));
+            return Err(js_err(format!("Unsupported file value for {clean}")));
         };
-        raw.insert(path, bytes);
+        if bytes.len() > MAX_ZIP_FILE_BYTES {
+            return Err(js_err(format!("File '{clean}' exceeds maximum allowed size")));
+        }
+        total = total
+            .checked_add(bytes.len())
+            .filter(|&t| t <= MAX_ZIP_TOTAL_BYTES)
+            .ok_or_else(|| js_err("Archive exceeds total uncompressed size limit"))?;
+        raw.insert(clean, bytes);
     }
     create_zip(&raw).map_err(js_err)
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = checkExternalUrlJson)]
 pub fn wasm_check_external_url_json(url: &str, policy_json: &str, origin_only: bool) -> String {
     let policy = parse_policy(policy_json);
@@ -92,6 +158,7 @@ pub fn wasm_check_external_url_json(url: &str, policy_json: &str, origin_only: b
     serde_json::to_string(&decision).unwrap_or_else(|_| r#"{"allowed":false}"#.into())
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = checkFrameUrlJson)]
 pub fn wasm_check_frame_url_json(url: &str, policy_json: &str) -> String {
     let policy = parse_policy(policy_json);
@@ -99,6 +166,7 @@ pub fn wasm_check_frame_url_json(url: &str, policy_json: &str) -> String {
     serde_json::to_string(&decision).unwrap_or_else(|_| r#"{"allowed":false}"#.into())
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = sanitizeCssJson)]
 pub fn wasm_sanitize_css_json(css: &str, policy_json: &str, base_page: &str) -> String {
     let policy = parse_policy(policy_json);
@@ -110,6 +178,7 @@ pub fn wasm_sanitize_css_json(css: &str, policy_json: &str, base_page: &str) -> 
     serde_json::to_string(&res).unwrap_or_else(|_| r#"{"css":""}"#.into())
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = inspectPermissionsJson)]
 pub fn wasm_inspect_permissions_json(perm_json: &str) -> Result<String, JsValue> {
     let val: Value =
@@ -118,17 +187,20 @@ pub fn wasm_inspect_permissions_json(perm_json: &str) -> Result<String, JsValue>
     serde_json::to_string(&report).map_err(|e| js_err(e.to_string()))
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = describeCapabilityJson)]
 pub fn wasm_describe_capability_json(name: &str) -> String {
     serde_json::to_string(&describe_capability(name)).unwrap_or_else(|_| "{}".into())
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = listCapabilitiesJson)]
 pub fn wasm_list_capabilities_json() -> String {
     let list: Vec<_> = CAPABILITIES.iter().map(|c| describe_capability(c)).collect();
     serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = nestedPermissionsJson)]
 pub fn wasm_nested_permissions_json(declared_json: &str, outer_json: &str) -> Result<String, JsValue> {
     let dec: Value = serde_json::from_str(declared_json).map_err(|e| js_err(e.to_string()))?;
@@ -136,12 +208,14 @@ pub fn wasm_nested_permissions_json(declared_json: &str, outer_json: &str) -> Re
     serde_json::to_string(&nested_permissions(&dec, &out)).map_err(|e| js_err(e.to_string()))
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = transformEsModuleJson)]
 pub fn wasm_transform_es_module_json(source: &str, module_url: &str) -> String {
     let res = transform_es_module(source, module_url);
     serde_json::to_string(&res).unwrap_or_else(|_| "{}".into())
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = resolveModuleSpecifierJson)]
 pub fn wasm_resolve_module_specifier_json(
     specifier: &str,
@@ -158,17 +232,13 @@ pub fn wasm_resolve_module_specifier_json(
     serde_json::to_string(&resolved).unwrap_or_else(|_| "{}".into())
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = transformJsx)]
 pub fn wasm_transform_jsx(source: &str) -> String {
     transform_jsx(source)
 }
 
-#[wasm_bindgen(js_name = compileLegacyUiJson)]
-pub fn wasm_compile_legacy_ui_json(ui_source: &str, ui_path: &str) -> String {
-    let compiled = compile_legacy_ui(ui_source, ui_path, None);
-    serde_json::to_string(&compiled).unwrap_or_else(|_| "{}".into())
-}
-
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = evaluateHtaccessJson)]
 pub fn wasm_evaluate_htaccess_json(
     htaccess_content: &str,
@@ -197,6 +267,7 @@ pub fn wasm_evaluate_htaccess_json(
     serde_json::to_string(&outcome).map_err(|e| js_err(e.to_string()))
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = matchBackendTargetJson)]
 pub fn wasm_match_backend_target_json(
     url: &str,
@@ -212,23 +283,29 @@ pub fn wasm_match_backend_target_json(
     }
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = validateDomOpsJson)]
 pub fn wasm_validate_dom_ops_json(
     ops_json: &str,
     base_page: &str,
     policy_json: &str,
 ) -> Result<String, JsValue> {
+    if ops_json.len() > MAX_FILES_JSON_BYTES {
+        return Err(js_err("DOM ops JSON exceeds maximum allowed size"));
+    }
     let ops: Vec<Value> = serde_json::from_str(ops_json).map_err(|e| js_err(e.to_string()))?;
     let policy = parse_policy(policy_json);
     let safe = validate_dom_ops(&ops, base_page, &policy, None);
     serde_json::to_string(&safe).map_err(|e| js_err(e.to_string()))
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = resolveVfsPath)]
 pub fn wasm_resolve_vfs_path(input: &str, base_path: &str) -> Option<String> {
     resolve_vfs_path(input, base_path)
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen(js_name = mimeTypeFor)]
 pub fn wasm_mime_type_for(path: &str) -> String {
     mime_type_for(path).to_string()
@@ -238,11 +315,32 @@ pub fn wasm_mime_type_for(path: &str) -> String {
 #[wasm_bindgen]
 pub struct SoftNArchive {
     inner: ContainerArchive,
+    #[cfg(feature = "full")]
     dom_state: DomValidatorState,
+}
+
+fn decode_file_value(clean: &str, v: &Value) -> Result<Option<Vec<u8>>, JsValue> {
+    if let Some(s) = v.as_str() {
+        if s.len() > MAX_ZIP_FILE_BYTES {
+            return Err(js_err(format!("File '{clean}' exceeds maximum allowed size")));
+        }
+        return Ok(Some(s.as_bytes().to_vec()));
+    }
+    #[cfg(feature = "full")]
+    if let Some(b64) = v.get("base64").and_then(|x| x.as_str()) {
+        let max_b64 = (MAX_ZIP_FILE_BYTES / 3).saturating_mul(4).saturating_add(4);
+        if b64.len() > max_b64 {
+            return Err(js_err(format!("File '{clean}' exceeds maximum allowed size")));
+        }
+        return B64.decode(b64).map(Some).map_err(|e| js_err(e.to_string()));
+    }
+    let _ = clean;
+    Ok(None)
 }
 
 #[wasm_bindgen]
 impl SoftNArchive {
+    #[cfg(feature = "full")]
     #[wasm_bindgen(js_name = fromZip)]
     pub fn from_zip(bytes: &[u8]) -> Result<SoftNArchive, JsValue> {
         let inner = ContainerArchive::from_zip_bytes(bytes).map_err(js_err)?;
@@ -251,6 +349,9 @@ impl SoftNArchive {
 
     #[wasm_bindgen(js_name = fromFilesJson)]
     pub fn from_files_json(files_json: &str, app_id: Option<String>) -> Result<SoftNArchive, JsValue> {
+        if files_json.len() > MAX_FILES_JSON_BYTES {
+            return Err(js_err("Files JSON exceeds maximum allowed size"));
+        }
         let map: BTreeMap<String, Value> =
             serde_json::from_str(files_json).map_err(|e| js_err(e.to_string()))?;
         if map.len() > MAX_ZIP_ENTRIES {
@@ -265,11 +366,7 @@ impl SoftNArchive {
             if raw.contains_key(&clean) {
                 return Err(js_err(format!("Duplicate normalized file path: {clean}")));
             }
-            let bytes = if let Some(s) = v.as_str() {
-                s.as_bytes().to_vec()
-            } else if let Some(b64) = v.get("base64").and_then(|x| x.as_str()) {
-                B64.decode(b64).map_err(|e| js_err(e.to_string()))?
-            } else {
+            let Some(bytes) = decode_file_value(&clean, &v)? else {
                 continue;
             };
             if bytes.len() > MAX_ZIP_FILE_BYTES {
@@ -282,22 +379,36 @@ impl SoftNArchive {
             raw.insert(clean, bytes);
         }
         let id = app_id.unwrap_or_else(|| {
-            let mut canonical = Vec::new();
-            for (k, v) in &raw {
-                canonical.extend_from_slice(&(k.len() as u32).to_le_bytes());
-                canonical.extend_from_slice(k.as_bytes());
-                canonical.extend_from_slice(&(v.len() as u32).to_le_bytes());
-                canonical.extend_from_slice(v);
+            #[cfg(feature = "full")]
+            {
+                use sha2::{Digest, Sha256};
+                let mut hasher = Sha256::new();
+                for (k, v) in &raw {
+                    hasher.update((k.len() as u32).to_le_bytes());
+                    hasher.update(k.as_bytes());
+                    hasher.update((v.len() as u32).to_le_bytes());
+                    hasher.update(v);
+                }
+                let digest = hasher.finalize();
+                let mut hex = String::with_capacity(7 + 64);
+                hex.push_str("sha256:");
+                for b in digest {
+                    use std::fmt::Write;
+                    let _ = write!(&mut hex, "{b:02x}");
+                }
+                hex
             }
-            format!("sha256:{}", sha256_hex(&canonical))
+            #[cfg(not(feature = "full"))]
+            {
+                "legacy-ui".to_string()
+            }
         });
         let inner = ContainerArchive::from_raw_entries(id, raw, total).map_err(js_err)?;
-        Ok(Self { inner, dom_state: DomValidatorState::default() })
-    }
-
-    #[wasm_bindgen(js_name = summaryJson)]
-    pub fn summary_json(&self) -> String {
-        serde_json::to_string(&self.inner.summary()).unwrap_or_else(|_| "{}".into())
+        Ok(Self {
+            inner,
+            #[cfg(feature = "full")]
+            dom_state: DomValidatorState::default(),
+        })
     }
 
     #[wasm_bindgen(js_name = hasFile)]
@@ -308,117 +419,6 @@ impl SoftNArchive {
     #[wasm_bindgen(js_name = readText)]
     pub fn read_text(&self, path: &str) -> Option<String> {
         self.inner.read_text(path).map(str::to_string)
-    }
-
-    #[wasm_bindgen(js_name = readBytes)]
-    pub fn read_bytes(&self, path: &str) -> Option<Vec<u8>> {
-        self.inner.read_bytes(path)
-    }
-
-    #[wasm_bindgen(js_name = readFrontendBytes)]
-    pub fn read_frontend_bytes(&self, path: &str) -> Option<Vec<u8>> {
-        if self.inner.is_frontend_private_path(path) {
-            return None;
-        }
-        self.inner.read_bytes(path)
-    }
-
-    #[wasm_bindgen(js_name = readBase64)]
-    pub fn read_base64(&self, path: &str) -> Option<String> {
-        self.inner.read_base64(path)
-    }
-
-    #[wasm_bindgen(js_name = textFilesJson)]
-    pub fn text_files_json(&self) -> String {
-        serde_json::to_string(&self.inner.text_files).unwrap_or_else(|_| "{}".into())
-    }
-
-    /// Return only frontend-safe text files (strips `.env`, `.htpasswd`, `.php`, `.sql`,
-    /// `manifest.backend.entry`, and dedicated backend folders so untrusted frontend code
-    /// cannot read backend source or secrets).
-    #[wasm_bindgen(js_name = frontendTextFilesJson)]
-    pub fn frontend_text_files_json(&self) -> String {
-        let filtered: BTreeMap<&String, &String> = self
-            .inner
-            .text_files
-            .iter()
-            .filter(|(k, _)| !self.inner.is_frontend_private_path(k))
-            .collect();
-        serde_json::to_string(&filtered).unwrap_or_else(|_| "{}".into())
-    }
-
-    #[wasm_bindgen(js_name = binaryFilesBase64Json)]
-    pub fn binary_files_base64_json(&self) -> String {
-        let mut map = BTreeMap::new();
-        for (k, v) in &self.inner.binary_files {
-            map.insert(k.clone(), B64.encode(v));
-        }
-        serde_json::to_string(&map).unwrap_or_else(|_| "{}".into())
-    }
-
-    /// Prepare the entry page (or a navigated page) into a sanitized host seed + extracted scripts.
-    /// Automatically compiles legacy SoftN v1 `.ui` bundles into HTML + CSS + JS with zero React!
-    #[wasm_bindgen(js_name = preparePageJson)]
-    pub fn prepare_page_json(&mut self, page_path: Option<String>, policy_json: &str) -> Result<String, JsValue> {
-        let policy = parse_policy(policy_json);
-        let target = match page_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            None => {
-                let raw = self.inner.manifest.main.trim();
-                self.inner
-                    .resolve_frontend_path(raw, "")
-                    .ok_or_else(|| js_err(format!("Invalid manifest entry: {raw}")))?
-            }
-            Some(p) => {
-                if let Some(root_res) = self.inner.resolve_frontend_path(p, "") {
-                    if self.inner.has_file(&root_res) {
-                        root_res
-                    } else {
-                        self.inner
-                            .resolve_frontend_path(p, &self.inner.manifest.main)
-                            .unwrap_or(root_res)
-                    }
-                } else {
-                    self.inner
-                        .resolve_frontend_path(p, &self.inner.manifest.main)
-                        .ok_or_else(|| js_err(format!("Invalid page path: {p}")))?
-                }
-            }
-        };
-        if self.inner.is_frontend_private_path(&target) {
-            return Err(js_err(format!("Access denied to private backend file: {target}")));
-        }
-
-        if target.to_ascii_lowercase().ends_with(".ui")
-            || (self.inner.mode == ContainerMode::LegacyUi && page_path.is_none())
-        {
-            let ui_src = self
-                .inner
-                .read_text(&target)
-                .ok_or_else(|| js_err(format!("Missing .ui entry: {target}")))?
-                .to_string();
-            let compiled = compile_legacy_ui(&ui_src, &target, Some(&self.inner));
-            // Place synthesized legacy entry at archive root so relative asset URLs
-            // (`assets/icon.svg`, `models/rover.glb`, CSS `url(...)`) resolve from bundle root
-            // matching classic SoftN v1 semantics even when `main` lives under `ui/main.ui`.
-            let entry_js_path = "__legacy_ui_entry.js".to_string();
-            let virtual_html_path = "__legacy_ui_index.html".to_string();
-            self.inner.text_files.insert(entry_js_path, compiled.js);
-            let mut prep =
-                prepare_html_document(&compiled.html, &virtual_html_path, &policy, Some(&self.inner));
-            if prep.title.is_empty() {
-                prep.title = self.inner.manifest.name.clone();
-            }
-            self.dom_state.reset_from_seed(&prep.body_children);
-            return serde_json::to_string(&prep).map_err(|e| js_err(e.to_string()));
-        }
-
-        let html_src = self
-            .inner
-            .read_text(&target)
-            .ok_or_else(|| js_err(format!("Missing HTML entry: {target}")))?;
-        let prep = prepare_html_document(html_src, &target, &policy, Some(&self.inner));
-        self.dom_state.reset_from_seed(&prep.body_children);
-        serde_json::to_string(&prep).map_err(|e| js_err(e.to_string()))
     }
 
     /// Compile a legacy SoftN v1 `.ui` entry (along with its imported `.ui` components and
@@ -468,6 +468,123 @@ impl SoftNArchive {
         serde_json::to_string(&payload).map_err(|e| js_err(e.to_string()))
     }
 
+    #[cfg(feature = "full")]
+    #[wasm_bindgen(js_name = summaryJson)]
+    pub fn summary_json(&self) -> String {
+        serde_json::to_string(&self.inner.summary()).unwrap_or_else(|_| "{}".into())
+    }
+
+    #[cfg(feature = "full")]
+    #[wasm_bindgen(js_name = readBytes)]
+    pub fn read_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.inner.read_bytes(path)
+    }
+
+    #[cfg(feature = "full")]
+    #[wasm_bindgen(js_name = readFrontendBytes)]
+    pub fn read_frontend_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        if self.inner.is_frontend_private_path(path) {
+            return None;
+        }
+        self.inner.read_bytes(path)
+    }
+
+    #[cfg(feature = "full")]
+    #[wasm_bindgen(js_name = readBase64)]
+    pub fn read_base64(&self, path: &str) -> Option<String> {
+        self.inner.read_base64(path)
+    }
+
+    #[cfg(feature = "full")]
+    #[wasm_bindgen(js_name = textFilesJson)]
+    pub fn text_files_json(&self) -> String {
+        serde_json::to_string(&self.inner.text_files).unwrap_or_else(|_| "{}".into())
+    }
+
+    #[cfg(feature = "full")]
+    #[wasm_bindgen(js_name = frontendTextFilesJson)]
+    pub fn frontend_text_files_json(&self) -> String {
+        let filtered: BTreeMap<&String, &String> = self
+            .inner
+            .text_files
+            .iter()
+            .filter(|(k, _)| !self.inner.is_frontend_private_path(k))
+            .collect();
+        serde_json::to_string(&filtered).unwrap_or_else(|_| "{}".into())
+    }
+
+    #[cfg(feature = "full")]
+    #[wasm_bindgen(js_name = binaryFilesBase64Json)]
+    pub fn binary_files_base64_json(&self) -> String {
+        let mut map = BTreeMap::new();
+        for (k, v) in &self.inner.binary_files {
+            map.insert(k.clone(), B64.encode(v));
+        }
+        serde_json::to_string(&map).unwrap_or_else(|_| "{}".into())
+    }
+
+    #[cfg(feature = "full")]
+    #[wasm_bindgen(js_name = preparePageJson)]
+    pub fn prepare_page_json(&mut self, page_path: Option<String>, policy_json: &str) -> Result<String, JsValue> {
+        let policy = parse_policy(policy_json);
+        let target = match page_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            None => {
+                let raw = self.inner.manifest.main.trim();
+                self.inner
+                    .resolve_frontend_path(raw, "")
+                    .ok_or_else(|| js_err(format!("Invalid manifest entry: {raw}")))?
+            }
+            Some(p) => {
+                if let Some(root_res) = self.inner.resolve_frontend_path(p, "") {
+                    if self.inner.has_file(&root_res) {
+                        root_res
+                    } else {
+                        self.inner
+                            .resolve_frontend_path(p, &self.inner.manifest.main)
+                            .unwrap_or(root_res)
+                    }
+                } else {
+                    self.inner
+                        .resolve_frontend_path(p, &self.inner.manifest.main)
+                        .ok_or_else(|| js_err(format!("Invalid page path: {p}")))?
+                }
+            }
+        };
+        if self.inner.is_frontend_private_path(&target) {
+            return Err(js_err(format!("Access denied to private backend file: {target}")));
+        }
+
+        if target.to_ascii_lowercase().ends_with(".ui")
+            || (self.inner.mode == ContainerMode::LegacyUi && page_path.is_none())
+        {
+            let ui_src = self
+                .inner
+                .read_text(&target)
+                .ok_or_else(|| js_err(format!("Missing .ui entry: {target}")))?
+                .to_string();
+            let compiled = compile_legacy_ui(&ui_src, &target, Some(&self.inner));
+            let entry_js_path = "__legacy_ui_entry.js".to_string();
+            let virtual_html_path = "__legacy_ui_index.html".to_string();
+            self.inner.text_files.insert(entry_js_path, compiled.js);
+            let mut prep =
+                prepare_html_document(&compiled.html, &virtual_html_path, &policy, Some(&self.inner));
+            if prep.title.is_empty() {
+                prep.title = self.inner.manifest.name.clone();
+            }
+            self.dom_state.reset_from_seed(&prep.body_children);
+            return serde_json::to_string(&prep).map_err(|e| js_err(e.to_string()));
+        }
+
+        let html_src = self
+            .inner
+            .read_text(&target)
+            .ok_or_else(|| js_err(format!("Missing HTML entry: {target}")))?;
+        let prep = prepare_html_document(html_src, &target, &policy, Some(&self.inner));
+        self.dom_state.reset_from_seed(&prep.body_children);
+        serde_json::to_string(&prep).map_err(|e| js_err(e.to_string()))
+    }
+
+    #[cfg(feature = "full")]
     #[wasm_bindgen(js_name = validateDomOpsJson)]
     pub fn validate_dom_ops_json(
         &mut self,
@@ -475,12 +592,16 @@ impl SoftNArchive {
         base_page: &str,
         policy_json: &str,
     ) -> Result<String, JsValue> {
+        if ops_json.len() > MAX_FILES_JSON_BYTES {
+            return Err(js_err("DOM ops JSON exceeds maximum allowed size"));
+        }
         let ops: Vec<Value> = serde_json::from_str(ops_json).map_err(|e| js_err(e.to_string()))?;
         let policy = parse_policy(policy_json);
         let safe = validate_dom_ops_stateful(&ops, base_page, &policy, Some(&self.inner), &mut self.dom_state);
         serde_json::to_string(&safe).map_err(|e| js_err(e.to_string()))
     }
 
+    #[cfg(feature = "full")]
     #[wasm_bindgen(js_name = putTextFile)]
     pub fn put_text_file(&mut self, path: &str, content: &str) -> Result<(), JsValue> {
         let Some(clean) = validate_entry_path(path).map_err(js_err)? else {
@@ -511,6 +632,7 @@ impl SoftNArchive {
         Ok(())
     }
 
+    #[cfg(feature = "full")]
     #[wasm_bindgen(js_name = deleteFile)]
     pub fn delete_file(&mut self, path: &str) -> bool {
         let key = match validate_entry_path(path) {
@@ -524,12 +646,12 @@ impl SoftNArchive {
         a.is_some() || b.is_some()
     }
 
+    #[cfg(feature = "full")]
     #[wasm_bindgen(js_name = exportZip)]
     pub fn export_zip(&self) -> Result<Vec<u8>, JsValue> {
         let mut all = BTreeMap::new();
         for (k, v) in &self.inner.text_files {
-            let fname = k.rsplit('/').next().unwrap_or(k);
-            if fname != "__legacy_ui_entry.js" {
+            if k != "__legacy_ui_entry.js" {
                 all.insert(k.clone(), v.as_bytes().to_vec());
             }
         }
@@ -541,17 +663,20 @@ impl SoftNArchive {
 }
 
 /// Synchronous local XDB collection store running inside WASM linear memory.
+#[cfg(feature = "full")]
 #[wasm_bindgen]
 pub struct SoftNXdb {
     inner: XdbStore,
 }
 
+#[cfg(feature = "full")]
 impl Default for SoftNXdb {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen]
 impl SoftNXdb {
     #[wasm_bindgen(constructor)]
@@ -563,7 +688,7 @@ impl SoftNXdb {
 
     #[wasm_bindgen(js_name = loadXdbJson)]
     pub fn load_xdb_json(&mut self, json: &str, now_ms: f64) -> Result<usize, JsValue> {
-        self.inner.load_xdb_json(json, now_ms as i64).map_err(js_err)
+        self.inner.load_xdb_json(json, safe_timestamp_ms(now_ms)).map_err(js_err)
     }
 
     #[wasm_bindgen(js_name = collectionsJson)]
@@ -586,7 +711,10 @@ impl SoftNXdb {
     #[wasm_bindgen(js_name = createJson)]
     pub fn create_json(&mut self, collection: &str, data_json: &str, now_ms: f64) -> Result<String, JsValue> {
         let data: Value = serde_json::from_str(data_json).map_err(|e| js_err(e.to_string()))?;
-        let rec = self.inner.create(collection, data, now_ms as i64);
+        let rec = self
+            .inner
+            .create(collection, data, safe_timestamp_ms(now_ms))
+            .map_err(js_err)?;
         serde_json::to_string(&rec).map_err(|e| js_err(e.to_string()))
     }
 
@@ -595,7 +723,7 @@ impl SoftNXdb {
         let patch: Value = serde_json::from_str(patch_json).map_err(|e| js_err(e.to_string()))?;
         Ok(self
             .inner
-            .update(id, patch, now_ms as i64)
+            .update(id, patch, safe_timestamp_ms(now_ms))
             .and_then(|r| serde_json::to_string(&r).ok()))
     }
 
@@ -615,17 +743,20 @@ impl SoftNXdb {
 }
 
 /// Isolated container-scoped Virtual Cookie Jar.
+#[cfg(feature = "full")]
 #[wasm_bindgen]
 pub struct SoftNCookieJar {
     inner: VirtualCookieJar,
 }
 
+#[cfg(feature = "full")]
 impl Default for SoftNCookieJar {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(feature = "full")]
 #[wasm_bindgen]
 impl SoftNCookieJar {
     #[wasm_bindgen(constructor)]
@@ -637,12 +768,13 @@ impl SoftNCookieJar {
 
     #[wasm_bindgen(js_name = setCookie)]
     pub fn set_cookie(&mut self, header: &str, path: &str, now_ms: f64) {
-        self.inner.set_cookie(header, path, now_ms as i64);
+        self.inner.set_cookie(header, path, safe_timestamp_ms(now_ms));
     }
 
     #[wasm_bindgen(js_name = cookieHeader)]
     pub fn cookie_header(&mut self, path: &str, now_ms: f64, include_http_only: bool) -> String {
-        self.inner.cookie_header(path, now_ms as i64, include_http_only)
+        self.inner
+            .cookie_header(path, safe_timestamp_ms(now_ms), include_http_only)
     }
 
     #[wasm_bindgen(js_name = listJson)]
@@ -658,11 +790,17 @@ impl SoftNCookieJar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use softn_core::archive::ContainerMode;
     use std::collections::BTreeMap;
 
     #[test]
-    fn exposes_runtime_version_and_cookie_jar() {
+    fn exposes_runtime_version() {
         assert!(!runtime_version().is_empty());
+    }
+
+    #[cfg(feature = "full")]
+    #[test]
+    fn exposes_cookie_jar() {
         let mut jar = SoftNCookieJar::new();
         jar.set_cookie("sid=abc123; Path=/; HttpOnly", "/", 1000.0);
         assert_eq!(jar.cookie_header("/", 1000.0, false), "");

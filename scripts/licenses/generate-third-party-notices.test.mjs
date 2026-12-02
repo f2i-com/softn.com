@@ -102,7 +102,7 @@ test('every package the deployed apps import is in the licence inventory', (t) =
   );
 
   // Builder's web build carries the Tauri bridge; its record and its text are there.
-  for (const name of ['@tauri-apps/api', '@tauri-apps/plugin-dialog', '@tauri-apps/plugin-fs']) {
+  for (const name of ['@tauri-apps/api']) {
     const entry = inventory.packages.find((candidate) => candidate.name === name);
     assert.ok(entry, `${name} is recorded`);
     assert.ok(entry.licenseFiles.length > 0, `${name} has a licence text`);

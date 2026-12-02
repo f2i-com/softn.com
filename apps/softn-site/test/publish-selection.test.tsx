@@ -396,19 +396,23 @@ describe('the publish page', () => {
     // The inspector's refusal is the file's fault: no retry. The failed read gets one.
     expect(retryIn(rows()[1])).toBeUndefined();
     expect(retryIn(rows()[2])).toBeDefined();
-    const untouched = [rows()[0].textContent, rows()[1].textContent, rows()[3].textContent];
+    const rowSummary = (row: Element) =>
+      `${row.querySelector('.batch-main')?.textContent ?? ''}|${row.querySelector('.batch-status')?.textContent ?? ''}`;
+    const untouched = [rowSummary(rows()[0]), rowSummary(rows()[1]), rowSummary(rows()[3])];
 
     act(() => retryIn(rows()[2])!.click());
     await settle();
     expect(rows()[2].querySelector('.batch-status')?.textContent).toBe('reading…');
-    expect([rows()[0].textContent, rows()[1].textContent, rows()[3].textContent]).toEqual(untouched);
+    expect([rowSummary(rows()[0]), rowSummary(rows()[1]), rowSummary(rows()[3])]).toEqual(untouched);
+    expect(container.querySelectorAll('.batch-remove').length).toBe(0);
     expect(reads.started.filter((f) => f === files[2]).length).toBe(2);
 
     await act(() => reads.finish(files[2]));
     await settle();
     expect(rows().map((r) => r.querySelector('.batch-status')?.textContent)).toEqual(['ready', 'skipped', 'ready', 'ready']);
     expect(rows()[2].textContent).toContain('Three');
-    expect([rows()[0].textContent, rows()[1].textContent, rows()[3].textContent]).toEqual(untouched);
+    expect([rowSummary(rows()[0]), rowSummary(rows()[1]), rowSummary(rows()[3])]).toEqual(untouched);
+    expect(container.querySelectorAll('.batch-remove').length).toBe(4);
     expect(submitButton().textContent).toContain('Publish 3 apps');
   });
 

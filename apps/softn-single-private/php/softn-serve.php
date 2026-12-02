@@ -240,7 +240,9 @@ function softn_is_container_manifest(array $manifest): bool
 {
     $engine = $manifest['engine'] ?? null;
     if ((is_int($engine) || is_float($engine)) && (float)$engine === 2.0) return true;
-    return ($manifest['container'] ?? null) === true;
+    if (($manifest['container'] ?? null) === true) return true;
+    if (is_array($manifest['backend'] ?? null)) return true;
+    return in_array($manifest['format'] ?? null, ['web', 'container'], true);
 }
 
 function softn_norm_rel_path(string $path): string
@@ -262,7 +264,7 @@ function softn_withheld_for_bundle(string $name, array $withhold, array $manifes
     }
     $isContainer = softn_is_container_manifest($manifest);
     $hasDeclaredBackend = $isContainer && is_array($manifest['backend'] ?? null);
-    if ($backendUrl !== null && $isContainer) {
+    if ($backendUrl !== null) {
         if (preg_match('#^(?:__softn_generated__/)?(?:server|backend|db|database|migrations)/#', $lower) === 1) {
             return true;
         }
@@ -272,23 +274,23 @@ function softn_withheld_for_bundle(string $name, array $withhold, array $manifes
         if ($backendRoot !== '' && ($lower === $backendRoot || str_starts_with($lower, $backendRoot . '/'))) {
             return true;
         }
+        $frontendRoot = is_string($manifest['frontendRoot'] ?? null)
+            ? softn_norm_rel_path($manifest['frontendRoot'])
+            : '';
         $entry = is_string($manifest['backend']['entry'] ?? null)
             ? softn_norm_rel_path($manifest['backend']['entry'])
             : '';
         if ($entry !== '') {
             if ($lower === $entry) return true;
-            $slash = strpos($entry, '/');
-            if ($slash !== false) {
-                $entryDir = substr($entry, 0, $slash);
-                $feRoots = ['assets', 'css', 'js', 'public', 'static', 'dist', 'frontend', 'src'];
-                if ($entryDir !== '' && !in_array($entryDir, $feRoots, true) && str_starts_with($lower, $entryDir . '/')) {
+            $lastSlash = strrpos($entry, '/');
+            if ($lastSlash !== false) {
+                $entryDir = substr($entry, 0, $lastSlash);
+                $feRoots = ['assets', 'css', 'js', 'public', 'static', 'dist', 'frontend'];
+                if ($entryDir !== '' && $entryDir !== $frontendRoot && !in_array($entryDir, $feRoots, true) && str_starts_with($lower, $entryDir . '/')) {
                     return true;
                 }
             }
         }
-        $frontendRoot = is_string($manifest['frontendRoot'] ?? null)
-            ? softn_norm_rel_path($manifest['frontendRoot'])
-            : '';
         if ($frontendRoot !== '') {
             $allowedRoot = ['permission.json' => true];
             foreach (['icon', 'thumbnail'] as $metaKey) {
@@ -873,15 +875,19 @@ function softn_manifest(ZipArchive $zip): array
         // archive's root by name. This host knew the first two names only, and
         // answered 503 for a site whose page is home.html.
         $root = [];
+        $rootPhp = [];
+        $allNames = [];
         $folders = [];
         $atRoot = 0;
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $name = $zip->getNameIndex($i);
             if (!is_string($name) || $name === '' || str_ends_with($name, '/')) continue;
+            $allNames[$name] = true;
             $slash = strpos($name, '/');
             if ($slash === false) {
                 $atRoot++;
                 if (preg_match('/\.html?$/i', $name)) $root[] = $name;
+                elseif (preg_match('/\.php$/i', $name)) $rootPhp[] = $name;
             } else {
                 $folders[substr($name, 0, $slash)] = true;
             }
@@ -896,6 +902,52 @@ function softn_manifest(ZipArchive $zip): array
             $htmlEntry = $root[0];
         }
         if ($htmlEntry === null) {
+            // Support zero-config manifest-less PHP and Rust archives matching containerBundle.ts / archive.ts.
+            $rustEntry = null;
+            foreach (['server/src/main.rs', 'backend/src/main.rs', 'src/main.rs'] as $cand) {
+                if (isset($allNames[$cand])) {
+                    $rustEntry = $cand;
+                    break;
+                }
+            }
+            if ($rustEntry !== null) {
+                $rustRoot = str_starts_with($rustEntry, 'src/') ? '' : substr($rustEntry, 0, (int)strpos($rustEntry, '/src/'));
+                return [
+                    'engine' => 2,
+                    'name' => 'Web App',
+                    'version' => '1.0.0',
+                    'main' => $rustEntry,
+                    'backend' => [
+                        'runtime' => 'rust',
+                        'entry' => $rustEntry,
+                        'root' => $rustRoot,
+                        'mode' => 'ssr',
+                        'routes' => ['/'],
+                    ],
+                    'files' => (object)[],
+                    'config' => (object)['execution' => 'worker'],
+                ];
+            }
+            if ($rootPhp !== []) {
+                sort($rootPhp, SORT_STRING);
+                $phpEntry = in_array('index.php', $rootPhp, true) ? 'index.php' : $rootPhp[0];
+                return [
+                    'engine' => 2,
+                    'name' => 'Web App',
+                    'version' => '1.0.0',
+                    'main' => $phpEntry,
+                    'backend' => [
+                        'runtime' => 'php',
+                        'entry' => $phpEntry,
+                        'root' => '',
+                        'mode' => 'ssr',
+                        'routes' => ['/'],
+                        'phpMode' => 'sapi',
+                    ],
+                    'files' => (object)[],
+                    'config' => (object)['execution' => 'worker'],
+                ];
+            }
             // Everything inside one folder: the folder was zipped, not its files.
             // The runtimes that read an archive in the browser look inside it;
             // this host serves each file by its name in the archive, so it says
@@ -930,7 +982,7 @@ function softn_manifest(ZipArchive $zip): array
     // a manifest written by a tool that prints 2.0 ran on the other engine here.
     $engine = is_array($manifest) ? ($manifest['engine'] ?? null) : null;
     $engineIsContainer = (is_int($engine) || is_float($engine)) && (float)$engine === 2.0;
-    $isV2 = is_array($manifest) && ($engineIsContainer || ($manifest['container'] ?? null) === true);
+    $isV2 = is_array($manifest) && softn_is_container_manifest($manifest);
     $frontendRoot = ($isV2 && is_string($manifest['frontendRoot'] ?? null))
         ? trim(str_replace('\\', '/', $manifest['frontendRoot']), '/')
         : '';
@@ -1568,7 +1620,8 @@ function softn_shell(array $config, string $private): never
     header('Content-Type: text/html; charset=utf-8');
     header("Content-Security-Policy: base-uri 'self'; object-src 'none'; script-src $scriptSrc; worker-src 'self' blob:; frame-ancestors 'self'" . ($config['frameAncestors'] ? ' ' . implode(' ', $config['frameAncestors']) : ''));
     if (!$config['frameAncestors']) header('X-Frame-Options: SAMEORIGIN');
-    if ($config['pwa'] !== null && $config['pwa']['siteUrl'] === null) {
+    $hostReflected = $config['pwa'] !== null && $config['pwa']['siteUrl'] === null;
+    if ($hostReflected) {
         header('Vary: Host, X-Forwarded-Proto');
     }
     if (!$config['viewerToken']) {
@@ -1605,9 +1658,49 @@ function softn_source(array $config): never
     $isContainer = softn_is_container_manifest($manifest);
     $backendUrl = $config['backendUrl'] ?? null;
     $clientManifest = $manifest;
-    if ($isContainer && $backendUrl !== null) {
-        // In multi-user remote backend mode, never expose backend entry paths or database metadata to the browser.
+    if ($backendUrl !== null) {
+        // In multi-user remote backend mode, never expose backend entry paths or database metadata to the browser,
+        // while keeping client-safe routing hints (mode, routes, interceptOrigins) so SSR and custom prefixes work.
+        $origBackend = is_array($clientManifest['backend'] ?? null) ? $clientManifest['backend'] : null;
+        $origSsrEntry = ($clientManifest['ssrEntry'] ?? false) === true
+            || (is_string($clientManifest['ssrEntry'] ?? null) && trim($clientManifest['ssrEntry']) !== '');
+        $origMain = is_string($clientManifest['main'] ?? null) ? strtolower(trim($clientManifest['main'])) : '';
         unset($clientManifest['backend'], $clientManifest['databases'], $clientManifest['ssrEntry']);
+        if ($origBackend !== null) {
+            $clientRouting = [];
+            if (isset($origBackend['mode']) && in_array($origBackend['mode'], ['api', 'ssr'], true)) {
+                $clientRouting['mode'] = $origBackend['mode'];
+            } else {
+                $bRuntime = is_string($origBackend['runtime'] ?? null) ? strtolower(trim($origBackend['runtime'])) : '';
+                $bEntry = is_string($origBackend['entry'] ?? null) ? strtolower(trim($origBackend['entry'])) : '';
+                $hasHtmlEntry = false;
+                foreach ($index as $idxName => $_) {
+                    $idxLower = strtolower((string)$idxName);
+                    if (str_ends_with($idxLower, '.html') || str_ends_with($idxLower, '.htm')) {
+                        $hasHtmlEntry = true;
+                        break;
+                    }
+                }
+                if (
+                    $origSsrEntry ||
+                    ($origMain !== '' && ($origMain === $bEntry || str_ends_with($origMain, '.php') || str_ends_with($origMain, '.phtml'))) ||
+                    ($bRuntime === 'php' && !$hasHtmlEntry)
+                ) {
+                    $clientRouting['mode'] = 'ssr';
+                }
+            }
+            if (is_array($origBackend['routes'] ?? null)) {
+                $routes = array_values(array_filter($origBackend['routes'], 'is_string'));
+                if ($routes !== []) $clientRouting['routes'] = $routes;
+            }
+            if (is_array($origBackend['interceptOrigins'] ?? null)) {
+                $origins = array_values(array_filter($origBackend['interceptOrigins'], 'is_string'));
+                if ($origins !== []) $clientRouting['interceptOrigins'] = $origins;
+            }
+            if ($clientRouting !== []) {
+                $clientManifest['backendRouting'] = $clientRouting;
+            }
+        }
     }
     $text = [];
     $entries = [];

@@ -13,10 +13,11 @@ header('X-Content-Type-Options: nosniff');
 // JSON is never a page: nothing in it may load, run or be framed.
 header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
 function reply(int $status, array $body): never { http_response_code($status); echo json_encode($body, JSON_INVALID_UTF8_SUBSTITUTE); exit; }
-$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+$rawUri = (string)($_SERVER['REQUEST_URI'] ?? '/');
+$rawPath = explode('?', $rawUri, 2)[0];
+$path = explode('#', $rawPath, 2)[0];
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-if (!is_string($path) || ($path !== '/api' && !str_starts_with($path, '/api/')) || strlen($path)>256) reply(404, ['error'=>'Not found.','code'=>'not_found']);
-$rawPath = explode('?', (string)($_SERVER['REQUEST_URI'] ?? ''), 2)[0];
+if ($path === '' || str_starts_with($path, '//') || ($path !== '/api' && !str_starts_with($path, '/api/')) || strlen($path)>256) reply(404, ['error'=>'Not found.','code'=>'not_found']);
 if (str_contains($path, '..') || str_contains($path, '\\') || preg_match('/%(?:2e|2f|5c)/i', $rawPath)) {
     reply(400, ['error'=>'Invalid path.','code'=>'invalid_request']);
 }
@@ -107,6 +108,46 @@ if($limit===null)reply(503,['error'=>'Invalid body limit configuration.']);
 if ((int)($_SERVER['CONTENT_LENGTH']??0)>$limit) reply(413,['error'=>'Request too large.','code'=>'payload_too_large']);
 $raw=file_get_contents('php://input',false,null,0,$limit+1);
 if ($raw===false || strlen($raw)>$limit) reply(413,['error'=>'Request too large.','code'=>'payload_too_large']);
+$rebuiltMultipartCt=null;
+if($isContainer && $raw==='' && str_starts_with(strtolower((string)($_SERVER['CONTENT_TYPE']??'')),'multipart/form-data') && ($_POST!==[]||$_FILES!==[])) {
+    $mpBoundary='softn-mp-'.bin2hex(random_bytes(12));
+    $mpBuf='';
+    $mpAppend=static function(string $chunk) use (&$mpBuf,$limit): void {
+        if(strlen($mpBuf)+strlen($chunk)>$limit) reply(413,['error'=>'Request too large.','code'=>'payload_too_large']);
+        $mpBuf.=$chunk;
+    };
+    $mpEsc=static fn(string $s): string => strtr($s,["\r"=>'',"\n"=>'',"\0"=>'','\\'=>'\\\\','"'=>'\"']);
+    $mpField=static function(string $k,$v) use (&$mpField,$mpAppend,$mpBoundary,$mpEsc): void {
+        if(is_array($v)){foreach($v as $subK=>$subV)$mpField($k.'['.(string)$subK.']',$subV);return;}
+        $mpAppend("--$mpBoundary\r\nContent-Disposition: form-data; name=\"".$mpEsc($k)."\"\r\n\r\n".(string)$v."\r\n");
+    };
+    foreach($_POST as $pk=>$pv)$mpField((string)$pk,$pv);
+    $mpFile=static function(string $field,$name,$type,$tmp,$err) use (&$mpFile,$mpAppend,$mpBoundary,$mpEsc,$limit,&$mpBuf): void {
+        if(is_array($tmp)){
+            foreach($tmp as $sk=>$st){
+                $mpFile($field.'['.(string)$sk.']',is_array($name)?($name[$sk]??''):'',is_array($type)?($type[$sk]??'application/octet-stream'):'application/octet-stream',$st,is_array($err)?($err[$sk]??UPLOAD_ERR_NO_FILE):UPLOAD_ERR_NO_FILE);
+            }
+            return;
+        }
+        $errCode=(int)$err;
+        if($errCode===UPLOAD_ERR_NO_FILE)return;
+        if($errCode===UPLOAD_ERR_INI_SIZE||$errCode===UPLOAD_ERR_FORM_SIZE) reply(413,['error'=>'Request too large.','code'=>'payload_too_large']);
+        if($errCode!==UPLOAD_ERR_OK||!is_string($tmp)||$tmp===''||!is_uploaded_file($tmp)) reply(400,['error'=>'File upload failed.','code'=>'invalid_request']);
+        $sz=@filesize($tmp);
+        if($sz===false||$sz<0||strlen($mpBuf)+$sz>$limit) reply(413,['error'=>'Request too large.','code'=>'payload_too_large']);
+        $bytes=@file_get_contents($tmp);
+        if(!is_string($bytes)) reply(400,['error'=>'Could not read uploaded file.','code'=>'invalid_request']);
+        $safeType=trim((string)preg_replace('/[\r\n\0]+/','',(string)($type?:'application/octet-stream')));
+        if($safeType==='')$safeType='application/octet-stream';
+        $mpAppend("--$mpBoundary\r\nContent-Disposition: form-data; name=\"".$mpEsc($field)."\"; filename=\"".$mpEsc((string)$name)."\"\r\nContent-Type: $safeType\r\n\r\n");
+        $mpAppend($bytes);
+        $mpAppend("\r\n");
+    };
+    foreach($_FILES as $fk=>$fi){if(is_array($fi))$mpFile((string)$fk,$fi['name']??'',$fi['type']??'application/octet-stream',$fi['tmp_name']??'',$fi['error']??UPLOAD_ERR_NO_FILE);}
+    $mpAppend("--$mpBoundary--\r\n");
+    $raw=$mpBuf;
+    $rebuiltMultipartCt="multipart/form-data; boundary=$mpBoundary";
+}
 $body=null;
 if(!$isContainer) {
     // A body of any other type is refused, as on the Rust host. PHP reads a
@@ -169,9 +210,11 @@ if($slotWait>=1&&is_file(softn_rate_marker($backend,$rateKey,time()))){flock($sl
 // decoded copy is only for the photo adapter below.
 if($isContainer) {
     $https=softn_request_is_https($_SERVER,softn_peer_is_trusted_proxy($remoteAddr,$trustedProxies));
+    $containerHeaders=softn_request_headers($_SERVER,true);
+    if($rebuiltMultipartCt!==null){$containerHeaders['content-type']=$rebuiltMultipartCt;$containerHeaders['content-length']=(string)strlen($raw);}
     $request=['path'=>$path,'method'=>$method,'queryString'=>(string)($_SERVER['QUERY_STRING']??''),
         'query'=>(object)softn_query((string)($_SERVER['QUERY_STRING']??'')),
-        'headers'=>(object)softn_request_headers($_SERVER,true),'body'=>null,
+        'headers'=>(object)$containerHeaders,'body'=>null,
         'bodyBase64'=>$raw===''?'':base64_encode($raw),
         'host'=>(string)($_SERVER['HTTP_HOST']??'localhost'),'https'=>$https,
         'client_ip'=>$clientIp,'rate_key'=>$rateKey];
@@ -222,7 +265,8 @@ try {
         foreach($read as $pipe) {
             $chunk=fread($pipe,65536);if($chunk===false)throw new RuntimeException('read');
             if($pipe===$pipes[1])$output.=$chunk;else{$errorBytes+=strlen($chunk);if(strlen($errors)<4096)$errors.=substr($chunk,0,4096-strlen($errors));}
-            if(strlen($output)>3*1024*1024+64 || $errorBytes>65536)throw new RuntimeException('output limit');
+            $maxOutputBytes=$isContainer?24*1024*1024+64:3*1024*1024+64;
+            if(strlen($output)>$maxOutputBytes || $errorBytes>65536)throw new RuntimeException('output limit');
         }
         $status=proc_get_status($process);
         if(!$status['running']) {
@@ -253,16 +297,28 @@ if($errors!==''&&function_exists('error_log'))foreach(softn_log_lines($errors) a
 // The host's own refusal says when to come back, as the Rust host does.
 if($result['status']===429&&is_file(softn_rate_marker($backend,$rateKey,time())))header('Retry-After: '.softn_retry_after(time()));
 if(isset($result['bodyRaw'])) {
+    $containerStatus=(int)$result['status'];
+    if($containerStatus<200||$containerStatus>599)$containerStatus=500;
     if(isset($result['headers'])&&is_array($result['headers'])) {
         $replacedCt=false;
         $replacedCc=false;
+        $emittedHeaders=0;
         foreach($result['headers'] as $pair) {
+            if($emittedHeaders>=128)break;
             if(!is_array($pair)||count($pair)<2)continue;
-            $k=trim((string)$pair[0]);$v=str_replace(["\r","\n","\0"],'',(string)$pair[1]);
+            $k=trim((string)$pair[0]);$v=(string)preg_replace('/[\x00-\x1F\x7F]+/','',(string)$pair[1]);
             $lk=strtolower($k);
             // What a backend may not set, as on the Rust host (request.php).
             if($k===''||softn_container_header_withheld($lk))continue;
-            if(!preg_match('/^[A-Za-z0-9!#$%&\'*+.^_`|~-]+$/',$k))continue;
+            if(strlen($k)>256||strlen($v)>8192||!preg_match('/^[A-Za-z0-9!#$%&\'*+.^_`|~-]+$/',$k))continue;
+            if($lk==='location') {
+                // Only permit Location on 201 or 3xx (prevents Apache CGI/FastCGI local redirect on 200),
+                // and block protocol-relative / javascript: / data: redirect targets.
+                if($containerStatus!==201&&($containerStatus<300||$containerStatus>399))continue;
+                $lv=ltrim($v);
+                $lvLower=strtolower($lv);
+                if($lv===''||str_starts_with($lv,'//')||str_starts_with($lv,'/\\')||str_starts_with($lv,'\\')||str_starts_with($lvLower,'javascript:')||str_starts_with($lvLower,'data:')||str_starts_with($lvLower,'vbscript:'))continue;
+            }
             if($lk==='set-cookie') {
                 // Prevent cross-subdomain cookie tossing (`Domain=...`), oversized/malformed cookies,
                 // invalid RFC 6265bis prefixes (`__Host-`/`__Secure-`), and insecure `SameSite=None`.
@@ -293,18 +349,21 @@ if(isset($result['bodyRaw'])) {
                 if(!$hasSameSite)$v.='; SameSite=Lax';
             }
             if($lk==='content-type') {
-                if(!$replacedCt){header($k.': '.$v,true);$replacedCt=true;}
+                $mediaType=strtolower(trim(explode(';',$v,2)[0]));
+                if(preg_match('/^(?:text|application)\/(?:x-)?(?:java|ecma)script(?:1\.[0-5])?$|^text\/(?:j|live)script$/',$mediaType)===1) {
+                    $v='text/plain; charset=utf-8';
+                }
+                if(!$replacedCt){header($k.': '.$v,true);$replacedCt=true;$emittedHeaders++;}
                 continue;
             }
             if($lk==='cache-control') {
-                if(!$replacedCc){header($k.': '.$v,true);$replacedCc=true;}
+                if(!$replacedCc){header($k.': '.$v,true);$replacedCc=true;$emittedHeaders++;}
                 continue;
             }
             header($k.': '.$v,false);
+            $emittedHeaders++;
         }
     }
-    $containerStatus=(int)$result['status'];
-    if($containerStatus<200||$containerStatus>599)$containerStatus=500;
     http_response_code($containerStatus);if(!$head&&$containerStatus!==204&&$containerStatus!==304)echo $result['bodyRaw'];
     exit;
 }

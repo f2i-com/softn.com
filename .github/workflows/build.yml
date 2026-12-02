@@ -58,8 +58,8 @@ jobs:
       # down, before a release rather than during one.
       - name: The runner's static Linux target
         run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get install -y -o Acquire::Retries=5 --fix-missing musl-tools
           cd apps/softn-runner/host && rustup target add x86_64-unknown-linux-musl
       - name: Cache Cargo for the runner
         uses: actions/cache@v6
@@ -85,12 +85,12 @@ jobs:
           npm run package:single-private
           npm run package:private-single-php -- --runner-dir apps/softn-runner/dist
           for zip in release/softn-app-static-with-backend-linux-x64-v*.zip release/softn-app-private-with-backend-linux-x64-v*.zip; do
-            unzip -Z1 "$zip" | grep -qx 'backend/bin/softn-runner-linux-x86_64'
+            unzip -Z1 "$zip" | grep -x 'backend/bin/softn-runner-linux-x86_64' >/dev/null
           done
           npm run package:formlogic-runtime -- --tag "v$(node -p "require('./package.json').version")" --no-build-packages
 
       - name: Install Apache/PHP test dependencies
-        run: sudo apt-get update && sudo apt-get install -y apache2 php-cli php-cgi php-gd php-zip
+        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get install -y -o Acquire::Retries=5 --fix-missing apache2 php-cli php-cgi php-gd php-zip
 
       - name: Verify the optional backend distribution
         run: |
@@ -176,8 +176,8 @@ jobs:
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get install -y -o Acquire::Retries=5 --fix-missing libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
 
       - name: Install dependencies
         run: npm ci

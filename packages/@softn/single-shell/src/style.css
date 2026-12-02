@@ -125,7 +125,7 @@ button:where(.chrome-peek):focus-visible {
   justify-content: space-between;
   gap: 8px;
   min-height: 44px;
-  padding: 4px 10px;
+  padding: calc(4px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) 4px calc(10px + env(safe-area-inset-left, 0px));
   background: var(--ink-2, #161a20);
   color: var(--paper, #f2f0ec);
   border-bottom: 1px solid var(--line-soft, #1c212a);
@@ -277,8 +277,8 @@ button:where(.chrome-peek):focus-visible {
    never collides with consent text or Allow / Not now actions. */
 .chrome-peek {
   position: fixed;
-  top: var(--softn-tab-bar-height, 0px);
-  right: 12px;
+  top: calc(var(--softn-tab-bar-height, 0px) + env(safe-area-inset-top, 0px));
+  right: calc(12px + env(safe-area-inset-right, 0px));
   z-index: 50;
   display: inline-flex;
   align-items: center;

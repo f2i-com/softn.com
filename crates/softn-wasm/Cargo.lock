@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "softn-core"
-version = "0.0.55"
+version = "0.0.56"
 dependencies = [
  "base64",
  "crc32fast",
@@ -202,11 +202,11 @@ dependencies = [
 
 [[package]]
 name = "softn-wasm"
-version = "0.0.55"
+version = "0.0.56"
 dependencies = [
  "base64",
- "serde",
  "serde_json",
+ "sha2",
  "softn-core",
  "wasm-bindgen",
 ]

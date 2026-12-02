@@ -7,7 +7,7 @@
  * Allows SoftN Android APKs to be packaged without Rust or the Android NDK.
  *
  * Usage:
- *   node apps/softn-android/scripts/fetch-zipp-webview.mjs [--tag v0.1.3] [--abi x86_64|arm64-v8a|all] [--local path/to/android-webview.zip]
+ *   node apps/softn-android/scripts/fetch-zipp-webview.mjs [--tag v0.1.6] [--abi x86_64|arm64-v8a|all] [--local path/to/android-webview.zip]
  */
 
 import crypto from 'node:crypto';

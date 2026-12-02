@@ -97,7 +97,7 @@ export function isSafeClientPath(name: string, manifest?: Record<string, unknown
   if (
     /^(?:__softn_generated__\/)?(?:server|backend|private|db|database|migrations)\//.test(lower) ||
     /(?:^|\/)\.git(?:\/|$)/.test(lower) ||
-    /\.(?:sql|php|phtml|php5|php7|php8|pht|phps|phar|inc|tpl|rs|py|logic|db|sqlite|sqlite3|db-wal|db-shm|db-journal|htpasswd|htaccess|ini|bak|sh|log)$/i.test(lower) ||
+    /\.(?:sql|php|phtml|php5|php7|php8|pht|phps|phar|inc|tpl|rs|py|logic|(?:sqlite3?|db)(?:-wal|-shm|-journal)?|htpasswd|htaccess|ini|bak|sh|log|pem|key|secret|toml|yaml|yml)$/i.test(lower) ||
     base === '.env' ||
     base.startsWith('.env.') ||
     base === 'seed.json' ||
@@ -114,12 +114,15 @@ export function isSafeClientPath(name: string, manifest?: Record<string, unknown
       const root = normalizeManifestRel(backend.root);
       if (root && (lower === root || lower.startsWith(`${root}/`))) return false;
       const entry = normalizeManifestRel(backend.entry);
+      const feRoot = normalizeManifestRel(manifest.frontendRoot);
       if (entry) {
         if (lower === entry) return false;
-        const slash = entry.indexOf('/');
-        const topDir = slash > 0 ? entry.slice(0, slash) : '';
+        const lastSlash = entry.lastIndexOf('/');
+        const parentDir = lastSlash > 0 ? entry.slice(0, lastSlash) : '';
         const feRoots = new Set(['public', 'static', 'dist', 'frontend', 'assets', 'css', 'js']);
-        if (slash > 0 && !feRoots.has(topDir) && lower.startsWith(`${topDir}/`)) return false;
+        if (parentDir && parentDir !== feRoot && !feRoots.has(parentDir) && lower.startsWith(`${parentDir}/`)) {
+          return false;
+        }
       }
     }
     const ssrEntry = normalizeManifestRel(manifest.ssrEntry);
@@ -303,8 +306,16 @@ export const PAGE_ACTIONS: ReadonlySet<string> = new Set(['formlogicWallet', 'fo
  * (`containerHttp`) and its engine (`containerEngine`) are this frame's own to send, in the shape
  * the parent takes them. An app nested in this one has no backend call at all (FRAME_EMBEDS).
  */
-export function frameBackendCall(call: FrameBackendCall): FrameBackendCall {
+export function frameBackendCall(
+  call: FrameBackendCall,
+  opts?: { allowOfferBundle?: boolean; allowOfferStatus?: boolean }
+): FrameBackendCall {
+  const allowOfferBundle = opts?.allowOfferBundle !== false;
+  const allowOfferStatus = opts?.allowOfferStatus ?? allowOfferBundle;
   return (action, input) => {
+    if (!isRecord(input)) {
+      return Promise.resolve({ error: 'Invalid backend call input.' });
+    }
     if (action === 'formlogicUpload') {
       if (!input || typeof input !== 'object' || Array.isArray(input)) {
         return Promise.resolve({ error: 'Invalid upload request.' });
@@ -340,6 +351,12 @@ export function frameBackendCall(call: FrameBackendCall): FrameBackendCall {
       const op = input.op === undefined ? 'offer' : input.op;
       if (op !== 'offer' && op !== 'status') {
         return Promise.resolve({ error: 'Unsupported binary app offer operation.' });
+      }
+      if (op === 'offer' && !allowOfferBundle) {
+        return Promise.resolve({ error: 'Use softn:apps offerToHost() with the app-deploy permission to offer bundles.' });
+      }
+      if (op === 'status' && !allowOfferStatus) {
+        return Promise.resolve({ error: 'Permission "app-deploy" is required to query bundle offers.' });
       }
       if (op === 'offer') {
         const name = typeof input.name === 'string' ? input.name.trim() : '';
@@ -506,31 +523,47 @@ class PortCookieJar {
       const value = parts[0].slice(eq + 1).trim();
       if (!name || !COOKIE_NAME_RE.test(name) || /[;\r\n\0]/.test(value)) continue;
       let path = '/';
-      let expiresAt: number | null = null;
-      let expired = false;
+      let maxAgeSecs: number | null = null;
+      let expiresTs: number | null = null;
       for (let i = 1; i < parts.length; i++) {
         const attr = parts[i].trim();
         const aEq = attr.indexOf('=');
         const aKey = (aEq >= 0 ? attr.slice(0, aEq) : attr).trim().toLowerCase();
         const aVal = aEq >= 0 ? attr.slice(aEq + 1).trim() : '';
         if (aKey === 'path' && aVal.startsWith('/') && !/[\r\n\0]/.test(aVal) && !/(?:^|\/)\.\.(?:\/|$)/.test(aVal)) {
-          const collapsed = aVal.replace(/\/{2,}/g, '/');
-          // Normalize mount-prefixed `/.../api/...` cookie paths to container-relative `/api/...`
-          const apiIdx = collapsed.indexOf('/api/');
-          path = apiIdx > 0 ? collapsed.slice(apiIdx) : collapsed;
+          let normalized = aVal.replace(/\/{2,}/g, '/');
+          // Strip explicit or well-known SoftN/FormLogic host mount prefixes
+          // (e.g. `/api/apps/<slug>/backend`, `/apps/<slug>/backend`, `/api/v1/apps/<id>/container`).
+          const mountMatch = /^\/(?:api\/(?:v\d+\/)?)?apps\/[^/]+\/(?:backend|container)(\/.*)?$/i.exec(normalized);
+          if (mountMatch) {
+            normalized = mountMatch[1] || '/';
+          } else {
+            // Fallback: normalize arbitrary mount-prefixed `/.../api/...` cookie paths to container-relative `/api/...`
+            const apiIdx = normalized.lastIndexOf('/api/');
+            if (apiIdx > 0) normalized = normalized.slice(apiIdx);
+          }
+          path = normalized || '/';
         } else if (aKey === 'max-age') {
           const secs = Number(aVal);
           if (Number.isFinite(secs)) {
-            if (secs <= 0) expired = true;
-            else expiresAt = now + secs * 1000;
+            maxAgeSecs = secs;
           }
-        } else if (aKey === 'expires' && expiresAt === null) {
+        } else if (aKey === 'expires') {
           const ts = Date.parse(aVal);
           if (Number.isFinite(ts)) {
-            if (ts <= now) expired = true;
-            else expiresAt = ts;
+            expiresTs = ts;
           }
         }
+      }
+      // RFC 6265 §5.3: Max-Age strictly takes precedence over Expires.
+      let expiresAt: number | null = null;
+      let expired = false;
+      if (maxAgeSecs !== null) {
+        if (maxAgeSecs <= 0) expired = true;
+        else expiresAt = now + maxAgeSecs * 1000;
+      } else if (expiresTs !== null) {
+        if (expiresTs <= now) expired = true;
+        else expiresAt = expiresTs;
       }
       const key = `${name}\0${path}`;
       if (expired) {

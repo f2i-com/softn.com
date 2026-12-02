@@ -56,7 +56,8 @@ const RULES: Rule[] = [
  */
 const PYTHON_RULES: Rule[] = [
   { cls: 'tok-com', re: /#[^\n]*/y },
-  { cls: 'tok-str', re: /(?:"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/y, quotes: '"\'', oneLine: true },
+  { cls: 'tok-str', re: /(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$))/y },
+  { cls: 'tok-str', re: /(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/y, quotes: '"\'', oneLine: true },
   {
     cls: 'tok-mark',
     re: /\b(?:def|global|nonlocal|return|if|elif|else|for|while|in|not|and|or|is|import|from|as|with|class|lambda|pass|break|continue|try|except|finally|raise|yield|del|assert)\b/y,
@@ -82,7 +83,7 @@ const MARKUP_RULES: Rule[] = [
 ];
 
 const JSON_RULES: Rule[] = [
-  { cls: 'tok-attr', re: /"(?:[^"\\]|\\.)*"(?=\s*:)/y },
+  { cls: 'tok-attr', re: /"(?:[^"\\]|\\.)*"(?=\s*:)/y, quotes: '"' },
   { cls: 'tok-str', re: /"(?:[^"\\]|\\.)*"/y, quotes: '"' },
   { cls: 'tok-num', re: /(?:\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/y },
   { cls: 'tok-punc', re: /[{}[\]:,]/y },
@@ -105,7 +106,7 @@ const PHP_RULES: Rule[] = [
 
 const RUST_RULES: Rule[] = [
   { cls: 'tok-com', re: /(?:\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))/y },
-  { cls: 'tok-attr', re: /#!?\[[^\]]*\]/y },
+  { cls: 'tok-attr', re: /#!?\[[^\]\n]*\]/y },
   { cls: 'tok-str', re: /b?"(?:[^"\\]|\\.)*"/y, quotes: '"' },
   {
     cls: 'tok-mark',
@@ -146,7 +147,7 @@ const CSS_RULES: Rule[] = [
 const SHELL_RULES: Rule[] = [
   { cls: 'tok-com', re: /#[^\n]*/y },
   { cls: 'tok-str', re: /(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/y, quotes: '"\'' },
-  { cls: 'tok-attr', re: /(?:\[[^\]]+\]|[A-Za-z_][\w.-]*(?=\s*[=:]))/y },
+  { cls: 'tok-attr', re: /(?:\[[^\]\n]+\]|[A-Za-z_][\w.-]*(?=\s*[=:]))/y },
   { cls: 'tok-num', re: /\b(?:true|false|yes|no|on|off|\d+(?:\.\d+)?)\b/iy },
   { cls: 'tok-punc', re: /[=:,[\]{}]/y },
   { cls: 'tok-expr', re: /(?:[^\s#"'=:,[\]{}]+|\s+|.)/y },

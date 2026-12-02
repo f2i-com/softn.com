@@ -1,23 +1,19 @@
 {
   "name": "@softn/single-shell",
-  "version": "0.0.55",
+  "version": "0.0.56",
   "private": true,
   "description": "The single-app shell both standalone hosts render: one bundle, its permission bar, the directory's frame, and the load pipeline the archive-served (apps/softn-single) and PHP-served (apps/softn-single-private) variants share.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./SingleApp": "./src/SingleApp.tsx",
     "./mount": "./src/mountSingleApp.ts",
-    "./assemble": "./src/assemble.ts",
     "./assembleContainer": "./src/assembleContainer.ts",
     "./config": "./src/config.ts",
     "./favicon": "./src/favicon.ts",
     "./host": "./src/host.ts",
     "./headMetas": "./src/headMetas.ts",
-    "./load": "./src/load.ts",
     "./loadContainer": "./src/loadContainer.ts",
-    "./page": "./src/page.ts",
     "./stall": "./src/stall.ts",
     "./style.css": "./src/style.css",
     "./package.json": "./package.json"
@@ -28,31 +24,13 @@
   "dependencies": {
     "@softn/brand": "*",
     "@softn/bundle-format": "*",
-    "@softn/components": "*",
     "@softn/container": "*",
     "@softn/core": "*",
     "@softn/runtime-shell": "*"
   },
-  "peerDependencies": {
-    "react": "^18.0.0 || ^19.0.0",
-    "react-dom": "^18.0.0 || ^19.0.0"
-  },
-  "peerDependenciesMeta": {
-    "react": {
-      "optional": true
-    },
-    "react-dom": {
-      "optional": true
-    }
-  },
   "devDependencies": {
-    "@types/react": "^18.2.0",
-    "@types/react-dom": "^18.2.0",
     "fflate": "^0.8.2",
     "jsdom": "^24.0.0",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "typescript": "^5.3.0",
     "vitest": "^4.1.12"
   }
 }

@@ -18,8 +18,8 @@ DirectoryIndex index.php
 # at /api/: these run ahead of the rewrite below, and an address there is the
 # app's own route, whatever it ends in.
 <IfModule mod_alias.c>
-    RedirectMatch 404 "^(?!/api(?:/|$)).*/\.(?!well-known(?:/|$))"
-    RedirectMatch 404 "(?i)^(?!/api(?:/|$)).*(?:/config\.json|\.(?:bak|old|orig|save|sql(?:\.gz)?|sqlite3?(?:-wal|-shm)?|db|tar|tar\.gz|tgz|zip))$"
+    RedirectMatch 404 "^(?!(?:.*/)?api(?:/|$)).*/\.(?!well-known(?:/|$))"
+    RedirectMatch 404 "(?i)^(?!(?:.*/)?api(?:/|$)).*(?:/config\.json|\.(?:bak|old|orig|save|sql(?:\.gz)?|(?:sqlite3?|db)(?:-wal|-shm|-journal)?|tar|tar\.gz|tgz|zip))$"
 </IfModule>
 AddType application/wasm .wasm
 AddType text/javascript .mjs
@@ -35,7 +35,7 @@ AddType text/javascript .mjs
     # The two refusals above see the whole address, so they spare any folder called api. Here the
     # path is this folder's own, and the line above has taken the app's routes.
     RewriteRule (?:^|/)\.(?!well-known(?:/|$)) - [R=404,L]
-    RewriteRule (?:(?:^|/)config\.json|\.(?:bak|old|orig|save|sql(?:\.gz)?|sqlite3?(?:-wal|-shm)?|db|tar|tar\.gz|tgz|zip))$ - [R=404,L,NC]
+    RewriteRule (?:(?:^|/)config\.json|\.(?:bak|old|orig|save|sql(?:\.gz)?|(?:sqlite3?|db)(?:-wal|-shm|-journal)?|tar|tar\.gz|tgz|zip))$ - [R=404,L,NC]
 </IfModule>
 <IfModule mod_headers.c>
     Header always set X-Content-Type-Options "nosniff"
@@ -58,9 +58,8 @@ AddType text/javascript .mjs
     <FilesMatch "\.(?:js|wasm)(?:\.(?:br|gz))?$">
         Header set Cache-Control "public, max-age=31536000, immutable" "expr=%{REQUEST_URI} =~ m#/container-runtime/[0-9a-f]{12}/#"
     </FilesMatch>
-    # The service worker may control the whole directory and must never be stale.
+    # The service worker must never be stale.
     <FilesMatch "^sw\.js$">
-        Header set Service-Worker-Allowed "/"
         Header set Cache-Control "no-cache"
     </FilesMatch>
 </IfModule>

@@ -87,7 +87,7 @@ function openBackingVersion(version: number, retried: boolean): Promise<IDBDatab
 /** The page's own database for every app's parts, opened once a page. */
 function backingDb(): Promise<IDBDatabase> {
   if (!opening) {
-    opening = openBackingVersion(1, false).catch((error: unknown) => {
+    opening = openBackingVersion(2, false).catch((error: unknown) => {
       opening = null;
       throw error;
     });

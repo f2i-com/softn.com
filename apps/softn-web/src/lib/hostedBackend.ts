@@ -34,23 +34,27 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
  * (`location.origin`).
  */
 export function hostedBackendUrl(given: unknown, slug: string | undefined, pageOrigin: string): string | null {
-  if (typeof given !== 'string' || given.trim() === '') return null;
+  if (typeof given !== 'string') return null;
+  const trimmed = given.trim();
+  // eslint-disable-next-line no-control-regex -- reject control characters and whitespace in backend URLs
+  if (trimmed === '' || /[\u0000-\u001f\u007f\s]/.test(trimmed)) return null;
   let page: URL;
   let url: URL;
   try {
     page = new URL(pageOrigin);
     // As the browser will resolve it when the request is made: a path, an
     // address without a scheme and one written with backslashes are this origin's.
-    url = new URL(given, page);
+    url = new URL(trimmed, page);
   } catch {
     return null;
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-  if (url.origin !== page.origin) return given;
+  const exact = !url.username && !url.password && !url.search && !url.hash && !trimmed.includes('?') && !trimmed.includes('#');
+  if (!exact) return null;
+  if (url.origin !== page.origin) return url.href.replace(/\/+$/, '');
   if (!slug || !SLUG.test(slug)) return null;
   const own = `/api/apps/${slug}/backend`;
-  const exact = !url.username && !url.password && !url.search && !url.hash && !given.includes('?') && !given.includes('#');
-  return exact && url.pathname.replace(/\/+$/, '') === own ? own : null;
+  return url.pathname.replace(/\/+$/, '') === own ? own : null;
 }
 
 /**

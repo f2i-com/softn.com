@@ -17,10 +17,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const MAX_ZIP_INPUT_BYTES: usize = 200 * 1024 * 1024;
-pub const MAX_ZIP_ENTRIES: usize = 10_000;
-pub const MAX_ZIP_FILE_BYTES: usize = 50 * 1024 * 1024;
-pub const MAX_ZIP_TOTAL_BYTES: usize = 500 * 1024 * 1024;
+pub use crate::archive::{
+    validate_entry_path, MAX_ZIP_ENTRIES, MAX_ZIP_FILE_BYTES, MAX_ZIP_INPUT_BYTES,
+    MAX_ZIP_TOTAL_BYTES,
+};
 
 const EOCD_SIG: u32 = 0x0605_4b50;
 const EOCD64_LOCATOR_SIG: u32 = 0x0706_4b50;
@@ -29,8 +29,6 @@ const LFH_SIG: u32 = 0x0403_4b50;
 
 const METHOD_STORED: u16 = 0;
 const METHOD_DEFLATE: u16 = 8;
-
-const UNSAFE_SEGMENTS: &[&str] = &["__proto__", "constructor", "prototype"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,42 +82,6 @@ pub fn crc32_bytes(data: &[u8]) -> u32 {
     let mut h = Crc32Hasher::new();
     h.update(data);
     h.finalize()
-}
-
-/// Normalize and strictly validate an archive entry path. Returns `None` for directories,
-/// `Err` for hostile paths (traversal, NUL, drive letters, prototype-polluting segments).
-pub fn validate_entry_path(raw: &str) -> Result<Option<String>, String> {
-    if raw.contains('\0') {
-        return Err("Archive entry path contains NUL byte".into());
-    }
-    let normalized = raw.replace('\\', "/");
-    if normalized.ends_with('/') {
-        return Ok(None);
-    }
-    if normalized.starts_with('/') {
-        return Err(format!("Absolute archive path rejected: {raw}"));
-    }
-    // Reject Windows drive letter prefixes (`C:...`).
-    if normalized.len() >= 2 && normalized.as_bytes()[0].is_ascii_alphabetic() && normalized.as_bytes()[1] == b':' {
-        return Err(format!("Drive-prefixed archive path rejected: {raw}"));
-    }
-    let mut parts = Vec::new();
-    for seg in normalized.split('/') {
-        if seg.is_empty() || seg == "." {
-            continue;
-        }
-        if seg == ".." {
-            return Err(format!("Path traversal rejected in archive: {raw}"));
-        }
-        if UNSAFE_SEGMENTS.contains(&seg) {
-            return Err(format!("Reserved JS property segment rejected: {raw}"));
-        }
-        parts.push(seg);
-    }
-    if parts.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(parts.join("/")))
 }
 
 fn unicode_path_extra(extra: &[u8], header_name: &[u8]) -> Option<String> {

@@ -9,12 +9,12 @@ const {unzipSync}=await import(pathToFileURL(resolve(here,'../../node_modules/ff
 const {writeArchive}=await import(pathToFileURL(resolve(here,'../../scripts/lib/archive.mjs')));
 const {pruneHostedRuntimeEntries}=await import(pathToFileURL(resolve(here,'../../scripts/build/prune-hosted-runtime.mjs')));
 const sha=b=>createHash('sha256').update(b).digest('hex');
-export function deploymentConfig(manifest,clientBytes,permissionMode='prompt') {
+export function deploymentConfig(manifest,clientBytes,permissionMode='prompt',hasBackend=Boolean(manifest.backend)) {
   if(!['prompt','preapproved'].includes(permissionMode))throw new Error('Invalid permission mode');
   // The deployment namespace has a stricter grammar than bundle IDs (which
   // commonly use reverse-domain notation). Preserve already-valid namespaces.
   const id=/^[a-z0-9][a-z0-9_-]{0,63}$/.test(manifest.id)?manifest.id:'app-'+sha(String(manifest.id)).slice(0,32);
-  return {version:1,id,title:manifest.name,bundle:'./app.softn',theme:'light',sha256:sha(clientBytes),...(manifest.backend?{backendUrl:'.'}:{}),...(permissionMode==='preapproved'?{permissionMode}:{})};
+  return {version:1,id,title:manifest.name,bundle:'./app.softn',theme:'light',sha256:sha(clientBytes),...(hasBackend?{backendUrl:'.'}:{}),...(permissionMode==='preapproved'?{permissionMode}:{})};
 }
 // `privateDir` selects the privately served variant: the runtime is
 // apps/softn-single-private's webroot, the archive and its settings ship
@@ -115,7 +115,7 @@ function bakeAppSeoHtml(htmlBuf,manifest,clientFiles) {
   const desc=String(manifest.description||`${title} — a SoftN web application.`).slice(0,300);
   html=html.replace(/<title>[\s\S]*?<\/title>/i,()=>`<title>${escHtml(title)}</title>`);
   const ld=JSON.stringify({'@context':'https://schema.org','@type':'WebApplication',name:title,description:desc,operatingSystem:'Any',applicationCategory:'UtilitiesApplication',...(manifest.version?{softwareVersion:String(manifest.version)}:{})}).replace(/</g,'\\u003C').replace(/>/g,'\\u003E').replace(/&/g,'\\u0026');
-  const headMeta=`    <link rel="preload" href="./app.softn" as="fetch" crossorigin="anonymous" fetchpriority="high" />\n    <meta name="description" content="${escHtml(desc)}" />\n    <meta property="og:type" content="website" />\n    <meta property="og:title" content="${escHtml(title)}" />\n    <meta property="og:description" content="${escHtml(desc)}" />\n    <meta name="twitter:card" content="summary" />\n    <meta name="twitter:title" content="${escHtml(title)}" />\n    <meta name="twitter:description" content="${escHtml(desc)}" />\n    <script type="application/ld+json">${ld}</script>\n  </head>`;
+  const headMeta=`    <meta name="description" content="${escHtml(desc)}" />\n    <meta property="og:type" content="website" />\n    <meta property="og:title" content="${escHtml(title)}" />\n    <meta property="og:description" content="${escHtml(desc)}" />\n    <meta name="twitter:card" content="summary" />\n    <meta name="twitter:title" content="${escHtml(title)}" />\n    <meta name="twitter:description" content="${escHtml(desc)}" />\n    <script type="application/ld+json">${ld}</script>\n  </head>`;
   html=html.replace(/<\/head>/i,()=>headMeta);
   const mainEntry=typeof manifest.main==='string'?manifest.main.replace(/^\/+/,''):'';
   const frontendRoot=typeof manifest.frontendRoot==='string'?manifest.frontendRoot.replace(/^\/+|\/+$/g,''):'';
@@ -193,16 +193,45 @@ export function packagePhp({runtime,bundle,client,nodeDir,wasmDir,containerEngin
     const clientBytes=readFileSync(client),clientFiles=unzipSync(clientBytes),publicManifest=JSON.parse(Buffer.from(clientFiles['manifest.json']).toString());
     if(publicManifest.id!==manifest.id||publicManifest.server||publicManifest.backend||Object.keys(clientFiles).some(n=>n.startsWith('server/')||n.startsWith('backend/')))throw new Error('Client identity/private-server isolation mismatch');
     tree(bundle,'backend/app/');entries['webroot/app.softn']=clientBytes;
-    entries['webroot/runtime.config.json']=Buffer.from(JSON.stringify(deploymentConfig(manifest,clientBytes,permissionMode),null,2));
+    const backendType=String(manifest.backend?.runtime??manifest.backend?.type??manifest.server?.runtime??'').toLowerCase();
+    const appRelKeys=Object.keys(entries).filter(n=>n.startsWith('backend/app/')).map(n=>n.slice('backend/app/'.length));
+    const appRelSet=new Set(appRelKeys);
+    backendEngineFilter=new Set();
+    let effectiveManifest = manifest;
+    if(backendType) {
+      if(backendType.includes('php'))backendEngineFilter.add('zipp-php');
+      if(backendType.includes('ts')||backendType.includes('typescript'))backendEngineFilter.add('zipp-typescript');
+      if(backendType.includes('rust'))backendEngineFilter.add('zipp-rust');
+    } else {
+      const hasRootHtml=appRelSet.has('index.html')||appRelSet.has('app.html');
+      const rustEntry=['server/src/main.rs','backend/src/main.rs','src/main.rs'].find(p=>appRelSet.has(p));
+      const phpApiEntry=['backend/index.php','server/index.php','api/index.php'].find(p=>appRelSet.has(p))
+        ??appRelKeys.find(n=>/^api\/[^/]+\.php$/i.test(n));
+      const phpRootEntry=!hasRootHtml?(appRelSet.has('index.php')?'index.php':appRelKeys.find(n=>!n.includes('/')&&/\.php$/i.test(n))):null;
+      const tsEntry=['backend/server.ts','backend/index.ts','server/index.ts','server/server.ts'].find(p=>appRelSet.has(p));
+      let inferredBackend=null;
+      if(rustEntry) {
+        backendEngineFilter.add('zipp-rust');
+        inferredBackend={runtime:'rust',entry:rustEntry,mode:'api',routes:['/api/']};
+      } else if(phpRootEntry||phpApiEntry) {
+        backendEngineFilter.add('zipp-php');
+        const entry=phpRootEntry??phpApiEntry;
+        const isSsr=Boolean(phpRootEntry)&&!hasRootHtml;
+        inferredBackend={runtime:'php',entry,mode:isSsr?'ssr':'api',routes:isSsr?['/']:['/api/']};
+      } else if(tsEntry) {
+        backendEngineFilter.add('zipp-typescript');
+        inferredBackend={runtime:'typescript',entry:tsEntry,mode:'api',routes:['/api/']};
+      }
+      if(inferredBackend) {
+        effectiveManifest={...manifest,backend:inferredBackend};
+        entries['backend/app/manifest.json']=Buffer.from(JSON.stringify(effectiveManifest,null,2));
+      }
+    }
+    const hasContainerBackend=Boolean(effectiveManifest.backend)||backendEngineFilter.size>0;
+    entries['webroot/runtime.config.json']=Buffer.from(JSON.stringify(deploymentConfig(effectiveManifest,clientBytes,permissionMode,hasContainerBackend),null,2));
     if(entries['webroot/index.html'])entries['webroot/index.html']=bakeAppSeoHtml(entries['webroot/index.html'],publicManifest,clientFiles);
     if(operator)tree(operator,'backend/operator/');
-    prunedRuntime=pruneHostedRuntimeEntries(entries,{...publicManifest,backend:manifest.backend,server:manifest.server},clientFiles,{webrootPrefix:'webroot/',remoteHostedBackend:Boolean(manifest.backend||manifest.server)});
-    const backendType=String(manifest.backend?.runtime??manifest.backend?.type??manifest.server?.runtime??'').toLowerCase();
-    const backendServerKeys=Object.keys(entries).filter(n=>/^backend\/app\/(?:backend|server)\//i.test(n));
-    backendEngineFilter=new Set();
-    if(backendType.includes('php')||(!backendType&&backendServerKeys.some(n=>/\.php$/i.test(n))))backendEngineFilter.add('zipp-php');
-    if(backendType.includes('ts')||backendType.includes('typescript')||(!backendType&&backendServerKeys.some(n=>/\.(?:ts|tsx|mts)$/i.test(n))))backendEngineFilter.add('zipp-typescript');
-    if(backendType.includes('rust')||(!backendType&&backendServerKeys.some(n=>/\.(?:rs|wasm)$/i.test(n))))backendEngineFilter.add('zipp-rust');
+    prunedRuntime=pruneHostedRuntimeEntries(entries,{...publicManifest,backend:effectiveManifest.backend,server:effectiveManifest.server},clientFiles,{webrootPrefix:'webroot/',remoteHostedBackend:hasContainerBackend||Boolean(effectiveManifest.server)});
   }
   add('backend/wasm/zipp_wasm.mjs',join(wasmDir,'zipp_wasm.js'));
   const original=readFileSync(join(wasmDir,'zipp_wasm_bg.wasm'));
@@ -230,7 +259,7 @@ export function packagePhp({runtime,bundle,client,nodeDir,wasmDir,containerEngin
     // The wasmMemoryMaxBytes above is backend/wasm's, the engine Node runs;
     // softn-runner carries its engine inside it.
     softnRunner:runnerDir?{file:'backend/bin/'+RUNNER_BINARY,sha256:sha(entries['backend/bin/'+RUNNER_BINARY]),requestMemoryMb:{default:256,min:128,max:1024}}:null},null,2)+'\n');
-  if(Object.keys(entries).some(n=>n.includes('/private/')||n.endsWith('.sqlite')||n.endsWith('backend.json')||n.endsWith('secret.key')||n.endsWith('digest.cache')))throw new Error('Live state in archive');
+  if(Object.keys(entries).some(n=>n.includes('/private/')||(!n.startsWith('backend/app/')&&(n.endsWith('.sqlite')||n.endsWith('backend.json')))||n.endsWith('secret.key')||n.endsWith('digest.cache')))throw new Error('Live state in archive');
   const sortedEntries=Object.entries(entries).sort(([a],[b])=>(a<b?-1:a>b?1:0));
   entries['SHA256SUMS.txt']=Buffer.from(sortedEntries.map(([n,b])=>sha(b)+'  '+n).join('\n')+'\n');
   // The shared release writer: stores what is already compressed, deflates
@@ -243,7 +272,7 @@ export function packagePhp({runtime,bundle,client,nodeDir,wasmDir,containerEngin
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   const args=process.argv.slice(2),option=name=>{const i=args.indexOf('--'+name);return i<0?undefined:resolve(args[i+1]);};
-  const options=Object.fromEntries(['runtime','bundle','client','node-dir','wasm-dir','notices','out','operator','readme','runner-dir'].map(n=>[n.replace(/-([a-z])/g,(_,c)=>c.toUpperCase()),option(n)]));
+  const options=Object.fromEntries(['runtime','bundle','client','node-dir','wasm-dir','container-engines-dir','notices','out','operator','readme','runner-dir'].map(n=>[n.replace(/-([a-z])/g,(_,c)=>c.toUpperCase()),option(n)]));
   options.template=args.includes('--template');
   options.permissionMode=args.includes('--preapprove-permissions')?'preapproved':'prompt';
   for(const key of ['runtime','nodeDir','wasmDir','notices','out',...(options.template?[]:['bundle','client'])])if(!options[key])throw new Error('Missing option: '+key);

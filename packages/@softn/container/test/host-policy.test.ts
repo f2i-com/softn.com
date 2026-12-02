@@ -774,4 +774,28 @@ describe('what an app may put into the page that embeds it', () => {
     third.dispose();
     expect(third.shadowRoot.querySelector('#who')).toBeNull();
   });
+
+  it('drops data-runtime-url on static and dynamic elements so guests cannot steer host module imports', async () => {
+    const { handle } = await mount({
+      'index.html': `<!doctype html><html><body>
+        <softn-scene3d id="static-scene" data-runtime-url="${EVIL}/evil-runtime/"></softn-scene3d>
+        <div id="mount"></div>
+        <script>
+          var el = document.createElement('softn-scene3d');
+          el.id = 'dyn-scene';
+          el.setAttribute('data-runtime-url', '${EVIL}/dyn-runtime/');
+          document.getElementById('mount').appendChild(el);
+        </script>
+      </body></html>`,
+    });
+    await settle(100);
+    const staticScene = handle.shadowRoot.querySelector('#static-scene');
+    const dynScene = handle.shadowRoot.querySelector('#dyn-scene');
+    expect(staticScene).not.toBeNull();
+    expect(dynScene).not.toBeNull();
+    expect(staticScene?.hasAttribute('data-runtime-url')).toBe(false);
+    expect(dynScene?.hasAttribute('data-runtime-url')).toBe(false);
+    expect(drawn(handle.shadowRoot)).not.toContain('evil.example');
+    handle.dispose();
+  });
 });

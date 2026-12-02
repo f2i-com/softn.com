@@ -94,15 +94,13 @@ class SoftNTileMapElement extends HTMLElement {
   _attachObservers() {
     this._detachObservers();
     const list = [];
+    const root = this.getRootNode && this.getRootNode();
     let p = this.parentElement;
-    while (p) {
+    // Stay strictly within the container's closed ShadowRoot; never traverse out across root.host
+    // into the embedding page's DOM.
+    while (p && p !== root) {
       list.push(p);
-      if (p.parentElement) {
-        p = p.parentElement;
-      } else {
-        const root = p.getRootNode && p.getRootNode();
-        p = root && root.host ? root.host : null;
-      }
+      p = p.parentElement;
     }
     this._ancestors = list;
     if (typeof ResizeObserver === 'function') {
@@ -416,6 +414,18 @@ class SoftNTileMapElement extends HTMLElement {
  * Lazy-loaded Three.js WebGL2 PBR `<softn-scene3d>` element.
  * Zero bytes of Three.js are ever fetched unless this element actually connects to the DOM!
  */
+let scene3dRuntimeUrl = '/runtime/';
+function resolveScene3dEngineUrl(overrideUrl) {
+  const base = String(overrideUrl || scene3dRuntimeUrl || '/runtime/').replace(/\/?$/, '/');
+  const loc =
+    typeof document !== 'undefined' && document.baseURI
+      ? document.baseURI
+      : typeof globalThis.location?.href === 'string' && /^https?:/i.test(globalThis.location.href)
+        ? globalThis.location.href
+        : 'https://app.softn.local/';
+  return new URL('vendor/scene3d-engine.js', new URL(base, loc)).href;
+}
+
 class SoftNScene3DElement extends HTMLElement {
   static get observedAttributes() {
     return ['data-scene', 'data-static-scene'];
@@ -437,7 +447,11 @@ class SoftNScene3DElement extends HTMLElement {
       this._applyLatest(true);
       return;
     }
-    this._bootThreeLazy();
+    queueMicrotask(() => {
+      if (this.isConnected && !this._disposed) {
+        void this._bootThreeLazy();
+      }
+    });
   }
   disconnectedCallback() {
     // Defer disposal by a microtask so transient DOM moves never tear down the WebGL2 context!
@@ -452,6 +466,11 @@ class SoftNScene3DElement extends HTMLElement {
   }
   attributeChangedCallback(name) {
     this._applyLatest(name === 'data-static-scene');
+  }
+  revokeNetUrls() {
+    if (this._controller && typeof this._controller.revokeNetUrls === 'function') {
+      this._controller.revokeNetUrls();
+    }
   }
   _parseStatic() {
     const raw = this.getAttribute('data-static-scene') || '';
@@ -492,7 +511,15 @@ class SoftNScene3DElement extends HTMLElement {
     this._root.innerHTML =
       '<style>:host{display:block;position:relative;width:100%;height:100%;min-height:240px;overflow:hidden;box-sizing:border-box;}</style><div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;width:100%;height:100%;background:#0b0f1a;color:#94a3b8;font:500 12px/1.4 system-ui,sans-serif;">Loading Three.js WebGL2 engine…</div>';
     try {
-      const { mountThreeScene } = await import('./scene3d-engine.js');
+      const trustedRuntimeUrl = typeof this._softnRuntimeUrl === 'string' && this._softnRuntimeUrl ? this._softnRuntimeUrl : undefined;
+      const engineUrl = resolveScene3dEngineUrl(trustedRuntimeUrl);
+      const mod = await import(/* @vite-ignore */ engineUrl).catch((err) => {
+        if (typeof __SOFTN_INLINE_WORKER__ === 'undefined' || __SOFTN_INLINE_WORKER__) {
+          return import('./scene3d-engine.js');
+        }
+        throw err;
+      });
+      const { mountThreeScene } = mod;
       if (this._disposed || !this.isConnected) return;
       this._controller = mountThreeScene(this, this._root, this._softnResolveVfs || null, this._softnCheckExternalUrl || null);
       this._applyLatest(true);
@@ -644,8 +671,10 @@ class SoftNPixelCanvasElement extends HTMLElement {
   renderFrame(frame) {
     if (!frame || !this._ctx) return;
     const isStr = typeof frame === 'string';
-    const w = Math.max(1, Math.min(2048, Number((!isStr && frame.w) || this._canvas.width) || 160));
-    const h = Math.max(1, Math.min(2048, Number((!isStr && frame.h) || this._canvas.height) || 144));
+    const rawW = Math.floor(Number((!isStr && frame.w) || this._canvas.width) || 160);
+    const rawH = Math.floor(Number((!isStr && frame.h) || this._canvas.height) || 144);
+    const w = Math.max(1, Math.min(2048, rawW));
+    const h = Math.max(1, Math.min(2048, rawH));
     this._ensureSize(w, h);
     if (!isStr && frame.palette && (frame.paletteRev === undefined || frame.paletteRev !== this._paletteRev)) {
       this._paletteRev = frame.paletteRev ?? (this._paletteRev + 1);
@@ -659,7 +688,7 @@ class SoftNPixelCanvasElement extends HTMLElement {
     const written = decodeBase64IntoBuf(b64, this._scratch);
     const fmt = !isStr && frame.format ? String(frame.format).toLowerCase() : (written >= needRgba ? 'rgba' : 'p8');
     if (fmt === 'rgba') {
-      this._imgData.data.set(this._scratch.subarray(0, Math.min(written, needRgba)));
+      this._imgData.data.set(this._scratch.subarray(0, Math.min(written, needRgba, this._imgData.data.length)));
     } else {
       const pal = this._palette;
       const dst = this._u32;
@@ -1018,7 +1047,9 @@ class SoftNMicrophoneElement extends HTMLElement {
       }
       const processing = this.getAttribute('data-processing') !== 'false';
       const mode = this.getAttribute('data-mode') || 'clip';
-      const maxSec = Number(this.getAttribute('data-max-seconds')) || 60;
+      const rawMaxSec = Number(this.getAttribute('data-max-seconds'));
+      const maxSec = Number.isFinite(rawMaxSec) && rawMaxSec > 0 ? Math.min(300, Math.max(1, rawMaxSec)) : 60;
+      const MAX_CLIP_SAMPLES = 8 * 1024 * 1024; // 32 MiB of Float32Array PCM samples
       let stream = null;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
@@ -1043,6 +1074,7 @@ class SoftNMicrophoneElement extends HTMLElement {
         const proc = this._ctx.createScriptProcessor(2048, 1, 1);
         this._chunks = [];
         let totalSamples = 0;
+        const maxClipSamples = Math.min(MAX_CLIP_SAMPLES, Math.ceil(this._ctx.sampleRate * maxSec));
         proc.onaudioprocess = (ev) => {
           if (!this._recording) return;
           const input = ev.inputBuffer.getChannelData(0);
@@ -1060,7 +1092,7 @@ class SoftNMicrophoneElement extends HTMLElement {
           } else if (mode === 'clip') {
             this._chunks.push(new Float32Array(input));
             totalSamples += input.length;
-            if (totalSamples >= this._ctx.sampleRate * maxSec) this._stopCapture(true);
+            if (totalSamples >= maxClipSamples) this._stopCapture(true);
           }
         };
         src.connect(proc);
@@ -1152,7 +1184,12 @@ class SoftNMicrophoneElement extends HTMLElement {
 
 
 export function defineSoftnTileMap() { if (typeof customElements !== 'undefined' && !customElements.get('softn-tilemap')) customElements.define('softn-tilemap', SoftNTileMapElement); }
-export function defineSoftnScene3D() { if (typeof customElements !== 'undefined' && !customElements.get('softn-scene3d')) customElements.define('softn-scene3d', SoftNScene3DElement); }
+export function defineSoftnScene3D(runtimeUrl) {
+  if (typeof runtimeUrl === 'string' && runtimeUrl) scene3dRuntimeUrl = runtimeUrl;
+  if (typeof customElements !== 'undefined' && !customElements.get('softn-scene3d')) {
+    customElements.define('softn-scene3d', SoftNScene3DElement);
+  }
+}
 export function defineSoftnPixelCanvas() { if (typeof customElements !== 'undefined' && !customElements.get('softn-pixelcanvas')) customElements.define('softn-pixelcanvas', SoftNPixelCanvasElement); }
 export function defineSoftnPanView() { if (typeof customElements !== 'undefined' && !customElements.get('softn-panview')) customElements.define('softn-panview', SoftNPanViewElement); }
 export function defineSoftnFileChooser() { if (typeof customElements !== 'undefined' && !customElements.get('softn-filechooser')) customElements.define('softn-filechooser', SoftNFileChooserElement); }

@@ -1,6 +1,6 @@
 {
   "name": "@softn/builder",
-  "version": "0.0.55",
+  "version": "0.0.56",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -18,9 +18,6 @@
     "generate:component-props": "node ./scripts/generate-component-props.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/bricolage-grotesque": "^5.3.0",
-    "@fontsource/ibm-plex-mono": "^5.3.0",
-    "@fontsource/ibm-plex-sans": "^5.3.0",
     "@softn/brand": "*",
     "@softn/bundle-format": "*",
     "@softn/components": "*",
@@ -39,8 +36,6 @@
   "devDependencies": {
     "@tauri-apps/api": "^2.0.0",
     "@tauri-apps/cli": "^2.0.0",
-    "@tauri-apps/plugin-dialog": "^2.6.0",
-    "@tauri-apps/plugin-fs": "^2.4.5",
     "@types/react": "^18.2.0",
     "@types/react-dom": "^18.2.0",
     "@vitejs/plugin-react": "^6.0.4",

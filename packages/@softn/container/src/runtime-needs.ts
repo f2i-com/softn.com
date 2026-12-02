@@ -10,12 +10,16 @@
  */
 import { ContainerArchive } from './archive';
 import { prepareHtmlDocument } from './sanitize';
-import { selectEngineTier } from './zipp-loader';
+import { selectEngineTier } from './engine-tier';
 import type { ZippEngineTier } from './types';
+
+declare const __SOFTN_INLINE_WORKER__: boolean | undefined;
 
 export interface ContainerRuntimeNeeds {
   /** Every engine tier one of the app's pages or embedded backend starts on, each once. */
   tiers: ZippEngineTier[];
+  /** Engine tier of the embedded local backend (`manifest.backend`), if present and not remote-withheld. */
+  backendTier?: ZippEngineTier;
   /** A script imports or bundles `three`: the page's side of a 3D scene is loaded when one is drawn. */
   three: boolean;
   /** The app carries a glTF model, which a scene loads with the model loader. */
@@ -81,9 +85,10 @@ export async function containerRuntimeNeeds(
       tiers.add(selectEngineTier(syntheticScript, legacyTextFiles, archive.manifest.pythonPackages));
       if (archive.manifest.backend) {
         const rt = archive.manifest.backend.runtime;
-        tiers.add(
-          rt === 'rust' ? 'rust' : rt === 'php' ? 'php' : rt === 'typescript' ? 'typescript' : rt === 'python' ? 'python' : 'javascript'
-        );
+        const bTier: ZippEngineTier =
+          rt === 'rust' ? 'rust' : rt === 'php' ? 'php' : rt === 'typescript' ? 'typescript' : rt === 'python' ? 'python' : 'javascript';
+        tiers.add(bTier);
+        needs.backendTier = bTier;
       }
       if (archive.manifest.backend || (archive.manifest.databases && archive.manifest.databases.length > 0)) {
         needs.sqlite = true;
@@ -99,7 +104,7 @@ export async function containerRuntimeNeeds(
       if (/<PanView\b|softn-panview/i.test(combined)) exts.push('softn-panview');
       if (/<FileChooser\b|softn-filechooser/i.test(combined)) exts.push('softn-filechooser');
       if (/<Microphone\b|softn-microphone/i.test(combined)) exts.push('softn-microphone');
-      if (/<(?:Line|Bar|Pie|Area|Radar)Chart\b|softn-chart/i.test(combined)) exts.push('softn-chart');
+      if (/<(?:Line|Bar|Pie|Area|Radar)?Chart\b|<Sparkline\b|softn-chart/i.test(combined)) exts.push('softn-chart');
       if (/<DataGrid\b|softn-datagrid/i.test(combined)) exts.push('softn-datagrid');
       needs.extensions = exts;
       const perms = archive.permissions.permissions;
@@ -134,9 +139,10 @@ export async function containerRuntimeNeeds(
     }
     if (archive.manifest.backend) {
       const rt = archive.manifest.backend.runtime;
-      tiers.add(
-        rt === 'rust' ? 'rust' : rt === 'php' ? 'php' : rt === 'typescript' ? 'typescript' : rt === 'python' ? 'python' : 'javascript'
-      );
+      const bTier: ZippEngineTier =
+        rt === 'rust' ? 'rust' : rt === 'php' ? 'php' : rt === 'typescript' ? 'typescript' : rt === 'python' ? 'python' : 'javascript';
+      tiers.add(bTier);
+      needs.backendTier = bTier;
       if (tiers.size === 1) tiers.add('lite');
     }
     if (archive.manifest.backend || (archive.manifest.databases && archive.manifest.databases.length > 0)) {
@@ -175,19 +181,26 @@ export async function containerRuntimeNeeds(
  */
 export async function preloadContainerFeatures(
   needs: Pick<ContainerRuntimeNeeds, 'three' | 'models' | 'extensions' | 'sqlite' | 'device'>,
-  options: { runtimeUrl?: string; hostThree?: () => Promise<unknown> } = {}
+  options: { runtimeUrl?: string; hostThree?: () => Promise<unknown>; hostGltfLoader?: () => Promise<unknown> } = {}
 ): Promise<string[]> {
   const wanted: Array<[string, () => Promise<unknown>]> = [];
+  const base = (options.runtimeUrl ?? '/runtime/').replace(/\/?$/, '/');
   if (needs.three) {
     wanted.push(['3D scenes', () => import('./vendor/webgl-scene-host')]);
-    const base = (options.runtimeUrl ?? '/runtime/').replace(/\/?$/, '/');
     wanted.push(['Three.js', options.hostThree ?? (() => import(/* @vite-ignore */ `${base}vendor/three.js`))]);
     if (needs.models) {
+      const loadGltfFromFolder = () => import(/* @vite-ignore */ `${base}vendor/gltf-loader.js`);
       wanted.push([
         'the model loader',
-        options.hostThree
-          ? () => import('three/examples/jsm/loaders/GLTFLoader.js').catch(() => import(/* @vite-ignore */ `${base}vendor/gltf-loader.js`))
-          : () => import(/* @vite-ignore */ `${base}vendor/gltf-loader.js`).catch(() => import('three/examples/jsm/loaders/GLTFLoader.js')),
+        options.hostGltfLoader
+          ? () => options.hostGltfLoader!().catch(loadGltfFromFolder)
+          : () =>
+              loadGltfFromFolder().catch((err) => {
+                if (typeof __SOFTN_INLINE_WORKER__ === 'undefined' || __SOFTN_INLINE_WORKER__) {
+                  return import('three/examples/jsm/loaders/GLTFLoader.js');
+                }
+                throw err;
+              }),
       ]);
     }
   }
@@ -197,9 +210,28 @@ export async function preloadContainerFeatures(
   if (needs.device) {
     wanted.push(['device-bridge', () => import('./device-bridge')]);
   }
+  let queuedLegacyElements = false;
   for (const tag of needs.extensions) {
     if (tag === 'softn-chart') wanted.push([tag, () => import('./ui-extensions/chart')]);
     else if (tag === 'softn-datagrid') wanted.push([tag, () => import('./ui-extensions/datagrid')]);
+    else if (
+      tag === 'softn-scene3d' ||
+      tag === 'softn-tilemap' ||
+      tag === 'softn-pixelcanvas' ||
+      tag === 'softn-panview' ||
+      tag === 'softn-filechooser' ||
+      tag === 'softn-microphone'
+    ) {
+      if (!queuedLegacyElements) {
+        queuedLegacyElements = true;
+        wanted.push(['legacy-elements', () => import('./ui-extensions/legacy-elements-impl.js')]);
+      }
+      if (tag === 'softn-scene3d') {
+        wanted.push(['scene3d-engine', () => import(/* @vite-ignore */ `${base}vendor/scene3d-engine.js`)]);
+        wanted.push(['Three.js', () => import(/* @vite-ignore */ `${base}vendor/three.js`)]);
+        wanted.push(['the model loader', () => import(/* @vite-ignore */ `${base}vendor/gltf-loader.js`)]);
+      }
+    }
   }
   const missing: string[] = [];
   await Promise.all(

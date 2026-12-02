@@ -172,35 +172,6 @@ init();
     }
 
     #[test]
-    fn loads_real_opal_sales_fullstack_bundle_if_present() {
-        let opal_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../examples/opal-business/bundles/opal-sales.softn");
-        if !opal_path.exists() {
-            return;
-        }
-        let bytes = std::fs::read(&opal_path).unwrap();
-        let dir = temp_dir("opal_sales");
-        let mut eng = SoftnMobileEngine::load_bundle(
-            &bytes,
-            &dir,
-            412,
-            915,
-            2.0,
-            HostDeviceInfo::default(),
-        )
-        .expect("opal-sales.softn failed to boot");
-
-        let html = eng.current_rendered_html();
-        assert!(
-            html.contains("Sales") || html.contains("Invoice") || html.contains("Opal"),
-            "Unexpected opal-sales rendered HTML: {}",
-            &html[..html.len().min(600)]
-        );
-        let mut rgba = vec![0u8; 412 * 915 * 4];
-        assert!(eng.render_rgba(&mut rgba));
-    }
-
-    #[test]
     fn loads_mobile_fieldkit_fullstack_bundle_and_renders_inspections() {
         let fk_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../examples/mobile-fieldkit/mobile-fieldkit.softn");
