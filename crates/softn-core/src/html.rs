@@ -1641,10 +1641,7 @@ fn is_safe_img_svg_data_url(raw: &str) -> bool {
         }
         false
     };
-    if has_event_handler(&lower) || has_event_handler(&compact) {
-        return false;
-    }
-    true
+    !(has_event_handler(&lower) || has_event_handler(&compact))
 }
 
 #[allow(clippy::too_many_arguments)]
