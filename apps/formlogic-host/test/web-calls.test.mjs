@@ -8,7 +8,7 @@
 // is still refused here, where the frame's own storage, HTTP and engine calls cannot be imitated.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { frameBackendCall, PAGE_ACTIONS } from '../src/containerBridge.ts';
+import { classicBackendCall, frameBackendCall, PAGE_ACTIONS, RESERVED_FRAME_ACTIONS } from '../src/containerBridge.ts';
 
 const ROUTE = 'Use an app-relative API route under /api/.';
 
@@ -106,4 +106,48 @@ test('validates bounded binary app offers (formlogicOfferBundle) before forwardi
   assert.equal(typeof offerBlocked.error, 'string');
   assert.equal(typeof statusBlocked.error, 'string');
   assert.deepEqual(restrictedSent, []);
+});
+
+test('classicBackendCall forwards custom hosted, workspace, plugin, and page actions while blocking reserved frame actions', async () => {
+  const sent = [];
+  const call = classicBackendCall(async (action, input) => {
+    sent.push([action, input]);
+    return { result: { answered: action } };
+  });
+
+  // Custom hosted actions, built-in workspaces, plugins, and page actions all pass through.
+  const allowed = [
+    ['echo', { message: 'Connected' }],
+    ['listNotes', {}],
+    ['workspaceInfo', {}],
+    ['workspaceRecords', { formId: 'f1' }],
+    ['workspaceOpen', { formId: 'f1' }],
+    ['workspaceDashboard', {}],
+    ['pluginContext', {}],
+    ['pluginDone', {}],
+    ['pluginCamera', {}],
+    ['formlogicWallet', { op: 'open' }],
+    ['formlogicHost', { op: 'abilities' }],
+    ['formlogicUpload', { contentBase64: 'aGk=', filename: 'hi.txt' }],
+    ['nativeRequest', { url: '/api/notes?limit=5', options: { method: 'GET' } }],
+  ];
+  for (const [action, input] of allowed) {
+    assert.deepEqual(await call(action, input), { result: { answered: action } }, action);
+  }
+  assert.deepEqual(sent, allowed);
+
+  // Reserved internal frame actions are refused before reaching the parent.
+  const countBefore = sent.length;
+  assert.deepEqual([...RESERVED_FRAME_ACTIONS].sort(), ['containerEngine', 'containerHttp', 'formlogicOfferBundle', 'nativeStorage']);
+  for (const reserved of RESERVED_FRAME_ACTIONS) {
+    const res = await call(reserved, { op: 'status', operation: 'batch', path: '/api/x' });
+    assert.equal(res.error, 'This action is reserved for the host frame.', reserved);
+  }
+
+  // Invalid inputs, bad action names, malformed uploads, and non-/api/ nativeRequest URLs are refused.
+  assert.equal((await call('echo', null)).error, 'Invalid backend call input.');
+  assert.equal((await call('BadAction', {})).error, 'Invalid backend action.');
+  assert.equal((await call('formlogicUpload', { op: 'erase' })).error, 'Unsupported upload operation.');
+  assert.equal((await call('nativeRequest', { url: 'https://elsewhere.example/api/notes' })).error, ROUTE);
+  assert.equal(sent.length, countBefore);
 });

@@ -1,6 +1,6 @@
 [package]
 name = "softn-wasm"
-version = "0.0.56"
+version = "0.0.57"
 edition = "2021"
 license = "Apache-2.0"
 description = "SoftN WebAssembly Container Kernel — unified Rust security, archive, sanitizer, linker, XDB, and zero-React v1 .ui compiler compiled to WASM."

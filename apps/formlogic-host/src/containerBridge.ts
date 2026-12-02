@@ -297,6 +297,87 @@ export interface BinaryAppOfferResponse {
  */
 export const PAGE_ACTIONS: ReadonlySet<string> = new Set(['formlogicWallet', 'formlogicHost', 'formlogicDictate', 'formlogicAddApp']);
 
+/** Internal host-frame actions that classic v1 guest code may never invoke via `softn.backend.call`. */
+export const RESERVED_FRAME_ACTIONS: ReadonlySet<string> = new Set([
+  'nativeStorage',
+  'containerHttp',
+  'containerEngine',
+  'formlogicOfferBundle',
+]);
+
+const ACTION_NAME_RE = /^[a-z][a-zA-Z0-9_-]{0,63}$/;
+
+function validateUploadInput(input: Record<string, unknown>): string | null {
+  const op = input.op === undefined ? 'upload' : input.op;
+  if (op !== 'upload' && op !== 'list' && op !== 'delete') {
+    return 'Unsupported upload operation.';
+  }
+  if (op === 'delete') {
+    if (typeof input.id !== 'string' || !/^[a-zA-Z0-9_-]{4,64}$/.test(input.id.trim())) {
+      return 'Invalid upload id.';
+    }
+  } else if (op === 'upload') {
+    if (
+      typeof input.contentBase64 !== 'string' ||
+      input.contentBase64.length === 0 ||
+      input.contentBase64.length > 34 * 1024 * 1024 ||
+      (input.filename !== undefined && typeof input.filename !== 'string') ||
+      (input.mimeType !== undefined && typeof input.mimeType !== 'string') ||
+      (input.folder !== undefined && typeof input.folder !== 'string')
+    ) {
+      return 'Invalid upload payload.';
+    }
+  } else if (input.folder !== undefined && typeof input.folder !== 'string') {
+    return 'Invalid upload folder.';
+  }
+  return null;
+}
+
+function isValidNativeRequestInput(input: Record<string, unknown>): boolean {
+  const pathOnly = typeof input.url === 'string' ? input.url.split('?')[0] : '';
+  return (
+    typeof input.url === 'string' &&
+    input.url.length <= 2048 &&
+    !/[\r\n\0]/.test(input.url) &&
+    /^\/api\/[A-Za-z0-9_.%~/-]+(?:\?[^#]*)?$/.test(input.url) &&
+    !/(?:^|\/)\.\.(?:\/|$)/.test(pathOnly) &&
+    !/%(?:2e|2f|5c|00|25)/i.test(pathOnly)
+  );
+}
+
+/**
+ * What answers an app's `softn.backend.call` in the classic v1 frame (`main.tsx`): refuses
+ * reserved internal frame actions (`nativeStorage`, `containerHttp`, `containerEngine`,
+ * `formlogicOfferBundle`) and validates `formlogicUpload` / `nativeRequest` shapes, while
+ * forwarding custom hosted actions, built-in workspace/plugin actions, and `PAGE_ACTIONS` to the
+ * parent over the port.
+ */
+export function classicBackendCall(call: FrameBackendCall): FrameBackendCall {
+  return (action, input) => {
+    if (!isRecord(input)) {
+      return Promise.resolve({ error: 'Invalid backend call input.' });
+    }
+    if (typeof action !== 'string' || !ACTION_NAME_RE.test(action)) {
+      return Promise.resolve({ error: 'Invalid backend action.' });
+    }
+    if (RESERVED_FRAME_ACTIONS.has(action)) {
+      return Promise.resolve({ error: 'This action is reserved for the host frame.' });
+    }
+    if (action === 'formlogicUpload') {
+      const error = validateUploadInput(input);
+      if (error) return Promise.resolve({ error });
+      return call('formlogicUpload', input);
+    }
+    if (action === 'nativeRequest') {
+      if (!isValidNativeRequestInput(input)) {
+        return Promise.resolve({ error: 'Use an app-relative API route under /api/.' });
+      }
+      return call('nativeRequest', input);
+    }
+    return call(action, input);
+  };
+}
+
 /**
  * What answers an app's `softn.backend.call` in the web frame, given `call`, which sends an action
  * to the parent over the port: an upload to the app's file store (`formlogicUpload`, its shape
@@ -317,37 +398,11 @@ export function frameBackendCall(
       return Promise.resolve({ error: 'Invalid backend call input.' });
     }
     if (action === 'formlogicUpload') {
-      if (!input || typeof input !== 'object' || Array.isArray(input)) {
-        return Promise.resolve({ error: 'Invalid upload request.' });
-      }
-      const op = input.op === undefined ? 'upload' : input.op;
-      if (op !== 'upload' && op !== 'list' && op !== 'delete') {
-        return Promise.resolve({ error: 'Unsupported upload operation.' });
-      }
-      if (op === 'delete') {
-        if (typeof input.id !== 'string' || !/^[a-zA-Z0-9_-]{4,64}$/.test(input.id.trim())) {
-          return Promise.resolve({ error: 'Invalid upload id.' });
-        }
-      } else if (op === 'upload') {
-        if (
-          typeof input.contentBase64 !== 'string' ||
-          input.contentBase64.length === 0 ||
-          input.contentBase64.length > 34 * 1024 * 1024 ||
-          (input.filename !== undefined && typeof input.filename !== 'string') ||
-          (input.mimeType !== undefined && typeof input.mimeType !== 'string') ||
-          (input.folder !== undefined && typeof input.folder !== 'string')
-        ) {
-          return Promise.resolve({ error: 'Invalid upload payload.' });
-        }
-      } else if (input.folder !== undefined && typeof input.folder !== 'string') {
-        return Promise.resolve({ error: 'Invalid upload folder.' });
-      }
+      const error = validateUploadInput(input);
+      if (error) return Promise.resolve({ error });
       return call('formlogicUpload', input);
     }
     if (action === 'formlogicOfferBundle') {
-      if (!input || typeof input !== 'object' || Array.isArray(input)) {
-        return Promise.resolve({ error: 'Invalid binary app offer request.' });
-      }
       const op = input.op === undefined ? 'offer' : input.op;
       if (op !== 'offer' && op !== 'status') {
         return Promise.resolve({ error: 'Unsupported binary app offer operation.' });
@@ -379,16 +434,7 @@ export function frameBackendCall(
       return call('formlogicOfferBundle', input);
     }
     if (PAGE_ACTIONS.has(action)) return call(action, input);
-    const pathOnly = typeof input.url === 'string' ? input.url.split('?')[0] : '';
-    if (
-      action !== 'nativeRequest' ||
-      typeof input.url !== 'string' ||
-      input.url.length > 2048 ||
-      /[\r\n\0]/.test(input.url) ||
-      !/^\/api\/[A-Za-z0-9_.%~/-]+(?:\?[^#]*)?$/.test(input.url) ||
-      /(?:^|\/)\.\.(?:\/|$)/.test(pathOnly) ||
-      /%(?:2e|2f|5c|00|25)/i.test(pathOnly)
-    ) {
+    if (action !== 'nativeRequest' || !isValidNativeRequestInput(input)) {
       return Promise.resolve({ error: 'Use an app-relative API route under /api/.' });
     }
     return call('nativeRequest', input);

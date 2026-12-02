@@ -210,3 +210,8 @@ test('an app on another of its pages is handed a newer version of that page', ()
   // the same page file too, and a version handed to the run it replaced goes to it (update.test.mjs).
   assert.match(main, /page: \(\) => shown\.file,\s*(\/\/[^\n]*\n\s*)*run: \(\) => shown,/);
 });
+
+test('classic guest backend calls use classicBackendCall rather than the v2-only frameBackendCall allowlist', () => {
+  assert.match(main, /const guestBackendCall = classicBackendCall\(backendCall\);/);
+  assert.match(main, /backendCall=\{guestBackendCall\}/);
+});

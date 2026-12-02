@@ -7,7 +7,7 @@ import { declaredThemeMode } from './appTheme';
 import { installAppStorage, storageLimits, STORAGE_LIMITS, STORAGE_PROTOCOL } from './storage';
 import { grantedPermissions, type FramePermissions } from './permissions';
 import { createBackendQueue, BACKEND_UNREADABLE } from './backendQueue';
-import { frameBackendCall } from './containerBridge';
+import { classicBackendCall } from './containerBridge';
 import { acceptEngine, acceptZippAddress, acceptZippBytes, bundleLanguages, documentEngines, readyEngines, requireBundleLanguages, requireEngineLanguages, servableEngines, zippIdentities } from './engineInit';
 import { createNativeNetFetch } from './nativeFetch';
 import { zippDirectory } from './framePolicy';
@@ -74,9 +74,10 @@ function backendCall(action: string, input: Record<string, unknown>): Promise<un
   if (!port || terminated) return Promise.resolve({ error: 'The app is not connected to its backend yet.' });
   return calls.call(action, input);
 }
-// Guest-facing backendCall enforces the same strict allowlist as the v2 web frame so classic v1
-// apps cannot invoke reserved internal frame actions (`nativeStorage`, `containerHttp`, etc.).
-const guestBackendCall = frameBackendCall(backendCall, { allowOfferBundle: false, allowOfferStatus: false });
+// Guest-facing backendCall blocks reserved internal frame actions (`nativeStorage`,
+// `containerHttp`, `containerEngine`, `formlogicOfferBundle`) and validates `formlogicUpload` /
+// `nativeRequest` shapes while preserving classic v1 custom hosted, workspace, and plugin actions.
+const guestBackendCall = classicBackendCall(backendCall);
 function terminate(): void {
   if (terminated) return;
   terminated = true;

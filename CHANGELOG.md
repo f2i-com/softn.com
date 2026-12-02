@@ -6,6 +6,11 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
+## v0.0.57
+
+- Fixes a regression in `apps/formlogic-host/src/main.tsx` introduced in `v0.0.56` where wrapping classic v1 `.ui` guest `backendCall` with the v2 web container's strict `frameBackendCall` allowlist rejected custom FormLogic hosted actions, workspace actions (`workspaceInfo`, `workspaceRecords`, `workspaceOpen`, `workspaceDashboard`), and plugin actions (`pluginContext`, `pluginDone`, `pluginCamera`).
+- Introduces `classicBackendCall` and `RESERVED_FRAME_ACTIONS` in `apps/formlogic-host/src/containerBridge.ts` so classic v1 guest code remains blocked from invoking reserved internal frame actions (`nativeStorage`, `containerHttp`, `containerEngine`, `formlogicOfferBundle`) and still validates `formlogicUpload` and `nativeRequest` inputs while forwarding custom hosted, workspace, plugin, and page actions to FormLogic, with regression tests in `apps/formlogic-host/test/web-calls.test.mjs` and `apps/formlogic-host/test/protocol.test.mjs`.
+
 ## v0.0.56
 
 - Upgrades the browser engines, FormLogic runtime package, vendored model stack, Android runtime, and Rust/WASI backend runners to **ZIPP v0.0.45** (`9de074ec`) and upgrades the Android native runtime (`apps/softn-android`) to **`zipp-browser` v0.1.6** (`6d07b618`, with `zipp-vm` `safe-sandbox`, `canvas_core_shim.js`, `crypto_digest`, listener-descriptor event dispatch, and hardened `pack-apk.mjs` validation).
