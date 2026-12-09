@@ -111,6 +111,9 @@
       }
     },
     "@isaacs/nonrecursive-glob-match": "1.1.0",
-    "picomatch": "npm:@ryotsu/picomatch@4.0.7-a"
+    "picomatch": "npm:@ryotsu/picomatch@4.0.7-a",
+    "rimraf": {
+      "glob": "14.0.9"
+    }
   }
 }
