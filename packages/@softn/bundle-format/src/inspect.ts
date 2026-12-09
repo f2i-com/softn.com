@@ -39,6 +39,16 @@ export interface BundleInspection {
   iconDataUrl: string | null;
   /** Optional embedded container backend runtime (e.g. 'php', 'js', 'python', 'rust'). */
   backendRuntime?: string | null;
+  /** Optional sibling ZIPP runtime extension declaration (e.g. 'zipp-dotnet', 'zipp-flash', 'zipp-android', 'zipp-ios', 'zipp-bi', 'zipp-office'). */
+  applicationRuntime?: {
+    id: ExtensionRuntimeId;
+    adapterApiVersion: number;
+    entry: string;
+    format?: string;
+    runtimeVersion?: string;
+    optionalModules?: string[];
+    experimental: boolean;
+  } | null;
   /** Optional author string read from manifest.author. */
   manifestAuthor?: string;
   /** Optional category / subcategory hints read from manifest.json. */
@@ -75,6 +85,214 @@ const FILE_GROUPS = ['ui', 'logic', 'server', 'xdb', 'assets'] as const;
  * it is refused by name when the loaded engine cannot provide it.
  */
 export const PYTHON_PACKAGES: readonly string[] = ['torch'];
+
+/** Allowlisted sibling ZIPP runtime extension identifiers (resolved only via host lock). */
+export const EXTENSION_RUNTIME_IDS = [
+  'zipp-dotnet',
+  'zipp-flash',
+  'zipp-android',
+  'zipp-ios',
+  'zipp-bi',
+  'zipp-office',
+] as const;
+export type ExtensionRuntimeId = (typeof EXTENSION_RUNTIME_IDS)[number];
+
+const EXTENSION_RUNTIME_ALLOWED_KEYS = new Set([
+  'id',
+  'adapterApiVersion',
+  'entry',
+  'runtimeVersion',
+  'format',
+  'optionalModules',
+  'args',
+  'display',
+  'experimentalAcknowledged',
+]);
+
+const EXTENSION_RUNTIME_FORMATS = new Set([
+  'pe-managed',
+  'vb6',
+  'swf',
+  'zbc',
+  'apk',
+  'dex',
+  'jar',
+  'ipa',
+  'macho-arm64',
+  'pbip-zip',
+  'bi-native',
+  'pbix',
+  'pbit',
+  'vba-source',
+  'vba-project',
+  'vba-project-bin',
+  'access-bundle',
+  'mdb',
+  'accdb',
+  'xlsx',
+  'xlsm',
+  'xlsb',
+  'xls',
+]);
+
+/**
+ * Validate and extract an optional `manifest.applicationRuntime` declaration.
+ * Guest manifests may NEVER provide remote adapter URLs or unknown executable hooks.
+ */
+export function readApplicationRuntime(
+  manifest: unknown,
+  entries?: ReadonlyMap<string, Uint8Array>
+): {
+  runtime: NonNullable<BundleInspection['applicationRuntime']> | null;
+  errors: string[];
+  warnings: string[];
+} {
+  const raw =
+    manifest && typeof manifest === 'object' && !Array.isArray(manifest)
+      ? (manifest as { applicationRuntime?: unknown }).applicationRuntime
+      : undefined;
+  if (raw === undefined) return { runtime: null, errors: [], warnings: [] };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { runtime: null, errors: ['manifest.applicationRuntime must be an object.'], warnings: [] };
+  }
+  const obj = raw as Record<string, unknown>;
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  for (const key of Object.keys(obj)) {
+    if (!EXTENSION_RUNTIME_ALLOWED_KEYS.has(key)) {
+      errors.push(`manifest.applicationRuntime contains disallowed field "${key}" (guest archives cannot supply custom adapter URLs or extra hooks).`);
+    }
+  }
+
+  const id = typeof obj.id === 'string' ? obj.id : '';
+  if (!(EXTENSION_RUNTIME_IDS as readonly string[]).includes(id)) {
+    errors.push(`manifest.applicationRuntime.id "${String(obj.id ?? '')}" is not an allowlisted runtime (${EXTENSION_RUNTIME_IDS.join(', ')}).`);
+  }
+
+  const adapterApiVersion = obj.adapterApiVersion;
+  if (adapterApiVersion !== 1) {
+    errors.push(`manifest.applicationRuntime.adapterApiVersion must be 1 (got ${JSON.stringify(adapterApiVersion)}).`);
+  }
+
+  const rawEntry = typeof obj.entry === 'string' ? obj.entry.trim() : '';
+  const entry = rawEntry.replace(/^\/+/, '');
+  const hasControlChar = [...rawEntry].some((ch) => {
+    const code = ch.charCodeAt(0);
+    return code <= 0x1f || code === 0x7f;
+  });
+  if (!rawEntry) {
+    errors.push('manifest.applicationRuntime.entry must name a file inside the bundle.');
+  } else if (rawEntry.length > 1024 || hasControlChar) {
+    errors.push('manifest.applicationRuntime.entry exceeds max length or contains control characters.');
+  } else if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(rawEntry) || rawEntry.startsWith('//') || rawEntry.startsWith('/')) {
+    errors.push(`manifest.applicationRuntime.entry "${rawEntry}" must be a relative path inside the archive, never a URL or absolute path.`);
+  } else if (rawEntry.includes('\\') || isUnsafeEntryName(entry)) {
+    errors.push(`manifest.applicationRuntime.entry "${rawEntry}" is not a safe normalized archive path.`);
+  } else if (entries && !entries.has(entry)) {
+    errors.push(`manifest.applicationRuntime.entry "${entry}" is not present in the bundle.`);
+  }
+
+  let format: string | undefined;
+  if (obj.format !== undefined) {
+    if (typeof obj.format !== 'string' || !EXTENSION_RUNTIME_FORMATS.has(obj.format)) {
+      errors.push(`manifest.applicationRuntime.format "${String(obj.format)}" is not supported.`);
+    } else {
+      format = obj.format;
+    }
+  }
+
+  let runtimeVersion: string | undefined;
+  if (obj.runtimeVersion !== undefined) {
+    if (typeof obj.runtimeVersion !== 'string' || !/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/.test(obj.runtimeVersion)) {
+      errors.push('manifest.applicationRuntime.runtimeVersion must be a valid SemVer string.');
+    } else {
+      runtimeVersion = obj.runtimeVersion;
+    }
+  }
+
+  let optionalModules: string[] | undefined;
+  if (obj.optionalModules !== undefined) {
+    if (
+      !Array.isArray(obj.optionalModules) ||
+      obj.optionalModules.length > 16 ||
+      obj.optionalModules.some((m) => typeof m !== 'string' || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(m))
+    ) {
+      errors.push('manifest.applicationRuntime.optionalModules must be an array of at most 16 lowercase module identifiers.');
+    } else {
+      optionalModules = [...new Set(obj.optionalModules as string[])];
+    }
+  }
+
+  if (obj.args !== undefined) {
+    if (!Array.isArray(obj.args) || obj.args.length > 64 || obj.args.some((a) => typeof a !== 'string' || a.length > 1024)) {
+      errors.push('manifest.applicationRuntime.args must be an array of at most 64 short strings.');
+    }
+  }
+
+  if (obj.experimentalAcknowledged !== undefined && typeof obj.experimentalAcknowledged !== 'boolean') {
+    errors.push('manifest.applicationRuntime.experimentalAcknowledged must be a boolean.');
+  }
+
+  if (obj.display !== undefined) {
+    if (!obj.display || typeof obj.display !== 'object' || Array.isArray(obj.display)) {
+      errors.push('manifest.applicationRuntime.display must be an object.');
+    } else {
+      const d = obj.display as Record<string, unknown>;
+      const allowedDisplayKeys = new Set(['width', 'height', 'scale', 'density', 'darkMode', 'fitViewport']);
+      for (const dk of Object.keys(d)) {
+        if (!allowedDisplayKeys.has(dk)) {
+          errors.push(`manifest.applicationRuntime.display contains unknown key "${dk}".`);
+        }
+      }
+      if (d.width !== undefined && (typeof d.width !== 'number' || !Number.isFinite(d.width) || d.width < 1 || d.width > 8192)) {
+        errors.push('manifest.applicationRuntime.display.width must be a number between 1 and 8192.');
+      }
+      if (d.height !== undefined && (typeof d.height !== 'number' || !Number.isFinite(d.height) || d.height < 1 || d.height > 8192)) {
+        errors.push('manifest.applicationRuntime.display.height must be a number between 1 and 8192.');
+      }
+      if (d.scale !== undefined && (typeof d.scale !== 'number' || !Number.isFinite(d.scale) || d.scale <= 0 || d.scale > 8)) {
+        errors.push('manifest.applicationRuntime.display.scale must be a number in (0, 8].');
+      }
+      if (d.density !== undefined && (typeof d.density !== 'number' || !Number.isFinite(d.density) || d.density <= 0 || d.density > 8)) {
+        errors.push('manifest.applicationRuntime.display.density must be a number in (0, 8].');
+      }
+      if (d.darkMode !== undefined && typeof d.darkMode !== 'boolean') {
+        errors.push('manifest.applicationRuntime.display.darkMode must be a boolean.');
+      }
+      if (d.fitViewport !== undefined && typeof d.fitViewport !== 'boolean') {
+        errors.push('manifest.applicationRuntime.display.fitViewport must be a boolean.');
+      }
+    }
+  }
+
+  const experimental = id === 'zipp-ios';
+  if (errors.length === 0) {
+    warnings.push(
+      `Uses proprietary ZIPP runtime extension "${id}" (LicenseRef-ZIPP-Runtime-Proprietary v1.0, Website Live Pty Ltd): free for non-commercial development/testing in SoftN & OAIY, up to 30 days internal non-production commercial evaluation; commercial use or any public/production hosting requires an appropriate licence (https://formlogic.com).`
+    );
+    if (experimental) {
+      warnings.push('zipp-ios is an EXPERIMENTAL research runtime supporting only authorised, unencrypted ARM64 binaries.');
+    }
+  }
+
+  return {
+    runtime:
+      errors.length === 0
+        ? {
+            id: id as ExtensionRuntimeId,
+            adapterApiVersion: 1,
+            entry,
+            ...(format ? { format } : {}),
+            ...(runtimeVersion ? { runtimeVersion } : {}),
+            ...(optionalModules ? { optionalModules } : {}),
+            experimental,
+          }
+        : null,
+    errors,
+    warnings,
+  };
+}
 
 /**
  * Read `config.python.packages` out of a parsed manifest: the packages it
@@ -142,7 +360,7 @@ function unpackedTooLarge(total: number): string {
   return `The bundle unpacks to ${fmt(total)}; the directory takes at most 128 MB.`;
 }
 
-function unwrapSingleContainerRoot(entries: Map<string, Uint8Array>): Map<string, Uint8Array> {
+export function unwrapSingleContainerRoot(entries: Map<string, Uint8Array>): Map<string, Uint8Array> {
   // A project's own `ui/` folder at the top is no folder the bundle was zipped in, as the
   // runtime (runtime-shell containerBundle.ts) and the directory (bundle.php) read it: taken for
   // one, a bundle they refuse for its missing manifest was said here to have nothing wrong.
@@ -230,7 +448,11 @@ export function inspectBundle(bytes: Uint8Array): BundleInspection {
     unsafe = archive.unsafeNames();
     backslashed = archive.backslashNames();
     notUtf8 = archive.nonUtf8Names();
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && /too large/i.test(err.message)) {
+      const report: BundleReportLine[] = [{ level: 'error', text: err.message }];
+      return { ...nothingRead(), report, problem: err.message };
+    }
     return inspectEntries(null);
   }
   const inspection = inspectEntries(entries);
@@ -314,6 +536,7 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
     engine?: unknown;
     container?: unknown;
     backend?: unknown;
+    applicationRuntime?: unknown;
     author?: unknown;
     category?: unknown;
     subcategory?: unknown;
@@ -347,30 +570,50 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
       error(`The manifest.json is larger than ${fmt(MAX_MANIFEST_BYTES)}; the directory will refuse the bundle.`);
     }
     try {
-      manifest = JSON.parse(decoder.decode(manifestBytes));
+      manifest = JSON.parse(decoder.decode(manifestBytes).replace(/^\uFEFF/, ''));
     } catch {
       error('The manifest.json is not valid JSON.');
       return finish({ files: rawPaths.length, bytes: total });
     }
-    if (!manifest || typeof manifest !== 'object') {
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
       error('The manifest.json is not a JSON object.');
       return finish({ files: rawPaths.length, bytes: total });
     }
   }
 
+  const appRuntimeCheck = readApplicationRuntime(manifest, resolved);
+  for (const err of appRuntimeCheck.errors) error(err);
+  for (const w of appRuntimeCheck.warnings) warn(w);
+
   const name = typeof manifest.name === 'string' ? manifest.name.trim() : '';
   const version = typeof manifest.version === 'string' ? manifest.version.trim() : '';
   const description = typeof manifest.description === 'string' ? manifest.description.trim() : '';
-  const main = typeof manifest.main === 'string' ? manifest.main : '';
+  const main =
+    typeof manifest.main === 'string' && manifest.main
+      ? manifest.main
+      : appRuntimeCheck.runtime?.entry ?? '';
   if (!name) error('The manifest has no name.');
   else if (name.length > 64) error(`The name is ${name.length} characters; the directory keeps 64.`);
   if (!version) error('The manifest has no version.');
   // The folder a v2 bundle's site is in: an entry or an icon written from it is found there,
   // as the directory finds it (bundle.php tries `frontendRoot/main` and `frontendRoot/icon`).
-  const frontendRoot = typeof manifest.frontendRoot === 'string' ? manifest.frontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '';
+  const rawFrontendRoot = typeof manifest.frontendRoot === 'string' ? manifest.frontendRoot.trim() : '';
+  let frontendRoot = '';
+  if (manifest.frontendRoot !== undefined && manifest.frontendRoot !== null) {
+    if (typeof manifest.frontendRoot !== 'string') {
+      error('manifest.frontendRoot must be a string path.');
+    } else if (rawFrontendRoot) {
+      const stripped = rawFrontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      if (rawFrontendRoot.includes('\\') || rawFrontendRoot.startsWith('/') || isUnsafeEntryName(stripped)) {
+        error(`manifest.frontendRoot is not a safe relative folder path: ${rawFrontendRoot}`);
+      } else {
+        frontendRoot = stripped;
+      }
+    }
+  }
   const fromRoot = (path: string): string | null => (frontendRoot !== '' ? `${frontendRoot}/${path.replace(/^\/+/, '')}` : null);
-  if (!main) error('The manifest names no entry file (main).');
-  else if (!resolved.has(main) && !resolved.has(fromRoot(main) ?? '')) error(`The manifest's entry file is not in the bundle: ${main}`);
+  if (!main && manifest.applicationRuntime === undefined) error('The manifest names no entry file (main).');
+  else if (main && !resolved.has(main) && !resolved.has(fromRoot(main) ?? '')) error(`The manifest's entry file is not in the bundle: ${main}`);
   if (!description) warn('No description: the card will say "No description yet".');
 
   // Files the manifest promises must be there; the runtime resolves them by
@@ -523,6 +766,7 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
     pythonPackages,
     iconDataUrl,
     backendRuntime,
+    applicationRuntime: appRuntimeCheck.runtime,
     manifestAuthor,
     manifestCategory,
     manifestSubcategory,

@@ -54,6 +54,9 @@
     "fetch:demos": "node scripts/demos/fetch-demos.mjs",
     "install:demos": "node scripts/demos/manage-data.mjs install-demos",
     "fetch:zipp": "node packages/@softn/core/scripts/fetch-zipp-release.mjs",
+    "sync:extensions": "node packages/@softn/container/scripts/sync-extension-assets.mjs --profile extended --all --require-signature",
+    "sync:extensions:check": "node packages/@softn/container/scripts/sync-extension-assets.mjs --check",
+    "sync:extensions:clean": "node packages/@softn/container/scripts/sync-extension-assets.mjs --clean",
     "screenshot:demos": "node scripts/demos/fetch-demos.mjs && node scripts/demos/screenshot-demos.mjs",
     "bench": "node scripts/bench/measure.mjs",
     "e2e": "playwright test -c e2e/playwright.config.ts --project=chromium",
@@ -73,9 +76,7 @@
     "pretypecheck": "node packages/@softn/core/scripts/fetch-zipp-release.mjs --ensure",
     "typecheck": "tsc --noEmit",
     "clean": "node scripts/dev/clean.mjs",
-    "package:single:backend": "npm run package:single -- --with-backend",
-    "android:pack": "node apps/softn-android/scripts/pack-apk.mjs",
-    "android:player": "node apps/softn-android/scripts/pack-apk.mjs --player"
+    "package:single:backend": "npm run package:single -- --with-backend"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",

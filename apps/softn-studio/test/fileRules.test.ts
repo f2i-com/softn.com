@@ -153,7 +153,7 @@ describe('how much an app may carry', () => {
 
   it('refuses one file that is too large, saying the limit', () => {
     expect(tooLargeReason('film.mp4', MAX_FILE_BYTES)).toBeNull();
-    expect(tooLargeReason('film.mp4', MAX_FILE_BYTES + 1)).toBe('film.mp4 is 51 MB, and one file of an app can be 50 MB at most.');
+    expect(tooLargeReason('film.mp4', MAX_FILE_BYTES + 1)).toBe('film.mp4 is 65 MB, and one file of an app can be 64 MB at most.');
   });
 
   it('refuses what would take the app past the size of a bundle, saying the limit', () => {

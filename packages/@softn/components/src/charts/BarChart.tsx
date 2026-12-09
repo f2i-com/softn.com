@@ -350,9 +350,7 @@ export function BarChart({
             } : undefined}
           >
             {!interactive && (
-              <title>
-                {s.name} — {label}: {formatValue(value)}
-              </title>
+              <title>{`${s.name} — ${label}: ${formatValue(value)}`}</title>
             )}
           </rect>
           {showValues && (

@@ -47,7 +47,7 @@ final class GitPack
 {
     private const MAX_OBJECTS = 50000;
     /** The runtime's limit on one file of a bundle: an object past it could not be published. */
-    private const MAX_OBJECT = 50 * 1024 * 1024;
+    private const MAX_OBJECT = 64 * 1024 * 1024;
     /** All the objects expanded, history included. */
     private const MAX_TOTAL = 256 * 1024 * 1024;
     /**
@@ -526,7 +526,7 @@ final class GitRemote
     private static function notHandedTheBody(): string
     {
         $words = 'This server could not read a push sent in pieces, which is how git sends one larger than its http.postBuffer. Run this once in the project and push again: git config http.postBuffer 64M. Some git tools always send pieces, and cannot publish to this server: use git, or the app\'s update page.';
-        if (Limits::bundleEnvelope() < self::POST_BUFFER) $words .= ' If http.postBuffer is set already, this push is past 64 MB, more than the directory takes. ' . self::latestIfHistory();
+        if (Limits::bundle() <= self::POST_BUFFER) $words .= ' If http.postBuffer is set already, this push is past 64 MB, more than the directory takes. ' . self::latestIfHistory();
         return $words;
     }
 

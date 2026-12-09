@@ -33,6 +33,14 @@ export function declaresContainer(manifest: unknown): boolean {
  * and exported for the other. A manifest that names no entry yet is a project being written.
  */
 export function manifestRunsInContainer(manifest: unknown): boolean {
+  if (manifest && typeof manifest === 'object' && !Array.isArray(manifest)) {
+    const ar = (manifest as { applicationRuntime?: unknown }).applicationRuntime;
+    // Sibling runtime extensions (e.g. zipp-dotnet, zipp-flash, zipp-android, zipp-ios)
+    // always dispatch through @softn/container rather than the legacy SoftN template engine.
+    if (ar && typeof ar === 'object' && !Array.isArray(ar)) {
+      return true;
+    }
+  }
   if (!declaresContainer(manifest)) return false;
   const record = manifest as { main?: unknown; backend?: unknown };
   const main = record.main;

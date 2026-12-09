@@ -75,7 +75,7 @@ export default defineConfig({
         // Install the editor tools and lite previews for offline use. The full engine
         // enters the shared runtime cache when a project first asks for it.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,wasm}'],
-        globIgnores: [fullEngineGlob],
+        globIgnores: [fullEngineGlob, '**/container-runtime/*/extensions/**'],
         sourceCompilers: true,
         // Web projects need the code editor and preview offline. A full-tier web
         // preview also imports web-host to compile the engine it has downloaded.

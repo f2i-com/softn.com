@@ -1532,7 +1532,7 @@ async fn serve_container_request(
                     Ok(val) => axum::http::Response::builder()
                         .status(status)
                         .header(axum::http::header::LOCATION, val)
-                        .header("x-frame-options", "SAMEORIGIN")
+                        .header("x-frame-options", if multi_tenant { "DENY" } else { "SAMEORIGIN" })
                         .header("referrer-policy", "no-referrer")
                         .body(axum::body::Body::empty())
                         .unwrap_or_else(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Invalid redirect.", "host_error")),
@@ -1622,9 +1622,13 @@ async fn serve_container_request(
             if status != StatusCode::CREATED && !status.is_redirection() {
                 continue;
             }
-            let trimmed = v.trim_start();
+            // Strip ASCII control characters (including HTAB `\t`, CR, LF) before checking redirect
+            // targets, matching WHATWG URL parsing so `java\tscript:` or `/\t/evil` cannot bypass.
+            let stripped: String = v.chars().filter(|c| !c.is_control()).collect();
+            let trimmed = stripped.trim_start();
             let low = trimmed.to_ascii_lowercase();
             if trimmed.is_empty()
+                || v.chars().any(|c| c.is_control())
                 || trimmed.starts_with("//")
                 || trimmed.starts_with("/\\")
                 || trimmed.starts_with('\\')

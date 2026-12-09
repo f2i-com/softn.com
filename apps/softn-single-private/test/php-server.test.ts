@@ -470,7 +470,7 @@ describe.skipIf(!available)('softn-serve over php -S', () => {
     expect(response.headers.get('content-length')).toBe(String(pixel.length));
     expect(response.headers.get('cache-control')).toBe('private, max-age=60');
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
-    expect(response.headers.get('content-security-policy')).toBe('sandbox');
+    expect(response.headers.get('content-security-policy')).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox");
     expect(response.headers.get('accept-ranges')).toBe('bytes');
     const etag = response.headers.get('etag');
     expect(etag).toMatch(/^"[a-f0-9]+-300"$/);

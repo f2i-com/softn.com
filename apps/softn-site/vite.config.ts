@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { retireServiceWorkersPlugin } from '../../scripts/dev/dev-service-worker.mjs';
 import { docsDevPlugin } from '../../scripts/dev/dev-docs.mjs';
+import { containerRuntimeAssetPlugin } from '../../scripts/build/container-runtime-assets.mjs';
 import { scriptPolicyPlugin } from '../../scripts/build/script-policy.mjs';
 import { buildSourcemaps } from '../../scripts/build/sourcemaps.mjs';
 import { sharedAssetsBase, sharedRenderBuiltUrl, woff2OnlyFontsPlugin } from '../../scripts/build/shared-assets.mjs';
@@ -95,10 +96,14 @@ export default defineConfig(({ mode }) => {
 
   return {
     // scriptPolicyPlugin: what runs as script is this deployment's files only (scripts/build/script-policy.mjs).
-    plugins: [canonicalAppSlashesPlugin, retireServiceWorkersPlugin(), docsDevPlugin(), woff2OnlyFontsPlugin(), react(), preloadPrimaryFontsPlugin, scriptPolicyPlugin()],
+    plugins: [canonicalAppSlashesPlugin, retireServiceWorkersPlugin(), docsDevPlugin(), containerRuntimeAssetPlugin(), woff2OnlyFontsPlugin(), react(), preloadPrimaryFontsPlugin, scriptPolicyPlugin()],
     server: {
       port: env.VITE_PORT ? Number(env.VITE_PORT) : 1421,
       strictPort: true,
+      headers: {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'credentialless',
+      },
       proxy: Object.fromEntries([
         // Preserve the browser's Host header for `/api` so PHP's same-origin
         // check (`Cors::requestOrigin()`) sees the real site origin (e.g.

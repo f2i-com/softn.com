@@ -367,10 +367,15 @@ export default function softnPlugin(options: SoftNPluginOptions = {}): Plugin {
      * Handle hot module replacement
      */
     handleHotUpdate({ file, modules }) {
-      if (file.endsWith('.softn') && hmr) {
-        // Invalidate cache for this file
+      if (shouldTransform(file, include, exclude) && hmr) {
+        // Invalidate cache for this file (including query-suffixed keys like `?import`)
         if (cache) {
-          documentCache.delete(file);
+          const prefix = `${file}?`;
+          for (const key of [...documentCache.keys()]) {
+            if (key === file || key.startsWith(prefix)) {
+              documentCache.delete(key);
+            }
+          }
           log(`Cache invalidated for ${file}`);
         }
         // Invalidate the module to trigger re-transform
@@ -486,6 +491,8 @@ export default function ${componentName}(props) {
   // State setter helper
   const setState = useCallback((path, value) => {
     const [root, ...rest] = path.split('.');
+    if (!Object.prototype.hasOwnProperty.call(__setters__, root)) return;
+    if (rest.some(seg => seg === '__proto__' || seg === 'constructor' || seg === 'prototype')) return;
     const setter = __setters__[root];
     if (setter) {
       if (rest.length === 0) {
@@ -495,8 +502,10 @@ export default function ${componentName}(props) {
           const newState = { ...prev };
           let current = newState;
           for (let i = 0; i < rest.length - 1; i++) {
-            current[rest[i]] = { ...current[rest[i]] };
-            current = current[rest[i]];
+            const k = rest[i];
+            const nextVal = Object.prototype.hasOwnProperty.call(current, k) ? current[k] : undefined;
+            current[k] = { ...nextVal };
+            current = current[k];
           }
           current[rest[rest.length - 1]] = value;
           return newState;
@@ -521,7 +530,7 @@ export default function ${componentName}(props) {
     props: props || {},
     computed: {},
     functions: { ${functions.map((f) => f.name).join(', ')} },
-  }), [${stateVars.map((v) => v.name).join(', ')}, setState, props, ${functions.map((f) => f.name).join(', ')}]);
+  }), [${[...stateVars.map((v) => v.name), 'setState', 'props', ...functions.map((f) => f.name)].join(', ')}]);
 
   // Get the engine
   const engine = useMemo(() => getDefaultEngine(), []);
@@ -748,7 +757,7 @@ function generateFunctions(functions: FunctionDef[], stateVars: StateVar[]): str
       for (const v of stateVars) {
         const assignRegex = new RegExp(
           `(?<![\\w$.])(?<!\\b(?:let|const|var)\\s+)${v.name}\\s*=(?![=>])\\s*(.+?)(?:;|$)`,
-          'g'
+          'gm'
         );
         body = body.replace(assignRegex, (_, value) => {
           return `set${capitalize(v.name)}(${value.trim()});`;

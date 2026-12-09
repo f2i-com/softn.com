@@ -81,8 +81,8 @@ export function QRReader({
   }, []);
   const qrGrant = useCapability('qr');
   const cameraGrant = useCapability('camera');
-  const consentPending = qrGrant === 'pending';
   const scannerAllowed = isCapabilityAllowed(qrGrant) || isCapabilityAllowed(cameraGrant);
+  const consentPending = !scannerAllowed && (qrGrant === 'pending' || cameraGrant === 'pending');
   const refusal = consentPending
     ? 'Scanning stays off until you choose Allow in the permission bar at the top of this app.'
     : !scannerAllowed

@@ -679,8 +679,20 @@ export class RemoteBackendTransport implements BackendTransport {
       throw new Error('Invalid backend WebSocket query');
     }
     const { cleanPath } = validateRemoteBackendPath(this.baseUrl, pathPart);
-    const wsBase = this.baseUrl.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
-    const wsUrl = queryPart ? `${wsBase}${cleanPath}?${queryPart}` : `${wsBase}${cleanPath}`;
+    const rawTarget = queryPart ? `${this.baseUrl}${cleanPath}?${queryPart}` : `${this.baseUrl}${cleanPath}`;
+    let wsUrl: string;
+    if (/^https?:/i.test(rawTarget)) {
+      wsUrl = rawTarget.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+    } else if (typeof globalThis.location?.href === 'string' && /^https?:/i.test(globalThis.location.href)) {
+      const resolved = new URL(rawTarget, globalThis.location.href);
+      if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') {
+        throw new Error('Invalid backend WebSocket URL scheme');
+      }
+      resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl = resolved.href;
+    } else {
+      throw new Error('Cannot open WebSocket against a relative backend URL without an HTTP(S) page origin');
+    }
     const ws = protocols.length > 0 ? new WebSocket(wsUrl, protocols) : new WebSocket(wsUrl);
     ws.binaryType = 'arraybuffer';
     this.sockets.add(ws);

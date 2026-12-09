@@ -3,24 +3,38 @@
  * Tile-aligned overscan, screen-density sampling, and bounded backing-store budget
  * for large tilemaps (`<TileMap viewport={true} />`).
  */
+const MAX_TILEMAP_DIM = 4096;
+const MAX_TILEMAP_TILES_PER_PAINT = 262_144;
+const MAX_TILEMAP_CANVAS_SIDE = 4096;
+const MAX_TILEMAP_ATLAS_SIDE = 4096;
+
 function computeTileWindow(rect, clip, width, height, tileSize, dpr) {
   if (!(rect.width > 0 && rect.height > 0 && width > 0 && height > 0 && tileSize > 0)) return null;
+  const safeW = Math.min(Math.floor(width), MAX_TILEMAP_DIM);
+  const safeH = Math.min(Math.floor(height), MAX_TILEMAP_DIM);
+  if (safeW <= 0 || safeH <= 0) return null;
   const left = Math.max(rect.left, clip.left);
   const top = Math.max(rect.top, clip.top);
   const right = Math.min(rect.left + rect.width, clip.right);
   const bottom = Math.min(rect.top + rect.height, clip.bottom);
   if (right <= left || bottom <= top) return null;
-  const tx = rect.width / width;
-  const ty = rect.height / height;
+  const tx = rect.width / safeW;
+  const ty = rect.height / safeH;
   const margin = 96;
   const block = 4;
   const x0 = Math.max(0, Math.floor((left - rect.left - margin) / tx / block) * block);
   const y0 = Math.max(0, Math.floor((top - rect.top - margin) / ty / block) * block);
-  const x1 = Math.min(width, Math.ceil((right - rect.left + margin) / tx / block) * block);
-  const y1 = Math.min(height, Math.ceil((bottom - rect.top + margin) / ty / block) * block);
-  const cols = x1 - x0;
-  const rows = y1 - y0;
+  let x1 = Math.min(safeW, Math.ceil((right - rect.left + margin) / tx / block) * block);
+  let y1 = Math.min(safeH, Math.ceil((bottom - rect.top + margin) / ty / block) * block);
+  let cols = x1 - x0;
+  let rows = y1 - y0;
   if (cols <= 0 || rows <= 0) return null;
+  if (cols > MAX_TILEMAP_CANVAS_SIDE) { cols = MAX_TILEMAP_CANVAS_SIDE; x1 = x0 + cols; }
+  if (rows > MAX_TILEMAP_CANVAS_SIDE) { rows = MAX_TILEMAP_CANVAS_SIDE; y1 = y0 + rows; }
+  if (cols * rows > MAX_TILEMAP_TILES_PER_PAINT) {
+    rows = Math.max(1, Math.floor(MAX_TILEMAP_TILES_PER_PAINT / cols));
+    y1 = x1 > x0 ? y0 + rows : y0;
+  }
   const density = Math.min(2, Math.max(1, Number.isFinite(dpr) ? dpr : 1));
   const pixels = Math.max(
     1,
@@ -28,8 +42,8 @@ function computeTileWindow(rect, clip, width, height, tileSize, dpr) {
       tileSize,
       Math.ceil(Math.max(tx, ty) * density),
       Math.floor(Math.sqrt(8_000_000 / (cols * rows))),
-      Math.floor(8192 / cols),
-      Math.floor(8192 / rows),
+      Math.floor(MAX_TILEMAP_CANVAS_SIDE / cols),
+      Math.floor(MAX_TILEMAP_CANVAS_SIDE / rows),
     ),
   );
   return { x0, y0, x1, y1, pixels };
@@ -154,16 +168,18 @@ class SoftNTileMapElement extends HTMLElement {
         img.crossOrigin = 'anonymous';
         img.onload = () => {
           if (this._disposed || seq !== this._loadSeq) return;
-          const aw = img.naturalWidth || img.width;
-          const ah = img.naturalHeight || img.height;
-          if (aw > 0 && ah > 0) {
-            // Rasterize vector/SVG or PNG tileset once onto an offscreen canvas atlas
+          const rawW = img.naturalWidth || img.width;
+          const rawH = img.naturalHeight || img.height;
+          if (rawW > 0 && rawH > 0) {
+            // Rasterize vector/SVG or PNG tileset once onto a bounded offscreen canvas atlas
+            const aw = Math.min(rawW, MAX_TILEMAP_ATLAS_SIDE);
+            const ah = Math.min(rawH, MAX_TILEMAP_ATLAS_SIDE);
             const atlas = document.createElement('canvas');
             atlas.width = aw;
             atlas.height = ah;
             const actx = atlas.getContext('2d');
             if (actx) {
-              actx.drawImage(img, 0, 0);
+              actx.drawImage(img, 0, 0, aw, ah, 0, 0, aw, ah);
               this._atlas = atlas;
             } else {
               this._atlas = img;
@@ -267,11 +283,12 @@ class SoftNTileMapElement extends HTMLElement {
     const ctx = this._canvas.getContext('2d');
     if (!ctx) return;
 
-    const vCols = range.width;
-    const vRows = range.height;
-    const px = view.pixels;
-    const w = vCols * px;
-    const h = vRows * px;
+    const vCols = Math.min(Math.max(0, range.width), MAX_TILEMAP_CANVAS_SIDE);
+    const vRows = Math.min(Math.max(0, range.height), MAX_TILEMAP_CANVAS_SIDE);
+    const px = Math.max(1, view.pixels);
+    const w = Math.min(vCols * px, MAX_TILEMAP_CANVAS_SIDE);
+    const h = Math.min(vRows * px, MAX_TILEMAP_CANVAS_SIDE);
+    if (w <= 0 || h <= 0) return;
     if (this._canvas.width !== w) this._canvas.width = w;
     if (this._canvas.height !== h) this._canvas.height = h;
     Object.assign(this._canvas.style, {
@@ -287,15 +304,18 @@ class SoftNTileMapElement extends HTMLElement {
     ctx.imageSmoothingEnabled = !!cfg.smooth;
     ctx.clearRect(0, 0, w, h);
 
+    const safeMapW = Math.min(Math.max(1, Math.floor(mapW)), MAX_TILEMAP_DIM);
     for (const layer of layers) {
       if (layer && layer.visible === false) continue;
       const data = Array.isArray(layer) ? layer : (Array.isArray(layer?.data) ? layer.data : null);
       if (!data || !data.length) continue;
       if (Array.isArray(data[0])) {
-        for (let y = view.y0; y < view.y1; y++) {
+        const yEnd = Math.min(view.y1, data.length);
+        for (let y = view.y0; y < yEnd; y++) {
           const row = data[y];
-          if (!row) continue;
-          for (let x = view.x0; x < view.x1; x++) {
+          if (!Array.isArray(row)) continue;
+          const xEnd = Math.min(view.x1, row.length);
+          for (let x = view.x0; x < xEnd; x++) {
             const tile = row[x];
             if (tile == null || tile < 0) continue;
             ctx.drawImage(
@@ -312,9 +332,11 @@ class SoftNTileMapElement extends HTMLElement {
           }
         }
       } else {
-        for (let y = view.y0; y < view.y1; y++) {
-          const base = y * mapW;
-          for (let x = view.x0; x < view.x1; x++) {
+        const yEnd = Math.min(view.y1, Math.ceil(data.length / safeMapW));
+        for (let y = view.y0; y < yEnd; y++) {
+          const base = y * safeMapW;
+          const xEnd = Math.min(view.x1, Math.max(0, data.length - base));
+          for (let x = view.x0; x < xEnd; x++) {
             const tile = data[base + x];
             if (tile == null || tile < 0) continue;
             ctx.drawImage(
@@ -882,7 +904,8 @@ class SoftNFileChooserElement extends HTMLElement {
         this.dispatchEvent(new CustomEvent('filechooser-error', { detail: { error: 'Files capability denied' }, bubbles: true, composed: true }));
         return;
       }
-      const ok = await this._softnRequestCap('files');
+      let ok = false;
+      try { ok = Boolean(await this._softnRequestCap('files')); } catch { return; }
       if (!ok) return;
       input.click();
     };
@@ -917,7 +940,8 @@ class SoftNFileChooserElement extends HTMLElement {
           this.dispatchEvent(new CustomEvent('filechooser-error', { detail: { error: 'Files capability denied' }, bubbles: true, composed: true }));
           return;
         }
-        const ok = await this._softnRequestCap('files');
+        let ok = false;
+        try { ok = Boolean(await this._softnRequestCap('files')); } catch { return; }
         if (!ok) return;
         this._emitFiles(dropped);
       });
@@ -1032,16 +1056,23 @@ class SoftNMicrophoneElement extends HTMLElement {
       try { preCtx = new AudioCtx({ sampleRate: rate }); } catch { try { preCtx = new AudioCtx(); } catch {} }
     }
     try {
-      const allowed = await this._softnRequestCap('mic');
+      let allowed = false;
+      try {
+        allowed = Boolean(await this._softnRequestCap('mic'));
+      } catch {
+        try { preCtx?.close()?.catch?.(() => {}); } catch { /* ignore AudioContext close failure */ }
+        this.dispatchEvent(new CustomEvent('mic-error', { detail: { error: 'Microphone capability denied' }, bubbles: true, composed: true }));
+        return;
+      }
       if (!allowed || gen !== this._captureGen || this._disposed || !this.isConnected) {
-        try { preCtx?.close()?.catch?.(() => {}); } catch {}
+        try { preCtx?.close()?.catch?.(() => {}); } catch { /* ignore AudioContext close failure */ }
         if (!allowed) {
           this.dispatchEvent(new CustomEvent('mic-error', { detail: { error: 'Microphone capability denied' }, bubbles: true, composed: true }));
         }
         return;
       }
       if (!navigator.mediaDevices?.getUserMedia) {
-        try { preCtx?.close()?.catch?.(() => {}); } catch {}
+        try { preCtx?.close()?.catch?.(() => {}); } catch { /* ignore AudioContext close failure */ }
         this.dispatchEvent(new CustomEvent('mic-error', { detail: { error: 'Microphone unavailable in this browser' }, bubbles: true, composed: true }));
         return;
       }
@@ -1057,7 +1088,7 @@ class SoftNMicrophoneElement extends HTMLElement {
         });
         if (gen !== this._captureGen || this._disposed || !this.isConnected) {
           for (const tr of stream.getTracks()) tr.stop();
-          try { preCtx?.close()?.catch?.(() => {}); } catch {}
+          try { preCtx?.close()?.catch?.(() => {}); } catch { /* ignore AudioContext close failure */ }
           return;
         }
         this._stream = stream;
@@ -1087,6 +1118,7 @@ class SoftNMicrophoneElement extends HTMLElement {
           this._level = Math.sqrt(sum / input.length);
           this._updateMeter();
           this.dispatchEvent(new CustomEvent('mic-level', { detail: { level: this._level, peak, clipping: peak >= 0.99 }, bubbles: true, composed: true }));
+          if (!this._recording || !this._ctx) return;
           if (mode === 'live') {
             this.dispatchEvent(new CustomEvent('mic-samples', { detail: { samples: Array.from(input), sampleRate: this._ctx.sampleRate, timestamp: performance.now() }, bubbles: true, composed: true }));
           } else if (mode === 'clip') {

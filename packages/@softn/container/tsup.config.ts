@@ -92,6 +92,7 @@ export default defineConfig([
       'esm-linker': 'src/esm-linker.ts',
       backend: 'src/backend-entry.ts',
       'runtime-needs': 'src/runtime-needs-entry.ts',
+      runtimes: 'src/runtimes/index.ts',
     },
     platform: 'browser',
     format: ['esm'],

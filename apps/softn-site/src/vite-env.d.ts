@@ -6,4 +6,6 @@ interface ImportMetaEnv {
   readonly VITE_WEB_URL?: string;
   readonly VITE_BUILDER_URL?: string;
   readonly VITE_STUDIO_URL?: string;
+  readonly VITE_SOFTN_CONTAINER_RUNTIME?: string;
+  readonly VITE_SOFTN_CONTAINER_WORKER?: string;
 }

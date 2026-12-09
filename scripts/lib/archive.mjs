@@ -205,7 +205,9 @@ export function writeArchive(entries, out, options = {}) {
 
   const dos = dosStamp(stamp);
   fs.mkdirSync(path.dirname(out), { recursive: true });
-  const fd = fs.openSync(out, 'w');
+  const tmpOut = `${out}.partial-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+  const fd = fs.openSync(tmpOut, 'w');
+  let closed = false;
   let offset = 0;
   const write = (buf) => {
     fs.writeSync(fd, buf);
@@ -242,15 +244,18 @@ export function writeArchive(entries, out, options = {}) {
     eocd.writeUInt32LE(centralStart, 16);
     eocd.writeUInt16LE(0, 20);
     write(eocd);
+    closed = true;
     fs.closeSync(fd);
   } catch (error) {
-    fs.closeSync(fd);
-    fs.rmSync(out, { force: true });
+    if (!closed) {
+      try { fs.closeSync(fd); } catch { /* preserve root error */ }
+    }
+    fs.rmSync(tmpOut, { force: true });
     throw error;
   }
 
   // Read it back as an extractor would and compare with what was asked for.
-  const zip = fs.readFileSync(out);
+  const zip = fs.readFileSync(tmpOut);
   const { entries: read, problems } = readArchive(zip);
   for (const { name, data, mode } of list) {
     const got = read.get(name);
@@ -262,13 +267,18 @@ export function writeArchive(entries, out, options = {}) {
   }
   for (const name of read.keys()) if (!seen.has(name)) problems.push(`${name}: in the archive but never asked for`);
   if (problems.length) {
-    fs.rmSync(out, { force: true });
+    fs.rmSync(tmpOut, { force: true });
     throw new Error(`${problems.length} problem(s) reading the archive back; it was removed:\n  ${problems.join('\n  ')}`);
   }
 
+  fs.renameSync(tmpOut, out);
   const sha256 = crypto.createHash('sha256').update(zip).digest('hex');
   const name = path.basename(out);
-  if (sidecar) fs.writeFileSync(`${out}.sha256`, `${sha256}  ${name}\n`);
+  if (sidecar) {
+    const tmpSidecar = `${out}.sha256.partial-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+    fs.writeFileSync(tmpSidecar, `${sha256}  ${name}\n`);
+    fs.renameSync(tmpSidecar, `${out}.sha256`);
+  }
   return {
     path: out,
     name,

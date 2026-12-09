@@ -13,6 +13,16 @@ name: Build SoftN
 # good commit's build take longer.
 on:
   workflow_dispatch:
+    inputs:
+      build-desktop:
+        description: Also build the unpublished Tauri desktop apps (6-runner Linux/Windows/macOS matrix)
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -32,8 +42,11 @@ jobs:
   build-web:
     name: Build Web Runtime
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -105,6 +118,7 @@ jobs:
           name: softn-web
           path: apps/softn-web/dist/
           retention-days: 7
+          if-no-files-found: error
 
       - name: Upload single-app hosting ZIP
         uses: actions/upload-artifact@v7
@@ -127,6 +141,8 @@ jobs:
 
   build-tauri:
     name: Build ${{ matrix.app }} (${{ matrix.platform }})
+    if: inputs.build-desktop == true
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -149,6 +165,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -193,8 +211,6 @@ jobs:
 
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1, 2026-06-29
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/${{ matrix.app }}
           # Skip Tauri's built-in DMG bundling on macOS — bundle_dmg.sh fails
@@ -226,3 +242,4 @@ jobs:
             apps/${{ matrix.app }}/src-tauri/target/release/bundle/**/*.AppImage
             apps/${{ matrix.app }}/src-tauri/target/release/bundle/**/*.deb
           retention-days: 7
+          if-no-files-found: error

@@ -111,7 +111,7 @@ describe('adding a picture in the navigator', () => {
 
   it('says why a file was left out, and adds the others', async () => {
     await pick({ name: 'film.mp4', size: MAX_ASSET_BYTES + 1 }, { name: 'logo.png' });
-    expect(alertText()).toMatch(/^film\.mp4 is \d+ MB, and one file of an app can be 50 MB at most\./);
+    expect(alertText()).toMatch(/^film\.mp4 is \d+ MB, and one file of an app can be 64 MB at most\./);
     expect(rowNames()).toContain('logo.png');
     expect(rowNames()).not.toContain('film.mp4');
   });
@@ -302,7 +302,7 @@ describe('replacing a picture from its row', () => {
       'holiday.jpg is a .jpg file, and assets/logo.png is a .png file. Replacing keeps the name, and the name tells the app what kind of file it is. Choose a .png file, or add holiday.jpg as a new picture and choose it where this one is used.×'
     );
     await replace('logo.png', { name: 'huge.png', size: MAX_ASSET_BYTES + 1 });
-    expect(alertText()).toMatch(/^huge\.png is \d+ MB, and one file of an app can be 50 MB at most\./);
+    expect(alertText()).toMatch(/^huge\.png is \d+ MB, and one file of an app can be 64 MB at most\./);
     expect([...files().assetFiles.get(idAt('assets/logo.png'))!.data]).toEqual([...PNG]);
     expect(said()).toEqual([]);
   });

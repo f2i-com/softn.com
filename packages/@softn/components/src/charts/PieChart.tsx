@@ -276,9 +276,7 @@ export function PieChart({
                 } : undefined}
               >
                 {!interactive && (
-                  <title>
-                    {arc.data.label}: {formatValue(arc.data.value)} ({formatPercent(arc.percent)})
-                  </title>
+                  <title>{`${arc.data.label}: ${formatValue(arc.data.value)} (${formatPercent(arc.percent)})`}</title>
                 )}
               </path>
               {showLabels && arc.percent > 5 && (

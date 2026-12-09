@@ -66,7 +66,7 @@ export async function loadContainerApplication(
   const bytes = await fetchBytes(
     config.bundle,
     signal,
-    32 * 1024 * 1024,
+    64 * 1024 * 1024,
     inline !== undefined ? 'default' : 'no-store',
     progress,
     { id: 'bundle:' + config.bundle, name: config.title }
@@ -86,24 +86,58 @@ export async function loadContainerApplication(
   const sidecar = config.permissions;
   const { raw, ...app } = await assembleContainerApplication({
     textFiles,
+    hasBinary: (path) => binaryFiles.has(path),
+    binaryKeys: binaryFiles.keys(),
+    fallbackName: config.title,
     readManifest: () => {
       let feRoot = '';
+      let rawObj: Record<string, unknown> | null = null;
       try {
-        const rawManifest = JSON.parse(textFiles.get('manifest.json') ?? '{}') as Record<string, unknown>;
-        if (typeof rawManifest.frontendRoot === 'string') {
-          feRoot = rawManifest.frontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        const rawText = textFiles.get('manifest.json');
+        if (rawText) {
+          const parsed = JSON.parse(rawText.replace(/^\uFEFF/, '')) as unknown;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            rawObj = parsed as Record<string, unknown>;
+            if (typeof rawObj.frontendRoot === 'string') {
+              feRoot = rawObj.frontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+            }
+          }
         }
       } catch {
         // Invalid JSON surfaces through readManifest.
       }
-      return readManifest<BundleManifest>(textFiles, {
-        has: (path) =>
-          textFiles.has(path) ||
-          binaryFiles.has(path) ||
-          (feRoot !== '' &&
-            (textFiles.has(`${feRoot}/${path.replace(/^\/+/, '')}`) ||
-              binaryFiles.has(`${feRoot}/${path.replace(/^\/+/, '')}`))),
-      });
+      const hasPath = (path: string) =>
+        textFiles.has(path) ||
+        binaryFiles.has(path) ||
+        (feRoot !== '' &&
+          (textFiles.has(`${feRoot}/${path.replace(/^\/+/, '')}`) ||
+            binaryFiles.has(`${feRoot}/${path.replace(/^\/+/, '')}`)));
+      if (rawObj && (typeof rawObj.main !== 'string' || !rawObj.main.trim())) {
+        const backendEntry =
+          rawObj.backend &&
+          typeof rawObj.backend === 'object' &&
+          typeof (rawObj.backend as { entry?: unknown }).entry === 'string'
+            ? String((rawObj.backend as { entry: string }).entry).trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
+            : '';
+        const appRtEntry =
+          rawObj.applicationRuntime &&
+          typeof rawObj.applicationRuntime === 'object' &&
+          typeof (rawObj.applicationRuntime as { entry?: unknown }).entry === 'string'
+            ? String((rawObj.applicationRuntime as { entry: string }).entry).trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
+            : '';
+        const fallbackMain =
+          (appRtEntry && hasPath(appRtEntry) && appRtEntry) ||
+          (feRoot && hasPath(`${feRoot}/index.html`) && `${feRoot}/index.html`) ||
+          (hasPath('index.html') && 'index.html') ||
+          (backendEntry && hasPath(backendEntry) && backendEntry) ||
+          '';
+        if (fallbackMain) {
+          const patched = new Map(textFiles);
+          patched.set('manifest.json', JSON.stringify({ ...rawObj, main: fallbackMain }));
+          return readManifest<BundleManifest>(patched, { has: hasPath });
+        }
+      }
+      return readManifest<BundleManifest>(textFiles, { has: hasPath });
     },
     sidecar: sidecar ? async () => decode(await fetchBytes(sidecar, signal, 65536, 'no-store', progress)) : undefined,
     appId,
@@ -449,6 +483,8 @@ export async function loadPageContainerApplication(
 
   const { raw, ...app } = await assembleContainerApplication({
     textFiles,
+    hasBinary: (path) => binaryFiles.has(path),
+    binaryKeys: binaryFiles.keys(),
     readManifest: () => {
       if (!textFiles.has('manifest.json')) return syntheticManifest;
       // Patch `main: mainName` before normalizing so secondary pages (e.g. `about.html` when

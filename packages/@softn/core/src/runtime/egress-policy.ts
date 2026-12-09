@@ -25,7 +25,7 @@
  *   outside any bundle — and gets the old behaviour.
  */
 
-import { isRemoteUrl, type MarkupUrlJudge } from '../renderer/sanitize-html';
+import { isRemoteUrl, parseSrcSet, type MarkupUrlJudge } from '../renderer/sanitize-html';
 
 export interface NetPermission {
   enabled?: boolean;
@@ -387,9 +387,7 @@ export function markupUrlJudge(config: EgressConfig | null | undefined): MarkupU
   return (url, attribute, tag) => {
     if (attribute === 'href' && tag === 'a') return !(config.consentPending && isRemoteUrl(url));
     if (attribute === 'srcset') {
-      for (const candidate of url.split(',')) {
-        const target = candidate.trim().split(/\s+/)[0] ?? '';
-        if (!target) continue;
+      for (const { url: target } of parseSrcSet(url)) {
         if (!allowFetchUrl(target)) return false;
       }
       return true;
@@ -406,9 +404,7 @@ export function describeSrcSetEgress(
   value: string,
   config: EgressConfig | null | undefined
 ): EgressVerdict {
-  for (const candidate of value.split(',')) {
-    const url = candidate.trim().split(/\s+/)[0] ?? '';
-    if (!url) continue;
+  for (const { url } of parseSrcSet(value)) {
     const verdict = describeMarkupEgress(url, config);
     if (!verdict.allowed) return verdict;
   }

@@ -62,7 +62,7 @@ final class Limits
 
     public static function bundle(): int
     {
-        return max(1024, (int) Config::get('maxBundleBytes', 32 * 1024 * 1024));
+        return max(1024, (int) Config::get('maxBundleBytes', 64 * 1024 * 1024));
     }
 
     public static function thumbnail(): int
@@ -196,7 +196,7 @@ final class Cors
         if ($method === 'PATCH' || $method === 'DELETE' || $method === 'PUT') return true;
         if ($method === 'POST' && ($path === '/apps' || $path === '/categories')) return true;
         if ($method === 'POST' && str_starts_with($path, '/git/')) return true;
-        if ($method === 'POST' && preg_match('#^/apps/[^/]+/backend(?:/.*)?$#', $path)) return true;
+        if (preg_match('#^/apps/[^/]+/backend(?:/.*)?$#', $path)) return true;
         return $method === 'POST' && (bool) preg_match('#^/apps/[^/]+/(versions|thumbnail|key|remix|comments|rating|runs)$#', $path);
     }
 
@@ -307,22 +307,37 @@ final class Request
     /** Whether that decoding kept each field's objects as objects (see Json). */
     private bool $jsonKeepsObjects = false;
 
-    public static function fromGlobals(): self
+    /**
+     * Decode the raw request path from REQUEST_URI without PHP parse_url(),
+     * collapsing multiple leading slashes so `//admin/stats` cannot bypass
+     * route/CORS prefix checks.
+     */
+    public static function rawDecodedPath(?string $uri = null): string
     {
-        $r = new self();
-        $r->method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
-        $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+        $uri ??= (string) ($_SERVER['REQUEST_URI'] ?? '/');
         $rawPath = explode('#', explode('?', $uri, 2)[0], 2)[0];
         if (str_starts_with($rawPath, '//')) {
             // Avoid PHP parse_url('//host/path') scheme-relative confusion: keep leading slash literal.
             $rawPath = '/' . ltrim($rawPath, '/');
         }
-        $path = $rawPath !== '' ? rawurldecode($rawPath) : '/';
+        return $rawPath !== '' ? rawurldecode($rawPath) : '/';
+    }
+
+    /** Normalized API path matching Request::$path (with optional `/api` prefix stripped). */
+    public static function normalizedApiPath(?string $uri = null): string
+    {
+        $path = self::rawDecodedPath($uri);
+        $path = preg_replace('#^/api(?=/|$)#', '', $path) ?? $path;
+        return '/' . trim($path, '/');
+    }
+
+    public static function fromGlobals(): self
+    {
+        $r = new self();
+        $r->method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
         // Served as /api/... on the site and as /... when the script is the
         // document root of its own host; both are accepted.
-        $path = preg_replace('#^/api(?=/|$)#', '', $path) ?? $path;
-        $path = '/' . trim($path, '/');
-        $r->path = $path;
+        $r->path = self::normalizedApiPath();
         $r->query = [];
         foreach ($_GET as $k => $v) {
             if (is_string($k) && is_string($v)) $r->query[$k] = $v;

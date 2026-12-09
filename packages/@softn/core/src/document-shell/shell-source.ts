@@ -3204,10 +3204,47 @@ var __softnShell = (function (win) {
     get height() { return Number(getAttr(rec(this), 'height')) || 0; }
     get complete() { return true; }
   }
+  class HTMLParamElement extends HTMLElement {
+    get name() { return getAttr(rec(this), 'name') ?? ''; }
+    set name(v) { setAttr(this, 'name', v); }
+    get value() { return getAttr(rec(this), 'value') ?? ''; }
+    set value(v) { setAttr(this, 'value', v); }
+    get type() { return getAttr(rec(this), 'type') ?? ''; }
+    set type(v) { setAttr(this, 'type', v); }
+    get valueType() { return getAttr(rec(this), 'valuetype') ?? ''; }
+    set valueType(v) { setAttr(this, 'valuetype', v); }
+  }
+  class HTMLObjectElement extends HTMLElement {
+    get data() { return getAttr(rec(this), 'data') ?? ''; }
+    set data(v) { setAttr(this, 'data', v); }
+    get src() { return getAttr(rec(this), 'src') ?? ''; }
+    set src(v) { setAttr(this, 'src', v); }
+    get type() { return getAttr(rec(this), 'type') ?? ''; }
+    set type(v) { setAttr(this, 'type', v); }
+    get name() { return getAttr(rec(this), 'name') ?? ''; }
+    set name(v) { setAttr(this, 'name', v); }
+    get width() { return getAttr(rec(this), 'width') ?? ''; }
+    set width(v) { setAttr(this, 'width', v); }
+    get height() { return getAttr(rec(this), 'height') ?? ''; }
+    set height(v) { setAttr(this, 'height', v); }
+  }
+  class HTMLEmbedElement extends HTMLElement {
+    get src() { return getAttr(rec(this), 'src') ?? ''; }
+    set src(v) { setAttr(this, 'src', v); }
+    get type() { return getAttr(rec(this), 'type') ?? ''; }
+    set type(v) { setAttr(this, 'type', v); }
+    get name() { return getAttr(rec(this), 'name') ?? ''; }
+    set name(v) { setAttr(this, 'name', v); }
+    get width() { return getAttr(rec(this), 'width') ?? ''; }
+    set width(v) { setAttr(this, 'width', v); }
+    get height() { return getAttr(rec(this), 'height') ?? ''; }
+    set height(v) { setAttr(this, 'height', v); }
+  }
 
   var ELEMENT_CLASSES = dict({
     input: HTMLInputElement, textarea: HTMLTextAreaElement, select: HTMLSelectElement, option: HTMLOptionElement,
     form: HTMLFormElement, button: HTMLButtonElement, a: HTMLAnchorElement, img: HTMLImageElement, output: HTMLOutputElement,
+    param: HTMLParamElement, object: HTMLObjectElement, embed: HTMLEmbedElement,
     template: HTMLTemplateElement, dialog: HTMLDialogElement,
   });
   [HTMLInputElement, HTMLSelectElement, HTMLTextAreaElement].forEach(function (Field) {
@@ -4926,6 +4963,7 @@ var __softnShell = (function (win) {
     TextDecoder: typeof TextDecoder === 'function' ? TextDecoder : undefined,
     MutationObserver: MutationObserver, ResizeObserver: ResizeObserver, IntersectionObserver: IntersectionObserver,
     matchMedia: matchMedia, history: history, HTMLOutputElement: HTMLOutputElement,
+    HTMLParamElement: HTMLParamElement, HTMLObjectElement: HTMLObjectElement, HTMLEmbedElement: HTMLEmbedElement,
     HTMLTemplateElement: HTMLTemplateElement, HTMLDialogElement: HTMLDialogElement, DataTransfer: DataTransfer,
     SVGElement: SVGElement, ShadowRoot: ShadowRoot, HTMLSlotElement: HTMLSlotElement,
     viewport: function () { return viewport; },

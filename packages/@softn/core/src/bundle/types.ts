@@ -332,7 +332,13 @@ export function validateManifest(manifest: unknown): manifest is SoftNManifest {
   // Required fields
   if (typeof m.name !== 'string' || !m.name) return false;
   if (typeof m.version !== 'string' || !m.version) return false;
-  if (typeof m.main !== 'string' || !m.main) return false;
+  const hasMain = typeof m.main === 'string' && m.main.trim().length > 0;
+  const appRt =
+    m.applicationRuntime && typeof m.applicationRuntime === 'object' && !Array.isArray(m.applicationRuntime)
+      ? (m.applicationRuntime as Record<string, unknown>)
+      : null;
+  const hasAppRuntimeEntry = Boolean(appRt && typeof appRt.entry === 'string' && appRt.entry.trim().length > 0);
+  if (!hasMain && !hasAppRuntimeEntry) return false;
 
   // Files must be a plain object of string arrays if present. The previous
   // object-only check accepted null, arrays and arbitrary nested values while

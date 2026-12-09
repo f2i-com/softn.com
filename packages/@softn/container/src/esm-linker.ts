@@ -143,7 +143,12 @@ export function resolveModuleSpecifier(
     effective.startsWith('/') ||
     effective.startsWith(VIRTUAL_ORIGIN + '/');
 
-  if (isRelativeOrVfsUrl && /^https?:\/\//i.test(importerPath) && !effective.startsWith(VIRTUAL_ORIGIN + '/')) {
+  if (
+    isRelativeOrVfsUrl &&
+    /^https?:\/\//i.test(importerPath) &&
+    !importerPath.startsWith(VIRTUAL_ORIGIN + '/') &&
+    !effective.startsWith(VIRTUAL_ORIGIN + '/')
+  ) {
     try {
       const resolvedRemote = new URL(effective, importerPath);
       if (resolvedRemote.protocol === 'https:' || resolvedRemote.protocol === 'http:') {

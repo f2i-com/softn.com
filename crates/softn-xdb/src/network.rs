@@ -671,6 +671,15 @@ impl NetworkNode {
                     return false;
                 }
                 Ok(RemoteApplyOutcome::MissingReset { local, remote }) => {
+                    // Validate that the update payload decodes before wiping local collection state
+                    // so a corrupt SyncUpdate with a higher epoch cannot drop local data.
+                    if let Err(e) = <yrs::Update as yrs::updates::decoder::Decode>::decode_v1(update) {
+                        error!(
+                            "Rejected undecodable update claiming reset epoch {} for {} from {}: {}",
+                            remote, collection, author, e
+                        );
+                        return false;
+                    }
                     // The sender has acknowledged a reset this node never saw:
                     // adopt it (clearing pre-reset state) and apply the update.
                     info!(

@@ -524,25 +524,53 @@ export async function importAppDataAsync(
       error: `This data was exported from "${snapshot.app.name}" v${snapshot.app.version}, a different build.`,
     };
   }
-  const backup = await captureAppStorageBackup(app.origin);
+  const prefix = containerStoragePrefix(app.origin);
+  // Pre-decode and validate every container SQLite blob before mutating localStorage or IDB
+  // so corrupt base64 fails cleanly without wiping existing user data.
+  let decodedBlobs: Array<[IDBValidKey, unknown]> = [];
+  let decodedIdbParts: Array<[IDBValidKey, unknown]> = [];
+  try {
+    const c = snapshot.container;
+    if (c) {
+      decodedBlobs = (c.sqliteBlobs ?? []).map(([rel, v]) => [
+        `${prefix}${rel}`,
+        deserializeBlobValue(v),
+      ]);
+      decodedIdbParts = (c.idbParts ?? []).map(([segs, v]) => [
+        [prefix, ...segs],
+        v,
+      ]);
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      copied: 0,
+      total,
+      skipped: 0,
+      error: `The export contains corrupt binary database data: ${describeError(err)}`,
+    };
+  }
+  let backup: Awaited<ReturnType<typeof captureAppStorageBackup>>;
+  try {
+    backup = await captureAppStorageBackup(app.origin, { strict: true });
+  } catch (err) {
+    return {
+      ok: false,
+      copied: 0,
+      total,
+      skipped: 0,
+      error: `Nothing was changed: existing app data could not be backed up before import (${describeError(err)}).`,
+    };
+  }
   const localRes = importAppData(snapshot, app, options);
   if (!localRes.ok) return localRes;
-  const prefix = containerStoragePrefix(app.origin);
   try {
     await clearContainerIndexedDb(prefix);
     const c = snapshot.container;
     if (c) {
-      const blobs: Array<[IDBValidKey, unknown]> = (c.sqliteBlobs ?? []).map(([rel, v]) => [
-        `${prefix}${rel}`,
-        deserializeBlobValue(v),
-      ]);
-      const idbParts: Array<[IDBValidKey, unknown]> = (c.idbParts ?? []).map(([segs, v]) => [
-        [prefix, ...segs],
-        v,
-      ]);
-      const expectedWrites = (c.session !== undefined ? 1 : 0) + blobs.length + idbParts.length;
+      const expectedWrites = (c.session !== undefined ? 1 : 0) + decodedBlobs.length + decodedIdbParts.length;
       if (expectedWrites > 0) {
-        const written = await writeContainerIndexedDb(prefix, c.session, blobs, idbParts);
+        const written = await writeContainerIndexedDb(prefix, c.session, decodedBlobs, decodedIdbParts);
         if (written < expectedWrites) {
           throw new Error('Could not write all container database entries to IndexedDB.');
         }

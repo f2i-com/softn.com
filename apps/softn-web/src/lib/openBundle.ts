@@ -291,7 +291,8 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
     const containerCheck = detectWebContainer(
       textFiles,
       (p) => binaryFiles.has(p),
-      fileName
+      fileName,
+      binaryFiles.keys()
     );
 
     // What the person changed in this app with the runtime's editor is laid
@@ -308,8 +309,25 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
           // What the bundle itself asks permission for, before anything is
           // laid over it: an answer recorded before answers were kept with
           // their ask was given to exactly this (see `answered` below).
+          let feRootForAsk = '';
           try {
-            ownAsk = declarationKey(extractPermissions(textFiles, readManifest<BundleManifest>(textFiles)) ?? { permissions: {} });
+            const parsedAskM = JSON.parse((textFiles.get('manifest.json') ?? '{}').replace(/^\uFEFF/, '')) as Record<string, unknown>;
+            if (typeof parsedAskM?.frontendRoot === 'string') {
+              feRootForAsk = parsedAskM.frontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+            }
+          } catch {
+            // Invalid JSON surfaces through readManifest below.
+          }
+          const hasEntryForAsk = (p: string): boolean =>
+            textFiles.has(p) ||
+            binaryFiles.has(p) ||
+            (feRootForAsk !== '' &&
+              (textFiles.has(`${feRootForAsk}/${p.replace(/^\/+/, '')}`) ||
+                binaryFiles.has(`${feRootForAsk}/${p.replace(/^\/+/, '')}`)));
+          try {
+            ownAsk = declarationKey(
+              extractPermissions(textFiles, readManifest<BundleManifest>(textFiles, { has: hasEntryForAsk })) ?? { permissions: {} }
+            );
           } catch {
             ownAsk = undefined; // Not readable: the open below says why.
           }
@@ -334,8 +352,56 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
     if (containerCheck.inferredManifest) {
       manifest = containerCheck.inferredManifest;
     } else {
+      let rawFeRoot = '';
+      let rawObj: Record<string, unknown> | null = null;
       try {
-        manifest = readManifest<BundleManifest>(textFiles);
+        const rawText = textFiles.get('manifest.json');
+        if (rawText) {
+          const parsedRaw = JSON.parse(rawText.replace(/^\uFEFF/, '')) as unknown;
+          if (parsedRaw && typeof parsedRaw === 'object' && !Array.isArray(parsedRaw)) {
+            rawObj = parsedRaw as Record<string, unknown>;
+            if (typeof rawObj.frontendRoot === 'string') {
+              rawFeRoot = rawObj.frontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+            }
+          }
+        }
+      } catch {
+        // Invalid JSON is reported below by readManifest with its standard ManifestError.
+      }
+      const hasEntry = (p: string): boolean =>
+        textFiles.has(p) ||
+        binaryFiles.has(p) ||
+        (rawFeRoot !== '' &&
+          (textFiles.has(`${rawFeRoot}/${p.replace(/^\/+/, '')}`) ||
+            binaryFiles.has(`${rawFeRoot}/${p.replace(/^\/+/, '')}`)));
+      let manifestFiles: ReadonlyMap<string, string> = textFiles;
+      if (rawObj && (typeof rawObj.main !== 'string' || !rawObj.main.trim())) {
+        const backendEntry =
+          rawObj.backend &&
+          typeof rawObj.backend === 'object' &&
+          typeof (rawObj.backend as { entry?: unknown }).entry === 'string'
+            ? String((rawObj.backend as { entry: string }).entry).trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
+            : '';
+        const appRtEntry =
+          rawObj.applicationRuntime &&
+          typeof rawObj.applicationRuntime === 'object' &&
+          typeof (rawObj.applicationRuntime as { entry?: unknown }).entry === 'string'
+            ? String((rawObj.applicationRuntime as { entry: string }).entry).trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
+            : '';
+        const fallbackMain =
+          (appRtEntry && hasEntry(appRtEntry) && appRtEntry) ||
+          (rawFeRoot && hasEntry(`${rawFeRoot}/index.html`) && `${rawFeRoot}/index.html`) ||
+          (hasEntry('index.html') && 'index.html') ||
+          (backendEntry && hasEntry(backendEntry) && backendEntry) ||
+          '';
+        if (fallbackMain) {
+          const patched = new Map(textFiles);
+          patched.set('manifest.json', JSON.stringify({ ...rawObj, main: fallbackMain }));
+          manifestFiles = patched;
+        }
+      }
+      try {
+        manifest = readManifest<BundleManifest>(manifestFiles, { has: hasEntry });
       } catch (err) {
         throw err instanceof ManifestError ? new Error(`Invalid manifest.json: ${err.message}`) : err;
       }

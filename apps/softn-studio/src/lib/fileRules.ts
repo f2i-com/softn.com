@@ -27,7 +27,7 @@ import { isLogicPath, isPagePath } from './sourceKinds';
  * packages/@softn/bundle-format/src/zip.ts, which keeps the number to itself;
  * test/fileRules.test.ts holds this one to it).
  */
-export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 
 /** The most an app may be: the largest bundle a reader opens. */
 export const MAX_APP_BYTES = MAX_ZIP_INPUT_BYTES;

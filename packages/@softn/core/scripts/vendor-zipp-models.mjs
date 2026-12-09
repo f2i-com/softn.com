@@ -58,11 +58,19 @@ export const VENDORED = [
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const git = (cwd, args, encoding = 'utf8') => execFileSync('git', ['-C', cwd, ...args], { encoding, maxBuffer: 64 * 1024 * 1024 });
 
+function assertSafeGitRef(ref) {
+  if (typeof ref !== 'string' || !ref || ref.startsWith('-') || /[\u0000-\u001f\u007f\s]/.test(ref)) {
+    throw new Error(`Invalid git ref: "${String(ref ?? '')}"`);
+  }
+  return ref;
+}
+
 function listAt(zipp, ref) {
+  assertSafeGitRef(ref);
   const files = [];
   for (const entry of VENDORED) {
     if (!entry.endsWith('/')) { files.push(entry); continue; }
-    const listed = git(zipp, ['ls-tree', '-r', '--name-only', ref, `${CRATE}/${entry}`]).split('\n').filter(Boolean);
+    const listed = git(zipp, ['ls-tree', '-r', '--name-only', ref, '--', `${CRATE}/${entry}`]).split('\n').filter(Boolean);
     if (!listed.length) throw new Error(`${entry} is empty at ${ref}`);
     // Bytecode caches and the like never belong; only what a checkout tracks is listed.
     files.push(...listed.map((p) => p.slice(CRATE.length + 1)));
@@ -85,58 +93,87 @@ async function kitFiles(ref) {
 }
 
 async function vendor(zipp, ref) {
-  const commit = git(zipp, ['rev-list', '-n', '1', ref]).trim();
+  assertSafeGitRef(ref);
+  const commit = git(zipp, ['rev-list', '-n', '1', ref, '--']).trim();
   const files = listAt(zipp, ref);
   const kit = await kitFiles(ref);
-  fs.rmSync(VENDOR_DIR, { recursive: true, force: true });
-  const record = {};
-  for (const file of files) {
-    const bytes = git(zipp, ['show', `${commit}:${CRATE}/${file}`], 'buffer');
-    if (kit && file.startsWith('gpu-lab/')) {
-      const shipped = kit.get(file);
-      if (!shipped) throw new Error(`${file} is not in the ${ref} embed kit`);
-      if (!shipped.equals(bytes)) throw new Error(`${file} differs from the ${ref} embed kit's copy`);
+  const stageDir = `${VENDOR_DIR}.tmp-${process.pid}-${Date.now().toString(36)}`;
+  const prevDir = `${VENDOR_DIR}.old-${process.pid}-${Date.now().toString(36)}`;
+  fs.rmSync(stageDir, { recursive: true, force: true });
+  fs.mkdirSync(stageDir, { recursive: true });
+  try {
+    const record = {};
+    for (const file of files) {
+      if (file.startsWith('/') || file.includes('\\') || file.split('/').some((s) => !s || s === '.' || s === '..')) {
+        throw new Error(`Unsafe vendored file path: "${file}"`);
+      }
+      const bytes = git(zipp, ['show', `${commit}:${CRATE}/${file}`], 'buffer');
+      if (kit && file.startsWith('gpu-lab/')) {
+        const shipped = kit.get(file);
+        if (!shipped) throw new Error(`${file} is not in the ${ref} embed kit`);
+        if (!shipped.equals(bytes)) throw new Error(`${file} differs from the ${ref} embed kit's copy`);
+      }
+      const target = path.join(stageDir, file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, bytes);
+      record[file] = sha256(bytes);
     }
-    const target = path.join(VENDOR_DIR, file);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, bytes);
-    record[file] = sha256(bytes);
+    // gguf-wasm's files as ZIPP pinned them: its lock records each one's digest.
+    const lock = JSON.parse(fs.readFileSync(path.join(stageDir, 'model-plugins/wasm/gguf-wasm.lock.json'), 'utf8'));
+    for (const [file, digest] of Object.entries(record)) {
+      const pinned = file.startsWith('model-plugins/wasm/gguf/') ? lock.files?.[file.slice('model-plugins/wasm/'.length)] : undefined;
+      if (pinned !== undefined && pinned !== digest) throw new Error(`${file} is not the gguf-wasm ${lock.tag} file ZIPP pinned`);
+    }
+    const source = {
+      repository: 'https://github.com/f2i-com/zipp.org',
+      ref,
+      commit,
+      path: CRATE,
+      checkedAgainstKit: Boolean(kit),
+      ggufWasm: { repository: lock.repository, tag: lock.tag, commit: lock.commit },
+      license: 'Apache-2.0 (gpu-lab, model-plugins); Apache-2.0 OR MIT (gguf-wasm)',
+      files: record,
+    };
+    fs.writeFileSync(path.join(stageDir, 'SOURCE.json'), JSON.stringify(source, null, 2) + '\n');
+    if (fs.existsSync(VENDOR_DIR)) fs.renameSync(VENDOR_DIR, prevDir);
+    fs.renameSync(stageDir, VENDOR_DIR);
+    fs.rmSync(prevDir, { recursive: true, force: true });
+    console.log(`Vendored ${files.length} files of ZIPP ${ref} (${commit.slice(0, 8)})${kit ? ', gpu-lab checked against the embed kit' : ''}.`);
+  } catch (err) {
+    fs.rmSync(stageDir, { recursive: true, force: true });
+    if (!fs.existsSync(VENDOR_DIR) && fs.existsSync(prevDir)) {
+      try { fs.renameSync(prevDir, VENDOR_DIR); } catch { /* preserve root error */ }
+    }
+    throw err;
   }
-  // gguf-wasm's files as ZIPP pinned them: its lock records each one's digest.
-  const lock = JSON.parse(fs.readFileSync(path.join(VENDOR_DIR, 'model-plugins/wasm/gguf-wasm.lock.json'), 'utf8'));
-  for (const [file, digest] of Object.entries(record)) {
-    const pinned = file.startsWith('model-plugins/wasm/gguf/') ? lock.files?.[file.slice('model-plugins/wasm/'.length)] : undefined;
-    if (pinned !== undefined && pinned !== digest) throw new Error(`${file} is not the gguf-wasm ${lock.tag} file ZIPP pinned`);
-  }
-  const source = {
-    repository: 'https://github.com/f2i-com/zipp.org',
-    ref,
-    commit,
-    path: CRATE,
-    checkedAgainstKit: Boolean(kit),
-    ggufWasm: { repository: lock.repository, tag: lock.tag, commit: lock.commit },
-    license: 'Apache-2.0 (gpu-lab, model-plugins); Apache-2.0 OR MIT (gguf-wasm)',
-    files: record,
-  };
-  fs.writeFileSync(path.join(VENDOR_DIR, 'SOURCE.json'), JSON.stringify(source, null, 2) + '\n');
-  console.log(`Vendored ${files.length} files of ZIPP ${ref} (${commit.slice(0, 8)})${kit ? ', gpu-lab checked against the embed kit' : ''}.`);
 }
 
 /** Problems with the vendored tree, as sentences; none when it matches SOURCE.json. */
 export function checkVendored(dir = VENDOR_DIR) {
+  const resolvedDir = path.resolve(dir);
   const problems = [];
-  const sourcePath = path.join(dir, 'SOURCE.json');
+  const sourcePath = path.join(resolvedDir, 'SOURCE.json');
   if (!fs.existsSync(sourcePath)) return [`${sourcePath} is missing`];
   const source = JSON.parse(fs.readFileSync(sourcePath, 'utf8'));
   const recorded = new Set(Object.keys(source.files ?? {}));
   for (const [file, digest] of Object.entries(source.files ?? {})) {
-    const full = path.join(dir, file);
+    if (file.startsWith('/') || file.includes('\\') || file.split('/').some((s) => !s || s === '.' || s === '..')) {
+      problems.push(`${file} is an unsafe path`);
+      continue;
+    }
+    const full = path.resolve(resolvedDir, file);
+    if (!full.startsWith(resolvedDir + path.sep)) { problems.push(`${file} escapes vendor dir`); continue; }
     if (!fs.existsSync(full)) { problems.push(`${file} is missing`); continue; }
+    if (fs.lstatSync(full).isSymbolicLink()) { problems.push(`${file} cannot be a symlink`); continue; }
     if (sha256(fs.readFileSync(full)) !== digest) problems.push(`${file} is not the vendored ${digest.slice(0, 12)}`);
   }
-  const walk = (at) => fs.readdirSync(at, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(at, e.name)) : [path.join(at, e.name)]);
-  for (const full of walk(dir)) {
-    const rel = path.relative(dir, full).split(path.sep).join('/');
+  const walk = (at) => fs.readdirSync(at, { withFileTypes: true }).flatMap((e) => {
+    const child = path.join(at, e.name);
+    if (e.isSymbolicLink()) { problems.push(`${path.relative(resolvedDir, child)} cannot be a symlink`); return []; }
+    return e.isDirectory() ? walk(child) : [child];
+  });
+  for (const full of walk(resolvedDir)) {
+    const rel = path.relative(resolvedDir, full).split(path.sep).join('/');
     if (rel !== 'SOURCE.json' && !recorded.has(rel)) problems.push(`${rel} is not a vendored file`);
   }
   return problems;

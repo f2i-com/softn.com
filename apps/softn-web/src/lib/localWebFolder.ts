@@ -47,8 +47,52 @@ function webManifest(bytes: Uint8Array<ArrayBuffer>, byPath: ReadonlyMap<string,
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('The app’s manifest.json must be an object.');
   const manifest = raw as Record<string, unknown>;
+  if (manifest.applicationRuntime && typeof manifest.applicationRuntime === 'object' && !Array.isArray(manifest.applicationRuntime)) {
+    const ar = manifest.applicationRuntime as { entry?: unknown };
+    const rawEntry = typeof ar.entry === 'string' ? ar.entry.trim() : '';
+    const rtEntry = rawEntry.replace(/^(?:\.\/)+/, '');
+    if (
+      !rtEntry ||
+      rtEntry.includes('\\') ||
+      rtEntry.startsWith('/') ||
+      isUnsafeEntryName(rtEntry) ||
+      !byPath.has(rtEntry)
+    ) {
+      throw new Error('The SoftN extension manifest must name an explicit safe relative applicationRuntime.entry file that exists in this folder.');
+    }
+    return bytes;
+  }
   if (declaresContainer(manifest)) {
-    if (typeof manifest.main !== 'string' || !/\.html?$/i.test(manifest.main) || !byPath.has(manifest.main)) {
+    const feRoot =
+      typeof manifest.frontendRoot === 'string'
+        ? manifest.frontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+        : '';
+    const hasMainField = manifest.main !== undefined && manifest.main !== null && manifest.main !== '';
+    const main = typeof manifest.main === 'string' ? manifest.main.trim() : '';
+    const backendObj =
+      manifest.backend && typeof manifest.backend === 'object' && !Array.isArray(manifest.backend)
+        ? (manifest.backend as Record<string, unknown>)
+        : null;
+    const hasBackend = backendObj !== null;
+    if (hasMainField) {
+      const mainExists =
+        main !== '' &&
+        !main.includes('\\') &&
+        !isUnsafeEntryName(main.replace(/^\/+/, '')) &&
+        (byPath.has(main) || (feRoot !== '' && byPath.has(`${feRoot}/${main.replace(/^\/+/, '')}`)));
+      if (!main || (!/\.html?$/i.test(main) && !(hasBackend && /\.(?:php|phtml|rs|m?js|ts|py)$/i.test(main))) || !mainExists) {
+        throw new Error('The SoftN web manifest must name an HTML entry that exists in this folder.');
+      }
+      return bytes;
+    }
+    const backendEntry =
+      typeof backendObj?.entry === 'string' ? backendObj.entry.trim().replace(/^\/+/, '') : '';
+    const hasResolvedBackend =
+      (backendEntry !== '' && !backendEntry.includes('\\') && !isUnsafeEntryName(backendEntry) && byPath.has(backendEntry)) ||
+      hasZeroConfigBackend(byPath);
+    const hasFrontendEntry =
+      entry !== null || (feRoot !== '' && (byPath.has(`${feRoot}/index.html`) || byPath.has(`${feRoot}/index.htm`)));
+    if (!hasFrontendEntry && !(hasBackend && hasResolvedBackend) && !hasZeroConfigBackend(byPath)) {
       throw new Error('The SoftN web manifest must name an HTML entry that exists in this folder.');
     }
     return bytes;
@@ -67,12 +111,21 @@ function webManifest(bytes: Uint8Array<ArrayBuffer>, byPath: ReadonlyMap<string,
   return encoder.encode(JSON.stringify({ ...manifest, name, main: entry, engine: 2 }));
 }
 
-async function readBytes(file: File): Promise<Uint8Array<ArrayBuffer>> {
+function hasZeroConfigBackend(byPath: ReadonlyMap<string, File>): boolean {
+  return byPath.has('index.php') || byPath.has('public/index.php') || byPath.has('src/main.rs');
+}
+
+async function readBytes(file: File, pathForError?: string): Promise<Uint8Array<ArrayBuffer>> {
+  let bytes: Uint8Array<ArrayBuffer>;
   try {
-    return new Uint8Array(await file.arrayBuffer());
+    bytes = new Uint8Array(await file.arrayBuffer());
   } catch {
     throw new Error(`“${file.name}” could not be read. Choose the folder again after checking the file is available.`);
   }
+  if (bytes.byteLength > MAX_ZIP_FILE_BYTES) {
+    throw new Error(`“${pathForError ?? file.name}” exceeds the ${MAX_ZIP_FILE_BYTES / 1024 / 1024} MB file limit.`);
+  }
+  return bytes;
 }
 
 /** Package the contents of a browser folder selection for the normal local-bundle open path. */
@@ -80,8 +133,10 @@ export async function readLocalWebFolder(files: readonly File[]): Promise<{ data
   const { folder, byPath, archiveSize } = indexFolder(files);
   const entry = zeroConfigEntry(byPath.keys());
   const manifest = byPath.get('manifest.json');
-  if (!manifest && !entry) throw new Error(`This folder has no HTML entry at its root. ${buildHint}`);
-  const manifestBytes = manifest && webManifest(await readBytes(manifest), byPath, entry);
+  if (!manifest && !entry && !hasZeroConfigBackend(byPath)) {
+    throw new Error(`This folder has no HTML entry at its root. ${buildHint}`);
+  }
+  const manifestBytes = manifest && webManifest(await readBytes(manifest, 'manifest.json'), byPath, entry);
   const finalSize = archiveSize + (manifestBytes?.byteLength ?? 0) - (manifest?.size ?? 0);
   if (finalSize > MAX_ZIP_INPUT_BYTES || (manifestBytes && manifestBytes.byteLength > MAX_ZIP_FILE_BYTES)) {
     throw new Error('The packaged web app exceeds the archive size limit.');
@@ -105,7 +160,7 @@ export async function readLocalWebFolder(files: readonly File[]): Promise<{ data
     const file = new ZipPassThrough(path);
     file.mtime = new Date(2000, 0, 1);
     zip.add(file);
-    const bytes = path === 'manifest.json' && manifestBytes ? manifestBytes : await readBytes(byPath.get(path)!);
+    const bytes = path === 'manifest.json' && manifestBytes ? manifestBytes : await readBytes(byPath.get(path)!, path);
     file.push(bytes, true);
   }
   zip.end();

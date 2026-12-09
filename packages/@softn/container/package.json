@@ -10,7 +10,9 @@
     "./dist/runtime/softn.js"
   ],
   "files": [
-    "dist"
+    "dist",
+    "!dist/runtime/extensions",
+    "!dist/runtime/extensions/**"
   ],
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -39,6 +41,10 @@
     "./runtime-needs": {
       "types": "./dist/runtime-needs.d.ts",
       "default": "./dist/runtime-needs.js"
+    },
+    "./runtimes": {
+      "types": "./dist/runtimes.d.ts",
+      "default": "./dist/runtimes.js"
     },
     "./package.json": "./package.json"
   },

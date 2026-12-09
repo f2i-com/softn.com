@@ -49,7 +49,7 @@ final class Config
             // Limits in http.php and the Limits section of the README.
             // A config.json written by an earlier version carries the old
             // 48 MB maxJsonBytes; lower it to this by hand.
-            'maxBundleBytes' => 32 * 1024 * 1024,
+            'maxBundleBytes' => 64 * 1024 * 1024,
             'maxThumbnailBytes' => 2 * 1024 * 1024,
             'maxThumbnailSide' => 8192,
             'maxThumbnailPixels' => 16 * 1000 * 1000,

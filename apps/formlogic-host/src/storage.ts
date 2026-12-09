@@ -360,11 +360,21 @@ export function installAppStorage(
     replaceBatch(replacements) {
       if (!Array.isArray(replacements) || !replacements.length || replacements.length > limits.entries) throw quota();
       const keys = new Set<string>();
-      for (const item of replacements) {
-        if (!item || typeof item.key !== 'string' || typeof item.value !== 'string' || item.key.length > limits.key || item.value.length > limits.value || keys.has(item.key)) throw quota();
-        keys.add(item.key);
+      const cloned: Array<{ key: string; value: string }> = [];
+      for (let i = 0; i < replacements.length; i++) {
+        const item = replacements[i];
+        if (!item || typeof item !== 'object') throw quota();
+        const keyDesc = Object.getOwnPropertyDescriptor(item, 'key');
+        const valDesc = Object.getOwnPropertyDescriptor(item, 'value');
+        if (!keyDesc || 'get' in keyDesc || typeof keyDesc.value !== 'string') throw quota();
+        if (!valDesc || 'get' in valDesc || typeof valDesc.value !== 'string') throw quota();
+        const key = keyDesc.value;
+        const value = valDesc.value;
+        if (key.length > limits.key || value.length > limits.value || keys.has(key)) throw quota();
+        keys.add(key);
+        cloned.push({ key, value });
       }
-      return admit({ operation: 'batch', replacements });
+      return admit({ operation: 'batch', replacements: cloned });
     },
     captureBarrier() {
       if (disposed || failedWrites || unknown) return Promise.reject(failure(unknown ? 'unknown' : 'failed', 'An app save was not confirmed.'));

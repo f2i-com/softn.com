@@ -66,6 +66,12 @@ export interface SingleConfig {
    * `"/blog/sandboxed-web.html"`), injected by the server from the requested URL.
    */
   initialPath?: string;
+  /**
+   * Optional signed Ed25519 commercial entitlement token for proprietary ZIPP
+   * runtime extensions (e.g. ZIPP-.NET, ZIPP-Flash, ZIPP-Android, ZIPP-iOS) on
+   * licensed self-hosted commercial deployments.
+   */
+  entitlementToken?: string;
 }
 export function localUrl(value: unknown, base: string): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 2048)
@@ -114,6 +120,7 @@ export function parseConfig(input: unknown, base: string): SingleConfig {
     'layout',
     'basePath',
     'initialPath',
+    'entitlementToken',
   ];
   if (
     Object.keys(c).some((k) => !keys.includes(k)) ||
@@ -171,6 +178,68 @@ export function parseConfig(input: unknown, base: string): SingleConfig {
     }
     initialPath = c.initialPath;
   }
+  let entitlementToken: string | undefined;
+  if (c.entitlementToken !== undefined) {
+    const isValidEnvelope = (obj: unknown): obj is Record<string, unknown> => {
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+      const rec = obj as Record<string, unknown>;
+      return (
+        rec.tokenVersion === 1 &&
+        rec.algorithm === 'Ed25519' &&
+        typeof rec.keyId === 'string' &&
+        rec.keyId.trim().length > 0 &&
+        typeof rec.payloadBase64Url === 'string' &&
+        rec.payloadBase64Url.length > 0 &&
+        typeof rec.signature === 'string' &&
+        rec.signature.length > 0
+      );
+    };
+    if (typeof c.entitlementToken === 'object' && c.entitlementToken !== null && !Array.isArray(c.entitlementToken)) {
+      if (!isValidEnvelope(c.entitlementToken)) {
+        throw Error('Invalid entitlement token');
+      }
+      const serialized = JSON.stringify(c.entitlementToken);
+      if (!serialized || serialized.length > 16384) {
+        throw Error('Invalid entitlement token');
+      }
+      entitlementToken = serialized;
+    } else if (typeof c.entitlementToken === 'string') {
+      const trimmed = c.entitlementToken.trim();
+      if (!trimmed || trimmed.length > 16384) {
+        throw Error('Invalid entitlement token');
+      }
+      if (trimmed.startsWith('{')) {
+        // Accept JSON-encoded EntitlementTokenEnvelope (compact or formatted with spaces/newlines),
+        // rejecting non-whitespace ASCII control characters and re-serializing compactly.
+        // eslint-disable-next-line no-control-regex
+        if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(trimmed)) {
+          throw Error('Invalid entitlement token');
+        }
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(trimmed);
+        } catch {
+          throw Error('Invalid entitlement token');
+        }
+        if (!isValidEnvelope(parsed)) {
+          throw Error('Invalid entitlement token');
+        }
+        const compact = JSON.stringify(parsed);
+        if (compact.length > 16384) {
+          throw Error('Invalid entitlement token');
+        }
+        entitlementToken = compact;
+      } else {
+        // eslint-disable-next-line no-control-regex
+        if (/[\x00-\x1f\x7f\s]/.test(trimmed)) {
+          throw Error('Invalid entitlement token');
+        }
+        entitlementToken = trimmed;
+      }
+    } else {
+      throw Error('Invalid entitlement token');
+    }
+  }
   return {
     version: 1,
     id: c.id,
@@ -187,6 +256,7 @@ export function parseConfig(input: unknown, base: string): SingleConfig {
     layout: (c.layout as SingleConfig['layout']) ?? 'app',
     ...(basePath !== undefined ? { basePath } : {}),
     ...(initialPath !== undefined ? { initialPath } : {}),
+    ...(entitlementToken !== undefined ? { entitlementToken } : {}),
   };
 }
 export function parsePermissions(value: unknown): PermissionConfig {

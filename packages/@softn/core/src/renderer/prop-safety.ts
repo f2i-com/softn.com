@@ -13,6 +13,7 @@ import {
   isRemoteUrl,
   isSafeUrl,
   isSafeSrcSet,
+  parseSrcSet,
   stripCssComments,
   DOCUMENT_NAMED_TAGS,
   OPENING_TAGS,
@@ -111,8 +112,7 @@ function isWithheldUrl(name: string, value: string, policy: EgressPolicy): boole
   const canonical = urlPropName(name);
   if (canonical === 'href') return policy.consentPending === true && isRemoteUrl(value);
   if (canonical === 'srcset') {
-    for (const candidate of value.split(',')) {
-      const url = candidate.trim().split(/\s+/)[0] ?? '';
+    for (const { url } of parseSrcSet(value)) {
       if (url && isHostRootOrTraversalPath(url)) return true;
     }
     return !describeSrcSetEgress(value, policy).allowed;
@@ -254,14 +254,10 @@ function judgedUrl(
   if (policy !== null && assetResolver && !isNavProp) {
     if (canonical === 'srcset') {
       const kept: string[] = [];
-      for (const rawCandidate of text.split(',')) {
-        const trimmed = rawCandidate.trim();
-        if (!trimmed) continue;
-        const spaceIdx = trimmed.search(/\s/);
-        const urlPart = spaceIdx < 0 ? trimmed : trimmed.slice(0, spaceIdx);
-        const descriptor = spaceIdx < 0 ? '' : trimmed.slice(spaceIdx);
+      for (const { url: urlPart, descriptor: rawDesc } of parseSrcSet(text)) {
+        const descriptor = rawDesc ? ` ${rawDesc}` : '';
         if (!isRelativeOrRootUrl(urlPart)) {
-          kept.push(trimmed);
+          kept.push(`${urlPart}${descriptor}`);
           continue;
         }
         const bPath = bundlePathOf(urlPart);

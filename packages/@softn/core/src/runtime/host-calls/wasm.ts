@@ -319,9 +319,15 @@ export class AppWasm {
         if (controller.signal.aborted && !this.gate.disposed()) throw new Error(`${source.url} took longer than ${FETCH_TIMEOUT_MS / 1000} seconds`);
         throw new Error(`${source.url} could not be fetched (a module is not fetched through a redirect): ${error instanceof Error ? error.message : String(error)}`);
       }
-      if (!response.ok) throw new Error(`${source.url} answered ${response.status}`);
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error(`${source.url} answered ${response.status}`);
+      }
       const declared = Number(response.headers.get('content-length'));
-      if (Number.isFinite(declared) && declared > MAX_MODULE_BYTES) throw new Error(`${source.url} is larger than the 64 MB a module may be`);
+      if (Number.isFinite(declared) && declared > MAX_MODULE_BYTES) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error(`${source.url} is larger than the 64 MB a module may be`);
+      }
       const reader = response.body?.getReader();
       if (!reader) {
         const bytes = new Uint8Array(await response.arrayBuffer());
@@ -332,15 +338,20 @@ export class AppWasm {
       }
       const chunks: Uint8Array[] = [];
       let size = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.length;
-        if (size > MAX_MODULE_BYTES) {
-          controller.abort();
-          throw new Error(`${source.url} is larger than the 64 MB a module may be`);
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.length;
+          if (size > MAX_MODULE_BYTES) {
+            controller.abort();
+            void reader.cancel().catch(() => {});
+            throw new Error(`${source.url} is larger than the 64 MB a module may be`);
+          }
+          chunks.push(value);
         }
-        chunks.push(value);
+      } finally {
+        reader.releaseLock();
       }
       const bytes = new Uint8Array(size);
       let at = 0;

@@ -39,8 +39,11 @@ function softn_ip_ranges(mixed $list): array {
         if(!is_string($entry))continue;
         $entry=trim($entry);$bits=null;
         if(str_contains($entry,'/')){[$entry,$suffix]=explode('/',$entry,2);if(!preg_match('/^\d{1,3}$/',$suffix))continue;$bits=(int)$suffix;}
+        $rawEntry=$entry;
         $ip=softn_ip_normalize($entry);if($ip===null)continue;
-        $packed=inet_pton($ip);$width=strlen($packed)*8;$bits??=$width;
+        $packed=inet_pton($ip);$width=strlen($packed)*8;
+        if($bits!==null&&$width===32&&str_contains($rawEntry,':')&&$bits>=96&&$bits<=128){$bits-=96;}
+        $bits??=$width;
         if($bits<0||$bits>$width)continue;
         $out[]=[$packed,$bits];
     }

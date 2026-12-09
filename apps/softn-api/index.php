@@ -55,17 +55,24 @@ header('X-Content-Type-Options: nosniff');
 function cors_headers(): void
 {
     $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
-    $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
-    $path = is_string($path) ? rawurldecode($path) : '/';
-    $path = '/' . trim(preg_replace('#^/api(?=/|$)#', '', $path) ?? $path, '/');
+    $path = Request::normalizedApiPath();
     // A preflight is about the method it asks for, not about OPTIONS.
     $asked = $method === 'OPTIONS' ? strtoupper($_SERVER['HTTP_ACCESS_CONTROL_REQUEST_METHOD'] ?? 'GET') : $method;
     $origin = $_SERVER['HTTP_ORIGIN'] ?? null;
-    if (!Cors::restricted($asked, $path)) {
+    $restricted = Cors::restricted($asked, $path);
+    $originAllowed = is_string($origin) && Cors::allowed($origin, Cors::requestOrigin());
+    if (!$restricted) {
+        if (is_string($origin) && !$originAllowed && $method !== 'OPTIONS') {
+            if (isset($_SERVER['HTTP_X_EDIT_KEY']) || isset($_SERVER['HTTP_X_ADMIN_KEY'])) {
+                header('Vary: Origin');
+                Response::json(['ok' => false, 'error' => 'Key headers are accepted from the site\'s own origin only.'], 403)->send();
+                exit;
+            }
+        }
         header('Access-Control-Allow-Origin: *');
     } elseif (is_string($origin)) {
         header('Vary: Origin');
-        if (!Cors::allowed($origin, Cors::requestOrigin())) {
+        if (!$originAllowed) {
             Response::json(['ok' => false, 'error' => 'This route answers the site\'s own origin only. List another in allowedOrigins in data/config.json.'], 403)->send();
             exit;
         }
@@ -80,8 +87,12 @@ function cors_headers(): void
     header('Access-Control-Allow-Methods: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
     // If-None-Match is not CORS-safelisted: without it here a page on another
     // origin revalidating a bundle is refused at the preflight and downloads the
-    // archive every time.
-    header('Access-Control-Allow-Headers: Content-Type, If-None-Match, X-Edit-Key, X-Admin-Key, X-Visitor-Token');
+    // archive every time. Only advertise privileged key headers on restricted
+    // routes or to allowed origins so foreign origins cannot probe them on open GETs.
+    $allowHeaders = ($restricted || !is_string($origin) || $originAllowed)
+        ? 'Content-Type, If-None-Match, X-Edit-Key, X-Admin-Key, X-Visitor-Token'
+        : 'Content-Type, If-None-Match, X-Visitor-Token';
+    header('Access-Control-Allow-Headers: ' . $allowHeaders);
     // The same page sees only the safelisted response headers unless the rest are
     // exposed: the ETag it revalidates with, the filename a download carries, the
     // wait a rate limit names.
@@ -164,9 +175,8 @@ try {
 
     // A browser navigation to /apps, /publish, /app/<slug>, /play/<slug>, or
     // /sitemap-apps.xml lands here through the rewrite in .htaccess / router.php.
-    $pagePath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
-    if (is_string($pagePath)) {
-        $decodedPage = rawurldecode($pagePath);
+    $decodedPage = Request::rawDecodedPath();
+    if ($decodedPage !== '') {
         $pageRes = null;
         $isPageHit = false;
         if (preg_match('#^/apps/?$#', $decodedPage)) {
@@ -255,9 +265,7 @@ try {
  */
 function is_page_request(): bool
 {
-    $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
-    if (!is_string($path)) return false;
-    $decoded = rawurldecode($path);
+    $decoded = Request::rawDecodedPath();
     return preg_match('#^(?:(?:/api/page)?/(?:app/[^/]+/?|play/(?!assets(?:/|$))[^/]+(?:/.*)?)|/(?:apps|publish)/?)$#', $decoded) === 1
         || $decoded === '/sitemap-apps.xml';
 }

@@ -427,7 +427,7 @@ export function Toast({
       >
         <div style={toastContentStyle}>
           <span style={iconStyle} aria-hidden="true">
-            {icons[variant]}
+            {choice(icons, variant, 'info')}
           </span>
           <div style={contentStyle}>
             {title && <div style={titleStyle}>{title}</div>}

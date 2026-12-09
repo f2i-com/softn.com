@@ -8,6 +8,8 @@ const here=dirname(fileURLToPath(import.meta.url));
 const {unzipSync}=await import(pathToFileURL(resolve(here,'../../node_modules/fflate/esm/index.mjs')));
 const {writeArchive}=await import(pathToFileURL(resolve(here,'../../scripts/lib/archive.mjs')));
 const {pruneHostedRuntimeEntries}=await import(pathToFileURL(resolve(here,'../../scripts/build/prune-hosted-runtime.mjs')));
+const {extensionsProfileEnabled}=await import(pathToFileURL(resolve(here,'../../scripts/build/container-runtime-assets.mjs')));
+const {checkStagedExtensions}=await import(pathToFileURL(resolve(here,'../../packages/@softn/container/scripts/sync-extension-assets.mjs')));
 const sha=b=>createHash('sha256').update(b).digest('hex');
 export function deploymentConfig(manifest,clientBytes,permissionMode='prompt',hasBackend=Boolean(manifest.backend)) {
   if(!['prompt','preapproved'].includes(permissionMode))throw new Error('Invalid permission mode');
@@ -130,17 +132,25 @@ function bakeAppSeoHtml(htmlBuf,manifest,clientFiles) {
   }
   return Buffer.from(html,'utf8');
 }
-export function packagePhp({runtime,bundle,client,nodeDir,wasmDir,containerEnginesDir,notices,out,operator,readme,template=false,templateClient=false,permissionMode='prompt',websocketDir,htaccess,privateDir,startHere,serveGuide,explainer,runnerDir}) {
+export function packagePhp({runtime,bundle,client,nodeDir,wasmDir,containerEnginesDir,notices,out,operator,readme,template=false,templateClient=false,permissionMode='prompt',websocketDir,htaccess,privateDir,startHere,serveGuide,explainer,runnerDir,allowExtensions=(process.argv.includes('--with-extensions')||extensionsProfileEnabled()),requireExtensions=process.argv.includes('--with-extensions')}) {
   if(privateDir&&(!template||!templateClient||!htaccess||!startHere||!serveGuide))throw new Error('The private variant is a template with its own htaccess and guides');
   const entries={};
   const add=(name,file)=>{entries[name]=readFileSync(file);};
+  const EXT_DIR_RE=/(?:^|\/)container-runtime\/[0-9a-f]{12}\/extensions\/?$/;
+  const stagedExtDirs=new Set();
   function tree(dir,prefix,skip=[]) {
     const items=readdirSync(dir,{withFileTypes:true}).sort((a,b)=>(a.name<b.name?-1:a.name>b.name?1:0));
     for(const item of items) {
       if(skip.includes(item.name)||item.name.endsWith('.map'))continue;
       if(item.isSymbolicLink())throw new Error('Package input contains symlink');
       const file=join(dir,item.name),name=prefix+item.name;
-      if(item.isDirectory())tree(file,name+'/',skip);else if(item.isFile())add(name,file);
+      if(item.isDirectory()){
+        if(EXT_DIR_RE.test(name)){
+          if(!allowExtensions)continue;
+          stagedExtDirs.add(file);
+        }
+        tree(file,name+'/',skip);
+      }else if(item.isFile())add(name,file);
     }
   }
   // The served variant's page is index.php rendered from private/shell.html; a
@@ -148,6 +158,19 @@ export function packagePhp({runtime,bundle,client,nodeDir,wasmDir,containerEngin
   // A packaged single-app dist carries its own README.md (the static archive's
   // explainer); this archive has its own front door, so that one stays out.
   tree(runtime,'webroot/',['app.softn','runtime.config.json','.htaccess','PREVIEW-BUILD.json','.vite','README.md','DEPLOYMENT.md','THIRD-PARTY-INVENTORY.json',...(privateDir?['index.html']:[])]);
+  const webrootKeys=Object.keys(entries);
+  const hasExtFiles=webrootKeys.some((k)=>/(?:^|\/)container-runtime\/[0-9a-f]{12}\/extensions\//.test(k));
+  if(requireExtensions&&!hasExtFiles){throw new Error('--with-extensions was requested, but the runtime input contains no staged extension packs. Rebuild with SOFTN_WITH_EXTENSIONS=1 first.');}
+  if(hasExtFiles){
+    if(!webrootKeys.some((k)=>/(?:^|\/)container-runtime\/[0-9a-f]{12}\/extensions\/LICENSE-RUNTIMES\.txt$/.test(k))){throw new Error('Proprietary runtime extensions require extensions/LICENSE-RUNTIMES.txt in the packaged archive.');}
+    const lockPath=join(here,'../../extensions.lock.json');
+    if(existsSync(lockPath)){
+      for(const extDir of stagedExtDirs){
+        const res=checkStagedExtensions(extDir,lockPath,{allowPrecompressedTwins:true});
+        if(!res.ok)throw new Error(`Staged extension verification failed for ${extDir}:\n- ${res.errors.join('\n- ')}`);
+      }
+    }
+  }
   if(privateDir){for(const name of ['index.php','softn-serve.php'])if(!entries['webroot/'+name])throw new Error('Served runtime missing '+name);}
   else if(!entries['webroot/index.html'])throw new Error('Runtime page missing');
   // Populate webroot notices directly when the standalone build did not copy them into dist/.

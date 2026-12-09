@@ -159,7 +159,7 @@ function softn_setup_checks(string $root, ?int $migrationDeadline=null): array {
         // rewind(), not an offset to stream_get_contents(): PHP thinks it is
         // still at 0, where the child has moved the file's one position on.
         if($errors){rewind($errors);$said=(string)stream_get_contents($errors,65536);fclose($errors);}
-        else $said=(string)stream_get_contents($pipes[2],65536);
+        else {$said=(string)stream_get_contents($pipes[2],65536);fclose($pipes[2]);}
         return ['code'=>proc_close($process),'out'=>(string)$out,'said'=>softn_log_lines($said)];
     };
     // The runner every request will start: softn-runner, where the backend
@@ -214,6 +214,10 @@ function softn_setup_checks(string $root, ?int $migrationDeadline=null): array {
         $check=$run([$runner['binary'],'--check-lockdown']);
         foreach(softn_lockdown_report($check===null?null:json_decode($check['out'],true)) as $line)echo $line."\n";
     }
-    elseif(is_file($root.'/bin/'.SOFTN_RUNNER_BINARY))echo 'Requests run on Node (bin/node and runner.mjs), not on softn-runner: '.($hooks?'a request hook is enabled in private/config.json, and only Node runs one.':(is_array($settings)&&($settings['runner']??null)==='node'?'"runner" is "node" in private/config.json.':'this server is not Linux x86-64, which softn-runner is built for.'))."\n";
+    elseif(is_file($root.'/bin/'.SOFTN_RUNNER_BINARY)){
+        $appManifest=json_decode((string)@file_get_contents($root.'/app/manifest.json'),true);
+        $isContainerApp=is_array($appManifest)&&function_exists('softn_is_container_manifest')&&softn_is_container_manifest($appManifest);
+        echo 'Requests run on Node (bin/node and runner.mjs), not on softn-runner: '.($hooks?'a request hook is enabled in private/config.json, and only Node runs one.':($isContainerApp?'the installed application uses a v2 container manifest, which runs on Node.':(is_array($settings)&&($settings['runner']??null)==='node'?'"runner" is "node" in private/config.json.':'this server is not Linux x86-64, which softn-runner is built for.')))."\n";
+    }
     return $problems;
 }

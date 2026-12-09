@@ -36,8 +36,11 @@ const serverUrl = () => '/';
 
 export function navigate(to: string, replace = false): void {
   const url = new URL(to, window.location.origin);
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return;
+  }
   if (url.origin !== window.location.origin) {
-    window.location.assign(to);
+    window.location.assign(url.href);
     return;
   }
   if (replace) window.history.replaceState({}, '', url.pathname + url.search + url.hash);

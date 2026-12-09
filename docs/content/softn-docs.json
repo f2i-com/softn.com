@@ -60,7 +60,7 @@
     ]
   },
   "review": {
-    "reviewedAt": "2026-11-21",
+    "reviewedAt": "2026-12-09",
     "status": "checked-against-repository-source",
     "repositories": [
       {
@@ -70,14 +70,14 @@
       },
       {
         "url": "https://github.com/f2i-com/zipp.org",
-        "ref": "v0.0.37",
-        "commit": "a5c9ef93a71cbb3f3a060ed448bdc39870de4b3e"
+        "ref": "v0.0.48",
+        "commit": "f229409374e4beab961f139ebf79d2262b1ae05c"
       }
     ],
     "limitations": [
       "The edition of 25 September 2026 was compared in full with the softn.com working tree at commit 9ac48624ef62db7cc38fbb314865e1b64eaaee7c, with uncommitted changes. Builder and Studio were still changing then; their labels describe that working tree.",
       "Pages revised since then, as their updatedAt dates show, were checked against the source of that date. On 27 October 2026 the statements a review against the code had found untrue or missing were corrected against the dev branch at the softn.com commit named above, with uncommitted changes. The guides were not compared in full again.",
-      "The ZIPP commit is the source revision recorded in the installed engine’s SOURCE.json for release v0.0.37. ZIPP’s own source was not inspected.",
+      "The ZIPP commit is the source revision recorded in the installed engine’s SOURCE.json for release v0.0.48. ZIPP’s own source was not inspected.",
       "Code samples follow the syntax the current parser and composer accept but were not each executed. Fieldnotes and examples/torch-trainer are the runnable references.",
       "ZIPP’s website pages (Python, WebAssembly, architecture) were last read on 15 September 2026 and were not re-read for this edition.",
       "The hosting guides cover the repository’s packaging scripts, deployment guides and local host behavior. Production deployments depend on the operator’s configuration.",
@@ -222,7 +222,7 @@
       "kind": "repository-source",
       "reviewedAt": "2026-11-19",
       "retrieval": "retrieved",
-      "notes": "Workspace layout, root scripts and the Node engine requirement (>=24.19.0). SoftN v0.0.57 uses ZIPP v0.0.45."
+      "notes": "Workspace layout, root scripts and the Node engine requirement (>=24.19.0). SoftN v0.0.57 uses ZIPP v0.0.48."
     },
     {
       "id": "zipp-wasm",
@@ -258,7 +258,7 @@
       "kind": "repository-documentation",
       "reviewedAt": "2026-11-19",
       "retrieval": "retrieved",
-      "notes": "The authoritative description of the engine SoftN ships (ZIPP v0.0.37, its javascript-python-base engine, with the torch package loaded on demand), the Python app contract, torch and the engine variants."
+      "notes": "The authoritative description of the engine SoftN ships (ZIPP v0.0.48, its javascript-python-base engine, with the torch package loaded on demand), the Python app contract, torch and the engine variants."
     },
     {
       "id": "softn-core-source",
@@ -516,7 +516,7 @@
             },
             {
               "type": "paragraph",
-              "text": "This edition was checked against the SoftN repository source on 25 September 2026 (SoftN 0.0.15, ZIPP v0.0.21). Pages changed since then show their own date, and the engine they describe is ZIPP v0.0.37, the engine SoftN ships."
+              "text": "This edition was checked against the SoftN repository source on 25 September 2026 (SoftN 0.0.15, ZIPP v0.0.21). Pages changed since then show their own date, and the engine they describe is ZIPP v0.0.48, the engine SoftN ships."
             }
           ]
         }
@@ -727,7 +727,7 @@
             },
             {
               "type": "paragraph",
-              "text": "The browser engine, ZIPP v0.0.37, is not committed. The first `npm run build:packages` installs it from the ZIPP release and verifies its checksums, so a fresh clone needs network access once. `npm run fetch:zipp` installs it by hand; `npm run fetch:zipp -- --check` re-verifies an install offline."
+              "text": "The browser engine, ZIPP v0.0.48, is not committed. The first `npm run build:packages` installs it from the ZIPP release and verifies its checksums, so a fresh clone needs network access once. `npm run fetch:zipp` installs it by hand; `npm run fetch:zipp -- --check` re-verifies an install offline."
             },
             {
               "type": "paragraph",
@@ -1302,7 +1302,7 @@
                 "A `.py` file needs a Python module name: letters, digits and underscores. Reserved module names are refused, with the reason: `softn`, `torch`, `json`, `math` and anything starting `__softn`.",
                 "Two `.py` files with the same name in different folders are refused, because Python imports by module name.",
                 "Moving a file or renaming a folder rewrites every `<logic src>` that pointed at it.",
-                "Add a picture or file, in Files, puts a file of yours in the app, and Image and Avatar offer Add… beside their list of the app’s pictures. One file can be 50 MB at most. A picture can be replaced in place, keeping its name.",
+                "Add a picture or file, in Files, puts a file of yours in the app, and Image and Avatar offer Add… beside their list of the app’s pictures. One file can be 64 MB at most. A picture can be replaced in place, keeping its name.",
                 "Renaming a picture or file rewrites every quoted path to it in the pages and the logic, `asset(\"…\")` included, as one Undo step. Deleting one names the pages that use it first.",
                 "A logic file created without an extension gets the project’s: `.py` or `.logic`."
               ]
@@ -1667,7 +1667,7 @@
               "ordered": false,
               "items": [
                 "Nothing is overwritten: a second `logo.png` becomes `logo-2.png`.",
-                "One file can be 50 MB at most; an app, 200 MB and 10,000 files.",
+                "One file can be 64 MB at most; an app, 200 MB and 10,000 files.",
                 "Renaming or moving a file rewrites what refers to it in the same step, the manifest’s main page included. `manifest.json` and `permission.json` keep their names and places.",
                 "Each action is one named step in History, and Undo takes it back. Opening or importing a project is not a step, so Undo straight after it removes nothing.",
                 "While the AI is working, the panel does not write: its actions wait for the run to end or be stopped."
@@ -2064,8 +2064,8 @@
             {
               "type": "code",
               "language": "html",
-              "code": "<!-- permission.json: { \"permissions\": { \"net\": { \"enabled\": true, \"allowed_hosts\": [\"www.youtube.com\"] } } } -->\n<iframe src=\"https://www.youtube.com/embed/VIDEO_ID\" width=\"560\" height=\"315\" title=\"A video\"\n  allow=\"autoplay; encrypted-media; picture-in-picture; fullscreen\" allowfullscreen></iframe>\n\n<!-- An app of the app's own: widgets/clock.softn is a file in this app's archive. -->\n<softn-app src=\"widgets/clock.softn\" style=\"display:block; height:240px\"></softn-app>",
-              "caption": "A video in a frame, and an app nested in the page. VIDEO_ID is a placeholder."
+              "code": "<!-- permission.json: { \"permissions\": { \"net\": { \"enabled\": true, \"allowed_hosts\": [\"www.youtube.com\"] } } } -->\n<iframe src=\"https://www.youtube.com/embed/VIDEO_ID\" width=\"560\" height=\"315\" title=\"A video\"\n  allow=\"autoplay; encrypted-media; picture-in-picture; fullscreen\" allowfullscreen></iframe>\n\n<!-- Another SoftN app inside this app's archive: -->\n<softn-app src=\"widgets/clock.softn\" style=\"display:block; height:240px\"></softn-app>\n\n<!-- Direct archive-local binaries (e.g. a Flash arcade embedding .swf files): -->\n<softn-app src=\"games/vector_clock.swf\" width=\"600\" height=\"450\"></softn-app>\n<embed src=\"games/as3_particles.swf\" type=\"application/x-shockwave-flash\" width=\"600\" height=\"450\">",
+              "caption": "A video in a frame, a nested .softn app, and archive-local Flash .swf embeds. VIDEO_ID is a placeholder."
             },
             {
               "type": "definitions",
@@ -2076,15 +2076,95 @@
                 },
                 {
                   "term": "`<softn-app src>`",
-                  "description": "Runs a `.softn` or `.zip` archive that is a file of the app's own (a web app, with an HTML page as its entry), in a box in the page. `src` is a path in the archive, never an address. The nested app runs apart from the app around it, in a Worker and engine of its own, and neither can read the other's page. It keeps nothing between visits: what it stores (`localStorage`, IndexedDB, its database) lasts as long as the page is open, and is a share of what an app may keep. Keep what must last in the outer app. It asks the person for nothing: of what it declares in its own `permission.json`, it is allowed what the outer app declared and the person allowed, on the outer app's terms (its `allowed_hosts`, not the nested app's). A file it offers to save is asked about in the outer app's own bar. Its `softn.backend.call` is answered `{ error: \"This app has no connected backend.\" }`: what a host answers for an app (FormLogic's wallet, say) is the outer app's to ask for. `initial-path` names where it starts. Give the element a height. A page nests at most 8 apps at once, apps nest three deep, and an app holds at most 16 nested apps at every depth together; an app whose box is changed again and again is started no more than 24 times in ten seconds."
+                  "description": "Runs either a nested `.softn`/`.zip` archive, a host-registered `softn-artifact:<id>` dynamic preview, or a direct archive-local guest binary (`.swf`, `.zbc`, `.exe`, `.dll`, `.apk`, `.dex`, `.jar`, `.ipa`, `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.mdb`, `.accdb`, `.bas`, `.cls`, `.vba`, `.pbip.zip`, `.bi.json` — verified by structural signature before booting) carried among the app's own frontend files. `src` is always a path inside the archive, never a remote URL. Each embedded app runs in its own closed ShadowRoot and dedicated Web Worker; embedded extension apps reuse the outer container's single shared `ExtensionRuntimeRegistry` so `catalogue.json` and the adapter module load once even across a page with many games. Storage is ephemeral (`persistStorage: false`). Direct binary embeds run with strict default-deny permissions (`{}`), while nested `.softn` archives receive only the intersection of what the outer app declared and the person allowed. Save prompts and proprietary runtime Licence v1.0 prompts are hoisted into the outer container's trusted frame (never clipped or clickjacked inside a tiny nested box). Composed keyboard and pointer events inside a nested `<softn-app>` stay isolated from the outer page. Give the element a height (or numeric `width`/`height` attributes). A page nests at most 8 apps at once, apps nest three deep, and an app holds at most 16 nested apps across the tree (24 starts per 10 seconds)."
+                },
+                {
+                  "term": "Legacy `<embed>` and `<object>` (`.swf` / `.zbc`)",
+                  "description": "For archive-local Flash files, static and dynamic `<embed src=\"games/foo.swf\">` and `<object data=\"games/foo.swf\">` (including `<param name=\"movie\">`) are automatically rewritten into host-managed, closed-ShadowRoot `<softn-app>` boxes powered by the container's verified `zipp-flash` runtime. SoftN never mounts a real browser `<embed>` or `<object>` element; unsafe attributes (`allowscriptaccess`, `allownetworking`, `codebase`, `classid`), remote URLs, and non-Flash targets stay stripped."
                 }
               ]
             },
             {
               "type": "callout",
               "tone": "note",
-              "title": "Where frames are shown",
-              "text": "Frames are shown where an app runs in a browser: the SoftN web runtime and an app hosted on its own website. An app hosted on FormLogic, and an app opened in the desktop apps, shows none: those pages are kept to their own files. A site that embeds apps with the container itself shows none unless it turns them on (`frames: 'allow'`). Nested apps run wherever the app's archive is opened whole. An app hosted on FormLogic nests them from the SoftN release after v0.0.52, once FormLogic runs it: FormLogic keeps a `.softn` only among the app's media, under `assets/`, so a page hosted there names it by that path (`<softn-app src=\"/assets/widgets/clock.softn\">`), which works wherever else the app is opened too."
+              "title": "Where frames and nested apps run",
+              "text": "Frames are shown where an app runs in a browser: the SoftN web runtime and an app hosted on its own website. An app hosted on FormLogic, and an app opened in the desktop apps, shows none: those pages are kept to their own files. A site that embeds apps with the container itself shows none unless it turns them on (`frames: 'allow'`). Nested apps run wherever the app's archive is opened whole (including dynamic `apps.preview()` artifacts registered via `softn:apps`). On FormLogic, keep nested `.softn` archives or `.swf` files under `assets/` so relative or `/assets/...` paths work consistently across FormLogic and local runtimes."
+            }
+          ]
+        },
+        {
+          "id": "runtime-extensions",
+          "title": "Optional ZIPP Runtime Extensions (.NET, Flash, Android, iOS, Office, BI)",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "Alongside its Apache-2.0 core engines, `@softn/container` supports six optional, Ed25519-signed sibling WebAssembly runtime extensions distributed from `https://github.com/f2i-com/zipp-extensions` and pinned in `extensions.lock.json`. Default core builds stage zero proprietary binaries and make zero extension network requests when running ordinary web or `.ui` apps."
+            },
+            {
+              "type": "table",
+              "caption": "Optional ZIPP Runtime Extensions supported by @softn/container.",
+              "columns": [
+                "Runtime ID",
+                "Release Tag",
+                "Execution Model",
+                "Formats & Scope"
+              ],
+              "rows": [
+                [
+                  "`zipp-dotnet`",
+                  "`dotnet-v0.0.2`",
+                  "`dedicated-worker`",
+                  "Managed .NET WinForms / CIL (`.exe`, `.dll`) plus lazy Classic VB6 submodule (`optionalModules: [\"vb6\"]`). Native non-CLR Windows executables are rejected."
+                ],
+                [
+                  "`zipp-flash`",
+                  "`flash-v0.0.3`",
+                  "`worker-with-canvas-host`",
+                  "Player-only Adobe Flash AVM1/AVM2 `.swf` and `.zbc` runtime transferring binary DrawLists to a zero-WASM Canvas 2D host. Authoring IDE & decompiler excluded."
+                ],
+                [
+                  "`zipp-android`",
+                  "`android-v0.0.2`",
+                  "`worker-with-canvas-host`",
+                  "Dedicated-Worker `.apk`, `.dex`, and `.jar` runtime (internal `zipp-vm` `v0.0.48`)."
+                ],
+                [
+                  "`zipp-ios`",
+                  "`ios-v0.0.1` (experimental)",
+                  "`dedicated-worker`",
+                  "Research runtime for authorised, unencrypted ARM64 `.ipa` and Mach-O binaries only. Requires host `allowExperimental: true`; encrypted App Store IPAs are refused."
+                ],
+                [
+                  "`zipp-office`",
+                  "`office-v0.0.1`",
+                  "`dedicated-worker`",
+                  "Clean-room VBA (`vba-source`, `vba-project`, `vba-project-bin`), lazy Access (`access-bundle`, `.mdb`, `.accdb` on XDB SQLite), and lazy Excel (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`) runtimes. Password-encrypted Office files are refused."
+                ],
+                [
+                  "`zipp-bi`",
+                  "`bi-v0.0.1`",
+                  "`dedicated-worker`",
+                  "Clean-room analytics runtime for PBIP/PBIR/TMDL (`pbip-zip`) and FormLogic native dashboards (`bi-native`) with DAX, Power Query M, and XSS-safe SVG visuals (`.pbix`/`.pbit` inspect-only)."
+                ]
+              ]
+            },
+            {
+              "type": "code",
+              "language": "sh",
+              "code": "# Download, verify Ed25519 signatures, and stage all 6 published packs locally\nnpm run sync:extensions\n\n# Or rebuild @softn/container with verified proprietary extensions automatically staged\nSOFTN_WITH_EXTENSIONS=1 npm run build -w @softn/container\n\n# Verify staged digests offline, or clean back to a core-only Apache-2.0 tree\nnpm run sync:extensions:check\nnpm run sync:extensions:clean",
+              "caption": "Staging verified extension packs into the gitignored dist/runtime/extensions/ folder."
+            },
+            {
+              "type": "code",
+              "language": "json",
+              "code": "{\n  \"engine\": 2,\n  \"name\": \"Flash Vector Clock\",\n  \"version\": \"1.0.0\",\n  \"main\": \"app/vector_clock.swf\",\n  \"applicationRuntime\": {\n    \"id\": \"zipp-flash\",\n    \"adapterApiVersion\": 1,\n    \"entry\": \"app/vector_clock.swf\",\n    \"format\": \"swf\"\n  }\n}",
+              "caption": "Minimal manifest.json for a standalone runtime extension .softn container."
+            },
+            {
+              "type": "callout",
+              "tone": "note",
+              "title": "Licensing separation (Apache-2.0 Core vs Proprietary Runtime Extensions v1.0)",
+              "text": "SoftN Core, ZIPP Core, and the integration layer in `@softn/container` remain Apache-2.0 and free for commercial and non-commercial use. The compiled runtime extension WASM packs (`zipp-dotnet`, `zipp-flash`, `zipp-android`, `zipp-ios`, `zipp-office`, `zipp-bi`) are proprietary to Website Live Pty Ltd (ABN 71 656 677 280, ACN 656 677 280, https://f2i.com) under `LicenseRef-ZIPP-Runtime-Proprietary` v1.0 (effective 2026-12-09). Free for personal, educational, and non-commercial development and testing in official SoftN and OAIY distributions, plus a single organisation-wide 30-day non-production technical evaluation. Ongoing commercial development, any commercial use outside evaluation scope, and all public or production hosting (commercial or non-commercial — including hosted Flash arcades), self-hosting, OEM embedding, or redistribution require an appropriate licence via https://formlogic.com (whose paid deployments cover authorised end users under Section 6.1). Your own apps, source code, and data remain yours without royalties. See `docs/engineering/ZIPP_EXTENSIONS.md` for details."
             }
           ]
         },
@@ -3150,7 +3230,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "SoftN v0.0.57 ships ZIPP v0.0.45. Its full `javascript-python-base` engine contains JavaScript and Python in one WebAssembly module (7.75 MB, about 1.86 MB with Brotli) loaded on demand, while web starters run on ZIPP Lite (~781 kB with Brotli). ZIPP’s verified torch package is installed beside it and loaded only for apps that declare torch. Neither is committed to the repository. `npm run fetch:zipp`, and the build and test scripts when it is missing, install the release named by the `zipp-vm` tag in `apps/softn-host-rust/Cargo.toml`, check it against that release’s SHA256SUMS and record its provenance in SOURCE.json."
+              "text": "SoftN v0.0.57 ships ZIPP v0.0.48. Its full `javascript-python-base` engine contains JavaScript and Python in one WebAssembly module (7.75 MB, about 1.86 MB with Brotli) loaded on demand, while web starters run on ZIPP Lite (~781 kB with Brotli). ZIPP’s verified torch package is installed beside it and loaded only for apps that declare torch. Neither is committed to the repository. `npm run fetch:zipp`, and the build and test scripts when it is missing, install the release named by the `zipp-vm` tag in `apps/softn-host-rust/Cargo.toml`, check it against that release’s SHA256SUMS and record its provenance in SOURCE.json."
             },
             {
               "type": "paragraph",
@@ -4787,7 +4867,7 @@
                 "Run it from a terminal: `blender film.blend --background --python softn_export.py -- film.glb`. Beside `film.glb` it writes the world’s panorama (`film.hdr`), for `environment={{ url: \"assets/film.hdr\" }}`, and `film.softn.json`, the same record for an app that wants it before the model has loaded.",
                 "Materials are Blender’s Principled BSDF: colour, metal, roughness, normal, emission, clearcoat and glass all come across. Anything made of procedural nodes is baked to pictures first.",
                 "A lamp’s strength comes across as Blender’s number when the export’s lighting mode is Unitless, which the script sets. Blender’s default mode writes numbers 683 times larger, for a renderer with a camera’s exposure: `lights: { intensity: 1 / 683 }` brings such a file back.",
-                "Compression: tick Meshopt, not Draco, which this runtime does not read. A file may be up to 32 MB in SoftN Web.",
+                "Compression: tick Meshopt, not Draco, which this runtime does not read. A file may be up to 64 MB in SoftN Web.",
                 "Set the scene’s tone mapping to Blender’s: its default view transform is AgX, which is `toneMapping=\"agx\"`, and an exposure of one stop in Blender is `toneMappingExposure={2}`."
               ]
             }
@@ -7101,7 +7181,7 @@
       "groupId": "help",
       "seo": {
         "title": "Develop SoftN from source | SoftN Docs",
-        "description": "Develop SoftN from source: Node.js 24.19 or newer, npm workspaces, the root scripts, the ZIPP v0.0.37 engine installed by fetch:zipp, tests, and editing these guides."
+        "description": "Develop SoftN from source: Node.js 24.19 or newer, npm workspaces, the root scripts, the ZIPP v0.0.48 engine installed by fetch:zipp, tests, and editing these guides."
       },
       "updatedAt": "2026-11-21",
       "sourceIds": [
@@ -7192,7 +7272,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "The engine is not committed. `packages/@softn/core/wasm-zipp` is installed from the ZIPP release that the `zipp-vm` tag in `apps/softn-host-rust/Cargo.toml` names, today v0.0.37, and verified against that release’s SHA256SUMS, so a browser build needs no Rust toolchain. The build, test, typecheck and licence scripts install it when it is missing, and `SOURCE.json` records its provenance and checksums. Offline, point `ZIPP_RELEASE_DIR` at a folder holding the release files."
+              "text": "The engine is not committed. `packages/@softn/core/wasm-zipp` is installed from the ZIPP release that the `zipp-vm` tag in `apps/softn-host-rust/Cargo.toml` names, today v0.0.48, and verified against that release’s SHA256SUMS, so a browser build needs no Rust toolchain. The build, test, typecheck and licence scripts install it when it is missing, and `SOURCE.json` records its provenance and checksums. Offline, point `ZIPP_RELEASE_DIR` at a folder holding the release files."
             },
             {
               "type": "paragraph",
@@ -7605,7 +7685,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Yes, under the Apache-2.0 licence. When redistributing a complete app or deployment, also review its assets, dependencies and notices, which may have their own terms."
+              "text": "SoftN Core, ZIPP Core, and the container integration SDK are open source under the Apache-2.0 licence (free for commercial and non-commercial use; default core builds include zero proprietary binaries). Optional sibling compiled WebAssembly runtime extensions (`zipp-dotnet` + VB6, `zipp-flash`, `zipp-android`, `zipp-office`, `zipp-bi`, and experimental `zipp-ios`, distributed at `https://github.com/f2i-com/zipp-extensions`) are separately licensed by Website Live Pty Ltd (ABN 71 656 677 280, ACN 656 677 280, https://f2i.com) under `LicenseRef-ZIPP-Runtime-Proprietary` v1.0: free for non-commercial development and testing in official SoftN and OAIY distributions, plus a single 30-day organisation-wide non-production technical evaluation, while commercial use and all public or production hosting require an appropriate licence via https://formlogic.com. Applications you create remain yours under whatever licence you choose."
             }
           ]
         },

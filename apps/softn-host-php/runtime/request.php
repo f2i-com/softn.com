@@ -163,7 +163,7 @@ function softn_container_route_matches(array $manifest, string $path): bool {
         $clean = str_starts_with($prefix, '/') ? $prefix : '/' . $prefix;
         if ($clean === '/' || $clean === '/*') return true;
         $bare = rtrim($clean, '/');
-        if ($path === $bare || str_starts_with($path, $clean) || str_starts_with($path, $bare . '/')) return true;
+        if ($bare === '' || $path === $bare || str_starts_with($path, $bare . '/')) return true;
     }
     return false;
 }

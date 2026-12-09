@@ -11,7 +11,7 @@
  * seed with one gives; an engine that runs triggers got a broken schema.)
  */
 import { describe, expect, it } from 'vitest';
-import { isMutatingSql, isReadOnlySql, splitSqlStatements } from '../src/sqliteDatabase';
+import { SqliteSession, isMutatingSql, isReadOnlySql, splitSqlStatements } from '../src/sqliteDatabase';
 
 describe('splitSqlStatements', () => {
   it('keeps a trigger whole when its body has a CASE expression', () => {
@@ -49,5 +49,61 @@ describe('splitSqlStatements', () => {
     ]);
     expect(isReadOnlySql("SELECT CASE WHEN 1 THEN 'a' END; SELECT 2")).toBe(true);
     expect(isMutatingSql("CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE a SET x = CASE WHEN 1 THEN 2 END; END;")).toBe(true);
+  });
+
+  it('blocks argument-less mutating PRAGMAs while allowing read-only inspection PRAGMAs', () => {
+    expect(isReadOnlySql('PRAGMA table_info(users)')).toBe(true);
+    expect(isReadOnlySql('PRAGMA table_info(users) -- inspect columns')).toBe(true);
+    expect(isReadOnlySql('PRAGMA journal_mode')).toBe(true);
+    expect(isReadOnlySql('PRAGMA optimize')).toBe(false);
+    expect(isReadOnlySql('PRAGMA incremental_vacuum')).toBe(false);
+    expect(isReadOnlySql('PRAGMA wal_checkpoint')).toBe(false);
+    expect(isReadOnlySql('PRAGMA user_version = 42')).toBe(false);
+    expect(isMutatingSql('PRAGMA user_version = 42')).toBe(true);
+    expect(isMutatingSql('PRAGMA optimize')).toBe(true);
+    expect(isMutatingSql('ANALYZE')).toBe(true);
+    expect(isMutatingSql('   -- comment only')).toBe(false);
+  });
+
+  it('prevents bracket/backtick quote desync and string CREATE TRIGGER bypasses', () => {
+    expect(splitSqlStatements("SELECT 1 AS [a'b]; DROP TABLE users;")).toEqual([
+      "SELECT 1 AS [a'b]",
+      'DROP TABLE users',
+    ]);
+    expect(splitSqlStatements("SELECT 1 AS `a'b`; DROP TABLE users;")).toEqual([
+      "SELECT 1 AS `a'b`",
+      'DROP TABLE users',
+    ]);
+    expect(isReadOnlySql("SELECT 1 AS [a'b]; DROP TABLE users;")).toBe(false);
+    expect(isReadOnlySql("SELECT 'CREATE TRIGGER' AS x; BEGIN; DROP TABLE users;")).toBe(false);
+    // Valid CTE calling SQLite scalar replace() is read-only; CTE with REPLACE INTO is mutating
+    expect(isReadOnlySql("WITH t AS (SELECT replace(name, '-', ' ') FROM items) SELECT * FROM t")).toBe(true);
+    expect(isReadOnlySql('WITH t AS (SELECT 1) REPLACE INTO items VALUES (1)')).toBe(false);
+  });
+
+  it('validates column types against DDL injection and formats defaults safely', () => {
+    expect(() =>
+      SqliteSession.buildCreateTableSql('users', [
+        { name: 'id', type: 'TEXT); DROP TABLE users; --' },
+      ])
+    ).toThrow(/Invalid SQLite column type/);
+    expect(() =>
+      SqliteSession.buildCreateTableSql('users', [
+        { name: 'id', type: 'TEXT CHECK(1=1)' },
+      ])
+    ).toThrow(/Invalid SQLite column type/);
+    const sql = SqliteSession.buildCreateTableSql('items', [
+      { name: 'id', type: 'INTEGER', primaryKey: true, autoIncrement: true },
+      { name: 'code', type: 'VARCHAR(32)', defaultValue: '(none)' },
+      { name: 'empty_parens', type: 'TEXT', defaultValue: '()' },
+      { name: 'flag', type: 'INTEGER', defaultValue: 'TRUE' },
+      { name: 'raw', type: 'BLOB', defaultValue: "X'00ff'" },
+      { name: 'ts', type: 'TEXT', defaultValue: "(strftime('%s','now'))" },
+    ]);
+    expect(sql).toContain("DEFAULT '(none)'");
+    expect(sql).toContain("DEFAULT '()'");
+    expect(sql).toContain('DEFAULT TRUE');
+    expect(sql).toContain("DEFAULT X'00ff'");
+    expect(sql).toContain("DEFAULT (strftime('%s','now'))");
   });
 });

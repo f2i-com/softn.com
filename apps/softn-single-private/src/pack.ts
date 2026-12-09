@@ -21,6 +21,8 @@ export interface SourcePack {
   entries: Record<string, number>;
   /** Optional same-origin remote backend URL for multi-user v2 container deployments. */
   backendUrl?: string;
+  /** Optional signed commercial entitlement token for proprietary ZIPP runtime extensions. */
+  entitlementToken?: string;
 }
 
 function entryName(name: string): boolean {
@@ -52,6 +54,7 @@ export function parsePack(input: unknown): SourcePack {
     'text',
     'entries',
     'backendUrl',
+    'entitlementToken',
   ];
   if (Object.keys(p).some((k) => !keys.includes(k)) || p.version !== 1)
     throw Error('Invalid source pack');
@@ -92,6 +95,52 @@ export function parsePack(input: unknown): SourcePack {
     (typeof p.backendUrl !== 'string' || !p.backendUrl.trim() || p.backendUrl.length > 512)
   )
     throw Error('Invalid backendUrl');
+  let normalizedEntitlementToken: string | undefined;
+  if (p.entitlementToken !== undefined && p.entitlementToken !== null) {
+    const isValidEnvelope = (obj: unknown): obj is Record<string, unknown> => {
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+      const rec = obj as Record<string, unknown>;
+      return (
+        rec.tokenVersion === 1 &&
+        rec.algorithm === 'Ed25519' &&
+        typeof rec.keyId === 'string' &&
+        rec.keyId.trim().length > 0 &&
+        typeof rec.payloadBase64Url === 'string' &&
+        rec.payloadBase64Url.length > 0 &&
+        typeof rec.signature === 'string' &&
+        rec.signature.length > 0
+      );
+    };
+    if (typeof p.entitlementToken === 'object' && !Array.isArray(p.entitlementToken)) {
+      if (!isValidEnvelope(p.entitlementToken)) throw Error('Invalid entitlementToken');
+      const serialized = JSON.stringify(p.entitlementToken);
+      if (!serialized || serialized.length > 16384) throw Error('Invalid entitlementToken');
+      normalizedEntitlementToken = serialized;
+    } else if (typeof p.entitlementToken === 'string') {
+      const trimmed = p.entitlementToken.trim();
+      if (!trimmed || trimmed.length > 16384) throw Error('Invalid entitlementToken');
+      if (trimmed.startsWith('{')) {
+        // eslint-disable-next-line no-control-regex
+        if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(trimmed)) throw Error('Invalid entitlementToken');
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(trimmed);
+        } catch {
+          throw Error('Invalid entitlementToken');
+        }
+        if (!isValidEnvelope(parsed)) throw Error('Invalid entitlementToken');
+        const compact = JSON.stringify(parsed);
+        if (compact.length > 16384) throw Error('Invalid entitlementToken');
+        normalizedEntitlementToken = compact;
+      } else {
+        // eslint-disable-next-line no-control-regex
+        if (/[\x00-\x1f\x7f\s]/.test(trimmed)) throw Error('Invalid entitlementToken');
+        normalizedEntitlementToken = trimmed;
+      }
+    } else {
+      throw Error('Invalid entitlementToken');
+    }
+  }
   return {
     version: 1,
     id: p.id,
@@ -105,5 +154,6 @@ export function parsePack(input: unknown): SourcePack {
     text: text as Record<string, string>,
     entries: entries as Record<string, number>,
     ...(typeof p.backendUrl === 'string' ? { backendUrl: p.backendUrl } : {}),
+    ...(normalizedEntitlementToken !== undefined ? { entitlementToken: normalizedEntitlementToken } : {}),
   };
 }

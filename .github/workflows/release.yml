@@ -74,6 +74,10 @@ on:
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
+concurrency:
+  group: softn-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 # Read only, whatever the repository's default is; the publish job alone is
 # given write, to make the release.
 permissions:
@@ -94,6 +98,7 @@ jobs:
   gate:
     name: Decide the test gates and the ZIPP release
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       skip: ${{ steps.decide.outputs.skip }}
       zipp-release: ${{ steps.zipp.outputs.zipp-release }}
@@ -101,6 +106,15 @@ jobs:
       zipp-latest: ${{ steps.zipp.outputs.zipp-latest }}
       zipp-older-allowed: ${{ steps.zipp.outputs.zipp-older-allowed }}
     steps:
+      - name: Validate release tag format
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag: $TAG (expected vX.Y.Z or vX.Y.Z-prerelease)" >&2
+            exit 1
+          fi
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ inputs.tag || github.ref_name }}
@@ -113,7 +127,14 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          message="$(git tag -l --format='%(contents)' "$TAG" || true)"
+          # Only honor [skip-tests] / [allow-older-zipp] directives on true annotated tag objects,
+          # never from commit messages on lightweight tags (git %(contents) expands commit message otherwise).
+          tag_type="$(git tag -l --format='%(objecttype)' -- "$TAG" || true)"
+          if [[ "$tag_type" == "tag" ]]; then
+            message="$(git tag -l --format='%(contents)' -- "$TAG" || true)"
+          else
+            message=""
+          fi
           if [[ "$INPUT_SKIP" == "true" || "$message" == *"[skip-tests]"* ]]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "Test gates skipped for $TAG (skip-tests requested)."
@@ -152,6 +173,8 @@ jobs:
 
   # The exact tagged commit, through the complete suite. `env` is not
   # available to a reusable-workflow call, so the tag is spelled out again.
+  # `skip-runner: true` avoids duplicating the Linux + Windows softn-runner
+  # builds that this workflow's `runner` job builds, tests and packages below.
   verify:
     name: Verify the tagged commit
     needs: gate
@@ -161,6 +184,7 @@ jobs:
       ref: refs/tags/${{ inputs.tag || github.ref_name }}
       zipp-release: ${{ needs.gate.outputs.zipp-release }}
       zipp-sums-sha256: ${{ needs.gate.outputs.zipp-sums-sha256 }}
+      skip-runner: true
 
   # `build:site` writes dist/; that directory is packaged in full as one
   # archive by scripts/release/package-site.mjs, which reads the archive back and
@@ -185,6 +209,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
@@ -202,6 +227,11 @@ jobs:
       # this build makes none (they were most of its time); the website job
       # below builds the site that ships, twins and all.
       # Fetched here so that the token goes to this step alone; the build finds them verified.
+      - name: Cache demo bundles
+        uses: actions/cache@v6
+        with:
+          path: apps/softn-web/public/demos/*.softn
+          key: demos-${{ hashFiles('apps/softn-web/public/demos/index.json') }}
       - name: Fetch the demo bundles
         # Through GitHub's API, signed in (fetch-demos.mjs).
         env:
@@ -244,6 +274,7 @@ jobs:
     name: Build the runner without Node (${{ matrix.target }})
     needs: gate
     if: needs.gate.result == 'success'
+    timeout-minutes: 30
     strategy:
       matrix:
         include:
@@ -262,6 +293,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
@@ -277,12 +309,47 @@ jobs:
         run: node packages/@softn/core/scripts/fetch-zipp-release.mjs --ensure
       - name: The static Linux target
         if: runner.os == 'Linux'
+        env:
+          SKIP_TESTS: ${{ needs.gate.outputs.skip }}
         run: |
           sudo apt-get -o Acquire::Retries=5 update
-          sudo apt-get -o Acquire::Retries=5 install -y --fix-missing musl-tools
+          if [[ "$SKIP_TESTS" != "true" ]]; then
+            sudo apt-get -o Acquire::Retries=5 install -y --fix-missing musl-tools php-cli php-cgi
+          else
+            sudo apt-get -o Acquire::Retries=5 install -y --fix-missing musl-tools
+          fi
           cd apps/softn-runner/host && rustup target add x86_64-unknown-linux-musl
+      - name: Cache Cargo for the runner
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            apps/softn-runner/guest/target/
+            apps/softn-runner/host/target/
+          key: runner-${{ runner.os }}-${{ hashFiles('apps/softn-runner/guest/Cargo.lock', 'apps/softn-runner/host/Cargo.lock') }}
+          restore-keys: runner-${{ runner.os }}-
       - name: Build the runner
         run: node apps/softn-runner/build.mjs --target ${{ matrix.target }}
+      - name: Test the runner's own parts
+        if: needs.gate.outputs.skip != 'true'
+        working-directory: apps/softn-runner/host
+        run: cargo test --release --locked
+      - name: The Node runner's suite, on the runner (Linux)
+        if: runner.os == 'Linux' && needs.gate.outputs.skip != 'true'
+        env:
+          SOFTN_TEST_RUNNER: ${{ github.workspace }}/apps/softn-runner/dist/softn-runner-linux-x86_64
+        run: |
+          node --test apps/softn-host-php/tests/route-declarations.test.mjs
+          node --test apps/softn-host-php/tests/http-runner.test.mjs
+          unset SOFTN_TEST_RUNNER
+          node --test apps/softn-host-php/tests/http-runner.test.mjs apps/softn-host-php/tests/request.test.mjs
+      - name: The Node runner's suite, on the runner (Windows)
+        if: runner.os == 'Windows' && needs.gate.outputs.skip != 'true'
+        env:
+          SOFTN_TEST_RUNNER: ${{ github.workspace }}\apps\softn-runner\dist\softn-runner-windows-x86_64.exe
+        run: node --test apps/softn-host-php/tests/route-declarations.test.mjs
       # Each leg writes the same licences file (every crate on every release
       # platform); the Linux leg's is the one the archive job takes, so the
       # two never meet in its download.
@@ -304,6 +371,7 @@ jobs:
     # Never after a failed gate job (a ZIPP refusal leaves `skip` set).
     if: needs.gate.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       ZIPP_RELEASE: ${{ needs.gate.outputs.zipp-release }}
       ZIPP_SUMS_SHA256: ${{ needs.gate.outputs.zipp-sums-sha256 }}
@@ -325,6 +393,7 @@ jobs:
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Verify checked-out release provenance
         run: |
@@ -651,6 +720,7 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         shell: bash
@@ -694,5 +764,7 @@ jobs:
           gh release upload "$RELEASE_TAG" release/*.zip release/*.sha256 release/RELEASE-GUIDE.md --clobber
           if [[ "$draft" == true ]]; then
             gh release edit "$RELEASE_TAG" --draft=false --notes-file release/RELEASE-NOTES.md
+          else
+            gh release edit "$RELEASE_TAG" --notes-file release/RELEASE-NOTES.md
           fi
           echo "attached: $(ls release | tr '\n' ' ')"

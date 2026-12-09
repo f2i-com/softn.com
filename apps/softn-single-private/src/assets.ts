@@ -47,7 +47,12 @@ export function createServedAssetResolver(
   const resolve = ((assetPath: string): string => {
     if (disposed) return '';
     if (typeof assetPath !== 'string' || !assetPath) return '';
-    if (assetPath.includes('..') || assetPath.startsWith('/') || /^[a-zA-Z]:/.test(assetPath))
+    if (
+      assetPath.includes('..') ||
+      assetPath.includes('\\') ||
+      assetPath.startsWith('/') ||
+      /^[a-zA-Z]:/.test(assetPath)
+    )
       return '';
     const path = assetPath.replace(/^\.\//, '');
     const cached = urls.get(path);

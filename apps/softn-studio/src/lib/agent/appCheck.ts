@@ -657,6 +657,11 @@ async function renderV2ContainerHeadless(
       isolation: isNode ? 'inline' : 'worker',
       persistStorage: false,
       permissionMode: 'deny',
+      extensionRuntime: {
+        hostKind: 'softn',
+        usageMode: 'personal-noncommercial',
+        requireLicenseAcceptance: false,
+      },
       onConsole: (level, line) => {
         if (level === 'error') errors.push(line);
         else if (level === 'warn') warnings.push(line);
@@ -713,9 +718,12 @@ const checks: AgentEnvironment = {
         else errors.push('There is no page to render: manifest.json\'s main should name one, e.g. "main": "index.html".');
         return { ok: false, errors: dedupe(errors), warnings: dedupe(warnings), renderedHeadless: false };
       }
+      const isExtensionProject = isExtensionRuntimeProject(files);
       let rendered: string | undefined;
       let renderedHeadless = false;
-      if (typeof document !== 'undefined' && typeof window !== 'undefined' && errors.length === 0) {
+      if (isExtensionProject) {
+        warnings.push(`${target}: headless render check skipped for binary ZIPP runtime extension bundle.`);
+      } else if (typeof document !== 'undefined' && typeof window !== 'undefined' && errors.length === 0) {
         const outcome = await renderV2ContainerHeadless(files, target);
         renderedHeadless = true;
         errors.push(...outcome.errors.map((e) => `${target} (render): ${e}`));
@@ -789,6 +797,9 @@ const checks: AgentEnvironment = {
     if (!target) return { ok: false, text: page ? `${page} is not a file in the project.` : 'There is no page to render.' };
     if (typeof document === 'undefined') return { ok: false, text: 'inspect_preview needs a browser document, and there is none here. Use check_app.' };
     if (projectContainerMode(files, useWorkspaceStore.getState().brief) === 'web') {
+      if (isExtensionRuntimeProject(files)) {
+        return { ok: true, text: `${target}: headless preview inspection skipped for binary ZIPP runtime extension bundle.` };
+      }
       const outcome = await renderV2ContainerHeadless(files, target);
       const errors = outcome.errors.length > 0 ? `\n\nErrors while rendering:\n${outcome.errors.map((e) => `- ${e}`).join('\n')}` : '';
       return { ok: true, text: `${target} renders:\n${outcome.snapshot || outcome.text || '(nothing visible)'}${errors}` };
@@ -803,6 +814,18 @@ const checks: AgentEnvironment = {
     return runAppFunction(files, request);
   },
 };
+
+function isExtensionRuntimeProject(files: Map<string, VFSFile>): boolean {
+  try {
+    const mFile = files.get('manifest.json');
+    const mText = typeof mFile?.content === 'string' ? mFile.content : '';
+    if (!mText) return false;
+    const parsedM = JSON.parse(mText.replace(/^\uFEFF/, '')) as { applicationRuntime?: unknown } | null;
+    return Boolean(parsedM?.applicationRuntime && typeof parsedM.applicationRuntime === 'object' && !Array.isArray(parsedM.applicationRuntime));
+  } catch {
+    return false;
+  }
+}
 
 /** The functions a renderer calls in an app's logic by itself: all that a check's own copy of the app runs. */
 const RENDERER_CALLS = (fn: string): boolean => fn === '_init' || fn === '_onDataChange';

@@ -211,7 +211,7 @@ const refused = [
   ['a path written with backslashes', craftZip(app('Backslash', { name: 'assets\\x.png', data: enc('x') })), /written with backslashes: assets\\x\.png/],
   ['an entry compressed with bzip2', craftZip(app('Bzip2', { name: 'a.bin', method: 12, payload: enc('BZh91AY&SY'), data: enc('x') })), /compressed with method 12/],
   ['a stored entry with two sizes', craftZip(app('Two sizes', { name: 'a.txt', data: enc('hello'), uncompressedSize: 4 })), /stored, but declares two different sizes/],
-  ['an entry declaring more than 50 MB', craftZip(app('Large', { name: 'big.bin', method: 8, data: enc('x'), uncompressedSize: 51 * 1024 * 1024 })), /larger than 50 MB/],
+  ['an entry declaring more than 64 MB', craftZip(app('Large', { name: 'big.bin', method: 8, data: enc('x'), uncompressedSize: 65 * 1024 * 1024 })), /larger than 64 MB/],
   ['an entry declaring a ZIP64 size', craftZip(app('Zip64 size', { name: 'a.txt', data: enc('x'), uncompressedSize: 0xffffffff, compressedSize: 0xffffffff })), /ZIP64/],
   ['two entries sharing one local header', craftZip(app('Shared', { name: 'copy.ui', data: enc('<div>hello</div>'), localHeaderOffset: 30 + 'manifest.json'.length + manifest('Shared').length })), /point at the same bytes/],
   ['entries claiming more bytes than the file holds', overlapping(), /claim more data than the file holds/],

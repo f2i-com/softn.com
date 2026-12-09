@@ -12,13 +12,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { framePolicy, zippDirectory } from '../src/framePolicy.ts';
+import { extensionsDirectory, framePolicy, zippDirectory } from '../src/framePolicy.ts';
 import { HOST_JS_DOCUMENT_ENGINES, ZIPP_DOCUMENT_ENGINES, documentEngines } from '../src/engineInit.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = path.join(here, '..');
 const ASSETS = 'https://runtime.example/hosted-runtime/';
 const ZIPP = 'https://runtime.example/zipp/';
+const EXTENSIONS = 'https://runtime.example/extensions/';
 
 /**
  * The policy `index.html` carries, as one literal. It is written out rather
@@ -36,18 +37,25 @@ const ZIPP = 'https://runtime.example/zipp/';
  * pictures inside a `.glb` that way, and without it every textured model was
  * drawn in plain colours. The fourth (after v0.0.40) is `blob:` in `font-src`:
  * the app's media are `blob:` addresses now (media.ts), its fonts among them,
- * where they were data: URLs.
+ * where they were data: URLs. The fifth (v0.0.57) is `${ASSETS}` in `style-src`
+ * so trusted ZIPP runtime extension packs under the hosted runtime directory
+ * (such as `zipp-dotnet`'s `style.css`) can load their own stylesheets without
+ * opening `style-src` to arbitrary origins. The sixth (v0.0.58) is the sibling
+ * `${EXTENSIONS}` directory (`/extensions/` beside `/hosted-runtime/`) in
+ * `script-src`, `connect-src`, and `style-src` so FormLogic deployments that
+ * serve signed proprietary runtime extension packs from `/extensions/` work
+ * under the same strict CSP without loosening arbitrary origins.
  */
 const ZIPP_POLICY =
-  `default-src 'none'; script-src ${ASSETS} ${ZIPP} 'wasm-unsafe-eval'; connect-src ${ASSETS} ${ZIPP} data: blob:; ` +
-  `style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob:; ` +
+  `default-src 'none'; script-src ${ASSETS} ${ZIPP} ${EXTENSIONS} 'wasm-unsafe-eval'; connect-src ${ASSETS} ${ZIPP} ${EXTENSIONS} data: blob:; ` +
+  `style-src ${ASSETS} ${EXTENSIONS} 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob:; ` +
   `worker-src blob:; form-action 'none'; base-uri 'none'; frame-src 'none'`;
 
-test('connect-src reaches the runtime directory, the site\'s ZIPP folder, and data: and blob: URLs, and no network beyond', () => {
+test('connect-src reaches the runtime directory, the site\'s ZIPP and extensions folders, and data: and blob: URLs, and no network beyond', () => {
   const sources = framePolicy(ASSETS, ZIPP_DOCUMENT_ENGINES).split('; ').find((d) => d.startsWith('connect-src ')).split(' ').slice(1);
-  assert.deepEqual(sources, [ASSETS, ZIPP, 'data:', 'blob:']);
-  // Every source but the two folders is a scheme that names no host.
-  for (const source of sources.slice(2)) assert.match(source, /^[a-z]+:$/, source);
+  assert.deepEqual(sources, [ASSETS, ZIPP, EXTENSIONS, 'data:', 'blob:']);
+  // Every source but the three host folders is a scheme that names no host.
+  for (const source of sources.slice(3)) assert.match(source, /^[a-z]+:$/, source);
 });
 
 test('the app\'s media are read from data: and blob: addresses, its fonts too, and from no network', () => {
@@ -55,11 +63,17 @@ test('the app\'s media are read from data: and blob: addresses, its fonts too, a
   for (const name of ['img-src', 'media-src', 'font-src']) assert.deepEqual(directives[name], ['data:', 'blob:'], name);
 });
 
-test('the ZIPP folder is the one beside the runtime directory, wherever the runtime is', () => {
+test('the ZIPP and extensions folders sit beside the runtime directory, wherever the runtime is', () => {
   assert.equal(zippDirectory(ASSETS), ZIPP);
   assert.equal(zippDirectory('https://site.example/formlogic/hosted-runtime/'), 'https://site.example/formlogic/zipp/');
-  // A folder, so a source ends in `/` and matches only what is under it.
+  assert.equal(extensionsDirectory(ASSETS), EXTENSIONS);
+  assert.equal(
+    extensionsDirectory('https://site.example/formlogic/hosted-runtime/'),
+    'https://site.example/formlogic/extensions/'
+  );
+  // Folders end in `/` so CSP matches only what sits under them.
   assert.ok(zippDirectory(ASSETS).endsWith('/'));
+  assert.ok(extensionsDirectory(ASSETS).endsWith('/'));
 });
 
 test('the ZIPP document keeps its policy, byte for byte', () => {

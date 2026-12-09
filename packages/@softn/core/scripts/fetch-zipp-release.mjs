@@ -393,8 +393,13 @@ const releaseAssets = new Map();
 /** A tag's assets by name, from the API, asked once per tag. */
 async function assetsOf(tag, fetchImpl) {
   if (!releaseAssets.has(tag)) {
+    const assetPrefix = `${API}/releases/assets/`;
     const pending = download(`${API}/releases/tags/${tag}`, fetchImpl, apiHeaders('application/vnd.github+json'))
-      .then((bytes) => new Map((JSON.parse(bytes.toString('utf8')).assets ?? []).map((asset) => [asset.name, asset.url])));
+      .then((bytes) => new Map(
+        (JSON.parse(bytes.toString('utf8')).assets ?? [])
+          .filter((asset) => typeof asset?.url === 'string' && asset.url.startsWith(assetPrefix))
+          .map((asset) => [asset.name, asset.url])
+      ));
     releaseAssets.set(tag, pending);
     pending.catch(() => releaseAssets.delete(tag));
   }
@@ -1027,6 +1032,7 @@ export async function removeStaleLock(lock, stale) {
   let done = true;
   try {
     fs.writeFileSync(breaker, token, { flag: 'wx' });
+    heldLocks.add(token);
   } catch (error) {
     // Another waiter's turn, or one whose waiter died, which is cleared for the next.
     if (error.code !== 'EEXIST') done = false;
@@ -1048,6 +1054,7 @@ export async function removeStaleLock(lock, stale) {
     done = false;
   } finally {
     releaseLock(breaker, token);
+    heldLocks.delete(token);
   }
   // The next look decides; a pause, not a spin.
   if (!done) await sleep(20);

@@ -10,9 +10,12 @@
     <meta name="theme-color" content="#101317" />
     <!--
       Runs before the first paint so a light-mode reader never sees the dark
-      ground flash first. It duplicates the key and the resolution rule from
-      @softn/brand's theme.ts on purpose: the module cannot help here, because by the
-      time the bundle has loaded the wrong colours are already on screen.
+      ground flash first, and hides the pre-hydration SSR shell until the
+      stylesheet is applied and React has mounted (preventing an unstyled flash
+      in both Vite dev mode and slow production loads). Crawlers and no-JS
+      visitors never set `data-softn-booting`, so `#boot` stays visible to them.
+      The theme key and resolution rule intentionally mirror @softn/brand's
+      theme.ts because the bundle has not loaded yet.
     -->
     <script>
       (function () {
@@ -27,11 +30,36 @@
         } catch (e) {
           /* Storage blocked; the dark default stands. */
         }
-        document.documentElement.setAttribute('data-theme', theme);
+        var root = document.documentElement;
+        root.setAttribute('data-theme', theme);
+        root.setAttribute('data-softn-booting', '1');
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', theme === 'light' ? '#f4f6f9' : '#101317');
+        window.setTimeout(function () {
+          root.removeAttribute('data-softn-booting');
+        }, 3000);
       })();
     </script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: var(--ink, #101317);
+        color: var(--paper, #f2f0ec);
+        color-scheme: dark;
+      }
+      html[data-theme='light'],
+      html[data-theme='light'] body {
+        background: var(--ink, #f4f6f9);
+        color: var(--paper, #14181d);
+        color-scheme: light;
+      }
+      /* Hold paint of `#root` children until CSS is active and React mounts,
+         while keeping the fatal-error `[role="alert"]` fallback immediately visible. */
+      html[data-softn-booting='1'] #root > :not([role='alert']) {
+        visibility: hidden;
+      }
+    </style>
     <title>SoftN — build apps you can run, edit and share</title>
     <meta
       name="description"

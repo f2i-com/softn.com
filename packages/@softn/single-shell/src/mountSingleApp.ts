@@ -41,6 +41,7 @@ export interface RunnableApplication {
     backendUrl?: string;
     basePath?: string;
     initialPath?: string;
+    entitlementToken?: string;
     layout?: 'app' | 'page';
   };
   icon?: string;
@@ -103,6 +104,7 @@ function buildBrowserRouteUrl(basePath: string, virtualUrlPath: string): string 
   try {
     const parsed = new URL(virtualUrlPath || '/', 'https://app.softn.local/');
     if (parsed.origin !== 'https://app.softn.local') return null;
+    if (parsed.pathname.startsWith('//')) return null;
     const cleanBase = basePath.length > 1 ? basePath.replace(/\/+$/, '') : '';
     let pathname = parsed.pathname;
     if (pathname === '/' || /^\/index\.html?$/i.test(pathname)) {
@@ -111,6 +113,7 @@ function buildBrowserRouteUrl(basePath: string, virtualUrlPath: string): string 
       pathname = pathname.replace(/index\.html?$/i, '');
     }
     const pathOut = `${cleanBase}${pathname}` || '/';
+    if (pathOut.startsWith('//')) return null;
     let search = parsed.search;
     if (!search && typeof window !== 'undefined' && window.location.search) {
       const outer = new URLSearchParams(window.location.search);
@@ -972,10 +975,14 @@ export function mountApplication(
     if (targetUrl !== currentUrl) {
       const currentPathname = window.location.pathname;
       const targetPathname = targetUrl.split(/[?#]/)[0];
-      if (!isInitialSync && pushHistory) {
-        history.pushState({ softnRoute: urlPath }, '', targetUrl);
-      } else {
-        history.replaceState({ softnRoute: urlPath }, '', targetUrl);
+      try {
+        if (!isInitialSync && pushHistory) {
+          history.pushState({ softnRoute: urlPath }, '', targetUrl);
+        } else {
+          history.replaceState({ softnRoute: urlPath }, '', targetUrl);
+        }
+      } catch {
+        // Ignore History API SecurityErrors on unusual origins (e.g. sandboxed iframes).
       }
       if (targetPathname !== currentPathname && !targetUrl.includes('#')) {
         contentEl.scrollTo?.(0, 0);
@@ -1048,10 +1055,13 @@ export function mountApplication(
 
   const containerSource =
     app.bundleData ?? app.containerFiles ?? Object.fromEntries(app.textFiles);
+  const mountAbort = new AbortController();
+  const isDirectoryPlay = Boolean(app.config.directory);
 
   void mountSoftNContainer(containerHostEl, {
     ...singleContainerOptions(undefined, runtimeBase),
     source: containerSource,
+    signal: mountAbort.signal,
     precomputedDigest: app.bundleDigest,
     appId: app.appId,
     initialPath: app.config.initialPath,
@@ -1060,10 +1070,24 @@ export function mountApplication(
     permissionsOverride: app.declared,
     initialGrantedCapabilities: granted ? [...requested] : [],
     theme: resolvedTheme,
+    extensionRuntime: isDirectoryPlay
+      ? {
+          hostKind: 'softn',
+          usageMode: 'personal-noncommercial',
+          requireLicenseAcceptance: false,
+          ...(app.config.entitlementToken ? { entitlementToken: app.config.entitlementToken } : {}),
+        }
+      : {
+          hostKind: 'self-hosted',
+          usageMode: 'commercial-production',
+          requireLicenseAcceptance: true,
+          ...(app.config.entitlementToken ? { entitlementToken: app.config.entitlementToken } : {}),
+        },
     ...(effectiveBackendCall ? { backendCall: effectiveBackendCall } : {}),
     ...(storageEndpoint ? { hasDirectoryStorage: true } : {}),
     onStatus: (status) => {
       if (disposed) return;
+      loadingOverlay.style.display = status.phase === 'awaiting-license' ? 'none' : '';
       const label = loadingOverlay.querySelector('[role="status"]');
       if (label && status.message) label.textContent = status.message;
     },
@@ -1116,6 +1140,7 @@ export function mountApplication(
   return () => {
     if (disposed) return;
     disposed = true;
+    mountAbort.abort();
     containerHandle?.dispose();
     containerHandle = null;
     for (const fn of cleanups) {

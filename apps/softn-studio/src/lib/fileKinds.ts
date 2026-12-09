@@ -13,7 +13,7 @@
 import { ASSET_CLASSIFICATIONS } from '@softn/core/authoring';
 
 /** Archives and compiled code: bytes too, though core's registry, which lists what a bundle serves, does not name them. */
-const ARCHIVE_OR_COMPILED = /\.(zip|gz|tgz|tar|bz2|xz|7z|rar|jar|wasm)$/i;
+const ARCHIVE_OR_COMPILED = /\.(zip|gz|tgz|tar|bz2|xz|7z|rar|jar|wasm|swf|zbc|exe|dll|apk|dex|ipa|so|dylib|db|sqlite|sqlite3)$/i;
 
 /**
  * Whether a path's type is one the project keeps as bytes — a picture, a

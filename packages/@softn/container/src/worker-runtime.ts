@@ -471,11 +471,8 @@ function requestBody(opts: StreamRequest): BodyInit | undefined {
   return typeof opts.bodyBase64 === 'string' ? base64ToBytes(opts.bodyBase64) : opts.body;
 }
 
-/** Explicit embedding page origin provided by host `init` (needed when the worker runs in an opaque origin). */
-let explicitEmbeddingOrigin = '';
-
 /** The origin of the page the app is embedded in: the Worker's own origin, or host-supplied fallback for opaque origins. */
-function embeddingOrigin(): string {
+function embeddingOrigin(fallback = ''): string {
   try {
     const here = (globalThis as { location?: { origin?: string; href?: string } }).location;
     if (here) {
@@ -485,13 +482,13 @@ function embeddingOrigin(): string {
   } catch {
     // Fall through to host-supplied embeddingOrigin
   }
-  return explicitEmbeddingOrigin;
+  return fallback;
 }
 
 /** The host of the page the app is embedded in: the Worker's own origin, which is the page's. */
-function embeddingHost(): string {
+function embeddingHost(fallback = ''): string {
   try {
-    const origin = embeddingOrigin();
+    const origin = embeddingOrigin(fallback);
     return origin ? new URL(origin).hostname : '';
   } catch {
     return '';
@@ -515,9 +512,9 @@ const CACHE_MODES: Readonly<Record<string, RequestCache>> = { 'no-store': 'no-st
  * which goes without them. Any other site's answers are used as a request uses them by
  * itself, unless the app says not to.
  */
-function cacheModeFor(url: string, asked: string | undefined): RequestCache | undefined {
+function cacheModeFor(url: string, asked: string | undefined, explicitOrigin?: string): RequestCache | undefined {
   try {
-    if (sameSite(new URL(url).hostname, embeddingHost())) return 'no-store';
+    if (sameSite(new URL(url).hostname, embeddingHost(explicitOrigin))) return 'no-store';
   } catch {
     // Not an address: the request is refused before this matters.
   }
@@ -843,6 +840,10 @@ export class ContainerWorkerSession {
   /** A drain under way (drainTurn), and whether an answer given in it asks for another round. */
   private draining = false;
   private drainAgain = false;
+  /** Pending turnId/eventBits replies from re-entrant `drainTurn()` calls so heldDefaults never strand. */
+  private readonly pendingTurnReplies: Array<{ turnId: number; eventBits?: number }> = [];
+  /** Explicit embedding page origin supplied per session for opaque-origin frames. */
+  private explicitEmbeddingOrigin = '';
   /** Work handed over in tasks of its own, in order (messages between the app and its Workers). */
   private readonly tasks: Array<() => void> = [];
   private taskHead = 0;
@@ -1023,9 +1024,10 @@ export class ContainerWorkerSession {
     this.hasSqliteWorkspace = Boolean(msg.hasSqliteWorkspace);
     this.hasDirectoryStorage = Boolean(msg.hasDirectoryStorage);
     this.hasHostNetFetch = Boolean(msg.hasHostNetFetch);
-    if (typeof msg.embeddingOrigin === 'string' && msg.embeddingOrigin && msg.embeddingOrigin !== 'null') {
-      explicitEmbeddingOrigin = msg.embeddingOrigin;
-    }
+    this.explicitEmbeddingOrigin =
+      typeof msg.embeddingOrigin === 'string' && msg.embeddingOrigin && msg.embeddingOrigin !== 'null'
+        ? msg.embeddingOrigin
+        : '';
     this.maxBundleBytes = Math.min(Math.max(1024 * 1024, msg.limits.maxBundleBytes ?? 64 * 1024 * 1024), 128 * 1024 * 1024);
     this.maxSqliteBytes = Math.min(Math.max(1024 * 1024, msg.limits.sqliteMaxDatabaseBytes ?? 64 * 1024 * 1024), 256 * 1024 * 1024);
     this.bundleService.dispose();
@@ -2203,6 +2205,9 @@ export class ContainerWorkerSession {
     // own here carried out the calls that answer's callback made first, ahead of those made
     // before them, so messages went out of order, and each such answer went a level deeper.)
     if (this.draining) {
+      if (turnId !== undefined) {
+        this.pendingTurnReplies.push({ turnId, eventBits });
+      }
       this.drainAgain = true;
       return;
     }
@@ -2237,7 +2242,23 @@ export class ContainerWorkerSession {
         opsLeft = true;
         break;
       }
-      const page = this.callGuest('__softnContainerTake', [false]);
+      let page: unknown;
+      try {
+        page = this.callGuest('__softnContainerTake', [false]);
+      } catch {
+        // Re-queue the popped batch at halved pageSize so DOM ops / listener registrations are not dropped.
+        let recovered = false;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          try {
+            page = this.callGuest('__softnContainerTake', [true]);
+            recovered = true;
+            break;
+          } catch {
+            // Try again at halved pageSize
+          }
+        }
+        if (!recovered) break;
+      }
       if (!Array.isArray(page) || page.length === 0) break;
       for (let i = 0; i < page.length; i++) {
         allOps.push(page[i] as ShellOp);
@@ -2260,6 +2281,17 @@ export class ContainerWorkerSession {
         ...(wantsRaf ? { wantsRaf: true } : {}),
         ...(rafReply ? { rafReply: true } : {}),
       });
+    }
+    if (this.pendingTurnReplies.length > 0) {
+      for (const queued of this.pendingTurnReplies.splice(0)) {
+        this.lastRepliedTurnId = queued.turnId;
+        this.postToHost({
+          type: 'ops',
+          ops: [],
+          turnId: queued.turnId,
+          ...(queued.eventBits !== undefined ? { eventBits: queued.eventBits } : {}),
+        });
+      }
     }
     if (this.webglHost?.hasActiveContexts()) {
       for (const frame of this.webglHost.takeDirtyFrames()) {
@@ -2433,12 +2465,13 @@ export class ContainerWorkerSession {
             if (!defined.has(resolved.url)) {
               let remoteSrc: string;
               if (this.hasHostNetFetch) {
+                const netSignal = this.netAbort.signal;
                 const reply = (await this.requestHost('net.fetch', {
                   url: resolved.url,
                   method: 'GET',
                   headers: {},
                 })) as { ok: boolean; status: number; base64: string };
-                if (!this.grantedCapabilities.has('net') || this.netAbort.signal.aborted) {
+                if (!this.grantedCapabilities.has('net') || netSignal.aborted || this.netAbort.signal.aborted) {
                   throw new Error(`Remote module import aborted or net permission revoked: ${resolved.url}`);
                 }
                 if (!reply.ok) throw new Error(`HTTP ${reply.status} loading ${resolved.url}`);
@@ -2454,7 +2487,7 @@ export class ContainerWorkerSession {
                   credentials: 'omit',
                   redirect: 'error',
                   referrerPolicy: 'no-referrer',
-                  cache: cacheModeFor(resolved.url, undefined),
+                  cache: cacheModeFor(resolved.url, undefined, this.explicitEmbeddingOrigin),
                   signal: this.netAbort.signal,
                 });
                 if (!resp.ok) throw new Error(`HTTP ${resp.status} loading ${resolved.url}`);
@@ -2562,7 +2595,7 @@ export class ContainerWorkerSession {
         const isExplicitEmbeddingHost = (() => {
           try {
             const parsed = new URL(url);
-            const emb = embeddingHost();
+            const emb = embeddingHost(this.explicitEmbeddingOrigin);
             if (!emb || parsed.hostname.toLowerCase().replace(/\.+$/, '') !== emb) return true;
             const hosts = this.permissions.permissions?.net?.allowed_hosts;
             return Array.isArray(hosts) && hosts.some((h) => h.trim().toLowerCase().replace(/\.+$/, '') === emb);
@@ -2615,7 +2648,7 @@ export class ContainerWorkerSession {
             method: rawOpts.method ?? 'GET',
             headers: filterExternalRequestHeaders(rawOpts.headers),
             body: requestBody(rawOpts as StreamRequest),
-            cache: cacheModeFor(url, undefined),
+            cache: cacheModeFor(url, undefined, this.explicitEmbeddingOrigin),
             credentials: 'omit',
             redirect: 'error',
             referrerPolicy: 'no-referrer',
@@ -2671,7 +2704,7 @@ export class ContainerWorkerSession {
           if (backendTarget) return true;
           try {
             const parsed = new URL(url);
-            const emb = embeddingHost();
+            const emb = embeddingHost(this.explicitEmbeddingOrigin);
             if (!emb || parsed.hostname.toLowerCase().replace(/\.+$/, '') !== emb) return true;
             const hosts = this.permissions.permissions?.net?.allowed_hosts;
             return Array.isArray(hosts) && hosts.some((h) => h.trim().toLowerCase().replace(/\.+$/, '') === emb);
@@ -2878,7 +2911,7 @@ export class ContainerWorkerSession {
         // ambient browser cookies (there is no `credentials: 'omit'` option), so never allow a
         // guest app to open a socket to the embedding page's site.
         try {
-          if (sameSite(new URL(asPage).hostname, embeddingHost())) {
+          if (sameSite(new URL(asPage).hostname, embeddingHost(this.explicitEmbeddingOrigin))) {
             this.resolveCallbackAndFlush(callId, { error: `WebSocket access to the embedding site (${url}) is not permitted` });
             return;
           }
@@ -3037,6 +3070,10 @@ export class ContainerWorkerSession {
           return;
         }
         // Bump hold generation synchronously so any queued deferred `idb.release` for `name` is cancelled.
+        if (!this.idbHoldGen.has(name) && this.idbHoldGen.size >= 4096) {
+          this.resolveCallbackAndFlush(callId, { ok: true });
+          return;
+        }
         this.idbHoldGen.set(name, (this.idbHoldGen.get(name) ?? 0) + 1);
         this.postToHost({ type: 'idb-hold', id: callId, name });
         return;
@@ -3062,6 +3099,7 @@ export class ContainerWorkerSession {
         const gen = this.idbHoldGen.get(name) ?? 0;
         queueMicrotask(() => queueMicrotask(() => {
           if (!this.disposed && (this.idbHoldGen.get(name) ?? 0) === gen) {
+            this.idbHoldGen.delete(name);
             this.postToHost({ type: 'idb-release', name });
           }
         }));
@@ -3290,9 +3328,10 @@ export class ContainerWorkerSession {
               return;
             }
             this.resolveCallbackAndFlush(callId, { ok: true, result });
-          },
-          (err) => this.resolveCallbackAndFlush(callId, { error: err instanceof Error ? err.message : String(err) })
-        );
+          })
+          .catch((err) =>
+            this.resolveCallbackAndFlush(callId, { error: err instanceof Error ? err.message : String(err) })
+          );
         return;
       }
 
@@ -3730,7 +3769,7 @@ export class ContainerWorkerSession {
         method: opts.method ?? 'GET',
         headers: filterExternalRequestHeaders(opts.headers),
         body: sent ?? requestBody(opts),
-        cache: cacheModeFor(url, opts.cache),
+        cache: cacheModeFor(url, opts.cache, this.explicitEmbeddingOrigin),
         credentials: 'omit',
         redirect: 'error',
         referrerPolicy: 'no-referrer',
@@ -4058,35 +4097,50 @@ export class ContainerWorkerSession {
       },
       create: (collectionRaw: unknown, dataRaw: unknown) => {
         const collection = String(collectionRaw ?? '');
-        const data =
-          dataRaw && typeof dataRaw === 'object'
-            ? (dataRaw as Record<string, unknown>)
+        if (!collection || ['__proto__', 'constructor', 'prototype'].includes(collection)) {
+          throw new Error('Invalid collection name.');
+        }
+        const parsedData: unknown =
+          dataRaw && typeof dataRaw === 'object' && !Array.isArray(dataRaw)
+            ? dataRaw
             : typeof dataRaw === 'string' && dataRaw
-              ? (JSON.parse(dataRaw) as Record<string, unknown>)
+              ? JSON.parse(dataRaw)
               : {};
+        if (!parsedData || typeof parsedData !== 'object' || Array.isArray(parsedData)) {
+          throw new Error('Record data must be a plain object.');
+        }
+        const data = parsedData as Record<string, unknown>;
         const now = new Date().toISOString();
         const id =
           typeof data.id === 'string' && data.id
             ? data.id
             : `rec_${Date.now().toString(36)}_${(this.dbRecordSeq++).toString(36)}`;
         const rec: DbRecord = { ...data, id, created_at: now, updated_at: now };
+        const existed = this.dbCollections.has(collection);
         const col = getCollection(collection);
         const before = col.get(id);
         col.set(id, rec);
         commit(collection, () => {
           if (before) col.set(id, before);
-          else col.delete(id);
+          else {
+            col.delete(id);
+            if (!existed && col.size === 0) this.dbCollections.delete(collection);
+          }
         });
         return guestRecord(rec);
       },
       update: (idRaw: unknown, dataRaw: unknown) => {
         const id = String(idRaw ?? '');
-        const patch =
-          dataRaw && typeof dataRaw === 'object'
-            ? (dataRaw as Record<string, unknown>)
+        const parsedPatch: unknown =
+          dataRaw && typeof dataRaw === 'object' && !Array.isArray(dataRaw)
+            ? dataRaw
             : typeof dataRaw === 'string' && dataRaw
-              ? (JSON.parse(dataRaw) as Record<string, unknown>)
+              ? JSON.parse(dataRaw)
               : {};
+        if (!parsedPatch || typeof parsedPatch !== 'object' || Array.isArray(parsedPatch)) {
+          throw new Error('Record patch must be a plain object.');
+        }
+        const patch = parsedPatch as Record<string, unknown>;
         for (const [colName, col] of this.dbCollections) {
           const existing = col.get(id);
           if (existing && !existing._deleted && !existing.deleted) {
@@ -5037,12 +5091,13 @@ export class ContainerWorkerSession {
     }
     let text: string;
     if (this.hasHostNetFetch) {
+      const netSignal = this.netAbort.signal;
       const reply = (await this.requestHost('net.fetch', {
         url,
         method: 'GET',
         headers: {},
       })) as { ok: boolean; status: number; base64: string };
-      if (!this.grantedCapabilities.has('net') || this.netAbort.signal.aborted) {
+      if (!this.grantedCapabilities.has('net') || netSignal.aborted || this.netAbort.signal.aborted) {
         return { error: `Network access to ${url} aborted or permission revoked` };
       }
       if (!reply.ok) return { error: `HTTP ${reply.status} loading ${url}` };
@@ -5058,7 +5113,7 @@ export class ContainerWorkerSession {
         credentials: 'omit',
         redirect: 'error',
         referrerPolicy: 'no-referrer',
-        cache: cacheModeFor(url, undefined),
+        cache: cacheModeFor(url, undefined, this.explicitEmbeddingOrigin),
         signal: this.netAbort.signal,
       });
       if (!response.ok) return { error: `HTTP ${response.status} loading ${url}` };
@@ -5582,7 +5637,7 @@ export class ContainerWorkerSession {
   private isExplicitEmbeddingHostAllowed(rawUrl: string): boolean {
     try {
       const parsed = new URL(rawUrl);
-      const emb = embeddingHost();
+      const emb = embeddingHost(this.explicitEmbeddingOrigin);
       if (!emb || parsed.hostname.toLowerCase().replace(/\.+$/, '') !== emb) return true;
       const hosts = this.permissions.permissions?.net?.allowed_hosts;
       return Array.isArray(hosts) && hosts.some((h) => h.trim().toLowerCase().replace(/\.+$/, '') === emb);
@@ -5599,7 +5654,7 @@ export class ContainerWorkerSession {
       return false;
     }
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
-    const origin = embeddingOrigin();
+    const origin = embeddingOrigin(this.explicitEmbeddingOrigin);
     if (origin && url.origin === origin) return false;
     if (!this.isExplicitEmbeddingHostAllowed(url.href)) return false;
     return isExternalUrlAllowed(url.href, this.permissions.permissions?.net, this.grantedCapabilities.has('net'));
@@ -5695,7 +5750,7 @@ export class ContainerWorkerSession {
     };
     if (picture.cors && /^https?:/i.test(picture.src) && !picture.src.startsWith(`${VIRTUAL_ORIGIN}/`)) {
       // Asked for with CORS: fetched as the page fetches it, and readable only if its site allows it.
-      if (typeof createImageBitmap !== 'function' || typeof fetch !== 'function') {
+      if (typeof createImageBitmap !== 'function' || (!this.hasHostNetFetch && typeof fetch !== 'function')) {
         picture.failed = true;
         return;
       }
@@ -5711,6 +5766,30 @@ export class ContainerWorkerSession {
           picture.decoding = null;
           if (netSignal.aborted || !this.grantedCapabilities.has('net')) picture.failed = true;
           return Promise.resolve();
+        }
+        if (this.hasHostNetFetch) {
+          return this.requestHost('net.fetch', {
+            url: picture.src,
+            method: 'GET',
+            headers: {},
+          })
+            .then(async (rawReply) => {
+              const reply = rawReply as { ok?: boolean; status?: number; headers?: Record<string, string>; base64?: string };
+              if (this.disposed || netSignal.aborted || !this.grantedCapabilities.has('net')) {
+                throw new Error('aborted');
+              }
+              if (!reply?.ok) throw new Error(`HTTP ${reply?.status ?? 0}`);
+              const rawBytes = base64ToBytes(reply.base64 || '');
+              if (rawBytes.byteLength > MAX_REMOTE_PICTURE_BYTES) {
+                throw new Error('remote picture exceeds size limit');
+              }
+              const ct =
+                reply.headers && typeof reply.headers['content-type'] === 'string'
+                  ? reply.headers['content-type']
+                  : 'application/octet-stream';
+              return createImageBitmap(new Blob([rawBytes as BlobPart], { type: ct }));
+            })
+            .then(took, lost);
         }
         return fetch(picture.src, {
           mode: 'cors',
@@ -6000,6 +6079,8 @@ export class ContainerWorkerSession {
     this.idbRefused.clear();
     this.idbStaged = null;
     this.idbStagedChars = 0;
+    this.idbHoldGen.clear();
+    this.pendingTurnReplies.length = 0;
     for (const socket of this.sockets.values()) {
       socket.over = true;
       try {

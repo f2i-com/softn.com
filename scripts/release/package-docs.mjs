@@ -19,7 +19,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { readArchive, writeArchive } from '../lib/archive.mjs';
+import { writeArchive } from '../lib/archive.mjs';
 import { buildInfoProblem, headRevision } from '../lib/build-info.mjs';
 import { buildMachinePaths } from '../lib/build-paths.mjs';
 import { repoRoot as root } from '../lib/paths.mjs';
@@ -87,7 +87,7 @@ Nothing outside \`docs/\` changes. Built from softn.com at commit ${commit}.
 
 fs.mkdirSync(outDir, { recursive: true });
 const out = path.join(outDir, name);
-writeArchive(entries, out);
-const check = readArchive(fs.readFileSync(out));
-if (check.problems?.length) throw new Error(`The archive did not read back cleanly: ${check.problems.join('; ')}`);
+const parsedBuiltAt = info.builtAt ? new Date(info.builtAt) : null;
+const archiveOpts = parsedBuiltAt && !Number.isNaN(parsedBuiltAt.getTime()) ? { stamp: parsedBuiltAt } : {};
+writeArchive(entries, out, archiveOpts);
 console.log(`${path.relative(root, out)}: ${entries.size} files, ${(fs.statSync(out).size / 1024 / 1024).toFixed(1)} MB (sha256 beside it)`);

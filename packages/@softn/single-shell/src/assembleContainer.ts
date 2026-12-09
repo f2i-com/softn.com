@@ -20,6 +20,9 @@ export function mark(name: string): void {
 
 export interface AssembleContainerInput {
   textFiles: Map<string, string>;
+  hasBinary?: (path: string) => boolean;
+  binaryKeys?: Iterable<string>;
+  fallbackName?: string;
   readManifest: () => BundleManifest;
   sidecar?: () => Promise<unknown>;
   appId: string;
@@ -46,12 +49,24 @@ export interface AssembledContainerApplication {
 export async function assembleContainerApplication(
   input: AssembleContainerInput
 ): Promise<AssembledContainerApplication> {
-  const { textFiles, sidecar, appId, grantScope, manifestHint, signal } = input;
-  const checkFiles =
-    manifestHint && !textFiles.has('manifest.json')
-      ? new Map([...textFiles, ['manifest.json', JSON.stringify(manifestHint)]])
-      : textFiles;
-  const containerCheck = detectWebContainer(checkFiles);
+  const { textFiles, hasBinary, binaryKeys, fallbackName, sidecar, appId, grantScope, manifestHint, signal } = input;
+  const manifestHintJson = manifestHint && !textFiles.has('manifest.json') ? JSON.stringify(manifestHint) : null;
+  const checkFiles = (manifestHintJson !== null
+    ? {
+        get size() { return textFiles.size + 1; },
+        has: (k: string) => k === 'manifest.json' || textFiles.has(k),
+        get: (k: string) => (k === 'manifest.json' ? manifestHintJson : textFiles.get(k)),
+        keys: () => (function* () { yield* textFiles.keys(); yield 'manifest.json'; })(),
+        values: () => (function* () { yield* textFiles.values(); yield manifestHintJson; })(),
+        entries: () => (function* () { yield* textFiles.entries(); yield ['manifest.json', manifestHintJson] as [string, string]; })(),
+        forEach: (cb: (v: string, k: string, m: ReadonlyMap<string, string>) => void, thisArg?: unknown) => {
+          textFiles.forEach((v, k) => cb.call(thisArg, v, k, checkFiles));
+          cb.call(thisArg, manifestHintJson, 'manifest.json', checkFiles);
+        },
+        [Symbol.iterator]() { return this.entries(); },
+      }
+    : textFiles) as ReadonlyMap<string, string>;
+  const containerCheck = detectWebContainer(checkFiles, hasBinary, fallbackName, binaryKeys);
 
   let raw: BundleManifest;
   if (containerCheck.inferredManifest) {
@@ -64,11 +79,20 @@ export async function assembleContainerApplication(
     }
   }
 
-  const declared = sidecar
-    ? parsePermissions(await sidecar())
-    : textFiles.has('permission.json')
-      ? parsePermissions(JSON.parse(textFiles.get('permission.json')!))
-      : parsePermissions(extractPermissions(textFiles, raw) ?? { permissions: {} });
+  let declared: PermissionConfig;
+  if (sidecar) {
+    declared = parsePermissions(await sidecar());
+  } else if (textFiles.has('permission.json')) {
+    let parsedPerm: unknown;
+    try {
+      parsedPerm = JSON.parse(textFiles.get('permission.json')!);
+    } catch (e) {
+      throw Error(`Invalid permission declaration in permission.json: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    declared = parsePermissions(parsedPerm);
+  } else {
+    declared = parsePermissions(extractPermissions(textFiles, raw) ?? { permissions: {} });
+  }
 
   if (manifestHint && !textFiles.has('manifest.json')) {
     textFiles.set('manifest.json', JSON.stringify(manifestHint));

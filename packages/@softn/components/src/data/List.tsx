@@ -63,7 +63,9 @@ export function List({
 }: ListProps): React.ReactElement {
   const Tag = ordered ? 'ol' : 'ul';
   const listId = `softn-list-${React.useId().replace(/:/g, '')}`;
-  const padding = spacingValues[spacing];
+  const padding = Object.prototype.hasOwnProperty.call(spacingValues, spacing)
+    ? spacingValues[spacing]
+    : undefined;
   const items = React.useMemo(() => ({ padding, hoverable }), [padding, hoverable]);
 
   const listStyle: React.CSSProperties = {

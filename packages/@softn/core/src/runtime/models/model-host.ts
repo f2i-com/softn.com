@@ -104,7 +104,9 @@ export function isHubHost(hostname: string): boolean {
 /** A spec, as a source and where it lives, refused by name where it is not a model this host can fetch. */
 export function parseModelSpec(spec: ModelSpec, options: ModelLoadOptions = {}): { kind: Resolved['kind']; repo?: string; file?: string; quant?: string; revision: string; url?: string; path?: string } {
   const revision = options.revision ?? (typeof spec === 'object' ? spec.revision : undefined) ?? 'main';
-  if (!REVISION.test(revision)) throw new Error('A revision is a branch, tag or commit name');
+  if (!REVISION.test(revision) || revision === '.' || revision === '..' || revision.includes('..') || revision.startsWith('.')) {
+    throw new Error('A revision is a branch, tag or commit name');
+  }
   if (typeof spec === 'object' && spec) {
     if (spec.bundle !== undefined) {
       if (typeof spec.bundle !== 'string' || !isGgufPath(spec.bundle.replace(/^\.\//, ''))) throw new Error('A bundled model is a .gguf file in the bundle');
@@ -344,7 +346,13 @@ class ModelWorker {
       if (this.#dead) { reject(this.#dead); return; }
       const timer = setTimeout(() => this.fail(new Error('The model stopped answering and was released')), timeout);
       this.#pending.set(id, { resolve, reject, timer, onText });
-      this.worker.postMessage({ ...message, id } as WorkerRequest);
+      try {
+        this.worker.postMessage({ ...message, id } as WorkerRequest);
+      } catch (err) {
+        clearTimeout(timer);
+        this.#pending.delete(id);
+        reject(err);
+      }
     });
     return { id, done };
   }

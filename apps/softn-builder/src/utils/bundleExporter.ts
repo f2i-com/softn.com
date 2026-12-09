@@ -637,8 +637,9 @@ export function parseBundle(data: Uint8Array): ParsedBundle {
 
 /** Read a validated archive's entries or files produced by a local starter. */
 export function parseBundleFiles(files: Map<string, Uint8Array>, dropped: string[] = []): ParsedBundle {
-  // Unwrap a single top-level wrapper folder (e.g. `dist/index.html` -> `index.html`)
-  if (!files.has('manifest.json') && !files.has('index.html') && !files.has('app.html') && files.size > 0) {
+  // Unwrap a single top-level wrapper folder (e.g. `dist/index.html` -> `index.html`),
+  // never stripping `ui/` when a classic SoftN bundle has `ui/main.ui`.
+  if (!files.has('manifest.json') && !files.has('index.html') && !files.has('app.html') && !files.has('ui/main.ui') && files.size > 0) {
     let singlePrefix: string | null = null;
     let uniform = true;
     for (const key of files.keys()) {

@@ -17,7 +17,7 @@ use flate2::read::DeflateDecoder;
 const MAX_INPUT_BYTES: usize = 200 * 1024 * 1024;
 const MAX_ENTRIES: usize = 10_000;
 const MAX_TOTAL_BYTES: u64 = 500 * 1024 * 1024;
-const MAX_FILE_BYTES: u32 = 50 * 1024 * 1024;
+const MAX_FILE_BYTES: u32 = 64 * 1024 * 1024;
 
 const EOCD: u32 = 0x0605_4b50;
 const EOCD64_LOCATOR: u32 = 0x0706_4b50;
@@ -95,14 +95,14 @@ pub fn entries(data: &[u8]) -> Option<HashMap<String, Entry>> {
         }
         let size = u32_at(data, i + 12)? as usize;
         let offset = u32_at(data, i + 16)? as usize;
-        if offset + size > i {
+        if offset.checked_add(size).is_none_or(|end| end > i) {
             continue;
         }
         if eocd.is_none() {
             eocd = Some(i);
             continue;
         }
-        if u16_at(data, i + 10)? > 0 && offset + 4 <= i && u32_at(data, offset)? == CEN {
+        if u16_at(data, i + 10)? > 0 && offset.checked_add(4).is_some_and(|end| end <= i) && u32_at(data, offset)? == CEN {
             return None;
         }
     }
@@ -115,7 +115,7 @@ pub fn entries(data: &[u8]) -> Option<HashMap<String, Entry>> {
         return None;
     }
     let directory = u32_at(data, eocd + 16)? as usize;
-    let directory_end = directory + u32_at(data, eocd + 12)? as usize;
+    let directory_end = directory.checked_add(u32_at(data, eocd + 12)? as usize)?;
     if directory_end != eocd {
         return None;
     }
@@ -161,8 +161,11 @@ pub fn entries(data: &[u8]) -> Option<HashMap<String, Entry>> {
         if u32_at(data, header)? != LFH || u16_at(data, header + 6)? & 1 != 0 {
             return None;
         }
-        let start = header + 30 + u16_at(data, header + 26)? as usize + u16_at(data, header + 28)? as usize;
-        if start + compressed as usize > data.len() {
+        let start = header
+            .checked_add(30)?
+            .checked_add(u16_at(data, header + 26)? as usize)?
+            .checked_add(u16_at(data, header + 28)? as usize)?;
+        if start.checked_add(compressed as usize).is_none_or(|end| end > data.len()) {
             return None;
         }
         let name_bytes = &data[at + 46..at + 46 + name_len];

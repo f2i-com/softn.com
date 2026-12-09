@@ -14,7 +14,7 @@
 
 import { ContainerArchive, addressOfName, readRunnableModule, RUNTIME_BLOB_URL, VIRTUAL_ORIGIN } from './archive';
 import { closeOpenCss, collectFontFaceFamilies, extractFontFaces, namespaceContainerFonts, rewriteCss, transformContainerCss } from './css-policy';
-import { MATH_NS, ROOT_ATTRIBUTE, SVG_NS, createHostElement, hostAttributeValue, hostElementName, isExternalHref, isLinkElement, type EmbedAllowance, type FontScopeContext } from './host-policy';
+import { MATH_NS, ROOT_ATTRIBUTE, SVG_NS, createHostElement, flashEmbedSource, hostAttributeValue, hostElementName, isExternalHref, isLinkElement, type EmbedAllowance, type FontScopeContext } from './host-policy';
 import { findInlineScriptStartLines } from './source-map';
 import { SOFTN_UI_CSS } from './ui-css';
 import type {
@@ -151,6 +151,8 @@ export function isPrivateOrLocalHost(hostname: string): boolean {
     hostname.endsWith('.home') ||
     hostname.endsWith('.corp') ||
     hostname.endsWith('.intranet') ||
+    hostname === 'metadata.goog' ||
+    hostname.endsWith('.metadata.goog') ||
     hostname.endsWith('.private')
   ) {
     return true;
@@ -411,11 +413,11 @@ export function isSafeSvgDataUrl(raw: string): boolean {
   const xmlDecoded = decodeXmlEntitiesForSvg(decoded);
   const stripNs = (s: string) =>
     s
-      .replace(/https?:\/\/www\.w3\.org\/2000\/svg/gi, '')
-      .replace(/https?:\/\/www\.w3\.org\/1999\/xlink/gi, '')
-      .replace(/https?:\/\/www\.w3\.org\/1999\/xhtml/gi, '')
-      .replace(/https?:\/\/www\.w3\.org\/2000\/xmlns\//gi, '')
-      .replace(/https?:\/\/www\.w3\.org\/xml\/1998\/namespace/gi, '');
+      .replace(/https?:\/\/www\.w3\.org\/2000\/svg(?=["'\s/>]|$)/gi, '')
+      .replace(/https?:\/\/www\.w3\.org\/1999\/xlink(?=["'\s/>]|$)/gi, '')
+      .replace(/https?:\/\/www\.w3\.org\/1999\/xhtml(?=["'\s/>]|$)/gi, '')
+      .replace(/https?:\/\/www\.w3\.org\/2000\/xmlns\/(?=["'\s/>]|$)/gi, '')
+      .replace(/https?:\/\/www\.w3\.org\/xml\/1998\/namespace(?=["'\s/>]|$)/gi, '');
   const lower = stripNs(xmlDecoded.toLowerCase());
   const cssLower = stripNs(decodeCssEscapesForSvg(xmlDecoded).toLowerCase());
   // eslint-disable-next-line no-control-regex -- strip control/tab/newline splits
@@ -565,7 +567,7 @@ export function sanitizeHostAssetUrl(
 
   // Safe inline data: images/audio/svg-free media
   if (/^data:/i.test(trimmed)) {
-    if (/^data:(?:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon)|audio\/(?:wav|mpeg|ogg)|font\/)/i.test(trimmed)) {
+    if (/^data:(?:(?:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon)|audio\/(?:wav|mpeg|ogg))[;,]|font\/[a-z0-9.+-]+[;,])/i.test(trimmed)) {
       return originalTrimmed;
     }
     // A drawing written into the address, where the page draws it as a picture. A bundler
@@ -660,10 +662,20 @@ export function sanitizeHostAssetUrl(
   // attach ambient host cookies to `<img>`/`<video>`/`<audio>` requests even if `allowed_hosts`
   // explicitly listed the host's domain.
   if (/^https?:|^\/\//i.test(trimmed)) {
-    const normalized = trimmed.startsWith('//') ? `https:${originalTrimmed}` : originalTrimmed;
-    if (targetsEmbeddingHost(normalized, allowDistinctPortSameHost)) return null;
-    if (isExternalUrlAllowed(normalized, permissions.permissions?.net, netGranted)) {
-      return normalized;
+    // eslint-disable-next-line no-control-regex -- strip embedded ASCII controls before WHATWG URL parsing so revokeNetResources matches the exact normalized href
+    const cleaned = originalTrimmed.replace(/[\u0000-\u001f\u007f]+/g, '');
+    const normalized = trimmed.startsWith('//') ? `https:${cleaned}` : cleaned;
+    let parsedHref: string;
+    try {
+      const parsed = new URL(normalized);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+      parsedHref = parsed.href;
+    } catch {
+      return null;
+    }
+    if (targetsEmbeddingHost(parsedHref, allowDistinctPortSameHost)) return null;
+    if (isExternalUrlAllowed(parsedHref, permissions.permissions?.net, netGranted)) {
+      return parsedHref;
     }
     return null;
   }
@@ -1057,11 +1069,85 @@ export function prepareHtmlDocument(
     }
   }
 
+  // Rewrite archive-local Flash `<embed src="*.swf">` / `<object data="*.swf">` (or `<param name="movie">`)
+  // into sandboxed `<softn-app src="/...">` host containers before `FORBIDDEN_ELEMENTS` removal.
+  // Never emits a real browser `<embed>`/`<object>`; remote URLs and non-Flash targets stay stripped.
+  if (embeds?.apps) {
+    const SAFE_EMBED_ATTRS = new Set(['id', 'class', 'title', 'style', 'role', 'tabindex', 'width', 'height']);
+    const toCssDim = (raw: string | null): string | null => {
+      if (!raw) return null;
+      const t = raw.trim();
+      if (/^\d{1,5}$/.test(t)) return `${t}px`;
+      if (/^\d{1,5}(?:px|%)$/.test(t)) return t;
+      return null;
+    };
+    const rewriteFlashEmbedsInRoot = (root: ParentNode): void => {
+      for (const el of Array.from(root.querySelectorAll('object, embed'))) {
+        if (!el.parentNode) continue;
+        if (el.namespaceURI === SVG_NS || el.namespaceURI === MATH_NS) continue;
+        const tag = el.localName.toLowerCase();
+        let resolvedSrc: string | null = null;
+        const tryResolve = (raw: string | null): string | null =>
+          raw ? flashEmbedSource(raw, { archive, entryPath }) : null;
+        if (tag === 'embed') {
+          resolvedSrc = tryResolve(el.getAttribute('src'));
+        } else {
+          resolvedSrc = tryResolve(el.getAttribute('data'));
+          if (!resolvedSrc) {
+            for (const param of Array.from(el.children)) {
+              if (param.localName.toLowerCase() !== 'param') continue;
+              const pname = (param.getAttribute('name') || '').trim().toLowerCase();
+              if (pname === 'movie' || pname === 'src') {
+                resolvedSrc = tryResolve(param.getAttribute('value'));
+                if (resolvedSrc) break;
+              }
+            }
+          }
+          if (!resolvedSrc) {
+            for (const innerEmbed of Array.from(el.querySelectorAll('embed[src], object[data]'))) {
+              const innerTag = innerEmbed.localName.toLowerCase();
+              resolvedSrc = tryResolve(innerEmbed.getAttribute(innerTag === 'embed' ? 'src' : 'data'));
+              if (resolvedSrc) break;
+            }
+          }
+        }
+        if (!resolvedSrc) continue;
+        const replacement = parsed.createElement('softn-app');
+        replacement.setAttribute('src', resolvedSrc);
+        if (tag === 'object') {
+          replacement.setAttribute('data-softn-rewritten-object', '1');
+        }
+        for (const attr of Array.from(el.attributes)) {
+          const lname = attr.name.toLowerCase();
+          if (SAFE_EMBED_ATTRS.has(lname) || lname.startsWith('aria-')) {
+            replacement.setAttribute(lname, attr.value);
+          }
+        }
+        const wCss = toCssDim(el.getAttribute('width'));
+        const hCss = toCssDim(el.getAttribute('height'));
+        const existingStyle = replacement.getAttribute('style') || '';
+        const styleParts = ['display:block'];
+        if (wCss && !/(?:^|;)\s*width\s*:/i.test(existingStyle)) styleParts.push(`width:${wCss}`);
+        if (hCss && !/(?:^|;)\s*height\s*:/i.test(existingStyle)) styleParts.push(`height:${hCss}`);
+        if (existingStyle.trim()) styleParts.push(existingStyle.trim());
+        replacement.setAttribute('style', styleParts.join(';'));
+        el.replaceWith(replacement);
+      }
+      for (const tpl of Array.from(root.querySelectorAll('template'))) {
+        if ('content' in tpl && tpl.content) {
+          rewriteFlashEmbedsInRoot(tpl.content);
+        }
+      }
+    };
+    rewriteFlashEmbedsInRoot(parsed.body);
+  }
+
   // Remove what the page does not get (`<iframe>`, `<object>`, an SVG `script`, ...), by the
   // element's own name whatever prefix it was written with (host-policy.ts), and a
   // `<meta http-equiv>`, which is a navigation.
   for (const el of Array.from(parsed.body.querySelectorAll('*'))) {
-    const resolvedName = hostElementName(el.localName, undefined, embeds);
+    const elNs = el.namespaceURI === SVG_NS ? 'svg' : el.namespaceURI === MATH_NS ? 'math' : undefined;
+    const resolvedName = hostElementName(el.localName, elNs, embeds);
     const resolvedLower = resolvedName?.toLowerCase();
     // Namespace-prefixed `<x:style>` / `<x:link>` are missed by `querySelectorAll('link, style, script')`
     // above, yet `hostElementName` strips the prefix to `'style'`/`'link'`. Drop them unconditionally
@@ -1351,7 +1437,7 @@ export function prepareHtmlDocument(
         return cn;
       }
       const el = createHostElement(bp.tag!, bp.ns);
-      if (bp.tag && bp.tag.startsWith('softn-')) customTagsSeen.add(bp.tag);
+      if (bp.tag && bp.tag.startsWith('softn-') && bp.tag !== 'softn-app') customTagsSeen.add(bp.tag);
       if (bp.hostAttrs) {
         for (const [k, v] of Object.entries(bp.hostAttrs)) {
           try {
@@ -1363,6 +1449,13 @@ export function prepareHtmlDocument(
           } catch {
             // Ignore invalid attribute names
           }
+        }
+        if (!bp.ns && bp.tag === 'softn-app' && el instanceof HTMLElement) {
+          const w = bp.hostAttrs.width;
+          const h = bp.hostAttrs.height;
+          if (!el.style.display) el.style.display = 'block';
+          if (w && !el.style.width) el.style.width = /^\d+$/.test(w) ? `${w}px` : w;
+          if (h && !el.style.height) el.style.height = /^\d+$/.test(h) ? `${h}px` : h;
         }
       }
       // A media element the parser makes is muted by its `muted`; one made by script and given

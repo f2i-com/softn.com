@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SoftN Flash Arcade</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="arcade">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1>Flash Arcade</h1>
+          <p class="subtitle">4 embedded SWF games inside 1 <code>.softn</code> app · shared <code>zipp-flash</code> runtime</p>
+        </div>
+      </div>
+      <div class="topbar-controls">
+        <div class="stat-pill" id="plays-stat" title="Total game launches saved in local sandbox storage">0 launches</div>
+        <div class="mode-switch" role="group" aria-label="Cabinet layout">
+          <button type="button" id="mode-single" class="mode-btn is-active" aria-pressed="true">Single</button>
+          <button type="button" id="mode-dual" class="mode-btn" aria-pressed="false">Dual (2 SWFs)</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="toolbar">
+      <div class="filters" role="group" aria-label="Filter games">
+        <button type="button" class="filter-chip is-active" data-filter="all" aria-pressed="true">All (4)</button>
+        <button type="button" class="filter-chip" data-filter="arcade" aria-pressed="false">Arcade (2)</button>
+        <button type="button" class="filter-chip" data-filter="interactive" aria-pressed="false">Interactive (2)</button>
+        <button type="button" class="filter-chip" data-filter="favs" aria-pressed="false">Favourites</button>
+      </div>
+      <input type="search" id="search-input" class="search" placeholder="Filter games…" aria-label="Filter games">
+    </div>
+
+    <div class="workspace">
+      <aside class="sidebar" aria-label="Bundled Flash games">
+        <div id="game-list" class="game-list"></div>
+        <p id="empty-msg" class="empty-msg" hidden>No bundled games match that filter.</p>
+      </aside>
+
+      <main class="stage-area">
+        <section id="single-view" class="cabinet-card" aria-label="Active Flash game">
+          <div class="cabinet-head">
+            <div class="cabinet-meta">
+              <span class="badge badge-mint" id="active-tag">Arcade</span>
+              <h2 id="active-title">Starfield Shooter</h2>
+              <code id="active-path">games/starfield_shooter.swf</code>
+            </div>
+            <div class="cabinet-actions">
+              <button type="button" id="btn-embed-style" class="action-btn" title="Toggle classic HTML embed element style">Tag: &lt;embed&gt;</button>
+              <button type="button" id="btn-fav" class="action-btn" aria-pressed="false">☆ Favourite</button>
+              <button type="button" id="btn-reload" class="action-btn">Reload</button>
+            </div>
+          </div>
+          <div id="single-slot" class="swf-slot">
+            <embed id="initial-swf" src="games/starfield_shooter.swf" type="application/x-shockwave-flash" width="640" height="360">
+          </div>
+          <div class="cabinet-foot">
+            <span id="active-controls">Arrow keys or mouse to steer · Space or click to fire</span>
+            <span class="foot-right" id="active-worker">Dedicated Worker · isolated from host app</span>
+          </div>
+        </section>
+
+        <section id="dual-view" class="dual-grid" aria-label="Dual Flash cabinets" hidden>
+          <div class="cabinet-card">
+            <div class="cabinet-head cabinet-head-compact">
+              <label class="slot-label" for="select-a">Cabinet A <code>&lt;embed&gt;</code></label>
+              <select id="select-a" class="slot-select"></select>
+            </div>
+            <div id="dual-slot-a" class="swf-slot swf-slot-dual"></div>
+          </div>
+          <div class="cabinet-card">
+            <div class="cabinet-head cabinet-head-compact">
+              <label class="slot-label" for="select-b">Cabinet B <code>&lt;object&gt;</code></label>
+              <select id="select-b" class="slot-select"></select>
+            </div>
+            <div id="dual-slot-b" class="swf-slot swf-slot-dual"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <footer class="footbar">
+      <span>Outer shell: plain HTML + JS in ZIPP-Lite Worker</span>
+      <span>Embedded SWFs reuse one verified <code>zipp-flash</code> pack · each slot runs in its own Worker</span>
+    </footer>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -15,12 +15,14 @@ const DIR = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(DIR, 'bundles');
 fs.mkdirSync(OUT, { recursive: true });
 
+const DETERMINISTIC_MTIME = new Date(Date.UTC(2000, 0, 1));
+
 function writeBundle(filename, entries) {
   const raw = {};
   for (const [k, v] of Object.entries(entries)) {
     raw[k] = typeof v === 'string' ? strToU8(v) : v;
   }
-  const zipped = zipSync(raw, { level: 9 });
+  const zipped = zipSync(raw, { level: 9, mtime: DETERMINISTIC_MTIME });
   const target = path.join(OUT, filename);
   fs.writeFileSync(target, zipped);
   console.log(`[showcase] Built ${filename} (${zipped.byteLength} bytes)`);
@@ -147,13 +149,13 @@ writeBundle('three-orbit.softn', {
     body { margin: 0; padding: 14px; background: #0f172a; color: #f8fafc; font-family: system-ui, sans-serif; }
     .bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
     button { padding: 5px 10px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; cursor: pointer; }
-    canvas { width: 100%; height: 220px; border-radius: 8px; display: block; background: #020617; }
+    canvas { width: 100%; max-width: 100%; height: 220px; border-radius: 8px; display: block; background: #020617; }
   </style>
   <script type="module" src="./scene.js"></script>
 </head>
 <body>
   <div class="bar">
-    <strong>Split-Realm Three.js (1.1 KB bundle!)</strong>
+    <strong>Split-Realm Three.js (~1.5 KB bundle!)</strong>
     <button id="color-btn" type="button">Cycle Color</button>
   </div>
   <canvas id="gl" width="420" height="220"></canvas>
@@ -164,7 +166,7 @@ import * as THREE from 'three';
 
 const canvas = document.getElementById('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setSize(420, 220);
+renderer.setSize(420, 220, false);
 renderer.setClearColor(0x020617, 1);
 
 const scene = new THREE.Scene();
@@ -190,7 +192,10 @@ document.getElementById('color-btn').addEventListener('click', () => {
   colorIdx = (colorIdx + 1) % palette.length;
   const rx = activeMesh.rotation.x;
   const ry = activeMesh.rotation.y;
-  scene.remove(activeMesh);
+  const prev = activeMesh;
+  scene.remove(prev);
+  prev.geometry?.dispose?.();
+  prev.material?.dispose?.();
   activeMesh = new THREE.Mesh(
     new THREE.TorusGeometry(0.85, 0.28, 24, 48),
     new THREE.MeshStandardMaterial({ color: palette[colorIdx], roughness: 0.3, metalness: 0.25 })

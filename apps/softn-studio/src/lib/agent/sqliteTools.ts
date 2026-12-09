@@ -277,13 +277,19 @@ export async function runSqliteQuery(
   let session: SqliteSession | null = null;
   try {
     session = await SqliteSession.open(db, (p) => readStudioTextFile(deps.files, p), getRuntimeOptions(deps));
-    const res = params && params.length > 0 ? session.exec(sql, params) : session.execScript(sql);
-    const body = formatRowsTable(res.columns, res.rows, limit);
-    return {
-      isError: false,
-      subject: db.file,
-      content: `${db.name} (${db.file}) — ${res.rows.length} row(s):\n${body}`,
-    };
+    // Enforce engine-level read-only mode as defense-in-depth alongside isReadOnlySql().
+    session.exec('PRAGMA query_only = ON');
+    try {
+      const res = params && params.length > 0 ? session.exec(sql, params) : session.execScript(sql);
+      const body = formatRowsTable(res.columns, res.rows, limit);
+      return {
+        isError: false,
+        subject: db.file,
+        content: `${db.name} (${db.file}) — ${res.rows.length} row(s):\n${body}`,
+      };
+    } finally {
+      try { session.exec('PRAGMA query_only = OFF'); } catch { /* ignore */ }
+    }
   } catch (err) {
     return {
       isError: true,

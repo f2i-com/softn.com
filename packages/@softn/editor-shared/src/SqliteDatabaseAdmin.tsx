@@ -373,6 +373,8 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
     () => databases.find((d) => d.id === selectedDbId) ?? databases[0] ?? null,
     [databases, selectedDbId]
   );
+  const activeDbIdRef = useRef<string | null>(null);
+  activeDbIdRef.current = activeDb?.id ?? null;
 
   const sessionRef = useRef<SqliteSession | null>(null);
   const lastSelfBytesSigRef = useRef<string | null>(null);
@@ -766,18 +768,21 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
 
   const handleTruncateTable = async () => {
     const session = sessionRef.current;
-    if (!session || !selectedTable || readOnly) return;
-    const ok = await confirmAction(`Delete ALL rows from "${selectedTable}"? The table structure will stay intact.`, {
+    const dbId = activeDbIdRef.current;
+    const table = selectedTable;
+    if (!session || !table || readOnly) return;
+    const ok = await confirmAction(`Delete ALL rows from "${table}"? The table structure will stay intact.`, {
       title: 'Empty table',
       confirmLabel: 'Delete all rows',
       danger: true,
     });
     if (!ok) return;
+    if (hostRef.current.readOnly || sessionRef.current !== session || activeDbIdRef.current !== dbId) return;
     try {
-      session.truncateTable(selectedTable);
-      persistSession(`Emptied table ${selectedTable}`);
-      refreshTableView(session, selectedTable, { page: 1 });
-      notify('info', `Emptied ${selectedTable}`);
+      session.truncateTable(table);
+      persistSession(`Emptied table ${table}`);
+      refreshTableView(session, table, { page: 1 });
+      notify('info', `Emptied ${table}`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     }
@@ -818,18 +823,21 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
 
   const handleDropColumn = async (colName: string) => {
     const session = sessionRef.current;
-    if (!session || !selectedTable || readOnly) return;
-    const ok = await confirmAction(`Drop column "${colName}" from "${selectedTable}"? Data in that column will be removed.`, {
+    const dbId = activeDbIdRef.current;
+    const table = selectedTable;
+    if (!session || !table || readOnly) return;
+    const ok = await confirmAction(`Drop column "${colName}" from "${table}"? Data in that column will be removed.`, {
       title: 'Drop column',
       confirmLabel: 'Drop column',
       danger: true,
     });
     if (!ok) return;
+    if (hostRef.current.readOnly || sessionRef.current !== session || activeDbIdRef.current !== dbId) return;
     setActionError(null);
     try {
-      session.dropColumn(selectedTable, colName);
-      persistSession(`Dropped column ${colName} from ${selectedTable}`);
-      refreshTableView(session, selectedTable);
+      session.dropColumn(table, colName);
+      persistSession(`Dropped column ${colName} from ${table}`);
+      refreshTableView(session, table);
       notify('info', `Dropped column ${colName}`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
@@ -855,19 +863,23 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
 
   const handleDropTable = async () => {
     const session = sessionRef.current;
-    if (!session || !selectedTable || !structure || readOnly) return;
-    const ok = await confirmAction(`Permanently drop ${structure.type} "${selectedTable}" and all of its data?`, {
-      title: `Drop ${structure.type}`,
-      confirmLabel: `Drop ${selectedTable}`,
+    const dbId = activeDbIdRef.current;
+    const table = selectedTable;
+    const tableType = structure?.type;
+    if (!session || !table || !tableType || readOnly) return;
+    const ok = await confirmAction(`Permanently drop ${tableType} "${table}" and all of its data?`, {
+      title: `Drop ${tableType}`,
+      confirmLabel: `Drop ${table}`,
       danger: true,
     });
     if (!ok) return;
+    if (hostRef.current.readOnly || sessionRef.current !== session || activeDbIdRef.current !== dbId) return;
     setActionError(null);
     try {
-      session.dropTable(selectedTable, structure.type);
-      persistSession(`Dropped ${structure.type} ${selectedTable}`);
+      session.dropTable(table, tableType);
+      persistSession(`Dropped ${tableType} ${table}`);
       refreshTableView(session, null);
-      notify('info', `Dropped ${selectedTable}`);
+      notify('info', `Dropped ${table}`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     }
@@ -932,14 +944,22 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
     const session = sessionRef.current;
     if (!session || !sqlQuery.trim()) return;
     const mutates = isMutatingSql(sqlQuery);
-    if (mutates && readOnly) {
+    if (mutates && (readOnly || hostRef.current.readOnly)) {
       setSqlError(readOnlyReason || 'Database is currently read-only.');
       return;
     }
     setSqlError(null);
     const t0 = performance.now();
+    // Wrap multi-statement mutations in a savepoint (unless the user explicitly manages
+    // transactions or runs VACUUM/PRAGMA that SQLite forbids inside a savepoint) so a
+    // mid-script failure cannot leave unpersisted partial writes in the in-memory session.
+    const canSavepoint =
+      mutates &&
+      !/\b(?:BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|VACUUM|PRAGMA|ATTACH|DETACH)\b/i.test(sqlQuery);
     try {
+      if (canSavepoint) session.exec('SAVEPOINT __softn_console');
       const exec = session.execScript(sqlQuery);
+      if (canSavepoint) session.exec('RELEASE SAVEPOINT __softn_console');
       const elapsedMs = Math.max(0.1, performance.now() - t0);
       setSqlResult({ exec, elapsedMs });
       if (mutates) {
@@ -947,6 +967,23 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
       }
       refreshTableView(session, selectedTable);
     } catch (err) {
+      if (canSavepoint) {
+        try {
+          session.exec('ROLLBACK TO SAVEPOINT __softn_console');
+          session.exec('RELEASE SAVEPOINT __softn_console');
+        } catch {
+          // If the savepoint couldn't roll back cleanly, sync whatever state changed so
+          // UI and bundle never diverge.
+          if (mutates) persistSession(`Partial SQL on ${activeDb?.name ?? 'SQLite'}`);
+        }
+      } else if (mutates) {
+        // Statements like PRAGMA/BEGIN/VACUUM cannot use a savepoint; persist and refresh
+        // so any earlier statements in a multi-statement script stay synchronized with UI.
+        try {
+          persistSession(`Partial SQL on ${activeDb?.name ?? 'SQLite'}`);
+          refreshTableView(session, selectedTable);
+        } catch { /* ignore */ }
+      }
       setSqlResult(null);
       setSqlError(err instanceof Error ? err.message : String(err));
     }
@@ -1084,11 +1121,17 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
               disabled={readOnly}
               title={`Re-run ${activeDb.seedSqlPaths.join(', ')} on a fresh database`}
               onClick={async () => {
+                const targetDb = activeDb;
+                const targetSession = sessionRef.current;
                 const ok = await confirmAction(
-                  `Reset "${activeDb.name}" and re-run ${activeDb.seedSqlPaths.join(', ')}? Any manual table or row edits in this database will be replaced.`,
+                  `Reset "${targetDb.name}" and re-run ${targetDb.seedSqlPaths.join(', ')}? Any manual table or row edits in this database will be replaced.`,
                   { title: 'Reset from seed SQL', confirmLabel: 'Reset & re-seed', danger: true }
                 );
-                if (ok) void openDb(activeDb, true, false);
+                if (!ok) return;
+                if (hostRef.current.readOnly || activeDbIdRef.current !== targetDb.id || sessionRef.current !== targetSession) {
+                  return;
+                }
+                void openDb(targetDb, true, false);
               }}
             >
               Re-seed SQL

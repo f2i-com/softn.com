@@ -76,6 +76,9 @@ export async function zipOf(entries: ReadonlyArray<readonly [string, Uint8Array]
   let offset = 0;
   for (const [path, bytes] of entries) {
     const name = new Uint8Array(encoder.encode(path));
+    if (name.length > 0xffff) {
+      throw new Error(`Archive entry path exceeds the 65535-byte ZIP filename limit: ${path.slice(0, 80)}`);
+    }
     const deflated = await packed(bytes);
     const data = deflated ?? bytes;
     const method = deflated ? 8 : 0;
@@ -173,11 +176,26 @@ export async function bundleWith(bundle: Uint8Array, textFiles: ReadonlyMap<stri
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
     const entries: Array<[string, Uint8Array]> = [];
+    const isBinaryEntry = (path: string, bytes: Uint8Array | undefined): boolean => {
+      if (classifyAsset(path).binary) return true;
+      if (
+        bytes &&
+        path.toLowerCase().endsWith('.softn') &&
+        bytes.byteLength >= 4 &&
+        bytes[0] === 0x50 &&
+        bytes[1] === 0x4b &&
+        ((bytes[2] === 0x03 && bytes[3] === 0x04) || (bytes[2] === 0x05 && bytes[3] === 0x06))
+      ) {
+        return true;
+      }
+      return false;
+    };
     // By name: a tab's files are read from its bundle as each is asked for, and
     // a damaged one fails the read that asks for it.
     for (const path of textFiles.keys()) {
-      // A name that is a binary file's is that file's: text is never written over one.
-      if (classifyAsset(path).binary) continue;
+      const had = own(path);
+      // A name that is a binary file's (including a nested binary .softn ZIP) is that file's: text is never written over one.
+      if (isBinaryEntry(path, had)) continue;
       let text: string | undefined;
       try {
         text = textFiles.get(path);
@@ -185,15 +203,15 @@ export async function bundleWith(bundle: Uint8Array, textFiles: ReadonlyMap<stri
         throw damagedFile(path);
       }
       if (text === undefined) continue;
-      const had = own(path);
       entries.push([path, had !== undefined && decoder.decode(had) === text ? had : new Uint8Array(encoder.encode(text))]);
     }
     for (const path of names) {
-      if (classifyAsset(path).binary) entries.push([path, own(path) as Uint8Array]);
+      const had = own(path);
+      if (isBinaryEntry(path, had)) entries.push([path, had as Uint8Array]);
       // A text file of the bundle's that `textFiles` has not: taken out by the
       // person, or never readable. Read here to tell the two apart, so that a
       // damaged file is said, and not quietly left out as if it had been removed.
-      else if (!textFiles.has(path)) own(path);
+      else if (!textFiles.has(path)) void had;
     }
     if (entries.length > 0xffff) throw new Error('The app has more files than a bundle holds.');
     return zipOf(entries);

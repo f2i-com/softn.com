@@ -75,6 +75,8 @@ The content's `review` block records the base commit and scope of guide reviews.
 | `engineering/DESKTOP_APPS.md` | The Tauri desktop apps and the shared bundle workflow |
 | `engineering/FORMLOGIC_INTEGRATION.md` | The FormLogic starter adapter |
 | `engineering/FORMLOGIC_RUNTIME_REPAIR.md` | v0.0.21's FormLogic runtime repair (acknowledged storage, STRICT-table migrations on the PHP host, composition events) |
+| `engineering/ZIPP_EXTENSIONS.md` | Optional signed ZIPP Runtime Extensions (`.NET`/VB6, Flash `.swf`, Android `.apk`, experimental iOS `.ipa`), nested/direct binary embeds, and `LicenseRef-ZIPP-Runtime-Proprietary` v1.0 |
+| `engineering/APP-BUILDER-PLATFORM.md` | `softn:apps` dynamic previews (`softn-artifact:<id>`), `softn:sqlite`, `softn:bundle`, and `softn:files` host APIs |
 | `engineering/LOCAL_SPEECH.md`, `SCENE3D_*.md`, `ZIPP_LANGUAGES.md`, `zipp-memory-lifecycle.md`, `PERFORMANCE_MEASUREMENT.md` | Subsystem notes |
 | `engineering/xdb/` | The XDB crate (`crates/softn-xdb`): its data model, the three sync paths, the native networking and restore policy, its benchmarks and its September 2026 review |
 | `engineering/hosting-the-poker-authority.md` | Running the optional table authority the poker example uses |

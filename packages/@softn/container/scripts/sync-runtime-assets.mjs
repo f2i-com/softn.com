@@ -80,20 +80,64 @@ function apiHeaders(accept) {
   };
 }
 
-function getReleaseAssetsMap() {
-  if (!cachedReleaseAssetsPromise) {
-    cachedReleaseAssetsPromise = fetch(`${API}/releases/tags/${encodeURIComponent(releaseTag)}`, {
+const FETCH_TIMEOUT_MS = 60_000;
+const DOWNLOAD_TIMEOUT_MS = 120_000;
+const ALLOW_LOCAL_FALLBACK = process.env.SOFTN_ALLOW_LOCAL_FALLBACK === '1' && process.env.CI !== 'true';
+const IS_CI = process.env.CI === 'true';
+
+function writeFileAtomic(dest, bytes) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const tmp = `${dest}.partial-${process.pid}-${Math.random().toString(16).slice(2, 10)}`;
+  try {
+    fs.writeFileSync(tmp, bytes);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        fs.renameSync(tmp, dest);
+        return;
+      } catch (err) {
+        if ((err?.code === 'EPERM' || err?.code === 'EBUSY' || err?.code === 'EACCES') && attempt < 4) {
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * (attempt + 1));
+          continue;
+        }
+        throw err;
+      }
+    }
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
+class IntegrityError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'IntegrityError';
+  }
+}
+
+function getReleaseAssetsMap(apiBase = API, tag = releaseTag) {
+  const fetchMap = () =>
+    fetch(`${apiBase}/releases/tags/${encodeURIComponent(tag)}`, {
       headers: apiHeaders('application/vnd.github+json'),
       redirect: 'follow',
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     })
       .then(async (resp) => {
         if (!resp.ok) return null;
         const data = await resp.json();
-        return new Map((data.assets ?? []).map((asset) => [asset.name, asset.url]));
+        const assetPrefix = `${apiBase}/releases/assets/`;
+        return new Map(
+          (data.assets ?? [])
+            .filter((asset) => typeof asset?.url === 'string' && asset.url.startsWith(assetPrefix))
+            .map((asset) => [asset.name, asset.url])
+        );
       })
       .catch(() => null);
+  if (apiBase === API && tag === releaseTag) {
+    if (!cachedReleaseAssetsPromise) cachedReleaseAssetsPromise = fetchMap();
+    return cachedReleaseAssetsPromise;
   }
-  return cachedReleaseAssetsPromise;
+  return fetchMap();
 }
 
 async function resolveReleaseArtifact(artifactName, optional = false) {
@@ -120,6 +164,7 @@ async function resolveReleaseArtifact(artifactName, optional = false) {
       resp = await fetch(apiAssetUrl, {
         headers: apiHeaders('application/octet-stream'),
         redirect: 'follow',
+        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
       }).catch(() => null);
     }
     if (!resp || !resp.ok) {
@@ -127,6 +172,7 @@ async function resolveReleaseArtifact(artifactName, optional = false) {
       resp = await fetch(url, {
         headers: { 'User-Agent': 'softn-container-sync' },
         redirect: 'follow',
+        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
       });
     }
     if (!resp.ok) {
@@ -136,12 +182,13 @@ async function resolveReleaseArtifact(artifactName, optional = false) {
     const bytes = new Uint8Array(await resp.arrayBuffer());
     const digest = createHash('sha256').update(bytes).digest('hex');
     if (digest !== expected) {
-      throw new Error(`SHA-256 mismatch for ${artifactName}: expected ${expected}, got ${digest}`);
+      throw new IntegrityError(`SHA-256 mismatch for ${artifactName}: expected ${expected}, got ${digest}`);
     }
     const cached = path.join(releaseCacheDir, artifactName);
-    fs.writeFileSync(cached, bytes);
+    writeFileAtomic(cached, bytes);
     return cached;
   } catch (err) {
+    if (err instanceof IntegrityError) throw err;
     if (!optional) console.warn(`[container] Could not download ${artifactName}: ${err.message}`);
     return null;
   }
@@ -267,9 +314,8 @@ function findEmbeddedVariant(dirs, suffix) {
 }
 
 const zippDevRoots = [
-  process.env.ZIPP_DEV_REPO ? path.resolve(process.env.ZIPP_DEV_REPO, 'crates', 'zipp-wasm', 'dist', 'embedded') : null,
-  process.env.ZIPP_RELEASE_DIR ? path.resolve(process.env.ZIPP_RELEASE_DIR) : null,
-  path.resolve(REPO_ROOT, '..', 'zipp.org', 'crates', 'zipp-wasm', 'dist', 'embedded'),
+  !IS_CI && process.env.ZIPP_DEV_REPO ? path.resolve(process.env.ZIPP_DEV_REPO, 'crates', 'zipp-wasm', 'dist', 'embedded') : null,
+  ALLOW_LOCAL_FALLBACK ? path.resolve(REPO_ROOT, '..', 'zipp.org', 'crates', 'zipp-wasm', 'dist', 'embedded') : null,
 ].filter(Boolean);
 
 function ensureBrotliTwin(wasmPath, existingBrSrc, destName, destDir = ENGINES_DIR) {
@@ -283,47 +329,112 @@ function ensureBrotliTwin(wasmPath, existingBrSrc, destName, destDir = ENGINES_D
   console.log(`[container] Compressed ${destName} (${(compressed.byteLength / 1024).toFixed(1)} KB)`);
 }
 
-const phpReleaseWasm = await resolveReleaseArtifact(`zipp-${version}-javascript-php.wasm`, true);
-const phpReleaseBr = await resolveReleaseArtifact(`zipp-${version}-javascript-php.wasm.br`, true);
-const phpWasmSrc = phpReleaseWasm ?? findEmbeddedVariant(zippDevRoots, '-javascript-php.wasm') ?? findEmbeddedVariant(zippDevRoots, 'zipp-php.wasm');
-const phpBrSrc = phpReleaseBr ?? findEmbeddedVariant(zippDevRoots, '-javascript-php.wasm.br') ?? findEmbeddedVariant(zippDevRoots, 'zipp-php.wasm.br');
-const stagedPhp = copyFirstExisting([phpWasmSrc], ENGINES_DIR, 'zipp-php.wasm');
-ensureBrotliTwin(stagedPhp, phpBrSrc, 'zipp-php.wasm.br');
-if (stagedPhp) await extractGlueForWasm(stagedPhp, null);
+function cleanTierFiles(baseName) {
+  for (const suffix of ['.wasm', '.wasm.br', '.glue.js']) {
+    fs.rmSync(path.join(ENGINES_DIR, `${baseName}${suffix}`), { force: true });
+  }
+}
 
-const rustReleaseWasm = await resolveReleaseArtifact(`zipp-${version}-javascript-rust.wasm`, true);
-const rustReleaseBr = await resolveReleaseArtifact(`zipp-${version}-javascript-rust.wasm.br`, true);
-const rustWasmSrc = rustReleaseWasm ?? findEmbeddedVariant(zippDevRoots, '-javascript-rust.wasm') ?? findEmbeddedVariant(zippDevRoots, 'zipp-rust.wasm');
-const rustBrSrc = rustReleaseBr ?? findEmbeddedVariant(zippDevRoots, '-javascript-rust.wasm.br') ?? findEmbeddedVariant(zippDevRoots, 'zipp-rust.wasm.br');
+const phpListed = expectedSums.has(`zipp-${version}-javascript-php.wasm`);
+const phpReleaseWasm = await resolveReleaseArtifact(`zipp-${version}-javascript-php.wasm`, !phpListed || !IS_CI);
+const phpReleaseBr = phpReleaseWasm ? await resolveReleaseArtifact(`zipp-${version}-javascript-php.wasm.br`, true) : null;
+const phpLocalWasm = !phpReleaseWasm
+  ? findEmbeddedVariant(zippDevRoots, '-javascript-php.wasm') ?? findEmbeddedVariant(zippDevRoots, 'zipp-php.wasm')
+  : null;
+const phpWasmSrc = phpReleaseWasm ?? phpLocalWasm;
+// Never pair a verified release `.wasm` with an unrelated local `.wasm.br`.
+const phpBrSrc = phpReleaseWasm ? phpReleaseBr : null;
+if (phpListed && IS_CI && !phpReleaseWasm) {
+  required(null, 'zipp-php.wasm', fromRelease);
+}
+const stagedPhp = copyFirstExisting([phpWasmSrc], ENGINES_DIR, 'zipp-php.wasm');
+if (stagedPhp) {
+  ensureBrotliTwin(stagedPhp, phpBrSrc, 'zipp-php.wasm.br');
+  await extractGlueForWasm(stagedPhp, null);
+} else {
+  cleanTierFiles('zipp-php');
+}
+
+const rustListed = expectedSums.has(`zipp-${version}-javascript-rust.wasm`);
+const rustReleaseWasm = await resolveReleaseArtifact(`zipp-${version}-javascript-rust.wasm`, !rustListed || !IS_CI);
+const rustReleaseBr = rustReleaseWasm ? await resolveReleaseArtifact(`zipp-${version}-javascript-rust.wasm.br`, true) : null;
+const rustLocalWasm = !rustReleaseWasm
+  ? findEmbeddedVariant(zippDevRoots, '-javascript-rust.wasm') ?? findEmbeddedVariant(zippDevRoots, 'zipp-rust.wasm')
+  : null;
+const rustWasmSrc = rustReleaseWasm ?? rustLocalWasm;
+const rustBrSrc = rustReleaseWasm ? rustReleaseBr : null;
+if (rustListed && IS_CI && !rustReleaseWasm) {
+  required(null, 'zipp-rust.wasm', fromRelease);
+}
 const stagedRust = copyFirstExisting([rustWasmSrc], ENGINES_DIR, 'zipp-rust.wasm');
-ensureBrotliTwin(stagedRust, rustBrSrc, 'zipp-rust.wasm.br');
-if (stagedRust) await extractGlueForWasm(stagedRust, null);
+if (stagedRust) {
+  ensureBrotliTwin(stagedRust, rustBrSrc, 'zipp-rust.wasm.br');
+  await extractGlueForWasm(stagedRust, null);
+} else {
+  cleanTierFiles('zipp-rust');
+}
 
 // Embedded XDB SQLite WASM (`xdb-wasm.wasm`, `xdb-wasm.wasm.br`, `xdb-wasm.glue.js`):
 // Fetch SHA256SUMS-verified release assets from f2i-com/xdb.org (cached in .xdb-release/<tag>/),
-// with optional local override via XDB_WASM_DIR or sibling xdb-rs checkout fallback.
+// with explicit local override via XDB_WASM_DIR/XDB_REPO (or SOFTN_ALLOW_LOCAL_FALLBACK=1 outside CI).
 const XDB_REPOSITORY = 'https://github.com/f2i-com/xdb.org';
-const XDB_RELEASE_TAG = process.env.XDB_RELEASE || 'v0.1.4';
+const XDB_API = XDB_REPOSITORY.replace('https://github.com/', 'https://api.github.com/repos/');
+const DEFAULT_XDB_RELEASE = 'v0.1.4';
+const DEFAULT_XDB_SUMS_SHA256 = '1deef347722934bc87389c22b5c92a550084ff815f21247eb0455ff82edb7b2c';
+const XDB_RELEASE_TAG = process.env.XDB_RELEASE || DEFAULT_XDB_RELEASE;
+if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(XDB_RELEASE_TAG)) {
+  throw new Error(`Invalid XDB_RELEASE tag "${XDB_RELEASE_TAG}"`);
+}
+if (XDB_RELEASE_TAG !== DEFAULT_XDB_RELEASE && !process.env.XDB_SUMS_SHA256) {
+  throw new Error(`XDB_RELEASE=${XDB_RELEASE_TAG} requires explicit XDB_SUMS_SHA256`);
+}
 const XDB_VERSION = XDB_RELEASE_TAG.replace(/^v/, '');
-const XDB_SUMS_SHA256 = process.env.XDB_SUMS_SHA256 || '1deef347722934bc87389c22b5c92a550084ff815f21247eb0455ff82edb7b2c';
+const XDB_SUMS_SHA256 = (process.env.XDB_SUMS_SHA256 || DEFAULT_XDB_SUMS_SHA256).toLowerCase();
+if (!/^[0-9a-f]{64}$/.test(XDB_SUMS_SHA256)) {
+  throw new Error(`Invalid XDB_SUMS_SHA256 "${XDB_SUMS_SHA256}"`);
+}
 const xdbCacheDir = path.join(REPO_ROOT, '.xdb-release', XDB_RELEASE_TAG);
 
 async function fetchXdbReleaseAssets() {
   if (process.env.XDB_WASM_DIR) return null;
+  let xdbAssetsMapPromise = null;
+  const getXdbAssets = () => {
+    if (!xdbAssetsMapPromise) xdbAssetsMapPromise = getReleaseAssetsMap(XDB_API, XDB_RELEASE_TAG);
+    return xdbAssetsMapPromise;
+  };
+  const downloadXdb = async (assetName) => {
+    let resp = null;
+    const assetsMap = await getXdbAssets();
+    const apiAssetUrl = assetsMap?.get(assetName);
+    if (apiAssetUrl) {
+      resp = await fetch(apiAssetUrl, {
+        headers: apiHeaders('application/octet-stream'),
+        redirect: 'follow',
+        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+      }).catch(() => null);
+    }
+    if (!resp || !resp.ok) {
+      const url = `${XDB_REPOSITORY}/releases/download/${encodeURIComponent(XDB_RELEASE_TAG)}/${encodeURIComponent(assetName)}`;
+      resp = await fetch(url, {
+        headers: { 'User-Agent': 'softn-container-sync' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+      });
+    }
+    return resp.ok ? Buffer.from(await resp.arrayBuffer()) : null;
+  };
   try {
     fs.mkdirSync(xdbCacheDir, { recursive: true });
     const sumsCache = path.join(xdbCacheDir, 'SHA256SUMS');
     let sumsBytes = fs.existsSync(sumsCache) ? fs.readFileSync(sumsCache) : null;
     if (!sumsBytes || createHash('sha256').update(sumsBytes).digest('hex') !== XDB_SUMS_SHA256) {
-      const sumsUrl = `${XDB_REPOSITORY}/releases/download/${encodeURIComponent(XDB_RELEASE_TAG)}/SHA256SUMS`;
-      const resp = await fetch(sumsUrl, { headers: { 'User-Agent': 'softn-container-sync' }, redirect: 'follow' });
-      if (!resp.ok) return null;
-      sumsBytes = Buffer.from(await resp.arrayBuffer());
+      sumsBytes = await downloadXdb('SHA256SUMS');
+      if (!sumsBytes) return null;
       const got = createHash('sha256').update(sumsBytes).digest('hex');
       if (got !== XDB_SUMS_SHA256) {
-        throw new Error(`XDB ${XDB_RELEASE_TAG} SHA256SUMS mismatch: expected ${XDB_SUMS_SHA256}, got ${got}`);
+        throw new IntegrityError(`XDB ${XDB_RELEASE_TAG} SHA256SUMS mismatch: expected ${XDB_SUMS_SHA256}, got ${got}`);
       }
-      fs.writeFileSync(sumsCache, sumsBytes);
+      writeFileAtomic(sumsCache, sumsBytes);
     }
     const xdbSums = new Map();
     for (const line of sumsBytes.toString('utf8').split(/\r?\n/)) {
@@ -335,15 +446,13 @@ async function fetchXdbReleaseAssets() {
       if (!expected) return null;
       const cached = path.join(xdbCacheDir, assetName);
       if (fs.existsSync(cached) && sha256File(cached) === expected) return cached;
-      const url = `${XDB_REPOSITORY}/releases/download/${encodeURIComponent(XDB_RELEASE_TAG)}/${encodeURIComponent(assetName)}`;
-      const resp = await fetch(url, { headers: { 'User-Agent': 'softn-container-sync' }, redirect: 'follow' });
-      if (!resp.ok) return null;
-      const bytes = Buffer.from(await resp.arrayBuffer());
+      const bytes = await downloadXdb(assetName);
+      if (!bytes) return null;
       const digest = createHash('sha256').update(bytes).digest('hex');
       if (digest !== expected) {
-        throw new Error(`SHA-256 mismatch for ${assetName}: expected ${expected}, got ${digest}`);
+        throw new IntegrityError(`SHA-256 mismatch for ${assetName}: expected ${expected}, got ${digest}`);
       }
-      fs.writeFileSync(cached, bytes);
+      writeFileAtomic(cached, bytes);
       return cached;
     };
     const wasm = await resolveXdb(`xdb-${XDB_VERSION}-wasm.wasm`);
@@ -351,6 +460,7 @@ async function fetchXdbReleaseAssets() {
     const glue = await resolveXdb(`xdb-${XDB_VERSION}-wasm.js`);
     return { wasm, br, glue };
   } catch (err) {
+    if (err instanceof IntegrityError) throw err;
     console.warn(`[container] Could not fetch XDB ${XDB_RELEASE_TAG} release assets: ${err.message}`);
     return null;
   }
@@ -359,22 +469,32 @@ async function fetchXdbReleaseAssets() {
 const xdbRelease = await fetchXdbReleaseAssets();
 const xdbPkgDirs = [
   process.env.XDB_WASM_DIR ? path.resolve(process.env.XDB_WASM_DIR) : null,
-  process.env.XDB_REPO ? path.resolve(process.env.XDB_REPO, 'crates', 'xdb-wasm', 'dist') : null,
-  process.env.XDB_REPO ? path.resolve(process.env.XDB_REPO, 'crates', 'xdb-wasm', 'pkg') : null,
-  path.resolve(REPO_ROOT, '..', 'xdb', 'xdb-rs', 'crates', 'xdb-wasm', 'dist'),
-  path.resolve(REPO_ROOT, '..', 'xdb', 'xdb-rs', 'crates', 'xdb-wasm', 'pkg'),
+  !IS_CI && process.env.XDB_REPO ? path.resolve(process.env.XDB_REPO, 'crates', 'xdb-wasm', 'dist') : null,
+  !IS_CI && process.env.XDB_REPO ? path.resolve(process.env.XDB_REPO, 'crates', 'xdb-wasm', 'pkg') : null,
+  ALLOW_LOCAL_FALLBACK ? path.resolve(REPO_ROOT, '..', 'xdb', 'xdb-rs', 'crates', 'xdb-wasm', 'dist') : null,
+  ALLOW_LOCAL_FALLBACK ? path.resolve(REPO_ROOT, '..', 'xdb', 'xdb-rs', 'crates', 'xdb-wasm', 'pkg') : null,
 ].filter(Boolean);
 
-const xdbWasmSrc = xdbRelease?.wasm ?? findEmbeddedVariant(xdbPkgDirs, '-wasm.wasm') ?? findEmbeddedVariant(xdbPkgDirs, 'xdb_wasm_bg.wasm');
-const xdbBrSrc = xdbRelease?.br ?? findEmbeddedVariant(xdbPkgDirs, '-wasm.wasm.br');
-const xdbGlueSrc = xdbRelease?.glue ?? findEmbeddedVariant(xdbPkgDirs, '-wasm.js') ?? findEmbeddedVariant(xdbPkgDirs, 'xdb_wasm.js');
+const xdbFromRelease = Boolean(xdbRelease?.wasm && xdbRelease?.glue);
+const xdbWasmSrc = xdbFromRelease
+  ? xdbRelease.wasm
+  : findEmbeddedVariant(xdbPkgDirs, '-wasm.wasm') ?? findEmbeddedVariant(xdbPkgDirs, 'xdb_wasm_bg.wasm');
+const xdbBrSrc = xdbFromRelease ? xdbRelease.br : null;
+const xdbGlueSrc = xdbFromRelease
+  ? xdbRelease.glue
+  : findEmbeddedVariant(xdbPkgDirs, '-wasm.js') ?? findEmbeddedVariant(xdbPkgDirs, 'xdb_wasm.js');
+if (IS_CI && !xdbWasmSrc && !process.env.XDB_WASM_DIR) {
+  required(null, 'xdb-wasm.wasm', `XDB ${XDB_RELEASE_TAG} verified release assets could not be resolved`);
+}
 const stagedXdb = copyFirstExisting([xdbWasmSrc], ENGINES_DIR, 'xdb-wasm.wasm');
-ensureBrotliTwin(stagedXdb, xdbBrSrc, 'xdb-wasm.wasm.br');
-if (xdbGlueSrc && fs.existsSync(xdbGlueSrc)) {
+if (stagedXdb && xdbGlueSrc && fs.existsSync(xdbGlueSrc)) {
+  ensureBrotliTwin(stagedXdb, xdbBrSrc, 'xdb-wasm.wasm.br');
   const dest = path.join(ENGINES_DIR, 'xdb-wasm.glue.js');
   const minified = minifyEsmGlue(fs.readFileSync(xdbGlueSrc, 'utf8'), 'xdb-wasm.glue.js');
   fs.writeFileSync(dest, minified, 'utf8');
   console.log(`[container] Staged xdb-wasm.glue.js (${(minified.length / 1024).toFixed(1)} KB minified)`);
+} else {
+  cleanTierFiles('xdb-wasm');
 }
 
 // Stage externally hosted vendor libraries (`/runtime/vendor/three.js` + `/runtime/vendor/gltf-loader.js`)
@@ -469,4 +589,32 @@ copyFirstExisting(
     const kb = (fs.statSync(outFile).size / 1024).toFixed(1);
     console.log(`[container] Bundled scene3d-engine.js (${kb} KB)`);
   }
+}
+
+// Optional extended profile: automatically re-stage verified, Ed25519-signed proprietary
+// ZIPP runtime extensions after tsup cleans `dist/` when explicitly opted in via env.
+// Core-only default builds stay 100% Apache-2.0 with zero proprietary files staged.
+if (process.env.SOFTN_WITH_EXTENSIONS === '1' || process.env.SOFTN_EXTENSIONS_PROFILE === 'extended') {
+  const { syncExtensions } = await import('./sync-extension-assets.mjs');
+  const runtimeArg = process.env.SOFTN_EXTENSIONS_RUNTIMES;
+  const runtimeFilter = runtimeArg
+    ? new Set(runtimeArg.split(',').map((s) => s.trim()).filter(Boolean))
+    : null;
+  const cacheArg = process.env.SOFTN_EXTENSIONS_DIR;
+  const cacheDirs = cacheArg
+    ? cacheArg.split(path.delimiter).map((s) => s.trim()).filter(Boolean)
+    : [];
+  const res = await syncExtensions({
+    profile: 'extended',
+    runtimeFilter,
+    includeAll: !runtimeFilter,
+    cacheDirs,
+    offlineOnly: Boolean(cacheArg),
+    requireSignature: process.env.SOFTN_EXTENSIONS_REQUIRE_SIG !== '0',
+  });
+  console.log(
+    `[container] Staged ${res.staged.length} verified proprietary extension pack(s): ${res.staged
+      .map((s) => `${s.runtimeId}@${s.version}`)
+      .join(', ')}`
+  );
 }

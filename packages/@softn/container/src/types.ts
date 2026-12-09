@@ -1,8 +1,9 @@
 import type { Capability } from '@softn/bundle-format/capabilities';
 import type { ContainerDeviceBridge } from './device-bridge';
+import type { ApplicationRuntimeConfig, ExtensionHostOptions } from './runtimes/types';
 
 /** How the container executes the bundle. */
-export type ContainerMode = 'web' | 'legacy-ui';
+export type ContainerMode = 'web' | 'legacy-ui' | 'extension';
 
 /**
  * Tiered ZIPP WASM engine variants, ordered from lightest to richest.
@@ -357,6 +358,7 @@ export interface BackendWsHandle {
 export interface ContainerBootStatus {
   phase:
     | 'opening'
+    | 'awaiting-license'
     | 'loading-sqlite'
     | 'hydrating-db'
     | 'loading-backend-runtime'
@@ -454,6 +456,8 @@ export interface ContainerManifest {
   theme?: 'light' | 'dark' | 'auto';
   /** Optional embedded backend configuration (Rust, PHP, JS/TS, Python). */
   backend?: BackendConfig;
+  /** Optional sibling proprietary ZIPP runtime extension declaration (`mode === 'extension'`). */
+  applicationRuntime?: ApplicationRuntimeConfig;
   /** Client-safe routing hints kept when `backend` is withheld on a remote server. */
   backendRouting?: ClientBackendRoutingConfig;
   /** Optional directory prefix for frontend static files inside a full-stack archive (e.g. `"app/dist"`). */
@@ -869,6 +873,10 @@ export interface SoftNContainerOptions {
       readBytes(path: string): Uint8Array | null;
     }
   ) => Promise<{ dispose(): void }>;
+  /** Optional host policy, licensing & entitlement configuration for sibling ZIPP runtime extensions (`mode === 'extension'`). */
+  extensionRuntime?: ExtensionHostOptions;
+  /** Optional AbortSignal to cancel an in-flight mount (e.g. while downloading an archive or awaiting extension licence acceptance). */
+  signal?: AbortSignal;
   /** Console callback for guest `console.*` output. */
   onConsole?: (level: 'log' | 'info' | 'warn' | 'error', text: string) => void;
   /** Title change callback (`document.title = ...`). */

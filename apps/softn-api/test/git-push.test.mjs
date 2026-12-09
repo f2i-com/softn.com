@@ -983,11 +983,11 @@ test('an object or a push past the limits is refused from what it declares', ski
   // Every object counts, history included, so the way to leave an old one behind is said with it: to a push that
   // came with a history, in a line that runs the same in Command Prompt, PowerShell and a POSIX shell.
   const long = aProject([], { history: true });
-  await refused(app, pack([...long.objects, varHeader(TYPES.blob, 51 * 1024 * 1024)]), long.tip, /larger than 50 MB, the most a file of an app can be\. It may be in an earlier commit and not in the latest\. To send only its latest files: git push softn "HEAD\^\{tree\}:refs\/heads\/main"\n/);
+  await refused(app, pack([...long.objects, varHeader(TYPES.blob, 65 * 1024 * 1024)]), long.tip, /larger than 64 MB, the most a file of an app can be\. It may be in an earlier commit and not in the latest\. To send only its latest files: git push softn "HEAD\^\{tree\}:refs\/heads\/main"\n/);
   // A push that is its last commit alone has no earlier commit for the file to be in, and is not sent round again.
   const { tip, objects } = aProject();
-  const alone = await raw(app, pack([...objects, varHeader(TYPES.blob, 51 * 1024 * 1024)]), tip);
-  assert.match(alone.text, /larger than 50 MB, the most a file of an app can be\.\n/, alone.text);
+  const alone = await raw(app, pack([...objects, varHeader(TYPES.blob, 65 * 1024 * 1024)]), tip);
+  assert.match(alone.text, /larger than 64 MB, the most a file of an app can be\.\n/, alone.text);
   assert.doesNotMatch(alone.text, /latest files|earlier commit/, alone.text);
   // Before its commit is read, a push is taken to have a history, as most do.
   await refused(app, pack(objects, 60000), tip, /60000 objects, and the most taken is 50000\. To send only its latest files: git push softn "HEAD\^\{tree\}:refs\/heads\/main"\n/);
@@ -996,8 +996,8 @@ test('an object or a push past the limits is refused from what it declares', ski
   const page = Buffer.from('<App><Text>hi</Text></App>');
   const top = tree([['100644', 'manifest.json', oid('blob', manifest)], ['100644', 'ui.ui', oid('blob', page)]]);
   const cut = Buffer.from(`tree ${oid('tree', top)}\nparent ${'a'.repeat(40)}\nauthor T <t@e> 0 +0000\ncommitter T <t@e> 0 +0000\n\nShallow\n`);
-  const shallow = await raw(app, pack([entry(TYPES.commit, cut), entry(TYPES.tree, top), entry(TYPES.blob, manifest), entry(TYPES.blob, page), varHeader(TYPES.blob, 51 * 1024 * 1024)]), oid('commit', cut));
-  assert.match(shallow.text, /larger than 50 MB, the most a file of an app can be\.\n/, shallow.text);
+  const shallow = await raw(app, pack([entry(TYPES.commit, cut), entry(TYPES.tree, top), entry(TYPES.blob, manifest), entry(TYPES.blob, page), varHeader(TYPES.blob, 65 * 1024 * 1024)]), oid('commit', cut));
+  assert.match(shallow.text, /larger than 64 MB, the most a file of an app can be\.\n/, shallow.text);
   assert.equal((await versions(app.app.slug)).length, 1);
 });
 

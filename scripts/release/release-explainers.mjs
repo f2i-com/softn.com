@@ -203,9 +203,14 @@ export function releaseNotes(template, options, changelog = fs.readFileSync(path
     if (!template.includes(marker)) throw new Error(`release notes template has no ${marker} marker`);
   }
   return template
-    .replace(CHANGELOG_MARKER, changelogSection(changelog, ctx.tag))
-    .replace(NOTES_MARKER, downloadsTable(ctx) + '\n\nEach archive unzips with a `README.md` at the top that explains it; `RELEASE-GUIDE.md` below compares them all.')
-    .replace(/RELEASE_TAG/g, ctx.tag);
+    .replace(/RELEASE_TAG/g, () => ctx.tag)
+    .replace(CHANGELOG_MARKER, () => changelogSection(changelog, ctx.tag))
+    .replace(
+      NOTES_MARKER,
+      () =>
+        downloadsTable(ctx) +
+        '\n\nEach archive unzips with a `README.md` at the top that explains it; `RELEASE-GUIDE.md` below compares them all.'
+    );
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

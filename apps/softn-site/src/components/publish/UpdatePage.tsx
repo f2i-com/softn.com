@@ -465,7 +465,15 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
                   withKey('thumb', async (k) => {
                     if (!thumb) return;
                     const a = await setThumbnail(slug, k, thumb.blob);
-                    setApp((prev) => (prev ? { ...prev, ...a, thumbnail: `${a.thumbnail}?t=${Date.now()}` } : prev));
+                    setApp((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            ...a,
+                            thumbnail: `${a.thumbnail}${a.thumbnail.includes('?') ? '&' : '?'}t=${Date.now()}`,
+                          }
+                        : prev
+                    );
                     clearThumb();
                     setDone('The screenshot is replaced.');
                   })

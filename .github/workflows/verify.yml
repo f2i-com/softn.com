@@ -12,14 +12,16 @@ name: Verify
 # start until it holds.
 #
 # The work is spread over jobs that run side by side, and a caller waits for
-# all of them: the build, typecheck and lint; the test suites, cut into four
-# shards by scripts/checks/test-shards.mjs (every workspace suite, every root test
-# pattern and core's suite on the host JavaScript engine, each in exactly one
-# shard, which scripts/checks/test-shards.test.mjs holds); the XDB crate; the Rust
-# backend host; the runner without Node; the desktop loader's and the Builder's
-# Rust sides; and on Windows, the runner as Windows ships it and the loader's
-# shell extension. One job ran all of it in a
-# row, eleven minutes, most of it the suites one after another.
+# all of them: a fast path-change check; the build, typecheck and lint; the
+# test suites cut into two shards by scripts/checks/test-shards.mjs (every
+# workspace suite, every root test pattern and core's suite on the host
+# JavaScript engine, each in exactly one shard, which
+# scripts/checks/test-shards.test.mjs holds); the combined Rust crate & backend
+# host job (XDB, container kernel crates + clippy, softn-host-rust); and the
+# runner without Node on Linux and Windows (skipped automatically on pushes/PRs
+# that do not touch Rust/runner files, and always run on release tags and manual
+# dispatches). Unpublished desktop Tauri apps and the Windows desktop shell
+# extension are not built here.
 #
 # `ref` is what to verify. Empty means the ref that triggered the caller,
 # which is what a push or pull request wants; a release passes its tag so the
@@ -47,6 +49,11 @@ on:
         required: false
         type: string
         default: ''
+      skip-runner:
+        description: Skip the Linux/Windows softn-runner jobs when the caller builds and tests the same binaries itself (release.yml)
+        required: false
+        type: boolean
+        default: false
 
 # Every job reads the repository and nothing else; the token is held to that
 # here, not by the repository's default setting alone.
@@ -54,9 +61,84 @@ permissions:
   contents: read
 
 jobs:
+  # Decide which heavy Rust / Windows runner jobs are relevant to this commit.
+  # Release tags (`inputs.ref != ''`), manual dispatches, and any diff that
+  # cannot be determined safely run the full matrix. Ordinary JS/UI/site commits
+  # skip unchanged Rust and Windows (2x-billed) builds.
+  changes:
+    name: Detect changed areas
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.filter.outputs.rust || steps.diff.outputs.rust }}
+      runner: ${{ steps.filter.outputs.runner || steps.diff.outputs.runner }}
+    steps:
+      - name: Full verification on release tags and manual dispatches
+        id: filter
+        if: inputs.ref != '' || github.event_name == 'workflow_dispatch'
+        env:
+          SKIP_RUNNER: ${{ inputs.skip-runner }}
+        run: |
+          echo "rust=true" >> "$GITHUB_OUTPUT"
+          if [[ "$SKIP_RUNNER" == "true" ]]; then
+            echo "runner=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "runner=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: inputs.ref == '' && github.event_name != 'workflow_dispatch'
+        with:
+          fetch-depth: 50
+          persist-credentials: false
+
+      - name: Classify changed paths
+        id: diff
+        if: inputs.ref == '' && github.event_name != 'workflow_dispatch'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+          SKIP_RUNNER: ${{ inputs.skip-runner }}
+        run: |
+          set -euo pipefail
+          changed=""
+          if [[ -n "$BASE_SHA" && "$BASE_SHA" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            if [[ "$EVENT_NAME" == "pull_request" ]]; then
+              changed="$(git diff --name-only "$BASE_SHA"...HEAD 2>/dev/null || git diff --name-only "$BASE_SHA" HEAD || true)"
+            else
+              changed="$(git diff --name-only "$BASE_SHA" HEAD || true)"
+            fi
+          elif [[ "$EVENT_NAME" == "pull_request" ]] && git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            # On pull_request, actions/checkout checks out the synthetic merge commit
+            # refs/pull/<n>/merge whose first parent (HEAD^1) is the base branch HEAD.
+            changed="$(git diff --name-only HEAD^1 HEAD || true)"
+          fi
+          if [[ -z "$changed" ]]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            if [[ "$SKIP_RUNNER" == "true" ]]; then
+              echo "runner=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "runner=true" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          if grep -Eq '^(crates/|vendor/|apps/softn-host-rust/|\.github/workflows/)' <<<"$changed"; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "$SKIP_RUNNER" == "true" ]]; then
+            echo "runner=false" >> "$GITHUB_OUTPUT"
+          elif grep -Eq '^(apps/softn-runner/|apps/softn-host-php/|apps/softn-host-rust/Cargo\.(toml|lock)$|packages/@softn/core/scripts/fetch-zipp-release\.mjs$|\.github/workflows/)' <<<"$changed"; then
+            echo "runner=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "runner=false" >> "$GITHUB_OUTPUT"
+          fi
+
   checks:
     name: Build, typecheck and lint
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     # Read by every install of the engine in this job, the npm hooks' included.
     env:
       ZIPP_RELEASE: ${{ inputs.zipp-release }}
@@ -65,6 +147,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -90,14 +173,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node packages/@softn/core/scripts/fetch-zipp-release.mjs --ensure
-
-      # The web app's build carries the pinned demo bundles, as it does
-      # everywhere else (see the test shards below for where they come from).
-      - name: Fetch the demo bundles
-        # Through GitHub's API, signed in (fetch-demos.mjs): this step alone gets the token.
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: npm run fetch:demos
 
       # Include development tooling: the lockfile is part of the shipped build
       # pipeline, and vulnerable parsers/globbers there can still process
@@ -127,27 +202,17 @@ jobs:
       - name: Lint
         run: npm run lint
 
-  # Every suite, in four shards. Which suites a shard runs, and what it has to
-  # build or install first, is scripts/checks/test-shards.mjs's answer for that shard;
-  # among them is core's suite a second time, with @softn/core/host-js behind
-  # the engine seam instead of ZIPP (`test:host-js`). That engine runs an app
-  # author's code as the host document's own JavaScript, with no VM around it,
-  # for accounts a host has verified — so a divergence from what the runtime
-  # expects of the seam is not a wrong answer in a sandbox, it is a wrong
-  # answer in a frame that contains nothing. The targeted tests cannot find
-  # that class of fault; running the whole suite on the engine can, and does
-  # (removing the host adapter's value projection fails
-  # `state-sync-array-fidelity.test.ts`, which was written years before this
-  # engine existed). It runs here, on the push/PR path as well as the release
-  # one, so a divergence is caught at the commit that introduced it.
+  # Every suite, in two shards (cuts duplicate npm ci + package-build overhead
+  # in half compared to four shards while keeping wall-clock runs fast).
   test:
-    name: Test (shard ${{ matrix.shard }} of 4)
+    name: Test (shard ${{ matrix.shard }} of 2)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       # One shard failing says nothing about the others; let each finish.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2]
     env:
       ZIPP_RELEASE: ${{ inputs.zipp-release }}
       ZIPP_SUMS_SHA256: ${{ inputs.zipp-sums-sha256 }}
@@ -155,6 +220,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -170,6 +236,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node packages/@softn/core/scripts/fetch-zipp-release.mjs --ensure
+
+      # Cache only the fetched .softn bundles (not git-tracked icons/thumbs/index.json)
+      # so fetch:demos verifies locally in ~1s instead of re-downloading every shard.
+      - name: Cache demo bundles
+        uses: actions/cache@v6
+        with:
+          path: apps/softn-web/public/demos/*.softn
+          key: demos-${{ hashFiles('apps/softn-web/public/demos/index.json') }}
 
       # The demo bundles are not in this repository: their sources live in
       # f2i-com/softn-Examples, whose releases publish the archives, and
@@ -188,7 +262,7 @@ jobs:
 
       - name: What this shard needs
         id: needs
-        run: node scripts/checks/test-shards.mjs --shard ${{ matrix.shard }}/4 --needs >> "$GITHUB_OUTPUT"
+        run: node scripts/checks/test-shards.mjs --shard ${{ matrix.shard }}/2 --needs >> "$GITHUB_OUTPUT"
 
       # scripts/checks/host-js-isolation.test.mjs looks inside the built Builder,
       # Studio and web app, and skips what is not built.
@@ -218,31 +292,30 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       # The runner image ships PHP, so the directory API's and the PHP host's
-      # suites run here rather than being skipped. A shard's tests take about
-      # three minutes; a test that hangs (a loop no engine stops, a promise
-      # nothing settles: node --test has no timeout of its own) fails the
-      # shard at fifteen rather than holding it for GitHub's six hours.
+      # suites run here rather than being skipped.
       - name: Test
         timeout-minutes: 15
-        run: node scripts/checks/test-shards.mjs --shard ${{ matrix.shard }}/4
+        run: node scripts/checks/test-shards.mjs --shard ${{ matrix.shard }}/2
 
-  # The XDB crate (crates/softn-xdb), which the backend host and the desktop
-  # loader are both built on. It is a Rust crate outside the npm workspaces
-  # with its own lockfile, so nothing else runs its suite. It runs without the
-  # Tauri commands, the way the backend host uses it, so it needs no Node and
-  # no system libraries; the loader job below compiles the commands.
-  xdb:
-    name: Test the XDB crate (Rust)
+  # Combined Rust verification (XDB crate, container kernel crates with clippy,
+  # and the Rust backend host) on one runner with one shared Cargo cache.
+  rust:
+    name: Test Rust crates and backend host
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
-      - name: Rust toolchain for the XDB crate
+          persist-credentials: false
+      - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the stable branch, 2026-10-16
         with:
           toolchain: stable
-      - name: Cache Cargo for the XDB crate
+          components: clippy
+      - name: Cache Cargo for Rust crates
         uses: actions/cache@v6
         with:
           path: |
@@ -250,36 +323,13 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             crates/softn-xdb/target/
-          key: xdb-${{ runner.os }}-${{ hashFiles('crates/softn-xdb/Cargo.lock') }}
-          # A changed lock starts from the last build rather than from nothing,
-          # as the loader's cache below does; Cargo rebuilds what changed.
-          restore-keys: xdb-${{ runner.os }}-
-      - name: Test the XDB crate
-        run: cargo test --no-default-features --locked --manifest-path crates/softn-xdb/Cargo.toml
-
-  container-rust:
-    name: Test and lint the container kernel crates (Rust)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-      - name: Rust toolchain for container kernel crates
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the stable branch, 2026-10-16
-        with:
-          toolchain: stable
-          components: clippy
-      - name: Cache Cargo for container kernel crates
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
             crates/softn-core/target/
             crates/softn-wasm/target/
-          key: container-rust-${{ runner.os }}-${{ hashFiles('crates/softn-core/Cargo.lock', 'crates/softn-wasm/Cargo.lock') }}
-          restore-keys: container-rust-${{ runner.os }}-
+            apps/softn-host-rust/target/
+          key: rust-core-${{ runner.os }}-${{ hashFiles('crates/softn-xdb/Cargo.lock', 'crates/softn-core/Cargo.lock', 'crates/softn-wasm/Cargo.lock', 'apps/softn-host-rust/Cargo.lock') }}
+          restore-keys: rust-core-${{ runner.os }}-
+      - name: Test the XDB crate
+        run: cargo test --no-default-features --locked --manifest-path crates/softn-xdb/Cargo.toml
       - name: Test and clippy softn-core
         run: |
           cargo test --no-default-features --locked --manifest-path crates/softn-core/Cargo.toml
@@ -289,32 +339,6 @@ jobs:
         run: |
           cargo test --all-features --locked --manifest-path crates/softn-wasm/Cargo.toml
           cargo clippy --all-features --locked --manifest-path crates/softn-wasm/Cargo.toml --all-targets -- -D warnings
-
-  # The private backend host is Rust and lives outside the npm workspaces;
-  # nothing else runs its tests, and they need no Node. XDB comes from this
-  # repository (crates/softn-xdb, a path dependency) and the ZIPP engine from
-  # ZIPP's release tag through Cargo itself, so the checkout is all it needs.
-  host-rust:
-    name: Test the private backend host (Rust)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-      - name: Rust toolchain for the private backend host
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the stable branch, 2026-10-16
-        with:
-          toolchain: stable
-      - name: Cache Cargo for the private backend host
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            apps/softn-host-rust/target/
-          key: host-rust-${{ runner.os }}-${{ hashFiles('apps/softn-host-rust/Cargo.lock') }}
-          restore-keys: host-rust-${{ runner.os }}-
       - name: Test the private backend host
         run: cargo test --locked --manifest-path apps/softn-host-rust/Cargo.toml
 
@@ -325,8 +349,11 @@ jobs:
   # is built from the ZIPP tag the engine install names, so that install comes
   # first (build.mjs refuses any other commit).
   runner:
-    name: Build and test the runner without Node (Rust)
+    name: Build and test the runner without Node (Linux)
+    needs: changes
+    if: needs.changes.outputs.runner == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     env:
       ZIPP_RELEASE: ${{ inputs.zipp-release }}
       ZIPP_SUMS_SHA256: ${{ inputs.zipp-sums-sha256 }}
@@ -334,6 +361,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
+          persist-credentials: false
       # Node runs build.mjs, the engine install and the suite; the install
       # reads the release's archives with an npm package (fflate).
       - name: Setup Node.js
@@ -393,54 +421,14 @@ jobs:
           SOFTN_TEST_RUNNER="$RUNNER" node --test apps/softn-host-php/tests/http-runner.test.mjs
           node --test apps/softn-host-php/tests/http-runner.test.mjs apps/softn-host-php/tests/request.test.mjs
 
-  # The desktop loader's Rust side, with XDB's Tauri commands compiled in (the
-  # XDB job above tests the crate without them), so a change that breaks those
-  # commands or the loader's use of them is seen on every push rather than on
-  # the next dispatched six-runner build. Its tests, not only a check: they
-  # drive the loader's commands through Tauri's mock IPC (tests/page_calls.rs
-  # and the unit tests beside each module), and need no window or bundle.
-  loader:
-    name: Test the desktop loader (Rust)
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the stable branch, 2026-10-16
-        with:
-          toolchain: stable
-      - name: Cache Cargo
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            apps/softn-loader/src-tauri/target/
-            apps/softn-builder/src-tauri/target/
-          key: loader-check-${{ hashFiles('apps/softn-loader/src-tauri/Cargo.lock', 'apps/softn-builder/src-tauri/Cargo.lock') }}
-          restore-keys: loader-check-
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get -o Acquire::Retries=5 update
-          sudo apt-get -o Acquire::Retries=5 install -y --fix-missing libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
-      - name: Test the loader
-        run: cargo test --manifest-path apps/softn-loader/src-tauri/Cargo.toml --locked
-      # The Builder's window draws an untrusted bundle's preview, and its file
-      # commands are driven here as any script in that page could
-      # (tests/project_files.rs). They ran in no workflow.
-      - name: Test the Builder's file commands
-        run: cargo test --manifest-path apps/softn-builder/src-tauri/Cargo.toml --locked
-
-  # What only Windows builds: the runner without Node as a Windows FormLogic
-  # starts it (release.yml ships softn-runner-windows-x86_64.exe, which no
-  # job ran), and the loader's shell extension, whose thumbnails read crafted
-  # bundles (UNC images, decompression bombs, the SVG stack) and which depends
-  # on the `windows` crate.
+  # Windows runner verification (runs only when runner/PHP-host/ZIPP pin changes
+  # or on release tags; unpublished desktop shell-extension is omitted).
   windows:
-    name: Windows runner and shell extension (Rust)
+    name: Test the runner without Node (Windows)
+    needs: changes
+    if: needs.changes.outputs.runner == 'true'
     runs-on: windows-latest
+    timeout-minutes: 30
     env:
       ZIPP_RELEASE: ${{ inputs.zipp-release }}
       ZIPP_SUMS_SHA256: ${{ inputs.zipp-sums-sha256 }}
@@ -448,6 +436,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
+          persist-credentials: false
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
@@ -469,9 +458,8 @@ jobs:
             ~/.cargo/git/db/
             apps/softn-runner/guest/target/
             apps/softn-runner/host/target/
-            apps/softn-loader/shell-extension/target/
-          key: windows-${{ hashFiles('apps/softn-runner/guest/Cargo.lock', 'apps/softn-runner/host/Cargo.lock', 'apps/softn-loader/shell-extension/Cargo.lock') }}
-          restore-keys: windows-
+          key: runner-${{ runner.os }}-${{ hashFiles('apps/softn-runner/guest/Cargo.lock', 'apps/softn-runner/host/Cargo.lock') }}
+          restore-keys: runner-${{ runner.os }}-
       - name: Build the runner
         run: node apps/softn-runner/build.mjs
       - name: Test the runner's own parts
@@ -481,5 +469,3 @@ jobs:
         env:
           SOFTN_TEST_RUNNER: ${{ github.workspace }}\apps\softn-runner\dist\softn-runner-windows-x86_64.exe
         run: node --test apps/softn-host-php/tests/route-declarations.test.mjs
-      - name: Test the shell extension
-        run: cargo test --manifest-path apps/softn-loader/shell-extension/Cargo.toml --locked

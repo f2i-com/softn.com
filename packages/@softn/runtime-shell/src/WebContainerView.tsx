@@ -37,6 +37,8 @@ export interface WebContainerViewProps {
   backendUrl?: string;
   /** Optional host-mediated external fetch handler (e.g. Tauri desktop native `net_fetch`). */
   netFetchHandler?: SoftNContainerOptions['netFetchHandler'];
+  /** Optional policy/entitlement overrides for sibling proprietary ZIPP runtime extensions. */
+  extensionRuntime?: SoftNContainerOptions['extensionRuntime'];
   /** Shown while engine WASM & initial scripts boot. Can be a render function receiving live boot status. */
   loading?: React.ReactNode | ((status: ContainerBootStatus | null) => React.ReactNode);
   /** Rendered if container startup fails fatally. */
@@ -81,6 +83,7 @@ export function WebContainerView({
   persistStorage = true,
   backendUrl,
   netFetchHandler,
+  extensionRuntime,
   loading,
   error: renderError,
   onStatus,
@@ -122,13 +125,37 @@ export function WebContainerView({
   themeRef.current = theme;
   const netFetchHandlerRef = useRef(netFetchHandler);
   netFetchHandlerRef.current = netFetchHandler;
+  const extensionRuntimeRef = useRef(extensionRuntime);
+  extensionRuntimeRef.current = extensionRuntime;
 
   const hasNetFetchHandler = Boolean(netFetchHandler);
+  const extensionRuntimeKey = extensionRuntime
+    ? JSON.stringify({
+        hostKind: extensionRuntime.hostKind ?? null,
+        usageMode: extensionRuntime.usageMode ?? null,
+        allowExperimental: extensionRuntime.allowExperimental ?? null,
+        requireLicenseAcceptance: extensionRuntime.requireLicenseAcceptance ?? null,
+        preAcceptedLicense: extensionRuntime.preAcceptedLicense ?? null,
+        showLicenseNotice: extensionRuntime.showLicenseNotice ?? null,
+        compactLicenseNotice: extensionRuntime.compactLicenseNotice ?? null,
+        catalogueUrl: extensionRuntime.catalogueUrl ?? null,
+        allowedOrigin: extensionRuntime.allowedOrigin ?? null,
+        expectedIssuer: extensionRuntime.expectedIssuer ?? null,
+        hostname: extensionRuntime.hostname ?? null,
+        offline: extensionRuntime.offline ?? null,
+        tenantId: extensionRuntime.tenantId ?? null,
+        userId: extensionRuntime.userId ?? null,
+        entitlementToken: extensionRuntime.entitlementToken ?? null,
+        hostAllowedCapabilities: extensionRuntime.hostAllowedCapabilities ?? null,
+        revokedKeyIds: extensionRuntime.revokedKeyIds ?? null,
+      })
+    : '';
 
   useEffect(() => {
     const el = hostRef.current;
     if (!el) return;
     let cancelled = false;
+    const abortController = new AbortController();
     setBooting(true);
     setBootStatus({ phase: 'opening', message: 'Loading container runtime…', percent: 5 });
     setFatalError(null);
@@ -139,6 +166,7 @@ export function WebContainerView({
         if (cancelled) return;
         const mounted = await mountSoftNContainer(el, {
           source,
+          signal: abortController.signal,
           ...(precomputedDigest ? { precomputedDigest } : {}),
           // The build's own folder and core's engine for the Python tiers (containerHost.ts).
           ...hostedContainerOptions(),
@@ -159,6 +187,12 @@ export function WebContainerView({
             : {}),
           theme: themeRef.current,
           persistStorage,
+          extensionRuntime: {
+            hostKind: 'softn',
+            usageMode: 'personal-noncommercial',
+            requireLicenseAcceptance: false,
+            ...(extensionRuntimeRef.current ?? {}),
+          },
           // The host's own PermissionBar asks; the container never does. What the person has
           // already allowed is in place before the app's first script runs (a grant applied
           // after the mount came after the page's start-up `fetch`, which was refused).
@@ -174,16 +208,23 @@ export function WebContainerView({
           // app's own page would write there. With no listener the app's errors went nowhere:
           // a script that threw left a blank page and nothing to read.
           onConsole: (level, text) => {
+            if (cancelled) return;
             const listener = onConsoleRef.current;
             if (listener) listener(level, text);
             // eslint-disable-next-line no-console -- the app's own printing, at the level it printed at
             else console[level]('[SoftN app]', text);
           },
-          onTitleChange: (title) => onTitleRef.current?.(title),
-          onRouteChange: (urlPath, pushHistory) => onRouteChangeRef.current?.(urlPath, pushHistory),
-          onPageMetaChange: (meta) => onPageMetaChangeRef.current?.(meta),
+          onTitleChange: (title) => {
+            if (!cancelled) onTitleRef.current?.(title);
+          },
+          onRouteChange: (urlPath, pushHistory) => {
+            if (!cancelled) onRouteChangeRef.current?.(urlPath, pushHistory);
+          },
+          onPageMetaChange: (meta) => {
+            if (!cancelled) onPageMetaChangeRef.current?.(meta);
+          },
           onError: (err) => {
-            console.error('[SoftN Container]', err);
+            if (!cancelled) console.error('[SoftN Container]', err);
           },
         });
         if (cancelled) {
@@ -207,6 +248,7 @@ export function WebContainerView({
       } catch (err) {
         if (cancelled) return;
         const normalized = err instanceof Error ? err : new Error(String(err));
+        console.error('[SoftN] Container mount failed:', normalized);
         setFatalError(normalized);
         setBooting(false);
       }
@@ -214,11 +256,12 @@ export function WebContainerView({
 
     return () => {
       cancelled = true;
+      abortController.abort();
       onHandleRef.current?.(null);
       handleRef.current?.dispose();
       handleRef.current = null;
     };
-  }, [source, runtimeUrl, appId, storagePrefix, backendUrl, persistStorage, declaredPermissions, initialPage, precomputedDigest, hasNetFetchHandler]);
+  }, [source, runtimeUrl, appId, storagePrefix, backendUrl, persistStorage, declaredPermissions, initialPage, precomputedDigest, hasNetFetchHandler, extensionRuntimeKey]);
 
   // Update theme in-place without disposing or remounting the container
   useEffect(() => {
@@ -235,13 +278,31 @@ export function WebContainerView({
     handleRef.current?.setActive(active);
   }, [active]);
 
-  const showError = Boolean(fatalError && renderError);
+  const showError = Boolean(fatalError);
+  const showLoading = !showError && booting && Boolean(loading) && bootStatus?.phase !== 'awaiting-license';
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', flex: '1 1 auto', minHeight: 0 }}>
       <div ref={hostRef} style={{ width: '100%', height: '100%', display: showError ? 'none' : undefined }} />
-      {showError && fatalError && renderError && renderError(fatalError)}
-      {!showError && booting && loading && (
+      {showError && fatalError && (
+        renderError ? (
+          renderError(fatalError)
+        ) : (
+          <div
+            role="alert"
+            style={{
+              padding: 16,
+              color: 'var(--paper, #f8fafc)',
+              fontFamily: 'system-ui, sans-serif',
+              fontSize: 13,
+            }}
+          >
+            <strong>Could not start the app</strong>
+            <div style={{ marginTop: 4, opacity: 0.8 }}>{fatalError.message}</div>
+          </div>
+        )
+      )}
+      {showLoading && (
         <div style={{ position: 'absolute', inset: 0, zIndex: 2 }}>
           {typeof loading === 'function' ? loading(bootStatus) : loading}
         </div>

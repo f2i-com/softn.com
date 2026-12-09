@@ -29,6 +29,7 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import starters from '../../examples/offline-web-apps/catalog.json' with { type: 'json' };
+import flashExamples from '../../examples/flash-arcade/catalog.json' with { type: 'json' };
 
 const args = process.argv.slice(2);
 const opt = (name) => {
@@ -54,8 +55,6 @@ if (bundled === 0 && fs.existsSync(path.join(root, 'demos'))) fail(`${root} clai
 
 const php = spawnSync('php', ['-v'], { encoding: 'utf8' });
 if (php.status !== 0) fail('php is not on PATH. The smoke test serves the site through PHP, as a host does.');
-
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'softn-smoke-'));
 
 const FETCH_BAD_PORTS = new Set([
   1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061,
@@ -86,17 +85,25 @@ async function freePort() {
 }
 
 const port = await freePort();
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'softn-smoke-'));
 const base = `http://127.0.0.1:${port}`;
 const server = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', root, path.join(root, 'api/router.php')], {
   env: { ...process.env, SOFTN_DATA_DIR: dataDir },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let serverLog = '';
+server.on('error', (err) => { serverLog += `spawn error: ${err.message}\n`; });
 server.stdout.on('data', (d) => (serverLog += d));
 server.stderr.on('data', (d) => (serverLog += d));
 
 function cleanup() {
-  if (!server.killed) server.kill();
+  if (server.exitCode === null && server.pid) {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/pid', String(server.pid), '/T', '/F'], { stdio: 'ignore' });
+    } else if (!server.killed) {
+      server.kill();
+    }
+  }
   try {
     fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   } catch {
@@ -299,6 +306,12 @@ await check('api 404 is JSON', '/api/apps/no-such-app-here', {
 // ── Static files, with the isolation headers ───────────────────────────
 for (const starter of starters) {
   await check(starter.name + ' starter', '/examples/' + starter.file + '.softn', {
+    accept: '*/*', type: 'application/octet-stream', isolated: true,
+    body: (t) => (t.startsWith('PK') ? true : 'not a zip'),
+  });
+}
+for (const flashEx of flashExamples) {
+  await check(flashEx.name + ' Flash example', '/examples/' + flashEx.file + '.softn', {
     accept: '*/*', type: 'application/octet-stream', isolated: true,
     body: (t) => (t.startsWith('PK') ? true : 'not a zip'),
   });

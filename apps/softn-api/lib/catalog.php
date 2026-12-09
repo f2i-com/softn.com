@@ -261,6 +261,7 @@ final class Catalog
         if (!self::validSlug($newCategory) || ($sub !== null && !self::validSlug($sub))) return 'there is no folder of that name to file it in';
         $targetRel = $sub !== null ? "$newCategory/$sub/$slug" : "$newCategory/$slug";
         if ($targetRel === $currentRel) return null;
+        if (str_starts_with($targetRel, "$currentRel/")) return 'cannot move an app folder inside itself';
         // A move has no more room than a publish: an app called "Puzzle",
         // refiled under games, is not put where that subcategory's folder goes.
         if (!self::roomAt($targetRel, $slug, $newCategory, class_exists('Categories', false) ? Categories::subcategorySlugs($newCategory) : [])) {
@@ -273,18 +274,26 @@ final class Catalog
         if (!is_dir($from) || is_link($from)) return 'its own folder is not one that can be moved';
 
         $catDir = "$root/$newCategory";
+        if (is_dir($catDir) && (is_file("$catDir/app.json") || self::looseBundles($catDir) !== [])) {
+            return "cannot file under $newCategory because an app already occupies that folder";
+        }
+        $subDir = $sub !== null ? "$catDir/$sub" : null;
+        if ($subDir !== null && is_dir($subDir) && (is_file("$subDir/app.json") || self::looseBundles($subDir) !== [])) {
+            return "cannot file under $newCategory/$sub because an app already occupies that folder";
+        }
         if (!is_dir($catDir) && !@mkdir($catDir, 0775, true) && !is_dir($catDir)) return 'the folder for that category could not be made';
-        self::ensureCategoryMeta($newCategory, null, $catDir);
-        if ($sub !== null) {
-            $subDir = "$catDir/$sub";
-            if (!is_dir($subDir) && !@mkdir($subDir, 0775, true) && !is_dir($subDir)) return 'the folder for that subcategory could not be made';
-            self::ensureCategoryMeta($newCategory, $sub, $subDir);
+        if ($subDir !== null && !is_dir($subDir) && !@mkdir($subDir, 0775, true) && !is_dir($subDir)) {
+            return 'the folder for that subcategory could not be made';
         }
 
         $quiet = @fopen(Config::dataDir() . '/storage.lock', 'c');
         if ($quiet !== false) flock($quiet, LOCK_EX);
         try {
             if (!@rename($from, $to)) return 'its folder could not be moved; a file in it may be in use';
+            self::ensureCategoryMeta($newCategory, null, $catDir);
+            if ($subDir !== null) {
+                self::ensureCategoryMeta($newCategory, $sub, $subDir);
+            }
             self::$paths[$slug] = $targetRel;
             self::$hasCategorizedTree = true;
             // The folder says so from here, and so does the catalogue for the rest
@@ -662,9 +671,18 @@ final class Catalog
         if ($sub !== null && $sub !== '' && !self::validSlug($sub)) return;
         $sub = ($sub !== null && $sub !== '') ? $sub : null;
         $id = $sub !== null ? "$cat/$sub" : $cat;
-        $dir = Config::dataDir() . '/apps/' . ($sub !== null ? "$cat/$sub" : $cat);
-        // Never overwrite or hijack an existing app directory with a category.json.
-        if (is_dir($dir) && (is_file("$dir/app.json") || self::looseBundles($dir) !== [])) {
+        $catDir = Config::dataDir() . "/apps/$cat";
+        $dir = $sub !== null ? "$catDir/$sub" : $catDir;
+        // Never overwrite or nest inside an existing app directory with a category.json.
+        // Note: loose `.softn` drops in a parent category folder are pending app adoptions,
+        // not an app occupying the category folder, so only `app.json` marks the parent occupied.
+        if (is_dir($catDir) && is_file("$catDir/app.json")) {
+            return;
+        }
+        if ($sub === null && is_dir($catDir) && !is_file("$catDir/category.json") && self::looseBundles($catDir) !== []) {
+            return;
+        }
+        if ($sub !== null && is_dir($dir) && (is_file("$dir/app.json") || (!is_file("$dir/category.json") && self::looseBundles($dir) !== []))) {
             return;
         }
         if (!is_dir($dir)) {
@@ -773,11 +791,24 @@ final class Catalog
 
         $root = Config::dataDir() . '/apps';
         if ($folderCat !== null || self::usesCategorizedLayout($targetCat, $targetSub)) {
-            self::$hasCategorizedTree = true;
             $catDir = "$root/$targetCat";
+            // A folder being adopted into legitimately holds loose dropped `.softn` file(s)
+            // (including the bundle currently being adopted), so only `app.json` indicates an
+            // existing app owns the folder.
+            if (is_dir($catDir) && is_file("$catDir/app.json")) {
+                throw new ApiError(409, "cannot file dropped bundle under $targetCat because an app already occupies that folder");
+            }
+            $hasSub = $targetSub !== null && $targetSub !== '' && self::validSlug($targetSub);
+            if ($hasSub) {
+                $subDir = "$catDir/$targetSub";
+                if (is_dir($subDir) && is_file("$subDir/app.json")) {
+                    throw new ApiError(409, "cannot file dropped bundle under $targetCat/$targetSub because an app already occupies that folder");
+                }
+            }
+            self::$hasCategorizedTree = true;
             if (!is_dir($catDir) && !@mkdir($catDir, 0775, true) && !is_dir($catDir)) return;
             self::ensureCategoryMeta($targetCat, null, $catDir);
-            if ($targetSub !== null && $targetSub !== '' && self::validSlug($targetSub)) {
+            if ($hasSub) {
                 $subDir = "$catDir/$targetSub";
                 if (!is_dir($subDir) && !@mkdir($subDir, 0775, true) && !is_dir($subDir)) return;
                 self::ensureCategoryMeta($targetCat, $targetSub, $subDir);
@@ -789,26 +820,16 @@ final class Catalog
         } else {
             $parent = '';
         }
-        // A new app's folder is made new, as a published one's is (allocateDir),
-        // and a name has no more room here than it has there (roomFor): dropped
-        // into games/, arcade.softn was moved into games/arcade/ itself, the
-        // subcategory's folder, and the next scan read that folder as the app
-        // and none of the apps filed in it. So was a file named for a category
-        // folder, in the flat layout. Such a file is filed under the next name
-        // that is free, as an app published under the name is (Apps::uniqueSlug).
-        // One folder is not new: the slug's own, known to the scan with nothing
-        // in it to list, which takes the file as its first bundle as it always did.
         $subcategories = $parent !== '' && class_exists('Categories', false) ? Categories::subcategorySlugs($targetCat) : [];
-        $free = static fn(string $s): bool => !isset(self::$paths[$s]) && !isset(self::$docs[$s])
+        $retired = self::retiredSlugs();
+        $free = static fn(string $s): bool => !isset(self::$paths[$s]) && !isset(self::$docs[$s]) && !isset($retired[$s])
             && ($parent === '' ? !file_exists("$root/$s") : self::roomAt($parent . $s, $s, $targetCat, $subcategories));
         if ((self::$paths[$slug] ?? null) !== $parent . $slug && !$free($slug)) {
             $wanted = $slug;
             $slug = null;
-            // Not a name an app had, either: Catalog::retiredSlugs says why.
-            $retired = self::retiredSlugs();
             for ($n = 2; $n < 1000 && $slug === null; $n++) {
                 $next = substr($wanted, 0, 44) . '-' . $n;
-                if ($free($next) && !isset($retired[$next])) $slug = $next;
+                if ($free($next)) $slug = $next;
             }
             if ($slug === null) throw new ApiError(409, "no name is free for it where it was dropped; $wanted is taken there");
             error_log('softn-api: dropped bundle ' . basename($bundlePath) . " is filed as $slug: $wanted is not free where it was dropped (a folder has the name, or it is kept for a subcategory)");
@@ -821,6 +842,10 @@ final class Catalog
         if (!@rename($bundlePath, $dest)) {
             if (!@copy($bundlePath, $dest)) throw new ApiError(503, 'Could not move dropped bundle into app folder.');
             @unlink($bundlePath);
+        }
+        // Clear existing empty-folder path entry so registerAppDir() loads the newly adopted bundle immediately.
+        if ((self::$paths[$slug] ?? null) === $rel && !isset(self::$docs[$slug])) {
+            unset(self::$paths[$slug]);
         }
         self::registerAppDir($slug, $rel, $folderCat ?? (str_contains($rel, '/') ? $targetCat : null), $targetSub);
     }
@@ -1083,7 +1108,16 @@ final class Catalog
             if ($staged !== false && $previous !== false && $staged['gid'] !== $previous['gid'] && !(function_exists('chgrp') && @chgrp($tmp, $previous['gid'])))
                 error_log("softn-api: $path could not keep its group; check the PHP service account and shared group");
             if (!(function_exists('chmod') && @chmod($tmp, $mode))) error_log("softn-api: $path could not keep its permissions");
-            if (!rename($tmp, $path)) throw new ApiError(503, 'Cannot replace metadata.');
+            $renamed = false;
+            $attempts = PHP_OS_FAMILY === 'Windows' ? 8 : 1;
+            for ($attempt = 0; $attempt < $attempts; $attempt++) {
+                if (($attempt + 1 < $attempts ? @rename($tmp, $path) : rename($tmp, $path))) {
+                    $renamed = true;
+                    break;
+                }
+                usleep(10_000 * ($attempt + 1));
+            }
+            if (!$renamed) throw new ApiError(503, 'Cannot replace metadata.');
         } finally { if (is_file($tmp)) @unlink($tmp); Timings::add('commit', $committing); }
     }
     /**

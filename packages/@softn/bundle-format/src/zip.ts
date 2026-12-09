@@ -39,7 +39,7 @@ import { Inflate, inflateSync } from 'fflate';
 export const MAX_ZIP_INPUT_BYTES = 200 * 1024 * 1024; // 200 MB
 export const MAX_ZIP_ENTRIES = 10_000;
 const MAX_ZIP_TOTAL_BYTES = 500 * 1024 * 1024; // 500 MB
-export const MAX_ZIP_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
+export const MAX_ZIP_FILE_BYTES = 64 * 1024 * 1024; // 64 MB
 
 /**
  * How much of a deflate stream is inflated before what it has produced is
@@ -565,9 +565,11 @@ export function isUnsafeEntryName(path: string): boolean {
     return true;
   }
   // `.` and empty segments survive the substring checks above but still make a
-  // path that names the same file two ways. Reject `__proto__` segments as well
+  // path that names the same file two ways. Reject prototype-pollution segments as well
   // so no archive entry can collide with prototype slots in plain JS maps.
-  return path.split('/').some((segment) => segment === '.' || segment === '' || segment === '__proto__');
+  return path
+    .split('/')
+    .some((segment) => segment === '.' || segment === '' || segment === '__proto__' || segment === 'constructor' || segment === 'prototype');
 }
 
 function yieldToEventLoop(): Promise<void> {
@@ -702,10 +704,11 @@ export class BundleArchive {
       if (entry.writtenAs !== undefined) this.backslashed.push(entry.writtenAs);
       if (entry.notUtf8) this.notUtf8.push(entry.name);
       if (entry.name.endsWith('/')) {
-        // A directory entry holds nothing to read, but one that climbs out is
-        // as much an escape attempt as a file that does, and the directory
-        // refuses the bundle for it.
-        if (isEscapingName(entry.name)) this.unsafe.push(entry.name);
+        // A directory entry holds nothing to read, but one that climbs out or
+        // carries unsafe segments (`.`, empty `//`, `__proto__`) is refused as
+        // strictly as a file entry.
+        const dirName = entry.name.slice(0, -1);
+        if (dirName === '' || isUnsafeEntryName(dirName)) this.unsafe.push(entry.name);
         continue;
       }
       if (isUnsafeEntryName(entry.name)) {

@@ -97,6 +97,7 @@ import { FRONT_DOOR, startHere } from './release-explainers.mjs';
 import { npmCommand } from '../lib/npm.mjs';
 import { RUNNER_NOTICES, RUNNER_PLATFORMS } from '../../apps/softn-runner/build.mjs';
 import { bundleZippInstaller } from './bundle-zipp-installer.mjs';
+import { checkStagedExtensions } from '../../packages/@softn/container/scripts/sync-extension-assets.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name) => {
@@ -107,6 +108,10 @@ const tag = opt('--tag');
 const outDir = path.resolve(root, opt('--out') ?? 'release');
 const allowDirty = args.includes('--allow-dirty');
 const buildPackages = !args.includes('--no-build-packages');
+const withExtensions =
+  args.includes('--with-extensions') ||
+  process.env.SOFTN_WITH_EXTENSIONS === '1' ||
+  process.env.SOFTN_EXTENSIONS_PROFILE === 'extended';
 // The runners apps/softn-runner/build.mjs built, one per release platform
 // (the release workflow builds each on its own runner and hands them over).
 const runnerDir = opt('--runner-dir') ? path.resolve(root, opt('--runner-dir')) : null;
@@ -243,8 +248,28 @@ const run = (label, cmd, cmdArgs, options = {}) => {
   if (r.status !== 0) fail(`${label} failed (exit ${r.status ?? r.signal})`);
 };
 if (buildPackages) {
-  const [command, commandArgs, options] = npmCommand(['run', 'build', '-w', '@softn/core', '-w', '@softn/container', '-w', '@softn/components']);
-  run('build @softn/core, @softn/container and @softn/components', command, commandArgs, { cwd: root, ...options });
+  // Preserve any pre-staged proprietary runtime extensions across tsup's `clean: true` when --with-extensions is set.
+  const extDir = path.join(root, 'packages/@softn/container/dist/runtime/extensions');
+  let savedExtDir = null;
+  if (withExtensions && fs.existsSync(extDir)) {
+    savedExtDir = fs.mkdtempSync(path.join(os.tmpdir(), 'softn-ext-preserve-'));
+    fs.cpSync(extDir, savedExtDir, { recursive: true });
+  }
+  try {
+    const [command, commandArgs, options] = npmCommand(['run', 'build', '-w', '@softn/core', '-w', '@softn/container', '-w', '@softn/components']);
+    run('build @softn/core, @softn/container and @softn/components', command, commandArgs, { cwd: root, ...options });
+    // Only restore pre-staged extensions if the build did not freshly re-stage them via SOFTN_WITH_EXTENSIONS=1.
+    const autoSynced =
+      (process.env.SOFTN_WITH_EXTENSIONS === '1' || process.env.SOFTN_EXTENSIONS_PROFILE === 'extended') &&
+      fs.existsSync(path.join(extDir, 'catalogue.json'));
+    if (savedExtDir && !autoSynced) {
+      fs.rmSync(extDir, { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(extDir), { recursive: true });
+      fs.cpSync(savedExtDir, extDir, { recursive: true });
+    }
+  } finally {
+    if (savedExtDir) fs.rmSync(savedExtDir, { recursive: true, force: true });
+  }
 }
 
 const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'softn-formlogic-runtime-'));
@@ -297,13 +322,15 @@ const runtimeManifest = (prefix, extra = {}) => {
   return JSON.stringify({ formatVersion: 1, zipp: manifestZipp, ...extra, files }, null, 2) + '\n';
 };
 
-// Strip site-build env vars that could alter Vite asset paths or emit sourcemaps
-// in the standalone FormLogic release archive.
+// Strip site-build and extension env vars so hosted-runtime/ and app-editors/ stay strictly
+// Apache-2.0 core (optional proprietary extensions live exclusively under top-level extensions/).
 const cleanBuildEnv = (extra = {}) => {
   const env = { ...process.env, ...extra };
   delete env.SOFTN_SHARED_ASSETS;
   delete env.SOFTN_SHARED_CONTAINER_RUNTIME;
   delete env.SOFTN_SOURCEMAPS;
+  delete env.SOFTN_WITH_EXTENSIONS;
+  delete env.SOFTN_EXTENSIONS_PROFILE;
   return env;
 };
 
@@ -435,6 +462,37 @@ try {
   add('adapter/formlogic.ts', adapterBytes);
   add('adapter/provenance.json', Buffer.from(JSON.stringify({ source: 'softn.com/packages/@softn/core/src/integrations/formlogic.ts', license: 'Apache-2.0', sha256: adapter.sha256 }, null, 2) + '\n'));
 
+  // Optional proprietary ZIPP runtime extensions (--with-extensions / SOFTN_WITH_EXTENSIONS=1).
+  // Kept strictly out of default Apache-2.0 core archives; includes separate LICENSE-RUNTIMES.txt.
+  let extensionsRecord = null;
+  if (withExtensions) {
+    const extDir = path.join(root, 'packages/@softn/container/dist/runtime/extensions');
+    const check = checkStagedExtensions(extDir, path.join(root, 'extensions.lock.json'));
+    if (!check.ok) {
+      fail(`staged ZIPP runtime extensions failed verification:\n  - ${check.errors.join('\n  - ')}`);
+    }
+    if (check.count === 0) {
+      fail('--with-extensions was requested, but no verified runtime packs are staged in packages/@softn/container/dist/runtime/extensions/. Run `npm run sync:extensions -- --all` (or `-- --runtime <id>`) first.');
+    }
+    addTree(extDir, 'extensions');
+    const licPath = path.join(extDir, 'LICENSE-RUNTIMES.txt');
+    if (fs.existsSync(licPath)) {
+      add('LICENSE-RUNTIMES.txt', fs.readFileSync(licPath));
+    }
+    const cat = readJson(path.join(extDir, 'catalogue.json'));
+    extensionsRecord = {
+      profile: 'extended',
+      license: cat.license,
+      repository: cat.repository,
+      runtimes: Object.fromEntries(
+        Object.entries(cat.runtimes ?? {}).map(([id, r]) => [
+          id,
+          { version: r.version, tag: r.tag, archiveSha256: r.archiveSha256, manifestSha256: r.manifestSha256, experimental: r.experimental, license: r.license },
+        ])
+      ),
+    };
+  }
+
   // The explainer and the guide.
   add(FRONT_DOOR, Buffer.from(startHere('formlogic-runtime', { tag })));
   add('INTEGRATION.md', fs.readFileSync(path.join(root, 'docs/engineering/FORMLOGIC_INTEGRATION.md')));
@@ -462,6 +520,7 @@ try {
     zipp: zippSource,
     protocols,
     adapter,
+    ...(extensionsRecord ? { extensions: extensionsRecord } : {}),
     files,
     copies,
   };

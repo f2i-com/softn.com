@@ -4324,28 +4324,47 @@ main:focus-visible {
 
 .hero-sandbox-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9rem;
   margin-top: 0.25rem;
 }
 .hero-sandbox-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
-  padding: 1.2rem 1.3rem;
+  padding: 1.15rem 1.2rem;
   border-radius: 14px;
   background: var(--ink-2);
   border: 1px solid var(--line);
   box-shadow: inset 0 1px 0 var(--inset);
+  overflow: hidden;
   transition:
     border-color 180ms var(--ease),
     background 180ms var(--ease),
-    transform 180ms var(--ease);
+    transform 180ms var(--ease),
+    box-shadow 180ms var(--ease);
+}
+.hero-sandbox-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: linear-gradient(90deg, var(--mint), transparent 72%);
+  opacity: 0;
+  transition: opacity 180ms var(--ease);
+}
+.hero-sandbox-card:has(.hero-sandbox-badge-coral)::before {
+  background: linear-gradient(90deg, var(--coral), transparent 72%);
 }
 .hero-sandbox-card:hover {
   border-color: var(--line-strong);
   background: var(--ink-3);
-  transform: translateY(-1px);
+  transform: translateY(-2px);
+  box-shadow: inset 0 1px 0 var(--inset), 0 12px 28px -18px rgba(0, 0, 0, 0.55);
+}
+.hero-sandbox-card:hover::before {
+  opacity: 0.9;
 }
 .hero-sandbox-head {
   display: flex;
@@ -4381,6 +4400,12 @@ main:focus-visible {
   border: 1px solid var(--line);
   color: var(--mint);
 }
+.hero-sandbox-icon-coral {
+  color: var(--coral);
+}
+.hero-sandbox-badge-coral {
+  color: var(--coral);
+}
 .hero-sandbox-card h2 {
   font-family: var(--display);
   font-size: 1.08rem;
@@ -4406,7 +4431,12 @@ main:focus-visible {
   font-size: 0.8rem;
   color: var(--coral);
 }
-@media (max-width: 860px) {
+@media (max-width: 1180px) {
+  .hero-sandbox-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
   .hero-sandbox-grid {
     grid-template-columns: 1fr;
   }
@@ -4634,4 +4664,494 @@ main:focus-visible {
 .dev-copy-btn:focus-visible {
   outline: 2px solid var(--mint);
   outline-offset: 2px;
+}
+
+/* Blueprint extension row & CTA */
+.blueprint-layer-tag-coral {
+  color: var(--coral);
+}
+.blueprint-layer-ext {
+  border-style: dashed;
+}
+.blueprint-foot-try {
+  color: var(--mint);
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.blueprint-foot-try:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ── Flash & Nested Apps Showcase (#flash-showcase) ────────────── */
+
+.flash-band {
+  background:
+    radial-gradient(52rem 24rem at 92% 6%, var(--mint-glow-soft), transparent 68%),
+    radial-gradient(40rem 20rem at 6% 96%, var(--coral-glow), transparent 65%),
+    var(--ink);
+}
+.flash-band-head {
+  max-width: 54rem;
+}
+.flash-band-head code {
+  font-family: var(--mono);
+  font-size: 0.875em;
+  color: var(--coral);
+}
+.flash-layout {
+  display: grid;
+  grid-template-columns: minmax(15.5rem, 19.5rem) minmax(0, 1fr);
+  gap: clamp(1rem, 2.2vw, 1.5rem);
+  align-items: start;
+}
+.flash-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.flash-rail-label {
+  margin-top: 0.4rem;
+  font-family: var(--mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--dimmer);
+}
+.flash-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+.flash-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  text-align: left;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.8rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--ink-2);
+  color: var(--paper);
+  cursor: pointer;
+  transition:
+    border-color 150ms var(--ease),
+    background 150ms var(--ease),
+    transform 150ms var(--ease);
+}
+.flash-pick:hover {
+  border-color: var(--line-strong);
+  background: var(--ink-3);
+}
+.flash-pick.is-selected {
+  border-color: var(--mint);
+  background: var(--ink-3);
+  box-shadow: inset 0 0 0 1px var(--mint-edge);
+}
+.flash-pick-featured {
+  padding: 1rem 1.05rem;
+  gap: 0.45rem;
+  background: linear-gradient(155deg, var(--ink-3), var(--ink-2));
+}
+.flash-pick-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.4rem;
+  width: 100%;
+  min-width: 0;
+}
+.flash-pill {
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.16rem 0.48rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+}
+.flash-pill-mint {
+  color: var(--mint);
+  border-color: var(--mint-edge);
+  background: var(--mint-glow-soft);
+}
+.flash-pill-coral {
+  color: var(--coral);
+  border-color: var(--line-strong);
+  background: var(--coral-glow);
+}
+.flash-size {
+  font-family: var(--mono);
+  font-size: 0.67rem;
+  color: var(--dimmer);
+  white-space: nowrap;
+}
+.flash-pick-name {
+  font-family: var(--display);
+  font-size: 0.98rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+.flash-pick-featured .flash-pick-name {
+  font-size: 1.22rem;
+}
+.flash-pick-desc {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--dim);
+}
+.flash-pick-file {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: var(--dim);
+  word-break: break-all;
+}
+.flash-swf-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.15rem;
+}
+.flash-swf-chips code {
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  padding: 0.14rem 0.42rem;
+  border-radius: 6px;
+  background: var(--ink);
+  border: 1px solid var(--line-soft);
+  color: var(--dim);
+}
+.flash-license-note {
+  margin-top: 0.25rem;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.flash-license-note code {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--coral);
+}
+.flash-license-note a {
+  color: var(--paper);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.flash-stage {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--ink-2);
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+}
+.flash-stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.65rem 1rem;
+  background: var(--ink-3);
+  border-bottom: 1px solid var(--line-soft);
+}
+.flash-stage-id {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.flash-stage-id code {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--paper);
+}
+.flash-stage-runtime {
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--dim);
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--ink-2);
+}
+.flash-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dimmer);
+  flex: none;
+}
+.flash-status-dot.is-live {
+  background: var(--mint);
+  box-shadow: 0 0 0 3px var(--mint-glow);
+}
+.flash-stage-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.flash-tool-btn {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  padding: 0.3rem 0.62rem;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--ink-2);
+  color: var(--paper);
+  cursor: pointer;
+}
+.flash-tool-btn:hover {
+  border-color: var(--line-strong);
+  background: var(--ink);
+}
+.flash-tool-btn[aria-pressed='true'] {
+  border-color: var(--mint-edge);
+  color: var(--mint);
+}
+.flash-tool-btn-stop {
+  color: var(--coral);
+}
+
+.flash-viewport {
+  position: relative;
+  height: 560px;
+  background: var(--ink);
+  overflow: hidden;
+  display: flex;
+  transition: height 180ms var(--ease);
+}
+.flash-viewport.is-compact {
+  height: 440px;
+}
+.flash-container-host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+.flash-idle {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.15rem;
+  padding: 1.5rem;
+}
+.flash-art {
+  width: 100%;
+  max-width: 600px;
+  height: auto;
+  max-height: 310px;
+  display: block;
+}
+.flash-art-shell {
+  fill: var(--ink-2);
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+}
+.flash-art-bar {
+  fill: var(--ink-3);
+}
+.flash-art-screen {
+  fill: var(--ink);
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+.flash-art-card {
+  fill: var(--ink-2);
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.flash-art-card-on {
+  fill: var(--ink-3);
+  stroke: var(--mint);
+  stroke-width: 1.5;
+}
+.flash-art-mint {
+  fill: var(--mint);
+}
+.flash-art-mint-soft {
+  fill: var(--mint-glow-soft);
+  stroke: var(--mint-edge);
+  stroke-width: 1;
+}
+.flash-art-mint-stroke {
+  stroke: var(--mint);
+}
+.flash-art-coral {
+  fill: var(--coral);
+}
+.flash-art-coral-soft {
+  fill: var(--coral-glow);
+  stroke: var(--coral);
+  stroke-width: 1;
+}
+.flash-art-coral-stroke {
+  stroke: var(--coral);
+}
+.flash-art-paper {
+  fill: var(--paper);
+}
+.flash-art-paper-stroke {
+  stroke: var(--paper);
+}
+.flash-art-muted {
+  fill: var(--dimmer);
+  opacity: 0.65;
+}
+.flash-art-line-fill {
+  fill: var(--line-strong);
+}
+.flash-idle-cta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  text-align: center;
+}
+.flash-idle-hint {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--dim);
+}
+.flash-overlay-msg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  padding: 1.5rem;
+  text-align: center;
+  background: color-mix(in srgb, var(--ink) 88%, transparent);
+  color: var(--paper);
+  font-size: 0.9rem;
+}
+.flash-overlay-err p {
+  max-width: 34rem;
+  color: var(--dim);
+  font-size: 0.84rem;
+}
+.flash-err-tip code {
+  font-family: var(--mono);
+  color: var(--coral);
+}
+.flash-err-tip a {
+  color: var(--paper);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.flash-err-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+.flash-stage-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+  flex-wrap: wrap;
+  padding: 1rem 1.15rem;
+  border-top: 1px solid var(--line-soft);
+  background: var(--ink-2);
+}
+.flash-stage-copy {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+.flash-stage-copy h3 {
+  font-family: var(--display);
+  font-size: 1.12rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-bottom: 0.25rem;
+}
+.flash-stage-copy p {
+  font-size: 0.855rem;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.flash-controls-line {
+  margin-top: 0.35rem;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+}
+.flash-controls-line span {
+  color: var(--paper);
+  font-weight: 600;
+}
+.flash-stage-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.6rem;
+}
+.flash-dl-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding-inline: 0.2rem;
+  font-size: 0.8125rem;
+  color: var(--dim);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.flash-dl-link:hover {
+  color: var(--paper);
+}
+
+@media (max-width: 1020px) {
+  .flash-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .flash-pick-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 720px) {
+  .flash-pick-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .flash-viewport {
+    height: 460px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-sandbox-card,
+  .hero-sandbox-card::before,
+  .flash-pick,
+  .flash-viewport {
+    transition: none;
+  }
+  .hero-sandbox-card:hover {
+    transform: none;
+  }
+}
+
+/* Checked by App.tsx before removing data-softn-booting so the landing page
+   never reveals before the full stylesheet has parsed and applied. */
+:root {
+  --softn-styles-ready: 1;
 }

@@ -254,6 +254,7 @@ final class Backup
         if ($name === '.auto-thumb.json') return true;
         if ($rel === 'ratelimits' && $isDir) return true;
         if ($rel === 'cache' && $isDir) return true;
+        if ($rel === 'tmp' && $isDir) return true;
         if ($isDir && $name === 'backend-cache') return true;
         if ($name === 'container-rate.sqlite' || str_starts_with($name, 'container-rate.sqlite-')) return true;
         if (preg_match('/^\.(json|upload|retired)-/', $name)) return true;

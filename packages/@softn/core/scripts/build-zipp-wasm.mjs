@@ -64,7 +64,7 @@ if (dirty) {
 // which is why tsup.config.ts copies the .wasm next to that chunk.
 const WASM = join(ZIPP, 'crates/zipp-wasm');
 const run = (cmd, args, cwd) =>
-  execFileSync(cmd, args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
+  execFileSync(cmd === 'node' ? process.execPath : cmd, args, { cwd, stdio: 'inherit' });
 
 console.log(`Building zipp-wasm from ${ZIPP} ...`);
 // RUSTFLAGS overrides .cargo/config.toml rather than adding to it, so both

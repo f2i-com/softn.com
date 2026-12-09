@@ -78,6 +78,7 @@ apps/softn-single/public/app.softn
 /.zipp-release/
 /.xdb-release/
 /.zipp-browser-release/
+/.zipp-extensions-release/
 
 # Python bytecode from the verification scripts
 __pycache__/

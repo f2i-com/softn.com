@@ -121,7 +121,7 @@ export const GUEST_BROWSER_GLOBALS_SOURCE = String.raw`
     try { Object.defineProperty(WindowClass, Symbol.hasInstance, { value: function (o) { return o === g; } }); } catch (e) {}
     define('Window', WindowClass);
   }
-  ['ShadowRoot', 'HTMLFrameElement', 'HTMLFrameSetElement', 'HTMLObjectElement', 'HTMLEmbedElement', 'HTMLUnknownElement', 'MathMLElement', 'CDATASection', 'ProcessingInstruction', 'DocumentType', 'Attr'].forEach(absent);
+  ['ShadowRoot', 'HTMLFrameElement', 'HTMLFrameSetElement', 'HTMLUnknownElement', 'MathMLElement', 'CDATASection', 'ProcessingInstruction', 'DocumentType', 'Attr'].forEach(absent);
 
   // ---------------------------------------------------------------------------
   // 3. An element's interface, by its tag

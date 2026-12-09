@@ -321,10 +321,23 @@ final class HostedBackend
             $rawBody = '';
         } else {
             $reqCt = strtolower((string) ($req->header('content-type') ?? ''));
-            if (str_starts_with($reqCt, 'multipart/form-data') && ($_POST !== [] || $_FILES !== [])) {
-                $rebuilt = self::rebuildMultipartBody($req->bodyLimit());
-                $rawBody = $rebuilt['body'];
-                $rebuiltMultipartContentType = $rebuilt['contentType'];
+            if (str_starts_with($reqCt, 'multipart/form-data')) {
+                $contentLen = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
+                if ($contentLen > $req->bodyLimit()) {
+                    throw new ApiError(413, 'The request body exceeds the maximum allowed size.');
+                }
+                if ($_POST !== [] || $_FILES !== []) {
+                    $rebuilt = self::rebuildMultipartBody($req->bodyLimit());
+                    $rawBody = $rebuilt['body'];
+                    $rebuiltMultipartContentType = $rebuilt['contentType'];
+                } else {
+                    $rawBody = $req->body();
+                    if ($rawBody === '') {
+                        $emptyBoundary = 'softn-mp-' . bin2hex(random_bytes(12));
+                        $rawBody = "--$emptyBoundary--\r\n";
+                        $rebuiltMultipartContentType = "multipart/form-data; boundary=$emptyBoundary";
+                    }
+                }
             } else {
                 $rawBody = $req->body();
             }
@@ -389,7 +402,8 @@ final class HostedBackend
                 throw new ApiError(400, 'Invalid encoded path characters in backend request.');
             }
             if (
-                str_contains($subpath, '\\')
+                strlen($subpath) > 2048
+                || str_contains($subpath, '\\')
                 || str_contains($subpath, '?')
                 || str_contains($subpath, '#')
                 || preg_match('/[\x00-\x1f\x7f]/', $subpath)
@@ -452,20 +466,42 @@ final class HostedBackend
                 if (strlen($val) > self::MAX_RESPONSE_HEADER_LEN) continue;
                 if ($lower === 'location') {
                     // Preserve safe relative/same-origin redirects on 201 and 3xx so SSR PRG flows work,
-                    // while blocking 200 CGI local-redirect tricks and open/script redirects.
+                    // while blocking 200 CGI local-redirect tricks and open/external/script redirects.
                     if ($status !== 201 && ($status < 300 || $status > 399)) continue;
-                    $trimmedLoc = ltrim($val);
-                    $locLower = strtolower($trimmedLoc);
+                    $trimmedLoc = trim($val);
+                    $locBeforeQuery = explode('#', explode('?', $trimmedLoc, 2)[0], 2)[0];
                     if (
                         $trimmedLoc === '' ||
                         str_starts_with($trimmedLoc, '//') ||
                         str_starts_with($trimmedLoc, '/\\') ||
                         str_starts_with($trimmedLoc, '\\') ||
-                        str_starts_with($locLower, 'javascript:') ||
-                        str_starts_with($locLower, 'data:') ||
-                        str_starts_with($locLower, 'vbscript:')
+                        str_contains($locBeforeQuery, '\\')
                     ) {
                         continue;
+                    }
+                    if (preg_match('/^[a-z][a-z0-9+.-]*:/i', $trimmedLoc)) {
+                        // Only permit absolute http(s) redirects matching this directory's own origin.
+                        if (!preg_match('#^https?://#i', $trimmedLoc)) continue;
+                        $locParsed = parse_url($trimmedLoc);
+                        $configuredSite = Config::get('siteOrigin');
+                        $reqOrigin = is_string($configuredSite) && trim($configuredSite) !== ''
+                            ? trim($configuredSite)
+                            : Cors::requestOrigin();
+                        $reqParsed = is_string($reqOrigin) ? parse_url($reqOrigin) : null;
+                        if (
+                            !is_array($locParsed) || !isset($locParsed['scheme'], $locParsed['host'])
+                            || isset($locParsed['user']) || isset($locParsed['pass'])
+                            || !is_array($reqParsed) || !isset($reqParsed['scheme'], $reqParsed['host'])
+                        ) {
+                            continue;
+                        }
+                        $ls = strtolower((string) $locParsed['scheme']);
+                        $rs = strtolower((string) $reqParsed['scheme']);
+                        $lp = isset($locParsed['port']) ? (int) $locParsed['port'] : ($ls === 'https' ? 443 : 80);
+                        $rp = isset($reqParsed['port']) ? (int) $reqParsed['port'] : ($rs === 'https' ? 443 : 80);
+                        if ($ls !== $rs || strtolower((string) $locParsed['host']) !== strtolower((string) $reqParsed['host']) || $lp !== $rp) {
+                            continue;
+                        }
                     }
                     $outHeaders[] = ['Location', $trimmedLoc];
                     $headerCount++;
@@ -600,15 +636,39 @@ final class HostedBackend
                     || ($parentReal !== $stagingReal && !str_starts_with($parentReal, $stagingReal . DIRECTORY_SEPARATOR))) {
                     throw new ApiError(400, 'Hosted bundle entry escaped extraction root.');
                 }
-                $bytes = $zip->getFromIndex($i);
-                if (!is_string($bytes)) continue;
-                $totalBytes += strlen($bytes);
-                if ($totalBytes > Bundle::MAX_UNCOMPRESSED) {
-                    throw new ApiError(400, 'Hosted bundle expands beyond the maximum allowed size.');
-                }
-                if (@file_put_contents($dest, $bytes) === false) {
+                $inStream = method_exists($zip, 'getStreamIndex')
+                    ? @$zip->getStreamIndex($i)
+                    : @$zip->getStream($name);
+                if (!is_resource($inStream)) continue;
+                $outStream = @fopen($dest, 'wb');
+                if (!is_resource($outStream)) {
+                    fclose($inStream);
                     throw new ApiError(503, 'Could not write hosted backend file.');
                 }
+                try {
+                    while (!feof($inStream)) {
+                        $chunk = fread($inStream, 65536);
+                        if (!is_string($chunk)) {
+                            throw new ApiError(503, 'Could not read hosted backend file.');
+                        }
+                        if ($chunk === '') continue;
+                        $totalBytes += strlen($chunk);
+                        if ($totalBytes > Bundle::MAX_UNCOMPRESSED) {
+                            throw new ApiError(400, 'Hosted bundle expands beyond the maximum allowed size.');
+                        }
+                        $written = fwrite($outStream, $chunk);
+                        if ($written !== strlen($chunk)) {
+                            throw new ApiError(503, 'Could not write hosted backend file.');
+                        }
+                    }
+                } catch (Throwable $ioErr) {
+                    fclose($outStream);
+                    fclose($inStream);
+                    @unlink($dest);
+                    throw $ioErr;
+                }
+                fclose($outStream);
+                fclose($inStream);
             }
         } catch (Throwable $e) {
             $zip->close();
@@ -696,7 +756,11 @@ final class HostedBackend
             // PHP's `stream_set_blocking(..., false)` is a no-op on Windows `proc_open` pipes,
             // so `fread()` can block past `$deadline`. Redirect stdin/stdout/stderr to private
             // temp files and poll `proc_get_status()` + output size against the deadline.
-            $tmpDir = sys_get_temp_dir();
+            $privateTmp = Config::dataDir() . DIRECTORY_SEPARATOR . 'tmp';
+            if (!is_dir($privateTmp)) {
+                @mkdir($privateTmp, 0700, true);
+            }
+            $tmpDir = is_dir($privateTmp) && is_writable($privateTmp) ? $privateTmp : sys_get_temp_dir();
             $tok = bin2hex(random_bytes(8));
             $inTmp = $tmpDir . DIRECTORY_SEPARATOR . "softn-zipp-in-$tok.tmp";
             $outTmp = $tmpDir . DIRECTORY_SEPARATOR . "softn-zipp-out-$tok.tmp";
@@ -721,8 +785,13 @@ final class HostedBackend
                 while (true) {
                     $st = proc_get_status($proc);
                     clearstatcache(true, $outTmp);
+                    clearstatcache(true, $errTmp);
                     $outSize = @filesize($outTmp);
-                    if (is_int($outSize) && $outSize > self::MAX_STDOUT_BYTES) {
+                    $errSize = @filesize($errTmp);
+                    if (
+                        (is_int($outSize) && $outSize > self::MAX_STDOUT_BYTES)
+                        || (is_int($errSize) && $errSize > 1024 * 1024)
+                    ) {
                         $overflowed = true;
                         break;
                     }

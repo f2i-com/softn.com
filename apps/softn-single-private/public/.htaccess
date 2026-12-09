@@ -19,8 +19,10 @@ DirectoryIndex index.php
     RedirectMatch 404 "/\.(?!well-known(?:/|$))"
     RedirectMatch 404 "(?i)(?:/config\.json|\.(?:bak|old|orig|save|sql(?:\.gz)?|(?:sqlite3?|db)(?:-wal|-shm|-journal)?|tar|tar\.gz|tgz|zip))$"
 </IfModule>
-AddType application/wasm .wasm
-AddType text/javascript .mjs
+<IfModule mod_mime.c>
+    AddType application/wasm .wasm
+    AddType text/javascript .mjs
+</IfModule>
 <IfModule mod_headers.c>
     Header always set X-Content-Type-Options "nosniff"
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
@@ -35,11 +37,11 @@ AddType text/javascript .mjs
     Header always set Cross-Origin-Opener-Policy "same-origin"
     Header always set Cross-Origin-Embedder-Policy "credentialless"
     # Fingerprinted build assets are immutable for a year.
-    <FilesMatch "-(?:[A-Za-z0-9_-]{8}|[0-9a-f]{12})\.(?:css|js|mjs|wasm|woff2?|ttf|png|jpe?g|gif|webp|svg)$">
+    <FilesMatch "-(?:[A-Za-z0-9_-]{8}|[0-9a-f]{12})\.(?:css|js|mjs|wasm|woff2?|ttf|png|jpe?g|gif|webp|svg)(?:\.(?:br|gz))?$">
         Header set Cache-Control "public, max-age=31536000, immutable"
     </FilesMatch>
     # Content-addressed container runtime JS/WASM assets are immutable for a year.
-    <FilesMatch "\.(?:js|wasm)(?:\.(?:br|gz))?$">
+    <FilesMatch "\.(?:js|mjs|wasm)(?:\.(?:br|gz))?$">
         Header set Cache-Control "public, max-age=31536000, immutable" "expr=%{REQUEST_URI} =~ m#/container-runtime/[0-9a-f]{12}/#"
     </FilesMatch>
     # The service worker must never be stale.

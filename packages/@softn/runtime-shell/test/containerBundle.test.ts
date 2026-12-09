@@ -213,3 +213,23 @@ describe('the files of the container’s folder an app is run with', () => {
     ]);
   });
 });
+
+describe('detectWebContainer — ZIPP runtime extension bundles', () => {
+  it('routes applicationRuntime binary bundles (.exe/.swf/.apk/.ipa) into @softn/container', () => {
+    const manifest = JSON.stringify({
+      engine: 2,
+      name: 'Counter WinForms',
+      version: '1.0.0',
+      main: 'app/Counter.exe',
+      applicationRuntime: {
+        id: 'zipp-dotnet',
+        adapterApiVersion: 1,
+        entry: 'app/Counter.exe',
+        format: 'pe-managed',
+      },
+    });
+    const texts = new Map([['manifest.json', manifest]]);
+    expect(detectWebContainer(texts, (p) => p === 'app/Counter.exe').isWebContainer).toBe(true);
+    expect(detectWebContainer(texts, () => false).isWebContainer).toBe(false);
+  });
+});

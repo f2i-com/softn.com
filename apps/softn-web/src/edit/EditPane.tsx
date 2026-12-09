@@ -144,15 +144,19 @@ export default function EditPane({ tabId, tab, host, shown }: EditPaneProps): Re
   useEffect(() => {
     let wanted = true;
     let opened: EditSession | null = null;
-    void EditSession.open(host, tabId).then((made) => {
-      if (!wanted) {
-        void made?.close();
-        return;
-      }
-      opened = made;
-      if (made) setSession(made);
-      else setFailed(true);
-    });
+    void EditSession.open(host, tabId)
+      .then((made) => {
+        if (!wanted) {
+          void made?.close();
+          return;
+        }
+        opened = made;
+        if (made) setSession(made);
+        else setFailed(true);
+      })
+      .catch(() => {
+        if (wanted) setFailed(true);
+      });
     return () => {
       wanted = false;
       void opened?.close();

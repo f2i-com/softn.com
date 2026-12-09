@@ -58,7 +58,7 @@ test('nothing outside the engine’s own directory imports it', () => {
   const src = path.join(CORE, 'src');
   const offenders = walk(src)
     .filter((rel) => /\.tsx?$/.test(rel) && !rel.startsWith(`${ENGINE_DIR}/`))
-    .filter((rel) => /from '[^']*host-js/.test(fs.readFileSync(path.join(src, rel), 'utf8')));
+    .filter((rel) => /(?:from|import)\s*\(?\s*['"][^'"]*host-js/.test(fs.readFileSync(path.join(src, rel), 'utf8')));
   assert.deepEqual(offenders, [], 'the default entry’s graph must not be able to reach the host engine');
   // And it is a real entry of its own, not a file that only happens to exist.
   const pkg = JSON.parse(fs.readFileSync(path.join(CORE, 'package.json'), 'utf8'));
@@ -85,6 +85,9 @@ for (const [name, dir] of [
   ['the builder', 'apps/softn-builder/dist'],
   ['the studio', 'apps/softn-studio/dist'],
   ['the web app', 'apps/softn-web/dist'],
+  ['the single-app shell', 'apps/softn-single/dist'],
+  ['the private single-app shell', 'apps/softn-single-private/dist'],
+  ['the desktop loader', 'apps/softn-loader/dist'],
 ]) {
   test(`${name} is built without the host engine`, (t) => {
     const dist = path.join(root, dir);

@@ -46,5 +46,16 @@ const session = new BackendWorkerSession((msg: BackendToHostMsg) => {
 });
 
 self.addEventListener('message', (event: MessageEvent<HostToBackendMsg>) => {
-  void session.handleMessage(event.data);
+  void Promise.resolve(session.handleMessage(event.data)).catch((err) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    try {
+      (self as unknown as { postMessage(message: unknown): void }).postMessage({
+        type: 'console',
+        level: 'error',
+        text: `Unhandled backend worker error: ${msg}`,
+      });
+    } catch {
+      // ignore postMessage failure during shutdown
+    }
+  });
 });

@@ -6,7 +6,9 @@ import {
   FORMLOGIC_GUIDE_HREF,
   HOSTING_GUIDE_HREF,
   HTML_GUIDE_HREF,
+  NESTED_APPS_GUIDE_HREF,
   PUBLISHING_GUIDE_HREF,
+  RUNTIME_EXTENSIONS_GUIDE_HREF,
   WEB_CONTAINERS_GUIDE_HREF,
 } from '../../lib/guides';
 
@@ -128,6 +130,38 @@ const FAQ: Answer[] = [
         <a href={AI_PUBLISHING_GUIDE_HREF}>Publish with your AI agent</a>. A script can also publish a <code>.softn</code>{' '}
         with one request to the directory’s API, which answers with an edit key: whoever holds it can update the app, so
         keep it out of a model’s reach. <a href={PUBLISHING_GUIDE_HREF}>Publishing</a>
+      </>
+    ),
+  },
+  {
+    q: 'Can a SoftN web app embed other apps or Flash .swf files?',
+    a: (
+      <>
+        Yes. A v2 web container can nest archive-local <code>.softn</code> apps or embed binaries directly with{' '}
+        <code>{'<softn-app src="games/clock.swf">'}</code> (plus classic <code>{'<embed>'}</code> /{' '}
+        <code>{'<object>'}</code> Flash tags, which SoftN rewrites into sandboxed closed-ShadowRoot{' '}
+        <code>{'<softn-app>'}</code> boxes). Every embed reuses the container’s verified runtime pack while keeping
+        each instance isolated in its own dedicated Web Worker with ephemeral storage and default-deny permissions.{' '}
+        <a href={NESTED_APPS_GUIDE_HREF}>Nested and embedded apps</a>
+      </>
+    ),
+  },
+  {
+    q: 'Is SoftN open source — and how are ZIPP runtime extensions licensed?',
+    a: (
+      <>
+        SoftN Core, ZIPP Core, and the container integration SDK are <strong>Apache License 2.0</strong> (default core
+        builds include zero proprietary binaries). Optional signed sibling runtimes (<code>zipp-dotnet</code> + VB6,{' '}
+        <code>zipp-flash</code>, <code>zipp-android</code>, <code>zipp-office</code>, <code>zipp-bi</code>, and
+        experimental <code>zipp-ios</code>) are distributed
+        separately by Website Live Pty Ltd (ABN 71 656 677 280, ACN 656 677 280) under{' '}
+        <code>LicenseRef-ZIPP-Runtime-Proprietary</code> v1.0: free for personal, educational, and non-commercial
+        development in SoftN and OAIY, plus a single 30-day organisation-wide non-production evaluation; commercial use
+        and all public or production hosting require a licence via{' '}
+        <a href="https://formlogic.com" target="_blank" rel="noreferrer">
+          FormLogic
+        </a>
+        . Apps you build always remain yours. <a href={RUNTIME_EXTENSIONS_GUIDE_HREF}>Runtime extensions</a>
       </>
     ),
   },

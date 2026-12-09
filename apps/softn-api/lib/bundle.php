@@ -51,7 +51,7 @@ final class Bundle
      */
     private const RUNTIME_MAX_INPUT = 200 * 1024 * 1024;
     private const RUNTIME_MAX_ENTRIES = 10000;
-    private const RUNTIME_MAX_FILE = 50 * 1024 * 1024;
+    private const RUNTIME_MAX_FILE = 64 * 1024 * 1024;
     private const RUNTIME_MAX_TOTAL = 500 * 1024 * 1024;
     /**
      * How much of a compressed entry is fed to the inflater at a time while
@@ -225,11 +225,126 @@ final class Bundle
                 $rt = strtolower(trim($manifest['backend']['runtime']));
                 if ($rt !== '') $backendRuntime = $rt;
             }
-            $isV2 = (($manifest['engine'] ?? null) === 2 || ($manifest['container'] ?? null) === true || $inferredHtmlEntry !== null || $backendRuntime !== null);
+            $appRuntimeEntry = null;
+            $appRuntimeMeta = null;
+            if (array_key_exists('applicationRuntime', $manifest)) {
+                $ar = $manifest['applicationRuntime'];
+                if (!is_array($ar) || array_is_list($ar)) {
+                    throw new ApiError(400, 'manifest.applicationRuntime must be an object.');
+                }
+                $allowedArKeys = [
+                    'id', 'runtimeVersion', 'adapterApiVersion', 'entry', 'format',
+                    'optionalModules', 'args', 'display', 'experimentalAcknowledged',
+                ];
+                foreach (array_keys($ar) as $ark) {
+                    if (!in_array($ark, $allowedArKeys, true)) {
+                        throw new ApiError(400, "manifest.applicationRuntime contains disallowed field: $ark");
+                    }
+                }
+                $allowedArIds = ['zipp-dotnet', 'zipp-flash', 'zipp-android', 'zipp-ios', 'zipp-bi', 'zipp-office'];
+                if (!is_string($ar['id'] ?? null) || !in_array($ar['id'], $allowedArIds, true)) {
+                    throw new ApiError(400, 'manifest.applicationRuntime.id is not an allowlisted runtime.');
+                }
+                $apiVer = $ar['adapterApiVersion'] ?? null;
+                if (!(is_int($apiVer) || is_float($apiVer)) || !is_finite((float)$apiVer) || (float)$apiVer !== 1.0) {
+                    throw new ApiError(400, 'manifest.applicationRuntime.adapterApiVersion must be 1.');
+                }
+                $arEntryRaw = $ar['entry'] ?? null;
+                $arEntry = is_string($arEntryRaw) ? trim($arEntryRaw) : '';
+                if (
+                    !is_string($arEntryRaw) || $arEntry === '' || strlen($arEntry) > 1024
+                    || str_starts_with($arEntry, '/') || str_contains($arEntry, '\\')
+                    || preg_match('/^[a-z][a-z0-9+.-]*:/i', $arEntry)
+                    || preg_match('/[\x00-\x1f\x7f]/', $arEntry)
+                    || preg_match('#(?:^|/)\.\.?(?:/|$)#', $arEntry)
+                    || self::unsafeName($arEntry)
+                ) {
+                    throw new ApiError(400, 'manifest.applicationRuntime.entry must be a safe relative bundle path.');
+                }
+                if (!isset($files[$arEntry])) {
+                    throw new ApiError(400, "manifest.applicationRuntime.entry is not in the bundle: $arEntry");
+                }
+                if (array_key_exists('format', $ar) && (!is_string($ar['format']) || !in_array($ar['format'], ['pe-managed', 'vb6', 'swf', 'zbc', 'apk', 'dex', 'jar', 'ipa', 'macho-arm64', 'pbip-zip', 'bi-native', 'pbix', 'pbit', 'vba-source', 'vba-project', 'vba-project-bin', 'access-bundle', 'mdb', 'accdb', 'xlsx', 'xlsm', 'xlsb', 'xls'], true))) {
+                    throw new ApiError(400, 'manifest.applicationRuntime.format is invalid.');
+                }
+                if (array_key_exists('runtimeVersion', $ar) && (!is_string($ar['runtimeVersion']) || !preg_match('/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/D', $ar['runtimeVersion']))) {
+                    throw new ApiError(400, 'manifest.applicationRuntime.runtimeVersion must be a valid SemVer string.');
+                }
+                if (array_key_exists('args', $ar)) {
+                    if (!is_array($ar['args']) || !array_is_list($ar['args']) || count($ar['args']) > 64) {
+                        throw new ApiError(400, 'manifest.applicationRuntime.args must be an array of at most 64 strings.');
+                    }
+                    foreach ($ar['args'] as $argItem) {
+                        if (!is_string($argItem) || strlen($argItem) > 1024) {
+                            throw new ApiError(400, 'manifest.applicationRuntime.args entries must be strings of at most 1024 bytes.');
+                        }
+                    }
+                }
+                if (array_key_exists('optionalModules', $ar)) {
+                    if (!is_array($ar['optionalModules']) || !array_is_list($ar['optionalModules']) || count($ar['optionalModules']) > 16) {
+                        throw new ApiError(400, 'manifest.applicationRuntime.optionalModules must be an array of at most 16 lowercase module identifiers.');
+                    }
+                    foreach ($ar['optionalModules'] as $modItem) {
+                        if (!is_string($modItem) || !preg_match('/^[a-z0-9][a-z0-9-]{0,31}$/D', $modItem)) {
+                            throw new ApiError(400, 'manifest.applicationRuntime.optionalModules must be an array of at most 16 lowercase module identifiers.');
+                        }
+                    }
+                }
+                if (array_key_exists('experimentalAcknowledged', $ar) && !is_bool($ar['experimentalAcknowledged'])) {
+                    throw new ApiError(400, 'manifest.applicationRuntime.experimentalAcknowledged must be a boolean.');
+                }
+                if (array_key_exists('display', $ar)) {
+                    $disp = $ar['display'];
+                    if (!is_array($disp) || ($disp !== [] && array_is_list($disp))) {
+                        throw new ApiError(400, 'manifest.applicationRuntime.display must be an object.');
+                    }
+                    $allowedDisplayKeys = ['width', 'height', 'scale', 'density', 'darkMode', 'fitViewport'];
+                    foreach (array_keys($disp) as $dk) {
+                        if (!in_array($dk, $allowedDisplayKeys, true)) {
+                            throw new ApiError(400, "manifest.applicationRuntime.display contains unknown key: $dk");
+                        }
+                    }
+                    foreach (['width', 'height'] as $dimKey) {
+                        if (array_key_exists($dimKey, $disp)) {
+                            $dv = $disp[$dimKey];
+                            if (!(is_int($dv) || is_float($dv)) || !is_finite((float)$dv) || (float)$dv < 1.0 || (float)$dv > 8192.0) {
+                                throw new ApiError(400, "manifest.applicationRuntime.display.$dimKey must be a number between 1 and 8192.");
+                            }
+                        }
+                    }
+                    foreach (['scale', 'density'] as $ratioKey) {
+                        if (array_key_exists($ratioKey, $disp)) {
+                            $rv = $disp[$ratioKey];
+                            if (!(is_int($rv) || is_float($rv)) || !is_finite((float)$rv) || (float)$rv <= 0.0 || (float)$rv > 8.0) {
+                                throw new ApiError(400, "manifest.applicationRuntime.display.$ratioKey must be a number in (0, 8].");
+                            }
+                        }
+                    }
+                    foreach (['darkMode', 'fitViewport'] as $boolKey) {
+                        if (array_key_exists($boolKey, $disp) && !is_bool($disp[$boolKey])) {
+                            throw new ApiError(400, "manifest.applicationRuntime.display.$boolKey must be a boolean.");
+                        }
+                    }
+                }
+                $appRuntimeEntry = $arEntry;
+                $appRuntimeMeta = [
+                    'id' => $ar['id'],
+                    'entry' => $arEntry,
+                    'adapterApiVersion' => 1,
+                ];
+                if (isset($ar['format'])) $appRuntimeMeta['format'] = $ar['format'];
+                if (isset($ar['runtimeVersion'])) $appRuntimeMeta['runtimeVersion'] = $ar['runtimeVersion'];
+                if (isset($ar['optionalModules'])) $appRuntimeMeta['optionalModules'] = array_values(array_unique($ar['optionalModules']));
+                if (isset($ar['experimentalAcknowledged'])) $appRuntimeMeta['experimentalAcknowledged'] = $ar['experimentalAcknowledged'];
+            }
+            $engineVal = $manifest['engine'] ?? null;
+            $engineIsV2 = (is_int($engineVal) || is_float($engineVal)) && is_finite((float)$engineVal) && (float)$engineVal === 2.0;
+            $isV2 = ($engineIsV2 || ($manifest['container'] ?? null) === true || $inferredHtmlEntry !== null || $backendRuntime !== null || $appRuntimeEntry !== null);
             $frontendRoot = is_string($manifest['frontendRoot'] ?? null) ? trim(str_replace('\\', '/', $manifest['frontendRoot']), '/') : '';
             $main = is_string($manifest['main'] ?? null) ? $manifest['main'] : '';
             if ($main === '' && $isV2) {
-                if ($frontendRoot !== '' && isset($files[$frontendRoot . '/index.html'])) $main = $frontendRoot . '/index.html';
+                if ($appRuntimeEntry !== null) $main = $appRuntimeEntry;
+                elseif ($frontendRoot !== '' && isset($files[$frontendRoot . '/index.html'])) $main = $frontendRoot . '/index.html';
                 elseif (isset($files['index.html'])) $main = 'index.html';
                 elseif (is_array($manifest['backend'] ?? null) && is_string($manifest['backend']['entry'] ?? null)) $main = $manifest['backend']['entry'];
             }
@@ -306,6 +421,7 @@ final class Bundle
             'execution' => $execution,
             'engine' => $isV2 ? 2 : 1,
             'backendRuntime' => $backendRuntime,
+            'applicationRuntime' => $appRuntimeMeta,
             'icon' => $icon,
             'size' => $size,
             'sha256' => hash_file('sha256', $path) ?: '',
@@ -414,6 +530,10 @@ final class Bundle
             $metaVal = $normRel($manifest[$metaKey] ?? null);
             if ($metaVal !== '') $allowedRootFiles[$metaVal] = true;
         }
+        if (is_array($manifest['applicationRuntime'] ?? null)) {
+            $rtEntry = $normRel($manifest['applicationRuntime']['entry'] ?? null);
+            if ($rtEntry !== '') $allowedRootFiles[$rtEntry] = true;
+        }
         if (is_array($manifest['backend'] ?? null)) {
             if (is_string($manifest['backend']['root'] ?? null)) {
                 $backendRoot = $normRel($manifest['backend']['root']);
@@ -485,11 +605,21 @@ final class Bundle
                 }
             }
             $written = 0;
+            $clientTotal = 0;
             $hasSetMtime = method_exists($dst, 'setMtimeIndex');
+            $hasExtAttr = method_exists($src, 'getExternalAttributesIndex');
             for ($i = 0; $i < $src->numFiles; $i++) {
                 $name = (string) $src->getNameIndex($i);
                 if ($name === '' || str_ends_with($name, '/')) continue;
                 $rel = $prefix !== '' && str_starts_with($name, $prefix) ? substr($name, strlen($prefix)) : $name;
+                if (self::unsafeName($name) || self::unsafeName($rel)) continue;
+                if ($hasExtAttr) {
+                    $opsys = 0;
+                    $attr = 0;
+                    if ($src->getExternalAttributesIndex($i, $opsys, $attr) && $opsys === ZipArchive::OPSYS_UNIX && ((($attr >> 16) & 0xF000) === 0xA000)) {
+                        continue;
+                    }
+                }
                 if ($manifestEntry !== null && $name === $manifestEntry) {
                     $cleanManifest = is_array($manifest) ? $manifest : [];
                     $origBackend = is_array($cleanManifest['backend'] ?? null) ? $cleanManifest['backend'] : null;
@@ -545,8 +675,20 @@ final class Bundle
                         continue;
                     }
                 }
-                $bytes = $src->getFromIndex($i);
+                $stat = $src->statIndex($i);
+                if (!is_array($stat)) continue;
+                $declared = (int) ($stat['size'] ?? -1);
+                if ($declared < 0 || $clientTotal + $declared > self::MAX_UNCOMPRESSED) {
+                    throw new ApiError(413, 'Client bundle exceeds the uncompressed size limit.');
+                }
+                $remaining = self::MAX_UNCOMPRESSED - $clientTotal;
+                $exceeded = false;
+                $bytes = self::readEntryBounded($src, $i, $remaining, $exceeded);
+                if ($exceeded) {
+                    throw new ApiError(413, 'Client bundle exceeds the uncompressed size limit.');
+                }
                 if (!is_string($bytes)) continue;
+                $clientTotal += strlen($bytes);
                 $dst->addFromString($rel, $bytes);
                 if ($hasSetMtime) $dst->setMtimeIndex($written, 315532800);
                 $written++;
@@ -806,7 +948,7 @@ final class Bundle
             if ($flags & 1) throw new ApiError(400, 'The bundle has an encrypted entry.');
             if ($method !== 0 && $method !== 8) throw new ApiError(400, "The bundle's entry $written is compressed with method $method; the runtime reads stored and deflated entries only.");
             if ($method === 0 && $compressed !== $declared) throw new ApiError(400, "The bundle's entry $written is stored, but declares two different sizes.");
-            if ($declared > self::RUNTIME_MAX_FILE) throw new ApiError(400, "The bundle's entry $written is larger than 50 MB, which the runtime does not read.");
+            if ($declared > self::RUNTIME_MAX_FILE) throw new ApiError(400, "The bundle's entry $written is larger than 64 MB, which the runtime does not read.");
             if (isset($localHeaders[$local])) throw new ApiError(400, 'Two of the bundle\'s entries point at the same bytes.');
             $localHeaders[$local] = true;
             $totalCompressed += $compressed;
@@ -1326,7 +1468,8 @@ final class Bundle
             'ogv' => ['kind' => 'video', 'mime' => 'video/ogg'],
             'mov' => ['kind' => 'video', 'mime' => 'video/quicktime'],
             'woff', 'woff2', 'ttf', 'otf', 'eot', 'wasm', 'db', 'sqlite', 'sqlite3',
-            'zip', 'gz', 'tar', '7z', 'rar', 'pdf', 'bin', 'dat', 'glb', 'exe', 'dll', 'so', 'dylib', 'pyc', 'o', 'a'
+            'zip', 'gz', 'tar', '7z', 'rar', 'pdf', 'bin', 'dat', 'glb', 'exe', 'dll', 'so', 'dylib', 'pyc', 'o', 'a',
+            'swf', 'zbc', 'apk', 'dex', 'jar', 'ipa'
                 => ['kind' => 'binary', 'mime' => 'application/octet-stream'],
             default => ['kind' => 'text', 'mime' => 'text/plain; charset=utf-8'],
         };
@@ -1340,6 +1483,43 @@ final class Bundle
      *
      * @return array{files: array<int, array{path: string, size: int, text: string|null, kind: string, mime: string}>, truncated: bool}
      */
+    public static function readEntryBounded(ZipArchive $zip, int $index, int $maxBytes, bool &$exceeded = false): ?string
+    {
+        $exceeded = false;
+        if ($maxBytes < 0) {
+            $exceeded = true;
+            return null;
+        }
+        $stream = method_exists($zip, 'getStreamIndex')
+            ? @$zip->getStreamIndex($index)
+            : @$zip->getStream((string) $zip->getNameIndex($index));
+        if (!is_resource($stream)) {
+            return null;
+        }
+        $buf = '';
+        $len = 0;
+        try {
+            while (!feof($stream)) {
+                $chunk = fread($stream, 65536);
+                if (!is_string($chunk)) {
+                    return null;
+                }
+                if ($chunk === '') {
+                    continue;
+                }
+                $len += strlen($chunk);
+                if ($len > $maxBytes) {
+                    $exceeded = true;
+                    return null;
+                }
+                $buf .= $chunk;
+            }
+        } finally {
+            fclose($stream);
+        }
+        return $buf;
+    }
+
     public static function listSource(string $path): array
     {
         $zip = new ZipArchive();
@@ -1355,6 +1535,7 @@ final class Bundle
                 $name = (string) $stat['name'];
                 if ($name === '' || str_ends_with($name, '/')) continue;
                 $size = (int) $stat['size'];
+                if ($size < 0) continue;
                 $classified = self::classifySourceEntry($name);
                 $kind = $classified['kind'];
                 $mime = $classified['mime'];
@@ -1362,8 +1543,12 @@ final class Bundle
                 $isSvg = $mime === 'image/svg+xml';
                 $wantsText = $kind === 'text' || $isSvg;
                 if ($wantsText && $size <= $maxFileBytes && $budget > 0) {
-                    $bytes = $zip->getFromIndex($i);
-                    if (is_string($bytes) && !str_contains($bytes, "\0") && mb_check_encoding($bytes, 'UTF-8')) {
+                    $cap = min($maxFileBytes, $budget);
+                    $exceeded = false;
+                    $bytes = self::readEntryBounded($zip, $i, $cap, $exceeded);
+                    if ($exceeded) {
+                        $truncated = true;
+                    } elseif (is_string($bytes) && !str_contains($bytes, "\0") && mb_check_encoding($bytes, 'UTF-8')) {
                         $text = $bytes;
                         $budget -= strlen($bytes);
                     } elseif (!$isSvg) {
@@ -1404,12 +1589,20 @@ final class Bundle
                 throw new ApiError(404, 'File not found in bundle.');
             }
             $stat = $zip->statIndex($idx);
-            $size = is_array($stat) ? (int) $stat['size'] : 0;
+            if (!is_array($stat)) {
+                throw new ApiError(500, 'Could not read entry metadata from bundle.');
+            }
+            $size = (int) ($stat['size'] ?? -1);
             // Cap single streamed source/media preview at 25 MB to keep memory bounded.
-            if ($size > 25 * 1024 * 1024) {
+            $maxPreview = 25 * 1024 * 1024;
+            if ($size < 0 || $size > $maxPreview) {
                 throw new ApiError(413, 'This file is too large to preview inline; download the bundle to open it.');
             }
-            $bytes = $zip->getFromIndex($idx);
+            $exceeded = false;
+            $bytes = self::readEntryBounded($zip, $idx, $maxPreview, $exceeded);
+            if ($exceeded) {
+                throw new ApiError(413, 'This file is too large to preview inline; download the bundle to open it.');
+            }
             if (!is_string($bytes)) {
                 throw new ApiError(500, 'Could not read entry from bundle.');
             }

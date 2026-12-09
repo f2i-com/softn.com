@@ -53,13 +53,17 @@ export class AppMicrophone {
     }
 
     const [optionsJson] = call.args;
-    const options = optionsJson
-      ? (JSON.parse(optionsJson) as {
-          seconds?: number;
-          sampleRate?: number;
-          processing?: boolean;
-        })
-      : {};
+    let options: { seconds?: number; sampleRate?: number; processing?: boolean } = {};
+    if (optionsJson) {
+      try {
+        const parsed = JSON.parse(optionsJson) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          options = parsed as { seconds?: number; sampleRate?: number; processing?: boolean };
+        }
+      } catch {
+        return { recorded: false, reason: 'invalid microphone options JSON' };
+      }
+    }
 
     const processing = options.processing !== false;
     const wantedRate =

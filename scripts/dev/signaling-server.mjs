@@ -65,6 +65,7 @@ wss.on('connection', (conn) => {
   }, 30000);
 
   conn.on('pong', () => { pongReceived = true; });
+  conn.on('error', () => { conn.close(); });
 
   conn.on('close', () => {
     clearInterval(pingInterval);

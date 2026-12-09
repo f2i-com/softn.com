@@ -135,10 +135,19 @@ export function unwrapContainerZipEntries(
     !textFiles.has(`${prefix}index.html`) &&
     !textFiles.has(`${prefix}app.html`) &&
     !textFiles.has(`${prefix}index.php`) &&
+    !binaryFiles.has(`${prefix}index.php`) &&
+    !textFiles.has(`${prefix}src/main.rs`) &&
+    !binaryFiles.has(`${prefix}src/main.rs`) &&
     !textFiles.has(`${prefix}server/src/main.rs`) &&
+    !binaryFiles.has(`${prefix}server/src/main.rs`) &&
     !textFiles.has(`${prefix}backend/src/main.rs`) &&
+    !binaryFiles.has(`${prefix}backend/src/main.rs`) &&
+    !textFiles.has(`${prefix}dist/index.html`) &&
+    !textFiles.has(`${prefix}public/index.html`) &&
     !textFiles.has(`${prefix}app/dist/index.html`) &&
-    !textFiles.has(`${prefix}frontend/dist/index.html`)
+    !textFiles.has(`${prefix}frontend/dist/index.html`) &&
+    !textFiles.has(`${prefix}client/dist/index.html`) &&
+    !textFiles.has(`${prefix}web/dist/index.html`)
   ) {
     return { textFiles, binaryFiles, unwrappedPrefix: null };
   }
@@ -192,7 +201,8 @@ export interface WebContainerDetection {
 export function detectWebContainer(
   textFiles: ReadonlyMap<string, string>,
   hasBinary?: (path: string) => boolean,
-  fallbackName?: string
+  fallbackName?: string,
+  binaryKeys?: Iterable<string>
 ): WebContainerDetection {
   const hasAny = (p: string) => textFiles.has(p) || Boolean(hasBinary?.(p));
 
@@ -216,7 +226,7 @@ export function detectWebContainer(
     const hasRustBackend = ['server/src/main.rs', 'backend/src/main.rs', 'src/main.rs'].some((p) => hasAny(p));
     const phpEntry = hasAny('index.php')
       ? 'index.php'
-      : [...textFiles.keys()].filter((k) => !k.includes('/') && /\.php$/i.test(k)).sort()[0];
+      : [...textFiles.keys(), ...(binaryKeys ?? [])].filter((k) => !k.includes('/') && /\.php$/i.test(k)).sort()[0];
 
     if (htmlEntry) {
       const html = textFiles.get(htmlEntry) ?? '';
@@ -265,6 +275,17 @@ export function detectWebContainer(
       ? raw.frontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
       : '';
   const main = typeof raw.main === 'string' ? raw.main : '';
+
+  // Sibling proprietary ZIPP runtime extension bundles (`zipp-dotnet`, `zipp-flash`,
+  // `zipp-android`, `zipp-ios`) always run inside `@softn/container` even though their
+  // entry file is a binary (`.exe`, `.swf`, `.apk`, `.ipa`, etc.) rather than `.html`.
+  // Checked BEFORE `raw.backend` to match `manifestRunsInContainer` and `archive.ts`.
+  if (raw.applicationRuntime && typeof raw.applicationRuntime === 'object' && !Array.isArray(raw.applicationRuntime)) {
+    const ar = raw.applicationRuntime as { entry?: unknown };
+    const rawEntry = typeof ar.entry === 'string' ? ar.entry : main;
+    const entry = rawEntry.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
+    return { isWebContainer: entry !== '' && hasAny(entry) };
+  }
 
   // Full-stack manifest with explicit `backend` runs in `@softn/container` unless it is a
   // classic SoftN `.ui` app (either `main` ends in `.ui`, or a v1 SoftN template `index.html`

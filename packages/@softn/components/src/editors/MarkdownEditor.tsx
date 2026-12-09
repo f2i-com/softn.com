@@ -112,6 +112,42 @@ function markdownToHtml(markdown: string): string {
   // square of its length, seconds of the page for a few hundred kilobytes;
   // `# ` above a blank line also took the line below into its heading.
 
+  // Protect fenced code blocks, inline code, images, and links with placeholders
+  // BEFORE running emphasis/heading/list regexes so underscores or asterisks inside
+  // code or URLs (e.g. `foo_bar_baz` or `https://example.com/a_b_c`) are never mangled.
+  const preserved: string[] = [];
+  const stash = (rendered: string): string => {
+    const idx = preserved.length;
+    preserved.push(rendered);
+    return `\uE000MD${idx}\uE001`;
+  };
+
+  // Code blocks
+  html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (_m, lang: string, body: string) =>
+    stash(`<pre><code class="language-${lang}">${body}</code></pre>`)
+  );
+
+  // Inline code
+  html = html.replace(/`([^`\n]+)`/g, (_m, code: string) => stash(`<code>${code}</code>`));
+
+  // Images — before links, since `![alt](url)` also matches the link pattern.
+  // Running links first turned every image into `!<a href="url">alt</a>`, so
+  // images never rendered at all.
+  // A link's text and target are kept to a line and a length, so a `[` or a
+  // `](` that never closes is looked past at once rather than read to the end.
+  html = html.replace(
+    /!\[([^\]\n]{0,256})\]\(([^)\n]{1,2048})\)/g,
+    (_m, alt: string, src: string) =>
+      stash(`<img src="${safeLinkTarget(src)}" alt="${alt.replace(/"/g, '&quot;')}" style="max-width: 100%;" />`)
+  );
+
+  // Links (preserve URL target while allowing simple escaped link text)
+  html = html.replace(
+    /\[([^\]\n]{1,256})\]\(([^)\n]{1,2048})\)/g,
+    (_m, text: string, target: string) =>
+      stash(`<a href="${safeLinkTarget(target)}" target="_blank" rel="noopener noreferrer">${text}</a>`)
+  );
+
   // Headers
   html = html.replace(/^######[ \t]+(.*)$/gm, '<h6>$1</h6>');
   html = html.replace(/^#####[ \t]+(.*)$/gm, '<h5>$1</h5>');
@@ -131,30 +167,6 @@ function markdownToHtml(markdown: string): string {
   // Strikethrough
   html = html.replace(/~~([^~]+)~~/g, '<del>$1</del>');
 
-  // Code blocks
-  html = html.replace(/```(\w*)\n([\s\S]*?)```/g, '<pre><code class="language-$1">$2</code></pre>');
-
-  // Inline code
-  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
-
-  // Images — before links, since `![alt](url)` also matches the link pattern.
-  // Running links first turned every image into `!<a href="url">alt</a>`, so
-  // images never rendered at all.
-  // A link's text and target are kept to a line and a length, so a `[` or a
-  // `](` that never closes is looked past at once rather than read to the end.
-  html = html.replace(
-    /!\[([^\]\n]{0,256})\]\(([^)\n]{1,2048})\)/g,
-    (_m, alt: string, src: string) =>
-      `<img src="${safeLinkTarget(src)}" alt="${alt.replace(/"/g, '&quot;')}" style="max-width: 100%;" />`
-  );
-
-  // Links
-  html = html.replace(
-    /\[([^\]\n]{1,256})\]\(([^)\n]{1,2048})\)/g,
-    (_m, text: string, target: string) =>
-      `<a href="${safeLinkTarget(target)}" target="_blank" rel="noopener noreferrer">${text}</a>`
-  );
-
   // Blockquotes
   html = html.replace(/^>[ \t]+(.*)$/gm, '<blockquote>$1</blockquote>');
 
@@ -169,6 +181,9 @@ function markdownToHtml(markdown: string): string {
 
   // Horizontal rules
   html = html.replace(/^(-{3,}|\*{3,}|_{3,})$/gm, '<hr />');
+
+  // Restore stashed HTML tokens (before paragraph wrapping so block <pre> isn't wrapped in <p>)
+  html = html.replace(/\uE000MD(\d+)\uE001/g, (_m, i: string) => preserved[Number(i)] ?? '');
 
   // Paragraphs (wrap remaining text)
   html = html.replace(/^(?!<[a-z])(.*[^\s].*)$/gm, '<p>$1</p>');

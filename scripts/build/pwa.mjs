@@ -50,8 +50,12 @@ export function globToRegExp(glob) {
     } else if (c === '?') out += '[^/]';
     else if (c === '{') {
       const end = glob.indexOf('}', i);
-      out += `(?:${glob.slice(i + 1, end).split(',').map((part) => part.replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')).join('|')})`;
-      i = end;
+      if (end === -1) {
+        out += '\\{';
+      } else {
+        out += `(?:${glob.slice(i + 1, end).split(',').map((part) => part.replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')).join('|')})`;
+        i = end;
+      }
     } else out += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
   }
   return new RegExp(`^${out}$`);
@@ -229,7 +233,7 @@ export function softnPwa(options) {
       fs.writeFileSync(path.join(outDir, 'manifest.webmanifest'), manifestJson(manifest));
       if (injectRegister === 'script') {
         fs.writeFileSync(path.join(outDir, 'registerSW.js'),
-          `if('serviceWorker' in navigator) {window.addEventListener('load', () => {navigator.serviceWorker.register('${base}sw.js', { scope: '${base}' })})}`);
+          `if('serviceWorker' in navigator) {window.addEventListener('load', () => {navigator.serviceWorker.register(${JSON.stringify(`${base}sw.js`)}, { scope: ${JSON.stringify(base)} })})}`);
       }
       const config = workerConfig(options);
       let workbox = options.workbox;

@@ -1,0 +1,286 @@
+{
+  "$comment": "Pinned ZIPP Runtime Extension binary packs from https://github.com/f2i-com/zipp-extensions. Core SoftN builds (--profile core, default) stage ZERO proprietary extensions and stay 100% Apache-2.0. Set enabled=true or pass --profile extended --all (or --runtime <id>) to sync-extension-assets.mjs to verify and stage selected packs into packages/@softn/container/dist/runtime/extensions/. Compiled runtime binaries are proprietary to Website Live Pty Ltd (ABN 71 656 677 280, ACN 656 677 280, https://f2i.com) under LicenseRef-ZIPP-Runtime-Proprietary v1.0; public binary availability does NOT make them open source.",
+  "lockVersion": 1,
+  "registry": {
+    "repository": "https://github.com/f2i-com/zipp-extensions",
+    "minSequence": 13,
+    "registrySha256": null
+  },
+  "license": "LicenseRef-ZIPP-Runtime-Proprietary",
+  "licenseVersion": "1.1",
+  "licenseSha256": "ea2f3a011efb858b90249ef89ada6b54c50c9ab99549ce786df8b4e9af98beec",
+  "trustedKeys": [
+    {
+      "keyId": "zipp-ext-release-2026-1",
+      "algorithm": "Ed25519",
+      "purpose": "release-signing",
+      "publicKeyBase64Url": "GbZ9wrpnTokQtWq2wOy-I7VwMiKsagBxdLvpi6Pj8Zg",
+      "status": "active",
+      "validFrom": "2026-12-08T22:22:22Z"
+    }
+  ],
+  "entitlementKeys": [
+    {
+      "keyId": "zipp-ext-entitlement-2026-1",
+      "algorithm": "Ed25519",
+      "purpose": "commercial-entitlement",
+      "publicKeyBase64Url": "JR9MkvH1JY6p7tmOPl-HJVMggPTs7PUuYVvB_2sWOK4",
+      "status": "active",
+      "validFrom": "2026-12-09T00:04:09Z"
+    }
+  ],
+  "runtimes": {
+    "zipp-dotnet": {
+      "enabled": false,
+      "version": "0.0.2",
+      "adapterApiVersion": 1,
+      "tag": "dotnet-v0.0.2",
+      "source": "github-release",
+      "archiveFile": "zipp-dotnet-0.0.2.zip",
+      "archiveBytes": 2632608,
+      "archiveSha256": "0fade898d2b5376c2b3b0e2835471d193020e23213fcbae11a7b860d91f3a765",
+      "manifestSha256": "6e8f25b04164163362f181d9a5591d96f5282f625498d65bb3016e5cf29c7f1a",
+      "sumsSha256": "77df9283bd24c8b214b195fb34704af114efbcb32447af8552e003a53ff523ae",
+      "signatureKeyId": "zipp-ext-release-2026-1",
+      "optionalModules": [
+        "vb6"
+      ],
+      "formats": [
+        "pe-managed",
+        "vb6"
+      ],
+      "license": "LicenseRef-ZIPP-Runtime-Proprietary",
+      "licenseVersion": "1.0",
+      "licenseSha256": "48c84031bcb07bd0036dbc414f8446841a30ebad7028036e807969899ced43f6",
+      "licensing": {
+        "licensor": "Website Live Pty Ltd",
+        "nonCommercialDevelopment": true,
+        "commercialEvaluationPermitted": true,
+        "commercialEvaluationDays": 30,
+        "publicHostingRequiresLicense": true,
+        "permittedDevelopmentHosts": [
+          "softn",
+          "oaiy"
+        ],
+        "commercialLicenseRequired": true,
+        "commercialLicensingUrl": "https://formlogic.com",
+        "licenseUrl": "https://github.com/f2i-com/zipp-extensions/blob/main/LICENSE-RUNTIMES.txt",
+        "redistributionRequiresPermission": true,
+        "sourceAvailable": false,
+        "userCodeUnencumbered": true
+      },
+      "experimental": false,
+      "notes": "Signed CI release dotnet-v0.0.2 (Licence v1.0). Includes lazy Classic VB6 submodule; Roslyn compiler and ZBC sidecar excluded by default."
+    },
+    "zipp-flash": {
+      "enabled": false,
+      "version": "0.0.3",
+      "adapterApiVersion": 1,
+      "tag": "flash-v0.0.3",
+      "source": "github-release",
+      "archiveFile": "zipp-flash-0.0.3.zip",
+      "archiveBytes": 2425834,
+      "archiveSha256": "73f6f75e11ca03f3b5c621b24c93a1b95f82752598890dbcc43c0812292d001c",
+      "manifestSha256": "06ae666ad3a61cc14f7f64f88c3d61bf934bc59233fd3bbaab5a9384e447ab47",
+      "sumsSha256": "f895587ea5e20513515a90045ad3d47011f8fe0c8ff2c6f088a199996170c307",
+      "signatureKeyId": "zipp-ext-release-2026-1",
+      "formats": [
+        "swf",
+        "zbc"
+      ],
+      "license": "LicenseRef-ZIPP-Runtime-Proprietary",
+      "licenseVersion": "1.0",
+      "licenseSha256": "48c84031bcb07bd0036dbc414f8446841a30ebad7028036e807969899ced43f6",
+      "licensing": {
+        "licensor": "Website Live Pty Ltd",
+        "nonCommercialDevelopment": true,
+        "commercialEvaluationPermitted": true,
+        "commercialEvaluationDays": 30,
+        "publicHostingRequiresLicense": true,
+        "permittedDevelopmentHosts": [
+          "softn",
+          "oaiy"
+        ],
+        "commercialLicenseRequired": true,
+        "commercialLicensingUrl": "https://formlogic.com",
+        "licenseUrl": "https://github.com/f2i-com/zipp-extensions/blob/main/LICENSE-RUNTIMES.txt",
+        "redistributionRequiresPermission": true,
+        "sourceAvailable": false,
+        "userCodeUnencumbered": true
+      },
+      "experimental": false,
+      "notes": "Signed CI release flash-v0.0.3 (Licence v1.0). Dedicated Web Worker player (worker-with-canvas-host, AVM1/AVM2 SWF + ZBC). VZFD authoring IDE and decompiler WASM excluded."
+    },
+    "zipp-android": {
+      "enabled": false,
+      "version": "0.0.2",
+      "adapterApiVersion": 1,
+      "tag": "android-v0.0.2",
+      "source": "github-release",
+      "archiveFile": "zipp-android-0.0.2.zip",
+      "archiveBytes": 4425889,
+      "archiveSha256": "63ab0f43be4b2a373716825c84c4fd50aca9f6d7d0d17817384ef519689a632c",
+      "manifestSha256": "0943987944291bb0f42e7bc982c09a452cb292f2e5576e0c87a35ddc73caaebd",
+      "sumsSha256": "20853fef5d9320d3931d7ee441503051a60e670cf1f282a17835653eac12fa54",
+      "signatureKeyId": "zipp-ext-release-2026-1",
+      "formats": [
+        "apk",
+        "dex",
+        "jar"
+      ],
+      "license": "LicenseRef-ZIPP-Runtime-Proprietary",
+      "licenseVersion": "1.0",
+      "licenseSha256": "48c84031bcb07bd0036dbc414f8446841a30ebad7028036e807969899ced43f6",
+      "licensing": {
+        "licensor": "Website Live Pty Ltd",
+        "nonCommercialDevelopment": true,
+        "commercialEvaluationPermitted": true,
+        "commercialEvaluationDays": 30,
+        "publicHostingRequiresLicense": true,
+        "permittedDevelopmentHosts": [
+          "softn",
+          "oaiy"
+        ],
+        "commercialLicenseRequired": true,
+        "commercialLicensingUrl": "https://formlogic.com",
+        "licenseUrl": "https://github.com/f2i-com/zipp-extensions/blob/main/LICENSE-RUNTIMES.txt",
+        "redistributionRequiresPermission": true,
+        "sourceAvailable": false,
+        "userCodeUnencumbered": true
+      },
+      "experimental": false,
+      "notes": "Signed CI release android-v0.0.2 (Licence v1.0). Dedicated Worker APK/DEX/JAR runtime with standalone embeddable adapter; internal zipp-vm pinned independently (v0.0.48)."
+    },
+    "zipp-ios": {
+      "enabled": false,
+      "version": "0.0.1",
+      "adapterApiVersion": 1,
+      "tag": "ios-v0.0.1",
+      "source": "github-release",
+      "archiveFile": "zipp-ios-0.0.1.zip",
+      "archiveBytes": 1372212,
+      "archiveSha256": "56cba0d8b3197b81a1ccf4275b6f4f4a46fe0300416fef334a179a197f3d52de",
+      "manifestSha256": "732e5375ccbb050c553833278460a49c2eb63a2d5133797fca7eaaf1799e11d8",
+      "sumsSha256": "2e7575773793b99e8aa6104f3d4c89495c5f1ee9897d353c18a19772e06a1d15",
+      "signatureKeyId": "zipp-ext-release-2026-1",
+      "formats": [
+        "ipa",
+        "macho-arm64"
+      ],
+      "license": "LicenseRef-ZIPP-Runtime-Proprietary",
+      "licensing": {
+        "licensor": "Website Live Pty Ltd",
+        "nonCommercialDevelopment": true,
+        "commercialEvaluationPermitted": true,
+        "commercialEvaluationDays": 30,
+        "publicHostingRequiresLicense": true,
+        "permittedDevelopmentHosts": [
+          "softn",
+          "oaiy"
+        ],
+        "commercialLicenseRequired": true,
+        "commercialLicensingUrl": "https://formlogic.com",
+        "licenseUrl": "https://github.com/f2i-com/zipp-extensions/blob/main/LICENSE-RUNTIMES.txt",
+        "redistributionRequiresPermission": true,
+        "sourceAvailable": false,
+        "userCodeUnencumbered": true
+      },
+      "experimental": true,
+      "notes": "EXPERIMENTAL research runtime for authorised, unencrypted ARM64 binaries only. No Apple SDK binaries or DRM decryption.",
+      "licenseVersion": "1.0",
+      "licenseSha256": "48c84031bcb07bd0036dbc414f8446841a30ebad7028036e807969899ced43f6"
+    },
+    "zipp-bi": {
+      "enabled": false,
+      "version": "0.0.1",
+      "adapterApiVersion": 1,
+      "tag": "bi-v0.0.1",
+      "source": "github-release",
+      "archiveFile": "zipp-bi-0.0.1.zip",
+      "archiveBytes": 1154593,
+      "archiveSha256": "41b6c5edd5e2ef28567a09ed3e12af6816b3dad72f3c1db3712d5a810dd737fc",
+      "manifestSha256": "9de8138387ad16fe0b1f2997dd291f092830b365010cd1c879da1dbea8556dd7",
+      "sumsSha256": "f3558c0e03a8af1f8807abc5ca801d203679b9539473bf5467ef782852aa19ce",
+      "signatureKeyId": "zipp-ext-release-2026-1",
+      "formats": [
+        "pbip-zip",
+        "bi-native",
+        "pbix",
+        "pbit"
+      ],
+      "license": "LicenseRef-ZIPP-Runtime-Proprietary",
+      "licenseVersion": "1.1",
+      "licenseSha256": "ea2f3a011efb858b90249ef89ada6b54c50c9ab99549ce786df8b4e9af98beec",
+      "licensing": {
+        "licensor": "Website Live Pty Ltd",
+        "nonCommercialDevelopment": true,
+        "commercialEvaluationPermitted": true,
+        "commercialEvaluationDays": 30,
+        "publicHostingRequiresLicense": true,
+        "permittedDevelopmentHosts": [
+          "softn",
+          "oaiy"
+        ],
+        "commercialLicenseRequired": true,
+        "commercialLicensingUrl": "https://formlogic.com",
+        "licenseUrl": "https://github.com/f2i-com/zipp-extensions/blob/main/LICENSE-RUNTIMES.txt",
+        "redistributionRequiresPermission": true,
+        "sourceAvailable": false,
+        "userCodeUnencumbered": true
+      },
+      "experimental": false,
+      "notes": "Signed CI release bi-v0.0.1 (Licence v1.1). Clean-room dedicated-Worker analytics runtime for PBIP/PBIR/TMDL and FormLogic native dashboards with DAX, Power Query M, and XSS-safe SVG visuals (PBIX/PBIT inspect-only)."
+    },
+    "zipp-office": {
+      "enabled": false,
+      "version": "0.0.1",
+      "adapterApiVersion": 1,
+      "tag": "office-v0.0.1",
+      "source": "github-release",
+      "archiveFile": "zipp-office-0.0.1.zip",
+      "archiveBytes": 3882409,
+      "archiveSha256": "fcb2295157933669e1f787ad0d6a5fd29cd503e8261b37224a0892aafce45a97",
+      "manifestSha256": "d6f22b1ae19ad11fab8645993fcdf26e19d57114b9c7ab5d179a792082569c27",
+      "sumsSha256": "5fc06ef463e9053509e70f4156a180320ffd305040d58280253a842047ebda5c",
+      "signatureKeyId": "zipp-ext-release-2026-1",
+      "optionalModules": [
+        "access",
+        "excel"
+      ],
+      "formats": [
+        "vba-source",
+        "vba-project",
+        "vba-project-bin",
+        "access-bundle",
+        "mdb",
+        "accdb",
+        "xlsx",
+        "xlsm",
+        "xlsb",
+        "xls"
+      ],
+      "license": "LicenseRef-ZIPP-Runtime-Proprietary",
+      "licenseVersion": "1.1",
+      "licenseSha256": "ea2f3a011efb858b90249ef89ada6b54c50c9ab99549ce786df8b4e9af98beec",
+      "licensing": {
+        "licensor": "Website Live Pty Ltd",
+        "nonCommercialDevelopment": true,
+        "commercialEvaluationPermitted": true,
+        "commercialEvaluationDays": 30,
+        "publicHostingRequiresLicense": true,
+        "permittedDevelopmentHosts": [
+          "softn",
+          "oaiy"
+        ],
+        "commercialLicenseRequired": true,
+        "commercialLicensingUrl": "https://formlogic.com",
+        "licenseUrl": "https://github.com/f2i-com/zipp-extensions/blob/main/LICENSE-RUNTIMES.txt",
+        "redistributionRequiresPermission": true,
+        "sourceAvailable": false,
+        "userCodeUnencumbered": true
+      },
+      "experimental": false,
+      "notes": "Signed CI release office-v0.0.1 (Licence v1.1). Clean-room dedicated-Worker VBA runtime with lazy Access (XDB SQLite) and Excel submodules; refuses encrypted Office files."
+    }
+  }
+}

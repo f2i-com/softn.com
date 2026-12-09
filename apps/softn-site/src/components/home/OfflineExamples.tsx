@@ -5,6 +5,7 @@ import { Arrow, PlayGlyph } from '../glyphs';
 
 export function OfflineExamples() {
   const [example, setExample] = useState(() => {
+    if (typeof window === 'undefined') return examples[0];
     const starter = new URLSearchParams(window.location.search).get('starter');
     return examples.find(item => item.id === starter) ?? examples[0];
   });

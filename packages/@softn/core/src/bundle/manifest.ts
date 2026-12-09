@@ -104,7 +104,11 @@ export function normalizeManifest<M = SoftNManifest>(
   const name = typeof raw.name === 'string' ? raw.name.trim() : '';
   if (!name) throw new ManifestError('no-name', 'The manifest has no name.');
 
-  const main = typeof raw.main === 'string' ? raw.main : '';
+  const appRtEntry =
+    isRecord(raw.applicationRuntime) && typeof raw.applicationRuntime.entry === 'string'
+      ? raw.applicationRuntime.entry.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
+      : '';
+  const main = typeof raw.main === 'string' && raw.main.trim() ? raw.main.trim() : appRtEntry;
   if (!main) throw new ManifestError('no-main', 'The manifest names no entry file (main).');
   if (!has(main)) throw new ManifestError('entry-missing', `The manifest's entry file is not in the bundle: ${main}`);
 
@@ -137,7 +141,8 @@ export function readManifest<M = SoftNManifest>(
 ): NormalizedManifest<M> {
   const entry = files.get('manifest.json');
   if (entry === undefined) throw new ManifestError('missing', 'The bundle has no manifest.json.');
-  const text = typeof entry === 'string' ? entry : new TextDecoder().decode(entry);
+  const rawText = typeof entry === 'string' ? entry : new TextDecoder().decode(entry);
+  const text = rawText.charCodeAt(0) === 0xfeff ? rawText.slice(1) : rawText;
   let raw: unknown;
   try {
     raw = JSON.parse(text);

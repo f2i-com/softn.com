@@ -1103,12 +1103,7 @@ class NodeSqlManager {
             if (hasRename && hasExplicitTx) {
               throw new Error('Seed SQL cannot mix transaction/savepoint control with RENAME');
             }
-            const reservedBefore = new Set(
-              db
-                .prepare("SELECT name FROM sqlite_master WHERE name LIKE '\\_%' ESCAPE '\\'")
-                .all()
-                .map(r => String(r.name))
-            );
+            const reservedBefore = this.reservedObjects(db);
             // Always wrap seedSql inside a host savepoint so no DDL/RENAME can commit into
             // the host-reserved `_` namespace before the post-execution diff runs.
             const useSp = true;
@@ -1120,11 +1115,8 @@ class NodeSqlManager {
               } finally {
                 if (db.__softnAuthState) db.__softnAuthState.inHostSavepoint = false;
               }
-              const reservedAfter = db
-                .prepare("SELECT name FROM sqlite_master WHERE name LIKE '\\_%' ESCAPE '\\'")
-                .all();
-              for (const row of reservedAfter) {
-                if (!reservedBefore.has(String(row.name))) {
+              for (const name of this.reservedObjects(db)) {
+                if (!reservedBefore.has(name)) {
                   throw new Error('Seed SQL cannot create or rename objects in host-reserved _ namespace');
                 }
               }
@@ -1404,14 +1396,15 @@ class NodeSqlManager {
   remove(rawUrl) {
     const {key, inMemory} = normalizeDbKey(rawUrl);
     if (inMemory) return {ok: true, removed: false};
+    // Reject sidecar files BEFORE dbPathFor(key) so `this.primaryKey` is never bound to a sidecar name.
+    if (/(?:-wal|-shm|-journal|\.softn_seeded)$/i.test(key) || /(?:-wal|-shm|-journal|\.softn_seeded)$/i.test(safeDbFilename(key))) {
+      return {ok: false, removed: false};
+    }
     let file;
     try {
       file = this.dbPathFor(key);
     } catch (err) {
       return classifySqlError(err);
-    }
-    if (/(?:-wal|-shm|-journal|\.softn_seeded)$/i.test(key) || /(?:-wal|-shm|-journal|\.softn_seeded)$/i.test(safeDbFilename(key))) {
-      return {ok: true, removed: true};
     }
     // Never delete the container's configured primary or declared database files (by key or canonical path).
     if (this.isProtectedDbKey(key, file)) {
@@ -1596,7 +1589,7 @@ function vfsToZippObject(vfs, stripPrefix = '') {
   return out;
 }
 
-function resolveContainerEngineDir(root) {
+function resolveContainerEngineDir(root, engineBase) {
   const candidates = [
     // Shared runtime install (FormLogic's resources/softn-native/wasm/container/) first
     fileURLToPath(new URL('./wasm/container', import.meta.url)),
@@ -1605,7 +1598,10 @@ function resolveContainerEngineDir(root) {
     resolve(dirname(fileURLToPath(import.meta.url)), '../../../packages/@softn/container/dist/runtime/engines'),
   ].filter(Boolean);
   for (const dir of candidates) {
-    if (existsSync(dir)) return dir;
+    if (!existsSync(dir)) continue;
+    if (!engineBase || (existsSync(join(dir, `${engineBase}.wasm`)) && existsSync(join(dir, `${engineBase}.glue.js`)))) {
+      return dir;
+    }
   }
   return null;
 }
@@ -1655,7 +1651,7 @@ async function loadZippSandboxEngine(runtime, root) {
   if (!engineBase) throw new Error(`Unsupported container backend runtime: ${runtime}`);
   if (loadedEngines.has(engineBase)) return loadedEngines.get(engineBase);
 
-  const dir = resolveContainerEngineDir(root);
+  const dir = resolveContainerEngineDir(root, engineBase);
   if (!dir) throw new Error(`ZIPP WASM engine directory for ${engineBase} is not installed`);
   const wasmFile = join(dir, `${engineBase}.wasm`);
   const glueFile = join(dir, `${engineBase}.glue.js`);
@@ -2029,6 +2025,8 @@ function hasCatastrophicQuantifierShape(pattern) {
       groupHasQuant[depth - 1] = true;
     }
   }
+  // Reject adjacent unbounded wildcard quantifiers (e.g. `.*.*`, `.+.+`, `.*.+`) that cause polynomial backtracking.
+  if (/\.[*+]\??\.[*+]/.test(pattern)) return true;
   return false;
 }
 
@@ -2626,10 +2624,24 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
       if (typeof verifiedContext.authenticated === 'boolean') {
         headers['x-formlogic-authenticated'] = verifiedContext.authenticated ? '1' : '0';
         hostEnv.FORMLOGIC_AUTHENTICATED = verifiedContext.authenticated ? '1' : '0';
+      } else {
+        hostEnv.FORMLOGIC_AUTHENTICATED = '0';
       }
       if (typeof verifiedContext.appId === 'string' && verifiedContext.appId) {
         headers['x-formlogic-app-id'] = verifiedContext.appId;
         hostEnv.FORMLOGIC_APP_ID = verifiedContext.appId;
+      }
+    } else {
+      hostEnv.FORMLOGIC_AUTHENTICATED = '0';
+    }
+    // Never let manifest.backend.env spoof host-verified FORMLOGIC_* or SOFTN_* variables.
+    const safeBackendEnv = {};
+    if (backend.env && typeof backend.env === 'object' && !Array.isArray(backend.env)) {
+      for (const [k, v] of Object.entries(backend.env)) {
+        if (/^(?:FORMLOGIC_|SOFTN_)/i.test(k)) continue;
+        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+          safeBackendEnv[k] = String(v);
+        }
       }
     }
     const bodyBytes =
@@ -2696,10 +2708,11 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
         };
       }
       let scriptToRun = resolvedScript.script;
-      // Only re-evaluate .htaccess on direct / extensionless PHP matches (e.g. `/config` -> `/config.php`),
-      // not on manifest `backend.entry` front-controller fallback (whose directory may carry `Require all denied`
-      // or a canonical `/index.php -> /` 301 redirect).
-      if (!resolvedScript.isEntryFallback && '/' + scriptToRun !== effectivePath) {
+      // Re-evaluate .htaccess on direct / extensionless PHP matches (e.g. `/config` -> `/config.php`)
+      // in a bounded loop so chained rewrites cannot bypass `<Files>` deny rules, without running
+      // on manifest `backend.entry` front-controller fallback.
+      for (let pass = 0; pass < 8; pass += 1) {
+        if (resolvedScript.isEntryFallback || '/' + scriptToRun === effectivePath) break;
         const evalScript = evaluateHtaccessChain(vfs, '/' + scriptToRun, {...htaccessRequest, query: effectiveQuery});
         if (evalScript.refused) return htaccessRefusalResponse(evalScript.refused);
         if (evalScript.redirected) {
@@ -2709,12 +2722,13 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
             bodyBase64: '',
           };
         }
-        if (evalScript.pathname && evalScript.pathname !== '/' + scriptToRun) {
-          effectivePath = evalScript.pathname;
-          effectiveQuery = evalScript.query ?? effectiveQuery;
-          resolvedScript = resolvePhpScript(vfs, backend, effectivePath, frontendRoot) ?? resolvedScript;
-          scriptToRun = resolvedScript.script;
-        }
+        if (!evalScript.pathname || evalScript.pathname === '/' + scriptToRun) break;
+        effectivePath = evalScript.pathname;
+        effectiveQuery = evalScript.query ?? effectiveQuery;
+        const nextResolved = resolvePhpScript(vfs, backend, effectivePath, frontendRoot);
+        if (!nextResolved || nextResolved.script === scriptToRun) break;
+        resolvedScript = nextResolved;
+        scriptToRun = resolvedScript.script;
       }
       const vfsObj = vfsToZippObject(vfs);
       const overlayPath = join(data, 'php-overlay.json');
@@ -2767,7 +2781,7 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
         app.setInstructionBudget(INSTRUCTION_BUDGET);
         app.setSyncHostCapabilities([...ZIPP_SQL_CAPABILITIES]);
         app.addAppBridge('sql', sqlBridge);
-        const mergedPhpEnv = {...(backend.env && typeof backend.env === 'object' ? backend.env : {}), ...hostEnv};
+        const mergedPhpEnv = {...safeBackendEnv, ...hostEnv};
         if (Object.keys(mergedPhpEnv).length > 0) app.setEnv(mergedPhpEnv);
         app.mountFiles(vfsObj);
         if (initialOverlay) {
@@ -2917,7 +2931,7 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
         engine.initRustProject(vfsObj, relEntry, {
           mode: 'worker_boot',
           writableVfs: true,
-          env: {...(backend.env && typeof backend.env === 'object' ? backend.env : {}), ...hostEnv},
+          env: {...safeBackendEnv, ...hostEnv},
         });
         engine.setInstructionBudget(INSTRUCTION_BUDGET);
         const uri = queryString ? `${path}?${queryString}` : path;

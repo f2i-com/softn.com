@@ -35,6 +35,7 @@ import { FRONT_DOOR, startHere } from './release-explainers.mjs';
 import { writeArchive } from '../lib/archive.mjs';
 import { buildInfoProblem, headRevision } from '../lib/build-info.mjs';
 import { buildMachinePaths } from '../lib/build-paths.mjs';
+import { pathToFileURL } from 'node:url';
 import { repoRoot as root } from '../lib/paths.mjs';
 
 const distDir = path.join(root, 'dist');
@@ -120,14 +121,51 @@ function walk(dir, prefix = '') {
 // a config with the site's admin key, none of which belongs on another host.
 // Only the rules that keep the directory unserved travel.
 const DATA_KEEP = new Set(['data/.htaccess', 'data/README.txt']);
+const explicitSiteExtensions = process.argv.includes('--with-extensions');
+const allowSiteExtensions =
+  explicitSiteExtensions ||
+  process.env.SOFTN_WITH_EXTENSIONS === '1' ||
+  process.env.SOFTN_EXTENSIONS_PROFILE === 'extended';
+const EXT_RUNTIME_PATH_RE = /(?:^|\/)container-runtime\/[0-9a-f]{12}\/extensions(?:\/|$)/;
 const files = walk(distDir)
   .filter((name) => {
     if (name === 'data' || name.startsWith('data/')) return DATA_KEEP.has(name);
     if (name === '.softn-docs-build.json' || name.startsWith('.softn-docs-build.json.')) return false;
     if (name.startsWith('.vite/') || name.includes('/.vite/')) return false;
+    if (!allowSiteExtensions && EXT_RUNTIME_PATH_RE.test(name)) return false;
     return true;
   })
   .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+if (allowSiteExtensions) {
+  const stagedExtDirs = new Set();
+  for (const name of files) {
+    const m = /^((?:.*\/)?container-runtime\/[0-9a-f]{12}\/extensions)\//.exec(name);
+    if (m) stagedExtDirs.add(m[1]);
+  }
+  if (explicitSiteExtensions && stagedExtDirs.size === 0) {
+    fail('--with-extensions was passed, but dist/ contains no staged extension packs. Rebuild with SOFTN_WITH_EXTENSIONS=1 first.');
+  }
+  if (stagedExtDirs.size > 0) {
+    for (const relExtDir of stagedExtDirs) {
+      if (!files.includes(`${relExtDir}/LICENSE-RUNTIMES.txt`)) {
+        fail(`Staged proprietary extension packs require LICENSE-RUNTIMES.txt inside ${relExtDir}/.`);
+      }
+    }
+    const lockPath = path.join(root, 'extensions.lock.json');
+    const syncModPath = path.join(root, 'packages/@softn/container/scripts/sync-extension-assets.mjs');
+    if (fs.existsSync(lockPath) && fs.existsSync(syncModPath)) {
+      const { checkStagedExtensions } = await import(pathToFileURL(syncModPath).href);
+      for (const relExtDir of stagedExtDirs) {
+        const res = checkStagedExtensions(path.join(distDir, relExtDir), lockPath, {
+          allowPrecompressedTwins: true,
+        });
+        if (!res.ok) {
+          fail(`Staged extension verification failed for ${relExtDir}:\n- ${res.errors.join('\n- ')}`);
+        }
+      }
+    }
+  }
+}
 if (files.length === 0) fail('dist/ has no files.');
 for (const required of DATA_KEEP) {
   if (!files.includes(required)) fail(`dist/${required} is missing; the directory would deploy unprotected.`);

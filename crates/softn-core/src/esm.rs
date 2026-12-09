@@ -388,9 +388,21 @@ fn parse_named_list(clause: &str) -> Vec<(String, String)> {
     out
 }
 
+const MAX_PATTERN_DEPTH: usize = 64;
+
 fn collect_pattern_bindings(bytes: &[u8], start: usize, end_limit: usize, out: &mut Vec<String>) -> usize {
+    collect_pattern_bindings_inner(bytes, start, end_limit, out, 0)
+}
+
+fn collect_pattern_bindings_inner(
+    bytes: &[u8],
+    start: usize,
+    end_limit: usize,
+    out: &mut Vec<String>,
+    depth: usize,
+) -> usize {
     let mut i = skip_ws_and_comments(bytes, start);
-    if i >= end_limit {
+    if i >= end_limit || depth >= MAX_PATTERN_DEPTH {
         return i;
     }
     let b = bytes[i];
@@ -416,7 +428,8 @@ fn collect_pattern_bindings(bytes: &[u8], start: usize, end_limit: usize, out: &
                 continue;
             }
             if bytes[i] == b'.' && bytes.get(i + 1) == Some(&b'.') && bytes.get(i + 2) == Some(&b'.') {
-                i = collect_pattern_bindings(bytes, i + 3, end_limit, out);
+                let next = collect_pattern_bindings_inner(bytes, i + 3, end_limit, out, depth + 1);
+                i = if next <= i + 3 { (i + 3).min(end_limit) } else { next };
                 continue;
             }
             // Skip computed key `[expr]` or string key or ident key
@@ -447,7 +460,8 @@ fn collect_pattern_bindings(bytes: &[u8], start: usize, end_limit: usize, out: &
             }
             i = skip_ws_and_comments(bytes, i);
             if i < end_limit && bytes[i] == b':' {
-                i = collect_pattern_bindings(bytes, i + 1, end_limit, out);
+                let next = collect_pattern_bindings_inner(bytes, i + 1, end_limit, out, depth + 1);
+                i = if next <= i + 1 { (i + 1).min(end_limit) } else { next };
             } else if let Some(k) = key_ident {
                 if !out.iter().any(|n| n == &k) {
                     out.push(k);
@@ -498,10 +512,18 @@ fn collect_pattern_bindings(bytes: &[u8], start: usize, end_limit: usize, out: &
                 i += 1;
                 continue;
             }
+            let prev_i = i;
             if bytes[i] == b'.' && bytes.get(i + 1) == Some(&b'.') && bytes.get(i + 2) == Some(&b'.') {
                 i += 3;
             }
-            i = collect_pattern_bindings(bytes, i, end_limit, out);
+            let next = collect_pattern_bindings_inner(bytes, i, end_limit, out, depth + 1);
+            if next == i {
+                if i == prev_i {
+                    i += 1;
+                }
+                continue;
+            }
+            i = next;
             i = skip_ws_and_comments(bytes, i);
             if i < end_limit && bytes[i] == b'=' {
                 i += 1;

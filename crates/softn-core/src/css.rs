@@ -366,6 +366,8 @@ where
             let lower = name.to_ascii_lowercase();
             if lower == "import" {
                 i = skip_at_rule_statement(&chars, end);
+                // Emit whitespace separator so adjacent tokens cannot splice across a stripped `@import`.
+                out.push(' ');
                 continue;
             }
             in_at_prelude = true;
@@ -573,5 +575,14 @@ mod tests {
         assert!(res.css.contains(r#"\"("#), "got: {}", res.css);
         assert!(!res.css.contains("(\"https://evil.example/leak\")"), "got: {}", res.css);
         assert!(res.css.contains("--x:root;"), "got: {}", res.css);
+    }
+
+    #[test]
+    fn blocks_import_token_splicing() {
+        let evil = "@imp@import;ort \"https://evil.example/a.css\"; .x { background: ur@import;l(https://evil.example/b.png); } :ho@import;st { color: red; }";
+        let res = sanitize_css(evil, |_| None);
+        assert!(!res.css.to_ascii_lowercase().contains("@import"), "got: {}", res.css);
+        assert!(!res.css.to_ascii_lowercase().contains("url(https://evil.example"), "got: {}", res.css);
+        assert!(!res.css.to_ascii_lowercase().contains(":host"), "got: {}", res.css);
     }
 }

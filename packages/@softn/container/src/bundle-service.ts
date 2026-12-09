@@ -79,13 +79,30 @@ export function summarizeBundleArtifact(bytes: Uint8Array, inspection?: BundleIn
       hasTsx ||
       names.some((n) => /\.(?:jsx)$/i.test(n)) ||
       (manifest.imports && typeof manifest.imports === 'object' && 'react' in (manifest.imports as Record<string, unknown>));
-    const frontend = hasReact && hasTsx
-      ? 'React / TypeScript'
-      : hasReact
-        ? 'React / JavaScript'
-        : hasTsx
-          ? 'TypeScript'
-          : 'HTML / JavaScript';
+    const appRtObj =
+      manifest.applicationRuntime && typeof manifest.applicationRuntime === 'object' && !Array.isArray(manifest.applicationRuntime)
+        ? (manifest.applicationRuntime as Record<string, unknown>)
+        : null;
+    const appRtId = typeof appRtObj?.id === 'string' ? appRtObj.id : null;
+    const appRtLabel =
+      appRtId === 'zipp-dotnet'
+        ? 'ZIPP-.NET / VB6'
+        : appRtId === 'zipp-flash'
+          ? 'ZIPP-Flash (SWF)'
+          : appRtId === 'zipp-android'
+            ? 'ZIPP-Android (APK)'
+            : appRtId === 'zipp-ios'
+              ? 'ZIPP-iOS (Experimental)'
+              : null;
+    const frontend = appRtLabel
+      ? appRtLabel
+      : hasReact && hasTsx
+        ? 'React / TypeScript'
+        : hasReact
+          ? 'React / JavaScript'
+          : hasTsx
+            ? 'TypeScript'
+            : 'HTML / JavaScript';
     const backendObj =
       manifest.backend && typeof manifest.backend === 'object' && !Array.isArray(manifest.backend)
         ? (manifest.backend as Record<string, unknown>)

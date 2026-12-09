@@ -11,7 +11,142 @@
  * safely with zero risk to runtime behavior.
  */
 
+import zlib from 'node:zlib';
 import { threeAddonChunks } from './on-demand-chunks.mjs';
+
+const MAX_NESTED_ZIP_ENTRIES = 2048;
+const MAX_NESTED_ENTRY_BYTES = 256 * 1024;
+const MAX_NESTED_TOTAL_DECOMPRESSED_BYTES = 2 * 1024 * 1024;
+const MAX_NESTED_COMPRESSION_RATIO = 100;
+
+/**
+ * Bounded Central Directory ZIP reader for inspecting nested `.softn`/`.zip` archives
+ * without risking ZIP bombs, prototype pollution, or unbounded memory usage.
+ */
+function readBoundedNestedZip(raw) {
+  const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
+  if (buf.length < 22) return null;
+  const minEocd = Math.max(0, buf.length - 65557);
+  let eocdOffset = -1;
+  for (let i = buf.length - 22; i >= minEocd; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      const commentLen = buf.readUInt16LE(i + 20);
+      if (i + 22 + commentLen === buf.length) {
+        eocdOffset = i;
+        break;
+      }
+    }
+  }
+  if (eocdOffset < 0) return null;
+  const disk = buf.readUInt16LE(eocdOffset + 4);
+  const cdDisk = buf.readUInt16LE(eocdOffset + 6);
+  const totalEntries = buf.readUInt16LE(eocdOffset + 10);
+  const cdSize = buf.readUInt32LE(eocdOffset + 12);
+  const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+  if (
+    disk !== 0 ||
+    cdDisk !== 0 ||
+    totalEntries === 0xffff ||
+    cdSize === 0xffffffff ||
+    cdOffset === 0xffffffff ||
+    totalEntries > MAX_NESTED_ZIP_ENTRIES ||
+    cdOffset + cdSize > eocdOffset
+  ) {
+    return null;
+  }
+
+  const allNames = [];
+  const extracted = Object.create(null);
+  let totalDecompressed = 0;
+  let pos = cdOffset;
+  const cdEnd = cdOffset + cdSize;
+
+  for (let idx = 0; idx < totalEntries && pos + 46 <= cdEnd; idx++) {
+    if (buf.readUInt32LE(pos) !== 0x02014b50) return null;
+    const method = buf.readUInt16LE(pos + 10);
+    const compSize = buf.readUInt32LE(pos + 20);
+    const uncompSize = buf.readUInt32LE(pos + 24);
+    const nameLen = buf.readUInt16LE(pos + 28);
+    const extraLen = buf.readUInt16LE(pos + 30);
+    const commentLen = buf.readUInt16LE(pos + 32);
+    const localOffset = buf.readUInt32LE(pos + 42);
+    const nextPos = pos + 46 + nameLen + extraLen + commentLen;
+    if (nextPos > cdEnd) return null;
+    const rawName = buf.toString('utf8', pos + 46, pos + 46 + nameLen).replace(/\\/g, '/').replace(/^\/+/, '');
+    pos = nextPos;
+
+    if (!rawName || rawName.endsWith('/') || rawName.startsWith('__MACOSX/')) continue;
+    if (rawName.split('/').some((seg) => seg === '..' || seg === '.')) continue;
+    allNames.push(rawName);
+
+    const shouldExtract =
+      /(?:^|\/)(?:manifest|permission)\.json$/i.test(rawName) || TEXT_EXT_RE.test(rawName);
+    if (!shouldExtract) continue;
+    if (uncompSize > MAX_NESTED_ENTRY_BYTES) continue;
+    if (compSize === 0xffffffff || uncompSize === 0xffffffff) continue;
+    if (uncompSize > 64 * 1024 && (compSize === 0 || uncompSize / compSize > MAX_NESTED_COMPRESSION_RATIO)) {
+      continue;
+    }
+    if (totalDecompressed + uncompSize > MAX_NESTED_TOTAL_DECOMPRESSED_BYTES) continue;
+    if (localOffset + 30 > cdOffset || buf.readUInt32LE(localOffset) !== 0x04034b50) continue;
+    const lhNameLen = buf.readUInt16LE(localOffset + 26);
+    const lhExtraLen = buf.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + lhNameLen + lhExtraLen;
+    const dataEnd = dataStart + compSize;
+    if (dataEnd > cdOffset) continue;
+
+    try {
+      let data;
+      if (method === 0) {
+        data = buf.subarray(dataStart, dataEnd);
+      } else if (method === 8) {
+        data = zlib.inflateRawSync(buf.subarray(dataStart, dataEnd), {
+          maxOutputLength: MAX_NESTED_ENTRY_BYTES,
+        });
+      } else {
+        continue;
+      }
+      if (data.length > MAX_NESTED_ENTRY_BYTES) continue;
+      if (totalDecompressed + data.length > MAX_NESTED_TOTAL_DECOMPRESSED_BYTES) continue;
+      totalDecompressed += data.length;
+      extracted[rawName] = data;
+    } catch {
+      // Ignore corrupt or over-budget nested entries.
+    }
+  }
+
+  return { allNames, extracted };
+}
+
+const ALLOWLISTED_EXT_RUNTIMES = new Set([
+  'zipp-dotnet',
+  'zipp-flash',
+  'zipp-android',
+  'zipp-ios',
+  'zipp-bi',
+  'zipp-office',
+]);
+const EXT_BINARY_RUNTIME_MAP = [
+  [/\.(?:swf|zbc)$/i, 'zipp-flash'],
+  [/\.(?:exe|dll)$/i, 'zipp-dotnet'],
+  [/\.(?:apk|dex|jar)$/i, 'zipp-android'],
+  [/\.ipa$/i, 'zipp-ios'],
+  [/\.(?:xlsx|xlsm|xlsb|xls|mdb|accdb|bas|cls|vba)$/i, 'zipp-office'],
+  [/\.(?:pbip\.zip|pbip|pbix|pbit|bi\.json)$/i, 'zipp-bi'],
+];
+
+function detectExtRuntimeByFilename(name) {
+  for (const [re, id] of EXT_BINARY_RUNTIME_MAP) {
+    if (re.test(name)) return id;
+  }
+  return null;
+}
+
+function toUint8Array(data) {
+  if (data instanceof Uint8Array) return data;
+  if (typeof data === 'string') return Buffer.from(data, 'utf8');
+  return null;
+}
 
 const TEXT_EXT_RE = /\.(?:html?|ui|logic|js|mjs|cjs|ts|tsx|mts|jsx|vue|py|json|css|svg)$/i;
 const PRIVATE_PREFIX_RE = /^(?:server|backend|private)\//i;
@@ -123,6 +258,7 @@ function isJsxScriptType(type) {
  */
 export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
   const remoteHostedBackend = Boolean(options.remoteHostedBackend);
+  const depth = typeof options._depth === 'number' ? options._depth : 0;
   const allClientNames = Object.keys(clientFiles || {});
   const names = allClientNames.filter((n) => !PRIVATE_PREFIX_RE.test(n));
   const mainEntry = typeof manifest?.main === 'string' ? manifest.main.replace(/^\/+/, '') : '';
@@ -147,8 +283,78 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
   const LEGACY_SOFTN_MARKUP_RE =
     /<(?:App|logic)\b|<data\b[^>]*>\s*<collection\b|<import\s+[A-Za-z_$][\w$]*\s+from\s*=|^\s*#(?:if|each)\b/im;
 
+  const manifestAppRuntime =
+    manifest?.applicationRuntime &&
+    typeof manifest.applicationRuntime === 'object' &&
+    typeof manifest.applicationRuntime.id === 'string' &&
+    ALLOWLISTED_EXT_RUNTIMES.has(manifest.applicationRuntime.id)
+      ? manifest.applicationRuntime.id
+      : null;
+  const applicationRuntimes = new Set();
+  if (manifestAppRuntime) applicationRuntimes.add(manifestAppRuntime);
+  for (const name of names) {
+    const extId = detectExtRuntimeByFilename(name);
+    if (extId) applicationRuntimes.add(extId);
+  }
+  const nestedChildNeeds = [];
+  if (depth < 1) {
+    const nestedArchiveNames = names.filter((n) => /\.(?:softn|zip)$/i.test(n)).slice(0, 16);
+    for (const nestName of nestedArchiveNames) {
+      const raw = toUint8Array(clientFiles[nestName]);
+      if (!raw || raw.byteLength < 22 || raw.byteLength > 64 * 1024 * 1024) continue;
+      // Must begin with ZIP local file header or EOCD signature.
+      if (raw[0] !== 0x50 || raw[1] !== 0x4b) continue;
+      const parsedZip = readBoundedNestedZip(raw);
+      if (!parsedZip) continue;
+      for (const innerName of parsedZip.allNames) {
+        const nestedExtId = detectExtRuntimeByFilename(innerName);
+        if (nestedExtId) applicationRuntimes.add(nestedExtId);
+      }
+      // Unwrap optional single top-level wrapper folder when manifest.json sits one level deep.
+      let prefix = '';
+      if (!parsedZip.extracted['manifest.json']) {
+        const topDirs = new Set(parsedZip.allNames.map((n) => (n.includes('/') ? n.slice(0, n.indexOf('/') + 1) : '')));
+        if (topDirs.size === 1) {
+          const [only] = topDirs;
+          if (only && parsedZip.extracted[`${only}manifest.json`]) prefix = only;
+        }
+      }
+      const childFiles = Object.create(null);
+      for (const innerName of parsedZip.allNames) {
+        const rel = prefix && innerName.startsWith(prefix) ? innerName.slice(prefix.length) : innerName;
+        if (!rel) continue;
+        childFiles[rel] = parsedZip.extracted[innerName] ?? new Uint8Array(0);
+      }
+      let childManifest = null;
+      if (childFiles['manifest.json'] && childFiles['manifest.json'].length > 0) {
+        try {
+          childManifest = JSON.parse(Buffer.from(childFiles['manifest.json']).toString('utf8').replace(/^\uFEFF/, ''));
+        } catch {
+          childManifest = null;
+        }
+      }
+      if (childManifest && typeof childManifest === 'object' && !Array.isArray(childManifest)) {
+        const childRt = childManifest?.applicationRuntime?.id;
+        if (typeof childRt === 'string' && ALLOWLISTED_EXT_RUNTIMES.has(childRt)) {
+          applicationRuntimes.add(childRt);
+        }
+        // Nested `.softn` apps run locally in the browser container even when the parent uses a remote backend.
+        if (nestName.toLowerCase().endsWith('.softn')) {
+          nestedChildNeeds.push(
+            analyzeHostedAppNeeds(childManifest, childFiles, { remoteHostedBackend: false, _depth: depth + 1 })
+          );
+        }
+      }
+    }
+  }
+
   let hasUiPages = /\.ui$/i.test(mainEntry);
-  let hasHtmlPages = /\.html?$/i.test(mainEntry) || explicitV2Manifest;
+  const isStandaloneExtension =
+    Boolean(manifestAppRuntime) &&
+    !hasUiPages &&
+    !/\.html?$/i.test(mainEntry) &&
+    !names.some((n) => /\.html?$/i.test(n));
+  let hasHtmlPages = /\.html?$/i.test(mainEntry) || (explicitV2Manifest && !isStandaloneExtension);
   let hasPythonVfs = manifest?.runtime === 'python';
   let hasTypeScriptVfs = false;
   let hasJsx = false;
@@ -398,7 +604,7 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
       (containerTiers.has('python') ||
         (containerTiers.has('javascript') && !browserBackendReusesFrontendJs)));
 
-  return {
+  const result = {
     hasUiPages,
     hasHtmlPages,
     hasPython: anyPagePython,
@@ -427,14 +633,53 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
     containerNeedsLiteEngine,
     containerNeedsTypescriptEngine,
     needsFullCoreWasm,
+    applicationRuntime: manifestAppRuntime,
+    applicationRuntimes: [...applicationRuntimes].sort(),
   };
+
+  for (const child of nestedChildNeeds) {
+    result.hasUiPages = result.hasUiPages || child.hasUiPages;
+    result.hasHtmlPages = result.hasHtmlPages || child.hasHtmlPages;
+    result.hasPython = result.hasPython || child.hasPython;
+    result.hasTypeScript = result.hasTypeScript || child.hasTypeScript;
+    result.hasJsx = result.hasJsx || child.hasJsx;
+    result.usesThree = result.usesThree || child.usesThree;
+    result.usesWebgl = result.usesWebgl || child.usesWebgl;
+    result.usesQrScanner = result.usesQrScanner || child.usesQrScanner;
+    result.usesTorch = result.usesTorch || child.usesTorch;
+    result.usesAi = result.usesAi || child.usesAi;
+    result.usesSync = result.usesSync || child.usesSync;
+    result.usesWasm = result.usesWasm || child.usesWasm;
+    result.usesIndexedDb = result.usesIndexedDb || child.usesIndexedDb;
+    result.usesReactVendor = result.usesReactVendor || child.usesReactVendor;
+    result.usesWorkerScope = result.usesWorkerScope || child.usesWorkerScope;
+    result.usesFullJs = result.usesFullJs || child.usesFullJs;
+    result.usesContainerChart = result.usesContainerChart || child.usesContainerChart;
+    result.usesContainerDatagrid = result.usesContainerDatagrid || child.usesContainerDatagrid;
+    result.usesContainerSqlite = result.usesContainerSqlite || child.usesContainerSqlite;
+    result.hasEmbeddedBackend = result.hasEmbeddedBackend || child.hasEmbeddedBackend;
+    result.usesBrowserPhpBackend = result.usesBrowserPhpBackend || child.usesBrowserPhpBackend;
+    result.usesBrowserRustBackend = result.usesBrowserRustBackend || child.usesBrowserRustBackend;
+    result.usesContainerVendors = result.usesContainerVendors || child.usesContainerVendors;
+    result.usesDeviceBridge = result.usesDeviceBridge || child.usesDeviceBridge;
+    result.containerNeedsLiteEngine = result.containerNeedsLiteEngine || child.containerNeedsLiteEngine;
+    result.containerNeedsTypescriptEngine =
+      result.containerNeedsTypescriptEngine || child.containerNeedsTypescriptEngine;
+    result.needsFullCoreWasm = result.needsFullCoreWasm || child.needsFullCoreWasm;
+    for (const feature of Object.keys(result.classicFeatures)) {
+      if (child.classicFeatures?.[feature]) result.classicFeatures[feature] = true;
+    }
+    for (const rt of child.applicationRuntimes ?? []) applicationRuntimes.add(rt);
+  }
+  result.applicationRuntimes = [...applicationRuntimes].sort();
+  return result;
 }
 
 function matchesChunk(norm, prefix) {
   if (!norm.startsWith(`assets/${prefix}-`)) return false;
   const rest = norm.slice(7);
   if (rest.includes('/')) return false;
-  return /\.(?:js|wasm)$/.test(rest);
+  return /\.(?:js|wasm)(?:\.(?:br|gz))?$/.test(rest);
 }
 
 /**
@@ -459,10 +704,10 @@ export function shouldPruneWebrootAsset(relPath, needs) {
     ) {
       return true;
     }
-    if (/^assets\/container-runtime\/[^/]+\/vendor\/(?:three|gltf-loader|scene3d-engine)\.js$/.test(norm)) {
+    if (/^assets\/container-runtime\/[^/]+\/vendor\/(?:three|gltf-loader|scene3d-engine)\.js(?:\.(?:br|gz))?$/.test(norm)) {
       return true;
     }
-    if (/^assets\/container-runtime\/[^/]+\/worker-chunks\/(?:three-worker-host|guest-three-native)-[^/]+\.js$/.test(norm)) {
+    if (/^assets\/container-runtime\/[^/]+\/worker-chunks\/(?:three-worker-host|guest-three-native)-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm)) {
       return true;
     }
   }
@@ -470,7 +715,7 @@ export function shouldPruneWebrootAsset(relPath, needs) {
   // 2. WebGL worker proxy
   if (!needs.usesWebgl) {
     if (matchesChunk(norm, 'webgl-worker-host') || matchesChunk(norm, 'guest-webgl')) return true;
-    if (/^assets\/container-runtime\/[^/]+\/worker-chunks\/(?:webgl-worker-host|guest-webgl)-[^/]+\.js$/.test(norm)) {
+    if (/^assets\/container-runtime\/[^/]+\/worker-chunks\/(?:webgl-worker-host|guest-webgl)-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm)) {
       return true;
     }
   }
@@ -490,8 +735,8 @@ export function shouldPruneWebrootAsset(relPath, needs) {
   if (!needs.usesTorch) {
     if (matchesChunk(norm, 'zipp_torch')) return true;
     if (
-      norm === 'assets/core-runtime/zipp_torch.wasm' ||
-      /^assets\/core-runtime\/zipp_torch-[^/]+\.js$/.test(norm) ||
+      /^assets\/core-runtime\/zipp_torch\.wasm(?:\.(?:br|gz))?$/.test(norm) ||
+      /^assets\/core-runtime\/zipp_torch-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm) ||
       norm.startsWith('assets/core-runtime/wasm-zipp-torch/')
     ) {
       return true;
@@ -532,21 +777,21 @@ export function shouldPruneWebrootAsset(relPath, needs) {
     if (matchesChunk(norm, 'wasm') || matchesChunk(norm, 'wasm-host')) return true;
   }
 
-  // 8. Pure Container v2 app (no legacy .ui pages)
-  if (!needs.hasUiPages && needs.hasHtmlPages) {
+  // 8. Pure Container v2 or standalone compiled-binary extension app (no legacy .ui pages)
+  if (!needs.hasUiPages && (needs.hasHtmlPages || Boolean(needs.applicationRuntime))) {
     if (CLASSIC_ONLY_CHUNKS.some((name) => matchesChunk(norm, name))) return true;
     if (matchesChunk(norm, 'legacy-ui') || matchesChunk(norm, 'guest-legacy-v1')) return true;
     if (/^assets\/container-runtime\/[^/]+\/pkg\/softn_wasm/.test(norm)) return true;
-    if (/^assets\/container-runtime\/[^/]+\/worker-chunks\/guest-legacy-v1-[^/]+\.js$/.test(norm)) return true;
+    if (/^assets\/container-runtime\/[^/]+\/worker-chunks\/guest-legacy-v1-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm)) return true;
     if (norm.startsWith('assets/core-runtime/')) {
       const keepTorch =
         needs.usesTorch &&
-        (norm === 'assets/core-runtime/zipp_torch.wasm' ||
-          /^assets\/core-runtime\/zipp_torch-[^/]+\.js$/.test(norm) ||
+        (/^assets\/core-runtime\/zipp_torch\.wasm(?:\.(?:br|gz))?$/.test(norm) ||
+          /^assets\/core-runtime\/zipp_torch-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm) ||
           norm.startsWith('assets/core-runtime/wasm-zipp-torch/'));
       const keepAi =
         needs.usesAi &&
-        (norm === 'assets/core-runtime/runtime/model-worker.js' ||
+        (/^assets\/core-runtime\/runtime\/model-worker\.js(?:\.(?:br|gz))?$/.test(norm) ||
           norm.startsWith('assets/core-runtime/runtime/models/') ||
           norm.startsWith('assets/core-runtime/wasm-gguf/'));
       if (!keepTorch && !keepAi) return true;
@@ -579,33 +824,41 @@ export function shouldPruneWebrootAsset(relPath, needs) {
     return true;
   }
 
-  // 11. Container runtime engines & optional worker-chunks
+  // 11. Container runtime engines, optional worker-chunks, and unused proprietary extension packs
   if (norm.startsWith('assets/container-runtime/')) {
-    if (/\/engines\/zipp-javascript-lite\.(?:wasm|glue\.js)$/.test(norm) && !needs.containerNeedsLiteEngine) {
+    const neededExt = new Set(Array.isArray(needs.applicationRuntimes) ? needs.applicationRuntimes : []);
+    if (needs.applicationRuntime) neededExt.add(needs.applicationRuntime);
+    const extMatch = /\/extensions\/(zipp-[a-z0-9-]+)\//.exec(norm);
+    if (extMatch) {
+      if (!neededExt.has(extMatch[1])) return true;
+    } else if (/\/extensions\//.test(norm) && neededExt.size === 0) {
       return true;
     }
-    if (/\/engines\/zipp-typescript\.(?:wasm|glue\.js)$/.test(norm) && !needs.containerNeedsTypescriptEngine) {
+    if (/\/engines\/zipp-javascript-lite\.(?:wasm|glue\.js)(?:\.(?:br|gz))?$/.test(norm) && !needs.containerNeedsLiteEngine) {
       return true;
     }
-    if (/\/engines\/zipp-python-base\.glue\.js$/.test(norm) && !needs.needsFullCoreWasm) {
+    if (/\/engines\/zipp-typescript\.(?:wasm|glue\.js)(?:\.(?:br|gz))?$/.test(norm) && !needs.containerNeedsTypescriptEngine) {
       return true;
     }
-    if (/\/(?:backend-worker\.js|engines\/xdb-wasm\.(?:wasm|glue\.js))$/.test(norm) && !needs.usesContainerSqlite) {
+    if (/\/engines\/zipp-python-base\.glue\.js(?:\.(?:br|gz))?$/.test(norm) && !needs.needsFullCoreWasm) {
       return true;
     }
-    if (/\/engines\/zipp-php\.(?:wasm|glue\.js)$/.test(norm) && !needs.usesBrowserPhpBackend) {
+    if (/\/(?:backend-worker\.js|engines\/xdb-wasm\.(?:wasm|glue\.js))(?:\.(?:br|gz))?$/.test(norm) && !needs.usesContainerSqlite) {
       return true;
     }
-    if (/\/engines\/zipp-rust\.(?:wasm|glue\.js)$/.test(norm) && !needs.usesBrowserRustBackend) {
+    if (/\/engines\/zipp-php\.(?:wasm|glue\.js)(?:\.(?:br|gz))?$/.test(norm) && !needs.usesBrowserPhpBackend) {
       return true;
     }
-    if (/\/worker-chunks\/guest-indexeddb-[^/]+\.js$/.test(norm) && !needs.usesIndexedDb) return true;
-    if (/\/worker-chunks\/guest-react-vendor-[^/]+\.js$/.test(norm) && !needs.usesReactVendor) return true;
-    if (/\/worker-chunks\/jsx-transform-[^/]+\.js$/.test(norm) && !needs.hasJsx) return true;
-    if (/\/worker-chunks\/guest-worker-scope-[^/]+\.js$/.test(norm) && !needs.usesWorkerScope) return true;
-    if (/\/worker-chunks\/guest-vendors-[^/]+\.js$/.test(norm) && !needs.usesContainerVendors) return true;
-    if (/\/worker-chunks\/chart-[^/]+\.js$/.test(norm) && !needs.usesContainerChart) return true;
-    if (/\/worker-chunks\/datagrid-[^/]+\.js$/.test(norm) && !needs.usesContainerDatagrid) return true;
+    if (/\/engines\/zipp-rust\.(?:wasm|glue\.js)(?:\.(?:br|gz))?$/.test(norm) && !needs.usesBrowserRustBackend) {
+      return true;
+    }
+    if (/\/worker-chunks\/guest-indexeddb-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm) && !needs.usesIndexedDb) return true;
+    if (/\/worker-chunks\/guest-react-vendor-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm) && !needs.usesReactVendor) return true;
+    if (/\/worker-chunks\/jsx-transform-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm) && !needs.hasJsx) return true;
+    if (/\/worker-chunks\/guest-worker-scope-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm) && !needs.usesWorkerScope) return true;
+    if (/\/worker-chunks\/guest-vendors-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm) && !needs.usesContainerVendors) return true;
+    if (/\/worker-chunks\/chart-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm) && !needs.usesContainerChart) return true;
+    if (/\/worker-chunks\/datagrid-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm) && !needs.usesContainerDatagrid) return true;
   }
 
   // 12. Inline fallback copies & optional UI extension chunks in assets/
@@ -649,6 +902,39 @@ export function pruneHostedRuntimeEntries(entries, manifest, clientFiles, option
       savedBytes += entries[key]?.length ?? 0;
       delete entries[key];
       removed.push(key);
+    }
+  }
+
+  // Rewrite any kept extensions/catalogue.json so pruned runtime packs are not advertised.
+  const neededExt = new Set(Array.isArray(needs.applicationRuntimes) ? needs.applicationRuntimes : []);
+  if (needs.applicationRuntime) neededExt.add(needs.applicationRuntime);
+  if (neededExt.size > 0) {
+    for (const key of Object.keys(entries)) {
+      if (!key.startsWith(prefix)) continue;
+      if (!/\/extensions\/catalogue\.json$/.test(key)) continue;
+      try {
+        const parsed = JSON.parse(Buffer.from(entries[key]).toString('utf8'));
+        if (parsed && typeof parsed === 'object' && parsed.runtimes && typeof parsed.runtimes === 'object' && !Array.isArray(parsed.runtimes)) {
+          const keptRuntimes = {};
+          for (const [rtId, item] of Object.entries(parsed.runtimes)) {
+            if (neededExt.has(rtId)) keptRuntimes[rtId] = item;
+          }
+          const oldLen = entries[key]?.length ?? 0;
+          const nextBuf = Buffer.from(`${JSON.stringify({ ...parsed, runtimes: keptRuntimes }, null, 2)}\n`, 'utf8');
+          entries[key] = nextBuf;
+          if (oldLen > nextBuf.length) savedBytes += oldLen - nextBuf.length;
+          for (const suffix of ['.br', '.gz']) {
+            const twin = `${key}${suffix}`;
+            if (Object.prototype.hasOwnProperty.call(entries, twin)) {
+              savedBytes += entries[twin]?.length ?? 0;
+              delete entries[twin];
+              removed.push(twin);
+            }
+          }
+        }
+      } catch {
+        // Leave unparseable catalogue.json untouched.
+      }
     }
   }
 

@@ -12,5 +12,17 @@ const session = new ContainerWorkerSession((msg: WorkerToHostMsg, transfer?: Tra
 });
 
 self.addEventListener('message', (event: MessageEvent<HostToWorkerMsg>) => {
-  void session.handleMessage(event.data);
+  void Promise.resolve(session.handleMessage(event.data)).catch((err) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    try {
+      (self.postMessage as unknown as (message: WorkerToHostMsg) => void)({
+        type: 'error',
+        phase: 'runtime',
+        fatal: false,
+        message: `Unhandled container worker error: ${msg}`,
+      });
+    } catch {
+      // ignore postMessage failure during shutdown
+    }
+  });
 });

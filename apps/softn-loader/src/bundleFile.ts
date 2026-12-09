@@ -39,7 +39,12 @@ export type DesktopBundleRead = ReturnType<typeof readZip> & {
 export function desktopBundleFiles(data: Uint8Array): DesktopBundleRead {
   const zip = readZip(data);
   const { textFiles, binaryFiles } = unwrapContainerZipEntries(zip.textFiles, zip.binaryFiles);
-  const kind = detectWebContainer(textFiles, (path) => binaryFiles.has(path));
+  const kind = detectWebContainer(
+    textFiles,
+    (path) => binaryFiles.has(path),
+    undefined,
+    typeof binaryFiles.keys === 'function' ? binaryFiles.keys() : undefined
+  );
   return {
     ...zip,
     textFiles,

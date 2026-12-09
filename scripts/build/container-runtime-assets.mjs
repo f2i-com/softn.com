@@ -78,12 +78,20 @@ const APP_HAS = new Set([
   'engines/zipp-javascript.glue.js',
 ]);
 
+/** Whether the current environment enables staging proprietary ZIPP runtime extensions. */
+export function extensionsProfileEnabled(env = process.env) {
+  return env.SOFTN_WITH_EXTENSIONS === '1' || env.SOFTN_EXTENSIONS_PROFILE === 'extended';
+}
+
 /** Whether a host that carries @softn/core serves this file of `dist/runtime/` (a `/`-separated path). */
-export function isHostedRuntimeFile(relative) {
+export function isHostedRuntimeFile(relative, { includeExtensions = extensionsProfileEnabled() } = {}) {
   // Source maps are not shipped; .br and .gz twins are the deployment's to write
   // (precompress-assets.mjs), from the bytes it ends up serving.
   if (/\.(?:map|br|gz)$/.test(relative)) return false;
   if (APP_HAS.has(relative)) return false;
+  if (relative.startsWith('extensions/')) {
+    return includeExtensions === true;
+  }
   return (
     relative === 'container-worker.js' ||
     relative === 'backend-worker.js' ||
@@ -105,14 +113,14 @@ function requireRuntime(sourceRoot) {
 }
 
 /** The hosted files of `sourceRoot`, as sorted `/`-separated paths. */
-export function hostedRuntimeFiles(sourceRoot = defaultContainerRuntimeRoot) {
+export function hostedRuntimeFiles(sourceRoot = defaultContainerRuntimeRoot, options = {}) {
   requireRuntime(sourceRoot);
   const files = [];
   const walk = (dir, prefix) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const relative = prefix + entry.name;
       if (entry.isDirectory()) walk(path.join(dir, entry.name), `${relative}/`);
-      else if (entry.isFile() && isHostedRuntimeFile(relative)) files.push(relative);
+      else if (entry.isFile() && isHostedRuntimeFile(relative, options)) files.push(relative);
     }
   };
   walk(sourceRoot, '');
@@ -120,9 +128,9 @@ export function hostedRuntimeFiles(sourceRoot = defaultContainerRuntimeRoot) {
 }
 
 /** Twelve hex digits that change when any hosted file, or the set of them, does. */
-export function containerRuntimeDigest(sourceRoot = defaultContainerRuntimeRoot) {
+export function containerRuntimeDigest(sourceRoot = defaultContainerRuntimeRoot, options = {}) {
   const all = crypto.createHash('sha256');
-  for (const relative of hostedRuntimeFiles(sourceRoot)) {
+  for (const relative of hostedRuntimeFiles(sourceRoot, options)) {
     const bytes = fs.readFileSync(path.join(sourceRoot, ...relative.split('/')));
     all.update(`${relative}\0${crypto.createHash('sha256').update(bytes).digest('hex')}\n`);
   }
@@ -130,8 +138,8 @@ export function containerRuntimeDigest(sourceRoot = defaultContainerRuntimeRoot)
 }
 
 /** Copy the hosted files into `target`, which is emptied first. Returns their paths. */
-export function copyHostedRuntime(target, sourceRoot = defaultContainerRuntimeRoot) {
-  const files = hostedRuntimeFiles(sourceRoot);
+export function copyHostedRuntime(target, sourceRoot = defaultContainerRuntimeRoot, options = {}) {
+  const files = hostedRuntimeFiles(sourceRoot, options);
   fs.rmSync(target, { recursive: true, force: true });
   for (const relative of files) {
     const dest = path.join(target, ...relative.split('/'));
@@ -160,8 +168,11 @@ export function sharedContainerRuntimeBase(env = process.env) {
 export function sharedContainerPrecache(env = process.env, sourceRoot = defaultContainerRuntimeRoot) {
   const base = sharedContainerRuntimeBase(env);
   if (!base) return [];
-  const digest = containerRuntimeDigest(sourceRoot);
-  return hostedRuntimeFiles(sourceRoot).map((file) => ({ url: `${base}${digest}/${file}`, revision: null }));
+  // Keep digest matching the placed folder, while NEVER precaching optional proprietary
+  // ZIPP runtime extension packs (`extensions/`) so Workbox stays small & lazy-loads on demand.
+  const digestOpts = { includeExtensions: extensionsProfileEnabled(env) };
+  const digest = containerRuntimeDigest(sourceRoot, digestOpts);
+  return hostedRuntimeFiles(sourceRoot, { includeExtensions: false }).map((file) => ({ url: `${base}${digest}/${file}`, revision: null }));
 }
 
 /**
@@ -171,8 +182,9 @@ export function sharedContainerPrecache(env = process.env, sourceRoot = defaultC
  * against another build of the container), since such an app would ask for files that are
  * not there. Returns the folder's digest and files.
  */
-export function placeSharedContainerRuntime(outDir, apps, base, sourceRoot = defaultContainerRuntimeRoot) {
-  const digest = containerRuntimeDigest(sourceRoot);
+export function placeSharedContainerRuntime(outDir, apps, base, sourceRoot = defaultContainerRuntimeRoot, env = process.env) {
+  const opts = { includeExtensions: extensionsProfileEnabled(env) };
+  const digest = containerRuntimeDigest(sourceRoot, opts);
   const url = `${base}${digest}/`;
   for (const app of apps) {
     const own = path.join(outDir, app, ...CONTAINER_RUNTIME_DIR.split('/'));
@@ -185,7 +197,7 @@ export function placeSharedContainerRuntime(outDir, apps, base, sourceRoot = def
       throw new Error(`No script of ${app} names ${url}; build ${app} with SOFTN_SHARED_CONTAINER_RUNTIME=${base} after @softn/container`);
     }
   }
-  const files = copyHostedRuntime(path.join(outDir, ...url.split('/').filter(Boolean)), sourceRoot);
+  const files = copyHostedRuntime(path.join(outDir, ...url.split('/').filter(Boolean)), sourceRoot, opts);
   return { digest, url, files };
 }
 
@@ -193,13 +205,14 @@ export function placeSharedContainerRuntime(outDir, apps, base, sourceRoot = def
 export function containerRuntimeAssetPlugin({ runtimeDistRoot = defaultContainerRuntimeRoot, env = process.env } = {}) {
   const sourceRoot = path.resolve(runtimeDistRoot);
   const sharedBase = sharedContainerRuntimeBase(env);
+  const hostedOpts = { includeExtensions: extensionsProfileEnabled(env) };
   let outputRoot;
   let digest = null;
   return {
     name: 'container-runtime-asset',
     config(_config, { command }) {
       if (command !== 'build') return undefined;
-      digest = containerRuntimeDigest(sourceRoot);
+      digest = containerRuntimeDigest(sourceRoot, hostedOpts);
       // Absolute for the site's shared folder; otherwise relative to the app's base, which
       // the app puts in front (a single-app build's base is `./`).
       const folder = sharedBase ? `${sharedBase}${digest}/` : `${CONTAINER_RUNTIME_DIR}/${digest}/`;
@@ -283,7 +296,7 @@ export function containerRuntimeAssetPlugin({ runtimeDistRoot = defaultContainer
       const own = path.join(destination, ...CONTAINER_RUNTIME_DIR.split('/'));
       // The whole of it, so a folder a previous build named does not stay beside this one's.
       fs.rmSync(own, { recursive: true, force: true });
-      copyHostedRuntime(path.join(own, digest ?? containerRuntimeDigest(sourceRoot)), sourceRoot);
+      copyHostedRuntime(path.join(own, digest ?? containerRuntimeDigest(sourceRoot, hostedOpts)), sourceRoot, hostedOpts);
     },
   };
 }

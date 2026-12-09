@@ -192,8 +192,9 @@ final class Apps
         // answered 400 there.
         $ownBackend = "/api/apps/$slug/backend";
         $named = $customUrl === null ? null : self::honouredBackendUrl($slug, $customUrl);
-        $elsewhere = $customUrl !== null && $named !== $ownBackend;
-        $serverHosted = $playUrl === null && ($mode === 'server' || $mode === 'hybrid') && ($elsewhere || ($hasBackend && $serverEnabled));
+        $rejectedCustom = $customUrl !== null && $named === null;
+        $elsewhere = $named !== null && $named !== $ownBackend;
+        $serverHosted = $playUrl === null && ($mode === 'server' || $mode === 'hybrid') && !$rejectedCustom && ($elsewhere || ($hasBackend && $serverEnabled));
         $backendUrl = !$serverHosted ? null : ($elsewhere ? $named : $ownBackend);
         // Fail closed: withhold_backend on a server-hosted app stays enforced even if
         // allowServerHosting is later turned off, so withheld backend source never leaks.
@@ -332,6 +333,12 @@ final class Apps
                 throw new ApiError(403, 'A custom backendUrl needs this directory to know its own address first: the site owner sets siteOrigin in data/config.json, or sets the backendUrl with the admin key.');
             }
             $selfOrigins[] = $siteOrigin;
+            $parsedSite = parse_url($siteOrigin);
+            if (is_array($parsedSite) && isset($parsedSite['scheme'], $parsedSite['host'])) {
+                $altScheme = strtolower((string) $parsedSite['scheme']) === 'https' ? 'http' : 'https';
+                $altPort = isset($parsedSite['port']) && !in_array((int) $parsedSite['port'], [80, 443], true) ? ':' . (int) $parsedSite['port'] : '';
+                $selfOrigins[] = $altScheme . '://' . $parsedSite['host'] . $altPort;
+            }
             foreach (['HTTP_ORIGIN', 'HTTP_HOST'] as $hdr) {
                 $raw = $_SERVER[$hdr] ?? '';
                 if (!is_string($raw) || trim($raw) === '') continue;
@@ -572,10 +579,24 @@ final class Apps
             foreach ($files as $kind => $list) {
                 if (is_array($list)) $counts[(string) $kind] = count($list);
             }
+            $arSummary = null;
+            $arEntry = null;
+            if (is_array($m['applicationRuntime'] ?? null) && !array_is_list($m['applicationRuntime'])) {
+                $ar = $m['applicationRuntime'];
+                if (is_string($ar['id'] ?? null) && is_string($ar['entry'] ?? null)) {
+                    $arEntry = trim($ar['entry']);
+                    $arSummary = [
+                        'id' => $ar['id'],
+                        'entry' => $arEntry,
+                        'format' => is_string($ar['format'] ?? null) ? $ar['format'] : null,
+                    ];
+                }
+            }
             return [
-                'main' => is_string($m['main'] ?? null) ? $m['main'] : null,
+                'main' => is_string($m['main'] ?? null) ? $m['main'] : $arEntry,
                 'version' => is_string($m['version'] ?? null) ? $m['version'] : null,
                 'files' => $counts,
+                ...($arSummary !== null ? ['applicationRuntime' => $arSummary] : []),
             ];
         } catch (Throwable) {
             return null;

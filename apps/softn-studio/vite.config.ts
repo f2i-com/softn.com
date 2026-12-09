@@ -65,7 +65,7 @@ export default defineConfig({
         // Install the editor tools and lite previews for offline use. A preview that needs
         // the full engine fetches it once, into the same runtime cache as SoftN Web.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,wasm}'],
-        globIgnores: [fullEngineGlob],
+        globIgnores: [fullEngineGlob, '**/container-runtime/*/extensions/**'],
         sourceCompilers: true,
         // Full-tier web previews import this helper even when the project has
         // never used a classic component. Its JS must be available offline.

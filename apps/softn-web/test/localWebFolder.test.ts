@@ -84,7 +84,7 @@ describe('opening a built web folder', () => {
     await expect(readLocalWebFolder([selected('app/src/app.jsx').file])).rejects.toThrow('HTML entry');
     await expect(readLocalWebFolder(Array(MAX_ZIP_ENTRIES + 1).fill(page.file))).rejects.toThrow('too many');
     await expect(readLocalWebFolder([page.file, tooBig.file])).rejects.toThrow('file limit');
-    const full = Array.from({ length: MAX_ZIP_INPUT_BYTES / MAX_ZIP_FILE_BYTES }, (_, i) =>
+    const full = Array.from({ length: Math.floor(MAX_ZIP_INPUT_BYTES / MAX_ZIP_FILE_BYTES) + 1 }, (_, i) =>
       selected(`app/asset-${i}.png`, '', MAX_ZIP_FILE_BYTES));
     await expect(readLocalWebFolder([page.file, ...full.map((f) => f.file)])).rejects.toThrow('archive limit');
     expect(page.read).not.toHaveBeenCalled();

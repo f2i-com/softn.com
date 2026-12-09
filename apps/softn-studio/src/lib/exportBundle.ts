@@ -183,8 +183,13 @@ function normalizeManifestFrom(files: Map<string, VFSFile>, collected: Collected
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return { manifest: null, warnings };
 
   const out: Record<string, unknown> = { ...manifest };
-  if (typeof out.main !== 'string' || !out.main) {
-    if (typeof out.entry === 'string' && out.entry) out.main = out.entry;
+  if (typeof out.main !== 'string' || !out.main.trim()) {
+    const appRt =
+      out.applicationRuntime && typeof out.applicationRuntime === 'object' && !Array.isArray(out.applicationRuntime)
+        ? (out.applicationRuntime as Record<string, unknown>)
+        : null;
+    if (appRt && typeof appRt.entry === 'string' && appRt.entry.trim()) out.main = appRt.entry.trim();
+    else if (typeof out.entry === 'string' && out.entry) out.main = out.entry;
     else if (collected.entries.has(MAIN_PAGE_PATH)) out.main = MAIN_PAGE_PATH;
     else if (collected.entries.has('ui/main.ui')) out.main = 'ui/main.ui';
   }

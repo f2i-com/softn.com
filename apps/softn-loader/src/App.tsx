@@ -456,6 +456,12 @@ function App(): React.ReactElement {
             rawObj && rawObj.backend && typeof (rawObj.backend as { entry?: unknown }).entry === 'string'
               ? String((rawObj.backend as { entry: string }).entry)
               : '';
+          const appRuntimeEntry =
+            rawObj &&
+            rawObj.applicationRuntime &&
+            typeof (rawObj.applicationRuntime as { entry?: unknown }).entry === 'string'
+              ? String((rawObj.applicationRuntime as { entry: string }).entry).trim()
+              : '';
           const hasPath = (p: string) =>
             textFiles.has(p) ||
             binaryFiles.has(p) ||
@@ -464,6 +470,7 @@ function App(): React.ReactElement {
                 binaryFiles.has(`${rawFrontendRoot}/${p.replace(/^\/+/, '')}`)));
           if (rawObj && (typeof rawObj.main !== 'string' || !rawObj.main.trim())) {
             const fallbackMain =
+              (appRuntimeEntry && hasPath(appRuntimeEntry) && appRuntimeEntry) ||
               (rawFrontendRoot && hasPath(`${rawFrontendRoot}/index.html`) && `${rawFrontendRoot}/index.html`) ||
               (hasPath('index.html') && 'index.html') ||
               (backendEntry && hasPath(backendEntry) && backendEntry) ||

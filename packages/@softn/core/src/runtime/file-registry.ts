@@ -48,11 +48,14 @@ export function getFileByRef(ref: string, requester?: object & { appId?: () => s
   if (!owner || owner === requester) return file;
   // A ref registered via another runtime's `pickFile` (a HostGate) belongs strictly to that gate.
   if ('checkPermission' in owner) return undefined;
-  // A ref registered via `<FileChooser>` carries `{ appId }` from AppScope; fail closed if owner
-  // carries an appId and requester either lacks an appId or has a different appId.
+  // A ref registered via `<FileChooser>` carries `{ appId }` from AppScope; fail closed whenever
+  // either side carries an appId and they do not match (prevents a named app from reading a ref
+  // registered inside an unnamed renderer, and vice versa).
   const ownerAppId = (owner as { appId?: unknown }).appId;
   const requesterAppId = typeof requester.appId === 'function' ? requester.appId() : undefined;
-  if (typeof ownerAppId === 'string' && ownerAppId !== '' && ownerAppId !== requesterAppId) {
+  const hasOwnerAppId = typeof ownerAppId === 'string' && ownerAppId !== '';
+  const hasRequesterAppId = typeof requesterAppId === 'string' && requesterAppId !== '';
+  if ((hasOwnerAppId || hasRequesterAppId) && ownerAppId !== requesterAppId) {
     return undefined;
   }
   return file;

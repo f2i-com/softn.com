@@ -53,9 +53,9 @@ header('Cross-Origin-Embedder-Policy: credentialless');
 
 const SOFTN_COOKIE = 'softn_viewer';
 /** Mirrors the per-entry bound of the core archive reader. */
-const SOFTN_MAX_ENTRY = 50 * 1024 * 1024;
+const SOFTN_MAX_ENTRY = 64 * 1024 * 1024;
 /** Mirrors the client's bound on the decoded pack. */
-const SOFTN_MAX_PACK = 32 * 1024 * 1024;
+const SOFTN_MAX_PACK = 64 * 1024 * 1024;
 const SOFTN_MAX_ICON = 256 * 1024;
 const SOFTN_MAX_FILES = 10000;
 const SOFTN_MAX_MANIFEST = 1024 * 1024;
@@ -241,6 +241,7 @@ function softn_is_container_manifest(array $manifest): bool
     $engine = $manifest['engine'] ?? null;
     if ((is_int($engine) || is_float($engine)) && (float)$engine === 2.0) return true;
     if (($manifest['container'] ?? null) === true) return true;
+    if (is_array($manifest['applicationRuntime'] ?? null)) return true;
     if (is_array($manifest['backend'] ?? null)) return true;
     return in_array($manifest['format'] ?? null, ['web', 'container'], true);
 }
@@ -298,6 +299,10 @@ function softn_withheld_for_bundle(string $name, array $withhold, array $manifes
                     $metaNorm = softn_norm_rel_path($manifest[$metaKey]);
                     if ($metaNorm !== '') $allowedRoot[$metaNorm] = true;
                 }
+            }
+            if (is_array($manifest['applicationRuntime'] ?? null) && is_string($manifest['applicationRuntime']['entry'] ?? null)) {
+                $arEntryNorm = softn_norm_rel_path($manifest['applicationRuntime']['entry']);
+                if ($arEntryNorm !== '') $allowedRoot[$arEntryNorm] = true;
             }
             if (!str_starts_with($lower, $frontendRoot . '/') && !isset($allowedRoot[$lower])) {
                 return true;
@@ -371,6 +376,18 @@ function softn_is_container_text(string $name, bool $isContainer): bool
     return in_array($ext, ['htm', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'mts', 'vue', 'php', 'phtml', 'rs', 'toml'], true);
 }
 
+/**
+ * In v2 containers, an embedded `.softn` entry may be a nested binary ZIP bundle
+ * (starting with `PK\x03\x04` or `PK\x05\x06`) rather than a legacy `.softn` text page.
+ */
+function softn_is_nested_zip_softn(ZipArchive $zip, string $name, bool $isContainer): bool
+{
+    if (!$isContainer) return false;
+    if (strtolower((string)pathinfo($name, PATHINFO_EXTENSION)) !== 'softn') return false;
+    $head = $zip->getFromName($name, 4);
+    return is_string($head) && strlen($head) >= 4 && ($head === "PK\x03\x04" || $head === "PK\x05\x06");
+}
+
 function softn_config(string $private): array
 {
     $file = $private . '/serve.config.php';
@@ -378,7 +395,7 @@ function softn_config(string $private): array
     $raw = require $file;
     if (!is_array($raw)) softn_fail(503, 'serve.config.php must return an array.');
     $known = ['id', 'title', 'description', 'lang', 'bundle', 'theme', 'loadingText', 'permissionMode', 'permissions', 'sha256',
-        'viewerToken', 'tokenLifetime', 'secret', 'withhold', 'cacheSeconds', 'allowPrivateInWebroot', 'pwa', 'frameAncestors', 'backendUrl', 'prerender'];
+        'viewerToken', 'tokenLifetime', 'secret', 'withhold', 'cacheSeconds', 'allowPrivateInWebroot', 'pwa', 'frameAncestors', 'backendUrl', 'prerender', 'entitlementToken'];
     foreach (array_keys($raw) as $key) {
         if (!in_array($key, $known, true)) softn_fail(503, 'Unknown setting in serve.config.php: ' . $key);
     }
@@ -445,12 +462,54 @@ function softn_config(string $private): array
     }
     $prerender = $raw['prerender'] ?? false;
     if (!is_bool($prerender)) softn_fail(503, 'prerender must be true or false.');
+    $entitlementToken = null;
+    if (array_key_exists('entitlementToken', $raw) && $raw['entitlementToken'] !== null) {
+        $isValidEnvelope = static function (mixed $obj): bool {
+            if (!is_array($obj) || $obj === [] || array_is_list($obj)) return false;
+            return ($obj['tokenVersion'] ?? null) === 1
+                && ($obj['algorithm'] ?? null) === 'Ed25519'
+                && is_string($obj['keyId'] ?? null) && trim($obj['keyId']) !== ''
+                && is_string($obj['payloadBase64Url'] ?? null) && $obj['payloadBase64Url'] !== ''
+                && is_string($obj['signature'] ?? null) && $obj['signature'] !== '';
+        };
+        $rawTok = $raw['entitlementToken'];
+        if (is_array($rawTok)) {
+            if (!$isValidEnvelope($rawTok)) {
+                softn_fail(503, 'entitlementToken array must be a valid Ed25519 v1 token envelope.');
+            }
+            $encoded = json_encode($rawTok, JSON_UNESCAPED_SLASHES);
+            if (!is_string($encoded) || strlen($encoded) > 16384) {
+                softn_fail(503, 'entitlementToken must be a valid token envelope up to 16384 bytes.');
+            }
+            $entitlementToken = $encoded;
+        } elseif (is_string($rawTok)) {
+            $trimmed = trim($rawTok);
+            if ($trimmed === '' || strlen($trimmed) > 16384 || preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/', $trimmed)) {
+                softn_fail(503, 'entitlementToken must be a non-empty string up to 16384 bytes.');
+            }
+            if (str_starts_with($trimmed, '{')) {
+                $decodedTok = json_decode($trimmed, true, 16);
+                if (!$isValidEnvelope($decodedTok)) {
+                    softn_fail(503, 'entitlementToken JSON must decode to a valid Ed25519 v1 token envelope.');
+                }
+                $compact = json_encode($decodedTok, JSON_UNESCAPED_SLASHES);
+                if (!is_string($compact) || strlen($compact) > 16384) softn_fail(503, 'entitlementToken exceeds 16384 bytes.');
+                $entitlementToken = $compact;
+            } else {
+                if (preg_match('/\s/', $trimmed)) softn_fail(503, 'entitlementToken must not contain whitespace.');
+                $entitlementToken = $trimmed;
+            }
+        } else {
+            softn_fail(503, 'entitlementToken must be a string or envelope array.');
+        }
+    }
     return [
         'id' => $id, 'title' => $title, 'description' => $description, 'lang' => $lang, 'bundle' => $bundle, 'theme' => $theme,
         'loadingText' => $loadingText, 'permissionMode' => $permissionMode, 'permissions' => $permissions, 'sha256' => $sha256,
         'viewerToken' => $viewerToken, 'tokenLifetime' => $tokenLifetime, 'secret' => $secret, 'withhold' => $normalizedWithhold,
         'cacheSeconds' => $cacheSeconds, 'allowPrivateInWebroot' => $allowPrivateInWebroot, 'pwa' => $pwa,
         'frameAncestors' => array_values($frameAncestors), 'backendUrl' => $backendUrl, 'prerender' => $prerender,
+        'entitlementToken' => $entitlementToken,
     ];
 }
 
@@ -988,7 +1047,11 @@ function softn_manifest(ZipArchive $zip): array
         : '';
     $main = is_string($manifest['main'] ?? null) ? $manifest['main'] : '';
     if ($main === '' && $isV2) {
-        if ($frontendRoot !== '' && $zip->locateName($frontendRoot . '/index.html') !== false) $main = $frontendRoot . '/index.html';
+        if (is_array($manifest['applicationRuntime'] ?? null) && is_string($manifest['applicationRuntime']['entry'] ?? null)) {
+            $candidateArEntry = trim($manifest['applicationRuntime']['entry']);
+            if (softn_entry_ok($candidateArEntry)) $main = $candidateArEntry;
+        }
+        elseif ($frontendRoot !== '' && $zip->locateName($frontendRoot . '/index.html') !== false) $main = $frontendRoot . '/index.html';
         elseif ($zip->locateName('index.html') !== false) $main = 'index.html';
         elseif (is_array($manifest['backend'] ?? null) && is_string($manifest['backend']['entry'] ?? null)) $main = $manifest['backend']['entry'];
     }
@@ -1025,6 +1088,52 @@ function softn_manifest(ZipArchive $zip): array
         }
         if (is_string($manifest['ssrEntry'] ?? null) && softn_entry_ok($manifest['ssrEntry'])) {
             $out['ssrEntry'] = $manifest['ssrEntry'];
+        }
+        if (is_array($manifest['applicationRuntime'] ?? null) && !array_is_list($manifest['applicationRuntime'])) {
+            $rawAr = $manifest['applicationRuntime'];
+            $arId = $rawAr['id'] ?? null;
+            $arVer = $rawAr['adapterApiVersion'] ?? null;
+            $arEntry = is_string($rawAr['entry'] ?? null) ? trim($rawAr['entry']) : '';
+            if (
+                is_string($arId)
+                && in_array($arId, ['zipp-dotnet', 'zipp-flash', 'zipp-android', 'zipp-ios', 'zipp-bi', 'zipp-office'], true)
+                && (is_int($arVer) || is_float($arVer)) && is_finite((float)$arVer) && (float)$arVer === 1.0
+                && $arEntry !== '' && softn_entry_ok($arEntry)
+            ) {
+                $cleanAr = ['id' => $arId, 'adapterApiVersion' => 1, 'entry' => $arEntry];
+                if (is_string($rawAr['runtimeVersion'] ?? null) && preg_match('/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/D', $rawAr['runtimeVersion'])) {
+                    $cleanAr['runtimeVersion'] = $rawAr['runtimeVersion'];
+                }
+                if (is_string($rawAr['format'] ?? null) && in_array($rawAr['format'], ['pe-managed', 'vb6', 'swf', 'zbc', 'apk', 'dex', 'jar', 'ipa', 'macho-arm64', 'pbip-zip', 'bi-native', 'pbix', 'pbit', 'vba-source', 'vba-project', 'vba-project-bin', 'access-bundle', 'mdb', 'accdb', 'xlsx', 'xlsm', 'xlsb', 'xls'], true)) {
+                    $cleanAr['format'] = $rawAr['format'];
+                }
+                if (is_array($rawAr['optionalModules'] ?? null) && array_is_list($rawAr['optionalModules']) && count($rawAr['optionalModules']) <= 16) {
+                    $mods = array_values(array_filter($rawAr['optionalModules'], static fn($m): bool => is_string($m) && (bool)preg_match('/^[a-z0-9][a-z0-9-]{0,31}$/D', $m)));
+                    if ($mods !== []) $cleanAr['optionalModules'] = $mods;
+                }
+                if (is_array($rawAr['args'] ?? null) && array_is_list($rawAr['args']) && count($rawAr['args']) <= 64) {
+                    $cleanAr['args'] = array_values(array_filter($rawAr['args'], static fn($a): bool => is_string($a) && strlen($a) <= 1024));
+                }
+                if (is_array($rawAr['display'] ?? null) && ($rawAr['display'] === [] || !array_is_list($rawAr['display']))) {
+                    $cleanDisp = [];
+                    foreach (['width', 'height'] as $dk) {
+                        $dv = $rawAr['display'][$dk] ?? null;
+                        if ((is_int($dv) || is_float($dv)) && is_finite((float)$dv) && (float)$dv >= 1.0 && (float)$dv <= 8192.0) $cleanDisp[$dk] = $dv;
+                    }
+                    foreach (['scale', 'density'] as $rk) {
+                        $rv = $rawAr['display'][$rk] ?? null;
+                        if ((is_int($rv) || is_float($rv)) && is_finite((float)$rv) && (float)$rv > 0.0 && (float)$rv <= 8.0) $cleanDisp[$rk] = $rv;
+                    }
+                    foreach (['darkMode', 'fitViewport'] as $bk) {
+                        if (is_bool($rawAr['display'][$bk] ?? null)) $cleanDisp[$bk] = $rawAr['display'][$bk];
+                    }
+                    if ($cleanDisp !== []) $cleanAr['display'] = $cleanDisp;
+                }
+                if (is_bool($rawAr['experimentalAcknowledged'] ?? null)) {
+                    $cleanAr['experimentalAcknowledged'] = $rawAr['experimentalAcknowledged'];
+                }
+                $out['applicationRuntime'] = $cleanAr;
+            }
         }
         if (is_array($manifest['backend'] ?? null)) {
             $out['backend'] = $manifest['backend'];
@@ -1076,8 +1185,16 @@ function softn_icon_entry(ZipArchive $zip, array $manifest): ?array
     $ext = $dot === false ? '' : strtolower(substr($icon, $dot + 1));
     if (!in_array($ext, SOFTN_ICON_EXTENSIONS, true)) return null;
     $stat = $zip->statName($icon);
+    $resolvedIcon = $icon;
+    if ($stat === false && is_string($manifest['frontendRoot'] ?? null)) {
+        $feRoot = trim(str_replace('\\', '/', $manifest['frontendRoot']), '/');
+        if ($feRoot !== '' && softn_entry_ok($feRoot . '/' . $icon)) {
+            $stat = $zip->statName($feRoot . '/' . $icon);
+            if ($stat !== false) $resolvedIcon = $feRoot . '/' . $icon;
+        }
+    }
     if ($stat === false || (int)$stat['size'] > SOFTN_MAX_ICON) return null;
-    return ['name' => $icon, 'mime' => softn_classify($icon)[0]];
+    return ['name' => $resolvedIcon, 'mime' => softn_classify($resolvedIcon)[0]];
 }
 
 /**
@@ -1709,7 +1826,7 @@ function softn_source(array $config): never
         // An array's key that reads as a whole number is one: a file called "2024".
         $name = (string)$name;
         if ($name === 'manifest.json' || softn_withheld_for_bundle($name, $config['withhold'], $manifest, $backendUrl)) continue;
-        $isText = softn_is_container_text($name, $isContainer);
+        $isText = softn_is_container_text($name, $isContainer) && !softn_is_nested_zip_softn($zip, $name, $isContainer);
         if (!$isText) {
             $entries[$name] = $entry['size'];
             continue;
@@ -1737,8 +1854,12 @@ function softn_source(array $config): never
     if ($backendUrl !== null) {
         $payload['backendUrl'] = $backendUrl;
     }
+    if (($config['entitlementToken'] ?? null) !== null) {
+        $payload['entitlementToken'] = $config['entitlementToken'];
+    }
     $pack = json_encode($payload, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_SLASHES);
     if ($pack === false) softn_fail(503, 'The application source could not be encoded.');
+    if (strlen($pack) > SOFTN_MAX_PACK + 4 * 1024 * 1024) softn_fail(503, 'The encoded application source exceeds the size limit.');
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
     header('Content-Length: ' . strlen($pack));
@@ -1759,12 +1880,17 @@ function softn_entry(array $config, string $name, bool $icon): never
     }
     $stat = $zip->statName($name);
     if ($stat === false) softn_fail(404, 'No such entry.');
-    $isContainer = softn_is_container_manifest($manifest);
-    [$mime, $kind] = softn_classify($name);
-    // Text travels in the source pack; an entry URL for it is a probe, not a render.
-    if ($kind === 'text' || softn_is_container_text($name, $isContainer)) softn_fail(404, 'No such entry.');
     $size = (int)$stat['size'];
     if ($size > SOFTN_MAX_ENTRY) softn_fail(503, 'Entry exceeds the size limit.');
+    $isContainer = softn_is_container_manifest($manifest);
+    [$mime, $kind] = softn_classify($name);
+    $isNestedZipSoftn = softn_is_nested_zip_softn($zip, $name, $isContainer);
+    if ($isNestedZipSoftn) {
+        $mime = 'application/zip';
+        $kind = 'binary';
+    }
+    // Text travels in the source pack; an entry URL for it is a probe, not a render.
+    if (!$isNestedZipSoftn && ($kind === 'text' || softn_is_container_text($name, $isContainer))) softn_fail(404, 'No such entry.');
     $compMethod = (int)($stat['comp_method'] ?? 0);
     $etag = '"' . dechex((int)$stat['crc']) . '-' . $size . '"';
     header('Content-Type: ' . $mime);
@@ -1775,7 +1901,7 @@ function softn_entry(array $config, string $name, bool $icon): never
     // A document-only policy: harmless to an <img>, a <video> or a fetch, and
     // what an SVG or a PDF opened directly would run under if a browser ever
     // navigated here without the header the guard refuses on.
-    header('Content-Security-Policy: sandbox');
+    header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox");
     if (softn_if_none_match($etag)) {
         http_response_code(304);
         exit;
@@ -1883,7 +2009,10 @@ function softn_stream($stream, int $offset, int $length): void
  */
 function softn_private_is_public(string $private, array $server): bool
 {
-    $flat = static fn(string $path): string => rtrim(str_replace('\\', '/', $path), '/');
+    $isWin = DIRECTORY_SEPARATOR === '\\';
+    $flat = static fn(string $path): string => $isWin
+        ? strtolower(rtrim(str_replace('\\', '/', $path), '/'))
+        : rtrim(str_replace('\\', '/', $path), '/');
     $private = $flat($private);
     $roots = [__DIR__];
     foreach (['DOCUMENT_ROOT', 'CONTEXT_DOCUMENT_ROOT'] as $key) {
@@ -1907,9 +2036,13 @@ if ($method !== 'GET' && $method !== 'HEAD') {
 // controller rewrites send every unknown path to index.php; those paths are
 // not this host's, and a 404 says so rather than rendering the page under a
 // name like /app.softn.
-$requestPath = parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
-$decodedRequest = is_string($requestPath) ? rawurldecode($requestPath) : null;
-if (!is_string($decodedRequest) || ($decodedRequest !== rawurldecode(softn_endpoint()) && $decodedRequest !== rawurldecode(softn_cookie_path()))) {
+$rawUri = (string)($_SERVER['REQUEST_URI'] ?? '/');
+$requestPath = explode('#', explode('?', $rawUri, 2)[0], 2)[0];
+if ($requestPath === '' || str_starts_with($requestPath, '//')) {
+    softn_fail(404, 'Not found.');
+}
+$decodedRequest = rawurldecode($requestPath);
+if ($decodedRequest !== rawurldecode(softn_endpoint()) && $decodedRequest !== rawurldecode(softn_cookie_path())) {
     softn_fail(404, 'Not found.');
 }
 $config = softn_config($private);

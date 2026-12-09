@@ -8,11 +8,12 @@
  * 4. Automatic detection of legacy v1 `.ui` bundles (`mode: 'legacy-ui'`) vs standard HTML web apps (`mode: 'web'`)
  */
 
-import { openBundleArchive, sha256Hex, type BundleArchive } from '@softn/bundle-format';
+import { openBundleArchive, readApplicationRuntime, sha256Hex, type BundleArchive } from '@softn/bundle-format';
 import { readWebImportMap } from '@softn/bundle-format/web-imports';
 import { checkSourceModules, compiledSourcePath, GENERATED_SOURCE_HEADER } from '@softn/bundle-format/source-modules';
 import { inspectDeclaration, type Capability } from '@softn/bundle-format/capabilities';
 import { parseHtaccess, type ParsedHtaccess } from './htaccess';
+import type { ApplicationRuntimeConfig, ExtensionDisplayConfig, ExtensionInputFormat } from './runtimes/types';
 import type {
   BackendConfig,
   BackendRuntimeKind,
@@ -432,18 +433,47 @@ export class ContainerArchive {
       const normalizedList = rawNames.map((n) => (rawPrefix && n.startsWith(rawPrefix) ? n.slice(rawPrefix.length) : n)).filter(Boolean);
       const manifestRawName = rawNames.find((n) => (rawPrefix && n.startsWith(rawPrefix) ? n.slice(rawPrefix.length) : n) === 'manifest.json');
       const peekManifestBytes = manifestRawName ? zipArchive.read(manifestRawName) : null;
-      const keepBackend = hasEmbeddedContainerBackend(peekManifestBytes ? ARCHIVE_TEXT_DECODER.decode(peekManifestBytes) : null, normalizedList);
+      const peekManifestText = peekManifestBytes ? ARCHIVE_TEXT_DECODER.decode(peekManifestBytes) : null;
+      const keepBackend = hasEmbeddedContainerBackend(peekManifestText, normalizedList);
+      let isExtensionBundle = false;
+      if (peekManifestText) {
+        try {
+          const parsedPeek = JSON.parse(peekManifestText.replace(/^\uFEFF/, '')) as { applicationRuntime?: unknown } | null;
+          isExtensionBundle = Boolean(
+            parsedPeek &&
+              typeof parsedPeek === 'object' &&
+              !Array.isArray(parsedPeek) &&
+              parsedPeek.applicationRuntime &&
+              typeof parsedPeek.applicationRuntime === 'object' &&
+              !Array.isArray(parsedPeek.applicationRuntime)
+          );
+        } catch {
+          isExtensionBundle = false;
+        }
+      }
       const normalizedNames = new Set<string>();
       const initialText = new Map<string, string>();
+      const initialBinary = new Map<string, Uint8Array>();
+      const fatalDecoder = new TextDecoder('utf-8', { fatal: true });
+      const isPrivatePath = (p: string): boolean => /^(?:__softn_generated__\/)?private\//i.test(p);
 
       for (const rawName of rawNames) {
         const norm = rawPrefix && rawName.startsWith(rawPrefix) ? rawName.slice(rawPrefix.length) : rawName;
-        if (!norm || isServerFile(norm, keepBackend)) continue;
+        if (!norm || isPrivatePath(norm) || (!isExtensionBundle && isServerFile(norm, keepBackend))) continue;
         normalizedNames.add(norm);
-        if (isTextPath(norm)) {
+        const shouldDecodeText =
+          isExtensionBundle
+            ? norm === 'manifest.json' || norm === 'permission.json'
+            : isTextPath(norm);
+        if (shouldDecodeText) {
           const entryBytes = zipArchive.read(rawName);
           if (entryBytes) {
-            initialText.set(norm, ARCHIVE_TEXT_DECODER.decode(entryBytes));
+            try {
+              initialText.set(norm, fatalDecoder.decode(entryBytes));
+            } catch {
+              // Retain exact raw bytes for non-UTF-8 text files (e.g. Windows-1252 / Shift-JIS .ini/.txt).
+              initialBinary.set(norm, entryBytes);
+            }
             zipArchive.forget(rawName);
           }
         }
@@ -466,7 +496,7 @@ export class ContainerArchive {
         rawPrefix,
         normalizedNames,
         initialText,
-        initialBinary: new Map(),
+        initialBinary,
       });
     }
 
@@ -496,6 +526,23 @@ export class ContainerArchive {
       }
     }
     const keepBackend = hasEmbeddedContainerBackend(peekManifestText, normalizedList);
+    let isExtensionMapBundle = false;
+    if (peekManifestText) {
+      try {
+        const parsedPeek = JSON.parse(peekManifestText.replace(/^\uFEFF/, '')) as { applicationRuntime?: unknown } | null;
+        isExtensionMapBundle = Boolean(
+          parsedPeek &&
+            typeof parsedPeek === 'object' &&
+            !Array.isArray(parsedPeek) &&
+            parsedPeek.applicationRuntime &&
+            typeof parsedPeek.applicationRuntime === 'object' &&
+            !Array.isArray(parsedPeek.applicationRuntime)
+        );
+      } catch {
+        isExtensionMapBundle = false;
+      }
+    }
+    const isPrivateMapPath = (p: string): boolean => /^(?:__softn_generated__\/)?private\//i.test(p);
     const normalizedNames = new Set<string>();
     const initialText = new Map<string, string>();
     const initialBinary = new Map<string, Uint8Array>();
@@ -508,7 +555,7 @@ export class ContainerArchive {
       if (!norm || normalizedNames.has(norm)) continue;
       // Preserve the identity used for storage when the author includes server files.
       hashParts.push(`${norm}:${typeof val === 'string' ? val.length : val.byteLength}`);
-      if (isServerFile(norm, keepBackend)) continue;
+      if (isPrivateMapPath(norm) || (!isExtensionMapBundle && isServerFile(norm, keepBackend))) continue;
       normalizedNames.add(norm);
       if (typeof val === 'string') {
         initialText.set(norm, val);
@@ -1013,6 +1060,9 @@ export class ContainerArchive {
 
     for (const name of this.normalizedNames) {
       if (prefix && !name.startsWith(prefix)) continue;
+      if (!includePrivate && (isBackendPrivatePath(name, hasBackend, backendRoot) || this.isManifestPrivatePath(name))) {
+        continue;
+      }
       const rest = prefix ? name.slice(prefix.length) : name;
       if (!rest) continue;
       const slash = rest.indexOf('/');
@@ -1022,7 +1072,6 @@ export class ContainerArchive {
         dirs.add(dirName);
       } else {
         if (!includeHidden && rest.startsWith('.')) continue;
-        if (!includePrivate && isBackendPrivatePath(name, hasBackend, backendRoot)) continue;
         const ext = extOf(rest);
         const navigable = ext === 'php' || ext === 'phtml' || ext === 'html' || ext === 'htm';
         const textVal = this.textCache.get(name);
@@ -1368,7 +1417,7 @@ function buildContainerMeta(
   const manifestText = texts.get('manifest.json');
   if (manifestText) {
     try {
-      const parsed = JSON.parse(manifestText) as unknown;
+      const parsed = JSON.parse(manifestText.replace(/^\uFEFF/, '')) as unknown;
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         rawManifest = parsed as Record<string, unknown>;
         if (Object.hasOwn(rawManifest, 'server')) {
@@ -1381,19 +1430,28 @@ function buildContainerMeta(
     }
   }
 
+  const hasDeclaredAppRuntime =
+    rawManifest?.applicationRuntime !== undefined &&
+    rawManifest.applicationRuntime !== null &&
+    typeof rawManifest.applicationRuntime === 'object' &&
+    !Array.isArray(rawManifest.applicationRuntime);
+
   // Parse explicit backend / backendRouting / frontendRoot / databases from manifest.json
-  let backend = parseExplicitBackend(rawManifest?.backend);
-  const clientBackendRouting = parseClientBackendRouting(rawManifest?.backendRouting);
+  // (skipped for sibling runtime extension bundles so guest files aren't mistaken for SQL/PHP/Rust backends).
+  let backend = hasDeclaredAppRuntime ? undefined : parseExplicitBackend(rawManifest?.backend);
+  const clientBackendRouting = hasDeclaredAppRuntime ? undefined : parseClientBackendRouting(rawManifest?.backendRouting);
   let frontendRoot =
     typeof rawManifest?.frontendRoot === 'string'
       ? normalizeManifestPath(rawManifest.frontendRoot) || undefined
       : typeof (rawManifest?.frontend as Record<string, unknown> | undefined)?.root === 'string'
         ? normalizeManifestPath(String((rawManifest?.frontend as Record<string, unknown>).root)) || undefined
         : undefined;
-  const databases = parseExplicitDatabases(rawManifest?.databases) ?? discoverDatabases(names, texts);
+  const databases = hasDeclaredAppRuntime
+    ? undefined
+    : (parseExplicitDatabases(rawManifest?.databases) ?? discoverDatabases(names, texts));
 
   // Zero-config backend discovery when manifest.json doesn't declare one
-  if (!backend) {
+  if (!backend && !hasDeclaredAppRuntime) {
     const rustEntry = ['server/src/main.rs', 'backend/src/main.rs', 'src/main.rs'].find((p) => names.has(p));
     const hasRootHtml = names.has('index.html') || names.has('app.html');
     const nestedFeIndex = [
@@ -1478,10 +1536,51 @@ function buildContainerMeta(
     }
   }
 
-  // Entry file discovery (explicit manifest -> frontendRoot/index.html -> root index.html -> SSR backend -> sole root .html -> legacy .ui)
-  let main = typeof rawManifest?.main === 'string' ? normalizeManifestPath(rawManifest.main) : '';
+  // Sibling runtime extension dispatch (checked BEFORE conventional HTML discovery).
+  // Guest manifests may only declare allowlisted runtime IDs and safe relative archive paths.
+  let applicationRuntime: ApplicationRuntimeConfig | undefined;
+  if (rawManifest?.applicationRuntime !== undefined) {
+    const entryPresence = new Map<string, Uint8Array>();
+    for (const n of names) entryPresence.set(n, new Uint8Array(0));
+    const parsedRt = readApplicationRuntime(rawManifest, entryPresence);
+    if (parsedRt.errors.length > 0 || !parsedRt.runtime) {
+      throw new Error(`Invalid manifest.applicationRuntime: ${parsedRt.errors.join(' ')}`);
+    }
+    const rawRt = rawManifest.applicationRuntime as Record<string, unknown>;
+    const rawDisplay =
+      rawRt.display && typeof rawRt.display === 'object' && !Array.isArray(rawRt.display)
+        ? (rawRt.display as Record<string, unknown>)
+        : undefined;
+    const display: ExtensionDisplayConfig | undefined = rawDisplay
+      ? {
+          ...(typeof rawDisplay.width === 'number' && Number.isFinite(rawDisplay.width) && rawDisplay.width >= 1 && rawDisplay.width <= 8192 ? { width: Math.floor(rawDisplay.width) } : {}),
+          ...(typeof rawDisplay.height === 'number' && Number.isFinite(rawDisplay.height) && rawDisplay.height >= 1 && rawDisplay.height <= 8192 ? { height: Math.floor(rawDisplay.height) } : {}),
+          ...(typeof rawDisplay.scale === 'number' && Number.isFinite(rawDisplay.scale) && rawDisplay.scale > 0 && rawDisplay.scale <= 8 ? { scale: rawDisplay.scale } : {}),
+          ...(typeof rawDisplay.darkMode === 'boolean' ? { darkMode: rawDisplay.darkMode } : {}),
+          ...(typeof rawDisplay.fitViewport === 'boolean' ? { fitViewport: rawDisplay.fitViewport } : {}),
+        }
+      : undefined;
+    applicationRuntime = {
+      id: parsedRt.runtime.id,
+      adapterApiVersion: 1,
+      entry: parsedRt.runtime.entry,
+      ...(parsedRt.runtime.format ? { format: parsedRt.runtime.format as ExtensionInputFormat } : {}),
+      ...(parsedRt.runtime.runtimeVersion ? { runtimeVersion: parsedRt.runtime.runtimeVersion } : {}),
+      ...(parsedRt.runtime.optionalModules ? { optionalModules: parsedRt.runtime.optionalModules } : {}),
+      ...(Array.isArray(rawRt.args) ? { args: rawRt.args.filter((a): a is string => typeof a === 'string') } : {}),
+      ...(display ? { display } : {}),
+      ...(rawRt.experimentalAcknowledged === true ? { experimentalAcknowledged: true } : {}),
+    };
+  }
+
+  // Entry file discovery (extension runtime -> explicit manifest -> frontendRoot/index.html -> root index.html -> SSR backend -> sole root .html -> legacy .ui)
+  let main = applicationRuntime
+    ? applicationRuntime.entry
+    : typeof rawManifest?.main === 'string'
+      ? normalizeManifestPath(rawManifest.main)
+      : '';
   let ssrEntry = false;
-  if (!main || !names.has(main)) {
+  if (!applicationRuntime && (!main || !names.has(main))) {
     if (frontendRoot && names.has(`${frontendRoot}/index.html`)) {
       main = `${frontendRoot}/index.html`;
     } else if (names.has('index.html')) {
@@ -1522,11 +1621,13 @@ function buildContainerMeta(
     rawManifest.engine === 2 ||
     rawManifest.container === true ||
     Boolean(backend);
-  const mode: ContainerMode = /\.ui$/i.test(main)
-    ? 'legacy-ui'
-    : !explicitV2 && isLegacySoftNMarkup(rawEntryText)
+  const mode: ContainerMode = applicationRuntime
+    ? 'extension'
+    : /\.ui$/i.test(main)
       ? 'legacy-ui'
-      : 'web';
+      : !explicitV2 && isLegacySoftNMarkup(rawEntryText)
+        ? 'legacy-ui'
+        : 'web';
   const entryHtml = mode === 'web' && !ssrEntry ? rawEntryText : '';
   const htmlMeta = entryHtml ? extractHtmlHeadMeta(entryHtml) : {};
   const feRootPrefix = frontendRoot ? frontendRoot.replace(/^\/+|\/+$/g, '') + '/' : '';
@@ -1586,6 +1687,7 @@ function buildContainerMeta(
     pythonPackages,
     theme: themeMode,
     backend,
+    ...(applicationRuntime ? { applicationRuntime } : {}),
     ...(clientBackendRouting ? { backendRouting: clientBackendRouting } : {}),
     frontendRoot,
     databases,

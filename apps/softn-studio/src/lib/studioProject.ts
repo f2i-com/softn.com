@@ -1320,14 +1320,37 @@ function getPreviewablePaths(files: Map<string, VFSFile>): string[] {
 
 export function getBundleEntryPath(files: Map<string, VFSFile>): string | null {
   const manifest = resolveManifest(files);
+  const normalizeEntry = (raw: unknown): string | null => {
+    if (typeof raw !== 'string') return null;
+    const cleaned = raw.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
+    return cleaned || null;
+  };
+  const frontendRoot =
+    manifest && typeof manifest === 'object' && typeof (manifest as { frontendRoot?: unknown }).frontendRoot === 'string'
+      ? (manifest as { frontendRoot: string }).frontendRoot.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+      : '';
   // `main` is the runtime's field; `entry` is what Studio wrote before it
   // emitted runnable bundles, and is still honoured for projects saved then.
-  const manifestEntry = typeof manifest?.main === 'string'
-    ? manifest.main
-    : typeof manifest?.entry === 'string'
-      ? manifest.entry
+  const rawAppRt = manifest && typeof manifest === 'object' ? (manifest as { applicationRuntime?: unknown }).applicationRuntime : null;
+  const appRtEntry =
+    rawAppRt && typeof rawAppRt === 'object' && !Array.isArray(rawAppRt)
+      ? normalizeEntry((rawAppRt as { entry?: unknown }).entry)
       : null;
-  if (manifestEntry && files.has(manifestEntry)) return manifestEntry;
+  const candidates = [
+    normalizeEntry(manifest?.main),
+    normalizeEntry(manifest?.entry),
+    appRtEntry,
+  ].filter((p): p is string => Boolean(p));
+  for (const candidate of candidates) {
+    if (files.has(candidate)) return candidate;
+    if (frontendRoot) {
+      const prefixed = `${frontendRoot}/${candidate}`;
+      if (files.has(prefixed)) return prefixed;
+    }
+  }
+  if (frontendRoot && files.has(`${frontendRoot}/index.html`)) {
+    return `${frontendRoot}/index.html`;
+  }
 
   if (files.has(MAIN_PAGE_PATH)) return MAIN_PAGE_PATH;
   if (files.has('ui/main.ui')) return 'ui/main.ui';

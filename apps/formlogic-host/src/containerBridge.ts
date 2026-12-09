@@ -43,6 +43,7 @@ export function isContainerBundle(manifest: unknown, files: ReadonlyMap<string, 
   if (isRecord(manifest)) {
     const main = typeof manifest.main === 'string' ? manifest.main : '';
     const isUiMain = /\.ui$/i.test(main);
+    if (isRecord(manifest.applicationRuntime)) return true;
     if ((manifest.engine === 2 || manifest.container === true) && !isUiMain) return true;
     if (isRecord(manifest.backend) && !isUiMain) return true;
   }

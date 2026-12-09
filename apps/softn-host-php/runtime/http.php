@@ -17,10 +17,25 @@ $rawUri = (string)($_SERVER['REQUEST_URI'] ?? '/');
 $rawPath = explode('?', $rawUri, 2)[0];
 $path = explode('#', $rawPath, 2)[0];
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-if ($path === '' || str_starts_with($path, '//') || ($path !== '/api' && !str_starts_with($path, '/api/')) || strlen($path)>256) reply(404, ['error'=>'Not found.','code'=>'not_found']);
 if (str_contains($path, '..') || str_contains($path, '\\') || preg_match('/%(?:2e|2f|5c)/i', $rawPath)) {
     reply(400, ['error'=>'Invalid path.','code'=>'invalid_request']);
 }
+// Support subdirectory deployments (e.g. https://example.com/myapp/api/... rewritten to /myapp/api.php).
+$scriptDir = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? ''))), '/');
+if ($scriptDir !== '' && $scriptDir !== '.') {
+    $encodedScriptDir = implode('/', array_map('rawurlencode', explode('/', $scriptDir)));
+    $matchedPrefix = null;
+    if ($path === $encodedScriptDir || str_starts_with($path, $encodedScriptDir . '/')) {
+        $matchedPrefix = $encodedScriptDir;
+    } elseif ($path === $scriptDir || str_starts_with($path, $scriptDir . '/')) {
+        $matchedPrefix = $scriptDir;
+    } else {
+        reply(404, ['error'=>'Not found.','code'=>'not_found']);
+    }
+    $path = substr($path, strlen($matchedPrefix));
+    if ($path === '') $path = '/';
+}
+if ($path === '' || str_starts_with($path, '//') || ($path !== '/api' && !str_starts_with($path, '/api/')) || strlen($path)>256) reply(404, ['error'=>'Not found.','code'=>'not_found']);
 // What the routes, the app's .htaccess and its backend all read from here on: the path decoded
 // once, as the Rust host reads it at ingress (softn_decode_path). Handed on as it came, an
 // encoded letter (`/api/%61dmin`) passed a rule written for `/api/admin` that the app's own
@@ -109,7 +124,7 @@ if ((int)($_SERVER['CONTENT_LENGTH']??0)>$limit) reply(413,['error'=>'Request to
 $raw=file_get_contents('php://input',false,null,0,$limit+1);
 if ($raw===false || strlen($raw)>$limit) reply(413,['error'=>'Request too large.','code'=>'payload_too_large']);
 $rebuiltMultipartCt=null;
-if($isContainer && $raw==='' && str_starts_with(strtolower((string)($_SERVER['CONTENT_TYPE']??'')),'multipart/form-data') && ($_POST!==[]||$_FILES!==[])) {
+if($isContainer && $raw==='' && str_starts_with(strtolower((string)($_SERVER['CONTENT_TYPE']??'')),'multipart/form-data')) {
     $mpBoundary='softn-mp-'.bin2hex(random_bytes(12));
     $mpBuf='';
     $mpAppend=static function(string $chunk) use (&$mpBuf,$limit): void {
@@ -313,11 +328,19 @@ if(isset($result['bodyRaw'])) {
             if(strlen($k)>256||strlen($v)>8192||!preg_match('/^[A-Za-z0-9!#$%&\'*+.^_`|~-]+$/',$k))continue;
             if($lk==='location') {
                 // Only permit Location on 201 or 3xx (prevents Apache CGI/FastCGI local redirect on 200),
-                // and block protocol-relative / javascript: / data: redirect targets.
+                // and allow only safe relative paths (no scheme/backslash/protocol-relative) or explicit http(s) URLs.
                 if($containerStatus!==201&&($containerStatus<300||$containerStatus>399))continue;
                 $lv=ltrim($v);
-                $lvLower=strtolower($lv);
-                if($lv===''||str_starts_with($lv,'//')||str_starts_with($lv,'/\\')||str_starts_with($lv,'\\')||str_starts_with($lvLower,'javascript:')||str_starts_with($lvLower,'data:')||str_starts_with($lvLower,'vbscript:'))continue;
+                if($lv==='')continue;
+                $beforeQuery=strtok($lv,'?#');
+                if($beforeQuery===false)$beforeQuery=$lv;
+                if(preg_match('/^https?:\/\//i',$lv)===1) {
+                    // Explicit http(s) URL allowed; reject backslashes in authority/path.
+                    if(str_contains($beforeQuery,'\\'))continue;
+                } else {
+                    // Relative target: forbid protocol-relative, any scheme (including whitespace/case variants), and backslashes before ?/#.
+                    if(str_starts_with($lv,'//')||str_contains($beforeQuery,'\\')||preg_match('/^[a-zA-Z][a-zA-Z0-9+.-]*:/',$beforeQuery)===1)continue;
+                }
             }
             if($lk==='set-cookie') {
                 // Prevent cross-subdomain cookie tossing (`Domain=...`), oversized/malformed cookies,

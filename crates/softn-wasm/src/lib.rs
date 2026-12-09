@@ -49,7 +49,8 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use wasm_bindgen::prelude::*;
 
-const MAX_FILES_JSON_BYTES: usize = 64 * 1024 * 1024;
+// Accommodates up to MAX_ZIP_FILE_BYTES (64 MiB) entries plus JSON/base64 framing.
+const MAX_FILES_JSON_BYTES: usize = 96 * 1024 * 1024;
 
 fn js_err(msg: impl Into<String>) -> JsValue {
     JsValue::from_str(&msg.into())

@@ -26,7 +26,12 @@ export function retireServiceWorkersPlugin() {
       const base = server.config.base;
       if (base?.startsWith('/')) paths.add(`${base.replace(/\/+$/, '')}/sw.js`);
       server.middlewares.use((request, response, next) => {
-        const pathname = new URL(request.url ?? '/', 'http://softn.local').pathname;
+        let pathname;
+        try {
+          pathname = new URL(request.url ?? '/', 'http://softn.local').pathname;
+        } catch {
+          return next();
+        }
         if (!paths.has(pathname) || !['GET', 'HEAD'].includes(request.method ?? 'GET')) return next();
         response.statusCode = 200;
         response.setHeader('Content-Type', 'application/javascript; charset=utf-8');

@@ -231,11 +231,11 @@ export const onDemandRuntimeCaching = [
     // its contents (container-runtime-assets.mjs), in the app or under the site's /shared/,
     // so a copy is right for as long as anything asks for it: CacheFirst, like the hashed
     // chunks above. The runtime keeps only what an app it opened needed.
-    urlPattern: /\/(?:assets|shared)\/container-runtime\/[0-9a-f]{12}\/.+\.(?:js|wasm)$/,
+    urlPattern: /\/(?:assets|shared)\/container-runtime\/[0-9a-f]{12}\/.+\.(?:m?js|wasm|json|txt|css)$/,
     handler: 'CacheFirst',
     options: {
       cacheName: 'softn-container-runtime',
-      expiration: { maxEntries: 60, maxAgeSeconds: 60 * 60 * 24 * 30 },
+      expiration: { maxEntries: 160, maxAgeSeconds: 60 * 60 * 24 * 30 },
       cacheableResponse: { statuses: [0, 200] },
     },
   },

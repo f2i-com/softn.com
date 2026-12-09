@@ -164,4 +164,25 @@ describe('multi-page routing config fields', () => {
   ])('rejects unsafe routing config (%s, %s)', (basePath, initialPath) => {
     expect(() => parseConfig({ ...valid, basePath, initialPath }, base)).toThrow();
   });
+
+  it('accepts a valid trimmed entitlementToken and rejects blank, whitespace, or oversized tokens', () => {
+    const token = 'eyJhbGciOiJFZERTQSJ9.eyJsaWNlbnNlSWQiOiJsaWMtMSJ9.sig_abc123';
+    expect(parseConfig({ ...valid, entitlementToken: ` ${token} ` }, base).entitlementToken).toBe(token);
+    expect(parseConfig(valid, base).entitlementToken).toBeUndefined();
+    const envelope = {
+      tokenVersion: 1,
+      algorithm: 'Ed25519',
+      keyId: 'zipp-ext-entitlement-2026-1',
+      payloadBase64Url: 'eyJzdWIiOiJ0ZXN0In0',
+      signature: 'c2lnbmF0dXJl',
+    };
+    const compactEnvelope = JSON.stringify(envelope);
+    expect(parseConfig({ ...valid, entitlementToken: envelope }, base).entitlementToken).toBe(compactEnvelope);
+    expect(parseConfig({ ...valid, entitlementToken: JSON.stringify(envelope, null, 2) }, base).entitlementToken).toBe(
+      compactEnvelope
+    );
+    for (const bad of ['', '   ', 'a b', 'tok\nen', 123, {}, { tokenVersion: 2 }, '{"bad":true}', 'x'.repeat(16385)]) {
+      expect(() => parseConfig({ ...valid, entitlementToken: bad }, base)).toThrow(/entitlement/i);
+    }
+  });
 });

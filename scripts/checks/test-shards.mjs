@@ -157,7 +157,10 @@ function main(args) {
   for (const unit of shard.units) {
     console.log(`\n=== ${unit.name}: ${unit.command.join(' ')}`);
     const started = Date.now();
-    const [command, commandArgs, options] = unit.command[0] === 'npm' ? npmCommand(unit.command.slice(1)) : [unit.command[0], unit.command.slice(1), {}];
+    const [command, commandArgs, options] =
+      unit.command[0] === 'npm'
+        ? npmCommand(unit.command.slice(1))
+        : [unit.command[0] === 'node' ? process.execPath : unit.command[0], unit.command.slice(1), {}];
     const result = spawnSync(command, commandArgs, { cwd: root, stdio: 'inherit', ...options });
     const seconds = Math.round((Date.now() - started) / 1000);
     timings.push(`${unit.name} ${seconds}s${result.status === 0 ? '' : ' FAILED'}`);

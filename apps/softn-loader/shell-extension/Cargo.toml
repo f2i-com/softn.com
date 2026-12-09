@@ -31,3 +31,6 @@ serde_json = "1"
 
 [build-dependencies]
 embed-resource = "2"
+
+[profile.release]
+overflow-checks = true

@@ -866,6 +866,9 @@ fn parse_htaccess(source: &str, dir_prefix: &str) -> ParsedHtaccess {
                     _ => {}
                 },
                 "files" | "filesmatch" => {
+                    if files_block.is_some() {
+                        return ParsedHtaccess::closed(dir_prefix, "it nests <Files>/<FilesMatch> sections, which Apache refuses");
+                    }
                     // A pattern over the limit is not read, and what it would have named cannot
                     // be worked out: nobody has anything under the directory. It used to be read
                     // as one that does not compile, which denies nothing.
@@ -1870,7 +1873,16 @@ impl SqlStorageConfig {
                             cfg.name
                         ));
                     }
-                    let reserved_before = reserved_sqlite_objects(&conn);
+                    let reserved_before = match reserved_sqlite_objects(&conn) {
+                        Ok(set) => set,
+                        Err(e) => {
+                            drop(conn);
+                            if !db_existed_before {
+                                remove_fresh_db_with_sidecars(&path);
+                            }
+                            return Err(format!("Failed to inspect reserved objects before seedSql for DB '{}': {e}", cfg.name));
+                        }
+                    };
                     // Always enforce a host savepoint around seedSql so no DDL/RENAME can commit
                     // into the host-reserved `_` namespace before the post-execution diff runs.
                     if let Err(e) = conn.execute_batch("SAVEPOINT softn_seed_guard") {
@@ -1895,7 +1907,19 @@ impl SqlStorageConfig {
                         }
                         return Err(format!("Failed to run seedSql for DB '{}': {e}", cfg.name));
                     }
-                    let reserved_after = reserved_sqlite_objects(&conn);
+                    let reserved_after = match reserved_sqlite_objects(&conn) {
+                        Ok(set) => set,
+                        Err(e) => {
+                            let _ = conn.execute_batch(
+                                "ROLLBACK TO softn_seed_guard; RELEASE softn_seed_guard",
+                            );
+                            drop(conn);
+                            if !db_existed_before {
+                                remove_fresh_db_with_sidecars(&path);
+                            }
+                            return Err(format!("Failed to verify reserved objects after seedSql for DB '{}': {e}", cfg.name));
+                        }
+                    };
                     if reserved_after.iter().any(|n| !reserved_before.contains(n)) {
                         let _ = conn.execute_batch(
                             "ROLLBACK TO softn_seed_guard; RELEASE softn_seed_guard",
@@ -2061,21 +2085,25 @@ fn sanitize_ident(name: &str) -> Result<String, String> {
     Ok(format!("\"{name}\""))
 }
 
-fn reserved_sqlite_objects(conn: &Connection) -> HashSet<String> {
+fn reserved_sqlite_objects(conn: &Connection) -> Result<HashSet<String>, String> {
     let mut set = HashSet::new();
     for (prefix, catalog) in [("main", "sqlite_master"), ("temp", "sqlite_temp_master")] {
         let q = format!("SELECT name, COALESCE(tbl_name, '') FROM {catalog}");
-        if let Ok(mut stmt) = conn.prepare(&q) {
-            if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
-                for (name, tbl_name) in rows.flatten() {
-                    if name.trim().starts_with('_') || tbl_name.trim().starts_with('_') {
-                        set.insert(format!("{prefix}:{name}"));
-                    }
-                }
+        let mut stmt = conn
+            .prepare(&q)
+            .map_err(|e| format!("Failed to inspect {catalog}: {e}"))?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| format!("Failed to query {catalog}: {e}"))?;
+        for row in rows {
+            let (name, tbl_name) =
+                row.map_err(|e| format!("Failed to read {catalog} row: {e}"))?;
+            if name.trim().starts_with('_') || tbl_name.trim().starts_with('_') {
+                set.insert(format!("{prefix}:{name}"));
             }
         }
     }
-    set
+    Ok(set)
 }
 
 fn is_sqlite_ident_byte(b: u8) -> bool {
@@ -2790,7 +2818,7 @@ impl RequestSqlBridge {
         let guard_reserved = may_mutate_schema || (is_multi && !analysis.has_tx_control);
         let check_reserved = guard_reserved || is_multi;
         let reserved_before = if check_reserved {
-            Some(reserved_sqlite_objects(conn))
+            Some(reserved_sqlite_objects(conn)?)
         } else {
             None
         };
@@ -2836,18 +2864,25 @@ impl RequestSqlBridge {
         };
 
         if let Some(before) = reserved_before {
-            let created_reserved = exec_res.is_ok()
-                && reserved_sqlite_objects(conn)
-                    .iter()
-                    .any(|n| !before.contains(n));
-            if created_reserved {
-                if use_sp {
-                    let _ = conn.execute_batch(&format!("ROLLBACK TO {sp_name}; RELEASE {sp_name}"));
+            if exec_res.is_ok() {
+                match reserved_sqlite_objects(conn) {
+                    Ok(after) if !after.iter().any(|n| !before.contains(n)) => {}
+                    Ok(_) => {
+                        if use_sp {
+                            let _ = conn.execute_batch(&format!("ROLLBACK TO {sp_name}; RELEASE {sp_name}"));
+                        }
+                        return Err(
+                            "Creating or renaming a table into the host-reserved underscore-prefixed namespace is not allowed"
+                                .into(),
+                        );
+                    }
+                    Err(e) => {
+                        if use_sp {
+                            let _ = conn.execute_batch(&format!("ROLLBACK TO {sp_name}; RELEASE {sp_name}"));
+                        }
+                        return Err(format!("Failed to verify reserved SQLite tables: {e}"));
+                    }
                 }
-                return Err(
-                    "Creating or renaming a table into the host-reserved underscore-prefixed namespace is not allowed"
-                        .into(),
-                );
             }
         }
         if use_sp {
@@ -2938,7 +2973,17 @@ fn load_bundle_vfs(bundle_path: &Path) -> Result<HashMap<String, Vec<u8>>, Strin
                 if key.is_empty() {
                     continue;
                 }
-                let bytes = fs::read(&path)
+                let remaining = MAX_VFS_TOTAL_BYTES.saturating_sub(*total_bytes);
+                let meta_len = fs::metadata(&path)
+                    .map_err(|e| format!("Failed to stat bundle file {key}: {e}"))?
+                    .len();
+                if meta_len > remaining as u64 {
+                    return Err("Bundle exceeds max VFS byte limit".into());
+                }
+                let mut f = fs::File::open(&path)
+                    .map_err(|e| format!("Failed to open bundle file {key}: {e}"))?;
+                let mut bytes = Vec::with_capacity(meta_len as usize);
+                std::io::Read::read_to_end(&mut std::io::Read::take(&mut f, (remaining as u64).saturating_add(1)), &mut bytes)
                     .map_err(|e| format!("Failed to read bundle file {key}: {e}"))?;
                 *total_bytes = total_bytes.saturating_add(bytes.len());
                 if *total_bytes > MAX_VFS_TOTAL_BYTES {
@@ -2994,20 +3039,51 @@ fn clone_php_overlay(src: &PhpVfsOverlay) -> PhpVfsOverlay {
     }
 }
 
+const MAX_OVERLAY_ENTRIES: usize = 4096;
+const MAX_OVERLAY_KEY_BYTES: usize = 4 * 1024 * 1024;
+const MAX_OVERLAY_JSON_BYTES: u64 = (MAX_OVERLAY_BYTES as u64) * 2 + 8 * 1024 * 1024;
+
 fn sanitize_php_overlay(ov: &mut PhpVfsOverlay, backend_entry: &str) {
     strip_protected_php_overlay_paths(ov, backend_entry);
-    let mut total = 0usize;
+    let mut total_val_bytes = 0usize;
+    let mut total_key_bytes = 0usize;
+    let mut count = 0usize;
     let mut keys: Vec<String> = ov.writes.keys().cloned().collect();
     keys.sort();
     for k in keys {
-        let len = ov.writes.get(&k).map(Vec::len).unwrap_or(0);
-        if total.saturating_add(len) <= MAX_OVERLAY_BYTES {
-            total += len;
+        let val_len = ov.writes.get(&k).map(Vec::len).unwrap_or(0);
+        if count < MAX_OVERLAY_ENTRIES
+            && total_val_bytes.saturating_add(val_len) <= MAX_OVERLAY_BYTES
+            && total_key_bytes.saturating_add(k.len()) <= MAX_OVERLAY_KEY_BYTES
+        {
+            total_val_bytes += val_len;
+            total_key_bytes += k.len();
+            count += 1;
         } else {
             ov.writes.remove(&k);
         }
     }
-    ov.total_bytes = total;
+    let mut del_keys: Vec<String> = ov.deleted.iter().cloned().collect();
+    del_keys.sort();
+    ov.deleted.clear();
+    for k in del_keys {
+        if count < MAX_OVERLAY_ENTRIES && total_key_bytes.saturating_add(k.len()) <= MAX_OVERLAY_KEY_BYTES {
+            total_key_bytes += k.len();
+            count += 1;
+            ov.deleted.insert(k);
+        }
+    }
+    let mut dir_keys: Vec<String> = ov.dirs.iter().cloned().collect();
+    dir_keys.sort();
+    ov.dirs.clear();
+    for k in dir_keys {
+        if count < MAX_OVERLAY_ENTRIES && total_key_bytes.saturating_add(k.len()) <= MAX_OVERLAY_KEY_BYTES {
+            total_key_bytes += k.len();
+            count += 1;
+            ov.dirs.insert(k);
+        }
+    }
+    ov.total_bytes = total_val_bytes;
 }
 
 /// Normalizes the overlay's paths and drops the ones a request may never write. It applies no
@@ -3153,14 +3229,30 @@ fn merge_and_save_php_overlay(
 }
 
 fn load_php_overlay(path: &Path, backend_entry: &str) -> PhpVfsOverlay {
+    load_php_overlay_with_raw(path, backend_entry).0
+}
+
+fn load_php_overlay_with_raw(path: &Path, backend_entry: &str) -> (PhpVfsOverlay, Vec<u8>) {
     if reject_symlink(path).is_err() {
-        return PhpVfsOverlay::default();
+        return (PhpVfsOverlay::default(), Vec::new());
     }
-    let Ok(text) = fs::read_to_string(path) else {
-        return PhpVfsOverlay::default();
+    let Ok(meta) = fs::metadata(path) else {
+        return (PhpVfsOverlay::default(), Vec::new());
     };
+    if !meta.file_type().is_file() || meta.len() > MAX_OVERLAY_JSON_BYTES {
+        return (PhpVfsOverlay::default(), Vec::new());
+    }
+    let Ok(f) = fs::File::open(path) else {
+        return (PhpVfsOverlay::default(), Vec::new());
+    };
+    let mut text = String::new();
+    if std::io::Read::read_to_string(&mut std::io::Read::take(f, MAX_OVERLAY_JSON_BYTES + 1), &mut text).is_err()
+        || text.len() as u64 > MAX_OVERLAY_JSON_BYTES
+    {
+        return (PhpVfsOverlay::default(), Vec::new());
+    }
     let Ok(val) = serde_json::from_str::<Value>(&text) else {
-        return PhpVfsOverlay::default();
+        return (PhpVfsOverlay::default(), Vec::new());
     };
     let mut ov = PhpVfsOverlay::default();
     if let Some(writes) = val.get("writes").and_then(|v| v.as_object()) {
@@ -3196,7 +3288,8 @@ fn load_php_overlay(path: &Path, backend_entry: &str) -> PhpVfsOverlay {
             }
         }
     }
-    ov
+    sanitize_php_overlay(&mut ov, backend_entry);
+    (ov, text.into_bytes())
 }
 
 fn save_php_overlay(
@@ -3580,11 +3673,15 @@ fn execute_php_request(
     };
 
     // Re-evaluate `.htaccess` access rules against directly/extensionlessly resolved scripts
-    // (e.g., `/config` -> `/config.php`) so `<FilesMatch>` / `RewriteRule [F]` / `RedirectMatch`
-    // rules cannot be bypassed via extensionless PHP resolution, without triggering `Deny` or
+    // (e.g., `/config` -> `/config.php`) in a bounded loop so chained rewrites cannot bypass
+    // `<FilesMatch>` / `RewriteRule [F]` / `RedirectMatch` rules, without triggering `Deny` or
     // canonical `/index.php -> /` redirect loops on manifest `backend.entry` fallback.
-    let resolved_script_path = format!("/{script_key}");
-    if !is_entry_fallback && !htaccess_map.is_empty() && resolved_script_path != target_path {
+    let mut is_fallback = is_entry_fallback;
+    for _ in 0..8 {
+        let resolved_script_path = format!("/{script_key}");
+        if is_fallback || htaccess_map.is_empty() || resolved_script_path == target_path {
+            break;
+        }
         match evaluate_htaccess_chain(
             htaccess_map,
             &resolved_script_path,
@@ -3614,12 +3711,19 @@ fn execute_php_request(
                 };
             }
             HtaccessEval::Rewrite { pathname, query } => {
-                if pathname != resolved_script_path {
-                    target_path = pathname;
-                    target_query = query;
-                    if let (Some(rewritten_script), _) = resolve_script(&target_path) {
-                        script_key = rewritten_script;
+                if pathname == resolved_script_path {
+                    break;
+                }
+                target_path = pathname;
+                target_query = query;
+                if let (Some(rewritten_script), next_fallback) = resolve_script(&target_path) {
+                    if rewritten_script == script_key {
+                        break;
                     }
+                    script_key = rewritten_script;
+                    is_fallback = next_fallback;
+                } else {
+                    break;
                 }
             }
         }
@@ -4026,6 +4130,9 @@ struct WarmRustWorker {
     state: ScriptState,
     dispatch_slot: u32,
     sql_bridge: Arc<Mutex<RequestSqlBridge>>,
+    /// SQLite handles opened during `main()` boot (e.g. `sqlx::SqlitePool::connect`),
+    /// preserved across requests while per-request handles are evicted after each dispatch.
+    boot_handles: HashSet<u64>,
 }
 
 impl WarmRustWorker {
@@ -4112,9 +4219,17 @@ impl WarmRustWorker {
             Ok(guard.call(kind, args))
         }));
         st.run_init()?;
-        if let Ok(mut guard) = sql_bridge.lock() {
-            guard.handles.clear();
-        }
+        let boot_handles: HashSet<u64> = if let Ok(mut guard) = sql_bridge.lock() {
+            for (conn, in_host_savepoint, _) in guard.handles.values_mut() {
+                if !conn.is_autocommit() {
+                    let _ = conn.execute_batch("ROLLBACK");
+                }
+                in_host_savepoint.store(false, Ordering::Relaxed);
+            }
+            guard.handles.keys().copied().collect()
+        } else {
+            HashSet::new()
+        };
 
         let dispatch_slot = st
             .symbols()
@@ -4127,6 +4242,7 @@ impl WarmRustWorker {
             state: st,
             dispatch_slot,
             sql_bridge,
+            boot_handles,
         })
     }
 
@@ -4137,7 +4253,18 @@ impl WarmRustWorker {
         match self.sql_bridge.lock() {
             Ok(mut guard) => {
                 guard.abort = Arc::clone(&abort);
-                guard.handles.clear();
+                guard.handles.retain(|id, _| self.boot_handles.contains(id));
+                for (conn, in_host_savepoint, _) in guard.handles.values_mut() {
+                    if !conn.is_autocommit() {
+                        let _ = conn.execute_batch("ROLLBACK");
+                    }
+                    in_host_savepoint.store(false, Ordering::Relaxed);
+                    let req_abort = Arc::clone(&abort);
+                    let _ = conn.progress_handler(
+                        1000,
+                        Some(move || req_abort.load(Ordering::Relaxed)),
+                    );
+                }
             }
             Err(_) => {
                 return (
@@ -4186,7 +4313,13 @@ impl WarmRustWorker {
         );
         let poisoned = match self.sql_bridge.lock() {
             Ok(mut guard) => {
-                guard.handles.clear();
+                guard.handles.retain(|id, _| self.boot_handles.contains(id));
+                for (conn, in_host_savepoint, _) in guard.handles.values_mut() {
+                    if !conn.is_autocommit() {
+                        let _ = conn.execute_batch("ROLLBACK");
+                    }
+                    in_host_savepoint.store(false, Ordering::Relaxed);
+                }
                 false
             }
             Err(_) => true,
@@ -4455,10 +4588,9 @@ impl ContainerBackendRuntime {
         let htaccess_arc = Arc::new(htaccess_map);
 
         let overlay_path = data_dir.join("php-overlay.json");
-        let php_overlay = Arc::new(Mutex::new(Arc::new(load_php_overlay(&overlay_path, &entry_key))));
-        let last_saved_overlay = Arc::new(Mutex::new(
-            fs::read(&overlay_path).unwrap_or_default(),
-        ));
+        let (loaded_overlay, loaded_overlay_bytes) = load_php_overlay_with_raw(&overlay_path, &entry_key);
+        let php_overlay = Arc::new(Mutex::new(Arc::new(loaded_overlay)));
+        let last_saved_overlay = Arc::new(Mutex::new(loaded_overlay_bytes));
 
         let mode = backend
             .mode
@@ -5053,8 +5185,8 @@ impl ContainerBackendRuntime {
                 format!("/{prefix}")
             };
             let bare = clean.trim_end_matches('/');
-            if effective_path == bare
-                || effective_path.starts_with(&clean)
+            if bare.is_empty()
+                || effective_path == bare
                 || effective_path.starts_with(&format!("{bare}/"))
             {
                 return StaticOrBackend::Backend {
@@ -5115,7 +5247,7 @@ impl ContainerBackendRuntime {
                 format!("/{prefix}")
             };
             let bare = clean.trim_end_matches('/');
-            if pathname == bare || pathname.starts_with(&clean) || pathname.starts_with(&format!("{bare}/")) {
+            if bare.is_empty() || pathname == bare || pathname.starts_with(&format!("{bare}/")) {
                 return true;
             }
         }

@@ -103,7 +103,9 @@ export function Image({
     setHasError(false);
   }, [safeSrc]);
 
-  const radius = radiusValues[borderRadius] ?? borderRadius;
+  const radius = Object.prototype.hasOwnProperty.call(radiusValues, borderRadius)
+    ? radiusValues[borderRadius]
+    : borderRadius;
 
   const containerStyle: React.CSSProperties = {
     position: 'relative',

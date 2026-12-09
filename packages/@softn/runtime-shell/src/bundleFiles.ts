@@ -654,9 +654,10 @@ export function extractIconDataUrl(
 ): string | undefined {
   if (typeof manifest.icon !== 'string' || !manifest.icon) return undefined;
 
-  // Reject paths with traversal or absolute references
+  // Reject paths with traversal, backslashes, or absolute references
   if (
     manifest.icon.includes('..') ||
+    manifest.icon.includes('\\') ||
     manifest.icon.startsWith('/') ||
     /^[a-zA-Z]:/.test(manifest.icon)
   ) {
@@ -686,7 +687,7 @@ export function extractIconDataUrl(
     bmp: 'image/bmp',
     svg: 'image/svg+xml',
   };
-  const mime = safeMimeTypes[ext];
+  const mime = Object.prototype.hasOwnProperty.call(safeMimeTypes, ext) ? safeMimeTypes[ext] : undefined;
   if (!mime) return undefined;
 
   // Convert Uint8Array to base64. In slices, not a byte at a time: appending

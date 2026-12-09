@@ -2040,19 +2040,71 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
         },
       });
     }
+    // Reflected attribute prototypes for dynamic <embed>, <object>, and <param> elements
+    // (keeps host globals unchanged while letting standard DOM property assignments like
+    // param.name = 'movie'; param.value = 'game.swf' and obj.data = 'game.swf' emit
+    // attribute mutations to the host container patcher).
+    var makeReflectedProto = function (pairs) {
+      var proto = Object.create(ScriptBase);
+      for (var pi = 0; pi < pairs.length; pi++) {
+        (function (propName, attrName) {
+          Object.defineProperty(proto, propName, {
+            configurable: true,
+            enumerable: true,
+            get: function () {
+              var v = this.getAttribute(attrName);
+              return v === null ? '' : v;
+            },
+            set: function (v) {
+              this.setAttribute(attrName, String(v));
+            },
+          });
+        })(pairs[pi][0], pairs[pi][1]);
+      }
+      return proto;
+    };
+    var ParamProto = makeReflectedProto([
+      ['name', 'name'],
+      ['value', 'value'],
+      ['type', 'type'],
+      ['valueType', 'valuetype'],
+    ]);
+    var ObjectProto = makeReflectedProto([
+      ['data', 'data'],
+      ['src', 'src'],
+      ['type', 'type'],
+      ['name', 'name'],
+      ['width', 'width'],
+      ['height', 'height'],
+    ]);
+    var EmbedProto = makeReflectedProto([
+      ['src', 'src'],
+      ['type', 'type'],
+      ['name', 'name'],
+      ['width', 'width'],
+      ['height', 'height'],
+    ]);
+    var attachHtmlElementProto = function (el) {
+      if (!el || el.nodeType !== 1) return;
+      var tag = String(el.localName).toLowerCase();
+      if (tag === 'script') asScript(el, true);
+      else if (tag === 'param') { try { Object.setPrototypeOf(el, ParamProto); } catch (e) {} }
+      else if (tag === 'object') { try { Object.setPrototypeOf(el, ObjectProto); } catch (e) {} }
+      else if (tag === 'embed') { try { Object.setPrototypeOf(el, EmbedProto); } catch (e) {} }
+    };
     // On the document's prototype, where customElements (below) wraps it in turn: set on the
     // document itself, it hid theirs, and no element of the app's own was made.
     var makeElement = doc.createElement;
     scriptDocProto.createElement = function (name) {
       var el = makeElement.apply(this, arguments);
-      if (el && el.nodeType === 1 && String(el.localName).toLowerCase() === 'script') asScript(el, true);
+      attachHtmlElementProto(el);
       return el;
     };
     var makeElementNS = doc.createElementNS;
     if (typeof makeElementNS === 'function') {
       scriptDocProto.createElementNS = function (ns, name) {
         var el = makeElementNS.apply(this, arguments);
-        if (el && el.nodeType === 1 && ns === 'http://www.w3.org/1999/xhtml' && String(el.localName).toLowerCase() === 'script') asScript(el, true);
+        if (ns === 'http://www.w3.org/1999/xhtml') attachHtmlElementProto(el);
         return el;
       };
     }

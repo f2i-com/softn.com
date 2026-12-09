@@ -196,7 +196,11 @@ function normalizeSafeOverlayPath(rawPath: string): string | null {
   return clean;
 }
 
-function isProtectedPhpOverlayPath(rawPath: string, backendEntry?: string): boolean {
+function isProtectedPhpOverlayPath(
+  rawPath: string,
+  backendEntry?: string,
+  manifestPrivatePaths?: ReadonlySet<string>
+): boolean {
   const norm = normalizeSafeOverlayPath(rawPath);
   if (!norm) return true;
   const lower = norm.toLowerCase();
@@ -204,6 +208,7 @@ function isProtectedPhpOverlayPath(rawPath: string, backendEntry?: string): bool
   if (PROTECTED_PHP_OVERLAY_EXT_RE.test(lower) || PROTECTED_PHP_OVERLAY_BASE_RE.test(base)) {
     return true;
   }
+  if (manifestPrivatePaths?.has(lower)) return true;
   if (backendEntry) {
     const cleanEntry = backendEntry.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
     if (cleanEntry && lower === cleanEntry) return true;
@@ -211,7 +216,11 @@ function isProtectedPhpOverlayPath(rawPath: string, backendEntry?: string): bool
   return false;
 }
 
-function sanitizePhpOverlayJson(rawJson: string, backendEntry?: string): string {
+function sanitizePhpOverlayJson(
+  rawJson: string,
+  backendEntry?: string,
+  manifestPrivatePaths?: ReadonlySet<string>
+): string {
   try {
     if (rawJson.length > MAX_OVERLAY_TOTAL_BYTES) {
       return '{"writes":{},"deleted":[],"dirs":[]}';
@@ -231,7 +240,7 @@ function sanitizePhpOverlayJson(rawJson: string, backendEntry?: string): string 
       for (const [k, v] of Object.entries(parsed.writes)) {
         if (writeCount >= MAX_OVERLAY_ENTRIES) break;
         const norm = normalizeSafeOverlayPath(k);
-        if (!norm || isProtectedPhpOverlayPath(norm, backendEntry)) continue;
+        if (!norm || isProtectedPhpOverlayPath(norm, backendEntry, manifestPrivatePaths)) continue;
         const valSize = typeof v === 'string' ? v.length : JSON.stringify(v).length;
         if (totalBytes + norm.length + valSize > MAX_OVERLAY_TOTAL_BYTES) continue;
         cleanWrites[norm] = v;
@@ -245,7 +254,7 @@ function sanitizePhpOverlayJson(rawJson: string, backendEntry?: string): string 
         if (cleanDeleted.length >= MAX_OVERLAY_ENTRIES) break;
         if (typeof p !== 'string') continue;
         const norm = normalizeSafeOverlayPath(p);
-        if (norm && !isProtectedPhpOverlayPath(norm, backendEntry)) cleanDeleted.push(norm);
+        if (norm && !isProtectedPhpOverlayPath(norm, backendEntry, manifestPrivatePaths)) cleanDeleted.push(norm);
       }
     }
     const cleanDirs: string[] = [];
@@ -254,7 +263,7 @@ function sanitizePhpOverlayJson(rawJson: string, backendEntry?: string): string 
         if (cleanDirs.length >= MAX_OVERLAY_ENTRIES) break;
         if (typeof p !== 'string') continue;
         const norm = normalizeSafeOverlayPath(p);
-        if (norm && !isProtectedPhpOverlayPath(norm, backendEntry)) cleanDirs.push(norm);
+        if (norm && !isProtectedPhpOverlayPath(norm, backendEntry, manifestPrivatePaths)) cleanDirs.push(norm);
       }
     }
     return JSON.stringify({ writes: cleanWrites, deleted: cleanDeleted, dirs: cleanDirs });
@@ -622,6 +631,7 @@ export class BackendWorkerSession {
   private textFiles: Record<string, string> = Object.create(null);
   private binaryFiles: Record<string, Uint8Array> = Object.create(null);
   private vfsDirs = new Set<string>();
+  private manifestPrivatePaths = new Set<string>();
   private htaccessFiles = new Map<string, ParsedHtaccess>();
   private sqlManager: XdbSqlManager | null = null;
   private sqlBridge: { call: (kind: string, args: string[]) => unknown } | null = null;
@@ -719,6 +729,25 @@ export class BackendWorkerSession {
       this.textFiles = Object.assign(Object.create(null) as Record<string, string>, msg.textFiles ?? {});
       this.binaryFiles = Object.assign(Object.create(null) as Record<string, Uint8Array>, msg.binaryFiles ?? {});
       this.frontendRoot = '';
+      this.manifestPrivatePaths.clear();
+      const addPrivatePath = (raw: unknown) => {
+        if (typeof raw !== 'string') return;
+        const clean = raw.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+        if (clean) this.manifestPrivatePaths.add(clean);
+      };
+      for (const db of msg.databases ?? []) {
+        if (db.file) {
+          addPrivatePath(db.file);
+          addPrivatePath(`${db.file}-wal`);
+          addPrivatePath(`${db.file}-shm`);
+          addPrivatePath(`${db.file}-journal`);
+        }
+        addPrivatePath(db.seedJson);
+        addPrivatePath(db.seedSql);
+        for (const mig of db.migrations ?? []) {
+          addPrivatePath(mig.file);
+        }
+      }
       if (this.textFiles['manifest.json']) {
         try {
           const parsedManifest = JSON.parse(this.textFiles['manifest.json']) as Record<string, unknown>;
@@ -978,18 +1007,21 @@ export class BackendWorkerSession {
         dirs?: string[];
       };
       let dirty = false;
-      let writeCount = Object.keys(this.rustOverlayWrites).length;
+      const nextWrites: Record<string, string> = Object.assign(Object.create(null), this.rustOverlayWrites);
+      const nextDeleted = new Set<string>(this.rustOverlayDeleted);
+      const nextDirs = new Set<string>(this.rustOverlayDirs);
+      let writeCount = Object.keys(nextWrites).length;
       if (delta.writes && typeof delta.writes === 'object') {
         for (const [k, b64] of Object.entries(delta.writes)) {
           if (typeof b64 !== 'string') continue;
           const norm = normalizeSafeOverlayPath(k);
           if (!norm || this.isProtectedRustOverlayPath(norm)) continue;
-          const hasKey = Object.prototype.hasOwnProperty.call(this.rustOverlayWrites, norm);
+          const hasKey = Object.prototype.hasOwnProperty.call(nextWrites, norm);
           if (!hasKey && writeCount >= MAX_OVERLAY_ENTRIES) continue;
-          if (this.rustOverlayWrites[norm] !== b64 || this.rustOverlayDeleted.has(norm)) {
+          if (nextWrites[norm] !== b64 || nextDeleted.has(norm)) {
             if (!hasKey) writeCount++;
-            this.rustOverlayWrites[norm] = b64;
-            this.rustOverlayDeleted.delete(norm);
+            nextWrites[norm] = b64;
+            nextDeleted.delete(norm);
             dirty = true;
           }
         }
@@ -999,12 +1031,12 @@ export class BackendWorkerSession {
           if (typeof d !== 'string') continue;
           const norm = normalizeSafeOverlayPath(d);
           if (!norm || this.isProtectedRustOverlayPath(norm)) continue;
-          if (Object.prototype.hasOwnProperty.call(this.rustOverlayWrites, norm)) {
-            delete this.rustOverlayWrites[norm];
+          if (Object.prototype.hasOwnProperty.call(nextWrites, norm)) {
+            delete nextWrites[norm];
             dirty = true;
           }
-          if (!this.rustOverlayDeleted.has(norm) && this.rustOverlayDeleted.size < MAX_OVERLAY_ENTRIES) {
-            this.rustOverlayDeleted.add(norm);
+          if (!nextDeleted.has(norm) && nextDeleted.size < MAX_OVERLAY_ENTRIES) {
+            nextDeleted.add(norm);
             dirty = true;
           }
         }
@@ -1013,21 +1045,26 @@ export class BackendWorkerSession {
         for (const dir of delta.dirs) {
           if (typeof dir !== 'string') continue;
           const norm = normalizeSafeOverlayPath(dir);
-          if (norm && !this.isProtectedRustOverlayPath(norm) && !this.rustOverlayDirs.has(norm) && this.rustOverlayDirs.size < MAX_OVERLAY_ENTRIES) {
-            this.rustOverlayDirs.add(norm);
+          if (norm && !this.isProtectedRustOverlayPath(norm) && !nextDirs.has(norm) && nextDirs.size < MAX_OVERLAY_ENTRIES) {
+            nextDirs.add(norm);
             dirty = true;
           }
         }
       }
       if (!dirty) return;
       const merged = JSON.stringify({
-        writes: { ...this.rustOverlayWrites },
-        deleted: [...this.rustOverlayDeleted].sort(),
-        dirs: [...this.rustOverlayDirs].sort(),
+        writes: { ...nextWrites },
+        deleted: [...nextDeleted].sort(),
+        dirs: [...nextDirs].sort(),
       });
-      if (merged.length <= MAX_OVERLAY_TOTAL_BYTES && merged !== this.lastRustOverlaySnapshot) {
-        this.lastRustOverlaySnapshot = merged;
-        this.postToHost({ type: 'rust-overlay-persist', overlayJson: merged });
+      if (merged.length <= MAX_OVERLAY_TOTAL_BYTES) {
+        this.rustOverlayWrites = nextWrites;
+        this.rustOverlayDeleted = nextDeleted;
+        this.rustOverlayDirs = nextDirs;
+        if (merged !== this.lastRustOverlaySnapshot) {
+          this.lastRustOverlaySnapshot = merged;
+          this.postToHost({ type: 'rust-overlay-persist', overlayJson: merged });
+        }
       }
     } catch {
       // Ignore overlay serialization errors
@@ -1058,7 +1095,7 @@ export class BackendWorkerSession {
     this.rustOverlayDeleted.clear();
     this.rustOverlayDirs.clear();
     this.lastRustOverlaySnapshot = '';
-    if (initialOverlay) {
+    if (initialOverlay && initialOverlay.length <= MAX_OVERLAY_TOTAL_BYTES) {
       try {
         const parsed = JSON.parse(initialOverlay) as {
           writes?: Record<string, string>;
@@ -1169,9 +1206,9 @@ export class BackendWorkerSession {
       app.setEnv(backend.env);
     }
     app.mountFiles(vfsObj);
-    if (initialOverlay) {
+    if (initialOverlay && initialOverlay.length <= MAX_OVERLAY_TOTAL_BYTES) {
       try {
-        const cleanOverlay = sanitizePhpOverlayJson(initialOverlay, backend.entry);
+        const cleanOverlay = sanitizePhpOverlayJson(initialOverlay, backend.entry, this.manifestPrivatePaths);
         app.importOverlayJson(cleanOverlay);
         this.lastPhpOverlaySnapshot = cleanOverlay;
       } catch {
@@ -1485,7 +1522,7 @@ export class BackendWorkerSession {
           const rawOverlay = this.phpApp.exportOverlayJson();
           if (rawOverlay !== this.lastRawPhpOverlay) {
             this.lastRawPhpOverlay = rawOverlay;
-            const snap = sanitizePhpOverlayJson(rawOverlay, this.backend?.entry);
+            const snap = sanitizePhpOverlayJson(rawOverlay, this.backend?.entry, this.manifestPrivatePaths);
             const isEmptySnap = snap === '{"writes":{},"deleted":[],"dirs":[]}';
             if (snap !== this.lastPhpOverlaySnapshot && (!isEmptySnap || this.lastPhpOverlaySnapshot !== '')) {
               this.lastPhpOverlaySnapshot = snap;
@@ -1557,13 +1594,14 @@ export class BackendWorkerSession {
 
     // 1. Evaluate `.htaccess` rules (root + nested virtual directories)
     if (this.htaccessFiles.size > 0) {
+      const reqHost = Object.entries(msg.headers).find(([k]) => k.toLowerCase() === 'host')?.[1] || 'app.softn.local';
       const htRes = evaluateHtaccessChain(
         this.htaccessFiles,
         {
           pathname: targetPath,
           query: targetQuery,
           method: msg.method,
-          host: msg.headers['host'] || 'app.softn.local',
+          host: reqHost,
           headers: msg.headers,
           https: true,
         },
@@ -1678,13 +1716,14 @@ export class BackendWorkerSession {
     // so `backend/.htaccess` `Require all denied` or root `/index.php -> /` 301 rules do not break routing.
     const resolvedTarget = scriptToRun ? `/${scriptToRun}` : staticFile ? `/${staticFile}` : null;
     if (!isEntryFallback && resolvedTarget && resolvedTarget !== targetPath && this.htaccessFiles.size > 0) {
+      const resolvedHost = Object.entries(msg.headers).find(([k]) => k.toLowerCase() === 'host')?.[1] || 'app.softn.local';
       const resolvedCheck = evaluateHtaccessChain(
         this.htaccessFiles,
         {
           pathname: resolvedTarget,
           query: targetQuery,
           method: msg.method,
-          host: msg.headers['host'] || 'app.softn.local',
+          host: resolvedHost,
           headers: msg.headers,
           https: true,
         },
@@ -1714,6 +1753,7 @@ export class BackendWorkerSession {
       const isPrivateStatic =
         PRIVATE_STATIC_BLOCK.test(staticFile) ||
         isBackendPrivatePath(staticFile, true, backendRootWithSlash) ||
+        this.manifestPrivatePaths.has(staticFile.toLowerCase()) ||
         (backendEntryLower !== '' && staticFile.toLowerCase() === backendEntryLower);
       if (isPrivateStatic) {
         return {
@@ -2221,6 +2261,7 @@ export class BackendWorkerSession {
         wsId: msg.wsId,
         event: { type: 'close', code: 1011, reason, wasClean: false },
       });
+      this.restartDisposedEngine();
     }
   }
 
@@ -2275,7 +2316,8 @@ export class BackendWorkerSession {
       this.scheduleRustOverlayPersist();
       this.scheduleSqlFlush();
     } catch {
-      // ignore close errors
+      // Restart disposed engine if a close control frame panicked or exhausted budget.
+      this.restartDisposedEngine();
     }
   }
 

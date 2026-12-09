@@ -103,8 +103,15 @@ export function validateBundle(
   }
 
   // Main entry point exists, and is a UI file the Builder will load.
+  const rawFrontendRoot = (manifest as { frontendRoot?: unknown }).frontendRoot;
+  const frontendRoot =
+    typeof rawFrontendRoot === 'string'
+      ? rawFrontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+      : '';
   if (manifest.main && typeof manifest.main === 'string') {
-    const main = resolveEntry(files, manifest.main, 'ui');
+    const main =
+      resolveEntry(files, manifest.main, 'ui') ??
+      (frontendRoot ? resolveEntry(files, `${frontendRoot}/${manifest.main.replace(/^\/+/, '')}`, 'ui') : null);
     if (!main) {
       error(`Entry file "${manifest.main}" (manifest.main) is not in the bundle. Add the file, or point main at a UI file the bundle has.`);
     } else if (isObject(groups) && Array.isArray(groups.ui)) {

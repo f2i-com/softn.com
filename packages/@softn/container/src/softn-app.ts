@@ -10,8 +10,9 @@
  */
 
 import { inspectDeclaration, type Capability } from '@softn/bundle-format/capabilities';
-import { openBundleArchive, sha256Hex, validateBundleBytes } from '@softn/bundle-format';
+import { MAX_ZIP_INPUT_BYTES, openBundleArchive, sha256Hex, validateBundleBytes } from '@softn/bundle-format';
 import { base64ToBytes, bytesToBase64, ContainerArchive, VIRTUAL_ORIGIN } from './archive';
+import { bytesWithin } from './capped-body';
 import { HostAudioController, type AudioPlayOptions, type AudioStreamBlock, type AudioStreamOpenOptions, type AudioStreamUpdateOptions } from './audio-host';
 import { buildBackendRoutingConfig, matchBackendTarget, RemoteBackendTransport } from './backend-transport';
 import { ARTIFACT_SCHEME, ContainerArtifactRegistry, summarizeBundleArtifact } from './bundle-service';
@@ -20,6 +21,7 @@ import type { ContainerDeviceBridge } from './device-bridge';
 import { HostDomPatcher } from './dom-patcher';
 import { databaseOfPart, holdByLease, indexedDbBacking, localStorageBacking, partBytes, partPrefixes, type IdbBacking, type LeaseFence } from './idb-backing';
 import {
+  DIRECT_EXTENSION_BINARY_RE,
   MAX_NESTED_APPS,
   MAX_NESTING_DEPTH,
   MAX_TREE_NESTED_APPS,
@@ -43,6 +45,13 @@ import { isSafeVirtualRoute, loadContainerSession, saveContainerSession, type Pe
 import { extractSanitizedFontFaces, isExternalUrlAllowed, isPrivateOrLocalHost, prepareHtmlDocument, targetsEmbeddingHost } from './sanitize';
 import { FRAME_BASE_CSS, PAGE_BASE_CSS } from './ui-css';
 import { ensureUiExtension } from './ui-extensions/registry';
+import type {
+  ExtensionHostKind,
+  ExtensionHostOptions,
+  ExtensionLicenseAcceptanceRecord,
+  ExtensionLicensePromptRequest,
+  ExtensionUsageMode,
+} from './runtimes/types';
 import type { VirtualNavBarController } from './virtual-nav-bar';
 import { selectEngineTier } from './engine-tier';
 import {
@@ -68,6 +77,7 @@ import {
   type ZippEngineSource,
   type ZippEngineTier,
 } from './types';
+import type { ExtensionSessionHandle } from './runtimes/manager';
 import type { SplitRealmSceneHost } from './vendor/webgl-scene-host';
 import { startModuleWorker } from './worker-start';
 
@@ -123,6 +133,8 @@ export interface SoftNContainerHandle {
   readonly currentPath: string;
   /** Active backend transport (local WASM Backend Worker or host-injected FormLogic remote transport). */
   readonly backendTransport?: BackendTransport;
+  /** Active sibling runtime extension session when `manifest.mode === 'extension'`. */
+  readonly extensionSession?: ExtensionSessionHandle;
   /** Navigate to another HTML page, SSR route, or virtual folder script inside the same container. */
   navigate(path: string, options?: { pushHistory?: boolean }): Promise<void>;
   /** List virtual folders & files inside the container `.zip` archive. */
@@ -180,15 +192,21 @@ interface NestedMount {
    * start had finished it could be told none of that, so an app that took its time starting
    * kept what the person had since taken back, and ran on behind an app that had closed.
    */
+  /** True when mounted from a dynamic `softn-artifact:` host preview (disallows launching binary extension runtimes). */
+  isDynamicArtifact?: boolean;
+  /** SHA-256 digests of enclosing container archives to reject self-embedding loops before max depth. */
+  ancestorDigests?: ReadonlySet<string>;
   attach: (controls: NestedControls) => void;
 }
 /** What the app around a nested app says of it, from before its script starts. */
 interface NestedControls {
   setGrantedCapabilities(caps: Capability[]): void;
   setActive(active: boolean): void;
-  dispose(): void;
+  dispose(): void | Promise<void>;
 }
 const nestedMounts = new WeakMap<SoftNContainerOptions, NestedMount>();
+const mountAbortSignals = new WeakMap<SoftNContainerOptions, AbortSignal>();
+let nestedAppSeq = 0;
 
 /**
  * What an app nested in another may keep while it runs: a share of what an app keeps. It is
@@ -259,7 +277,12 @@ function intersectHostAllowlists(outerHosts?: string[], innerHosts?: string[]): 
     const filtered = inner.filter((h) => outer.includes(h) || !isRestrictedExactHost(h));
     return filtered.length > 0 ? filtered : null;
   }
-  if (innerWildAll) return [...outer];
+  if (innerWildAll) {
+    // Inner wildcard `*` / omitted allowlist does not automatically inherit outer's explicit
+    // private/loopback/LAN/embedding host entries unless inner explicitly names them.
+    const filtered = outer.filter((h) => inner.includes(h) || !isRestrictedExactHost(h));
+    return filtered.length > 0 ? filtered : null;
+  }
   const result = new Set<string>();
   for (const h of inner) {
     if (hostCoveredBy(h, outer, false)) result.add(h);
@@ -603,14 +626,15 @@ function getOrAttachClosedShadow(hostEl: HTMLElement): ShadowRoot {
 }
 
 async function loadArchiveSource(
-  source: SoftNContainerOptions['source']
+  source: SoftNContainerOptions['source'],
+  signal?: AbortSignal
 ): Promise<Uint8Array | Record<string, string | Uint8Array>> {
   if (typeof source === 'string') {
-    const resp = await fetch(source);
+    const resp = await fetch(source, signal ? { signal } : undefined);
     if (!resp.ok) {
       throw new Error(`Failed to fetch .softn container (${source}): HTTP ${resp.status}`);
     }
-    return new Uint8Array(await resp.arrayBuffer());
+    return bytesWithin(resp, MAX_ZIP_INPUT_BYTES);
   }
   if (source instanceof ArrayBuffer) return new Uint8Array(source);
   return source;
@@ -865,8 +889,11 @@ export async function mountSoftNContainer(
   const shadowRoot = getOrAttachClosedShadow(hostEl);
   const owner = {};
   rootOwners.set(shadowRoot, owner);
+  const externalMountSignal = options.signal ?? mountAbortSignals.get(options);
+  let mountCompleted = false;
+  const mountAborted = (): boolean => !mountCompleted && Boolean(externalMountSignal?.aborted);
   /** Whether this mount is still the one the element shows. */
-  const owns = (): boolean => rootOwners.get(shadowRoot) === owner;
+  const owns = (): boolean => rootOwners.get(shadowRoot) === owner && !mountAborted();
   shadowRoot.replaceChildren();
 
   // The folder's whole address, made once against the page: it is read from the page, from
@@ -911,7 +938,10 @@ export async function mountSoftNContainer(
     percent: 10,
   });
 
-  const rawSource = await loadArchiveSource(options.source);
+  if (externalMountSignal?.aborted) {
+    throw new Error('Container mount was aborted before opening archive.');
+  }
+  const rawSource = await loadArchiveSource(options.source, externalMountSignal);
   let archive = await ContainerArchive.open(rawSource, undefined, options.precomputedDigest);
   let compiledLegacyManifest: ContainerManifest | null = null;
   emitStatus({
@@ -950,10 +980,20 @@ export async function mountSoftNContainer(
     archive.dispose();
     throw new Error('An app nested in another is a web app (an HTML page), not a .ui bundle.');
   }
-  if (nested?.stopped()) {
+  if (nested?.isDynamicArtifact && archive.manifest.mode === 'extension') {
     archive.dispose();
-    throw new Error(NESTED_STOPPED);
+    throw new Error('A dynamic artifact preview cannot launch a sibling runtime extension.');
   }
+  if (nested?.ancestorDigests?.has(archive.digest)) {
+    archive.dispose();
+    throw new Error('A nested app cannot recursively embed an identical ancestor archive.');
+  }
+  if (nested?.stopped() || externalMountSignal?.aborted) {
+    archive.dispose();
+    throw new Error(nested?.stopped() ? NESTED_STOPPED : 'Container mount was aborted.');
+  }
+  const ancestorDigests = new Set<string>(nested?.ancestorDigests);
+  ancestorDigests.add(archive.digest);
   const declaredPermissions = options.permissionsOverride ?? archive.permissions;
   // Nested, it is allowed what the app around it declared, of what it declares itself.
   const permissions = nested ? nestedPermissions(declaredPermissions, nested.outer) : declaredPermissions;
@@ -996,6 +1036,218 @@ export async function mountSoftNContainer(
   );
   let consentDenied = false;
 
+  // Sibling proprietary ZIPP runtime extension path (lazy dynamic import: 0 bytes & 0 network
+  // requests for normal Apache-2.0 `web` and `legacy-ui` containers).
+  if (archive.manifest.mode === 'extension' && archive.manifest.applicationRuntime) {
+    const extConfig = archive.manifest.applicationRuntime;
+    const guestBytes = archive.readBytes(extConfig.entry);
+    if (!guestBytes) {
+      archive.dispose();
+      throw new Error(`Extension runtime entry file "${extConfig.entry}" is missing from the archive.`);
+    }
+    const extFrameStyle = document.createElement('style');
+    extFrameStyle.textContent = FRAME_BASE_CSS;
+    const extFrameEl = document.createElement('div');
+    extFrameEl.setAttribute('data-softn-frame', '');
+    extFrameEl.style.cssText = 'display:flex!important;flex-direction:column!important;width:100%!important;height:100%!important;overflow:hidden!important';
+    const extBoxEl = document.createElement('div');
+    extBoxEl.setAttribute('data-softn-box', '');
+    extBoxEl.style.cssText = 'position:relative!important;flex:1 1 auto!important;width:100%!important;height:100%!important;overflow:auto!important';
+    const extPageRoot = attachPageRoot(extBoxEl);
+    const extViewportEl = document.createElement('div');
+    extViewportEl.setAttribute('data-softn-extension-viewport', extConfig.id);
+    extViewportEl.style.cssText = 'width:100%;height:100%;position:relative';
+    extPageRoot.appendChild(extViewportEl);
+    extFrameEl.appendChild(extBoxEl);
+    const extBootAbort = new AbortController();
+    const onExternalMountAbort = (): void => extBootAbort.abort();
+    if (externalMountSignal) {
+      if (externalMountSignal.aborted) extBootAbort.abort();
+      else externalMountSignal.addEventListener('abort', onExternalMountAbort, { once: true });
+    }
+    const stillOwned = (): boolean => owns() && !extBootAbort.signal.aborted && !nested?.stopped();
+    if (!stillOwned()) {
+      externalMountSignal?.removeEventListener('abort', onExternalMountAbort);
+      archive.dispose();
+      throw new Error(nested?.stopped() ? NESTED_STOPPED : 'Container unmounted before extension runtime could start.');
+    }
+    shadowRoot.replaceChildren(extFrameStyle, extFrameEl);
+
+    const [{ mountExtensionRuntimeSession }, { ExtensionRuntimeError }] = await Promise.all([
+      import('./runtimes/manager'),
+      import('./runtimes/types'),
+    ]);
+    if (!stillOwned()) {
+      externalMountSignal?.removeEventListener('abort', onExternalMountAbort);
+      archive.dispose();
+      if (owns()) shadowRoot.replaceChildren();
+      throw new Error(nested?.stopped() ? NESTED_STOPPED : 'Container unmounted while loading extension manager.');
+    }
+
+    const loadGuestFiles = (maxTotalBytes: number): Map<string, Uint8Array> => {
+      const files = new Map<string, Uint8Array>();
+      let total = 0;
+      for (const fileName of archive.names()) {
+        if (fileName === 'manifest.json' || fileName === 'permission.json') continue;
+        if (/^(?:__softn_generated__\/)?private\//i.test(fileName)) continue;
+        const b = archive.readBytes(fileName);
+        if (!b) continue;
+        total += b.byteLength;
+        if (total > maxTotalBytes) {
+          throw new ExtensionRuntimeError(
+            'budget',
+            `Extension bundle contents exceed maxGuestPackageBytes (${maxTotalBytes}).`,
+            { runtimeId: extConfig.id }
+          );
+        }
+        files.set(fileName, b);
+      }
+      return files;
+    };
+
+    let activeSession: ExtensionSessionHandle | null = null;
+    let extBootPromise: Promise<ExtensionSessionHandle> | null = null;
+    let extDisposed = false;
+    let extDisposePromise: Promise<void> | null = null;
+    const bootGrantedSnapshot = [...grantedCaps];
+    const disposeExtension = (): Promise<void> => {
+      if (extDisposePromise) return extDisposePromise;
+      extDisposed = true;
+      extBootAbort.abort();
+      externalMountSignal?.removeEventListener('abort', onExternalMountAbort);
+      extDisposePromise = (async () => {
+        // Wait for any in-flight mountExtensionRuntimeSession() cleanup/settlement so Worker &
+        // concurrency slots are truly released before disposeExtension() resolves.
+        const inflight = extBootPromise;
+        if (inflight) {
+          const settled = await inflight.catch(() => null);
+          if (settled && settled !== activeSession) {
+            await settled.dispose().catch(() => undefined);
+          }
+        }
+        if (activeSession) {
+          await activeSession.dispose().catch(() => undefined);
+          activeSession = null;
+        }
+        archive.dispose();
+        if (owns()) shadowRoot.replaceChildren();
+      })();
+      return extDisposePromise;
+    };
+    const updateExtensionCaps = (caps: Capability[]): void => {
+      const nextSet = new Set<string>(caps);
+      grantedCaps = new Set(caps.filter((cap) => allowedCaps.has(cap)));
+      if (activeSession) {
+        if (activeSession.effectiveCapabilities.some((cap) => !nextSet.has(cap))) {
+          void disposeExtension();
+        }
+      } else if (bootGrantedSnapshot.some((cap) => !nextSet.has(cap))) {
+        extBootAbort.abort();
+      }
+    };
+    let pendingActive: boolean | null = null;
+    nested?.attach({
+      setGrantedCapabilities: updateExtensionCaps,
+      setActive: (active) => {
+        pendingActive = active;
+        if (activeSession && !extDisposed) {
+          void activeSession.dispatch({ type: active ? 'resume' : 'pause' }).catch(() => undefined);
+        }
+      },
+      dispose: disposeExtension,
+    });
+
+    let session: ExtensionSessionHandle;
+    try {
+      const pendingMount = mountExtensionRuntimeSession({
+        appId,
+        runtimeUrl,
+        config: extConfig,
+        guestBytes,
+        loadGuestFiles,
+        permissions,
+        requestedCapabilities: requestedCaps,
+        grantedCapabilities: bootGrantedSnapshot,
+        persistStorage: options.persistStorage !== false && !nested,
+        storagePrefix: options.storagePrefix,
+        frameEl: extFrameEl,
+        viewportEl: extViewportEl,
+        hostOptions: options.extensionRuntime,
+        signal: extBootAbort.signal,
+        onStatus: options.onStatus,
+        onConsole: options.onConsole,
+        onError: options.onError,
+        isStillOwned: stillOwned,
+      });
+      extBootPromise = pendingMount;
+      session = await pendingMount;
+    } catch (err) {
+      extBootPromise = null;
+      await disposeExtension();
+      throw err;
+    }
+    extBootPromise = null;
+
+    const capsRevokedDuringBoot = session.effectiveCapabilities.some(
+      (cap) => !grantedCaps.has(cap as Capability)
+    );
+    if (!stillOwned() || extDisposed || capsRevokedDuringBoot) {
+      await session.dispose().catch(() => undefined);
+      await disposeExtension();
+      throw new Error(
+        capsRevokedDuringBoot
+          ? 'Extension runtime capabilities were revoked during startup.'
+          : nested?.stopped()
+            ? NESTED_STOPPED
+            : 'Container unmounted while extension runtime was starting.'
+      );
+    }
+    activeSession = session;
+    mountCompleted = true;
+    externalMountSignal?.removeEventListener('abort', onExternalMountAbort);
+    if (pendingActive === false) {
+      void session.dispatch({ type: 'pause' }).catch(() => undefined);
+    }
+
+    options.onStatus?.({
+      phase: 'ready',
+      message: `${session.entry.displayName || session.runtimeId} ready`,
+      percent: 100,
+      detail: `${session.runtimeId}@${session.runtimeVersion}`,
+    });
+    options.onReady?.({
+      manifest: archive.manifest,
+      engineTier: 'lite',
+      capabilitiesRequested: requestedCaps,
+    });
+
+    return {
+      manifest: archive.manifest,
+      engineTier: 'lite',
+      appId,
+      shadowRoot: extPageRoot,
+      frameRoot: shadowRoot,
+      currentPath: `/${extConfig.entry}`,
+      extensionSession: session,
+      navigate: async () => undefined,
+      listVirtualDirectory: (dir) => archive.listVirtualDirectory(dir),
+      seedDatabase: async () => { throw new Error('Container SQLite bridge is not directly addressable in extension runtime mode'); },
+      exportDatabase: async () => null,
+      flushDatabase: async () => null,
+      getDatabaseStatus: () => ({}),
+      setGrantedCapabilities: updateExtensionCaps,
+      setTheme: () => undefined,
+      setActive: (active) => {
+        if (!extDisposed) {
+          void session.dispatch({ type: active ? 'resume' : 'pause' }).catch(() => undefined);
+        }
+      },
+      dispose() {
+        void disposeExtension();
+      },
+    };
+  }
+
   // Legacy v1 `.ui` path (0 bytes loaded unless `.ui` entry detected):
   // - If a host supplies an explicit `legacyUiBridge`, honor it verbatim.
   // - Otherwise compile `.ui` + `.logic` + `.xdb` natively in Rust/WASM (`crates/softn-wasm`)
@@ -1007,12 +1259,44 @@ export async function mountSoftNContainer(
       mountDiv.style.cssText = 'width:100%;height:100%';
       if (owns()) shadowRoot.appendChild(mountDiv);
       const { mountLegacyUiBundle } = await import('./compat/legacy-ui');
+      if (mountAborted() || !owns()) {
+        archive.dispose();
+        if (rootOwners.get(shadowRoot) === owner) shadowRoot.replaceChildren();
+        if (mountAborted()) throw new Error('Container mount was aborted.');
+        return {
+          manifest: archive.manifest,
+          engineTier: 'lite',
+          appId,
+          shadowRoot,
+          frameRoot: shadowRoot,
+          currentPath: `/${archive.manifest.main}`,
+          navigate: async () => undefined,
+          listVirtualDirectory: () => [],
+          seedDatabase: async () => { throw new Error('SQLite is unavailable in legacy-ui mode'); },
+          exportDatabase: async () => null,
+          flushDatabase: async () => null,
+          getDatabaseStatus: () => ({}),
+          setGrantedCapabilities: () => undefined,
+          setTheme: () => undefined,
+          setActive: () => undefined,
+          dispose: () => undefined,
+        };
+      }
       const legacyHandle = await mountLegacyUiBundle(mountDiv, archive, runtimeUrl, options.legacyUiBridge);
-      options.onReady?.({
-        manifest: archive.manifest,
-        engineTier: 'lite',
-        capabilitiesRequested: requestedCaps,
-      });
+      if (mountAborted() || !owns()) {
+        legacyHandle.dispose();
+        archive.dispose();
+        if (rootOwners.get(shadowRoot) === owner) shadowRoot.replaceChildren();
+        if (mountAborted()) throw new Error('Container mount was aborted.');
+      }
+      mountCompleted = true;
+      if (owns()) {
+        options.onReady?.({
+          manifest: archive.manifest,
+          engineTier: 'lite',
+          capabilitiesRequested: requestedCaps,
+        });
+      }
       return {
         manifest: archive.manifest,
         engineTier: 'lite',
@@ -1047,7 +1331,14 @@ export async function mountSoftNContainer(
       throw err;
     }
     archive.dispose();
+    if (mountAborted()) {
+      throw new Error('Container mount was aborted.');
+    }
     archive = await ContainerArchive.open(compiled.source, undefined, originalDigest);
+    if (mountAborted()) {
+      archive.dispose();
+      throw new Error('Container mount was aborted.');
+    }
     compiledLegacyManifest = originalManifest;
     legacyUiDiagnostics = compiled.diagnostics;
   }
@@ -1108,6 +1399,164 @@ export async function mountSoftNContainer(
       frameEl.insertBefore(holder, boxEl);
       saveEl = holder;
       answerNestedSave = answer;
+    });
+  };
+
+  // Shared per-container lazy ExtensionRuntimeRegistry & hoisted Licence v1.0 prompt for
+  // embedded extension apps (e.g. a SoftN web app arcade embedding `.swf`, `.exe`, `.apk`, `.ipa`,
+  // or nested `.softn` extension archives). Zero code/network runs unless an extension is mounted.
+  let sharedExtRegistryPromise: Promise<NonNullable<ExtensionHostOptions['registry']>> | null = null;
+  const getSharedExtensionRegistry = (): Promise<NonNullable<ExtensionHostOptions['registry']>> => {
+    if (options.extensionRuntime?.registry) return Promise.resolve(options.extensionRuntime.registry);
+    if (!sharedExtRegistryPromise) {
+      sharedExtRegistryPromise = import('./runtimes/registry').then(
+        ({ ExtensionRuntimeRegistry }) =>
+          new ExtensionRuntimeRegistry({
+            runtimeUrl,
+            catalogueUrl: options.extensionRuntime?.catalogueUrl,
+            allowedOrigin: options.extensionRuntime?.allowedOrigin,
+          })
+      );
+    }
+    return sharedExtRegistryPromise;
+  };
+  const lazySharedExtensionRegistry: NonNullable<ExtensionHostOptions['registry']> = {
+    async resolve(id) {
+      return (await getSharedExtensionRegistry()).resolve(id);
+    },
+    async loadAdapter(id) {
+      return (await getSharedExtensionRegistry()).loadAdapter(id);
+    },
+    async loadAdapterFromResolved(resolved) {
+      const reg = await getSharedExtensionRegistry();
+      return reg.loadAdapterFromResolved
+        ? reg.loadAdapterFromResolved(resolved)
+        : reg.loadAdapter(resolved.entry.runtimeId);
+    },
+  };
+  interface PendingNestedPrompt {
+    promise: Promise<ExtensionLicenseAcceptanceRecord | boolean | null>;
+    waiters: number;
+    abort: () => void;
+    isAborted: () => boolean;
+  }
+  const pendingNestedLicensePrompts = new Map<string, PendingNestedPrompt>();
+  let nestedLicenseAbort = new AbortController();
+  let nestedLicenseQueue: Promise<void> = Promise.resolve();
+  const resetNestedLicensePrompts = (): void => {
+    nestedLicenseAbort.abort();
+    nestedLicenseAbort = new AbortController();
+    for (const entry of pendingNestedLicensePrompts.values()) {
+      entry.abort();
+    }
+    pendingNestedLicensePrompts.clear();
+  };
+  const notifiedNestedAcceptances = new WeakSet<ExtensionLicenseAcceptanceRecord>();
+  const notifyNestedLicenseAccepted = (rec: ExtensionLicenseAcceptanceRecord): void => {
+    if (notifiedNestedAcceptances.has(rec)) return;
+    notifiedNestedAcceptances.add(rec);
+    options.extensionRuntime?.onLicenseAccepted?.(rec);
+  };
+  const askLicenseForNested = (
+    request: ExtensionLicensePromptRequest
+  ): Promise<ExtensionLicenseAcceptanceRecord | boolean | null> => {
+    if (disposed || !owns() || request.signal?.aborted) return Promise.resolve(null);
+    const key = `${request.runtimeId}@${request.licenseVersion}:${request.licenseSha256 ?? ''}:${request.hostKind}:${request.usageMode}`;
+    let shared = pendingNestedLicensePrompts.get(key);
+    if (shared && shared.isAborted()) {
+      pendingNestedLicensePrompts.delete(key);
+      shared = undefined;
+    }
+    if (!shared) {
+      const batchSignal = nestedLicenseAbort.signal;
+      const itemAbort = new AbortController();
+      const onBatchAbort = (): void => itemAbort.abort();
+      if (batchSignal.aborted) itemAbort.abort();
+      else batchSignal.addEventListener('abort', onBatchAbort, { once: true });
+
+      const prevQueue = nestedLicenseQueue;
+      let releaseQueue!: () => void;
+      nestedLicenseQueue = new Promise<void>((resolve) => {
+        releaseQueue = resolve;
+      });
+
+      const entryRef: PendingNestedPrompt = {
+        promise: Promise.resolve(null),
+        waiters: 0,
+        abort: () => itemAbort.abort(),
+        isAborted: () => itemAbort.signal.aborted,
+      };
+      entryRef.promise = (async () => {
+        try {
+          await prevQueue;
+          if (disposed || !owns() || batchSignal.aborted || itemAbort.signal.aborted) return null;
+          const hostAsk = options.extensionRuntime?.onRequestLicenseAcceptance;
+          if (hostAsk) {
+            const res = await hostAsk({ ...request, signal: itemAbort.signal });
+            if (res === true) {
+              const { createExtensionLicenseAcceptanceRecord } = await import('./runtimes/licensing');
+              return createExtensionLicenseAcceptanceRecord({
+                runtimeId: request.runtimeId,
+                runtimeVersion: request.runtimeVersion,
+                hostKind: request.hostKind,
+                licenseVersion: request.licenseVersion,
+                licenseSha256: request.licenseSha256,
+                usageMode: request.usageMode,
+              });
+            }
+            return res;
+          }
+          const { promptExtensionLicenseAcceptance } = await import('./runtimes/licensing');
+          if (disposed || !owns() || batchSignal.aborted || itemAbort.signal.aborted) return null;
+          return await promptExtensionLicenseAcceptance(document, frameEl, {
+            request,
+            signal: itemAbort.signal,
+          });
+        } catch {
+          return null;
+        } finally {
+          batchSignal.removeEventListener('abort', onBatchAbort);
+          if (pendingNestedLicensePrompts.get(key) === entryRef) {
+            pendingNestedLicensePrompts.delete(key);
+          }
+          releaseQueue();
+        }
+      })();
+      shared = entryRef;
+      pendingNestedLicensePrompts.set(key, shared);
+    }
+    const active = shared;
+    active.waiters += 1;
+    const waiterSignal = request.signal;
+    return new Promise<ExtensionLicenseAcceptanceRecord | boolean | null>((resolve) => {
+      let done = false;
+      const onWaiterAbort = (): void => {
+        if (done) return;
+        done = true;
+        active.waiters = Math.max(0, active.waiters - 1);
+        if (active.waiters === 0) {
+          if (pendingNestedLicensePrompts.get(key) === active) {
+            pendingNestedLicensePrompts.delete(key);
+          }
+          active.abort();
+        }
+        resolve(null);
+      };
+      waiterSignal?.addEventListener('abort', onWaiterAbort, { once: true });
+      active.promise.then(
+        (res) => {
+          if (done) return;
+          done = true;
+          waiterSignal?.removeEventListener('abort', onWaiterAbort);
+          resolve(res);
+        },
+        () => {
+          if (done) return;
+          done = true;
+          waiterSignal?.removeEventListener('abort', onWaiterAbort);
+          resolve(null);
+        }
+      );
     });
   };
 
@@ -1690,6 +2139,7 @@ export async function mountSoftNContainer(
     }
     currentViewportEl = null;
     currentUsesSoftnUiCss = false;
+    resetNestedLicensePrompts();
     disposeAllPreviews();
     artifactRegistry.clear();
     pickedFiles.clear();
@@ -1905,7 +2355,15 @@ export async function mountSoftNContainer(
   };
 
   let cleanupSessionListeners: (() => void) | null = null;
+  let onExternalMountAbort: (() => void) | null = null;
+  const detachExternalMountAbort = () => {
+    if (externalMountSignal && onExternalMountAbort) {
+      externalMountSignal.removeEventListener('abort', onExternalMountAbort);
+      onExternalMountAbort = null;
+    }
+  };
   const cleanupBootFailure = () => {
+    detachExternalMountAbort();
     if (disposed) return;
     disposed = true;
     if (typeof window !== 'undefined') {
@@ -1944,8 +2402,19 @@ export async function mountSoftNContainer(
     idbPartTurns.clear();
     idbPartsBytes = 0;
     pageRoot.replaceChildren();
-    if (owns()) shadowRoot.replaceChildren();
+    if (rootOwners.get(shadowRoot) === owner) shadowRoot.replaceChildren();
   };
+  let abortHook: () => void = cleanupBootFailure;
+  if (externalMountSignal) {
+    onExternalMountAbort = () => {
+      abortHook();
+    };
+    if (externalMountSignal.aborted) {
+      abortHook();
+      throw new Error('Container mount was aborted.');
+    }
+    externalMountSignal.addEventListener('abort', onExternalMountAbort, { once: true });
+  }
 
   // When a local backend engine is loaded (e.g. zipp-php.wasm or zipp-rust.wasm), reuse that
   // already-compiled WebAssembly.Module for the frontend worker whenever it satisfies the frontend
@@ -2071,8 +2540,17 @@ export async function mountSoftNContainer(
     throw err;
   }
 
+  if (mountAborted()) {
+    cleanupBootFailure();
+    throw new Error('Container mount was aborted.');
+  }
+
   let currentUrlPath = options.initialPath ?? (archive.manifest.ssrEntry ? '/' : `/${archive.manifest.main}`);
-  const savedSession: PersistedContainerSession | null = await savedSessionPromise;
+  const savedSession: PersistedContainerSession | null = disposed || !owns() ? null : await savedSessionPromise;
+  if (mountAborted()) {
+    cleanupBootFailure();
+    throw new Error('Container mount was aborted.');
+  }
   const initialPersistedLs = persistStorage && storage ? loadPersistedStorage(storageBase, storage) : null;
   let initialPersistedLsConsumed = false;
   const liveSession: PersistedContainerSession = {
@@ -2166,36 +2644,38 @@ export async function mountSoftNContainer(
     navController.setHistoryState(navHistoryIndex > 0, navHistoryIndex >= 0 && navHistoryIndex < navHistory.length - 1);
   };
 
-  if (options.virtualNav && typeof document !== 'undefined') {
+  if (!disposed && owns() && options.virtualNav && typeof document !== 'undefined') {
     const { renderVirtualNavBar } = await import('./virtual-nav-bar');
-    navEl = document.createElement('div');
-    navEl.setAttribute('data-softn-virtual-nav', '');
-    navEl.style.cssText = CONSENT_STYLE;
-    navController = renderVirtualNavBar({
-      appName: hostLabel(archive.manifest.name) || 'SoftN App',
-      initialPath: currentUrlPath,
-      listDirectory: (dir) => archive.listVirtualDirectory(dir, { includePrivate: false }),
-      onNavigate: (target) => {
-        void navigateTo(target, true).catch((err) => options.onError?.(err instanceof Error ? err : new Error(String(err))));
-      },
-      onBack: () => {
-        if (navHistoryIndex > 0) {
-          navHistoryIndex--;
-          void navigateTo(navHistory[navHistoryIndex], false).catch((err) => options.onError?.(err instanceof Error ? err : new Error(String(err))));
-        }
-      },
-      onForward: () => {
-        if (navHistoryIndex + 1 < navHistory.length) {
-          navHistoryIndex++;
-          void navigateTo(navHistory[navHistoryIndex], false).catch((err) => options.onError?.(err instanceof Error ? err : new Error(String(err))));
-        }
-      },
-      onReload: () => {
-        void navigateTo(currentUrlPath, false).catch((err) => options.onError?.(err instanceof Error ? err : new Error(String(err))));
-      },
-    });
-    navEl.attachShadow({ mode: 'closed' }).appendChild(navController.element);
-    frameEl.insertBefore(navEl, boxEl);
+    if (!disposed && owns()) {
+      navEl = document.createElement('div');
+      navEl.setAttribute('data-softn-virtual-nav', '');
+      navEl.style.cssText = CONSENT_STYLE;
+      navController = renderVirtualNavBar({
+        appName: hostLabel(archive.manifest.name) || 'SoftN App',
+        initialPath: currentUrlPath,
+        listDirectory: (dir) => archive.listVirtualDirectory(dir, { includePrivate: false }),
+        onNavigate: (target) => {
+          void navigateTo(target, true).catch((err) => options.onError?.(err instanceof Error ? err : new Error(String(err))));
+        },
+        onBack: () => {
+          if (navHistoryIndex > 0) {
+            navHistoryIndex--;
+            void navigateTo(navHistory[navHistoryIndex], false).catch((err) => options.onError?.(err instanceof Error ? err : new Error(String(err))));
+          }
+        },
+        onForward: () => {
+          if (navHistoryIndex + 1 < navHistory.length) {
+            navHistoryIndex++;
+            void navigateTo(navHistory[navHistoryIndex], false).catch((err) => options.onError?.(err instanceof Error ? err : new Error(String(err))));
+          }
+        },
+        onReload: () => {
+          void navigateTo(currentUrlPath, false).catch((err) => options.onError?.(err instanceof Error ? err : new Error(String(err))));
+        },
+      });
+      navEl.attachShadow({ mode: 'closed' }).appendChild(navController.element);
+      frameEl.insertBefore(navEl, boxEl);
+    }
   }
 
   const fetchSsrDocument = async (
@@ -2434,6 +2914,15 @@ export async function mountSoftNContainer(
       if (saveEl) {
         saveEl.remove();
         saveEl = null;
+      }
+      resetNestedLicensePrompts();
+      for (const nc of Array.from(nestedControls)) {
+        nestedControls.delete(nc);
+        try {
+          void nc.dispose();
+        } catch {
+          // ignore
+        }
       }
       disposeAllPreviews();
       pickedFiles.clear();
@@ -2688,6 +3177,7 @@ export async function mountSoftNContainer(
           if (disposed || !owns() || currentPatcher !== patcher) return null;
           let bytes: Uint8Array | null = null;
           let isDynamicArtifact = false;
+          let fileRel = '';
           if (source.startsWith(ARTIFACT_SCHEME)) {
             if (options.dynamicPreviews === 'deny' || !grantedCaps.has('app-preview')) return null;
             const rec = artifactRegistry.get(source.slice(ARTIFACT_SCHEME.length));
@@ -2696,106 +3186,219 @@ export async function mountSoftNContainer(
             isDynamicArtifact = true;
           } else {
             // Read by the file's own name, which reads as itself (host-policy.ts nestedAppSource).
-            const file = source.replace(/^\/+/, '');
-            if (!isNestedAppFile(archive, file)) return null;
-            bytes = archive.readBytes(file);
+            fileRel = source.replace(/^\/+/, '');
+            if (!isNestedAppFile(archive, fileRel)) return null;
+            bytes = archive.readBytes(fileRel);
           }
           if (!bytes) return null;
           if (bytes.byteLength > MAX_NESTED_ARCHIVE_BYTES) {
             options.onConsole?.('warn', `The nested app ${source} is larger than an app nests (${MAX_NESTED_ARCHIVE_BYTES / (1024 * 1024)} MB) and was not started.`);
             return null;
           }
-          const childGranted = [...grantedCaps].filter((cap) =>
-            cap !== 'app-deploy' && (!isDynamicArtifact || cap !== 'app-preview')
-          );
-          const childOptions: SoftNContainerOptions = {
-            // A copy: the archive's own bytes are this app's, and are let go of with it.
-            source: bytes.slice(),
-            runtimeUrl,
-            workerUrl: options.workerUrl,
-            backendWorkerUrl: options.backendWorkerUrl,
-            netFetchHandler: options.netFetchHandler,
-            engineWasm: options.engineWasm,
-            xdbWasm: options.xdbWasm,
-            xdbGlueUrl: options.xdbGlueUrl,
-            hostThree: options.hostThree,
-            hostGltfLoader: options.hostGltfLoader,
-            deviceBridge: options.deviceBridge,
-            downloads: options.downloads,
-            // A file it asks to save is asked about where this app's own are (askForNested).
-            onSaveRequest: askForNested,
-            theme: options.theme,
-            isolation: options.isolation,
-            // It keeps nothing between visits, and less while it runs (nestedLimits).
-            persistStorage: false,
-            limits: nestedLimits(limits),
-            frames: options.frames,
-            nestedApps: isDynamicArtifact ? 'deny' : options.nestedApps,
-            dynamicPreviews: 'deny',
-            initialPath,
-            // A name of its own under this app's: never the one the same archive has when it is
-            // opened by itself, whose data this app would then be drawn around.
-            appId: `${appId}/nested${source}`,
-            storagePrefix: `${storageBase}nested:${safeStorageAppId(source)}:`,
-            // It asks the person nothing itself: it has what this app was allowed.
-            permissionMode: 'deny',
-            initialGrantedCapabilities: childGranted,
-            onConsole: options.onConsole,
-            onExternalLink: options.onExternalLink,
-            onError: (error) => options.onError?.(error),
-          };
+          const isDirectBinary = !isDynamicArtifact && DIRECT_EXTENSION_BINARY_RE.test(fileRel);
+          const mountInstanceId = ++nestedAppSeq;
+          const childGranted = isDirectBinary
+            ? []
+            : [...grantedCaps].filter((cap) => cap !== 'app-deploy' && cap !== 'app-preview');
+          const baseExtOpts = options.extensionRuntime ?? {};
+          const rawBytesCopy = bytes.slice();
           // Stopped by this app (the box is gone, or names another archive), or with it.
           let stopped = false;
+          let transientBudgetFailure = false;
+          const childAbort = new AbortController();
           const isStopped = (): boolean => stopped || disposed || !owns() || currentPatcher !== patcher;
           let controls: NestedControls | null = null;
+          let startedChild: SoftNContainerHandle | null = null;
           /** What says the nested app has ended, once it has started and is stopped. */
           let whenStopped: (() => void) | null = null;
-          nestedMounts.set(childOptions, {
-            depth: nestingDepth + 1,
-            outer: permissions,
-            budget: embedBudget,
-            stopped: isStopped,
-            attach: (told) => {
-              controls = told;
-              nestedControls.add(told);
-              // What this app is allowed, and whether it is on screen, as they are now: either
-              // may have changed since the nested app was asked for.
-              told.setGrantedCapabilities([...grantedCaps].filter((cap) => cap !== 'app-deploy' && cap !== 'app-preview'));
-              if (paused) told.setActive(false);
-            },
-          });
+          const finishEnded = (): void => {
+            const cb = whenStopped;
+            whenStopped = null;
+            cb?.();
+          };
           const ended = new Promise<void>((resolveEnded) => {
-            mountSoftNContainer(box, childOptions).then(
-              (child) => {
+            whenStopped = resolveEnded;
+            void (async () => {
+              let childSource: Uint8Array | Record<string, string | Uint8Array> = rawBytesCopy;
+              let effectiveDirectBinary = isDirectBinary;
+              if (isDirectBinary || (!isDynamicArtifact && /\.zip$/i.test(fileRel))) {
+                const { inspectGuestBinaryFormat } = await import('./runtimes/sniff');
                 if (isStopped()) {
-                  if (controls) nestedControls.delete(controls);
-                  child.dispose();
-                  resolveEnded();
+                  finishEnded();
                   return;
                 }
-                whenStopped = resolveEnded;
-              },
-              (error) => {
-                if (controls) nestedControls.delete(controls);
-                if (!isStopped()) {
-                  options.onConsole?.('warn', `The nested app ${source} could not be started: ${error instanceof Error ? error.message : String(error)}`);
+                const info = inspectGuestBinaryFormat(rawBytesCopy, fileRel);
+                if (isDirectBinary) {
+                  if (!info.detected || !info.runtimeId || info.encrypted) {
+                    options.onConsole?.(
+                      'warn',
+                      `Embedded binary ${source} cannot run: ${info.summary}`
+                    );
+                    finishEnded();
+                    return;
+                  }
                 }
-                resolveEnded();
+                // For `.zip` archives without SoftN `manifest.json`/`index.html` (e.g. `.pbip.zip`,
+                // `access-bundle.zip`, `vba-project.zip`), route directly to the matched extension runtime.
+                if (
+                  isDirectBinary ||
+                  (info.detected &&
+                    !info.encrypted &&
+                    (info.runtimeId === 'zipp-bi' || info.runtimeId === 'zipp-office'))
+                ) {
+                  effectiveDirectBinary = true;
+                  const syntheticManifest = {
+                    engine: 2,
+                    name: fileRel.split('/').pop() || fileRel,
+                    version: '1.0.0',
+                    main: fileRel,
+                    applicationRuntime: {
+                      id: info.runtimeId!,
+                      adapterApiVersion: 1,
+                      entry: fileRel,
+                      ...(info.format ? { format: info.format } : {}),
+                      ...(info.optionalModules?.length ? { optionalModules: info.optionalModules } : {}),
+                      ...(info.runtimeId === 'zipp-ios' ? { experimentalAcknowledged: true } : {}),
+                    },
+                  };
+                  childSource = {
+                    'manifest.json': JSON.stringify(syntheticManifest),
+                    'permission.json': JSON.stringify({ permissions: {} }),
+                    [fileRel]: rawBytesCopy,
+                  };
+                }
               }
-            );
+              const nestedExtOptions: ExtensionHostOptions | undefined = isDynamicArtifact
+                ? undefined
+                : {
+                    hostKind: baseExtOpts.hostKind ?? 'softn',
+                    usageMode: baseExtOpts.usageMode ?? 'personal-noncommercial',
+                    entitlementToken: baseExtOpts.entitlementToken,
+                    trustedEntitlementKeys: baseExtOpts.trustedEntitlementKeys,
+                    revokedKeyIds: baseExtOpts.revokedKeyIds,
+                    expectedIssuer: baseExtOpts.expectedIssuer,
+                    hostname: baseExtOpts.hostname,
+                    allowedOrigin: baseExtOpts.allowedOrigin,
+                    offline: baseExtOpts.offline,
+                    // Experimental opt-in is ONLY inherited from the trusted embedding host, never from the guest page.
+                    allowExperimental: baseExtOpts.allowExperimental === true,
+                    tenantId: baseExtOpts.tenantId,
+                    userId: baseExtOpts.userId,
+                    hostAllowedCapabilities: baseExtOpts.hostAllowedCapabilities,
+                    catalogueUrl: baseExtOpts.catalogueUrl,
+                    showLicenseNotice: baseExtOpts.showLicenseNotice,
+                    compactLicenseNotice: baseExtOpts.compactLicenseNotice ?? true,
+                    requireLicenseAcceptance: baseExtOpts.requireLicenseAcceptance,
+                    preAcceptedLicense: baseExtOpts.preAcceptedLicense,
+                    licenseAcceptanceStore: baseExtOpts.licenseAcceptanceStore,
+                    onRequestLicenseAcceptance: askLicenseForNested,
+                    onLicenseAccepted: baseExtOpts.onLicenseAccepted ? notifyNestedLicenseAccepted : undefined,
+                    onEntitlementResult: baseExtOpts.onEntitlementResult,
+                    onExtensionAudit: baseExtOpts.onExtensionAudit,
+                    rejectBlocked: true,
+                    maxConcurrentSessions: baseExtOpts.maxConcurrentSessions,
+                    resourceLimits: baseExtOpts.resourceLimits,
+                    registry: lazySharedExtensionRegistry,
+                  };
+              const childOptions: SoftNContainerOptions = {
+                source: childSource,
+                signal: childAbort.signal,
+                runtimeUrl,
+                workerUrl: options.workerUrl,
+                backendWorkerUrl: options.backendWorkerUrl,
+                netFetchHandler: options.netFetchHandler,
+                engineWasm: options.engineWasm,
+                xdbWasm: options.xdbWasm,
+                xdbGlueUrl: options.xdbGlueUrl,
+                hostThree: options.hostThree,
+                hostGltfLoader: options.hostGltfLoader,
+                deviceBridge: options.deviceBridge,
+                downloads: options.downloads,
+                // A file it asks to save is asked about where this app's own are (askForNested).
+                onSaveRequest: askForNested,
+                theme: options.theme,
+                isolation: options.isolation,
+                // It keeps nothing between visits, and less while it runs (nestedLimits).
+                persistStorage: false,
+                limits: nestedLimits(limits),
+                frames: options.frames,
+                nestedApps: isDynamicArtifact || effectiveDirectBinary ? 'deny' : options.nestedApps,
+                dynamicPreviews: 'deny',
+                initialPath,
+                // Unique per-box identity so duplicate embeds of the same file do not collide.
+                appId: `${appId}/nested/${mountInstanceId}${source}`,
+                storagePrefix: `${storageBase}nested:${mountInstanceId}:${safeStorageAppId(source)}:`,
+                // It asks the person nothing itself: it has what this app was allowed.
+                permissionMode: 'deny',
+                initialGrantedCapabilities: effectiveDirectBinary ? [] : childGranted,
+                ...(nestedExtOptions ? { extensionRuntime: nestedExtOptions } : {}),
+                onConsole: options.onConsole,
+                onExternalLink: options.onExternalLink,
+                onError: (error) => options.onError?.(error),
+              };
+              nestedMounts.set(childOptions, {
+                depth: nestingDepth + 1,
+                outer: permissions,
+                budget: embedBudget,
+                isDynamicArtifact,
+                ancestorDigests,
+                stopped: isStopped,
+                attach: (told) => {
+                  controls = told;
+                  nestedControls.add(told);
+                  told.setGrantedCapabilities(
+                    effectiveDirectBinary
+                      ? []
+                      : [...grantedCaps].filter((cap) => cap !== 'app-deploy' && cap !== 'app-preview')
+                  );
+                  if (paused) told.setActive(false);
+                },
+              });
+              try {
+                const child = await mountSoftNContainer(box, childOptions);
+                if (isStopped()) {
+                  if (controls) {
+                    nestedControls.delete(controls);
+                    await Promise.resolve(controls.dispose()).catch(() => undefined);
+                  } else {
+                    child.dispose();
+                  }
+                  finishEnded();
+                  return;
+                }
+                startedChild = child;
+              } catch (error) {
+                if (controls) nestedControls.delete(controls);
+                const errCode = (error as { code?: unknown } | null)?.code;
+                const errMsg = error instanceof Error ? error.message : String(error);
+                if (!isStopped() && errCode === 'budget' && /concurrent extension session budget/i.test(errMsg)) {
+                  transientBudgetFailure = true;
+                } else if (!isStopped()) {
+                  options.onConsole?.('warn', `The nested app ${source} could not be started: ${errMsg}`);
+                }
+                finishEnded();
+              }
+            })();
           });
           return {
             // At any time: one still starting is told to stop, and its start ends there.
             dispose: () => {
               if (stopped) return;
               stopped = true;
-              if (controls) {
-                nestedControls.delete(controls);
-                (controls as NestedControls).dispose();
+              childAbort.abort();
+              const c = controls;
+              if (c) {
+                nestedControls.delete(c);
+                void Promise.resolve(c.dispose())
+                  .catch(() => undefined)
+                  .finally(finishEnded);
+              } else if (startedChild) {
+                startedChild.dispose();
+                finishEnded();
               }
-              whenStopped?.();
             },
             ended,
+            shouldRetry: () => transientBudgetFailure,
           };
         },
         onStyleFonts: (sheet, fontFacesCss) => {
@@ -3197,6 +3800,11 @@ export async function mountSoftNContainer(
           case 'session-route':
             if (isSafeVirtualRoute(msg.urlPath)) {
               currentUrlPath = msg.urlPath;
+              const routePath = msg.urlPath.split(/[?#]/)[0].replace(/^\/+/, '');
+              const feRoot = archive.manifest.frontendRoot ? `${archive.manifest.frontendRoot.replace(/\/+$/, '')}/` : '';
+              const nextEntryPath = routePath ? `${feRoot}${routePath}` : archive.manifest.main;
+              currentPageEntryPath = nextEntryPath;
+              patcher.setEntryPath(nextEntryPath);
               updateNavUi();
               liveSession.urlPath = msg.urlPath;
               persistSessionSoon();
@@ -4121,6 +4729,8 @@ export async function mountSoftNContainer(
                       depth: nestingDepth + 1,
                       outer: strippedOuter,
                       budget: embedBudget,
+                      isDynamicArtifact: true,
+                      ancestorDigests,
                       stopped: () => stopped || mountCancelled || disposed || !owns() || currentPatcher !== patcher || !grantedCaps.has('app-preview'),
                       attach: (told) => {
                         controls = told;
@@ -4695,6 +5305,7 @@ export async function mountSoftNContainer(
     navEl = null;
     cleanupBootFailure();
   };
+  abortHook = disposeContainer;
 
   const setGranted = (caps: Capability[]): void => {
     grantedCaps = new Set(caps.filter((cap) => allowedCaps.has(cap)));
@@ -4779,6 +5390,10 @@ export async function mountSoftNContainer(
       if (nested.stopped()) throw new Error(NESTED_STOPPED);
       nested.attach({ setGrantedCapabilities: setGranted, setActive: setActiveNow, dispose: disposeContainer });
     }
+    if (mountAborted()) {
+      disposeContainer();
+      throw new Error('Container mount was aborted.');
+    }
     if (disposed || !owns()) {
       // Superseded during async setup — tear down listeners, blob URLs, and backend workers.
       disposeContainer();
@@ -4849,8 +5464,12 @@ export async function mountSoftNContainer(
       await mountPage(archive.manifest.main);
     }
     // Backend booted in parallel with the frontend; ensure it has settled before resolving mountSoftNContainer().
-    if (localBackendTransport && !disposed) {
+    if (localBackendTransport && !disposed && owns()) {
       await localBackendTransport.ready;
+    }
+    if (mountAborted()) {
+      disposeContainer();
+      throw new Error('Container mount was aborted.');
     }
   } catch (err) {
     if (owns() && legacyUiDiagnostics.length > 0) {
@@ -4860,6 +5479,8 @@ export async function mountSoftNContainer(
     throw err;
   }
 
+  mountCompleted = true;
+  detachExternalMountAbort();
   const reportedManifest = compiledLegacyManifest ?? archive.manifest;
 
   if (owns()) {
@@ -4938,12 +5559,35 @@ export function defineSoftNAppElement(): void {
 
   class SoftNAppElement extends HTMLElement {
     static get observedAttributes(): string[] {
-      return ['src', 'runtime-url', 'backend-url', 'theme', 'permission-mode', 'virtual-nav', 'initial-path'];
+      return [
+        'src',
+        'runtime-url',
+        'backend-url',
+        'theme',
+        'permission-mode',
+        'virtual-nav',
+        'initial-path',
+        'require-license-acceptance',
+        'allow-experimental',
+        'usage-mode',
+        'host-kind',
+      ];
     }
 
     private handle: SoftNContainerHandle | null = null;
+    private mountAbort: AbortController | null = null;
     private mountGeneration = 0;
     private remountQueued = false;
+    private _extensionRuntime: ExtensionHostOptions | undefined;
+
+    get extensionRuntime(): ExtensionHostOptions | undefined {
+      return this._extensionRuntime;
+    }
+
+    set extensionRuntime(value: ExtensionHostOptions | undefined) {
+      this._extensionRuntime = value;
+      if (this.isConnected) this.scheduleRemount();
+    }
 
     connectedCallback(): void {
       this.scheduleRemount();
@@ -4952,6 +5596,8 @@ export function defineSoftNAppElement(): void {
     disconnectedCallback(): void {
       this.mountGeneration++;
       this.remountQueued = false;
+      this.mountAbort?.abort();
+      this.mountAbort = null;
       this.handle?.dispose();
       this.handle = null;
     }
@@ -4965,7 +5611,11 @@ export function defineSoftNAppElement(): void {
         name === 'theme' ||
         name === 'permission-mode' ||
         name === 'virtual-nav' ||
-        name === 'initial-path'
+        name === 'initial-path' ||
+        name === 'require-license-acceptance' ||
+        name === 'allow-experimental' ||
+        name === 'usage-mode' ||
+        name === 'host-kind'
       ) {
         this.scheduleRemount();
       }
@@ -4982,6 +5632,9 @@ export function defineSoftNAppElement(): void {
 
     private async remount(): Promise<void> {
       const gen = ++this.mountGeneration;
+      this.mountAbort?.abort();
+      const abortCtrl = new AbortController();
+      this.mountAbort = abortCtrl;
       this.handle?.dispose();
       this.handle = null;
 
@@ -5001,9 +5654,48 @@ export function defineSoftNAppElement(): void {
         permAttr === 'preapproved' || permAttr === 'deny' ? permAttr : 'prompt';
       const virtualNav = this.hasAttribute('virtual-nav') && this.getAttribute('virtual-nav') !== 'false';
       const initialPath = this.getAttribute('initial-path') ?? undefined;
+      const attrRequireLicense = this.hasAttribute('require-license-acceptance')
+        ? this.getAttribute('require-license-acceptance') !== 'false'
+        : undefined;
+      const attrAllowExperimental = this.hasAttribute('allow-experimental')
+        ? this.getAttribute('allow-experimental') !== 'false'
+        : undefined;
+      const rawUsage = this.getAttribute('usage-mode');
+      const attrUsageMode: ExtensionUsageMode | undefined =
+        rawUsage === 'personal-noncommercial' ||
+        rawUsage === 'educational' ||
+        rawUsage === 'commercial-evaluation' ||
+        rawUsage === 'commercial-dev' ||
+        rawUsage === 'commercial-production'
+          ? rawUsage
+          : undefined;
+      const rawHost = this.getAttribute('host-kind');
+      const attrHostKind: ExtensionHostKind | undefined =
+        rawHost === 'softn' ||
+        rawHost === 'oaiy' ||
+        rawHost === 'formlogic' ||
+        rawHost === 'self-hosted' ||
+        rawHost === 'oem'
+          ? rawHost
+          : undefined;
+      const hasExtAttrs =
+        attrRequireLicense !== undefined ||
+        attrAllowExperimental !== undefined ||
+        attrUsageMode !== undefined ||
+        attrHostKind !== undefined;
+      const extensionRuntime: ExtensionHostOptions | undefined =
+        this._extensionRuntime || hasExtAttrs
+          ? {
+              ...(attrHostKind ? { hostKind: attrHostKind } : {}),
+              ...(attrUsageMode ? { usageMode: attrUsageMode } : {}),
+              ...(attrRequireLicense !== undefined ? { requireLicenseAcceptance: attrRequireLicense } : {}),
+              ...(attrAllowExperimental !== undefined ? { allowExperimental: attrAllowExperimental } : {}),
+              ...(this._extensionRuntime ?? {}),
+            }
+          : undefined;
 
       try {
-        const mounted = await mountSoftNContainer(this, {
+        const mountOpts: SoftNContainerOptions = {
           source: src,
           runtimeUrl,
           backendUrl,
@@ -5011,22 +5703,29 @@ export function defineSoftNAppElement(): void {
           permissionMode,
           virtualNav,
           initialPath,
+          ...(extensionRuntime ? { extensionRuntime } : {}),
           onTitleChange: (title) => {
+            if (gen !== this.mountGeneration) return;
             this.dispatchEvent(new CustomEvent('softn-title', { detail: { title }, bubbles: true }));
           },
           onReady: (info) => {
+            if (gen !== this.mountGeneration) return;
             this.dispatchEvent(new CustomEvent('softn-ready', { detail: info, bubbles: true }));
           },
           onError: (error) => {
+            if (gen !== this.mountGeneration) return;
             this.dispatchEvent(new CustomEvent('softn-error', { detail: { error }, bubbles: true }));
           },
-        });
+        };
+        mountAbortSignals.set(mountOpts, abortCtrl.signal);
+        const mounted = await mountSoftNContainer(this, mountOpts);
         if (gen !== this.mountGeneration) {
           mounted.dispose();
           return;
         }
         this.handle = mounted;
       } catch (error) {
+        if (gen !== this.mountGeneration) return;
         this.dispatchEvent(new CustomEvent('softn-error', { detail: { error }, bubbles: true }));
       }
     }

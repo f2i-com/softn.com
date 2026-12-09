@@ -86,13 +86,17 @@ export class AppAudio {
     if (typeof Audio === 'undefined') return { played: false, reason: 'no audio support' };
 
     const [rawSrc, optionsJson] = call.args;
-    const options = optionsJson
-      ? (JSON.parse(optionsJson) as {
-          volume?: number;
-          loop?: boolean;
-          rate?: number;
-        })
-      : {};
+    let options: { volume?: number; loop?: boolean; rate?: number } = {};
+    if (optionsJson) {
+      try {
+        const parsed = JSON.parse(optionsJson) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          options = parsed as { volume?: number; loop?: boolean; rate?: number };
+        }
+      } catch {
+        return { played: false, reason: 'invalid audio options JSON' };
+      }
+    }
 
     const { url: src, fromAsset } = this.resolveSrc(rawSrc);
     if (!src) return { played: false, reason: `no such sound: ${rawSrc}` };
@@ -144,10 +148,20 @@ export class AppAudio {
       el.crossOrigin = 'anonymous';
     }
     el.src = src;
-    const own = typeof options.volume === 'number' ? Math.max(0, Math.min(1, options.volume)) : 1;
+    const own =
+      typeof options.volume === 'number' && Number.isFinite(options.volume)
+        ? Math.max(0, Math.min(1, options.volume))
+        : 1;
     el.volume = own * this.masterVolume;
     el.loop = options.loop === true;
-    if (typeof options.rate === 'number' && options.rate > 0) el.playbackRate = options.rate;
+    if (typeof options.rate === 'number' && Number.isFinite(options.rate) && options.rate > 0) {
+      const clampedRate = Math.max(0.0625, Math.min(16, options.rate));
+      try {
+        el.playbackRate = clampedRate;
+      } catch {
+        // Ignore browser-rejected playback rates rather than throwing synchronously.
+      }
+    }
 
     const handle = `snd-${++this.seq}`;
     // The sound's own volume is kept beside it: master volume scales it, and
@@ -189,17 +203,28 @@ export class AppAudio {
       // started on the first gesture instead of being silently lost.
       if (name === 'NotAllowedError') {
         if (el.loop) {
-          this.armUnlock(handle, el);
-          return { played: false, blocked: true, pending: true, handle };
+          if (!this.gate.disposed() && this.playing.has(handle)) {
+            this.armUnlock(handle, el);
+            return { played: false, blocked: true, pending: true, handle };
+          }
+          return { played: false, blocked: true, reason: 'stopped before playback started' };
         }
-        this.playing.delete(handle);
+        this.finish(handle, {
+          handle,
+          status: 'error',
+          reason: 'the page has not been interacted with yet',
+        });
         return {
           played: false,
           blocked: true,
           reason: 'the page has not been interacted with yet',
         };
       }
-      this.playing.delete(handle);
+      this.finish(handle, {
+        handle,
+        status: 'error',
+        reason: name ?? 'could not play',
+      });
       return { played: false, reason: name ?? 'could not play' };
     }
   }

@@ -237,7 +237,7 @@ test('verify.yml and build.yml install the declared (or the passed) release befo
     assert.ok(text.includes('ZIPP_RELEASE: ${{ inputs.zipp-release }}') && text.includes('ZIPP_SUMS_SHA256: ${{ inputs.zipp-sums-sha256 }}'), `${id} env`);
   }
   inOrder(checks, 'checks', 'run: npm ci', INSTALL, 'npm run build:packages', 'npm run typecheck', 'npm run lint');
-  inOrder(shards, 'test', 'run: npm ci', INSTALL, 'npm run build:packages', 'run: node scripts/checks/test-shards.mjs --shard ${{ matrix.shard }}/4\n');
+  inOrder(shards, 'test', 'run: npm ci', INSTALL, 'npm run build:packages', 'run: node scripts/checks/test-shards.mjs --shard ${{ matrix.shard }}/2\n');
   const build = workflow('build.yml');
   inOrder(job(build, 'build-web'), 'build-web', 'run: npm ci', INSTALL, 'npm run build:packages', 'npm run package:formlogic-runtime');
   inOrder(job(build, 'build-tauri'), 'build-tauri', 'run: npm ci', INSTALL, 'npm run build:packages');

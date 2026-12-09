@@ -162,9 +162,9 @@ describe('a picture added to the project', () => {
     const { added, refused } = await addAssetFiles([huge, broken, picked('ok.png')]);
     expect(added.map((a) => a.path)).toEqual(['assets/ok.png']);
     expect(refused).toHaveLength(2);
-    // One file's limit is the bundle reader's limit on one entry (50 MB), not the whole bundle's.
-    expect(MAX_ASSET_BYTES).toBe(50 * 1024 * 1024);
-    expect(refused[0]).toMatch(/^film\.mp4 is \d+ MB, and one file of an app can be 50 MB at most\.$/);
+    // One file's limit is the bundle reader's limit on one entry (64 MB), not the whole bundle's.
+    expect(MAX_ASSET_BYTES).toBe(64 * 1024 * 1024);
+    expect(refused[0]).toMatch(/^film\.mp4 is \d+ MB, and one file of an app can be 64 MB at most\.$/);
     expect(refused[1]).toBe('gone.png could not be read: The file is no longer there');
   });
 
@@ -354,7 +354,7 @@ describe('a file put in place of a picture', () => {
     const huge: PickedFile = { name: 'huge.png', size: MAX_ASSET_BYTES + 1, arrayBuffer: async () => { throw new Error('read although too large'); } };
     const broken: PickedFile = { name: 'gone.png', size: 10, arrayBuffer: async () => { throw new Error('The file is no longer there'); } };
     const tooLarge = await replaceAsset(id, huge, never);
-    expect(tooLarge.outcome === 'refused' && tooLarge.reason).toMatch(/^huge\.png is \d+ MB, and one file of an app can be 50 MB at most\.$/);
+    expect(tooLarge.outcome === 'refused' && tooLarge.reason).toMatch(/^huge\.png is \d+ MB, and one file of an app can be 64 MB at most\.$/);
     expect(await replaceAsset(id, broken, never)).toEqual({ outcome: 'refused', reason: 'gone.png could not be read: The file is no longer there' });
     expect([...files().assetFiles.get(id)!.data]).toEqual([...PNG]);
     expect(useProjectStore.getState().isDirty).toBe(false);

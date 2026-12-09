@@ -1,7 +1,7 @@
 import React from 'react';
 import { Mark } from '@softn/brand';
-import { BUILDER_HREF, REPO_URL, STUDIO_HREF, WEB_HREF, ZIPP_URL } from '../lib/appUrls';
-import { COMPONENTS_GUIDE_HREF, UI_LANGUAGE_GUIDE_HREF } from '../lib/guides';
+import { BUILDER_HREF, REPO_URL, STUDIO_HREF, WEB_HREF, ZIPP_EXTENSIONS_URL, ZIPP_URL } from '../lib/appUrls';
+import { COMPONENTS_GUIDE_HREF, RUNTIME_EXTENSIONS_GUIDE_HREF, UI_LANGUAGE_GUIDE_HREF } from '../lib/guides';
 
 export function Footer(): React.ReactElement {
   return (
@@ -50,7 +50,11 @@ export function Footer(): React.ReactElement {
               <a href={ZIPP_URL} target="_blank" rel="noreferrer">
                 zipp.org
               </a>
+              <a href={ZIPP_EXTENSIONS_URL} target="_blank" rel="noreferrer">
+                zipp-extensions
+              </a>
               {/* The front page no longer tours the language or lists the components: the guides do. */}
+              <a href={RUNTIME_EXTENSIONS_GUIDE_HREF}>Runtime extensions</a>
               <a href={UI_LANGUAGE_GUIDE_HREF}>The language</a>
               <a href={COMPONENTS_GUIDE_HREF}>Components</a>
               <a href="/docs/">Documentation</a>
@@ -59,7 +63,10 @@ export function Footer(): React.ReactElement {
         </div>
 
         <div className="foot-rule">
-          <span>Apache License 2.0</span>
+          <span>
+            SoftN Core &amp; ZIPP Core: Apache License 2.0 · Optional ZIPP Runtime Extensions:{' '}
+            <a href={RUNTIME_EXTENSIONS_GUIDE_HREF}>Proprietary Licence v1.0</a> (Website Live Pty Ltd)
+          </span>
         </div>
       </div>
     </footer>

@@ -5,7 +5,9 @@ import {
   FORMLOGIC_GUIDE_HREF,
   HOSTING_GUIDE_HREF,
   HTML_GUIDE_HREF,
+  NESTED_APPS_GUIDE_HREF,
   PERMISSIONS_GUIDE_HREF,
+  RUNTIME_EXTENSIONS_GUIDE_HREF,
   WEB_CONTAINERS_GUIDE_HREF,
 } from '../../lib/guides';
 import { ZIPP_URL } from '../../lib/appUrls';
@@ -24,8 +26,10 @@ export function WhyDifferent(): React.ReactElement {
             <h3 className="why-name">One file for frontend &amp; backend</h3>
             <p className="why-copy">
               A <code>.softn</code> file holds standard HTML/CSS/TS pages, sandboxed backend code (PHP, JS/TS, Rust, or
-              Python), SQLite schemas and assets as editable source. Download it, inspect every line, or remix it.{' '}
-              <a href={FORMAT_GUIDE_HREF}>What is inside</a>
+              Python), SQLite schemas, assets, and even <a href={NESTED_APPS_GUIDE_HREF}>nested apps</a> inside one
+              portable archive. Optional <a href={RUNTIME_EXTENSIONS_GUIDE_HREF}>ZIPP runtime extensions</a> also run
+              compiled .NET/VB6, Flash <code>.swf</code>, Android <code>.apk</code>, and experimental iOS binaries in
+              dedicated Web Workers. <a href={FORMAT_GUIDE_HREF}>What is inside</a>
             </p>
           </li>
           <li className="why">

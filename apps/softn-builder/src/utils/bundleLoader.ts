@@ -114,6 +114,19 @@ export function loadBundleContents({ manifest, manifestBytes, files, dropped, sy
 
   debug(`[bundleLoader] Bundle format ${manifest.formatVersion ?? '(none, legacy)'}`);
 
+  const rawAppRt =
+    rawManifest.applicationRuntime &&
+    typeof rawManifest.applicationRuntime === 'object' &&
+    !Array.isArray(rawManifest.applicationRuntime)
+      ? (rawManifest.applicationRuntime as { id?: unknown })
+      : null;
+  if (rawAppRt) {
+    const rtId = typeof rawAppRt.id === 'string' && rawAppRt.id ? rawAppRt.id : 'extension';
+    throw new Error(
+      `This bundle runs a compiled binary under ZIPP runtime extension "${rtId}" and cannot be decoded into SoftN Builder's text editor without corrupting the binary. Open it directly in SoftN Web or Desktop instead.`
+    );
+  }
+
   // Validate bundle integrity
   const validation = validateBundleIntegrity(manifest, files, dropped);
   if (!validation.valid) {
@@ -143,7 +156,14 @@ export function loadBundleContents({ manifest, manifestBytes, files, dropped, sy
 
   const decoder = new TextDecoder();
 
-  const mainEntry = resolveEntry(files, manifest.main, 'ui');
+  const rawFrontendRoot = rawManifest.frontendRoot;
+  const frontendRoot =
+    typeof rawFrontendRoot === 'string'
+      ? rawFrontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+      : '';
+  const mainEntry =
+    resolveEntry(files, manifest.main, 'ui') ??
+    (frontendRoot ? resolveEntry(files, `${frontendRoot}/${manifest.main.replace(/^\/+/, '')}`, 'ui') : null);
   if (!mainEntry) throw new Error(`Invalid bundle: entry file "${manifest.main}" is not in the bundle`);
   let mainFileId: string | null = null;
 

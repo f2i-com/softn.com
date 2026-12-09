@@ -30,11 +30,11 @@ export const ASSETS_FOLDER = 'assets';
 
 /**
  * The largest one file of an app can be: what a bundle's reader takes as one entry
- * (MAX_ZIP_FILE_BYTES in @softn/bundle-format's zip.ts, 50 MB). It was the whole bundle's limit
+ * (MAX_ZIP_FILE_BYTES in @softn/bundle-format's zip.ts, 64 MB). It was the whole bundle's limit
  * (200 MB), so a 120 MB picture could be added here and the bundle it was saved in could not be
  * opened again, here or anywhere.
  */
-export const MAX_ASSET_BYTES = 50 * 1024 * 1024;
+export const MAX_ASSET_BYTES = 64 * 1024 * 1024;
 
 /** The pictures an Image draws, which the list of a page's pictures offers. */
 export const PICTURE_PATTERN = /\.(png|jpe?g|gif|webp|svg|bmp)$/i;

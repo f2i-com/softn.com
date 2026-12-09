@@ -133,12 +133,22 @@ function resolveMainPath(): string {
     if (file) return file.path.startsWith('/') ? file.path.slice(1) : file.path;
   }
   const declared = manifest && typeof manifest.main === 'string' ? manifest.main : null;
+  const frontendRoot =
+    manifest && typeof (manifest as { frontendRoot?: unknown }).frontendRoot === 'string'
+      ? (manifest as { frontendRoot: string }).frontendRoot.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+      : '';
   if (declared) {
-    const stripped = declared.startsWith('/') ? declared.slice(1) : declared;
+    const stripped = declared.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
     if (uiPaths.includes(stripped)) return stripped;
+    if (frontendRoot && uiPaths.includes(`${frontendRoot}/${stripped}`)) {
+      return `${frontendRoot}/${stripped}`;
+    }
     throw new Error(
       `The entry file "${declared}" is no longer in the project. Restore it, or rename another UI file to that path, before exporting.`
     );
+  }
+  if (frontendRoot && uiPaths.includes(`${frontendRoot}/index.html`)) {
+    return `${frontendRoot}/index.html`;
   }
   if (uiPaths.includes('ui/main.ui')) return 'ui/main.ui';
   if (uiPaths.includes('index.html')) return 'index.html';

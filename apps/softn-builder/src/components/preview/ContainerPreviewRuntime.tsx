@@ -42,9 +42,12 @@ export function ContainerPreviewRuntime({
 }: ContainerPreviewRuntimeProps): React.ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<SoftNContainerHandle | null>(null);
+  const prevDisposeRef = useRef<Promise<void>>(Promise.resolve());
   const [bootStatus, setBootStatus] = useState<ContainerBootStatus | null>(null);
   const grantedRef = useRef(grantedCapabilities);
   grantedRef.current = grantedCapabilities;
+  const themeRef = useRef(themeMode);
+  themeRef.current = themeMode;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
 
@@ -56,57 +59,77 @@ export function ContainerPreviewRuntime({
         return [k, typeof v === 'string' ? v : `b:${binaryId(v)}`];
       })
   );
+  const permissionsKey = JSON.stringify(declaredPermissions ?? null);
 
   useEffect(() => {
     const el = hostRef.current;
     if (!el) return;
     let cancelled = false;
+    const ac = new AbortController();
+    let disposeMounted: (() => Promise<void>) | null = null;
     setBootStatus({ phase: 'opening', message: 'Starting container preview…', percent: 10 });
 
-    void (async () => {
+    const mountRun = (async () => {
+      await prevDisposeRef.current.catch(() => undefined);
+      if (cancelled || ac.signal.aborted) return;
       const source = await webPreviewEntries(files);
-      if (cancelled) return;
+      if (cancelled || ac.signal.aborted) return;
+      const initialTheme = themeRef.current === 'dark' || themeRef.current === 'light' ? themeRef.current : 'auto';
       const handle = await mountSoftNContainer(el, {
         source,
         appId: `builder-preview-${projectId}`,
         // The build's own folder and core's engine for the Python tiers.
         ...hostedContainerOptions(),
-        theme: themeMode === 'dark' || themeMode === 'light' ? themeMode : 'auto',
+        theme: initialTheme,
         persistStorage: false,
+        signal: ac.signal,
+        extensionRuntime: {
+          hostKind: 'softn',
+          usageMode: 'personal-noncommercial',
+          requireLicenseAcceptance: false,
+        },
         // The Builder asks; what was allowed in this preview is in place before the app's
         // first script runs.
         permissionMode: 'deny',
         initialGrantedCapabilities: grantedRef.current as Capability[],
         permissionsOverride: (declaredPermissions ?? undefined) as unknown as ContainerPermissions | undefined,
         onStatus: (status) => {
-          if (!cancelled) setBootStatus(status);
+          if (!cancelled && !ac.signal.aborted) setBootStatus(status);
         },
         onError: (err: Error) => {
-          if (!cancelled) onErrorRef.current?.(err);
+          if (!cancelled && !ac.signal.aborted) onErrorRef.current?.(err);
         },
       });
-      if (cancelled) {
-        handle.dispose();
+      if (cancelled || ac.signal.aborted) {
+        await Promise.resolve(handle.dispose()).catch(() => undefined);
         return;
       }
       handleRef.current = handle;
+      disposeMounted = () => Promise.resolve(handle.dispose()).then(() => undefined, () => undefined);
       handle.setGrantedCapabilities(grantedRef.current as Capability[]);
+      handle.setTheme?.(themeRef.current === 'dark' || themeRef.current === 'light' ? themeRef.current : 'auto');
       setBootStatus(null);
-    })()
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setBootStatus(null);
-          onErrorRef.current?.(err instanceof Error ? err : new Error(String(err)));
-        }
-      });
+    })();
+    mountRun.catch((err: unknown) => {
+      if (!cancelled && !ac.signal.aborted) {
+        setBootStatus(null);
+        onErrorRef.current?.(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
 
     return () => {
       cancelled = true;
-      handleRef.current?.dispose();
+      ac.abort();
       handleRef.current = null;
+      const teardown = disposeMounted ? disposeMounted() : mountRun.catch(() => undefined);
+      prevDisposeRef.current = teardown.then(() => undefined, () => undefined);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, filesKey, themeMode]);
+  }, [projectId, filesKey, permissionsKey]);
+
+  useEffect(() => {
+    handleRef.current?.setTheme?.(themeMode === 'dark' || themeMode === 'light' ? themeMode : 'auto');
+  }, [themeMode]);
 
   useEffect(() => {
     handleRef.current?.setGrantedCapabilities(grantedCapabilities as Capability[]);
@@ -119,7 +142,7 @@ export function ContainerPreviewRuntime({
         data-container-preview="true"
         style={{ width: '100%', height: '100%', minHeight: 320, position: 'relative', overflow: 'auto' }}
       />
-      {bootStatus && (
+      {bootStatus && bootStatus.phase !== 'awaiting-license' && (
         <div
           role="status"
           aria-live="polite"

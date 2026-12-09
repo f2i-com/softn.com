@@ -182,7 +182,7 @@ describe('files from the computer', () => {
     const huge: PickedFile = { name: 'film.mp4', size: MAX_FILE_BYTES + 1, arrayBuffer: async () => { read = true; return new ArrayBuffer(0); } };
     const result = await addFiles([{ file: huge }, { file: picked('photo.png') }], null);
     expect(read).toBe(false);
-    expect(result.refused).toEqual(['film.mp4 is 51 MB, and one file of an app can be 50 MB at most.']);
+    expect(result.refused).toEqual(['film.mp4 is 65 MB, and one file of an app can be 64 MB at most.']);
     expect(result.added.map((a) => a.path)).toEqual(['assets/photo.png']);
   });
 

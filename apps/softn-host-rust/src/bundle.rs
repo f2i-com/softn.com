@@ -425,7 +425,7 @@ pub fn extract_softn_zip(zip_path: &Path) -> Result<PathBuf, String> {
 
     const MAX_ENTRIES: usize = 10_000;
     const MAX_TOTAL_BYTES: u64 = 500 * 1024 * 1024;
-    const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
+    const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
     if archive.len() > MAX_ENTRIES {
         return Err(format!("Bundle has too many files ({})", archive.len()));

@@ -6,9 +6,11 @@
 import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const vendor = path.resolve('vendor/zipp-models');
-const runtime = path.resolve('dist/runtime');
+const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const vendor = path.join(pkgRoot, 'vendor/zipp-models');
+const runtime = path.join(pkgRoot, 'dist/runtime');
 const models = path.join(runtime, 'models');
 fs.mkdirSync(models, { recursive: true });
 
@@ -22,7 +24,7 @@ const raw = {
 };
 
 await build({
-  entryPoints: ['src/runtime/models/model-worker.ts'],
+  entryPoints: [path.join(pkgRoot, 'src/runtime/models/model-worker.ts')],
   outfile: path.join(runtime, 'model-worker.js'),
   bundle: true,
   format: 'esm',

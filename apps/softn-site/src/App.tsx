@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Nav } from './components/Nav';
 import { Footer } from './components/Footer';
 import { HomePage } from './pages/HomePage';
@@ -60,6 +60,57 @@ function Arrived({ onArrive, children }: { onArrive: () => void; children: React
  * runtime.
  */
 export default function App(): React.ReactElement {
+  // Reveal `#root` only after React has committed and the full site stylesheet
+  // has applied (`--softn-styles-ready: 1` at the end of styles.css). Runs in
+  // useLayoutEffect so there is zero extra frame delay when styles are ready.
+  useLayoutEffect(() => {
+    const html = document.documentElement;
+    if (!html.hasAttribute('data-softn-booting')) return;
+
+    const isStyled = () =>
+      window.getComputedStyle(html).getPropertyValue('--softn-styles-ready').trim() === '1';
+    const reveal = () => {
+      html.removeAttribute('data-softn-booting');
+    };
+
+    if (isStyled()) {
+      reveal();
+      return;
+    }
+
+    let done = false;
+    const links = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'));
+    let poll = 0;
+    let fallback = 0;
+    const onLoad = () => {
+      if (isStyled()) finish();
+    };
+    const cleanup = () => {
+      for (const link of links) {
+        link.removeEventListener('load', onLoad);
+        link.removeEventListener('error', finish);
+      }
+      window.clearInterval(poll);
+      window.clearTimeout(fallback);
+    };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      reveal();
+      cleanup();
+    };
+
+    for (const link of links) {
+      link.addEventListener('load', onLoad);
+      link.addEventListener('error', finish);
+    }
+    poll = window.setInterval(() => {
+      if (isStyled()) finish();
+    }, 25);
+    fallback = window.setTimeout(finish, 2000);
+    return cleanup;
+  }, []);
+
   const route = useRoute();
   useLinkInterception();
   const [categories, setCategories] = useState<Category[]>([]);

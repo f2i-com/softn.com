@@ -199,11 +199,15 @@ impl<'a> JsxTranspiler<'a> {
                         out.push_str(&self.src[chunk_start..self.pos]);
                         out.push_str("${");
                         self.pos += 2;
-                        let expr = self.transform_code(true);
-                        out.push_str(&expr);
-                        if self.bytes.get(self.pos) == Some(&b'}') {
-                            out.push('}');
-                            self.pos += 1;
+                        if self.depth < MAX_JSX_DEPTH {
+                            self.depth += 1;
+                            let expr = self.transform_code(true);
+                            self.depth -= 1;
+                            out.push_str(&expr);
+                            if self.bytes.get(self.pos) == Some(&b'}') {
+                                out.push('}');
+                                self.pos += 1;
+                            }
                         }
                         chunk_start = self.pos;
                     } else if c == b'`' {

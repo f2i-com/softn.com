@@ -38,15 +38,18 @@ function skipQuoted(source: string, from: number): number {
   return source.length;
 }
 
+const MAX_SCAN_DEPTH = 128;
+
 /** Past the template literal that opens at `from`, expressions inside it included. */
-function skipTemplateLiteral(source: string, from: number): number {
+function skipTemplateLiteral(source: string, from: number, scanDepth = 0): number {
+  if (scanDepth >= MAX_SCAN_DEPTH) return source.length;
   let i = from + 1;
   while (i < source.length) {
     const ch = source[i];
     if (ch === '\\') i += 2;
     else if (ch === '`') return i + 1;
     else if (ch === '$' && source[i + 1] === '{') {
-      const end = skipBalanced(source, i + 1);
+      const end = skipBalanced(source, i + 1, undefined, scanDepth + 1);
       if (end === -1) return source.length;
       i = end;
     } else i++;
@@ -63,7 +66,8 @@ type Span = [start: number, end: number];
  * comments may hold any bracket, and `>` is a comparison or half of `=>`.
  * The comments passed over are added to `comments` when it is given.
  */
-function skipBalanced(source: string, from: number, comments?: Span[]): number {
+function skipBalanced(source: string, from: number, comments?: Span[], scanDepth = 0): number {
+  if (scanDepth >= MAX_SCAN_DEPTH) return -1;
   const open = source[from];
   const close = open === '{' ? '}' : ')';
   let depth = 0;
@@ -71,7 +75,7 @@ function skipBalanced(source: string, from: number, comments?: Span[]): number {
   while (i < source.length) {
     const ch = source[i];
     if (ch === '"' || ch === "'") i = skipQuoted(source, i);
-    else if (ch === '`') i = skipTemplateLiteral(source, i);
+    else if (ch === '`') i = skipTemplateLiteral(source, i, scanDepth + 1);
     else if (ch === '/' && source[i + 1] === '*') {
       const end = source.indexOf('*/', i + 2);
       const past = end === -1 ? source.length : end + 2;

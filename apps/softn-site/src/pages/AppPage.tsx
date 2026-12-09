@@ -551,7 +551,10 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
               </p>
             ) : (
               <p className="app-edit-links muted">
-                Change it: <a href={app.urls.studio ?? undefined} rel="nofollow">Studio</a> (have a model rewrite it) or <a href={app.urls.builder ?? undefined} rel="nofollow">Builder</a> (by hand).
+                Change it: <a href={app.urls.studio ?? undefined} rel="nofollow">Studio</a> (have a model rewrite it)
+                {!app.manifest?.applicationRuntime && app.urls.builder ? (
+                  <> or <a href={app.urls.builder} rel="nofollow">Builder</a> (by hand)</>
+                ) : null}.
               </p>
             )}
           </div>
@@ -590,8 +593,17 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
                   )}
                 </h2>
                 <p className="muted">
-                  Every file in the bundle, as published. Open it in <a href={app.urls.studio ?? undefined}>Studio</a> or <a href={app.urls.builder ?? undefined}>Builder</a>{' '}
-                  to change it.
+                  {app.hosting?.withholdBackend ? (
+                    'Client-side files in this bundle (server backend code is withheld on the host).'
+                  ) : (
+                    <>
+                      Every file in the bundle, as published. Open it in <a href={app.urls.studio ?? undefined}>Studio</a>
+                      {!app.manifest?.applicationRuntime && app.urls.builder ? (
+                        <> or <a href={app.urls.builder}>Builder</a></>
+                      ) : null}{' '}
+                      to change it.
+                    </>
+                  )}
                 </p>
                 <SourceViewer slug={app.slug} version={sourceVersion} main={app.manifest?.main} />
               </section>
@@ -818,12 +830,18 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
                 </p>
               ) : official ? (
                 <p className="muted">
-                  This one ships with the site. To make it yours, <a href={remixUrl}>remix it</a>.
+                  {app.hosting?.withholdBackend ? (
+                    'This one ships with the site. Its server backend is hosted privately, so remixing is disabled.'
+                  ) : (
+                    <>
+                      This one ships with the site. To make it yours, <a href={remixUrl}>remix it</a>.
+                    </>
+                  )}
                 </p>
               ) : (
                 <p className="muted">
                   Publishing handed out an edit key. With it, <a href={`/publish?update=${encodeURIComponent(app.slug)}`}>publish a new version</a> or change
-                  the listing. Without it, <a href={remixUrl}>remix</a> instead.
+                  the listing.{!app.hosting?.withholdBackend && <> Without it, <a href={remixUrl}>remix</a> instead.</>}
                 </p>
               )}
             </section>

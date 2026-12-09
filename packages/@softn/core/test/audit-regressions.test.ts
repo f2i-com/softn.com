@@ -18,7 +18,9 @@ import {
   describeSocketDestination,
   describeSrcSetEgress,
   filterSignalingUrls,
+  markupUrlJudge,
 } from '../src/runtime/egress-policy';
+import { isSafeSrcSet, parseSrcSet } from '../src/renderer/sanitize-html';
 
 describe('the render cache key', () => {
   it('keeps distinct primitive tuples distinct', () => {
@@ -330,5 +332,33 @@ describe('the egress evaluator', () => {
     const config = { permissions: { net: scoped } };
     expect(describeSrcSetEgress('a.png 1x, https://api.example/b.png 2x', config).allowed).toBe(true);
     expect(describeSrcSetEgress('a.png 1x, https://other.example/b.png 2x', config).allowed).toBe(false);
+  });
+
+  it('parses srcset per WHATWG rules so embedded commas cannot smuggle disallowed hosts or schemes', () => {
+    // Embedded comma inside a URL (no whitespace before it) is part of the URL, not a separator;
+    // a space followed by a descriptor then comma starts the next candidate.
+    expect(
+      parseSrcSet('https://api.example/img/w_400,h_300/pic.png 1x, https://other.example/x.png 2x')
+    ).toEqual([
+      { url: 'https://api.example/img/w_400,h_300/pic.png', descriptor: '1x' },
+      { url: 'https://other.example/x.png', descriptor: '2x' },
+    ]);
+    // Smuggling payload: `https://evil.example/a,https://api.example/b 1x` is ONE candidate whose host is evil.example
+    const config = { permissions: { net: scoped } };
+    expect(
+      describeSrcSetEgress('https://evil.example/a,https://api.example/b 1x', config).allowed
+    ).toBe(false);
+    // Valid Cloudinary-style URL with comma on allowed host passes
+    expect(
+      describeSrcSetEgress('https://api.example/f_auto,q_80/pic.png 1x', config).allowed
+    ).toBe(true);
+    // Data URL with comma (e.g. `data:image/png;base64,AAAA 1x`) is a single safe candidate
+    expect(isSafeSrcSet('data:image/png;base64,AAAA 1x')).toBe(true);
+    // `javascript:` smuggled after a data URL comma or inside a second candidate is blocked
+    expect(isSafeSrcSet('data:image/png;base64,AAAA 1x, javascript:alert(1) 2x')).toBe(false);
+    expect(isSafeSrcSet('https://api.example/ok.png,javascript:alert(1) 1x')).toBe(true);
+    const judge = markupUrlJudge(config)!;
+    expect(judge('https://api.example/f_auto,q_80/pic.png 1x', 'srcset', 'img')).toBe(true);
+    expect(judge('https://evil.example/f_auto,q_80/pic.png 1x', 'srcset', 'img')).toBe(false);
   });
 });

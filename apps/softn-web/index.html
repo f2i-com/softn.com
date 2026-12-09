@@ -47,6 +47,12 @@
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
       }
+      /* Until the tokens arrive with the bundle, the pre-paint choice paints the ground. */
+      html[data-theme='light'],
+      html[data-theme='light'] body {
+        background: var(--ink, #f4f6f9);
+        color: var(--paper, #14181d);
+      }
       #root {
         height: 100%;
       }

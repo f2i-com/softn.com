@@ -4,9 +4,9 @@
 // beside them. Shared by package-single-backend.mjs (the static runtime with
 // a backend) and package-private-single-php.mjs (the PHP-served runtime with
 // a backend), so the two archives cannot disagree about a version or a hash.
-import {readFileSync,writeFileSync,mkdirSync,existsSync,copyFileSync,rmSync} from 'node:fs';
-import { join, resolve } from 'node:path';
-import {createHash} from 'node:crypto';
+import {readFileSync,writeFileSync,mkdirSync,existsSync,copyFileSync,rmSync,renameSync} from 'node:fs';
+import { dirname, join, resolve, sep } from 'node:path';
+import {createHash,randomBytes} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {unzipSync} from 'fflate';
 import {startHere} from './release-explainers.mjs';
@@ -20,20 +20,73 @@ export const nodeVersion='24.20.0';
 const nodeName='node-v'+nodeVersion+'-linux-x64';
 const nodeHash='2f2c0da162318f0de47665410c7c8c2ed3d36c8f3105de4bbc61176c70a7cbf2';
 const wsVersion='8.21.3',wsHash='df3454ef205791ce50b5b9241762dcf9bfe1aa9f7f01d3057229be7dac0c2dc3';
-async function download(url,file,digest) {
+function assertContained(baseDir, relPath, label) {
+  if (typeof relPath !== 'string' || !relPath || relPath.includes('\0') || relPath.includes('\\')) {
+    throw Error(`Unsafe ${label} path: ${String(relPath)}`);
+  }
+  const base = resolve(baseDir);
+  const full = resolve(base, relPath);
+  if (!full.startsWith(base + sep)) {
+    throw Error(`${label} escapes base directory: ${relPath}`);
+  }
+  return full;
+}
+function assertSingleSegment(name, label) {
+  if (typeof name !== 'string' || !name || name === '.' || name === '..' || name.includes('/') || name.includes('\\') || name.includes('\0')) {
+    throw Error(`Unsafe ${label} filename: ${String(name)}`);
+  }
+  return name;
+}
+async function download(url,file,digest,headers) {
   if(existsSync(file)&&sha(readFileSync(file))===digest)return readFileSync(file);
-  const response=await fetch(url,{signal:AbortSignal.timeout(120000)});
+  const response=await fetch(url,{headers,signal:AbortSignal.timeout(120000)});
   if(!response.ok)throw Error('Dependency download failed: '+response.status);
   const bytes=Buffer.from(await response.arrayBuffer());
   if(sha(bytes)!==digest)throw Error('Dependency checksum mismatch');
-  writeFileSync(file,bytes);return bytes;
+  mkdirSync(dirname(file),{recursive:true});
+  const tmp=`${file}.partial-${process.pid}-${randomBytes(4).toString('hex')}`;
+  try {
+    writeFileSync(tmp,bytes);
+    renameSync(tmp,file);
+  } catch (err) {
+    rmSync(tmp,{force:true});
+    throw err;
+  }
+  return bytes;
+}
+async function downloadGitHubAsset(repoUrl, release, bundleName, file, digest) {
+  const safeBundle = assertSingleSegment(bundleName, 'kit.bundle');
+  const safeRelease = assertSingleSegment(release, 'release');
+  const directUrl = `${repoUrl.replace(/\/+$/, '')}/releases/download/${encodeURIComponent(safeRelease)}/${encodeURIComponent(safeBundle)}`;
+  try {
+    return await download(directUrl, file, digest);
+  } catch (directErr) {
+    const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+    const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(repoUrl);
+    if (!token || !match) throw directErr;
+    const apiHeaders = {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'User-Agent': 'softn-release-packager',
+    };
+    const relResp = await fetch(
+      `https://api.github.com/repos/${match[1]}/${match[2]}/releases/tags/${encodeURIComponent(safeRelease)}`,
+      { headers: apiHeaders, signal: AbortSignal.timeout(30000) }
+    );
+    if (!relResp.ok) throw directErr;
+    const relJson = await relResp.json();
+    const asset = Array.isArray(relJson?.assets) ? relJson.assets.find((a) => a?.name === safeBundle && typeof a?.url === 'string') : null;
+    if (!asset) throw directErr;
+    return download(asset.url, file, digest, { ...apiHeaders, Accept: 'application/octet-stream' });
+  }
 }
 /** Package local-build provenance without assuming an upstream release ZIP exists. `notices` is this function's own directory. */
 export async function prepareZippNotices(wasmDir, notices) {
   const source=JSON.parse(readFileSync(join(wasmDir,'SOURCE.json'),'utf8'));
   if(source.artifact!=='zipp_wasm_bg.wasm'||!source.sha256||sha(readFileSync(join(wasmDir,source.artifact)))!==source.sha256)throw Error('ZIPP WASM provenance mismatch');
   // A release install records its notices, file and digest; a local build may just carry THIRD_PARTY_LICENSES.txt.
-  const noticesFile=join(wasmDir,source.notices?.file??'THIRD_PARTY_LICENSES.txt');
+  const noticesRel=source.notices?.file??'THIRD_PARTY_LICENSES.txt';
+  const noticesFile=assertContained(wasmDir,noticesRel,'ZIPP notices');
   if(source.notices&&!(existsSync(noticesFile)&&sha(readFileSync(noticesFile))===source.notices.sha256))throw Error('ZIPP notices provenance mismatch: '+source.notices.file+' is not the recorded '+source.notices.sha256);
   let license;
   if(existsSync(join(wasmDir,'LICENSE-APACHE'))) {
@@ -41,7 +94,9 @@ export async function prepareZippNotices(wasmDir, notices) {
   } else {
     // A release's licence is in its embed kit (fetch-zipp-release.mjs records it under `kit`).
     if(!source.release||!source.kit?.bundle||!source.kit?.bundleSha256)throw Error('Local ZIPP build is missing LICENSE-APACHE; rebuild the local engine.');
-    const upstream=await download(source.repository+'/releases/download/'+source.release+'/'+source.kit.bundle,join(cache,source.kit.bundle),source.kit.bundleSha256);
+    mkdirSync(cache,{recursive:true});
+    const bundlePath=assertContained(cache,assertSingleSegment(source.kit.bundle,'kit.bundle'),'kit.bundle');
+    const upstream=await downloadGitHubAsset(String(source.repository||''),String(source.release),source.kit.bundle,bundlePath,source.kit.bundleSha256);
     const files=unzipSync(upstream),name=Object.keys(files).find(n=>n.endsWith('/LICENSE-APACHE'));
     if(!name)throw Error('Upstream WASM license missing');
     license=files[name];
@@ -113,6 +168,7 @@ export async function prepareBackendInputs() {
   // Only two named files from a checksum-pinned official archive are extracted.
   // Relative names from the cache directory: GNU tar reads a `C:` in an
   // absolute Windows path as a remote host, and bsdtar accepts either form.
+  rmSync(join(cache,nodeName),{recursive:true,force:true});
   execFileSync('tar',['-xf',nodeName+'.tar.xz',nodeName+'/bin/node',nodeName+'/LICENSE'],{cwd:cache});
   const wsArchive='ws-'+wsVersion+'.tgz';
   await download('https://registry.npmjs.org/ws/-/ws-'+wsVersion+'.tgz',join(cache,wsArchive),wsHash);

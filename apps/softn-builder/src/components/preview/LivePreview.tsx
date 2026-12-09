@@ -491,7 +491,7 @@ export function LivePreview({ beside = false }: LivePreviewProps) {
     };
   }, [uiBackendBridge]);
 
-  const { files: containerFiles, entry: webEntryPath } = useMemo(() => {
+  const { files: containerFiles, entry: webEntryPath, hasRuntimeEntry: webHasRuntimeEntry } = useMemo(() => {
     const out: Record<string, string | Uint8Array> = {};
     // Preserve extra bundle entries first (e.g. PHP vendor/, .htaccess, SQLite seeds, etc.)
     // so live edits to UI/logic/backend files below override them cleanly.
@@ -502,7 +502,7 @@ export function LivePreview({ beside = false }: LivePreviewProps) {
       }
     }
     let mainHtmlPath = 'index.html';
-    if (projectFormat !== 'web') return { files: out, entry: mainHtmlPath };
+    if (projectFormat !== 'web') return { files: out, entry: mainHtmlPath, hasRuntimeEntry: false };
     const hasContainerBackend =
       Boolean(
         retainedSource.manifest &&
@@ -552,6 +552,32 @@ export function LivePreview({ beside = false }: LivePreviewProps) {
     const baseManifest: Record<string, unknown> = retainedSource.manifest
       ? (JSON.parse(JSON.stringify(retainedSource.manifest)) as Record<string, unknown>)
       : {};
+    const appRuntime =
+      baseManifest.applicationRuntime && typeof baseManifest.applicationRuntime === 'object' && !Array.isArray(baseManifest.applicationRuntime)
+        ? (baseManifest.applicationRuntime as Record<string, unknown>)
+        : null;
+    const manifestBackend =
+      baseManifest.backend && typeof baseManifest.backend === 'object' && !Array.isArray(baseManifest.backend)
+        ? (baseManifest.backend as Record<string, unknown>)
+        : null;
+    if (!(mainHtmlPath in out)) {
+      const firstHtml = Object.keys(out).find((k) => /\.html?$/i.test(k));
+      if (firstHtml) {
+        mainHtmlPath = firstHtml;
+      } else {
+        const candidates = [
+          typeof baseManifest.main === 'string' ? baseManifest.main.trim().replace(/^\/+/, '') : '',
+          typeof appRuntime?.entry === 'string' ? appRuntime.entry.trim().replace(/^\/+/, '') : '',
+          typeof manifestBackend?.entry === 'string' ? manifestBackend.entry.trim().replace(/^\/+/, '') : '',
+        ].filter(Boolean);
+        const retainedMatch = candidates.find((c) => c in out);
+        if (retainedMatch) {
+          mainHtmlPath = retainedMatch;
+        } else if (candidates.length > 0 && (hasContainerBackend || appRuntime !== null)) {
+          mainHtmlPath = candidates[0];
+        }
+      }
+    }
     const existingConfig =
       baseManifest.config && typeof baseManifest.config === 'object' && !Array.isArray(baseManifest.config)
         ? (baseManifest.config as Record<string, unknown>)
@@ -572,7 +598,13 @@ export function LivePreview({ beside = false }: LivePreviewProps) {
     });
     const permJson = buildPermissionJson(permissions);
     if (permJson) out['permission.json'] = permJson;
-    return { files: out, entry: mainHtmlPath };
+    const entryVal = out[mainHtmlPath];
+    const hasRuntimeEntry =
+      (typeof entryVal === 'string' && entryVal.trim().length > 0) ||
+      (entryVal instanceof Uint8Array && entryVal.byteLength > 0) ||
+      hasContainerBackend ||
+      appRuntime !== null;
+    return { files: out, entry: mainHtmlPath, hasRuntimeEntry };
   }, [projectFormat, uiFiles, logicFiles, previewAssets, collections, retainedSource, projectName, projectVersion, pythonPackages, permissions]);
 
   // Get source - prioritize ui/main.ui for stable preview behavior.
@@ -710,8 +742,8 @@ export function LivePreview({ beside = false }: LivePreviewProps) {
         <div style={styles.error} role="alert">
           <div style={{ fontWeight: 600, marginBottom: 6 }}>The preview could not start</div>
           {error}
-          {missing && (
-            <div style={{ marginTop: 12 }}>
+          <div style={{ marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {missing && (
               <button
                 type="button"
                 className="bl-btn bl-btn-sm bl-btn-primary"
@@ -720,13 +752,24 @@ export function LivePreview({ beside = false }: LivePreviewProps) {
               >
                 Enable {missing}
               </button>
-            </div>
-          )}
+            )}
+            <button
+              type="button"
+              className="bl-btn bl-btn-sm"
+              onClick={() => {
+                setError(null);
+                setRun((n) => n + 1);
+              }}
+              data-action="retry-preview"
+            >
+              Retry preview
+            </button>
+          </div>
         </div>
       );
     }
 
-    if (!source.trim()) {
+    if (!source.trim() && !(projectFormat === 'web' && webHasRuntimeEntry)) {
       return (
         <div style={styles.emptyState}>
           <div>

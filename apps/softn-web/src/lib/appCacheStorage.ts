@@ -386,11 +386,17 @@ const CONTAINER_IDB_VERSION = 2;
  * in `onupgradeneeded` so clearing or backing up an app before any container has
  * run can never leave behind a version-1 database with zero object stores.
  */
-function openContainerStoreDb(name: string, storeName: string, version = CONTAINER_IDB_VERSION, retried = false): Promise<IDBDatabase | null> {
+function openContainerStoreDb(
+  name: string,
+  storeName: string,
+  version = CONTAINER_IDB_VERSION,
+  retried = false,
+  strict = false
+): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined' || typeof indexedDB.open !== 'function') {
     return Promise.resolve(null);
   }
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     try {
       const req = indexedDB.open(name, version);
       req.onupgradeneeded = () => {
@@ -399,8 +405,14 @@ function openContainerStoreDb(name: string, storeName: string, version = CONTAIN
           db.createObjectStore(storeName);
         }
       };
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
+      req.onerror = () => {
+        if (strict) reject(req.error ?? new Error(`IndexedDB open failed for ${name}`));
+        else resolve(null);
+      };
+      req.onblocked = () => {
+        if (strict) reject(new Error(`IndexedDB open blocked for ${name}`));
+        else resolve(null);
+      };
       req.onsuccess = () => {
         const db = req.result;
         db.onversionchange = () => {
@@ -410,16 +422,18 @@ function openContainerStoreDb(name: string, storeName: string, version = CONTAIN
           const nextVersion = (typeof db.version === 'number' && db.version >= 1 ? db.version : version) + 1;
           try { db.close(); } catch { /* ignore */ }
           if (!retried) {
-            void openContainerStoreDb(name, storeName, nextVersion, true).then(resolve);
+            void openContainerStoreDb(name, storeName, nextVersion, true, strict).then(resolve, reject);
             return;
           }
-          resolve(null);
+          if (strict) reject(new Error(`IndexedDB object store "${storeName}" missing in ${name}`));
+          else resolve(null);
           return;
         }
         resolve(db);
       };
-    } catch {
-      resolve(null);
+    } catch (err) {
+      if (strict) reject(err);
+      else resolve(null);
     }
   });
 }
@@ -527,14 +541,18 @@ function syncKeysForOrigin(origin: string): string[] {
   return keys;
 }
 
-function readContainerIndexedDb(prefix: string): Promise<{
+function readContainerIndexedDb(
+  prefix: string,
+  options: { strict?: boolean } = {}
+): Promise<{
   session?: unknown;
   blobs: Array<[IDBValidKey, unknown]>;
   idbParts: Array<[IDBValidKey, unknown]>;
 }> {
-  const readSession = openContainerStoreDb('softn-container-session', 'sessions').then(
+  const strict = options.strict === true;
+  const readSession = openContainerStoreDb('softn-container-session', 'sessions', CONTAINER_IDB_VERSION, false, strict).then(
     (db) =>
-      new Promise<unknown>((resolve) => {
+      new Promise<unknown>((resolve, reject) => {
         if (!db) {
           resolve(undefined);
           return;
@@ -548,17 +566,19 @@ function readContainerIndexedDb(prefix: string): Promise<{
           };
           getReq.onerror = () => {
             try { db.close(); } catch { /* ignore */ }
-            resolve(undefined);
+            if (strict) reject(getReq.error ?? new Error('Failed to read container session from IndexedDB.'));
+            else resolve(undefined);
           };
-        } catch {
+        } catch (err) {
           try { db.close(); } catch { /* ignore */ }
-          resolve(undefined);
+          if (strict) reject(err);
+          else resolve(undefined);
         }
       })
   );
-  const readBlobs = openContainerStoreDb('softn-container-sqlite', 'blobs').then(
+  const readBlobs = openContainerStoreDb('softn-container-sqlite', 'blobs', CONTAINER_IDB_VERSION, false, strict).then(
     (db) =>
-      new Promise<Array<[IDBValidKey, unknown]>>((resolve) => {
+      new Promise<Array<[IDBValidKey, unknown]>>((resolve, reject) => {
         if (!db) {
           resolve([]);
           return;
@@ -569,7 +589,8 @@ function readContainerIndexedDb(prefix: string): Promise<{
           const curReq = tx.objectStore('blobs').openCursor();
           curReq.onerror = () => {
             try { db.close(); } catch { /* ignore */ }
-            resolve(found);
+            if (strict) reject(curReq.error ?? new Error('Failed to read container SQLite blobs from IndexedDB.'));
+            else resolve(found);
           };
           curReq.onsuccess = () => {
             const cur = curReq.result;
@@ -581,15 +602,16 @@ function readContainerIndexedDb(prefix: string): Promise<{
             if (String(cur.key).startsWith(prefix)) found.push([cur.key, cur.value]);
             cur.continue();
           };
-        } catch {
+        } catch (err) {
           try { db.close(); } catch { /* ignore */ }
-          resolve(found);
+          if (strict) reject(err);
+          else resolve(found);
         }
       })
   );
-  const readIdbParts = openContainerStoreDb('softn-container', 'idb').then(
+  const readIdbParts = openContainerStoreDb('softn-container', 'idb', CONTAINER_IDB_VERSION, false, strict).then(
     (db) =>
-      new Promise<Array<[IDBValidKey, unknown]>>((resolve) => {
+      new Promise<Array<[IDBValidKey, unknown]>>((resolve, reject) => {
         if (!db) {
           resolve([]);
           return;
@@ -604,7 +626,8 @@ function readContainerIndexedDb(prefix: string): Promise<{
           const curReq = tx.objectStore('idb').openCursor(range);
           curReq.onerror = () => {
             try { db.close(); } catch { /* ignore */ }
-            resolve(found);
+            if (strict) reject(curReq.error ?? new Error('Failed to read container IndexedDB entries.'));
+            else resolve(found);
           };
           curReq.onsuccess = () => {
             const cur = curReq.result;
@@ -616,9 +639,10 @@ function readContainerIndexedDb(prefix: string): Promise<{
             if (Array.isArray(cur.key) && cur.key[0] === prefix) found.push([cur.key, cur.value]);
             cur.continue();
           };
-        } catch {
+        } catch (err) {
           try { db.close(); } catch { /* ignore */ }
-          resolve(found);
+          if (strict) reject(err);
+          else resolve(found);
         }
       })
   );
@@ -696,7 +720,10 @@ async function writeContainerIndexedDb(
 }
 
 /** Capture an app's localStorage and container IndexedDB state before removal so Undo can restore it. */
-export async function captureAppStorageBackup(origin: string | undefined): Promise<AppStorageBackup | null> {
+export async function captureAppStorageBackup(
+  origin: string | undefined,
+  options: { strict?: boolean } = {}
+): Promise<AppStorageBackup | null> {
   if (!origin) return null;
   const localEntries: Array<[string, string]> = [];
   const seen = new Set<string>();
@@ -715,10 +742,11 @@ export async function captureAppStorageBackup(origin: string | undefined): Promi
       const value = localStorage.getItem(key);
       if (value !== null) localEntries.push([key, value]);
     }
-  } catch {
+  } catch (err) {
+    if (options.strict) throw err;
     // Storage unavailable; return what we have.
   }
-  const idb = await readContainerIndexedDb(containerStoragePrefix(origin));
+  const idb = await readContainerIndexedDb(containerStoragePrefix(origin), options);
   return {
     origin,
     localEntries,

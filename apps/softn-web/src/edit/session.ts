@@ -418,74 +418,114 @@ export class EditSession {
   static async open(host: EditHost, tabId: string, options: EditSessionOptions = {}): Promise<EditSession | null> {
     const tab = host.tab(tabId);
     if (!tab?.appId || !tab.bundleData || !tab.textFiles) return null;
+    const prevOnTab = newest.get(host)?.get(tabId);
     const session = new EditSession(host, tabId, options);
-    // Named as the open named them (lib/openBundle.ts): a bundle zipped as its
-    // folder is opened as the folder's contents. Read with the folder's name
-    // on each, every file was a change before anything was typed.
-    const archive = readZip(tab.bundleData);
-    const zip = unwrapContainerZipEntries(archive.textFiles, archive.binaryFiles);
-    // Each text file is read by name. One that is damaged where it lies in
-    // the bundle fails the read that asks for it and no other: the app runs
-    // without ever asking, and the editor lists it by name, unopened.
-    const damaged = new Set<string>();
-    const read = (from: ReadonlyMap<string, string>): Map<string, string> => {
-      const texts = new Map<string, string>();
-      for (const path of from.keys()) {
-        try {
-          const text = from.get(path);
-          if (text !== undefined) texts.set(path, text);
-        } catch {
-          damaged.add(path);
+    try {
+      // Named as the open named them (lib/openBundle.ts): a bundle zipped as its
+      // folder is opened as the folder's contents. Read with the folder's name
+      // on each, every file was a change before anything was typed.
+      const archive = readZip(tab.bundleData);
+      try {
+        const zip = unwrapContainerZipEntries(archive.textFiles, archive.binaryFiles);
+        const folder = zip.unwrappedPrefix ?? '';
+        // Nested `.softn` sub-bundles carry a PK ZIP header and must be treated as binary
+        // assets (matching edit/bundle.ts), never opened as editable UTF-8 text.
+        const nestedBinarySoftn = new Set<string>();
+        for (const path of zip.textFiles.keys()) {
+          if (!path.toLowerCase().endsWith('.softn')) continue;
+          try {
+            const raw = archive.archive.read(folder + path);
+            if (
+              raw &&
+              raw.byteLength >= 4 &&
+              raw[0] === 0x50 &&
+              raw[1] === 0x4b &&
+              ((raw[2] === 0x03 && raw[3] === 0x04) || (raw[2] === 0x05 && raw[3] === 0x06))
+            ) {
+              nestedBinarySoftn.add(path);
+            }
+          } catch {
+            // Damaged entries are recorded below when reading text.
+          }
         }
+        // Each text file is read by name. One that is damaged where it lies in
+        // the bundle fails the read that asks for it and no other: the app runs
+        // without ever asking, and the editor lists it by name, unopened.
+        const damaged = new Set<string>();
+        const read = (from: ReadonlyMap<string, string>): Map<string, string> => {
+          const texts = new Map<string, string>();
+          for (const path of from.keys()) {
+            if (nestedBinarySoftn.has(path)) continue;
+            try {
+              const text = from.get(path);
+              if (text !== undefined) texts.set(path, text);
+            } catch {
+              damaged.add(path);
+            }
+          }
+          return texts;
+        };
+        session.base = read(zip.textFiles);
+        session.good = read(tab.textFiles);
+        session.damaged = [...damaged].sort();
+        session.binaries = [...new Set([...zip.binaryFiles.keys(), ...nestedBinarySoftn, ...session.damaged])].sort();
+      } finally {
+        archive.binaryFiles.release();
       }
-      return texts;
-    };
-    session.base = read(zip.textFiles);
-    session.good = read(tab.textFiles);
-    session.damaged = [...damaged].sort();
-    session.binaries = [...zip.binaryFiles.keys(), ...session.damaged].sort();
-    zip.binaryFiles.release();
-    for (const [path, text] of session.good) session.files.set(path, text);
-    // What is kept beside the app, and of it what this editor is offered:
-    // the draft, with the text a tab set aside while a question waited (this
-    // page's own, or that of a page that is gone) laid over what was typed.
-    const kept = await session.store.readDraft(tab.appId);
-    const offer = kept ? offeredTo(kept, session.writer) : null;
-    const draft = offer?.draft ?? null;
-    if (draft && tab.mine === false) {
-      // Theirs once, and someone else's now: the app has since been opened
-      // from the directory or by a link. Nothing is laid over such an open.
-      // The changes are still the person's, and are offered (`bringEarlier`).
-      if (changesWhatRuns(draft) || Object.keys(draft.typed ?? {}).length > 0) {
-        session.stranded = draft;
-        session.strandedName = nameOf(session.base.get('manifest.json'));
+      for (const [path, text] of session.good) session.files.set(path, text);
+      // What is kept beside the app, and of it what this editor is offered:
+      // the draft, with the text a tab set aside while a question waited (this
+      // page's own, or that of a page that is gone) laid over what was typed.
+      const kept = await session.store.readDraft(tab.appId);
+      const offer = kept ? offeredTo(kept, session.writer) : null;
+      const draft = offer?.draft ?? null;
+      if (draft && tab.mine === false) {
+        // Theirs once, and someone else's now: the app has since been opened
+        // from the directory or by a link. Nothing is laid over such an open.
+        // The changes are still the person's, and are offered (`bringEarlier`).
+        if (changesWhatRuns(draft) || Object.keys(draft.typed ?? {}).length > 0) {
+          session.stranded = draft;
+          session.strandedName = nameOf(session.base.get('manifest.json'));
+        }
+      } else if (draft) {
+        session.seenAt = draft.at;
+        // The files as they were last kept: what runs, where the app opened
+        // with it; what was kept and is not running (the app did not open with
+        // it, or another tab has changed it since this one opened), which is
+        // shown and handed to the app again; and what was typed and never shown.
+        session.files.clear();
+        for (const [path, text] of shownBy(session.base, draft)) session.files.set(path, text);
+        if (offer?.from !== undefined && offer.from !== session.writer) session.adopted = offer.from;
       }
-    } else if (draft) {
-      session.seenAt = draft.at;
-      // The files as they were last kept: what runs, where the app opened
-      // with it; what was kept and is not running (the app did not open with
-      // it, or another tab has changed it since this one opened), which is
-      // shown and handed to the app again; and what was typed and never shown.
-      session.files.clear();
-      for (const [path, text] of shownBy(session.base, draft)) session.files.set(path, text);
-      if (offer?.from !== undefined && offer.from !== session.writer) session.adopted = offer.from;
+      // What this editor knows of the draft proper, which is what a later
+      // change is told apart from: the set-aside text is not part of it, so it
+      // still counts as typed here, and is set aside again with what follows.
+      session.seen = kept && draft && tab.mine !== false ? shownBy(session.base, kept) : new Map(session.files);
+      const aside = draft && tab.mine !== false ? Object.keys(draft.aside ?? {}) : [];
+      if (kept && aside.length > 0) {
+        // Put away last time with a choice unmade: another tab had changed
+        // these files too. What was typed here is shown; the other tab's text
+        // for them is what is kept as running, and the question is asked again.
+        session.undecided = new Set(aside);
+        session.theirs = kept;
+        session.status = session.elsewhere();
+      } else if (!sameFiles(session.files, session.good)) {
+        session.schedule(0);
+      }
+      return session;
+    } catch (err) {
+      const onTabs = newest.get(host);
+      if (onTabs?.get(tabId) === session) {
+        if (prevOnTab) onTabs.set(tabId, prevOnTab);
+        else onTabs.delete(tabId);
+      }
+      try {
+        await session.close();
+      } catch {
+        // ensure failed open never masks the root error
+      }
+      throw err;
     }
-    // What this editor knows of the draft proper, which is what a later
-    // change is told apart from: the set-aside text is not part of it, so it
-    // still counts as typed here, and is set aside again with what follows.
-    session.seen = kept && draft && tab.mine !== false ? shownBy(session.base, kept) : new Map(session.files);
-    const aside = draft && tab.mine !== false ? Object.keys(draft.aside ?? {}) : [];
-    if (kept && aside.length > 0) {
-      // Put away last time with a choice unmade: another tab had changed
-      // these files too. What was typed here is shown; the other tab's text
-      // for them is what is kept as running, and the question is asked again.
-      session.undecided = new Set(aside);
-      session.theirs = kept;
-      session.status = session.elsewhere();
-    } else if (!sameFiles(session.files, session.good)) {
-      session.schedule(0);
-    }
-    return session;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -650,6 +690,9 @@ export class EditSession {
   /** Add a text file. Answers what is wrong with the name, or null when it was added. */
   add(path: string, text = ''): string | null {
     const name = path.trim().replace(/\\/g, '/');
+    if (new TextEncoder().encode(name).byteLength > 1024) {
+      return 'That file path is too long (1024 bytes at most).';
+    }
     if (!/^[A-Za-z0-9_][A-Za-z0-9_. -]*(?:\/[A-Za-z0-9_][A-Za-z0-9_. -]*)*$/.test(name) || name.split('/').some((part) => part.endsWith('.'))) {
       return 'Name it with letters, digits, dashes and dots, folders divided by /.';
     }
@@ -657,7 +700,13 @@ export class EditSession {
     // own rule: `..` anywhere in a name. A file under such a name would run
     // today and be missing from what is downloaded, copied or published.
     if (isUnsafeEntryName(name)) return 'A name cannot have two dots together. A file named so is left out when the app is next opened.';
-    if (this.files.has(name) || this.binaries.includes(name)) return `The app already has ${name}.`;
+    const lowerName = name.toLowerCase();
+    for (const existing of this.files.keys()) {
+      if (existing.toLowerCase() === lowerName) return `The app already has ${existing}.`;
+    }
+    for (const existing of this.binaries) {
+      if (existing.toLowerCase() === lowerName) return `The app already has ${existing}.`;
+    }
     const sort = classifyAsset(name);
     if (sort.binary) {
       // An ending the runtime does not know (.csv, .mjs, .ts) is text

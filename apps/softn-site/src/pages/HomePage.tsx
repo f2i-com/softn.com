@@ -7,6 +7,7 @@ import { CategoriesNotice, CategoryChips } from '../components/directory/Control
 import { LearnDocs } from '../components/LearnDocs';
 import { StartWays } from '../components/home/StartWays';
 import { OfflineExamples } from '../components/home/OfflineExamples';
+import { FlashShowcase } from '../components/home/FlashShowcase';
 import { HowItWorks } from '../components/home/HowItWorks';
 import { WhyDifferent } from '../components/home/WhyDifferent';
 import { ForDevelopers } from '../components/home/ForDevelopers';
@@ -178,6 +179,18 @@ export function HomePage({
                       <span className="blueprint-chip blueprint-chip-mint">Python</span>
                     </div>
                   </div>
+                  <div className="blueprint-layer blueprint-layer-ext">
+                    <div className="blueprint-layer-head">
+                      <span className="blueprint-layer-tag blueprint-layer-tag-coral">Embeds &amp; Runtimes</span>
+                      <span className="blueprint-layer-meta">Optional signed Workers</span>
+                    </div>
+                    <div className="blueprint-chips">
+                      <span className="blueprint-chip blueprint-chip-code">Flash .swf</span>
+                      <span className="blueprint-chip">.NET / VB6</span>
+                      <span className="blueprint-chip">Android .apk</span>
+                      <span className="blueprint-chip">iOS exp.</span>
+                    </div>
+                  </div>
                   <div className="blueprint-layer blueprint-layer-db">
                     <div className="blueprint-layer-head">
                       <span className="blueprint-layer-tag">SQLite 3</span>
@@ -186,7 +199,7 @@ export function HomePage({
                   </div>
                 </div>
                 <div className="blueprint-foot">
-                  <span>Open in browser or host multi-user</span>
+                  <a className="blueprint-foot-try" href="#flash-showcase">Try Flash demos →</a>
                   <div className="blueprint-foot-links">
                     <a href={STUDIO_HREF}>Studio <span aria-hidden="true">↗</span></a>
                     <a href={BUILDER_HREF}>Builder <span aria-hidden="true">↗</span></a>
@@ -210,7 +223,7 @@ export function HomePage({
               </div>
               <h2>React, Vue, or plain HTML</h2>
               <p>
-                Run standard HTML5, CSS, TypeScript, React, Vue, Preact, or Three.js inside an isolated WebAssembly Worker + Shadow DOM — zero ambient access to the host page or browser secrets.
+                Run standard HTML5, CSS, TypeScript, React, Vue, Preact, or Three.js inside an isolated WebAssembly Worker + Shadow DOM — and nest other <code>.softn</code> apps or embedded binaries like <code>.swf</code> games cleanly inside a page with zero ambient host access.
               </p>
             </article>
             <article className="hero-sandbox-card">
@@ -231,6 +244,25 @@ export function HomePage({
             </article>
             <article className="hero-sandbox-card">
               <div className="hero-sandbox-head">
+                <span className="hero-sandbox-icon hero-sandbox-icon-coral" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="2.5" y="4.5" width="13" height="10" rx="2" />
+                    <rect x="8.5" y="9.5" width="13" height="10" rx="2" />
+                  </svg>
+                </span>
+                <span className="hero-sandbox-badge hero-sandbox-badge-coral">Nested &amp; Extensions</span>
+                <span className="hero-sandbox-num" aria-hidden="true">03</span>
+              </div>
+              <h2>Embed Flash &amp; nested apps</h2>
+              <p>
+                Nest multiple <code>.swf</code> games, Office workbooks, BI dashboards, or <code>.softn</code> apps inside
+                one web container — sharing signed <code>zipp-flash</code>, .NET, Office, BI, Android, or experimental iOS
+                Worker runtimes.{' '}
+                <a href="#flash-showcase">Try Flash Arcade live</a>.
+              </p>
+            </article>
+            <article className="hero-sandbox-card">
+              <div className="hero-sandbox-head">
                 <span className="hero-sandbox-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M12 3 4.5 6.5V12c0 5 3.3 8.4 7.5 9.5 4.2-1.1 7.5-4.5 7.5-9.5V6.5z" />
@@ -238,7 +270,7 @@ export function HomePage({
                   </svg>
                 </span>
                 <span className="hero-sandbox-badge">Flexible Hosting</span>
-                <span className="hero-sandbox-num" aria-hidden="true">03</span>
+                <span className="hero-sandbox-num" aria-hidden="true">04</span>
               </div>
               <h2>Browser-only or SoftN-hosted</h2>
               <p>
@@ -250,12 +282,14 @@ export function HomePage({
           <ul className="hero-facts" aria-label="Before you start">
             <li>React, Vue, HTML/JS, TS &amp; optional .ui frontends</li>
             <li>PHP (Slim 4), JS/TS, Rust &amp; Python + SQLite in ZIPP</li>
+            <li>Optional signed ZIPP runtimes for .NET/VB6, Flash, Android &amp; experimental iOS</li>
             <li>Runs locally in IndexedDB — or scales multi-user in ZIPP safe-sandbox</li>
           </ul>
         </div>
       </header>
 
       <OfflineExamples />
+      <FlashShowcase />
 
       <section className="band band-featured" id="directory">
         <div className="wrap">

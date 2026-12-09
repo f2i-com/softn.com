@@ -127,7 +127,7 @@ if (process.platform !== 'win32' && !env.PHP_CLI_SERVER_WORKERS) env.PHP_CLI_SER
 // before the API's own 32 MB check ever sees them.
 const phpIniArgs = [
   '-d', 'upload_max_filesize=64M',
-  '-d', 'post_max_size=64M',
+  '-d', 'post_max_size=100M',
   '-d', 'memory_limit=256M',
   '-d', 'display_errors=0',
   '-d', 'log_errors=1',
@@ -136,6 +136,10 @@ const phpIniArgs = [
 const server = spawn('php', [...phpIniArgs, '-S', `${host}:${port}`, '-t', root, path.join(root, 'api/router.php')], {
   env,
   stdio: ['ignore', 'pipe', 'pipe'],
+});
+server.on('error', (err) => {
+  process.stderr.write(`php  spawn error: ${err.message}\n`);
+  shutdown(1);
 });
 
 // The built-in server logs every request on stderr. Only PHP's own
@@ -162,7 +166,7 @@ let shuttingDown = false;
 function cleanup() {
   if (shuttingDown) return;
   shuttingDown = true;
-  if (server.exitCode === null) {
+  if (server.exitCode === null && server.pid) {
     if (process.platform === 'win32') {
       // No signal to deliver on Windows; taskkill is the hard stop, done
       // synchronously so the exit cannot outrun it.
@@ -171,7 +175,13 @@ function cleanup() {
       server.kill();
     }
   }
-  if (!keepData) fs.rmSync(dataDir, { recursive: true, force: true });
+  if (!keepData) {
+    try {
+      fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      /* ignore cleanup contention on exit */
+    }
+  }
 }
 function shutdown(code) {
   cleanup();

@@ -174,6 +174,22 @@ pub struct SeedNode {
     pub children: Vec<SeedNode>,
 }
 
+const MAX_HTML_DEPTH: usize = 256;
+
+impl Drop for SeedNode {
+    fn drop(&mut self) {
+        if self.children.is_empty() {
+            return;
+        }
+        let mut pending = std::mem::take(&mut self.children);
+        while let Some(mut child) = pending.pop() {
+            if !child.children.is_empty() {
+                pending.extend(std::mem::take(&mut child.children));
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreparedDocument {
@@ -878,7 +894,7 @@ pub fn prepare_html_document(
                     text: None,
                     children: Vec::new(),
                 };
-                if self_closing {
+                if self_closing || stack.len() >= MAX_HTML_DEPTH {
                     push_node(node, &mut stack, &mut body_children);
                 } else {
                     stack.push(OpenFrame {
@@ -1039,7 +1055,8 @@ impl DomValidatorState {
     }
 
     fn record_seed_nodes(&mut self, nodes: &[SeedNode]) {
-        for n in nodes {
+        let mut stack: Vec<&SeedNode> = nodes.iter().collect();
+        while let Some(n) = stack.pop() {
             if let Some(ref tag) = n.tag {
                 let id = n.id as i64;
                 if tag == "style" {
@@ -1048,7 +1065,7 @@ impl DomValidatorState {
                 self.node_tags.insert(id, tag.clone());
             }
             if !n.children.is_empty() {
-                self.record_seed_nodes(&n.children);
+                stack.extend(n.children.iter());
             }
         }
     }

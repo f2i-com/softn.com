@@ -12,7 +12,7 @@
       background: #020617;
       color: #f8fafc;
     }
-    body { max-width: 1280px; margin: 0 auto; padding: 28px 20px; }
+    body { max-width: 1320px; margin: 0 auto; padding: 28px 20px; }
     h1 { margin: 0 0 6px; font-size: 1.65rem; }
     p.sub { margin: 0 0 24px; color: #94a3b8; font-size: 0.95rem; }
     .grid {
@@ -37,7 +37,10 @@
       color: #94a3b8;
       display: flex;
       justify-content: space-between;
+      align-items: center;
+      gap: 10px;
     }
+    .frame-bar span:last-child { white-space: nowrap; }
     softn-app { flex: 1; }
   </style>
 </head>
@@ -51,7 +54,7 @@
     <div class="frame">
       <div class="frame-bar">
         <span>compiled-kanban.softn (Zero-Config Vite <code>dist/</code>)</span>
-        <span>zipp-lite.wasm</span>
+        <span>zipp-javascript-lite.wasm</span>
       </div>
       <softn-app src="/bundles/compiled-kanban.softn" runtime-url="/runtime/"></softn-app>
     </div>
@@ -66,8 +69,8 @@
 
     <div class="frame">
       <div class="frame-bar">
-        <span>three-orbit.softn (1.1 KB App + Hosted Split-Realm Three.js)</span>
-        <span>zipp-lite.wasm</span>
+        <span>three-orbit.softn (~1.5 KB App + Hosted Split-Realm Three.js)</span>
+        <span>zipp-javascript-lite.wasm</span>
       </div>
       <softn-app src="/bundles/three-orbit.softn" runtime-url="/runtime/"></softn-app>
     </div>

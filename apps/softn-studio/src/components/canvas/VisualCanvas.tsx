@@ -78,9 +78,10 @@ const StudioWebContainerPreview: React.FC<{
   theme: 'light' | 'dark' | 'auto';
   declaredPermissions: unknown;
   grantedCapabilities: readonly string[];
+  extensionRuntime?: import('@softn/container').ExtensionHostOptions;
   onConsole: (level: 'log' | 'info' | 'warn' | 'error', text: string) => void;
   onError: (err: Error) => void;
-}> = ({ files, activePage, theme, declaredPermissions, grantedCapabilities, onConsole, onError }) => {
+}> = ({ files, activePage, theme, declaredPermissions, grantedCapabilities, extensionRuntime, onConsole, onError }) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<import('@softn/container/mount').SoftNContainerHandle | null>(null);
   const [bootStatus, setBootStatus] = useState<string | null>(null);
@@ -95,11 +96,16 @@ const StudioWebContainerPreview: React.FC<{
   grantedRef.current = grantedCapabilities;
   const activePageRef = useRef(activePage);
   activePageRef.current = activePage;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const extensionRuntimeRef = useRef(extensionRuntime);
+  extensionRuntimeRef.current = extensionRuntime;
 
   useEffect(() => {
     const el = hostRef.current;
     if (!el) return;
     let cancelled = false;
+    const abortController = new AbortController();
     setBootStatus('Starting container…');
 
     void (async () => {
@@ -108,17 +114,26 @@ const StudioWebContainerPreview: React.FC<{
         if (cancelled) return;
         const mounted = await mountSoftNContainer(el, {
           source,
+          signal: abortController.signal,
           // The build's own folder and core's engine for the Python tiers.
           ...hostedContainerOptions(),
-          theme,
+          theme: themeRef.current,
           persistStorage: false,
+          extensionRuntime: {
+            hostKind: 'softn',
+            usageMode: 'personal-noncommercial',
+            requireLicenseAcceptance: false,
+            ...(extensionRuntimeRef.current ?? {}),
+          },
           // Studio asks; what was allowed in this preview is in place before the app's
           // first script runs.
           permissionMode: 'deny',
           initialGrantedCapabilities: grantedRef.current as import('@softn/bundle-format/capabilities').Capability[],
           permissionsOverride: (declaredPermissions ?? undefined) as import('@softn/container/mount').ContainerPermissions | undefined,
           onStatus: (status) => {
-            if (!cancelled) setBootStatus(status.phase === 'ready' ? null : status.message || null);
+            if (!cancelled) {
+              setBootStatus(status.phase === 'ready' || status.phase === 'awaiting-license' ? null : status.message || null);
+            }
           },
           onConsole: (level, text) => { if (!cancelled) onConsoleRef.current(level, text); },
           onError: (err) => { if (!cancelled) onErrorRef.current(err); },
@@ -130,6 +145,7 @@ const StudioWebContainerPreview: React.FC<{
         handleRef.current = mounted;
         setBootStatus(null);
         mounted.setGrantedCapabilities(grantedRef.current as import('@softn/bundle-format/capabilities').Capability[]);
+        mounted.setTheme?.(themeRef.current);
         const initialPage = activePageRef.current;
         if (initialPage && initialPage !== mounted.manifest.main && /\.html?$/i.test(initialPage)) {
           await mounted.navigate(initialPage).catch(() => undefined);
@@ -144,10 +160,15 @@ const StudioWebContainerPreview: React.FC<{
 
     return () => {
       cancelled = true;
+      abortController.abort();
       handleRef.current?.dispose();
       handleRef.current = null;
     };
-  }, [vfsSource, theme, declaredPermissions]);
+  }, [vfsSource, declaredPermissions]);
+
+  useEffect(() => {
+    handleRef.current?.setTheme?.(theme);
+  }, [theme]);
 
   useEffect(() => {
     handleRef.current?.setGrantedCapabilities(grantedCapabilities as import('@softn/bundle-format/capabilities').Capability[]);
@@ -581,7 +602,8 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
     return pageScriptToEdit(activeVFSFile, previewFileContent, files);
   }, [isV2Container, isSoftNUIFile, activeVFSFile, previewFileContent, files]);
   const webEntry = isV2Container ? getBundleEntryPath(files) : null;
-  const previewWebApp = webEntry && /\.html?$/i.test(webEntry) ? () => {
+  const isContainerEntry = Boolean(isV2Container && activeVFSFile && webEntry && activeVFSFile === webEntry);
+  const previewWebApp = webEntry ? () => {
     if (!confirmShowing(webEntry)) return;
     setActiveFilePath(webEntry);
     setViewMode('preview');
@@ -809,7 +831,7 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   }, []);
   /** The app is mounted and its logic can run, whether the frame shows it or its code. */
   const appMounted = Boolean(!isV2Container && isSoftNUIFile && softNSource && PreviewComponent);
-  const containerMounted = Boolean(isV2Container && isSoftNUIFile && previewFileContent !== null);
+  const containerMounted = Boolean(isV2Container && ((isSoftNUIFile && previewFileContent !== null) || isContainerEntry));
 
   // One run of the app: this source, since this start. A stop belongs to the run it happened
   // in, so a changed file or a restart is a new run with nothing stopped, and a late line from
@@ -963,26 +985,11 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
 
   const renderPreviewContent = () => {
     if (orphanedDraft) return <FileEditor path={orphanedDraft} onClose={() => {}} />;
-    if (showsAsMedia && activeVFSFile && activeContent !== null) {
-      return <MediaView key={activeVFSFile} path={activeVFSFile} content={activeContent} />;
-    }
 
-    if (previewFileContent === null) {
-      return (
-        <div style={{ ...styles.previewContent, background: 'var(--studio-bg)' }}>
-          <div style={styles.previewPlaceholder}>
-            <Icon name="eye" size={32} color="var(--studio-border-strong)" />
-            <span style={{ fontSize: 13, color: 'var(--studio-text-dim)', marginTop: 8 }}>
-              {files.size} file{files.size !== 1 ? 's' : ''} loaded — select a file to preview
-            </span>
-          </div>
-        </div>
-      );
-    }
-
-    const codeView = activeVFSFile ? <CodeFile path={activeVFSFile} source={previewFileContent} onPreview={previewWebApp} /> : null;
-
-    if (isV2Container && isSoftNUIFile) {
+    if (isV2Container && (isContainerEntry || (isSoftNUIFile && previewFileContent !== null))) {
+      const codeView = activeVFSFile && previewFileContent !== null
+        ? <CodeFile path={activeVFSFile} source={previewFileContent} onPreview={previewWebApp} />
+        : null;
       const requested = declaration.requested;
       const capabilityNote =
         requested.length > 0 ? (
@@ -1041,7 +1048,7 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
       ) : null;
       const declaredMode = declaredThemeMode(manifest);
       const containerTheme = declaredMode === 'dark' || declaredMode === 'light' ? declaredMode : 'auto';
-      const rendererStyle = showCode ? { ...styles.rendererWrap, display: 'none' } : styles.rendererWrap;
+      const rendererStyle = showCode && codeView ? { ...styles.rendererWrap, display: 'none' } : styles.rendererWrap;
       return (
         <>
           {showCode && codeView}
@@ -1068,6 +1075,25 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
         </>
       );
     }
+
+    if (showsAsMedia && activeVFSFile && activeContent !== null) {
+      return <MediaView key={activeVFSFile} path={activeVFSFile} content={activeContent} />;
+    }
+
+    if (previewFileContent === null) {
+      return (
+        <div style={{ ...styles.previewContent, background: 'var(--studio-bg)' }}>
+          <div style={styles.previewPlaceholder}>
+            <Icon name="eye" size={32} color="var(--studio-border-strong)" />
+            <span style={{ fontSize: 13, color: 'var(--studio-text-dim)', marginTop: 8 }}>
+              {files.size} file{files.size !== 1 ? 's' : ''} loaded — select a file to preview
+            </span>
+          </div>
+        </div>
+      );
+    }
+
+    const codeView = activeVFSFile ? <CodeFile path={activeVFSFile} source={previewFileContent} onPreview={previewWebApp} /> : null;
 
     // Code, for a page whose preview is not running: nothing to keep alive.
     if (showCode && !(isSoftNUIFile && softNSource && PreviewComponent) && htmlPreview === null) {

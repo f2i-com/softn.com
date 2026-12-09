@@ -74,7 +74,17 @@ export async function pickFile(gate: HostGate, call: PendingHostCall): Promise<u
   if (!gate.pressedHere()) {
     return { error: 'A file is picked when the person asks for it: call files.pickFile from a click or a key press in the app.' };
   }
-  const options = call.args[0] ? JSON.parse(call.args[0]) : {};
+  let options: { accept?: string; multiple?: boolean } = {};
+  if (call.args[0]) {
+    try {
+      const parsed = JSON.parse(call.args[0]) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        options = parsed as { accept?: string; multiple?: boolean };
+      }
+    } catch {
+      return { error: 'The file picker options are not valid JSON.' };
+    }
+  }
   return new Promise<unknown>((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -143,7 +153,10 @@ export async function saveFile(gate: HostGate, call: PendingHostCall): Promise<u
   let options: { mime?: string; base64?: boolean } = {};
   if (optionsJson) {
     try {
-      options = JSON.parse(optionsJson) as { mime?: string; base64?: boolean };
+      const parsed = JSON.parse(optionsJson) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        options = parsed as { mime?: string; base64?: boolean };
+      }
     } catch {
       return { error: 'The save options are not valid JSON.' };
     }

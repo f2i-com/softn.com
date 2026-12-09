@@ -495,15 +495,12 @@ pub fn nested_permissions(declared: &Value, outer: &Value) -> Value {
                                     return None; // malformed -> fail closed
                                 };
                                 let trimmed = s.trim();
-                                if !trimmed.is_empty() {
-                                    svcs.push(trimmed.to_string());
+                                if trimmed.is_empty() {
+                                    return None; // empty/whitespace entry -> malformed, fail closed
                                 }
+                                svcs.push(trimmed.to_string());
                             }
-                            if svcs.is_empty() {
-                                Some(None)
-                            } else {
-                                Some(Some(svcs))
-                            }
+                            Some(Some(svcs))
                         }
                         _ => None, // malformed -> fail closed
                     }
@@ -527,9 +524,15 @@ pub fn nested_permissions(declared: &Value, outer: &Value) -> Value {
                         ble_obj.insert("services".to_string(), Value::Array(inter));
                     }
                     (None, Some(o)) => {
+                        if o.is_empty() {
+                            continue;
+                        }
                         ble_obj.insert("services".to_string(), Value::Array(o.into_iter().map(Value::String).collect()));
                     }
                     (Some(a), None) => {
+                        if a.is_empty() {
+                            continue;
+                        }
                         ble_obj.insert("services".to_string(), Value::Array(a.into_iter().map(Value::String).collect()));
                     }
                     (None, None) => {}
@@ -544,15 +547,12 @@ pub fn nested_permissions(declared: &Value, outer: &Value) -> Value {
                             for item in arr {
                                 let s = item.as_str()?;
                                 let trimmed = s.trim();
-                                if !trimmed.is_empty() {
-                                    cols.push(trimmed.to_string());
+                                if trimmed.is_empty() {
+                                    return None; // empty/whitespace entry -> malformed, fail closed
                                 }
+                                cols.push(trimmed.to_string());
                             }
-                            if cols.is_empty() {
-                                Some(None)
-                            } else {
-                                Some(Some(cols))
-                            }
+                            Some(Some(cols))
                         }
                         _ => None,
                     }
@@ -576,9 +576,15 @@ pub fn nested_permissions(declared: &Value, outer: &Value) -> Value {
                         sy_obj.insert("roomCollections".to_string(), Value::Array(inter));
                     }
                     (None, Some(o)) => {
+                        if o.is_empty() {
+                            continue;
+                        }
                         sy_obj.insert("roomCollections".to_string(), Value::Array(o.into_iter().map(Value::String).collect()));
                     }
                     (Some(a), None) => {
+                        if a.is_empty() {
+                            continue;
+                        }
                         sy_obj.insert("roomCollections".to_string(), Value::Array(a.into_iter().map(Value::String).collect()));
                     }
                     (None, None) => {}

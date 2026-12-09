@@ -729,7 +729,7 @@ fn extract_top_level_declared_vars(logic: &str, include_const_and_fn: bool) -> B
                             } else if c == b'{' || c == b'[' {
                                 // Collect top-level (and nested) destructured binding identifiers
                                 // (`const { audio, a: { b = "x,y" } } = ...`, `let [x, [y]] = ...`)
-                                i = collect_destructured_bindings(logic, i, &mut vars);
+                                i = collect_destructured_bindings(logic, i, &mut vars, 0);
                                 expect_ident = false;
                                 continue;
                             } else {
@@ -799,7 +799,14 @@ fn skip_js_string_or_comment(bytes: &[u8], i: usize) -> Option<usize> {
     None
 }
 
-fn collect_destructured_bindings(logic: &str, start: usize, vars: &mut BTreeSet<String>) -> usize {
+const MAX_DESTRUCTURE_DEPTH: usize = 64;
+
+fn collect_destructured_bindings(
+    logic: &str,
+    start: usize,
+    vars: &mut BTreeSet<String>,
+    depth: usize,
+) -> usize {
     let bytes = logic.as_bytes();
     let len = bytes.len();
     if start >= len {
@@ -807,6 +814,24 @@ fn collect_destructured_bindings(logic: &str, start: usize, vars: &mut BTreeSet<
     }
     let open = bytes[start];
     let close = if open == b'{' { b'}' } else { b']' };
+    if depth >= MAX_DESTRUCTURE_DEPTH {
+        // Bound recursion on untrusted deeply nested destructuring patterns (`let [[[[...`).
+        let mut nest = 1usize;
+        let mut i = start + 1;
+        while i < len && nest > 0 {
+            if let Some(next) = skip_js_string_or_comment(bytes, i) {
+                i = next;
+                continue;
+            }
+            if bytes[i] == open {
+                nest += 1;
+            } else if bytes[i] == close {
+                nest -= 1;
+            }
+            i += 1;
+        }
+        return i;
+    }
     let mut i = start + 1;
     let mut in_key = open == b'{';
     let mut last_ident: Option<String> = None;
@@ -846,7 +871,7 @@ fn collect_destructured_bindings(logic: &str, start: usize, vars: &mut BTreeSet<
                 continue;
             }
             last_ident = None;
-            i = collect_destructured_bindings(logic, i, vars);
+            i = collect_destructured_bindings(logic, i, vars, depth + 1);
             continue;
         }
         if dc == b':' && open == b'{' && in_key {
@@ -2922,5 +2947,17 @@ let label = "ready";
             stray.diagnostics
         );
         assert!(stray.js.contains("After"), "template after stray closing tag must still compile");
+    }
+
+    #[test]
+    fn bounds_deeply_nested_destructuring_without_stack_overflow() {
+        let depth = 200;
+        let open = "[".repeat(depth);
+        let close = "]".repeat(depth);
+        let src = format!(
+            "<logic>\nlet {open}x{close} = [];\nlet ok = 1;\n</logic>\n<App><Text>{{ok}}</Text></App>"
+        );
+        let compiled = compile_legacy_ui(&src, "ui/deep.ui", None);
+        assert!(compiled.js.contains("let ok = 1;"));
     }
 }

@@ -120,6 +120,7 @@ ErrorDocument 404 /index.html
 </IfModule>
 
 <IfModule mod_mime.c>
+  AddType text/javascript .mjs
   AddType application/wasm .wasm
   AddType application/manifest+json .webmanifest
   AddType application/octet-stream .softn
@@ -160,7 +161,7 @@ ErrorDocument 404 /index.html
   </FilesMatch>
   # The web container's files keep their names from release to release and are
   # told apart by their folder, which is named by the digest of what is in it.
-  <FilesMatch "\.(?:js|wasm)(?:\.(?:br|gz))?$">
+  <FilesMatch "\.(?:js|mjs|wasm)(?:\.(?:br|gz))?$">
     Header set Cache-Control "public, max-age=31536000, immutable" "expr=%{REQUEST_URI} =~ m#/container-runtime/[0-9a-f]{12}/#"
   </FilesMatch>
   <FilesMatch "\.(?:html?|json|webmanifest|softn)(?:\.(?:br|gz))?$">
@@ -238,8 +239,8 @@ ErrorDocument 404 /index.html
 # Prefer the .br/.gz twins the build wrote, AFTER all security refusals, API
 # rewrites, and redirects above so a precompressed twin can never bypass them.
 # Brotli at the quality used here is far too slow to run per request, so the win
-# only exists if the file is already on disk: the engine alone is 7.3MB raw,
-# 2.4MB gzipped and 1.8MB brotlied. mod_deflate above still covers anything
+# only exists if the file is already on disk: the engine alone is ~7.75 MB raw,
+# ~2.4 MB gzipped and ~1.8 MB brotlied. mod_deflate above still covers anything
 # without a twin.
 #
 # AddEncoding (with RemoveType .br .gz) labels the encoding and takes the
@@ -337,7 +338,7 @@ map "$sent_http_content_type|$uri" $softn_cache_control {
     # web container's files are told apart by their folder, named by a digest.
     "~\|.*-(?:[A-Za-z0-9_-]{8}|[0-9a-f]{12})\.(?:css|js|mjs|map|wasm|woff2?|ttf|png|jpe?g|gif|webp|svg)$"
                                                                    "public, max-age=31536000, immutable";
-    "~\|.*/container-runtime/[0-9a-f]{12}/.+\.(?:js|wasm)$"        "public, max-age=31536000, immutable";
+    "~\|.*/container-runtime/[0-9a-f]{12}/.+\.(?:js|mjs|wasm)$"    "public, max-age=31536000, immutable";
 }
 
 server {
@@ -377,7 +378,7 @@ server {
     location ~ ^/api(/|$) {
         # What api/.user.ini gives PHP. nginx's own default is 1 MB, which
         # refuses most bundles and pushes before PHP hears of them.
-        client_max_body_size 64m;
+        client_max_body_size 100m;
         fastcgi_pass unix:/run/php/php-fpm.sock;
         fastcgi_param SCRIPT_FILENAME $document_root/api/index.php;
         include fastcgi_params;
@@ -459,6 +460,10 @@ server {
     # Force the MIME types that older distro mime.types files may omit.
     location ~* \.wasm$ {
         types { application/wasm wasm; }
+        try_files $uri =404;
+    }
+    location ~* \.mjs$ {
+        types { text/javascript mjs; }
         try_files $uri =404;
     }
     location ~* \.webmanifest$ {
@@ -618,7 +623,7 @@ compression rules when available.
 
 The build writes \`.br\` and \`.gz\` twins beside every compressible file.
 They exist because the quality worth having cannot be afforded per request: the
-zipp engine is 7.3MB raw, 2.4MB gzipped, and 1.8MB at the brotli quality used
+zipp engine is ~7.75 MB raw, ~2.4 MB gzipped, and ~1.8 MB at the brotli quality used
 here -- 10s to produce against 0.1s for a live-quality pass (2.1MB), which is
 why it is spent once at build time rather than per request. Serving the twin
 costs the server nothing.
@@ -671,7 +676,7 @@ the admin key.
 - \`/play/\` — the single-app shell; \`/play/<slug>\` is where an app plays
 - \`/builder/\` — visual builder
 - \`/studio/\` — AI studio
-- \`/examples/\` — the editable Vanilla JavaScript, React and Vue starters on the landing page
+- \`/examples/\` — the editable Vanilla JavaScript, React, and Vue starters plus the standalone and multi-game ZIPP-Flash demo bundles on the landing page
 - \`/shared/\` — what the site and the apps above are built into, kept once for all of them: \`/shared/assets/\` holds every script, stylesheet and font, the ZIPP engine, the QR decoder and the runtime's workers (no app has an \`assets/\` folder of its own), and \`/shared/container-runtime/\` the web container's files (its Worker and the smaller ZIPP engines it runs plain web apps on)
 ${withDemos ? '- `/demos/` — the example bundles the live site links to\n- `/softn-files/` — a page of download links for those bundles\n' : ''}- \`/docs/\` — the documentation: static pages, readable without JavaScript, with \`sitemap-docs.xml\` and \`robots.txt\` at the root
 - \`/api/\` — the directory API (PHP + SQLite) and \`/data/\` — its state, never served
@@ -780,7 +785,7 @@ function writeBundleDownloads(from) {
 
   const downloadLinks = catalogue
     .map((item) => {
-      const file = escapeHtml(item.file);
+      const file = escapeHtml(encodeURIComponent(item.file));
       const label = escapeHtml(typeof item.name === 'string' ? item.name : item.file);
       const description = escapeHtml(typeof item.description === 'string' ? item.description : 'SoftN application bundle');
       const size = `${(item.size / (1024 * 1024)).toFixed(2)} MiB`;
@@ -986,6 +991,7 @@ run(['run', 'build', '-w', '@softn/site'], {
   VITE_BUILDER_URL: '/builder',
   VITE_STUDIO_URL: '/studio',
   SOFTN_SHARED_ASSETS: SHARED_ASSETS,
+  SOFTN_SHARED_CONTAINER_RUNTIME: SHARED_CONTAINER_RUNTIME,
 });
 
 if (!outputArg) {
@@ -1022,7 +1028,7 @@ for (const app of APPS) {
   // named by the digest of what is in it, which every app above was built to
   // ask. First, while each app's scripts are still its own to read: an app
   // built to keep a folder of its own is refused here.
-  const runtime = placeSharedContainerRuntime(outDir, [...APPS, PLAY].map((app) => app.into), SHARED_CONTAINER_RUNTIME);
+  const runtime = placeSharedContainerRuntime(outDir, ['', ...[...APPS, PLAY].map((app) => app.into)], SHARED_CONTAINER_RUNTIME);
   // '' is the site's own build, at the root.
   const kept = collectSharedAssets(outDir, ['', ...[...APPS, PLAY].map((app) => app.into)], SHARED_ASSETS);
   if (!kept.names.some((name) => name.startsWith('zipp_wasm_bg-'))) throw new Error('No app shipped the ZIPP engine to share');
@@ -1172,8 +1178,8 @@ function writeDeepLinkFallbacks() {
  * Write .br and .gz twins beside everything worth compressing.
  *
  * Done at build time because the quality that makes this worthwhile cannot be
- * afforded per request: the zipp engine is 6.12MB raw, 2.05MB gzipped, 1.80MB
- * under the brotli quality a live pass can spare, and 1.52MB at quality 11.
+ * afforded per request: the zipp engine is ~7.75 MB raw (~2.4 MB gzipped and
+ * ~1.8 MB at brotli quality 11 vs. ~2.1 MB under a live pass).
  * Paying that once here is the difference between the last two figures.
  *
  * Skipped: anything already compressed, which for a .softn is the whole point —

@@ -242,7 +242,9 @@ export function Alert({
     alignItems: 'flex-start',
     gap: '0.875rem',
     padding: '1rem 1.125rem',
-    borderRadius: radiusValues[borderRadius] ?? borderRadius,
+    borderRadius: Object.prototype.hasOwnProperty.call(radiusValues, borderRadius)
+      ? radiusValues[borderRadius]
+      : borderRadius,
     transition: 'all var(--duration-fast, 150ms) var(--easing-inOut, cubic-bezier(0.16, 1, 0.3, 1))',
     boxShadow: getShadow(),
     ...alertStyles,
@@ -297,7 +299,7 @@ export function Alert({
     >
       {showIcon && (
         <span style={iconStyle} aria-hidden="true">
-          {icons[variant]}
+          {choice(icons, variant, 'info')}
         </span>
       )}
       <div style={contentStyle}>

@@ -258,9 +258,7 @@ export function RadarChart({
             }
           >
             {!interactive && (
-              <title>
-                {s.name} - {p.axis}: {p.value}
-              </title>
+              <title>{`${s.name} - ${p.axis}: ${p.value}`}</title>
             )}
           </circle>
         ))}

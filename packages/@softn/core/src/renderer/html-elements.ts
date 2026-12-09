@@ -7,7 +7,7 @@
 
 import type { ElementNode, TemplateNode } from '../parser/ast';
 import type { SoftNProps } from '../types';
-import { cssResourceReferences, rewriteCssResources, SVG_ELEMENT_NAMES } from './sanitize-html';
+import { cssResourceReferences, parseSrcSet, rewriteCssResources, SVG_ELEMENT_NAMES } from './sanitize-html';
 
 /**
  * The SVG elements a page may draw inside an `<svg>`, by their lower-case
@@ -253,14 +253,10 @@ export function showBundleFiles(
       if (typeof value !== 'string') continue;
       const kept: string[] = [];
       let changed = false;
-      for (const rawCandidate of value.split(',')) {
-        const trimmed = rawCandidate.trim();
-        if (!trimmed) continue;
-        const spaceIdx = trimmed.search(/\s/);
-        const urlPart = spaceIdx < 0 ? trimmed : trimmed.slice(0, spaceIdx);
-        const descriptor = spaceIdx < 0 ? '' : trimmed.slice(spaceIdx);
+      for (const { url: urlPart, descriptor: rawDesc } of parseSrcSet(value)) {
+        const descriptor = rawDesc ? ` ${rawDesc}` : '';
         if (!isRelativeOrRootUrl(urlPart)) {
-          kept.push(trimmed);
+          kept.push(`${urlPart}${descriptor}`);
           continue;
         }
         changed = true;

@@ -56,9 +56,15 @@ export async function readBundle(
   if (validate && !validateManifest(manifest)) {
     throw new Error('Invalid manifest.json');
   }
-  const normalizedMain = manifest.main.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+/g, '/');
-  if (validate && !zipEntries.has(normalizedMain)) {
-    throw new Error(`Bundle missing main entry: ${manifest.main}`);
+  const rawMain =
+    typeof manifest.main === 'string' && manifest.main.trim()
+      ? manifest.main.trim()
+      : manifest.applicationRuntime && typeof manifest.applicationRuntime.entry === 'string'
+        ? manifest.applicationRuntime.entry.trim()
+        : '';
+  const normalizedMain = rawMain.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+/g, '/');
+  if (validate && (!normalizedMain || !zipEntries.has(normalizedMain))) {
+    throw new Error(`Bundle missing main entry: ${rawMain}`);
   }
 
   // Create bundle structure

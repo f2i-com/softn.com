@@ -6,6 +6,12 @@
 /** Full-stack v2 Web Containers and sandboxed backends (PHP, JS/TS, Rust, Python + SQLite). */
 export const WEB_CONTAINERS_GUIDE_HREF = '/docs/web-containers/';
 
+/** Optional signed ZIPP runtime extensions (.NET/VB6, Flash SWF, Android APK, experimental iOS) & embedded apps. */
+export const RUNTIME_EXTENSIONS_GUIDE_HREF = '/docs/web-containers/#runtime-extensions';
+
+/** Nested <softn-app> embedding (including embedded .swf/.exe/.apk/.ipa apps inside a SoftN web app). */
+export const NESTED_APPS_GUIDE_HREF = '/docs/web-containers/#frames-and-nested-apps';
+
 /** Hosting and deploying SoftN apps locally or multi-user on softn-server. */
 export const HOSTING_GUIDE_HREF = '/docs/hosting/';
 

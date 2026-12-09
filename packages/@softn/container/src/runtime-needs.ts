@@ -9,8 +9,10 @@
  * page at once, by the same rules.
  */
 import { ContainerArchive } from './archive';
+import { DIRECT_EXTENSION_BINARY_RE } from './host-policy';
 import { prepareHtmlDocument } from './sanitize';
 import { selectEngineTier } from './engine-tier';
+import type { ExtensionRuntimeId } from './runtimes/types';
 import type { ZippEngineTier } from './types';
 
 declare const __SOFTN_INLINE_WORKER__: boolean | undefined;
@@ -34,6 +36,12 @@ export interface ContainerRuntimeNeeds {
   device?: boolean;
   /** Whether the app is a legacy SoftN v1 `.ui` bundle compiled on-demand by `pkg/softn_wasm_bg.wasm`. */
   legacyUi?: boolean;
+  /** Sibling proprietary ZIPP runtime extension ID required by `manifest.applicationRuntime`, if declared. */
+  applicationRuntime?: ExtensionRuntimeId;
+  /** All sibling proprietary ZIPP runtime extension IDs required (top-level or embedded inside nested apps/binaries). */
+  applicationRuntimes?: ExtensionRuntimeId[];
+  /** Optional modules required per extension runtime (e.g. `{ 'zipp-dotnet': ['vb6'], 'zipp-office': ['excel'] }`). */
+  extensionOptionalModules?: Partial<Record<ExtensionRuntimeId, string[]>>;
 }
 
 /** The `<softn-*>` elements whose code the container carries itself (ui-extensions/registry.ts). */
@@ -65,6 +73,18 @@ export async function containerRuntimeNeeds(
   const archive = await ContainerArchive.open(source instanceof ArrayBuffer ? new Uint8Array(source) : source);
   try {
     const needs: ContainerRuntimeNeeds = { tiers: [], three: false, models: false, extensions: [] };
+    if (archive.manifest.mode === 'extension' && archive.manifest.applicationRuntime) {
+      // Sibling runtime extensions use their own verified WASM pack under /runtime/extensions/
+      // and do NOT require preloading any ZIPP JavaScript VM engine tier.
+      const rtId = archive.manifest.applicationRuntime.id;
+      needs.applicationRuntime = rtId;
+      needs.applicationRuntimes = [rtId];
+      const mods = archive.manifest.applicationRuntime.optionalModules;
+      if (Array.isArray(mods) && mods.length > 0) {
+        needs.extensionOptionalModules = { [rtId]: [...mods] };
+      }
+      return needs;
+    }
     if (archive.manifest.mode === 'legacy-ui') {
       needs.legacyUi = true;
       const names = archive.names().filter((name) => archive.isFrontendPath(name));
@@ -166,6 +186,76 @@ export async function containerRuntimeNeeds(
     if (needs.three || scripts.some(([, text]) => USES_VENDORS.test(text))) workerFeatures.push('vendors');
     if (workerFeatures.length > 0) needs.workerFeatures = workerFeatures;
     if (archive.requestedCapabilities.some((cap) => DEVICE_CAPS.has(cap))) needs.device = true;
+
+    // Detect embedded sibling extension binaries (e.g. `.swf`, `.exe`, `.apk`, `.ipa`,
+    // `.xlsx`, `.accdb`, `.pbip.zip`, `.bi.json`) or nested `.softn` extension bundles inside
+    // a web app archive (such as a Flash arcade, Office portal, or analytics dashboard).
+    const NESTED_ARCHIVE = /\.(?:softn|zip)$/i;
+    const detectedRuntimes = new Set<ExtensionRuntimeId>();
+    const detectedModules: Partial<Record<ExtensionRuntimeId, Set<string>>> = {};
+    const addMod = (id: ExtensionRuntimeId, mod: string) => {
+      let set = detectedModules[id];
+      if (!set) {
+        set = new Set();
+        detectedModules[id] = set;
+      }
+      set.add(mod);
+    };
+    const binaryCandidates = names.filter((n) => DIRECT_EXTENSION_BINARY_RE.test(n)).slice(0, 64);
+    let inspectFn: ((bytes: Uint8Array, fileName?: string) => import('./runtimes/sniff').BinarySignatureInspection) | null = null;
+    const getInspector = async () => {
+      if (!inspectFn) {
+        inspectFn = (await import('./runtimes/sniff')).inspectGuestBinaryFormat;
+      }
+      return inspectFn;
+    };
+    if (binaryCandidates.length > 0) {
+      const inspect = await getInspector();
+      for (const binName of binaryCandidates) {
+        const b = archive.readBytes(binName);
+        if (!b || b.byteLength < 8) continue;
+        const info = inspect(b, binName);
+        if (info.detected && info.runtimeId && !info.encrypted) {
+          detectedRuntimes.add(info.runtimeId);
+          for (const m of info.optionalModules ?? []) addMod(info.runtimeId, m);
+        }
+      }
+    }
+    const nestedCandidates = names.filter((n) => NESTED_ARCHIVE.test(n)).slice(0, 16);
+    for (const nestName of nestedCandidates) {
+      const b = archive.readBytes(nestName);
+      if (!b || b.byteLength < 22 || b.byteLength > 64 * 1024 * 1024) continue;
+      try {
+        const child = await ContainerArchive.open(b);
+        try {
+          if (child.manifest.mode === 'extension' && child.manifest.applicationRuntime) {
+            const cid = child.manifest.applicationRuntime.id;
+            detectedRuntimes.add(cid);
+            for (const m of child.manifest.applicationRuntime.optionalModules ?? []) addMod(cid, m);
+          }
+        } finally {
+          child.dispose();
+        }
+      } catch {
+        // Non-SoftN ZIP (e.g. `.pbip.zip`, `access-bundle.zip`, `vba-project.zip`) — inspect by structural signature.
+        const inspect = await getInspector();
+        const info = inspect(b, nestName);
+        if (info.detected && info.runtimeId && !info.encrypted) {
+          detectedRuntimes.add(info.runtimeId);
+          for (const m of info.optionalModules ?? []) addMod(info.runtimeId, m);
+        }
+      }
+    }
+    if (detectedRuntimes.size > 0) {
+      needs.applicationRuntimes = [...detectedRuntimes].sort();
+      const modOut: Partial<Record<ExtensionRuntimeId, string[]>> = {};
+      for (const [k, s] of Object.entries(detectedModules)) {
+        if (s && s.size > 0) {
+          modOut[k as ExtensionRuntimeId] = [...s].sort();
+        }
+      }
+      if (Object.keys(modOut).length > 0) needs.extensionOptionalModules = modOut;
+    }
     return needs;
   } finally {
     archive.dispose();

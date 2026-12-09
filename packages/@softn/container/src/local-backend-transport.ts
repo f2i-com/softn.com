@@ -603,6 +603,14 @@ function savePersistedBlob(
         }
       }
     } finally {
+      if (entry.waiters.length > 0) {
+        const cancelled = new SqlitePersistenceError(
+          'unsaved-changes',
+          'aborted',
+          'Pending SQLite persistence write was cancelled.'
+        );
+        for (const w of entry.waiters.splice(0)) w.reject(cancelled);
+      }
       if (coalescedBlobWrites.get(key) === entry) coalescedBlobWrites.delete(key);
     }
   })();
@@ -670,6 +678,8 @@ export class LocalBackendTransport implements BackendTransport {
   >();
   private readonly wsHandlers = new Map<string, (event: BackendWsEvent) => void>();
   private readonly persistedDbSizes = new Map<string, number>();
+  private readonly lastCommittedDbSizes = new Map<string, number>();
+  private readonly persistGenerations = new Map<string, number>();
   private readonly persistedRevisions = new Map<string, number>();
   private readonly persistenceStatuses = new Map<string, SqlitePersistenceStatus>();
   private readonly pendingPersistWrites = new Map<string, Promise<SqlitePersistenceStatus>>();
@@ -677,6 +687,8 @@ export class LocalBackendTransport implements BackendTransport {
   private resolveReady!: () => void;
   private rejectReady!: (err: Error) => void;
   private isReady = false;
+  private workerFailed = false;
+  private workerError: Error | null = null;
   private disposing = false;
   private disposed = false;
   private disposeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -766,7 +778,9 @@ export class LocalBackendTransport implements BackendTransport {
         });
         w.addEventListener('error', (ev) => {
           workerFailed = true;
+          this.workerFailed = true;
           const err = new Error(ev.message || 'Backend Worker crashed');
+          this.workerError = err;
           if (!this.isReady) {
             this.rejectReady(err);
           } else {
@@ -846,7 +860,16 @@ export class LocalBackendTransport implements BackendTransport {
         maxImportBytes: options.maxImportBytes,
       });
     } catch (err) {
-      this.rejectReady(err instanceof Error ? err : new Error(String(err)));
+      this.workerFailed = true;
+      const error = err instanceof Error ? err : new Error(String(err));
+      this.workerError = error;
+      try {
+        this.worker?.terminate();
+      } catch {
+        // ignore
+      }
+      this.worker = null;
+      this.rejectReady(error);
     }
   }
 
@@ -949,7 +972,8 @@ export class LocalBackendTransport implements BackendTransport {
           return;
         }
         this.unsavedDbWarned.delete(dbKey);
-        const prevRecordedSize = this.persistedDbSizes.get(dbKey);
+        const gen = (this.persistGenerations.get(dbKey) ?? 0) + 1;
+        this.persistGenerations.set(dbKey, gen);
         this.persistedDbSizes.set(dbKey, msg.bytes.byteLength);
         const updatedAt = Date.now();
         this.setPersistenceStatus({
@@ -976,6 +1000,20 @@ export class LocalBackendTransport implements BackendTransport {
           metaKey: `${this.storagePrefix}sqlite-meta:${dbKey}`,
         }).then(
           (): SqlitePersistenceStatus => {
+            if (this.persistGenerations.get(dbKey) !== gen) {
+              return (
+                this.persistenceStatuses.get(dbKey) ?? {
+                  dbKey,
+                  state: 'saved',
+                  revision: this.persistedRevisions.get(dbKey) ?? 0,
+                  schemaVersion,
+                  byteLength: this.lastCommittedDbSizes.get(dbKey) ?? 0,
+                  updatedAt,
+                }
+              );
+            }
+            this.persistedDbSizes.set(dbKey, msg.bytes.byteLength);
+            this.lastCommittedDbSizes.set(dbKey, msg.bytes.byteLength);
             this.persistedRevisions.set(dbKey, nextRev);
             const savedStatus: SqlitePersistenceStatus = {
               dbKey,
@@ -990,16 +1028,30 @@ export class LocalBackendTransport implements BackendTransport {
             return savedStatus;
           },
           (err: unknown): SqlitePersistenceStatus => {
-            // Roll back speculative quota tracking if IndexedDB/localStorage write failed or conflicted
-            if (prevRecordedSize === undefined) this.persistedDbSizes.delete(dbKey);
-            else this.persistedDbSizes.set(dbKey, prevRecordedSize);
+            if (this.persistGenerations.get(dbKey) !== gen) {
+              return (
+                this.persistenceStatuses.get(dbKey) ?? {
+                  dbKey,
+                  state: 'unsaved-changes',
+                  revision: this.persistedRevisions.get(dbKey) ?? 0,
+                  schemaVersion,
+                  byteLength: this.lastCommittedDbSizes.get(dbKey) ?? 0,
+                  updatedAt,
+                }
+              );
+            }
+            // Roll back speculative quota tracking to the last actually committed size.
+            const committedSize = this.lastCommittedDbSizes.get(dbKey);
+            if (committedSize === undefined) this.persistedDbSizes.delete(dbKey);
+            else this.persistedDbSizes.set(dbKey, committedSize);
             const pErr = err instanceof SqlitePersistenceError ? err : null;
             const errState: SqlitePersistenceState = pErr ? pErr.state : isQuotaError(err) ? 'storage-limit-reached' : 'unsaved-changes';
             const message = err instanceof Error ? err.message : String(err);
+            const currentRev = this.persistedRevisions.get(dbKey) ?? 0;
             const failedStatus: SqlitePersistenceStatus = {
               dbKey,
               state: errState,
-              revision: prevRev,
+              revision: currentRev,
               checksum: this.persistenceStatuses.get(dbKey)?.checksum,
               schemaVersion,
               byteLength: msg.bytes.byteLength,
@@ -1018,7 +1070,9 @@ export class LocalBackendTransport implements BackendTransport {
       case 'sqlite-remove': {
         if (!this.persistStorage) return;
         const dbKey = msg.dbKey;
+        this.persistGenerations.set(dbKey, (this.persistGenerations.get(dbKey) ?? 0) + 1);
         this.persistedDbSizes.delete(dbKey);
+        this.lastCommittedDbSizes.delete(dbKey);
         this.persistedRevisions.delete(dbKey);
         this.persistenceStatuses.delete(dbKey);
         this.unsavedDbWarned.delete(dbKey);
@@ -1104,6 +1158,7 @@ export class LocalBackendTransport implements BackendTransport {
   async fetch(req: BackendHttpRequest): Promise<BackendHttpResponse> {
     await this.ready;
     if (this.disposed || this.disposing) throw new Error('LocalBackendTransport is disposed');
+    if (this.workerFailed) throw this.workerError ?? new Error('Backend Worker crashed');
     const method = (req.method || 'GET').toUpperCase();
     if (!ALLOWED_BACKEND_METHODS.has(method)) {
       throw new Error(`Disallowed HTTP method: ${method}`);
@@ -1114,7 +1169,7 @@ export class LocalBackendTransport implements BackendTransport {
       throw new Error('Invalid local backend request path');
     }
     const reqId = this.nextReqId++;
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = Object.create(null);
     for (const [k, v] of Object.entries(req.headers ?? {})) {
       const lower = k.toLowerCase();
       // Filter forbidden/spoofed headers matching RemoteBackendTransport parity.
@@ -1202,6 +1257,7 @@ export class LocalBackendTransport implements BackendTransport {
   ): Promise<Record<string, unknown>> {
     await this.ready;
     if (this.disposed || this.disposing) throw new Error('LocalBackendTransport is disposed');
+    if (this.workerFailed) throw this.workerError ?? new Error('Backend Worker crashed');
     const reqId = this.nextReqId++;
     const payload = typeof seedJson === 'string' ? seedJson : JSON.stringify(seedJson);
     return new Promise<Record<string, unknown>>((resolve, reject) => {
@@ -1213,6 +1269,7 @@ export class LocalBackendTransport implements BackendTransport {
   async exportDatabase(dbName: string): Promise<Uint8Array | null> {
     await this.ready;
     if (this.disposed || this.disposing) return null;
+    if (this.workerFailed) throw this.workerError ?? new Error('Backend Worker crashed');
     const reqId = this.nextReqId++;
     return new Promise<Uint8Array | null>((resolve, reject) => {
       this.registerPendingRpc(reqId, (v) => resolve(v instanceof Uint8Array ? v : null), reject);
@@ -1225,7 +1282,7 @@ export class LocalBackendTransport implements BackendTransport {
     if (dbKey !== undefined) {
       return this.persistenceStatuses.get(dbKey) ?? null;
     }
-    const out: Record<string, SqlitePersistenceStatus> = {};
+    const out: Record<string, SqlitePersistenceStatus> = Object.create(null);
     for (const [k, v] of this.persistenceStatuses) out[k] = v;
     return out;
   }
@@ -1238,6 +1295,7 @@ export class LocalBackendTransport implements BackendTransport {
   async flushAndAck(target?: { dbKey?: string; handleId?: number }): Promise<SqlitePersistenceStatus> {
     await this.ready;
     if (this.disposed || this.disposing) throw new Error('LocalBackendTransport is disposed');
+    if (this.workerFailed) throw this.workerError ?? new Error('Backend Worker crashed');
     const reqId = this.nextReqId++;
     const ack = (await new Promise<{ dbKey: string | null; flushedKeys: string[] }>((resolve, reject) => {
       this.registerPendingRpc(
@@ -1303,6 +1361,7 @@ export class LocalBackendTransport implements BackendTransport {
   ): Promise<unknown> {
     await this.ready;
     if (this.disposed || this.disposing) throw new Error('LocalBackendTransport is disposed');
+    if (this.workerFailed) throw this.workerError ?? new Error('Backend Worker crashed');
     if (op === 'flush') {
       const arg0 = args[0];
       return this.flushAndAck(

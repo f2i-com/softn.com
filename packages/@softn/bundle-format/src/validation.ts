@@ -6,8 +6,8 @@
  * the runtime and directory API.
  */
 
-import { inspectBundle, inspectEntries, type BundleInspection } from './inspect';
-import { isUnsafeEntryName } from './zip';
+import { inspectBundle, inspectEntries, unwrapSingleContainerRoot, type BundleInspection } from './inspect';
+import { isUnsafeEntryName, openBundleArchive } from './zip';
 
 const FATAL_UTF8_ENCODER = new TextEncoder();
 
@@ -143,9 +143,12 @@ export function validateDatabaseConfigs(
   return { errors, warnings };
 }
 
-function extraManifestChecks(entries: ReadonlyMap<string, Uint8Array>): { errors: string[]; warnings: string[] } {
+function extraManifestChecks(rawEntries: ReadonlyMap<string, Uint8Array>): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
   const warnings: string[] = [];
+  const entries = unwrapSingleContainerRoot(
+    rawEntries instanceof Map ? rawEntries : new Map(rawEntries.entries())
+  );
   const rawManifest = entries.get('manifest.json');
   if (!rawManifest) return { errors, warnings };
   let parsed: Record<string, unknown>;
@@ -165,6 +168,17 @@ function extraManifestChecks(entries: ReadonlyMap<string, Uint8Array>): { errors
       if (!['rust', 'php', 'javascript', 'typescript', 'python'].includes(runtime)) {
         errors.push(`manifest.backend.runtime "${String(backend.runtime ?? '')}" is not supported.`);
       }
+      if (backend.root !== undefined) {
+        if (typeof backend.root !== 'string') {
+          errors.push('manifest.backend.root must be a string path.');
+        } else {
+          const cleanRoot = backend.root.replace(/\/+$/, '');
+          if (cleanRoot) {
+            const rootErr = validateBundlePath(cleanRoot);
+            if (rootErr) errors.push(`manifest.backend.root: ${rootErr}`);
+          }
+        }
+      }
       const entry = typeof backend.entry === 'string' ? backend.entry.replace(/^\/+/, '') : '';
       if (!entry) {
         errors.push('manifest.backend.entry must name a file in the bundle.');
@@ -174,6 +188,17 @@ function extraManifestChecks(entries: ReadonlyMap<string, Uint8Array>): { errors
         else if (!entries.has(entry)) {
           errors.push(`manifest.backend.entry "${entry}" is not present in the bundle.`);
         }
+      }
+    }
+  }
+  if (parsed.frontendRoot !== undefined && parsed.frontendRoot !== null) {
+    if (typeof parsed.frontendRoot !== 'string') {
+      errors.push('manifest.frontendRoot must be a string path.');
+    } else {
+      const cleanFe = parsed.frontendRoot.replace(/\/+$/, '');
+      if (cleanFe) {
+        const feErr = validateBundlePath(cleanFe);
+        if (feErr) errors.push(`manifest.frontendRoot: ${feErr}`);
       }
     }
   }
@@ -214,15 +239,58 @@ export function validateBundleEntries(
   };
 }
 
-/** Validate a compiled `.softn` ZIP byte buffer. */
+/** Validate a compiled `.softn` ZIP byte buffer (including backend and database manifest checks). */
 export function validateBundleBytes(bytes: Uint8Array): BundleValidationResult {
   const inspection = inspectBundle(bytes);
-  const errors = inspection.report.filter((l) => l.level === 'error').map((l) => l.text);
-  const warnings = inspection.report.filter((l) => l.level === 'warn').map((l) => l.text);
+  let extra = { errors: [] as string[], warnings: [] as string[] };
+  if (inspection.files > 0 && inspection.files <= 4000 && inspection.bytes <= 128 * 1024 * 1024) {
+    let archive: ReturnType<typeof openBundleArchive> | null = null;
+    try {
+      archive = openBundleArchive(bytes);
+      // Avoid double-inflating the entire ZIP: only manifest.json bytes and entry-name presence are needed.
+      const names = archive.names();
+      const empty = new Uint8Array(0);
+      const shallow = new Map<string, Uint8Array>();
+      for (const n of names) {
+        shallow.set(n, empty);
+      }
+      const unwrapped = unwrapSingleContainerRoot(shallow);
+      if (unwrapped.has('manifest.json')) {
+        const rawManifestName =
+          names.find((n) => n === 'manifest.json') ??
+          names.find((n) => n.indexOf('/') === n.lastIndexOf('/') && n.endsWith('/manifest.json'));
+        const manifestBytes = rawManifestName ? archive.read(rawManifestName) : null;
+        if (manifestBytes) {
+          shallow.set(rawManifestName!, manifestBytes);
+          extra = extraManifestChecks(shallow);
+        }
+      }
+    } catch {
+      // Archive read failure is already reported in `inspection`.
+    } finally {
+      archive?.release();
+    }
+  }
+  const errors = [
+    ...inspection.report.filter((l) => l.level === 'error').map((l) => l.text),
+    ...extra.errors,
+  ];
+  const warnings = [
+    ...inspection.report.filter((l) => l.level === 'warn').map((l) => l.text),
+    ...extra.warnings,
+  ];
   return {
     valid: errors.length === 0,
     errors,
     warnings,
-    inspection,
+    inspection: {
+      ...inspection,
+      problem: errors[0] ?? null,
+      report: [
+        ...inspection.report,
+        ...extra.errors.map((text) => ({ level: 'error' as const, text })),
+        ...extra.warnings.map((text) => ({ level: 'warn' as const, text })),
+      ],
+    },
   };
 }

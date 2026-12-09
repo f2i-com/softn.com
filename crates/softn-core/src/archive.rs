@@ -18,7 +18,7 @@ const UNSAFE_SEGMENTS: &[&str] = &["__proto__", "constructor", "prototype"];
 
 pub const MAX_ZIP_INPUT_BYTES: usize = 200 * 1024 * 1024;
 pub const MAX_ZIP_ENTRIES: usize = 10_000;
-pub const MAX_ZIP_FILE_BYTES: usize = 50 * 1024 * 1024;
+pub const MAX_ZIP_FILE_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_ZIP_TOTAL_BYTES: usize = 500 * 1024 * 1024;
 
 /// Normalize and strictly validate an archive entry path. Returns `None` for directories,

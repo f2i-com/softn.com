@@ -345,10 +345,37 @@ export function isNestedAppElement(el: unknown): el is HTMLElement {
   return typeof el === 'object' && el !== null && nestedAppElements.has(el as Element);
 }
 
+/** Direct archive-local guest binary extensions supported via `<softn-app src="...">` (verified by magic bytes before execution). */
+export const DIRECT_EXTENSION_BINARY_RE =
+  /\.(?:swf|zbc|exe|dll|apk|dex|jar|ipa|xlsx|xlsm|xlsb|xls|mdb|accdb|bas|cls|vba|pbix|pbit|bi\.json)$/i;
+
+/** Archive-local Flash binary extensions eligible for rewriting legacy `<embed>` / `<object>` tags into sandboxed `<softn-app>` containers. */
+export const FLASH_EMBED_BINARY_RE = /\.(?:swf|zbc)$/i;
+
 /**
- * The archive an app's `<softn-app src>` names: a `.softn` or `.zip` among the app's own
- * front-end files, or a container-owned `softn-artifact:<id>` handle registered by the
- * trusted host (`apps.preview()`), or null. Never an arbitrary `blob:`, `data:`, or remote URL.
+ * Resolve a legacy `<embed src>` / `<object data>` / `<param name="movie">` reference ONLY
+ * when it names a `.swf` or `.zbc` front-end file inside the app's own archive.
+ * Remote URLs and all non-Flash targets return `null` and stay stripped.
+ */
+export function flashEmbedSource(
+  value: string,
+  context: Pick<HostAttributeContext, 'archive' | 'entryPath'>
+): string | null {
+  const text = value.trim();
+  if (!text || /^[a-z][a-z0-9+.-]*:|^\/\//i.test(text)) return null;
+  const resolved = context.archive.resolveFrontendExistingPath(text.split(/[?#]/)[0], context.entryPath);
+  if (resolved === null || !FLASH_EMBED_BINARY_RE.test(resolved)) return null;
+  if (!isNestedAppFile(context.archive, resolved)) return null;
+  return `/${resolved.replace(/^\/+/, '')}`;
+}
+
+/**
+ * The archive or guest binary an app's `<softn-app src>` names: a `.softn`/`.zip` bundle,
+ * a direct archive-local extension binary (`.swf`, `.zbc`, `.exe`, `.dll`, `.apk`, `.dex`,
+ * `.jar`, `.ipa`, `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.mdb`, `.accdb`, `.bas`, `.cls`,
+ * `.vba`, `.pbix`, `.pbit`, `.bi.json` — verified by structural signature at mount time),
+ * or a container-owned `softn-artifact:<id>` handle registered by the trusted host (`apps.preview()`), or null.
+ * Never an arbitrary `blob:`, `data:`, or remote URL.
  */
 export function nestedAppSource(value: string, context: Pick<HostAttributeContext, 'archive' | 'entryPath' | 'hasArtifact'>): string | null {
   const text = value.trim();
@@ -362,7 +389,9 @@ export function nestedAppSource(value: string, context: Pick<HostAttributeContex
   }
   if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(text)) return null;
   const resolved = context.archive.resolveFrontendExistingPath(text.split(/[?#]/)[0], context.entryPath);
-  if (resolved === null || !/\.(?:softn|zip)$/i.test(resolved)) return null;
+  if (resolved === null || (!/\.(?:softn|zip)$/i.test(resolved) && !DIRECT_EXTENSION_BINARY_RE.test(resolved))) {
+    return null;
+  }
   // The name is the file's own, and reads as itself: the mount reads the archive by what
   // this answers, and a name that reads as another file's (`%73erver/x.zip`, which is
   // `server/x.zip` read once more) would be checked as one file and run as another.
@@ -435,7 +464,7 @@ const SAFE_CHART_COLOR_RE = /^(?:#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla)\([0-9.,%\s
  * but name: `mask="url(https://elsewhere/m.png)"` is fetched as the property is. Read by the
  * stylesheet's rule, which leaves a `url(#gradient)` in the same document as it is.
  */
-const PAINT_ATTRIBUTES = new Set([
+export const PAINT_ATTRIBUTES = new Set([
   'fill',
   'stroke',
   'filter',
@@ -492,7 +521,7 @@ const SRCSET_DESCRIPTOR_RE = /^(?:[1-9]\d*w|(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\
  * the picture was asked for at `…/upload/c_scale`, which is no picture. What the page is given
  * is put together again from the candidates read here, each checked, so it reads the same.
  */
-function parseSrcsetCandidates(raw: string): Array<{ url: string; descriptor: string }> {
+export function parseSrcsetCandidates(raw: string): Array<{ url: string; descriptor: string }> {
   const out: Array<{ url: string; descriptor: string }> = [];
   let i = 0;
   const n = raw.length;
@@ -541,6 +570,10 @@ export function hostAttributeValue(tag: string, name: string, value: string, con
     if (lower === 'src') return nestedAppSource(value, context);
     // Where the nested app starts: a path of its own, which it reads by its own rule.
     if (lower === 'initial-path') return /^\/[^\s\\]{0,511}$/.test(value.trim()) && !value.trim().startsWith('//') ? value.trim() : null;
+    if (lower === 'width' || lower === 'height') {
+      const dim = value.trim();
+      return /^(?:\d{1,5}(?:px|%)?)$/.test(dim) ? dim : null;
+    }
     if (!isPlainAttribute(lower)) return null;
   }
 

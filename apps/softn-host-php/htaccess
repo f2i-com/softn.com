@@ -12,8 +12,10 @@ DirectoryIndex index.html
     RedirectMatch 404 "^(?!(?:.*/)?api(?:/|$)).*/\.(?!well-known(?:/|$))"
     RedirectMatch 404 "(?i)^(?!(?:.*/)?api(?:/|$)).*(?:/config\.json|\.(?:bak|old|orig|save|sql(?:\.gz)?|(?:sqlite3?|db)(?:-wal|-shm|-journal)?|tar|tar\.gz|tgz|zip))$"
 </IfModule>
-AddType application/wasm .wasm
-AddType text/javascript .mjs
+<IfModule mod_mime.c>
+    AddType application/wasm .wasm
+    AddType text/javascript .mjs
+</IfModule>
 # The optional backend: /api/... is answered by api.php once backend/ is set
 # up, and the Authorization header reaches PHP under CGI and FastCGI. Inside
 # IfModule: without mod_rewrite the backend has no routes (/api/meta is
@@ -40,15 +42,15 @@ AddType text/javascript .mjs
     # list that origin after 'self' (and remove X-Frame-Options). Scoped away
     # from /api so Apache does not overwrite api.php's stricter default-src 'none'
     # CSP on 4xx/5xx responses.
-    Header always set Content-Security-Policy "frame-ancestors 'self'" "expr=%{REQUEST_FILENAME} !~ m#/api\.php$# && %{REQUEST_URI} !~ m#(?:^|/)api(?:/|$)#"
-    Header always set X-Frame-Options "SAMEORIGIN" "expr=%{REQUEST_FILENAME} !~ m#/api\.php$# && %{REQUEST_URI} !~ m#(?:^|/)api(?:/|$)#"
+    Header always set Content-Security-Policy "frame-ancestors 'self'" "expr=%{REQUEST_FILENAME} !~ m#/api\.php$#"
+    Header always set X-Frame-Options "SAMEORIGIN" "expr=%{REQUEST_FILENAME} !~ m#/api\.php$#"
     Header always set Referrer-Policy "strict-origin-when-cross-origin"
     # Fingerprinted build assets are immutable for a year.
-    <FilesMatch "-(?:[A-Za-z0-9_-]{8}|[0-9a-f]{12})\.(?:css|js|mjs|wasm|woff2?|ttf|png|jpe?g|gif|webp|svg)$">
+    <FilesMatch "-(?:[A-Za-z0-9_-]{8}|[0-9a-f]{12})\.(?:css|js|mjs|wasm|woff2?|ttf|png|jpe?g|gif|webp|svg)(?:\.(?:br|gz))?$">
         Header set Cache-Control "public, max-age=31536000, immutable"
     </FilesMatch>
     # Content-addressed container runtime JS/WASM assets are immutable for a year.
-    <FilesMatch "\.(?:js|wasm)(?:\.(?:br|gz))?$">
+    <FilesMatch "\.(?:js|mjs|wasm)(?:\.(?:br|gz))?$">
         Header set Cache-Control "public, max-age=31536000, immutable" "expr=%{REQUEST_URI} =~ m#/container-runtime/[0-9a-f]{12}/#"
     </FilesMatch>
     <FilesMatch "^(index\.html|runtime\.config\.json|app\.softn)$">

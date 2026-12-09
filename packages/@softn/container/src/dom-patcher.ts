@@ -10,6 +10,7 @@ import { ContainerArchive, bytesToBase64, piecesSize, piecesToBytes } from './ar
 import { blobWithin } from './capped-body';
 import { replayCanvasCommands } from './canvas-replay';
 import {
+  DIRECT_EXTENSION_BINARY_RE,
   FRAME_CREDENTIALLESS,
   FRAME_REFERRER_DEFAULT,
   MATH_NS,
@@ -20,10 +21,12 @@ import {
   MAX_NESTED_STARTS,
   MAX_TREE_NESTED_APPS,
   NESTED_START_WINDOW_MS,
+  PAINT_ATTRIBUTES,
   SVG_NS,
   canvasSide,
   createHostElement,
   emptyFrame,
+  flashEmbedSource,
   frameSandbox,
   guardFrame,
   hostAttributeValue,
@@ -35,6 +38,7 @@ import {
   isNestedAppElement,
   isTrippedFrame,
   newEmbedBudget,
+  parseSrcsetCandidates,
   type EmbedAllowance,
   type EmbedBudget,
   type FontScopeContext,
@@ -230,11 +234,23 @@ export interface DomPatcherCallbacks {
 export interface NestedRun {
   dispose(): void;
   ended: Promise<void>;
+  /** True when startup failed strictly due to transient concurrency-slot contention and should retry once a stopping session releases its slot. */
+  shouldRetry?: () => boolean;
 }
 
 /** An app nested in the page: what its box was last asked to run, if anything. */
 interface NestedApp {
-  running: { source: string; initialPath: string | undefined; live: boolean; dispose(): void } | null;
+  running: { source: string; initialPath: string | undefined; live: boolean; dispose(): void; ended?: Promise<void> } | null;
+  stopping?: Promise<void> | null;
+  budgetRetries?: number;
+}
+
+/** Deferred dynamic `<embed>`/`<object>` awaiting `src`/`data` or child `<param name="movie"|"src">`. */
+interface PendingFlashEmbed {
+  tag: 'embed' | 'object';
+  attrs: Map<string, string>;
+  childIds: number[];
+  parentId?: number;
 }
 
 /** How often the frames of a page are looked at for a document that must not be in one (guardFrame). */
@@ -245,7 +261,7 @@ export class HostDomPatcher {
   private readonly viewportEl: HTMLElement;
   private readonly docRootEl: HTMLElement;
   private readonly archive: ContainerArchive;
-  private readonly entryPath: string;
+  private entryPath: string;
   private permissions: ContainerPermissions;
   private netGranted: boolean;
   private filesGranted: boolean;
@@ -382,9 +398,20 @@ export class HostDomPatcher {
   private frameWatch: ReturnType<typeof setInterval> | null = null;
   /** The boxes the app nests other apps in. */
   private readonly nestedApps = new Map<HTMLElement, NestedApp>();
+  /** Dynamic `<embed>`/`<object>` comment placeholders waiting for a valid archive-local Flash source. */
+  private readonly pendingFlashEmbeds = new Map<number, PendingFlashEmbed>();
+  /** Dynamic `<param>` metadata used to resolve `<object><param name="movie" value="..."></object>`. */
+  private readonly pendingFlashParams = new Map<number, { name: string; value: string; parentId?: number }>();
+  /** `<softn-app>` elements rewritten from dynamic `<object>` tags so `.setAttribute('data', ...)` keeps working. */
+  private readonly rewrittenFlashObjects = new WeakSet<Element>();
+  /** Child node IDs recorded for rewritten `<object>` tags to support dynamic `<param>` updates. */
+  private readonly flashObjectChildren = new Map<number, number[]>();
+  /** Explicit `data` attribute value on rewritten `<object>` tags (takes precedence over `<param>`). */
+  private readonly rewrittenObjectData = new WeakMap<Element, string>();
   /** The nested apps of this page started and not yet gone. */
   private liveApps = 0;
   private nestedRetry: ReturnType<typeof setTimeout> | null = null;
+  private nestedRetryAt = Number.POSITIVE_INFINITY;
   private warnedEmbedLimit = false;
   /**
    * The element that had the focus when the app's document told it again (it moved, and is
@@ -446,6 +473,13 @@ export class HostDomPatcher {
     this.installResizeObserver();
   }
 
+  /** Update relative-URL resolution base after SPA `history.pushState`/`replaceState`. */
+  setEntryPath(nextEntryPath: string): void {
+    if (nextEntryPath && typeof nextEntryPath === 'string') {
+      this.entryPath = nextEntryPath;
+    }
+  }
+
   updatePermissions(permissions: ContainerPermissions, netGranted: boolean, filesGranted = this.filesGranted): void {
     const netAllowedNow = netGranted && !this.netGranted;
     const netRevokedNow = !netGranted && this.netGranted;
@@ -503,19 +537,20 @@ export class HostDomPatcher {
     this.inlineStyleCache.clear();
     for (const sheet of this.styleSheets.keys()) this.writeStyleSheet(sheet);
     for (const [el, link] of this.links) this.writeLinkedSheet(el, link);
+    const stripControls = (s: string): string =>
+      // eslint-disable-next-line no-control-regex -- match WHATWG URL ASCII control stripping
+      s.replace(/[\u0000-\u001f\u007f]+/g, '').trim();
+    const isRemoteHttpRef = (raw: string): boolean => /^(?:https?:)?\/\//i.test(stripControls(raw));
     const stripSrcsetRemote = (node: Element, attr: string): boolean => {
       const cur = node.getAttribute(attr);
       if (!cur) return false;
       const kept: string[] = [];
       let droppedAny = false;
-      for (const part of cur.split(',')) {
-        const trimmed = part.trim();
-        if (!trimmed) continue;
-        const urlTok = trimmed.split(/\s+/)[0] ?? '';
-        if (/^(?:https?:)?\/\//i.test(urlTok)) {
+      for (const { url, descriptor } of parseSrcsetCandidates(cur)) {
+        if (isRemoteHttpRef(url)) {
           droppedAny = true;
         } else {
-          kept.push(trimmed);
+          kept.push(descriptor ? `${url} ${descriptor}` : url);
         }
       }
       if (droppedAny) {
@@ -524,7 +559,6 @@ export class HostDomPatcher {
       }
       return droppedAny;
     };
-    const SVG_PAINT_RECHECK = ['fill', 'stroke', 'filter', 'mask', 'clip-path', 'marker-start', 'marker-mid', 'marker-end'];
     for (const node of this.nodes.values()) {
       if (!(node instanceof Element)) continue;
       const tag = node.localName.toLowerCase();
@@ -539,22 +573,22 @@ export class HostDomPatcher {
       if (inlineStyle) {
         this.applySafeAttribute(node, tag, 'style', inlineStyle);
       }
-      for (const paintAttr of SVG_PAINT_RECHECK) {
+      for (const paintAttr of PAINT_ATTRIBUTES) {
         const paintVal = node.getAttribute(paintAttr);
-        if (paintVal && /url\s*\(/i.test(paintVal)) {
+        if (paintVal && /\(|\\/.test(paintVal)) {
           this.applySafeAttribute(node, tag, paintAttr, paintVal);
         }
       }
       if (tag === 'image' || tag === 'feimage') {
         for (const attr of ['href', 'xlink:href']) {
           const cur = node.getAttribute(attr);
-          if (cur && /^(?:https?:)?\/\//i.test(cur.trim())) {
+          if (cur && isRemoteHttpRef(cur)) {
             node.removeAttribute(attr);
           }
         }
       } else if (tag === 'track' || (tag === 'input' && (node.getAttribute('type') ?? '').toLowerCase() === 'image')) {
         const cur = node.getAttribute('src');
-        if (cur && /^(?:https?:)?\/\//i.test(cur.trim())) {
+        if (cur && isRemoteHttpRef(cur)) {
           node.removeAttribute('src');
         }
       } else if (tag === 'link') {
@@ -566,7 +600,7 @@ export class HostDomPatcher {
           if (!cur) continue;
           if (attr === 'srcset') {
             if (stripSrcsetRemote(node, 'srcset')) strippedMedia = true;
-          } else if (/^(?:https?:)?\/\//i.test(cur.trim())) {
+          } else if (isRemoteHttpRef(cur)) {
             node.removeAttribute(attr);
             strippedMedia = true;
           }
@@ -659,6 +693,10 @@ export class HostDomPatcher {
           emptyFrame(node);
         }
       } else if (isNestedAppElement(node) && !this.nestedApps.has(node)) {
+        if (node.getAttribute('data-softn-rewritten-object') === '1') {
+          node.removeAttribute('data-softn-rewritten-object');
+          this.rewrittenFlashObjects.add(node);
+        }
         this.nestedApps.set(node, { running: null });
       }
     }
@@ -733,7 +771,111 @@ export class HostDomPatcher {
   private stopNestedApp(app: NestedApp): void {
     const running = app.running;
     app.running = null;
-    running?.dispose();
+    if (!running) return;
+    if (running.live && running.ended) {
+      app.stopping = running.ended;
+    }
+    running.dispose();
+  }
+
+  /** Resolve a Flash SWF/ZBC source for a pending dynamic `<embed>`/`<object>` or `<object>` child `<param>`s. */
+  private resolveFlashFromChildren(childIds: readonly number[]): string | null {
+    const ctx = { archive: this.archive, entryPath: this.entryPath };
+    for (const cid of childIds) {
+      const p = this.pendingFlashParams.get(cid);
+      if (p) {
+        const pname = p.name.trim().toLowerCase();
+        if ((pname === 'movie' || pname === 'src') && p.value) {
+          const resolved = flashEmbedSource(p.value, ctx);
+          if (resolved) return resolved;
+        }
+        continue;
+      }
+      const childPending = this.pendingFlashEmbeds.get(cid);
+      if (childPending && childPending.tag === 'embed') {
+        const rawSrc = childPending.attrs.get('src');
+        if (rawSrc) {
+          const resolved = flashEmbedSource(rawSrc, ctx);
+          if (resolved) return resolved;
+        }
+        continue;
+      }
+      const childNode = this.nodes.get(cid);
+      if (childNode && childNode instanceof Element && isNestedAppElement(childNode)) {
+        const rawSrc = childNode.getAttribute('src');
+        if (rawSrc) {
+          const resolved = flashEmbedSource(rawSrc, ctx);
+          if (resolved) return resolved;
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Promote a comment placeholder `<embed>`/`<object>` to `<softn-app>` or update an already-rewritten `<object>`. */
+  private tryPromoteOrUpdateFlashEmbed(id: number): boolean {
+    if (!this.embeds.apps) return false;
+    const ctx = { archive: this.archive, entryPath: this.entryPath };
+    const pending = this.pendingFlashEmbeds.get(id);
+    if (pending) {
+      const tryAttr = (k: string): string | null => {
+        const v = pending.attrs.get(k);
+        return v ? flashEmbedSource(v, ctx) : null;
+      };
+      const resolvedSrc =
+        pending.tag === 'embed'
+          ? tryAttr('src')
+          : (tryAttr('data') ?? tryAttr('src') ?? this.resolveFlashFromChildren(pending.childIds));
+      if (!resolvedSrc) return false;
+      const placeholder = this.nodes.get(id);
+      if (!placeholder) {
+        this.pendingFlashEmbeds.delete(id);
+        return false;
+      }
+      const el = createHostElement('softn-app', undefined);
+      this.nestedApps.set(el as HTMLElement, { running: null });
+      if (pending.tag === 'object') {
+        this.rewrittenFlashObjects.add(el);
+        if (pending.childIds.length > 0) this.flashObjectChildren.set(id, [...pending.childIds]);
+        const rawData = pending.attrs.get('data');
+        if (rawData) this.rewrittenObjectData.set(el, rawData);
+      }
+      for (const [k, v] of pending.attrs) {
+        if (k === 'src' || k === 'data') continue;
+        this.applySafeAttribute(el, 'softn-app', k, v);
+      }
+      el.setAttribute('src', resolvedSrc);
+      const htmlEl = el as HTMLElement;
+      if (!htmlEl.style.display) htmlEl.style.display = 'block';
+      const wAttr = el.getAttribute('width');
+      const hAttr = el.getAttribute('height');
+      if (wAttr && !htmlEl.style.width) htmlEl.style.width = /^\d+$/.test(wAttr) ? `${wAttr}px` : wAttr;
+      if (hAttr && !htmlEl.style.height) htmlEl.style.height = /^\d+$/.test(hAttr) ? `${hAttr}px` : hAttr;
+      el.setAttribute(NODE_ID_ATTR, String(id));
+      this.pendingFlashEmbeds.delete(id);
+      this.nodes.set(id, el);
+      if (placeholder.parentNode) {
+        placeholder.parentNode.replaceChild(el, placeholder);
+      }
+      return true;
+    }
+    const existing = this.nodes.get(id);
+    if (existing && existing instanceof Element && this.rewrittenFlashObjects.has(existing)) {
+      const explicitData = this.rewrittenObjectData.get(existing);
+      const fromData = explicitData ? flashEmbedSource(explicitData, ctx) : null;
+      const childIds = this.flashObjectChildren.get(id) ?? [];
+      const nextSrc = fromData ?? this.resolveFlashFromChildren(childIds);
+      if (nextSrc) {
+        if (existing.getAttribute('src') !== nextSrc) {
+          existing.setAttribute('src', nextSrc);
+          return true;
+        }
+      } else if (existing.hasAttribute('src')) {
+        existing.removeAttribute('src');
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -742,14 +884,39 @@ export class HostDomPatcher {
    * taken off the page keeps what it runs (a tab panel put back shows it as it was) until
    * the page needs the room or forgets the box.
    */
+  private isDirectExtensionBox(box: HTMLElement, source: string | null): boolean {
+    if (this.rewrittenFlashObjects.has(box)) return true;
+    return Boolean(source && DIRECT_EXTENSION_BINARY_RE.test(source.split(/[?#]/, 1)[0]));
+  }
+
   private syncNestedApps(): void {
     if (this.disposed || this.nestedApps.size === 0) return;
+    // Pass 1: immediately stop removed direct-extension boxes (<embed>/<object> SWFs,
+    // .exe, .apk, .ipa) on DOM disconnect so rapid switching frees Worker & concurrency
+    // slots instead of stranding zombie runtimes behind a black screen.
+    for (const [box, app] of this.nestedApps) {
+      if (box.isConnected) continue;
+      const source = box.getAttribute('src');
+      if (app.running?.live && (!source || this.isDirectExtensionBox(box, source))) {
+        this.stopNestedApp(app);
+      }
+      if (!app.running?.live && !app.stopping && (!source || this.isDirectExtensionBox(box, source))) {
+        this.nestedApps.delete(box);
+      }
+    }
+    // Pass 2: start or update connected nested app boxes.
     for (const [box, app] of this.nestedApps) {
       if (!box.isConnected) continue;
       const source = box.getAttribute('src');
       const initialPath = box.getAttribute('initial-path') ?? undefined;
       if (app.running && app.running.source === source && app.running.initialPath === initialPath) continue;
+      if (app.running && (app.running.source !== source || app.running.initialPath !== initialPath)) {
+        app.budgetRetries = 0;
+      }
       this.stopNestedApp(app);
+      // Wait for any stopping run on this same box to finish tearing down its Worker and
+      // releasing concurrency slots before spawning the replacement (skips superseded rapid switches).
+      if (app.stopping) continue;
       if (!source || !this.callbacks.onNestedApp) continue;
       // No room now: asked again when one of this page's has gone, and a little later.
       if (!this.roomForNestedApp()) continue;
@@ -759,15 +926,36 @@ export class HostDomPatcher {
         app.running = { source, initialPath, live: false, dispose: () => undefined };
         continue;
       }
-      this.budget.starts.push(Date.now());
-      app.running = { source, initialPath, live: true, dispose: () => run.dispose() };
+      const startTs = Date.now();
+      this.budget.starts.push(startTs);
+      const runningRec = { source, initialPath, live: true, dispose: () => run.dispose(), ended: run.ended };
+      app.running = runningRec;
       // It holds its place from now until it has gone: one that is stopped while it starts
       // is still a Worker until its start ends.
       this.liveApps++;
       this.budget.apps++;
       void run.ended.then(() => {
+        runningRec.live = false;
+        if (app.stopping === run.ended) app.stopping = null;
         this.liveApps--;
         this.budget.apps--;
+        if (
+          !this.disposed &&
+          app.running === runningRec &&
+          run.shouldRetry?.() === true &&
+          box.isConnected &&
+          (app.budgetRetries ?? 0) < 20
+        ) {
+          const tsIdx = this.budget.starts.indexOf(startTs);
+          if (tsIdx !== -1) this.budget.starts.splice(tsIdx, 1);
+          app.budgetRetries = (app.budgetRetries ?? 0) + 1;
+          app.running = null;
+          this.retryNestedApps(100);
+          return;
+        }
+        if (!box.isConnected && !app.running?.live && !app.stopping && this.isDirectExtensionBox(box, box.getAttribute('src'))) {
+          this.nestedApps.delete(box);
+        }
         if (!this.disposed) this.syncNestedApps();
       });
     }
@@ -806,11 +994,20 @@ export class HostDomPatcher {
 
   /** Look again, in a while, for a nested app that had no room. */
   private retryNestedApps(afterMs: number): void {
-    if (this.disposed || this.nestedRetry !== null) return;
+    if (this.disposed) return;
+    const delay = Math.max(50, afterMs);
+    const targetAt = Date.now() + delay;
+    if (this.nestedRetry !== null) {
+      if (targetAt >= this.nestedRetryAt) return;
+      clearTimeout(this.nestedRetry);
+      this.nestedRetry = null;
+    }
+    this.nestedRetryAt = targetAt;
     this.nestedRetry = setTimeout(() => {
       this.nestedRetry = null;
+      this.nestedRetryAt = Number.POSITIVE_INFINITY;
       this.syncNestedApps();
-    }, Math.max(50, afterMs));
+    }, delay);
   }
 
   /** Apply a batch of `ShellOp` operations produced by a Worker VM turn. */
@@ -858,9 +1055,10 @@ export class HostDomPatcher {
           case 'sr': {
             const [, hostId, rootId] = op;
             if (!Number.isInteger(hostId) || !Number.isInteger(rootId) || hostId <= 1 || rootId <= 1) break;
-            // On an element the app made, never on the page's own (its root, its body).
+            // On an element the app made, never on the page's own (its root, its body)
+            // and never on a host-managed `<softn-app>` container box (which owns a closed ShadowRoot).
             const hostEl = this.nodes.get(hostId);
-            if (!(hostEl instanceof Element) || typeof hostEl.attachShadow !== 'function') break;
+            if (!(hostEl instanceof Element) || isNestedAppElement(hostEl) || typeof hostEl.attachShadow !== 'function') break;
             let root = hostEl.shadowRoot && this.shadowRoots.has(hostEl.shadowRoot) ? hostEl.shadowRoot : null;
             if (!root) {
               // As many as a page has a use for, and counted with its nodes.
@@ -971,17 +1169,48 @@ export class HostDomPatcher {
             const ns = rawNs === 'svg' || rawNs === 'math' ? rawNs : undefined;
             // The element's own name, by the host's rule (host-policy.ts): none for what the
             // page does not get, whatever prefix or case the operation spelled it with.
-            let name = hostElementName(rawTag, ns, this.embeds);
+            // Rewrite dynamically created archive-local Flash `<embed src="*.swf">` / `<object data="*.swf">`
+            // into a host-managed `<softn-app>` box; remote or non-Flash embeds stay blocked.
+            const rawLowerTag = rawTag.trim().toLowerCase();
+            this.pendingFlashEmbeds.delete(id);
+            this.pendingFlashParams.delete(id);
+            this.flashObjectChildren.delete(id);
+            const lowerAttrs = new Map<string, string>();
+            if (attrs && typeof attrs === 'object') {
+              for (const [k, v] of Object.entries(attrs as Record<string, unknown>)) {
+                if (typeof v === 'string') lowerAttrs.set(k.toLowerCase(), v);
+              }
+            }
+            let rewrittenFlashSrc: string | null = null;
+            if (!ns && this.embeds.apps && (rawLowerTag === 'embed' || rawLowerTag === 'object')) {
+              const candidate =
+                rawLowerTag === 'embed'
+                  ? (lowerAttrs.get('src') ?? null)
+                  : (lowerAttrs.get('data') ?? lowerAttrs.get('src') ?? null);
+              if (candidate) {
+                rewrittenFlashSrc = flashEmbedSource(candidate, { archive: this.archive, entryPath: this.entryPath });
+              }
+            }
+            let name = rewrittenFlashSrc ? 'softn-app' : hostElementName(rawTag, ns, this.embeds);
             // No more frames than the pages hold (roomForFrame). One told again (moved) gives
             // its place to the element made for it here.
             if (name === 'iframe' && !ns) {
               const toldFrame = this.nodes.get(id);
               if (!this.roomForFrame(toldFrame instanceof HTMLIFrameElement ? toldFrame : undefined)) name = null;
             }
+            if (!ns && this.embeds.apps && rawLowerTag === 'param') {
+              this.pendingFlashParams.set(id, {
+                name: lowerAttrs.get('name') ?? '',
+                value: lowerAttrs.get('value') ?? '',
+              });
+            }
             if (name === null) {
               const prevBlocked = this.nodes.get(id);
               if (prevBlocked) this.releaseNodeResources(prevBlocked);
               this.nodes.set(id, document.createComment('blocked'));
+              if (!ns && this.embeds.apps && (rawLowerTag === 'embed' || rawLowerTag === 'object')) {
+                this.pendingFlashEmbeds.set(id, { tag: rawLowerTag, attrs: lowerAttrs, childIds: [] });
+              }
               break;
             }
             const lower = name.toLowerCase();
@@ -1029,8 +1258,25 @@ export class HostDomPatcher {
             }
             if (attrs && typeof attrs === 'object') {
               for (const [k, v] of Object.entries(attrs)) {
+                if (rewrittenFlashSrc && (k.toLowerCase() === 'src' || k.toLowerCase() === 'data')) continue;
                 this.applySafeAttribute(el, lower, k, typeof v === 'string' ? v : null);
               }
+            }
+            if (rewrittenFlashSrc && isNestedAppElement(el)) {
+              el.setAttribute('src', rewrittenFlashSrc);
+              if (!el.style.display) el.style.display = 'block';
+              if (rawLowerTag === 'object') {
+                this.rewrittenFlashObjects.add(el);
+                const rawData = lowerAttrs.get('data');
+                if (rawData) this.rewrittenObjectData.set(el, rawData);
+              }
+            }
+            if (isNestedAppElement(el)) {
+              const wAttr = el.getAttribute('width');
+              const hAttr = el.getAttribute('height');
+              if (!el.style.display) el.style.display = 'block';
+              if (wAttr && !el.style.width) el.style.width = /^\d+$/.test(wAttr) ? `${wAttr}px` : wAttr;
+              if (hAttr && !el.style.height) el.style.height = /^\d+$/.test(hAttr) ? `${hAttr}px` : hAttr;
             }
             // A video or audio element made with `muted` is muted, as one the page's parser makes
             // is. Set on an element made by script the attribute sets only `defaultMuted`: a
@@ -1134,9 +1380,56 @@ export class HostDomPatcher {
               }
               break;
             }
+            const pendingParam = this.pendingFlashParams.get(id);
+            if (pendingParam) {
+              const lk = name.toLowerCase();
+              if (lk === 'name') pendingParam.name = value ?? '';
+              else if (lk === 'value') pendingParam.value = value ?? '';
+              if (pendingParam.parentId !== undefined) {
+                const parentPending = this.pendingFlashEmbeds.get(pendingParam.parentId);
+                const parentChildren = parentPending
+                  ? parentPending.childIds
+                  : this.flashObjectChildren.get(pendingParam.parentId);
+                if (!parentChildren || !parentChildren.includes(id)) {
+                  pendingParam.parentId = undefined;
+                } else if (this.tryPromoteOrUpdateFlashEmbed(pendingParam.parentId)) {
+                  treeChanged = true;
+                }
+              }
+              break;
+            }
+            const pendingEmbed = this.pendingFlashEmbeds.get(id);
+            if (pendingEmbed) {
+              const lk = name.toLowerCase();
+              if (value === null) pendingEmbed.attrs.delete(lk);
+              else pendingEmbed.attrs.set(lk, value);
+              if (pendingEmbed.parentId !== undefined) {
+                const parentPending = this.pendingFlashEmbeds.get(pendingEmbed.parentId);
+                const parentChildren = parentPending
+                  ? parentPending.childIds
+                  : this.flashObjectChildren.get(pendingEmbed.parentId);
+                if (!parentChildren || !parentChildren.includes(id)) {
+                  pendingEmbed.parentId = undefined;
+                  if (this.tryPromoteOrUpdateFlashEmbed(id)) {
+                    treeChanged = true;
+                  }
+                } else if (this.tryPromoteOrUpdateFlashEmbed(pendingEmbed.parentId)) {
+                  treeChanged = true;
+                }
+              } else if (this.tryPromoteOrUpdateFlashEmbed(id)) {
+                treeChanged = true;
+              }
+              break;
+            }
             const target = this.nodes.get(id);
             if (target && target.nodeType === Node.ELEMENT_NODE) {
               const el = target as Element;
+              if (this.rewrittenFlashObjects.has(el) && name.toLowerCase() === 'data') {
+                if (value === null) this.rewrittenObjectData.delete(el);
+                else this.rewrittenObjectData.set(el, value);
+                if (this.tryPromoteOrUpdateFlashEmbed(id)) treeChanged = true;
+                break;
+              }
               this.applySafeAttribute(el, this.links.has(el) ? 'link' : el.localName.toLowerCase(), name, value);
             }
             break;
@@ -1148,8 +1441,52 @@ export class HostDomPatcher {
             if (parentId === 0 || parentId === GUEST_HTML_ID) break;
             treeChanged = true;
             layoutAffected = true;
+            const pendingObj = this.pendingFlashEmbeds.get(parentId);
+            if (pendingObj && pendingObj.tag === 'object') {
+              const validIds = childIds.filter((cid) => Number.isInteger(cid));
+              const validSet = new Set(validIds);
+              for (const oldCid of pendingObj.childIds) {
+                if (!validSet.has(oldCid)) {
+                  const p = this.pendingFlashParams.get(oldCid);
+                  if (p && p.parentId === parentId) p.parentId = undefined;
+                  const childEmb = this.pendingFlashEmbeds.get(oldCid);
+                  if (childEmb && childEmb.parentId === parentId) childEmb.parentId = undefined;
+                }
+              }
+              pendingObj.childIds = validIds;
+              for (const cid of validIds) {
+                const p = this.pendingFlashParams.get(cid);
+                if (p) p.parentId = parentId;
+                const childEmb = this.pendingFlashEmbeds.get(cid);
+                if (childEmb && childEmb.tag === 'embed') childEmb.parentId = parentId;
+              }
+              this.tryPromoteOrUpdateFlashEmbed(parentId);
+              break;
+            }
             const parent = parentId === 1 ? this.viewportEl : this.nodes.get(parentId);
             if (!parent || (parent.nodeType !== Node.ELEMENT_NODE && parent.nodeType !== Node.DOCUMENT_FRAGMENT_NODE)) {
+              break;
+            }
+            if (parent.nodeType === Node.ELEMENT_NODE && this.rewrittenFlashObjects.has(parent as Element)) {
+              const validIds = childIds.filter((cid) => Number.isInteger(cid));
+              const validSet = new Set(validIds);
+              const prevIds = this.flashObjectChildren.get(parentId) ?? [];
+              for (const oldCid of prevIds) {
+                if (!validSet.has(oldCid)) {
+                  const p = this.pendingFlashParams.get(oldCid);
+                  if (p && p.parentId === parentId) p.parentId = undefined;
+                  const childEmb = this.pendingFlashEmbeds.get(oldCid);
+                  if (childEmb && childEmb.parentId === parentId) childEmb.parentId = undefined;
+                }
+              }
+              this.flashObjectChildren.set(parentId, validIds);
+              for (const cid of validIds) {
+                const p = this.pendingFlashParams.get(cid);
+                if (p) p.parentId = parentId;
+                const childEmb = this.pendingFlashEmbeds.get(cid);
+                if (childEmb && childEmb.tag === 'embed') childEmb.parentId = parentId;
+              }
+              this.tryPromoteOrUpdateFlashEmbed(parentId);
               break;
             }
             if (this.links.has(parent as Element)) break;
@@ -1312,7 +1649,13 @@ export class HostDomPatcher {
     if (link) {
       if (lowerName === 'rel') link.rel = val ?? '';
       else if (lowerName === 'href') link.href = val ?? '';
-      else if (lowerName === 'media' || lowerName === 'title' || lowerName === 'id' || lowerName === 'class' || lowerName.startsWith('data-')) {
+      else if (
+        lowerName === 'media' ||
+        lowerName === 'title' ||
+        lowerName === 'id' ||
+        lowerName === 'class' ||
+        (lowerName.startsWith('data-') && !lowerName.startsWith('data-softn-'))
+      ) {
         if (val === null) el.removeAttribute(lowerName);
         else el.setAttribute(lowerName, val);
         return;
@@ -1352,6 +1695,9 @@ export class HostDomPatcher {
         el.removeAttributeNS('http://www.w3.org/1999/xlink', 'href');
       }
       el.removeAttribute(name);
+      if (isNestedAppElement(el) && (lowerName === 'width' || lowerName === 'height')) {
+        (el as HTMLElement).style[lowerName] = '';
+      }
       if (isLinkElement(lowerTag)) this.holdLink(el);
       // An image no longer asked for with CORS (or with no address): loaded as any other.
       if (lowerTag === 'img' && el instanceof HTMLImageElement && (lowerName === 'crossorigin' || lowerName === 'src')) {
@@ -1413,10 +1759,16 @@ export class HostDomPatcher {
           el.removeAttributeNS('http://www.w3.org/1999/xlink', 'href');
         }
         el.removeAttribute(name);
+        if (isNestedAppElement(el) && (lowerName === 'width' || lowerName === 'height')) {
+          (el as HTMLElement).style[lowerName] = '';
+        }
       } else if (lowerName === 'xlink:href' && el.namespaceURI === SVG_NS) {
         el.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', clean);
       } else {
         el.setAttribute(name, clean);
+        if (isNestedAppElement(el) && (lowerName === 'width' || lowerName === 'height')) {
+          (el as HTMLElement).style[lowerName] = /^\d+$/.test(clean) ? `${clean}px` : clean;
+        }
       }
     } catch {
       // Ignore invalid attribute names
@@ -1598,11 +1950,19 @@ export class HostDomPatcher {
     for (const { type, fn, capture } of this.listening) {
       root.removeEventListener(type, fn, capture);
     }
-    // Recursively tear down any nested guest shadow roots inside this tree before clearing children.
+    // Recursively tear down any nested guest shadow roots and release embedded resources immediately.
     for (const desc of root.querySelectorAll('*')) {
       const nestedRoot = desc.shadowRoot;
       if (nestedRoot && this.shadowRoots.has(nestedRoot)) {
         this.dropShadowRoot(nestedRoot);
+      }
+      if (
+        desc instanceof HTMLIFrameElement ||
+        isNestedAppElement(desc) ||
+        desc instanceof HTMLImageElement
+      ) {
+        const descId = Number(desc.getAttribute(NODE_ID_ATTR));
+        this.releaseNodeResources(desc, Number.isInteger(descId) ? descId : undefined);
       }
     }
     for (const sheet of root.querySelectorAll('style')) {
@@ -1653,6 +2013,9 @@ export class HostDomPatcher {
   /** A node a sweep found off the page: out of the table, measured again if it is told again, and what the page holds for it given back. */
   private forgetSwept(id: number, node: Node): void {
     this.nodes.delete(id);
+    this.pendingFlashEmbeds.delete(id);
+    this.pendingFlashParams.delete(id);
+    this.flashObjectChildren.delete(id);
     if (this.measuredIds.delete(id)) {
       this.sweptMeasured.add(id);
       if (this.sweptMeasured.size > MAX_SWEPT_MEASURED) this.sweptMeasured.delete(this.sweptMeasured.values().next().value as number);
@@ -1917,7 +2280,9 @@ export class HostDomPatcher {
       const root = node.getRootNode();
       if (root === page || (root instanceof ShadowRoot && this.shadowRoots.has(root))) return node;
     }
-    return e.target instanceof Element ? e.target : null;
+    if (e.target instanceof Element) return e.target;
+    if (e.target instanceof Node) return e.target.parentElement;
+    return null;
   }
 
   /** Where a stylesheet is: the app's page, or a shadow tree the app attached. */
@@ -2661,7 +3026,11 @@ export class HostDomPatcher {
   private submitForm(form: HTMLFormElement, submitter: HTMLButtonElement | HTMLInputElement | null): void {
     if (!this.owns(form) || (submitter && (submitter.form !== form || submitter.matches(':disabled')))) return;
     if (!form.noValidate && !submitter?.formNoValidate && !HTMLFormElement.prototype.reportValidity.call(form)) return;
-    form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter }));
+    const submitEv =
+      typeof SubmitEvent === 'function'
+        ? new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter })
+        : new Event('submit', { bubbles: true, cancelable: true });
+    form.dispatchEvent(submitEv);
   }
 
   private submitOnEnter(event: Event): void {
@@ -2734,14 +3103,35 @@ export class HostDomPatcher {
     // anything else does nothing. v0.0.43 left links out to the browser, `target="_top"`
     // and all.
     const onClickCapture = (e: Event) => {
-      const button = e.composedPath().find(isSubmitButton);
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+      let button = path.find(isSubmitButton);
+      if (!button) {
+        for (let cur = this.originOf(e); cur; cur = this.parentOf(cur) instanceof Element ? (this.parentOf(cur) as Element) : null) {
+          if (isSubmitButton(cur)) {
+            button = cur;
+            break;
+          }
+        }
+      }
       if (button?.form && this.owns(button) && this.owns(button.form)) {
         if (e.defaultPrevented || (e as MouseEvent).button > 0 || button.matches(':disabled')) return;
         const form = button.form;
+        const formId = this.findNearestNodeId(form);
+        const buttonId = this.findNearestNodeId(button);
         // A sandboxed frame can suppress the native submit event altogether. Handle the
         // activation once in every frame, after the guest can cancel the originating click.
+        // Re-resolve live form/button by nodeId in case the click turn re-emitted them via op 'e'.
         e.preventDefault();
-        this.afterGuestEvent(e, () => this.submitForm(form, button));
+        this.afterGuestEvent(e, () => {
+          const liveFormNode = formId !== null ? this.nodes.get(formId) : undefined;
+          const liveBtnNode = buttonId !== null ? this.nodes.get(buttonId) : undefined;
+          const liveForm = liveFormNode instanceof HTMLFormElement ? liveFormNode : form;
+          const liveBtn =
+            liveBtnNode instanceof HTMLButtonElement || liveBtnNode instanceof HTMLInputElement
+              ? liveBtnNode
+              : button;
+          this.submitForm(liveForm, liveBtn);
+        });
         return;
       }
       // The link the click is on: the nearest one on its way out, through any shadow tree
@@ -2882,20 +3272,21 @@ export class HostDomPatcher {
       }
       return false;
     };
+    const onInternalPointerDown = (e: Event) => {
+      const targetEl = this.originOf(e);
+      const dragEl = targetEl?.closest?.('.softn-draggable, .softn-sortable-item, [data-softn-drag]');
+      if (dragEl && this.owns(dragEl)) {
+        const did = this.findNearestNodeId(dragEl);
+        if (did !== null) {
+          this.activeDragNodeId = did;
+          this.activeDragPointerId = 'pointerId' in e ? (e as PointerEvent).pointerId : null;
+        }
+      }
+    };
+    this.listen('pointerdown', oncePerEvent(onInternalPointerDown), true);
     const trackInteract = (e: Event) => {
       if (isInsideThisHost(e)) {
         this.hasFocus = true;
-        if (e.type === 'pointerdown') {
-          const targetEl = this.originOf(e);
-          const dragEl = targetEl?.closest?.('.softn-draggable, .softn-sortable-item, [data-softn-drag]');
-          if (dragEl) {
-            const did = this.findNearestNodeId(dragEl);
-            if (did !== null) {
-              this.activeDragNodeId = did;
-              this.activeDragPointerId = 'pointerId' in e ? (e as PointerEvent).pointerId : null;
-            }
-          }
-        }
         return;
       }
       this.hasFocus = false;
@@ -3017,6 +3408,13 @@ export class HostDomPatcher {
       // page an event that left one reads as its host's. The app's page scrolled is its
       // document scrolled (window.addEventListener('scroll', …)).
       const targetEl = this.originOf(e);
+      // Never leak composed events originating inside a nested `<softn-app>` container's closed ShadowRoot to the outer app.
+      if (isNestedAppElement(targetEl)) {
+        const heldNested = this.heldDefaults.get(e);
+        this.heldDefaults.delete(e);
+        heldNested?.();
+        return;
+      }
       const nodeId = eventType === 'scroll' && targetEl === this.docRootEl ? -1 : this.findNearestNodeId(targetEl);
       const held = this.heldDefaults.get(e);
       this.heldDefaults.delete(e);
@@ -3028,7 +3426,13 @@ export class HostDomPatcher {
       // A field's state goes with what can change it: not with a move, a wheel or a scroll, which
       // change none and come many a second (a large textarea's text under the pointer was read
       // and sent with each). What the person types is told with its own input.
-      const fieldSync = FIELDLESS_EVENTS.has(eventType) ? [] : this.extractInputSync(targetEl, eventType === 'click');
+      const fieldSync = FIELDLESS_EVENTS.has(eventType)
+        ? []
+        : eventType === 'submit' && targetEl instanceof HTMLFormElement
+          ? Array.from(targetEl.elements).flatMap((ctrl) =>
+              this.owns(ctrl) ? this.extractInputSync(ctrl, false) : []
+            )
+          : this.extractInputSync(targetEl, eventType === 'click');
       const syncChanges = [...this.scrollChanges(), ...fieldSync];
       // The focused element inside the app's own root. (The document's is the embedding
       // page's `<softn-app>` element, which is none of the app's, so the app's script never
@@ -3067,20 +3471,50 @@ export class HostDomPatcher {
     if ((eventType === 'keydown' || eventType === 'keyup') && typeof window !== 'undefined') {
       const onWinKey = (ev: Event) => {
         if (this.disposed || this.seenWindowEvents.has(ev)) return;
+        const ownRoot = this.viewportEl.getRootNode() as ShadowRoot | Document;
+        // Never intercept keyboard input inside nested `<softn-app>` elements (including inside guest shadow roots).
+        let deepActive: Element | null = ownRoot.activeElement;
+        while (deepActive) {
+          if (isNestedAppElement(deepActive)) return;
+          const sr = deepActive.shadowRoot;
+          if (!sr || !this.shadowRoots.has(sr)) break;
+          deepActive = sr.activeElement;
+        }
+        if (typeof ev.composedPath === 'function') {
+          for (const node of ev.composedPath()) {
+            if (node === this.viewportEl || node === this.docRootEl) break;
+            if (node instanceof Element) {
+              if (isNestedAppElement(node) || node.getAttribute('role') === 'dialog' || node.hasAttribute('data-softn-extension-notice')) {
+                return;
+              }
+            }
+          }
+        }
         const active = typeof document !== 'undefined' ? document.activeElement : null;
         let activeIsSelf = false;
+        let activeInOuterChrome = false;
         if (active) {
           if (this.docRootEl.contains(active)) {
             activeIsSelf = true;
           } else {
-            for (let r = this.docRootEl.getRootNode(); r instanceof ShadowRoot; r = r.host.getRootNode()) {
+            let chainMatches = true;
+            for (let r: Node = this.docRootEl.getRootNode(); r instanceof ShadowRoot; r = r.host.getRootNode()) {
+              const outer: Node = r.host.getRootNode();
+              const outerActive: Element | null = outer instanceof ShadowRoot ? outer.activeElement : active;
+              if (outerActive !== r.host) {
+                chainMatches = false;
+                if (outer instanceof ShadowRoot && outerActive !== null) {
+                  activeInOuterChrome = true;
+                }
+              }
               if (r.host === active) {
-                activeIsSelf = true;
+                activeIsSelf = chainMatches;
                 break;
               }
             }
           }
         }
+        if (activeInOuterChrome) return;
         if (active && active !== document.body && active !== document.documentElement && !activeIsSelf) {
           const tag = active.tagName;
           if (
@@ -3457,6 +3891,10 @@ export class HostDomPatcher {
     this.nestedApps.clear();
     if (this.nestedRetry !== null) clearTimeout(this.nestedRetry);
     this.nestedRetry = null;
+    this.nestedRetryAt = Number.POSITIVE_INFINITY;
+    this.pendingFlashEmbeds.clear();
+    this.pendingFlashParams.clear();
+    this.flashObjectChildren.clear();
     for (const frame of [...this.frames.keys()]) this.forgetFrame(frame);
     this.nodes.clear();
     this.shadowSheets.clear();

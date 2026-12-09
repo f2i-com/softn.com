@@ -35,7 +35,7 @@ export interface ContainerInstallApp {
 export interface ContainerInstallModule {
   containerRuntimeNeeds: (source: ContainerInstallApp['source']) => Promise<ContainerRuntimeNeeds>;
   preloadContainerFeatures: (
-    needs: Pick<ContainerRuntimeNeeds, 'three' | 'models' | 'extensions'>,
+    needs: Pick<ContainerRuntimeNeeds, 'three' | 'models' | 'extensions' | 'sqlite' | 'device'>,
     options?: { runtimeUrl?: string; hostThree?: () => Promise<unknown> }
   ) => Promise<string[]>;
   engineFileFor: (tier: ZippEngineTier) => string;
@@ -99,20 +99,30 @@ async function performInstall(app: ContainerInstallApp, options: ContainerInstal
   const needs = await container.containerRuntimeNeeds(app.source);
   if (signal?.aborted) return cancelled();
   const host = (options.host ?? hostedContainerOptions)();
+  const extIds = Array.from(
+    new Set([
+      ...(needs.applicationRuntime ? [needs.applicationRuntime] : []),
+      ...(needs.applicationRuntimes ?? []),
+    ])
+  ).sort();
   result.features = [
     ...needs.tiers.map((tier) => `engine:${tier}`),
     ...(needs.three ? ['three'] : []),
     ...needs.extensions,
+    ...extIds.map((id) => `runtime:${id}`),
   ].sort();
 
   // The folder's files, past the HTTP cache so that each reaches the service worker's route
   // (which answers from its own copy when it has one, and fetches and keeps it when not).
   const fetchFn = options.fetch ?? fetch;
-  const files = hostedContainerFiles(needs.tiers, container, host.runtimeUrl, {
-    backend: Boolean(needs.sqlite),
-    legacyUi: Boolean(needs.legacyUi),
-    backendTier: needs.backendTier,
-  });
+  const isPureExtension = Boolean(needs.applicationRuntime) && needs.tiers.length === 0;
+  const files = isPureExtension
+    ? []
+    : hostedContainerFiles(needs.tiers, container, host.runtimeUrl, {
+        backend: Boolean(needs.sqlite),
+        legacyUi: Boolean(needs.legacyUi),
+        backendTier: needs.backendTier,
+      });
   const fullEngine = usesHostEngine(needs.tiers, needs.backendTier)
     ? (options.installFullEngine ?? installFullEngine)(signal).then(() => true, () => false)
     : true;
@@ -185,8 +195,118 @@ async function performInstall(app: ContainerInstallApp, options: ContainerInstal
     }
   }
 
+  // Cache any required verified proprietary ZIPP runtime extension packs (`extensions/catalogue.json`
+  // + each runtime's manifest and files) so offline status is accurate instead of falsely reporting ready.
+  if (extIds.length > 0) {
+    const resolveExtensionAssetUrl = (relPath: string): string | null => {
+      if (!relPath || relPath.includes('\\') || relPath.includes('\0') || relPath.startsWith('/')) return null;
+      try {
+        const pageOrigin = typeof location !== 'undefined' && location.origin && location.origin !== 'null'
+          ? location.origin
+          : 'https://softn.local';
+        const extRoot = new URL('extensions/', new URL(host.runtimeUrl, pageOrigin));
+        const resolved = new URL(relPath, extRoot);
+        if (resolved.origin !== extRoot.origin || !resolved.href.startsWith(extRoot.href)) return null;
+        return resolved.pathname + resolved.search;
+      } catch {
+        return null;
+      }
+    };
+    const isHardExtension = (id: string): boolean => needs.applicationRuntime === id;
+    const recordExtGap = (id: string, gap: string, coreOnlyHost = false): void => {
+      if (coreOnlyHost && !isHardExtension(id)) result.optionalOnline.push(gap);
+      else result.missing.push(gap);
+    };
+    try {
+      const catUrl = resolveExtensionAssetUrl('catalogue.json');
+      const catResp = catUrl
+        ? await fetchFn(catUrl, {
+            cache: 'reload',
+            credentials: 'same-origin',
+            signal,
+          })
+        : null;
+      if (!catResp || !catResp.ok) {
+        const coreOnlyHost = Boolean(catResp && catResp.status === 404);
+        for (const id of extIds) recordExtGap(id, `extensions/${id}`, coreOnlyHost);
+      } else {
+        const cat = (await catResp.json()) as {
+          runtimes?: Record<string, { basePath?: string; manifestPath?: string; entry?: string }>;
+        };
+        for (const id of extIds) {
+          const entry = cat?.runtimes?.[id];
+          if (!entry?.basePath || !entry?.manifestPath) {
+            recordExtGap(id, `extensions/${id}`);
+            continue;
+          }
+          const normalizedBase = entry.basePath.endsWith('/') ? entry.basePath : `${entry.basePath}/`;
+          const manUrl = resolveExtensionAssetUrl(entry.manifestPath);
+          if (!manUrl) {
+            recordExtGap(id, `extensions/${entry.manifestPath}`);
+            continue;
+          }
+          const manResp = await fetchFn(manUrl, {
+            cache: 'reload',
+            credentials: 'same-origin',
+            signal,
+          });
+          if (!manResp.ok) {
+            recordExtGap(id, `extensions/${entry.manifestPath}`);
+            continue;
+          }
+          const man = (await manResp.json()) as { files?: Array<{ path?: string; role?: string }> };
+          const packFileSet = new Set<string>(
+            (man.files ?? [])
+              .filter((f) => f?.role !== 'types')
+              .map((f) => f?.path)
+              .filter(
+                (p): p is string =>
+                  typeof p === 'string' &&
+                  p.length > 0 &&
+                  !/\.(?:br|gz|map)$/i.test(p) &&
+                  !/\.d\.ts$/i.test(p) &&
+                  !/(?:^|\/)formlogic-adapter\.m?js$/i.test(p)
+              )
+          );
+          if (typeof entry.entry === 'string' && entry.entry.length > 0) {
+            packFileSet.add(entry.entry);
+          }
+          const packFiles = [...packFileSet];
+          if (packFiles.length === 0) {
+            recordExtGap(id, `extensions/${id}`);
+            continue;
+          }
+          const packOk = await Promise.all(
+            packFiles.map(async (rel) => {
+              const assetUrl = resolveExtensionAssetUrl(`${normalizedBase}${rel}`);
+              if (!assetUrl) return false;
+              try {
+                const r = await fetchFn(assetUrl, {
+                  cache: 'reload',
+                  credentials: 'same-origin',
+                  signal,
+                });
+                if (r.ok) await r.arrayBuffer();
+                return r.ok;
+              } catch {
+                return false;
+              }
+            })
+          );
+          if (signal?.aborted) return cancelled();
+          packFiles.forEach((rel, idx) => {
+            if (!packOk[idx]) recordExtGap(id, `extensions/${normalizedBase}${rel}`);
+          });
+        }
+      }
+    } catch {
+      if (signal?.aborted) return cancelled();
+      for (const id of extIds) recordExtGap(id, `extensions/${id}`);
+    }
+  }
+
   // What the container loads the first time an app draws a scene or names one of its elements.
-  const absent = await container.preloadContainerFeatures(needs, host);
+  const absent = isPureExtension ? [] : await container.preloadContainerFeatures(needs, host);
   if (signal?.aborted) return cancelled();
   result.missing.push(...absent);
 

@@ -241,7 +241,12 @@ function sendAIRequest(payload: Record<string, unknown>, signal?: AbortSignal): 
     const timer = setTimeout(() => { currentPort?.postMessage({ kind: 'ai-cancel', id }); finish(); reject(new Error('AI request timed out.')); }, HOSTED_AI_TIMEOUT_MS);
     hostRequests.set(id, { resolve: value => { finish(); resolve(value); }, reject: error => { finish(); reject(error); } });
     signal?.addEventListener('abort', abort, { once: true });
-    currentPort!.postMessage({ kind: 'ai-request', id, ...payload });
+    try {
+      currentPort!.postMessage({ kind: 'ai-request', id, ...payload });
+    } catch (err) {
+      finish();
+      reject(err);
+    }
   });
 }
 

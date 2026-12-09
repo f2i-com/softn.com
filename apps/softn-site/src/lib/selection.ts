@@ -26,12 +26,12 @@ import { inspectBundle, type Inspection } from './inspectBundle';
 
 /**
  * The most a single bundle file may be, as sent: the directory refuses a
- * larger upload (`maxBundleBytes` in apps/softn-api/lib/http.php, 32 MB by
+ * larger upload (`maxBundleBytes` in apps/softn-api/lib/http.php, 64 MB by
  * default), so there is no point reading one into memory here. The
  * inspector's own limits are on the unpacked contents and are applied
  * after the read.
  */
-export const MAX_FILE_BYTES = 32 * 1024 * 1024;
+export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 /** The most bundles a folder drop may hold; the batch view lists them one by one and publishes them in order. */
 export const MAX_BATCH_FILES = 50;
 /** The most a batch may weigh together: what a browser tab is asked to hold while the batch is inspected. */

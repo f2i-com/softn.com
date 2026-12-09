@@ -9,7 +9,7 @@ if (PHP_SAPI !== 'cli-server') {
 }
 
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
-if (!is_string($path) || !preg_match('#^/assets/(?:[\w-][\w.-]*/)*[\w-][\w.-]*\.m?js$#D', $path)) {
+if (!is_string($path) || !preg_match('#^/assets/(?:[\w-][\w.-]*/)*[\w-][\w.-]*\.(?:m?js|wasm|json)$#D', $path)) {
     return false;
 }
 $assets = realpath($_SERVER['DOCUMENT_ROOT'] . '/assets');
@@ -24,7 +24,15 @@ if ($method !== 'GET' && $method !== 'HEAD') {
     http_response_code(405);
     return true;
 }
-header('Content-Type: text/javascript');
+$lower = strtolower($path);
+if (str_ends_with($lower, '.wasm')) {
+    header('Content-Type: application/wasm');
+} elseif (str_ends_with($lower, '.json')) {
+    header('Content-Type: application/json; charset=utf-8');
+} else {
+    header('Content-Type: text/javascript; charset=utf-8');
+}
+header('X-Content-Type-Options: nosniff');
 header('Cross-Origin-Opener-Policy: same-origin');
 header('Cross-Origin-Embedder-Policy: credentialless');
 header('Content-Length: ' . filesize($file));

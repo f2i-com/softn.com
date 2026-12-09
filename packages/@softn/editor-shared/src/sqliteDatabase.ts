@@ -232,53 +232,281 @@ function stripLeadingSqlComments(sql: string): string {
 }
 
 /**
+ * Strip all SQL comments (`-- ...` and `/* ... *\/`) while preserving string literals and identifiers.
+ */
+function stripSqlComments(sql: string): string {
+  let out = '';
+  let inSingle = false;
+  let inDouble = false;
+  let inBacktick = false;
+  let inBracket = false;
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    const next = sql[i + 1] ?? '';
+    if (inSingle) {
+      out += ch;
+      if (ch === "'" && next === "'") {
+        out += next;
+        i++;
+      } else if (ch === "'") {
+        inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      out += ch;
+      if (ch === '"' && next === '"') {
+        out += next;
+        i++;
+      } else if (ch === '"') {
+        inDouble = false;
+      }
+      continue;
+    }
+    if (inBacktick) {
+      out += ch;
+      if (ch === '`' && next === '`') {
+        out += next;
+        i++;
+      } else if (ch === '`') {
+        inBacktick = false;
+      }
+      continue;
+    }
+    if (inBracket) {
+      out += ch;
+      if (ch === ']') inBracket = false;
+      continue;
+    }
+    if (ch === '-' && next === '-') {
+      i += 2;
+      while (i < sql.length && sql[i] !== '\n') i++;
+      out += ' ';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i++;
+      i++;
+      out += ' ';
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '`') {
+      inBacktick = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '[') {
+      inBracket = true;
+      out += ch;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/**
+ * Replace SQL comments, string literals, and quoted identifiers with spaces so
+ * keyword checks cannot be tricked or false-positived by strings/identifiers.
+ */
+function maskSqlCommentsAndLiterals(sql: string): string {
+  let out = '';
+  let inSingle = false;
+  let inDouble = false;
+  let inBacktick = false;
+  let inBracket = false;
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    const next = sql[i + 1] ?? '';
+    if (inSingle) {
+      if (ch === "'" && next === "'") {
+        i++;
+      } else if (ch === "'") {
+        inSingle = false;
+        out += ' ';
+      }
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '"' && next === '"') {
+        i++;
+      } else if (ch === '"') {
+        inDouble = false;
+        out += ' ';
+      }
+      continue;
+    }
+    if (inBacktick) {
+      if (ch === '`' && next === '`') {
+        i++;
+      } else if (ch === '`') {
+        inBacktick = false;
+        out += ' ';
+      }
+      continue;
+    }
+    if (inBracket) {
+      if (ch === ']') {
+        inBracket = false;
+        out += ' ';
+      }
+      continue;
+    }
+    if (ch === '-' && next === '-') {
+      i += 2;
+      while (i < sql.length && sql[i] !== '\n') i++;
+      out += ' ';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i++;
+      i++;
+      out += ' ';
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      out += ' ';
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      out += ' ';
+      continue;
+    }
+    if (ch === '`') {
+      inBacktick = true;
+      out += ' ';
+      continue;
+    }
+    if (ch === '[') {
+      inBracket = true;
+      out += ' ';
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/**
  * Return true when every statement in `script` is strictly read-only
  * (`SELECT`, `WITH`, `EXPLAIN`, or a read-only `PRAGMA` without `=`).
  */
 export function isReadOnlySql(script: string): boolean {
   const stmts = splitSqlStatements(script);
   if (stmts.length === 0) return false;
+  let hasStatement = false;
   for (const stmt of stmts) {
     const clean = stripLeadingSqlComments(stmt).trim();
     if (!clean) continue;
+    hasStatement = true;
     const m = /^([A-Za-z]+)/.exec(clean);
     const kw = m ? m[1].toUpperCase() : '';
     if (kw === 'SELECT' || kw === 'EXPLAIN') continue;
     if (kw === 'WITH') {
-      // Disallow CTEs with mutating main statements
-      if (/\b(?:INSERT|UPDATE|DELETE|REPLACE)\b/i.test(clean)) return false;
+      // Disallow CTEs with mutating main statements while allowing SQL functions like REPLACE(a, b, c)
+      // and string/identifier occurrences of keywords.
+      const masked = maskSqlCommentsAndLiterals(clean);
+      if (/\b(?:INSERT|UPDATE|DELETE)\b|\bREPLACE\b(?!\s*\()/i.test(masked)) return false;
       continue;
     }
     if (kw === 'PRAGMA') {
-      // PRAGMA key = value mutates connection state; disallow assignment
-      if (clean.includes('=')) return false;
+      // Disallow PRAGMA key = value assignments and any PRAGMA outside the explicit read-only allowlist
+      // (blocking both parameterized mutators like user_version(1) and argument-less mutators like
+      // optimize, incremental_vacuum, wal_checkpoint, shrink_memory).
+      const pragmaClean = stripSqlComments(clean).trim();
+      const pragmaMasked = maskSqlCommentsAndLiterals(pragmaClean);
+      if (pragmaMasked.includes('=')) return false;
+      const pm = /^PRAGMA\s+(?:[A-Za-z0-9_]+\.)?([A-Za-z0-9_]+)(?:\s*\(([^)]*)\))?\s*$/i.exec(pragmaClean);
+      if (!pm) return false;
+      const pName = pm[1].toLowerCase();
+      const hasParen = pragmaClean.includes('(');
+      const allowedParenPragmas = new Set([
+        'table_info',
+        'table_xinfo',
+        'table_list',
+        'index_list',
+        'index_info',
+        'index_xinfo',
+        'foreign_key_list',
+        'collation_list',
+        'database_list',
+        'function_list',
+        'pragma_list',
+        'compile_options',
+        'integrity_check',
+        'quick_check',
+        'foreign_key_check',
+      ]);
+      const allowedReadOnlyBarePragmas = new Set([
+        ...allowedParenPragmas,
+        'encoding',
+        'journal_mode',
+        'page_size',
+        'page_count',
+        'freelist_count',
+        'cache_size',
+        'synchronous',
+        'foreign_keys',
+        'user_version',
+        'schema_version',
+        'application_id',
+        'busy_timeout',
+        'recursive_triggers',
+        'secure_delete',
+        'temp_store',
+        'auto_vacuum',
+        'locking_mode',
+        'max_page_count',
+        'mmap_size',
+        'read_uncommitted',
+        'defer_foreign_keys',
+        'legacy_alter_table',
+        'data_version',
+      ]);
+      if (hasParen ? !allowedParenPragmas.has(pName) : !allowedReadOnlyBarePragmas.has(pName)) {
+        return false;
+      }
       continue;
     }
     return false;
   }
-  return true;
+  return hasStatement;
 }
 
 /**
- * Return true if `script` appears to contain any mutating SQL statement.
+ * Return true if `script` contains any non-read-only (potentially mutating) SQL statement.
  */
 export function isMutatingSql(script: string): boolean {
   const stmts = splitSqlStatements(script);
+  let hasStatement = false;
   for (const stmt of stmts) {
-    const clean = stripLeadingSqlComments(stmt).trim();
-    if (/^(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|VACUUM|REINDEX|ATTACH|DETACH)\b/i.test(clean)) {
-      return true;
-    }
-    if (/^WITH\b/i.test(clean) && /\b(?:INSERT|UPDATE|DELETE|REPLACE)\b/i.test(clean)) {
-      return true;
+    if (stripLeadingSqlComments(stmt).trim()) {
+      hasStatement = true;
+      break;
     }
   }
-  return false;
+  if (!hasStatement) return false;
+  return !isReadOnlySql(script);
 }
 
 /**
  * Split a multi-statement SQL script into individual statements, respecting
- * single/double-quoted strings, line/block comments, and `BEGIN ... END` blocks.
+ * single/double/backtick/bracket-quoted strings & identifiers, line/block comments,
+ * and `CREATE TRIGGER ... BEGIN ... END` blocks.
  */
 export function splitSqlStatements(script: string): string[] {
   const out: string[] = [];
@@ -288,6 +516,8 @@ export function splitSqlStatements(script: string): string[] {
   let start = 0;
   let inSingle = false;
   let inDouble = false;
+  let inBacktick = false;
+  let inBracket = false;
   let inLineComment = false;
   let inBlockComment = false;
   let beginDepth = 0;
@@ -327,6 +557,20 @@ export function splitSqlStatements(script: string): string[] {
       }
       continue;
     }
+    if (inBacktick) {
+      if (ch === '`' && next === '`') {
+        i++;
+      } else if (ch === '`') {
+        inBacktick = false;
+      }
+      continue;
+    }
+    if (inBracket) {
+      if (ch === ']') {
+        inBracket = false;
+      }
+      continue;
+    }
 
     if (ch === '-' && next === '-') {
       inLineComment = true;
@@ -346,6 +590,14 @@ export function splitSqlStatements(script: string): string[] {
       inDouble = true;
       continue;
     }
+    if (ch === '`') {
+      inBacktick = true;
+      continue;
+    }
+    if (ch === '[') {
+      inBracket = true;
+      continue;
+    }
 
     // Track trigger/compound BEGIN ... END blocks so semicolons inside triggers don't split prematurely
     if ((ch === 'B' || ch === 'b' || ch === 'E' || ch === 'e' || ch === 'C' || ch === 'c') && (i === 0 || !isIdentChar(script[i - 1]))) {
@@ -354,7 +606,10 @@ export function splitSqlStatements(script: string): string[] {
       const slice4 = slice5.slice(0, 4);
       const after4 = script[i + 4] ?? '';
       if (slice5 === 'BEGIN' && !isIdentChar(after5)) {
-        if (/\bCREATE\s+(?:TEMP\s+|TEMPORARY\s+)?TRIGGER\b/i.test(script.slice(start, i))) {
+        if (
+          beginDepth === 0 &&
+          /^CREATE\s+(?:(?:TEMP|TEMPORARY)\s+)?TRIGGER\b/i.test(stripLeadingSqlComments(script.slice(start, i)).trim())
+        ) {
           beginDepth++;
         }
       } else if (slice4 === 'CASE' && !isIdentChar(after4)) {
@@ -559,19 +814,24 @@ export class SqliteSession {
 
     const session = new SqliteSession(conn);
 
-    if (!useBinary) {
-      for (const sqlPath of db.seedSqlPaths) {
-        const sqlText = readTextFile(sqlPath);
-        if (sqlText && sqlText.trim()) {
-          session.execScript(sqlText);
+    try {
+      if (!useBinary) {
+        for (const sqlPath of db.seedSqlPaths) {
+          const sqlText = readTextFile(sqlPath);
+          if (sqlText && sqlText.trim()) {
+            session.execScript(sqlText);
+          }
+        }
+        if (db.seedJsonPath) {
+          const jsonText = readTextFile(db.seedJsonPath);
+          if (jsonText && jsonText.trim()) {
+            conn.seed_json(jsonText);
+          }
         }
       }
-      if (db.seedJsonPath) {
-        const jsonText = readTextFile(db.seedJsonPath);
-        if (jsonText && jsonText.trim()) {
-          conn.seed_json(jsonText);
-        }
-      }
+    } catch (err) {
+      session.close();
+      throw err;
     }
 
     return session;
@@ -869,7 +1129,8 @@ export class SqliteSession {
     const defs: string[] = columns.map((col) => {
       const colName = col.name.trim();
       if (!colName) throw new Error('Every column must have a name.');
-      const parts = [quoteSqlIdent(colName), (col.type || 'TEXT').trim().toUpperCase()];
+      const colType = validateColumnType(col.type);
+      const parts = [quoteSqlIdent(colName), colType];
       if (col.primaryKey && !compositePk) {
         parts.push('PRIMARY KEY');
         if (col.autoIncrement && parts[1] === 'INTEGER') parts.push('AUTOINCREMENT');
@@ -894,7 +1155,8 @@ export class SqliteSession {
   addColumn(tableName: string, col: SqliteNewColumnSpec): SqliteExecResult {
     const colName = col.name.trim();
     if (!colName) throw new Error('Column name is required.');
-    const parts = [quoteSqlIdent(colName), (col.type || 'TEXT').trim().toUpperCase()];
+    const colType = validateColumnType(col.type);
+    const parts = [quoteSqlIdent(colName), colType];
     if (col.notNull) parts.push('NOT NULL');
     if (col.defaultValue !== undefined && col.defaultValue.trim() !== '') {
       parts.push(`DEFAULT ${formatDefaultExpr(col.defaultValue.trim())}`);
@@ -915,27 +1177,99 @@ export class SqliteSession {
   dropColumn(tableName: string, colName: string): SqliteExecResult {
     try {
       return this.exec(`ALTER TABLE ${quoteSqlIdent(tableName)} DROP COLUMN ${quoteSqlIdent(colName)}`);
-    } catch {
+    } catch (alterErr) {
       const struct = this.getTableStructure(tableName);
+      if (!struct.columns.some((c) => c.name === colName)) {
+        throw alterErr;
+      }
+      const msg = alterErr instanceof Error ? alterErr.message : String(alterErr);
+      if (!/syntax error|cannot drop|unique|primary key|index|foreign key|check|trigger|view/i.test(msg)) {
+        throw alterErr;
+      }
       const remaining = struct.columns.filter((c) => c.name !== colName);
       if (remaining.length === 0) {
         throw new Error('Cannot drop the last column in a table.');
       }
+      // Inspect table DDL, secondary indexes, and triggers so a table-rebuild fallback never
+      // silently destroys FOREIGN KEY / CHECK / WITHOUT ROWID / STRICT / multi-column UNIQUE
+      // constraints or triggers/indexes that depend on the table.
+      const maskedDdl = maskSqlCommentsAndLiterals(struct.sql || '');
+      if (/\b(?:FOREIGN\s+KEY|REFERENCES|CHECK|WITHOUT\s+ROWID|STRICT|GENERATED\s+ALWAYS)\b/i.test(maskedDdl)) {
+        throw new Error(
+          `Cannot safely rebuild "${tableName}" automatically because it defines FOREIGN KEY, CHECK, GENERATED, WITHOUT ROWID, or STRICT constraints. Migrate the table in the SQL Console instead.`
+        );
+      }
+      const uniqueSingleCols = new Set<string>();
+      for (const idx of struct.indexes) {
+        if (!idx.unique) continue;
+        if (idx.origin === 'u') {
+          if (idx.columns.includes(colName)) {
+            continue;
+          }
+          if (idx.columns.length === 1) {
+            uniqueSingleCols.add(idx.columns[0]);
+          } else {
+            throw new Error(
+              `Cannot safely rebuild "${tableName}" automatically because it has a multi-column UNIQUE constraint (${idx.columns.join(', ')}). Migrate the table in the SQL Console instead.`
+            );
+          }
+        }
+      }
+      const dependentObjects = this.exec(
+        "SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? AND type IN ('index', 'trigger') AND sql IS NOT NULL",
+        [tableName]
+      );
+      const indexByName = new Map(struct.indexes.map((idx) => [idx.name, idx]));
+      const recreateSqls: string[] = [];
+      const colNameEscaped = colName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const colRefRe = new RegExp(`(?:^|[^A-Za-z0-9_])${colNameEscaped}(?:$|[^A-Za-z0-9_])`, 'i');
+      for (const row of dependentObjects.rows) {
+        const objType = String(row[0] ?? '');
+        const objName = String(row[1] ?? '');
+        const objSql = String(row[2] ?? '').trim();
+        if (!objSql) continue;
+        if (objType === 'index') {
+          const meta = indexByName.get(objName);
+          if (meta && meta.columns.includes(colName)) {
+            throw new Error(
+              `Cannot drop column "${colName}" while index "${objName}" references it. Drop the index first.`
+            );
+          }
+          recreateSqls.push(objSql);
+        } else if (objType === 'trigger') {
+          if (colRefRe.test(objSql)) {
+            throw new Error(
+              `Cannot safely rebuild "${tableName}" automatically because trigger "${objName}" references "${colName}". Update or drop the trigger in the SQL Console first.`
+            );
+          }
+          recreateSqls.push(objSql);
+        }
+      }
+      const pkCols = remaining.filter((c) => c.pk > 0).sort((a, b) => a.pk - b.pk);
       const tempName = `__softn_rebuild_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const newCols: SqliteNewColumnSpec[] = remaining.map((c) => ({
         name: c.name,
         type: c.type || 'TEXT',
-        primaryKey: c.pk > 0,
+        primaryKey: pkCols.length === 1 && c.pk > 0,
         notNull: c.notnull,
+        unique: uniqueSingleCols.has(c.name),
         defaultValue: c.dfltValue ?? undefined,
       }));
+      let createSql = SqliteSession.buildCreateTableSql(tempName, newCols);
+      if (pkCols.length > 1) {
+        const pkClause = `PRIMARY KEY (${pkCols.map((c) => quoteSqlIdent(c.name)).join(', ')})`;
+        createSql = createSql.replace(/\)\s*$/, `, ${pkClause})`);
+      }
       const colList = remaining.map((c) => quoteSqlIdent(c.name)).join(', ');
       this.exec('BEGIN TRANSACTION');
       try {
-        this.exec(SqliteSession.buildCreateTableSql(tempName, newCols));
+        this.exec(createSql);
         this.exec(`INSERT INTO ${quoteSqlIdent(tempName)} (${colList}) SELECT ${colList} FROM ${quoteSqlIdent(tableName)}`);
         this.exec(`DROP TABLE ${quoteSqlIdent(tableName)}`);
         this.exec(`ALTER TABLE ${quoteSqlIdent(tempName)} RENAME TO ${quoteSqlIdent(tableName)}`);
+        for (const sql of recreateSqls) {
+          this.exec(sql);
+        }
         this.exec('COMMIT');
       } catch (err) {
         try { this.exec('ROLLBACK'); } catch { /* ignore */ }
@@ -972,6 +1306,7 @@ export class SqliteSession {
     const lines: string[] = [
       '-- SoftN XDB SQLite Dump',
       `-- Generated at ${new Date().toISOString()}`,
+      'PRAGMA foreign_keys = OFF;',
       'BEGIN TRANSACTION;',
       '',
     ];
@@ -979,13 +1314,19 @@ export class SqliteSession {
       "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY CASE type WHEN 'table' THEN 1 WHEN 'index' THEN 2 WHEN 'view' THEN 3 WHEN 'trigger' THEN 4 ELSE 5 END, name ASC"
     );
     const tables: string[] = [];
+    const postDataSqls: string[] = [];
     for (const row of objects.rows) {
       const type = String(row[0] ?? '');
       const name = String(row[1] ?? '');
       const sql = String(row[2] ?? '').trim();
       if (!sql) continue;
-      lines.push(sql.endsWith(';') ? sql : `${sql};`);
-      if (type === 'table') tables.push(name);
+      const terminated = sql.endsWith(';') ? sql : `${sql};`;
+      if (type === 'table') {
+        lines.push(terminated);
+        tables.push(name);
+      } else {
+        postDataSqls.push(terminated);
+      }
     }
     lines.push('');
     for (const table of tables) {
@@ -1001,7 +1342,14 @@ export class SqliteSession {
       }
       lines.push('');
     }
+    if (postDataSqls.length > 0) {
+      for (const sql of postDataSqls) {
+        lines.push(sql);
+      }
+      lines.push('');
+    }
     lines.push('COMMIT;');
+    lines.push('PRAGMA foreign_keys = ON;');
     return lines.join('\n');
   }
 
@@ -1033,16 +1381,107 @@ export class SqliteSession {
   }
 }
 
+const DISALLOWED_COLUMN_TYPE_WORDS = new Set([
+  'PRIMARY',
+  'FOREIGN',
+  'REFERENCES',
+  'CHECK',
+  'UNIQUE',
+  'NOT',
+  'NULL',
+  'DEFAULT',
+  'COLLATE',
+  'GENERATED',
+  'AS',
+  'CONSTRAINT',
+  'ON',
+  'DROP',
+  'DELETE',
+  'UPDATE',
+  'INSERT',
+  'ALTER',
+  'CREATE',
+  'ATTACH',
+  'DETACH',
+  'PRAGMA',
+  'SELECT',
+  'UNION',
+]);
+
+function validateColumnType(rawType: string | undefined): string {
+  const normalized = (rawType || 'TEXT').trim().toUpperCase().replace(/\s+/g, ' ');
+  if (!/^[A-Z][A-Z0-9_ ]*(?:\(\s*[+-]?\d+(?:\s*,\s*[+-]?\d+)?\s*\))?$/.test(normalized)) {
+    throw new Error(`Invalid SQLite column type "${rawType ?? ''}".`);
+  }
+  const baseWords = normalized.replace(/\(.*$/, '').trim().split(' ');
+  for (const w of baseWords) {
+    if (DISALLOWED_COLUMN_TYPE_WORDS.has(w)) {
+      throw new Error(`Invalid SQLite column type "${rawType ?? ''}".`);
+    }
+  }
+  return normalized;
+}
+
+const SAFE_DEFAULT_KEYWORDS = new Set([
+  'NULL',
+  'TRUE',
+  'FALSE',
+  'CURRENT_TIMESTAMP',
+  'CURRENT_DATE',
+  'CURRENT_TIME',
+]);
+
+function isSafeParenthesizedDefaultExpr(raw: string): boolean {
+  if (raw.length <= 2 || raw[0] !== '(' || raw[raw.length - 1] !== ')') return false;
+  const inner = raw.slice(1, -1).trim();
+  if (!inner) return false;
+  // Reject bare single-identifier strings like "(none)" or "(TBD)" that SQLite rejects
+  // as column references in DEFAULT expressions; allow known SQLite literal keywords.
+  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(inner) && !SAFE_DEFAULT_KEYWORDS.has(inner.toUpperCase())) {
+    return false;
+  }
+  let depth = 0;
+  let inSingle = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch === '\0') return false;
+    if (inSingle) {
+      if (ch === "'") {
+        if (raw[i + 1] === "'") {
+          i += 1;
+        } else {
+          inSingle = false;
+        }
+      }
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      continue;
+    }
+    if (ch === ';' || ch === '"' || ch === '`' || ch === '[') return false;
+    if (ch === '-' && raw[i + 1] === '-') return false;
+    if (ch === '/' && raw[i + 1] === '*') return false;
+    if (ch === '*' && raw[i + 1] === '/') return false;
+    if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      depth -= 1;
+      if (depth < 0) return false;
+      if (depth === 0 && i < raw.length - 1) return false;
+    }
+  }
+  return !inSingle && depth === 0;
+}
+
 function formatDefaultExpr(raw: string): string {
   const upper = raw.toUpperCase();
   if (
-    upper === 'NULL' ||
-    upper === 'CURRENT_TIMESTAMP' ||
-    upper === 'CURRENT_DATE' ||
-    upper === 'CURRENT_TIME' ||
-    /^-?\d+(?:\.\d+)?$/.test(raw) ||
-    (raw.startsWith("'") && raw.endsWith("'")) ||
-    (raw.startsWith('(') && raw.endsWith(')'))
+    SAFE_DEFAULT_KEYWORDS.has(upper) ||
+    /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw) ||
+    /^'(?:''|[^'])*'$/.test(raw) ||
+    /^X'(?:[0-9a-f]{2})*'$/i.test(raw) ||
+    isSafeParenthesizedDefaultExpr(raw)
   ) {
     return raw;
   }

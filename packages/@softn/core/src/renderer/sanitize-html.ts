@@ -60,20 +60,69 @@ export function isSafeUrl(value: string, allowSvgData = false): boolean {
   return SAFE_URL_SCHEMES.has(scheme[1].toLowerCase() + ':');
 }
 
+export interface ParsedSrcSetCandidate {
+  url: string;
+  descriptor: string;
+}
+
+const ASCII_WS = (code: number): boolean =>
+  code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20;
+
 /**
- * Validate every candidate URL in a comma-separated `srcset` attribute so a
- * scheme-less first candidate cannot smuggle a dangerous scheme in candidate #2+.
+ * WHATWG HTML Living Standard §4.8.4.2.1 `srcset` parser.
+ * Commas inside a URL (such as `data:image/png;base64,...`, CDN transforms, or
+ * attacker-crafted `https://allowed.com,blob:x@127.0.0.1/secret`) stay part of
+ * the single URL token rather than splitting into false candidates.
+ */
+export function parseSrcSet(value: string): ParsedSrcSetCandidate[] {
+  if (typeof value !== 'string') return [];
+  const out: ParsedSrcSetCandidate[] = [];
+  const len = value.length;
+  let i = 0;
+  while (i < len) {
+    // 1. Collect leading ASCII whitespace and commas
+    while (i < len && (ASCII_WS(value.charCodeAt(i)) || value.charCodeAt(i) === 0x2c)) i += 1;
+    if (i >= len) break;
+    // 2. Collect URL token up to ASCII whitespace
+    const urlStart = i;
+    while (i < len && !ASCII_WS(value.charCodeAt(i))) i += 1;
+    let url = value.slice(urlStart, i);
+    // 3. If URL ends with trailing comma(s), strip them and emit candidate with no descriptor
+    if (url.endsWith(',')) {
+      url = url.replace(/,+$/, '');
+      if (url) out.push({ url, descriptor: '' });
+      continue;
+    }
+    // 4. Collect descriptor tokens until an unparenthesized comma or EOF
+    while (i < len && ASCII_WS(value.charCodeAt(i))) i += 1;
+    const descStart = i;
+    let parenDepth = 0;
+    while (i < len) {
+      const ch = value.charCodeAt(i);
+      if (ch === 0x28) parenDepth += 1; // '('
+      else if (ch === 0x29 && parenDepth > 0) parenDepth -= 1; // ')'
+      else if (ch === 0x2c && parenDepth === 0) break; // ','
+      i += 1;
+    }
+    const descriptor = value.slice(descStart, i).trim();
+    if (i < len && value.charCodeAt(i) === 0x2c) i += 1;
+    if (url) out.push({ url, descriptor });
+  }
+  return out;
+}
+
+/**
+ * Validate every candidate URL in a `srcset` attribute using the HTML5 spec
+ * tokenizer so comma-bearing URLs cannot bypass scheme/origin validation.
  */
 export function isSafeSrcSet(value: string, allowSvgData = false): boolean {
   if (typeof value !== 'string') return false;
-  let sawCandidate = false;
-  for (const part of value.split(',')) {
-    const url = part.trim().split(/\s+/)[0] ?? '';
-    if (!url) continue;
-    sawCandidate = true;
+  const candidates = parseSrcSet(value);
+  if (candidates.length === 0) return false;
+  for (const { url } of candidates) {
     if (!isSafeUrl(url, allowSvgData)) return false;
   }
-  return sawCandidate;
+  return true;
 }
 
 /**
@@ -124,9 +173,7 @@ const REMOTE_URL_SCHEMES = new Set(['http', 'https', 'ftp', 'ftps', 'ws', 'wss']
  */
 export function hasRemoteSrcSetCandidate(value: string): boolean {
   if (typeof value !== 'string') return true;
-  return value
-    .split(',')
-    .some((candidate) => isRemoteUrl(candidate.trim().split(/\s+/)[0] ?? ''));
+  return parseSrcSet(value).some(({ url }) => isRemoteUrl(url));
 }
 
 /**

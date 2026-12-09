@@ -70,14 +70,16 @@ test('Cargo.lock resolves zipp-vm, zipp-regress and every other ZIPP crate to th
     .filter((entry) => entry[2].replace(/\.git$/, '') === repository)
     .map((entry) => entry[1]);
   for (const name of ['zipp-vm', 'zipp-regress']) assert.ok(fromZipp.includes(name), `Cargo.lock has ${name} from ${repository}`);
-  for (const name of fromZipp) {
-    const entry = lock.match(new RegExp(`\\[\\[package\\]\\]\\s+name = "${name}"\\s+version = "[^"]*"\\s+source = "([^"]+)"`));
-    assert.ok(entry, `Cargo.lock has ${name}`);
-    const pinned = entry[1].match(/^git\+([^?#]+)\?tag=([^#]+)#([0-9a-f]{40})$/);
-    assert.ok(pinned, `${name} comes from a git tag: ${entry[1]}`);
-    assert.equal(pinned[1].replace(/\.git$/, ''), repository, `${name} repository`);
-    assert.equal(pinned[2], cargoTag, `${name} is locked at the Cargo tag`);
-    assert.equal(pinned[3], source.revision, `${name} is locked at commit ${pinned[3]}, the installed engine was built from ${source.revision}`);
+  for (const name of new Set(fromZipp)) {
+    const entries = [...lock.matchAll(new RegExp(`\\[\\[package\\]\\]\\s+name = "${name}"\\s+version = "[^"]*"\\s+source = "([^"]+)"`, 'g'))];
+    assert.ok(entries.length > 0, `Cargo.lock has ${name}`);
+    for (const entry of entries) {
+      const pinned = entry[1].match(/^git\+([^?#]+)\?tag=([^#]+)#([0-9a-f]{40})$/);
+      assert.ok(pinned, `${name} comes from a git tag: ${entry[1]}`);
+      assert.equal(pinned[1].replace(/\.git$/, ''), repository, `${name} repository`);
+      assert.equal(pinned[2], cargoTag, `${name} is locked at the Cargo tag`);
+      assert.equal(pinned[3], source.revision, `${name} is locked at commit ${pinned[3]}, the installed engine was built from ${source.revision}`);
+    }
   }
 });
 

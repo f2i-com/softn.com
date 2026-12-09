@@ -42,6 +42,16 @@ export function zippDirectory(assets: string): string {
 }
 
 /**
+ * The site's ZIPP runtime extensions folder beside the runtime directory:
+ * `/extensions/` where the runtime is `/hosted-runtime/`. FormLogic hosts
+ * that deploy proprietary runtime extension packs outside `/hosted-runtime/`
+ * keep them there; it is static and host-owned, never app-supplied.
+ */
+export function extensionsDirectory(assets: string): string {
+  return new URL('../extensions/', assets).href;
+}
+
+/**
  * The policy for a document serving `served`, with `assets` the trusted
  * runtime directory (an absolute URL ending in `/`).
  *
@@ -51,7 +61,8 @@ export function zippDirectory(assets: string): string {
  */
 export function framePolicy(assets: string, served: readonly EngineId[]): string {
   // Nothing else is relaxed: the app still cannot fetch, load or navigate
-  // anywhere outside the runtime directory and the site's ZIPP folder.
+  // anywhere outside the runtime directory, the site's ZIPP folder, and the
+  // sibling extensions folder.
   // `connect-src` names `data:` as well, which is no network at all: it lets
   // the app read its own files with fetch, as a model loader or a compute
   // shader does: its JSON, served as data: URLs, and a model's embedded
@@ -66,8 +77,11 @@ export function framePolicy(assets: string, served: readonly EngineId[]): string
   // folder is in `script-src` for the one file the shell imports from it, the
   // glue of the ZIPP the host sends (checked against the digest the host names
   // first), and in `connect-src` for that check and for the torch package an
-  // app that declares torch is given.
+  // app that declares torch is given. The sibling extensions folder is in
+  // `script-src`, `connect-src`, and `style-src` for signed proprietary runtime
+  // packs served from `/extensions/`.
   const hostJavaScript = served.some((id) => NEEDS_UNSAFE_EVAL.includes(id)) ? " 'unsafe-eval'" : '';
   const zipp = zippDirectory(assets);
-  return `default-src 'none'; script-src ${assets} ${zipp} 'wasm-unsafe-eval'${hostJavaScript}; connect-src ${assets} ${zipp} data: blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob:; worker-src blob:; form-action 'none'; base-uri 'none'; frame-src 'none'`;
+  const extensions = extensionsDirectory(assets);
+  return `default-src 'none'; script-src ${assets} ${zipp} ${extensions} 'wasm-unsafe-eval'${hostJavaScript}; connect-src ${assets} ${zipp} ${extensions} data: blob:; style-src ${assets} ${extensions} 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob:; worker-src blob:; form-action 'none'; base-uri 'none'; frame-src 'none'`;
 }

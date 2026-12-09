@@ -291,7 +291,7 @@ function shutdown(code) {
     }
   }
   for (const child of children) {
-    if (child.killed || child.exitCode !== null) continue;
+    if (!child.pid || child.killed || child.exitCode !== null) continue;
     if (process.platform === 'win32') {
       // Windows has no signal to deliver, and `child.kill()` on a console
       // application there is already a hard terminate — taskkill is the same

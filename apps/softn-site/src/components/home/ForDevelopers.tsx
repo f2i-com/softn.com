@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { Reveal } from '../Reveal';
 import { Code, type HighlightLanguage } from '../../lib/highlight';
-import { REPO_URL } from '../../lib/appUrls';
+import { REPO_URL, ZIPP_EXTENSIONS_URL } from '../../lib/appUrls';
 import {
   FORMAT_GUIDE_HREF,
   HOSTING_GUIDE_HREF,
   HTML_GUIDE_HREF,
   PUBLISHING_GUIDE_HREF,
+  RUNTIME_EXTENSIONS_GUIDE_HREF,
   WEB_CONTAINERS_GUIDE_HREF,
 } from '../../lib/guides';
 // The same file the guides show and core's docs-examples test runs, so the sample here is one that works.
@@ -86,7 +87,13 @@ const VANILLA_FRONTEND = `<!-- Plain HTML + JS — zero build step, same /api/it
   const list = document.querySelector('#list');
   const load = async () => {
     const { items } = await fetch('/api/items').then((r) => r.json());
-    list.innerHTML = items.map((i) => \`<li>\${i.title}</li>\`).join('');
+    list.replaceChildren(
+      ...items.map((i) => {
+        const li = document.createElement('li');
+        li.textContent = i.title;
+        return li;
+      })
+    );
   };
 
   document.querySelector('#order-form').addEventListener('submit', async (e) => {
@@ -144,11 +151,33 @@ const FULLSTACK_MANIFEST = `{
   }]
 }`;
 
+const EMBEDDED_ARCADE = `<!-- Inside any SoftN v2 web app archive (e.g. a Flash arcade): -->
+<softn-app id="stage" src="games/vector_clock.swf" width="600" height="450"></softn-app>
+
+<!-- Classic archive-local Flash tags are rewritten to sandboxed <softn-app> boxes: -->
+<embed src="games/as3_particles.swf" type="application/x-shockwave-flash" width="600" height="450">
+
+<!-- Nest whole .softn apps (HTML, .NET/VB6, Android, or experimental iOS) too: -->
+<softn-app src="apps/counter-winforms.softn" style="display:block;height:420px"></softn-app>
+
+<script type="module">
+  // Switch games in place — every embed reuses the container's verified zipp-flash pack
+  // while keeping each game isolated in its own dedicated Web Worker.
+  document.querySelector('#next-game').addEventListener('click', () => {
+    document.querySelector('#stage').setAttribute('src', 'games/brick_breaker.swf');
+  });
+</script>`;
+
 const LINKS: Array<{ href: string; label: string; detail: string; external?: boolean }> = [
   {
     href: WEB_CONTAINERS_GUIDE_HREF,
     label: 'Full-Stack Web Containers',
     detail: 'Pair React, Vue, or HTML/JS frontends with sandboxed PHP, JS/TS, Rust, or Python backends & SQLite.',
+  },
+  {
+    href: RUNTIME_EXTENSIONS_GUIDE_HREF,
+    label: 'ZIPP Runtime Extensions & embeds',
+    detail: 'Optional signed Worker runtimes for .NET/VB6, Flash .swf, Android .apk, and experimental iOS — standalone or embedded inside web apps.',
   },
   {
     href: HOSTING_GUIDE_HREF,
@@ -158,10 +187,11 @@ const LINKS: Array<{ href: string; label: string; detail: string; external?: boo
   { href: FORMAT_GUIDE_HREF, label: 'Inside a .softn file', detail: 'The manifest, frontend, backend, SQLite seeds and permissions.' },
   { href: HTML_GUIDE_HREF, label: 'See HTML differences', detail: 'What carries across from an HTML, React, or Vue app — and what SoftN adds.' },
   { href: PUBLISHING_GUIDE_HREF, label: 'Publish with one request', detail: 'The directory’s API, for scripts and agents.' },
-  { href: REPO_URL, label: 'Source on GitHub', detail: 'Apache License 2.0.', external: true },
+  { href: REPO_URL, label: 'Source on GitHub', detail: 'SoftN Core & ZIPP Core: Apache License 2.0.', external: true },
+  { href: ZIPP_EXTENSIONS_URL, label: 'Runtime packs on GitHub', detail: 'Signed binary releases (Proprietary Licence v1.0).', external: true },
 ];
 
-type DevTab = 'react' | 'vue' | 'html' | 'php' | 'manifest' | 'ui';
+type DevTab = 'react' | 'vue' | 'html' | 'php' | 'embed' | 'manifest' | 'ui';
 
 const TABS: Array<{
   id: DevTab;
@@ -212,6 +242,16 @@ const TABS: Array<{
     note: 'Runs locally in ZIPP WASM (IndexedDB) or multi-user in ZIPP safe-sandbox. Swap for JS/TS, Rust, or Python.',
     label: 'Sandboxed PHP + SQLite backend',
     source: FULLSTACK_PHP,
+  },
+  {
+    id: 'embed',
+    file: 'arcade.html',
+    group: 'optional',
+    badge: 'Embed apps',
+    language: 'markup',
+    note: 'Embed archive-local .swf, .exe, .apk, .ipa, or nested .softn apps sharing the container’s verified ZIPP runtime registry.',
+    label: 'Embedding Flash .swf and nested .softn apps inside a web container',
+    source: EMBEDDED_ARCADE,
   },
   {
     id: 'manifest',
@@ -296,7 +336,7 @@ export function ForDevelopers(): React.ReactElement {
             </div>
             <div className="dev-code-bar">
               <div className="dev-tabs" role="tablist" aria-label="Code examples">
-                {TABS.map((item) => (
+                {TABS.map((item, idx) => (
                   <button
                     key={item.id}
                     id={`dev-tab-${item.id}`}
@@ -304,12 +344,26 @@ export function ForDevelopers(): React.ReactElement {
                     role="tab"
                     aria-selected={tab === item.id}
                     aria-controls="dev-tab-panel"
+                    tabIndex={tab === item.id ? 0 : -1}
                     className={
                       tab === item.id
                         ? `dev-tab is-active dev-tab-${item.group}`
                         : `dev-tab dev-tab-${item.group}`
                     }
                     onClick={() => selectTab(item.id)}
+                    onKeyDown={(e) => {
+                      let nextIdx = -1;
+                      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % TABS.length;
+                      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + TABS.length) % TABS.length;
+                      else if (e.key === 'Home') nextIdx = 0;
+                      else if (e.key === 'End') nextIdx = TABS.length - 1;
+                      if (nextIdx >= 0) {
+                        e.preventDefault();
+                        const next = TABS[nextIdx];
+                        selectTab(next.id);
+                        document.getElementById(`dev-tab-${next.id}`)?.focus();
+                      }
+                    }}
                   >
                     {item.file}
                   </button>

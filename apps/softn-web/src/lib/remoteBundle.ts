@@ -9,8 +9,8 @@
 import { responseBodyLength, trackLoad } from '@softn/core/web-host';
 import { readBoundedBody } from '@softn/runtime-shell/net';
 
-/** Refuse anything larger than this. Promptly Unemployed is about 18 MB. */
-const MAX_REMOTE_BUNDLE_BYTES = 32 * 1024 * 1024;
+/** Refuse anything larger than this (aligned with 64 MB extension pack & archive limit). */
+const MAX_REMOTE_BUNDLE_BYTES = 64 * 1024 * 1024;
 
 const MAX_MB = MAX_REMOTE_BUNDLE_BYTES / (1024 * 1024);
 

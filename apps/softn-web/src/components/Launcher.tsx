@@ -64,6 +64,12 @@ function installedEngines(features: readonly string[]): string[] {
   if (['engine:full', 'engine:javascript', 'engine:python', 'engine:python-torch'].some((tier) => features.includes(tier))) {
     labels.push('Full engine');
   }
+  if (features.includes('runtime:zipp-dotnet')) labels.push('ZIPP-.NET');
+  if (features.includes('runtime:zipp-flash')) labels.push('ZIPP-Flash');
+  if (features.includes('runtime:zipp-android')) labels.push('ZIPP-Android');
+  if (features.includes('runtime:zipp-ios')) labels.push('ZIPP-iOS (Experimental)');
+  if (features.includes('runtime:zipp-bi')) labels.push('ZIPP-BI');
+  if (features.includes('runtime:zipp-office')) labels.push('ZIPP-Office');
   return labels;
 }
 

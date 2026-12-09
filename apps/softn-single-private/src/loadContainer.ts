@@ -6,7 +6,8 @@ import type { RunnableApplication } from '@softn/single-shell/mount';
 import { createServedAssetResolver, entryUrl } from './assets';
 import { parsePack, type SourcePack } from './pack';
 
-const MAX_PACK_BYTES = 32 * 1024 * 1024;
+// Match server SOFTN_MAX_PACK (64 MB) plus JSON-envelope headroom.
+const MAX_PACK_BYTES = 68 * 1024 * 1024;
 const MAX_CONTAINER_BYTES = 128 * 1024 * 1024;
 const ENTRIES_AT_ONCE = 6;
 
@@ -31,6 +32,8 @@ export async function loadServedContainerApplication(
 
   const { raw: _manifest, ...app } = await assembleContainerApplication({
     textFiles,
+    hasBinary: (path) => Object.prototype.hasOwnProperty.call(pack.entries, path),
+    binaryKeys: Object.keys(pack.entries),
     readManifest: () => {
       const rawM = pack.manifest as unknown as Record<string, unknown>;
       const feRoot =
@@ -46,7 +49,10 @@ export async function loadServedContainerApplication(
         pack.manifest,
         (path) =>
           textFiles.has(path) ||
-          (feRoot !== '' && textFiles.has(`${feRoot}/${path.replace(/^\/+/, '')}`)) ||
+          Object.prototype.hasOwnProperty.call(pack.entries, path) ||
+          (feRoot !== '' &&
+            (textFiles.has(`${feRoot}/${path.replace(/^\/+/, '')}`) ||
+              Object.prototype.hasOwnProperty.call(pack.entries, `${feRoot}/${path.replace(/^\/+/, '')}`))) ||
           (isRemoteSsr && path === pack.manifest.main)
       );
     },
@@ -93,6 +99,7 @@ export async function loadServedContainerApplication(
       loadingText: pack.loadingText,
       permissionMode: pack.permissionMode,
       ...(backendUrl ? { backendUrl } : {}),
+      ...(pack.entitlementToken ? { entitlementToken: pack.entitlementToken } : {}),
     },
     ...app,
     bundleDigest: pack.digest,

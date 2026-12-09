@@ -26,6 +26,7 @@ let container: SoftNContainerHandle | undefined;
 let hostBackend: ContainerBackendTransport | undefined;
 let store: ReturnType<typeof installAppStorage> | undefined;
 let closed = false;
+const mountAbort = new AbortController();
 const post = (message: unknown) => port?.postMessage(message);
 const calls = createBackendQueue({ post, maxInFlight: 4, maxQueued: 32, timeoutMs: 35_000 });
 const saves = createBackendQueue({ post, maxInFlight: 1, maxQueued: STORAGE_LIMITS.outstanding,
@@ -34,6 +35,7 @@ const saves = createBackendQueue({ post, maxInFlight: 1, maxQueued: STORAGE_LIMI
 function close() {
   if (closed) return;
   closed = true;
+  mountAbort.abort();
   container?.dispose();
   container = undefined;
   hostBackend?.dispose();
@@ -99,7 +101,7 @@ window.addEventListener('message', async event => {
       if (typeof content === 'string') clientEntries.set(path, content);
     }
     const manifestJson = clientEntries.get('manifest.json');
-    const parsedManifest = manifestJson ? JSON.parse(manifestJson) : null;
+    const parsedManifest = manifestJson ? JSON.parse(manifestJson.replace(/^\uFEFF/, '')) : null;
     const runsInContainer = parsedManifest
       ? manifestRunsInContainer(parsedManifest) || isContainerBundle(parsedManifest, clientEntries)
       : isContainerBundle(null, clientEntries);
@@ -174,9 +176,77 @@ window.addEventListener('message', async event => {
         : null;
     let initialMainFile: string | null = null;
     let pendingInitialSection = initialPlace?.section && (initialPlace.file === null || validPlaceFile !== null) ? initialPlace.section : null;
+    const rawExt =
+      data && typeof (data as { extensionRuntime?: unknown }).extensionRuntime === 'object' && (data as { extensionRuntime?: unknown }).extensionRuntime !== null
+        ? ((data as { extensionRuntime: Record<string, unknown> }).extensionRuntime)
+        : null;
+    const runtimeOrigin = (() => {
+      try {
+        return new URL(runtimeUrl).origin;
+      } catch {
+        return undefined;
+      }
+    })();
+    const resolvedUsageMode: import('@softn/container').ExtensionUsageMode =
+      rawExt?.usageMode === 'personal-noncommercial' ||
+      rawExt?.usageMode === 'educational' ||
+      rawExt?.usageMode === 'commercial-evaluation' ||
+      rawExt?.usageMode === 'commercial-dev' ||
+      rawExt?.usageMode === 'commercial-production'
+        ? rawExt.usageMode
+        : 'commercial-production';
+    const formlogicExtensionRuntime: import('@softn/container').ExtensionHostOptions = {
+      hostKind: 'formlogic',
+      usageMode: resolvedUsageMode,
+      ...(typeof rawExt?.allowedOrigin === 'string' && rawExt.allowedOrigin
+        ? { allowedOrigin: rawExt.allowedOrigin }
+        : runtimeOrigin && runtimeOrigin !== 'null'
+          ? { allowedOrigin: runtimeOrigin }
+          : {}),
+      ...(typeof rawExt?.hostname === 'string' && rawExt.hostname ? { hostname: rawExt.hostname } : ownHost ? { hostname: ownHost } : {}),
+      ...(() => {
+        if (typeof rawExt?.catalogueUrl !== 'string' || !rawExt.catalogueUrl) return {};
+        try {
+          const parsedCat = new URL(rawExt.catalogueUrl, runtimeUrl);
+          const basePrefix = new URL('./', runtimeUrl).href;
+          const docBase = new URL('./', document.baseURI).href;
+          const siblingExtPrefix = new URL('../extensions/', docBase).href;
+          if (
+            parsedCat.origin === runtimeOrigin &&
+            (parsedCat.href.startsWith(basePrefix) || parsedCat.href.startsWith(siblingExtPrefix))
+          ) {
+            return { catalogueUrl: parsedCat.href };
+          }
+        } catch {
+          // ignore invalid or out-of-policy catalogueUrl
+        }
+        return {};
+      })(),
+      ...(rawExt?.entitlementToken !== undefined
+        ? { entitlementToken: rawExt.entitlementToken as import('@softn/container').ExtensionHostOptions['entitlementToken'] }
+        : {}),
+      ...(Array.isArray(rawExt?.trustedEntitlementKeys)
+        ? { trustedEntitlementKeys: rawExt.trustedEntitlementKeys as import('@softn/container').ExtensionHostOptions['trustedEntitlementKeys'] }
+        : {}),
+      ...(Array.isArray(rawExt?.revokedKeyIds)
+        ? { revokedKeyIds: rawExt.revokedKeyIds.filter((k): k is string => typeof k === 'string') }
+        : {}),
+      ...(typeof rawExt?.expectedIssuer === 'string' && rawExt.expectedIssuer ? { expectedIssuer: rawExt.expectedIssuer } : {}),
+      ...(typeof rawExt?.offline === 'boolean' ? { offline: rawExt.offline } : {}),
+      ...(typeof rawExt?.allowExperimental === 'boolean' ? { allowExperimental: rawExt.allowExperimental } : {}),
+      ...(typeof rawExt?.tenantId === 'string' ? { tenantId: rawExt.tenantId } : {}),
+      ...(typeof rawExt?.userId === 'string' ? { userId: rawExt.userId } : {}),
+      ...(Array.isArray(rawExt?.hostAllowedCapabilities)
+        ? { hostAllowedCapabilities: rawExt.hostAllowedCapabilities.filter((c): c is string => typeof c === 'string') }
+        : {}),
+      ...(typeof rawExt?.showLicenseNotice === 'boolean' ? { showLicenseNotice: rawExt.showLicenseNotice } : {}),
+      ...(typeof rawExt?.requireLicenseAcceptance === 'boolean' ? { requireLicenseAcceptance: rawExt.requireLicenseAcceptance } : {}),
+      ...(typeof rawExt?.preAcceptedLicense === 'boolean' ? { preAcceptedLicense: rawExt.preAcceptedLicense } : {}),
+    };
     container = await mountSoftNContainer(target, {
-      source, appId: data.appId, runtimeUrl, storage: store.storage,
+      source, signal: mountAbort.signal, appId: data.appId, runtimeUrl, storage: store.storage,
       hostName: 'formlogic',
+      extensionRuntime: formlogicExtensionRuntime,
       // No frames of other sites here, and the app's own nested apps & dynamic previews as anywhere (containerBridge.ts).
       ...FRAME_EMBEDS,
       ...(hostBackend ? { backendTransport: hostBackend } : {}),
@@ -233,6 +303,17 @@ window.addEventListener('message', async event => {
         allowOfferBundle: false,
         allowOfferStatus: permissions.permissions?.['app-deploy']?.enabled === true,
       }),
+      onStatus: (status) => {
+        if (!closed && status.phase === 'awaiting-license') {
+          post({
+            type: 'status',
+            phase: status.phase,
+            message: status.message,
+            percent: status.percent,
+            detail: status.detail,
+          });
+        }
+      },
       onConsole: (level, text) => {
         const safeText = String(text).slice(0, 1200);
         try {
