@@ -194,6 +194,7 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
   );
   const [runNonce, setRunNonce] = useState(0);
   const [compactHeight, setCompactHeight] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [awaitingLicense, setAwaitingLicense] = useState(false);
   const [ready, setReady] = useState(false);
@@ -209,6 +210,7 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
 
   useEffect(() => {
     if (!playing) {
+      setExpanded(false);
       setStatusMsg(null);
       setAwaitingLicense(false);
       setReady(false);
@@ -332,6 +334,20 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
     return () => obs.disconnect();
   }, [playing]);
 
+  useEffect(() => {
+    if (!expanded || typeof window === 'undefined') return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setExpanded(false);
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [expanded]);
+
   const chooseItem = (id: string, resumeIfStopped = false) => {
     const sameTab = id === selected.id;
     if (!sameTab) {
@@ -387,7 +403,7 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
 
         <div className="flash-layout">
           <div className="flash-rail">
-            <div ref={railRef} role="tablist" aria-label="Flash examples" onKeyDown={onRailKeyDown} style={{ display: 'contents' }}>
+            <div ref={railRef} className="flash-rail-tabs" role="tablist" aria-label="Flash examples" onKeyDown={onRailKeyDown}>
               <button
                 type="button"
                 id={`flash-tab-${MULTI_ITEM.id}`}
@@ -451,7 +467,7 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
             </p>
           </div>
 
-          <div className="flash-stage" id="flash-showcase-panel" role="tabpanel" aria-labelledby={`flash-tab-${selected.id}`}>
+          <div className={`flash-stage${expanded ? ' is-expanded' : ''}`} id="flash-showcase-panel" role="tabpanel" aria-labelledby={`flash-tab-${selected.id}`}>
             <div className="flash-stage-bar">
               <div className="flash-stage-id">
                 <span className={`flash-status-dot${playing && ready ? ' is-live' : ''}`} aria-hidden="true" />
@@ -465,12 +481,21 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
                   <>
                     <button
                       type="button"
-                      className="flash-tool-btn"
+                      className="flash-tool-btn flash-tool-btn-compact"
                       aria-pressed={compactHeight}
                       onClick={() => setCompactHeight((c) => !c)}
                       title="Toggle compact 440px height vs expanded 560px stage"
                     >
-                      {compactHeight ? 'Expanded view' : 'Compact view'}
+                      {compactHeight ? 'Tall view' : 'Compact'}
+                    </button>
+                    <button
+                      type="button"
+                      className="flash-tool-btn"
+                      aria-pressed={expanded}
+                      onClick={() => setExpanded((e) => !e)}
+                      title={expanded ? 'Exit full-screen view (Esc)' : 'Expand container to full screen'}
+                    >
+                      {expanded ? 'Exit full' : 'Full screen'}
                     </button>
                     <button
                       type="button"
@@ -482,7 +507,10 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
                     <button
                       type="button"
                       className="flash-tool-btn flash-tool-btn-stop"
-                      onClick={() => setPlaying(false)}
+                      onClick={() => {
+                        setExpanded(false);
+                        setPlaying(false);
+                      }}
                     >
                       Stop
                     </button>

@@ -1,0 +1,283 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="#0F172A"
+    android:paddingLeft="12dp"
+    android:paddingRight="12dp"
+    android:paddingTop="8dp"
+    android:paddingBottom="8dp">
+
+    <!-- Hero Summary Card (rounded dark glass card styled with GradientDrawable) -->
+    <LinearLayout
+        android:id="@+id/hero_card"
+        android:layout_width="match_parent"
+        android:layout_height="164dp"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:layout_marginBottom="10dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="22dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="POCKET PULSE"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:textColor="#34D399" />
+
+            <TextView
+                android:id="@+id/live_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="20dp"
+                android:text="SQLite · Live"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:textColor="#6EE7B7"
+                android:gravity="center"
+                android:paddingLeft="8dp"
+                android:paddingRight="8dp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/header_title"
+            android:layout_width="match_parent"
+            android:layout_height="26dp"
+            android:text="Daily Pulse"
+            android:textSize="20sp"
+            android:textStyle="bold"
+            android:textColor="#F8FAFC" />
+
+        <TextView
+            android:id="@+id/header_summary"
+            android:layout_width="match_parent"
+            android:layout_height="18dp"
+            android:text="Loading SQLite..."
+            android:textSize="11sp"
+            android:textColor="#94A3B8" />
+
+        <ProgressBar
+            android:id="@+id/habit_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="16dp"
+            android:max="100"
+            android:progress="67"
+            android:layout_marginTop="2dp"
+            android:layout_marginBottom="6dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/kpi_habits_card"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:layout_marginRight="5dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="14dp"
+                    android:text="HABITS DONE"
+                    android:textSize="9sp"
+                    android:textStyle="bold"
+                    android:textColor="#6EE7B7" />
+
+                <TextView
+                    android:id="@+id/kpi_habits"
+                    android:layout_width="match_parent"
+                    android:layout_height="24dp"
+                    android:text="4 / 6"
+                    android:textSize="17sp"
+                    android:textStyle="bold"
+                    android:textColor="#ECFDF5" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/kpi_spend_card"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:layout_marginLeft="5dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="14dp"
+                    android:text="TODAY'S SPEND"
+                    android:textSize="9sp"
+                    android:textStyle="bold"
+                    android:textColor="#7DD3FC" />
+
+                <TextView
+                    android:id="@+id/kpi_spend"
+                    android:layout_width="match_parent"
+                    android:layout_height="24dp"
+                    android:text="$29"
+                    android:textSize="17sp"
+                    android:textStyle="bold"
+                    android:textColor="#F0F9FF" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Segmented Pill Tab Track -->
+    <LinearLayout
+        android:id="@+id/tab_shell"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:orientation="horizontal"
+        android:padding="4dp"
+        android:layout_marginBottom="10dp">
+
+        <Button
+            android:id="@+id/tab_habits"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="Habits"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF"
+            android:layout_marginRight="4dp" />
+
+        <Button
+            android:id="@+id/tab_spend"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="Spend"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:textColor="#CBD5E1"
+            android:layout_marginLeft="2dp"
+            android:layout_marginRight="2dp" />
+
+        <Button
+            android:id="@+id/tab_db"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="SQLite"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:textColor="#CBD5E1"
+            android:layout_marginLeft="4dp" />
+    </LinearLayout>
+
+    <!-- Rounded Dark Input Row -->
+    <LinearLayout
+        android:id="@+id/input_bar"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:orientation="horizontal"
+        android:layout_marginBottom="8dp">
+
+        <EditText
+            android:id="@+id/item_input"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:hint="@string/habit_hint"
+            android:textSize="13sp"
+            android:textColor="#F8FAFC"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:layout_marginRight="8dp" />
+
+        <Button
+            android:id="@+id/btn_add"
+            android:layout_width="74dp"
+            android:layout_height="match_parent"
+            android:text="+ Add"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF" />
+    </LinearLayout>
+
+    <!-- Quick Expense Chips (Spend tab only) -->
+    <LinearLayout
+        android:id="@+id/quick_spend_bar"
+        android:layout_width="match_parent"
+        android:layout_height="36dp"
+        android:orientation="horizontal"
+        android:layout_marginBottom="8dp">
+
+        <Button
+            android:id="@+id/btn_coffee"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="+ Coffee $5"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:textColor="#E0F2FE"
+            android:layout_marginRight="4dp" />
+
+        <Button
+            android:id="@+id/btn_lunch"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="+ Lunch $18"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:textColor="#EDE9FE"
+            android:layout_marginLeft="2dp"
+            android:layout_marginRight="2dp" />
+
+        <Button
+            android:id="@+id/btn_transit"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:text="+ Rail $6"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:textColor="#FEF3C7"
+            android:layout_marginLeft="4dp" />
+    </LinearLayout>
+
+    <!-- Scrollable Rounded Card List -->
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#0F172A">
+
+        <LinearLayout
+            android:id="@+id/content_list"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="6dp" />
+    </ScrollView>
+
+    <TextView
+        android:id="@+id/footer_bar"
+        android:layout_width="match_parent"
+        android:layout_height="20dp"
+        android:text="Compiled Dalvik APK · SQLite in ZIPP-Android"
+        android:textSize="10sp"
+        android:textColor="#64748B"
+        android:gravity="center" />
+</LinearLayout>

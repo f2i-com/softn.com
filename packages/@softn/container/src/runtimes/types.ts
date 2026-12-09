@@ -435,6 +435,8 @@ export interface ExtensionHostOptions {
   showLicenseNotice?: boolean;
   /** Render the dismissible licensing notice bar as a single compact ellipsized line (enabled automatically for nested embedded apps). */
   compactLicenseNotice?: boolean;
+  /** Render the extension stage without outer backdrop chrome so the host can frame the runtime directly (e.g. frameless desktop window or phone hardware bezel). Default: `false`. */
+  frameless?: boolean;
   /** Require explicit recorded acceptance of the runtime's proprietary licence version and SHA-256 before loading the adapter (default `false` for headless programmatic callers; enable in interactive SoftN / OAIY flows). */
   requireLicenseAcceptance?: boolean;
   /** Bypass interactive prompt when the embedding host has already captured verified acceptance (e.g. server-side commercial account record). */

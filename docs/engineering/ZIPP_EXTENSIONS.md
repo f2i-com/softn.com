@@ -5,7 +5,7 @@ SoftN supports optional proprietary sibling runtime extensions distributed as ve
 - `zipp-dotnet` — `.NET` WinForms / CIL + lazy-loaded Classic `VB6` submodule (`dotnet-v0.0.2`, `dedicated-worker`)
 - `zipp-flash` — Player-only Flash `.swf` (AVM1/AVM2) & `.zbc` runtime (`flash-v0.0.3`, `worker-with-canvas-host` dedicated Web Worker transferring binary DrawLists to a zero-WASM Canvas 2D host; authoring IDE & decompiler excluded)
 - `zipp-android` — Dedicated-Worker `.apk` / `.dex` / `.jar` runtime (`android-v0.0.2`, `worker-with-canvas-host`, internal `zipp-vm` `v0.0.48`)
-- `zipp-ios` — **Experimental** ARM64 runtime for authorised, unencrypted binaries only (`ios-v0.0.1`, `dedicated-worker`, requires explicit host `allowExperimental: true`)
+- `zipp-ios` — **Experimental** ARM64 runtime for authorised, unencrypted binaries only (`ios-v0.0.2`, `dedicated-worker`, requires explicit host `allowExperimental: true`)
 - `zipp-office` — Clean-room VBA (`vba-source`, `vba-project`, `vba-project-bin`), lazy Access (`access-bundle`, `.mdb`, `.accdb` backed by XDB SQLite), and lazy Excel (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`) runtimes (`office-v0.0.1`, `dedicated-worker`; password-encrypted Office files refused)
 - `zipp-bi` — Clean-room PBIP/PBIR/TMDL (`pbip-zip`) and FormLogic native (`bi-native`) analytics dashboard runtime with DAX, Power Query M, and XSS-safe SVG visuals (`bi-v0.0.1`, `dedicated-worker`; `.pbix`/`.pbit` inspect-only)
 
@@ -41,7 +41,7 @@ npm run sync:extensions:check
 npm run sync:extensions:clean
 
 # Package FormLogic runtime with verified extensions (includes separate LICENSE-RUNTIMES.txt)
-SOFTN_WITH_EXTENSIONS=1 npm run package:formlogic-runtime -- --tag v0.0.57 --with-extensions
+SOFTN_WITH_EXTENSIONS=1 npm run package:formlogic-runtime -- --tag v0.0.58 --with-extensions
 ```
 
 ## Bundle Dispatch (`manifest.json`)

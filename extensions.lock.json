@@ -3,7 +3,7 @@
   "lockVersion": 1,
   "registry": {
     "repository": "https://github.com/f2i-com/zipp-extensions",
-    "minSequence": 13,
+    "minSequence": 14,
     "registrySha256": null
   },
   "license": "LicenseRef-ZIPP-Runtime-Proprietary",
@@ -153,15 +153,15 @@
     },
     "zipp-ios": {
       "enabled": false,
-      "version": "0.0.1",
+      "version": "0.0.2",
       "adapterApiVersion": 1,
-      "tag": "ios-v0.0.1",
+      "tag": "ios-v0.0.2",
       "source": "github-release",
-      "archiveFile": "zipp-ios-0.0.1.zip",
-      "archiveBytes": 1372212,
-      "archiveSha256": "56cba0d8b3197b81a1ccf4275b6f4f4a46fe0300416fef334a179a197f3d52de",
-      "manifestSha256": "732e5375ccbb050c553833278460a49c2eb63a2d5133797fca7eaaf1799e11d8",
-      "sumsSha256": "2e7575773793b99e8aa6104f3d4c89495c5f1ee9897d353c18a19772e06a1d15",
+      "archiveFile": "zipp-ios-0.0.2.zip",
+      "archiveBytes": 1372454,
+      "archiveSha256": "6305f2cb2f20fb084865dff87c98e5bc75d00aac950faa71c7ec62dd62983f8e",
+      "manifestSha256": "faefeeeafa8551bbee8211a0b02a3491da70810bd2434d9c2ccbac556a000816",
+      "sumsSha256": "d876ced3036de9e1d4278569f7045d89dc3a926dc7804f95d01b15dc6b3bad23",
       "signatureKeyId": "zipp-ext-release-2026-1",
       "formats": [
         "ipa",
@@ -186,9 +186,9 @@
         "userCodeUnencumbered": true
       },
       "experimental": true,
-      "notes": "EXPERIMENTAL research runtime for authorised, unencrypted ARM64 binaries only. No Apple SDK binaries or DRM decryption.",
-      "licenseVersion": "1.0",
-      "licenseSha256": "48c84031bcb07bd0036dbc414f8446841a30ebad7028036e807969899ced43f6"
+      "notes": "Signed CI prerelease ios-v0.0.2 (Licence v1.1). EXPERIMENTAL research runtime for authorised, unencrypted ARM64 binaries only (with built-in Swift/Obj-C compiler & optimiser updates). No Apple SDK binaries or DRM decryption.",
+      "licenseVersion": "1.1",
+      "licenseSha256": "ea2f3a011efb858b90249ef89ada6b54c50c9ab99549ce786df8b4e9af98beec"
     },
     "zipp-bi": {
       "enabled": false,

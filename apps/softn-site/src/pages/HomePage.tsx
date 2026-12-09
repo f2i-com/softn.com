@@ -8,6 +8,8 @@ import { LearnDocs } from '../components/LearnDocs';
 import { StartWays } from '../components/home/StartWays';
 import { OfflineExamples } from '../components/home/OfflineExamples';
 import { FlashShowcase } from '../components/home/FlashShowcase';
+import { OfficeBiShowcase } from '../components/home/OfficeBiShowcase';
+import { NativeAppsShowcase } from '../components/home/NativeAppsShowcase';
 import { HowItWorks } from '../components/home/HowItWorks';
 import { WhyDifferent } from '../components/home/WhyDifferent';
 import { ForDevelopers } from '../components/home/ForDevelopers';
@@ -258,7 +260,9 @@ export function HomePage({
                 Nest multiple <code>.swf</code> games, Office workbooks, BI dashboards, or <code>.softn</code> apps inside
                 one web container — sharing signed <code>zipp-flash</code>, .NET, Office, BI, Android, or experimental iOS
                 Worker runtimes.{' '}
-                <a href="#flash-showcase">Try Flash Arcade live</a>.
+                <a href="#flash-showcase">Flash Arcade</a>,{' '}
+                <a href="#office-bi-showcase">Office &amp; BI</a>, or{' '}
+                <a href="#native-apps-showcase">.NET, Android &amp; iOS</a> live.
               </p>
             </article>
             <article className="hero-sandbox-card">
@@ -282,7 +286,7 @@ export function HomePage({
           <ul className="hero-facts" aria-label="Before you start">
             <li>React, Vue, HTML/JS, TS &amp; optional .ui frontends</li>
             <li>PHP (Slim 4), JS/TS, Rust &amp; Python + SQLite in ZIPP</li>
-            <li>Optional signed ZIPP runtimes for .NET/VB6, Flash, Android &amp; experimental iOS</li>
+            <li>Optional signed ZIPP runtimes for .NET/VB6, Flash, Office, BI, Android &amp; experimental iOS</li>
             <li>Runs locally in IndexedDB — or scales multi-user in ZIPP safe-sandbox</li>
           </ul>
         </div>
@@ -290,6 +294,8 @@ export function HomePage({
 
       <OfflineExamples />
       <FlashShowcase />
+      <OfficeBiShowcase />
+      <NativeAppsShowcase />
 
       <section className="band band-featured" id="directory">
         <div className="wrap">

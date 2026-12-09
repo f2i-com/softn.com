@@ -4713,6 +4713,12 @@ main:focus-visible {
   gap: 0.65rem;
   min-width: 0;
 }
+.flash-rail-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-width: 0;
+}
 .flash-rail-label {
   margin-top: 0.4rem;
   font-family: var(--mono);
@@ -4725,6 +4731,9 @@ main:focus-visible {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.55rem;
+}
+.flash-pick-grid--three > :last-child {
+  grid-column: 1 / -1;
 }
 .flash-pick {
   display: flex;
@@ -4810,10 +4819,14 @@ main:focus-visible {
   color: var(--dim);
 }
 .flash-pick-file {
+  display: block;
+  max-width: 100%;
   font-family: var(--mono);
   font-size: 0.68rem;
   color: var(--dim);
-  word-break: break-all;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .flash-swf-chips {
   display: flex;
@@ -4856,6 +4869,24 @@ main:focus-visible {
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
+}
+.flash-stage.is-expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  border-radius: 0;
+  border: 0;
+  height: 100dvh;
+  max-height: 100dvh;
+}
+.flash-stage.is-expanded .flash-viewport,
+.flash-stage.is-expanded .flash-viewport.is-compact {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+.flash-stage.is-expanded .flash-stage-foot {
+  display: none;
 }
 .flash-stage-bar {
   display: flex;
@@ -5129,24 +5160,782 @@ main:focus-visible {
   .flash-pick-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+  .flash-pick-grid--three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .flash-pick-grid--three > :last-child {
+    grid-column: auto;
+  }
 }
 @media (max-width: 720px) {
-  .flash-pick-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .flash-rail {
+    display: contents;
+  }
+  .flash-rail-tabs {
+    order: 1;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 0.5rem;
+    padding-bottom: 0.2rem;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+  }
+  .flash-rail-label {
+    display: none;
+  }
+  .flash-pick-grid,
+  .flash-pick-grid--three {
+    display: contents;
+  }
+  .flash-pick,
+  .flash-pick-featured {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 10.25rem;
+    max-width: 13.75rem;
+    padding: 0.55rem 0.75rem;
+    gap: 0.22rem;
+    scroll-snap-align: start;
+  }
+  .flash-pick-featured .flash-pick-name {
+    font-size: 0.94rem;
+  }
+  .flash-pick-name {
+    font-size: 0.9rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+  .flash-pick-desc,
+  .flash-swf-chips,
+  .flash-pick-file {
+    display: none;
+  }
+  .flash-stage {
+    order: 2;
+  }
+  .flash-license-note {
+    order: 3;
+    margin-top: 0;
+  }
+  .flash-stage-bar {
+    padding: 0.5rem 0.7rem;
+    gap: 0.45rem;
+  }
+  .flash-stage-id {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+  .flash-stage-id code {
+    font-size: 0.74rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .flash-stage-tools {
+    flex-shrink: 0;
+    gap: 0.3rem;
+  }
+  .flash-tool-btn {
+    min-height: 34px;
+    padding: 0.28rem 0.55rem;
+    font-size: 0.7rem;
   }
   .flash-viewport {
-    height: 460px;
+    height: clamp(460px, 70dvh, 620px);
+  }
+  .flash-viewport.is-compact {
+    height: 360px;
+  }
+  .flash-stage-foot {
+    padding: 0.85rem 0.9rem;
+    gap: 0.75rem;
+  }
+}
+@media (max-width: 520px) {
+  .flash-stage-runtime,
+  .flash-tool-btn-compact {
+    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .hero-sandbox-card,
   .hero-sandbox-card::before,
   .flash-pick,
-  .flash-viewport {
+  .flash-viewport,
+  .native-platform-tab,
+  .native-app-chip {
     transition: none;
   }
   .hero-sandbox-card:hover {
     transform: none;
+  }
+}
+
+/* ── Native Runtimes Showcase (.NET Frameless + Realistic Phone Bezels) ──── */
+
+.native-band-head {
+  margin-bottom: 1.75rem;
+}
+.native-controls-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.85rem;
+  margin-bottom: 1.75rem;
+}
+.native-platform-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem;
+  border-radius: 999px;
+  background: var(--ink-2);
+  border: 1px solid var(--line);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.native-platform-tabs::-webkit-scrollbar {
+  display: none;
+}
+.native-platform-tab {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.48rem;
+  padding: 0.5rem 0.95rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dim);
+  font-family: var(--display);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 160ms var(--ease),
+    background 160ms var(--ease),
+    border-color 160ms var(--ease),
+    box-shadow 160ms var(--ease);
+}
+.native-platform-tab:hover {
+  color: var(--paper);
+}
+.native-platform-tab.is-selected {
+  color: var(--paper);
+  background: var(--ink-3);
+  border-color: var(--mint-edge);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+}
+.native-platform-tab.is-selected.is-coral {
+  border-color: color-mix(in srgb, var(--coral) 55%, transparent);
+}
+.native-platform-tag {
+  font-family: var(--mono);
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 0.12rem 0.44rem;
+  border-radius: 999px;
+  color: var(--dim);
+  background: var(--ink);
+  border: 1px solid var(--line-soft);
+}
+.native-platform-tab.is-selected .native-platform-tag {
+  color: var(--mint);
+  border-color: var(--mint-edge);
+  background: var(--mint-glow-soft);
+}
+.native-platform-tab.is-selected.is-coral .native-platform-tag {
+  color: var(--coral);
+  border-color: color-mix(in srgb, var(--coral) 45%, transparent);
+  background: var(--coral-glow);
+}
+
+.native-app-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.native-app-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--dim);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 150ms var(--ease),
+    border-color 150ms var(--ease),
+    background 150ms var(--ease);
+}
+.native-app-chip:hover {
+  color: var(--paper);
+  border-color: var(--line-strong);
+  background: var(--ink-2);
+}
+.native-app-chip.is-selected {
+  color: var(--paper);
+  background: var(--ink-2);
+  border-color: var(--mint);
+  box-shadow: inset 0 0 0 1px var(--mint-edge);
+}
+.native-app-chip.is-selected.is-coral {
+  border-color: var(--coral);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--coral) 45%, transparent);
+}
+.native-app-chip-meta {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: var(--dimmer);
+  font-weight: 500;
+}
+
+/* Frameless floating utility strip (zero heavy card chrome) */
+.native-float-bar,
+.native-expanded-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding-bottom: 0.75rem;
+}
+.native-float-id {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.native-float-id code {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--paper);
+}
+
+/* ── Frameless .NET Desktop Stage (zero outer background box) ── */
+.native-desktop-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.native-desktop-viewport {
+  position: relative;
+  width: 100%;
+  min-height: 556px;
+  background: transparent;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  overflow-x: auto;
+  overflow-y: visible;
+}
+.native-runtime-host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+.native-desktop-host {
+  min-height: 556px;
+}
+
+.native-desktop-stage.is-expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: var(--ink);
+  padding: 1rem clamp(1rem, 3vw, 2rem);
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: auto;
+}
+.native-desktop-stage.is-expanded .native-desktop-viewport {
+  flex: 1 1 auto;
+  align-items: center;
+  min-height: 0;
+}
+
+/* ── Airy Editorial Strip (below .NET, zero box) ── */
+.native-editorial-strip {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1.25rem 2rem;
+  flex-wrap: wrap;
+  padding-top: 1.25rem;
+  margin-top: 0.5rem;
+  border-top: 1px solid var(--line-soft);
+}
+.native-editorial-copy {
+  flex: 1 1 26rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.native-editorial-head {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.native-editorial-head h3 {
+  font-family: var(--display);
+  font-size: 1.2rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.native-editorial-copy > p {
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--dim);
+  margin: 0;
+}
+.native-editorial-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.85rem;
+  padding-top: 0.2rem;
+}
+
+/* ── Android & iOS Realistic Phone Showcase Layout (NO outer card box) ── */
+.native-phone-layout {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: clamp(1.75rem, 4.5vw, 4rem);
+  align-items: center;
+  padding-block: 0.5rem 0.75rem;
+}
+.native-phone-layout.is-expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: var(--ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 0.85rem 1.25rem 1.25rem;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+}
+.native-phone-layout.is-expanded .native-expanded-bar {
+  width: 100%;
+  max-width: 720px;
+  padding-bottom: 0;
+}
+.native-phone-layout.is-expanded .device-phone-glass {
+  width: min(360px, calc((100dvh - 9.5rem) * 360 / 640), calc(100vw - 3rem));
+}
+
+.native-phone-col {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+/* Sculpted Phone Hardware Chassis */
+.device-phone {
+  position: relative;
+  padding: 11px;
+  border-radius: 44px;
+  background: linear-gradient(145deg, #3c4252 0%, #1c202a 32%, #14171f 68%, #2e3442 100%);
+  box-shadow:
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.16),
+    inset 0 0 0 3px rgba(0, 0, 0, 0.65),
+    0 28px 64px -12px rgba(0, 0, 0, 0.58),
+    0 10px 24px -8px rgba(0, 0, 0, 0.42);
+  flex-shrink: 0;
+}
+[data-theme='light'] .device-phone {
+  box-shadow:
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.22),
+    inset 0 0 0 3px rgba(0, 0, 0, 0.62),
+    0 30px 60px -14px rgba(15, 23, 42, 0.34),
+    0 12px 24px -10px rgba(15, 23, 42, 0.18);
+}
+.device-phone--ios {
+  padding: 12px;
+  border-radius: 52px;
+  background: linear-gradient(145deg, #525763 0%, #242730 28%, #16181f 70%, #3d424e 100%);
+}
+.device-phone--android {
+  padding: 10px;
+  border-radius: 40px;
+}
+
+/* Physical side hardware buttons */
+.device-hw-btn {
+  position: absolute;
+  width: 3px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #525868, #232732);
+  pointer-events: none;
+}
+.device-hw-btn--vol-up {
+  left: -3px;
+  top: 116px;
+  height: 44px;
+}
+.device-hw-btn--vol-down {
+  left: -3px;
+  top: 172px;
+  height: 44px;
+}
+.device-hw-btn--power {
+  right: -3px;
+  top: 146px;
+  height: 62px;
+}
+.device-phone--android .device-hw-btn--vol-up {
+  left: auto;
+  right: -3px;
+  top: 112px;
+  height: 54px;
+}
+.device-phone--android .device-hw-btn--vol-down {
+  display: none;
+}
+.device-phone--android .device-hw-btn--power {
+  right: -3px;
+  top: 184px;
+  height: 36px;
+}
+
+/* Unified rounded OLED glass screen */
+.device-phone-glass {
+  width: min(360px, calc(100vw - 3.5rem));
+  border-radius: 31px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: #0a0f1a;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+.device-phone--ios .device-phone-glass {
+  border-radius: 40px;
+}
+.device-phone-glass[data-screen-tone='dark-slate'] {
+  background: #0f172a;
+  color: #f8fafc;
+}
+.device-phone-glass[data-screen-tone='dark-ios'] {
+  background: #0d1424;
+  color: #f8fafc;
+}
+.device-phone-glass[data-screen-tone='dark-ios'] .device-statusbar {
+  background: #17213b;
+}
+.device-phone-glass[data-screen-tone='light'] {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+/* Realistic Status Bar (clears every app pixel cleanly) */
+.device-statusbar {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 0 20px;
+  height: 28px;
+  flex: none;
+  user-select: none;
+}
+.device-phone--ios .device-statusbar {
+  height: 36px;
+  padding: 4px 22px 2px;
+}
+.device-status-time {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+.device-status-icons {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  opacity: 0.92;
+}
+
+/* Android Punch-Hole Camera */
+.device-punchhole {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 35%, #24385c 0%, #090d16 55%, #000000 100%);
+  box-shadow:
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.08),
+    0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
+/* iPhone Dynamic Island */
+.device-dynamic-island {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 92px;
+  height: 23px;
+  padding-right: 7px;
+  border-radius: 999px;
+  background: #050608;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+.device-island-lens {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #2b4470 0%, #0b1020 55%, #020305 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* Exact 360x640 edge-to-edge runtime screen */
+.device-screen-viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 360 / 640;
+  overflow: hidden;
+  display: flex;
+  flex: none;
+}
+.native-phone-host {
+  width: 100%;
+  height: 100%;
+}
+
+/* Bottom Navigation / Home Indicator Chin */
+.device-home-bar {
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.device-phone--ios .device-home-bar {
+  height: 20px;
+}
+.device-home-pill {
+  width: 104px;
+  height: 4px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.34;
+}
+.device-phone--ios .device-home-pill {
+  width: 118px;
+  height: 4.5px;
+  opacity: 0.42;
+}
+
+/* ── Phone Editorial Column (airy, borderless, crisp hierarchy) ── */
+.native-phone-editorial {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  min-width: 0;
+  max-width: 34rem;
+}
+.native-editorial-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.native-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  color: var(--dim);
+}
+.native-file-pill code {
+  font-family: var(--mono);
+  color: var(--paper);
+}
+.native-phone-title {
+  font-family: var(--display);
+  font-size: clamp(1.5rem, 2.6vw, 2rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  margin: 0;
+}
+.native-phone-tagline {
+  font-size: 0.94rem;
+  line-height: 1.6;
+  color: var(--dim);
+  margin: 0;
+}
+
+.native-highlights {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.native-highlights li {
+  position: relative;
+  padding-left: 1.2rem;
+  font-size: 0.855rem;
+  line-height: 1.45;
+  color: var(--paper);
+}
+.native-highlights li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.48rem;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mint);
+}
+.native-highlights--inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 0.45rem 1.25rem;
+  margin-top: 0.15rem;
+}
+
+.native-exp-callout {
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--coral) 38%, transparent);
+  background: var(--coral-glow);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--paper);
+}
+.native-exp-callout strong {
+  color: var(--coral);
+}
+
+.native-phone-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding-top: 0.2rem;
+}
+.native-picker-label {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dimmer);
+}
+.native-phone-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.55rem;
+  padding-top: 0.25rem;
+}
+
+.native-license-note {
+  margin: 0.2rem 0 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.native-license-note code {
+  font-family: var(--mono);
+  font-size: 0.71rem;
+  color: var(--coral);
+}
+.native-license-note a {
+  color: var(--paper);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.native-idle {
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 1.5rem;
+  text-align: center;
+}
+.native-idle-svg {
+  width: 100%;
+  max-width: 440px;
+  height: auto;
+  display: block;
+}
+.native-idle-svg--phone {
+  max-width: 180px;
+}
+
+@media (max-width: 860px) {
+  .native-phone-layout {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 1.75rem;
+  }
+  .native-phone-editorial {
+    max-width: 100%;
+    width: 100%;
+  }
+}
+@media (max-width: 720px) {
+  .native-controls-bar {
+    gap: 0.65rem;
+    margin-bottom: 1.25rem;
+  }
+  .native-platform-tabs {
+    width: 100%;
+    border-radius: 14px;
+    padding: 0.25rem;
+  }
+  .native-platform-tab {
+    padding: 0.45rem 0.72rem;
+    font-size: 0.8125rem;
+    gap: 0.35rem;
+  }
+  .native-desktop-viewport,
+  .native-desktop-host {
+    min-height: 460px;
+  }
+  .native-phone-actions {
+    gap: 0.4rem;
   }
 }
 

@@ -1,0 +1,72 @@
+[
+  {
+    "id": "office-bi-workspace",
+    "file": "OfficeBiWorkspace",
+    "name": "Office & BI Workspace",
+    "kind": "multi",
+    "runtimeId": "multi",
+    "badge": "SoftN v2 · Office + BI",
+    "category": "Multi-Runtime Suite",
+    "tagline": "One SoftN web container nesting an Excel macro workbook (.xlsm), an Access CRM database, and an interactive Executive BI dashboard side by side.",
+    "controls": "Switch tabs between Excel (.xlsm), Access CRM, and Executive BI · Edit cells, run SQL queries, or click slicers",
+    "entry": "index.html",
+    "files": [
+      "invoice-macros.xlsm",
+      "customer-crm-mode-a.zip",
+      "executive-analytics.bi.json"
+    ],
+    "sizeLabel": "19 KB",
+    "accent": "mint"
+  },
+  {
+    "id": "office-excel-invoice",
+    "file": "OfficeExcelInvoice",
+    "name": "Excel Invoice + Macros",
+    "kind": "standalone",
+    "runtimeId": "zipp-office",
+    "optionalModules": ["excel"],
+    "format": "xlsm",
+    "inputFile": "invoice-macros.xlsm",
+    "badge": "ZIPP-Office · Excel",
+    "category": "Excel + VBA",
+    "tagline": "Macro-enabled .xlsm invoice workbook with live formula recalculation, formatting ribbon, sheet tabs, SHA-256 macro gate, and CSV/XLSX export.",
+    "controls": "Click any cell to edit formulas · Use ribbon formatting · Inspect or run VBA macros safely",
+    "entry": "app/invoice-macros.xlsm",
+    "sizeLabel": "5 KB",
+    "accent": "mint"
+  },
+  {
+    "id": "office-access-crm",
+    "file": "OfficeAccessCrm",
+    "name": "Access CRM Database",
+    "kind": "standalone",
+    "runtimeId": "zipp-office",
+    "optionalModules": ["access"],
+    "format": "access-bundle",
+    "inputFile": "customer-crm-mode-a.zip",
+    "badge": "ZIPP-Office · Access",
+    "category": "Access + SQLite",
+    "tagline": "Access Mode A CRM application backed by XDB SQLite with Navigation sidebar, Forms with live validation, SQL queries, and printable Reports.",
+    "controls": "Browse Tables, Forms, Queries, and Reports in the left sidebar · Run live Access SQL",
+    "entry": "app/customer-crm-mode-a.zip",
+    "sizeLabel": "3 KB",
+    "accent": "coral"
+  },
+  {
+    "id": "bi-executive-analytics",
+    "file": "BiExecutiveAnalytics",
+    "name": "Executive Analytics BI",
+    "kind": "standalone",
+    "runtimeId": "zipp-bi",
+    "optionalModules": [],
+    "format": "bi-native",
+    "inputFile": "executive-analytics.bi.json",
+    "badge": "ZIPP-BI · DAX + SVG",
+    "category": "Analytics BI",
+    "tagline": "Multi-page executive dashboard running DAX time-intelligence measures, star-schema cross-filtering, interactive slicers, and XSS-safe SVG charts.",
+    "controls": "Switch dashboard pages · Click region or category slicers and chart bars to cross-filter live",
+    "entry": "app/executive-analytics.bi.json",
+    "sizeLabel": "10 KB",
+    "accent": "mint"
+  }
+]

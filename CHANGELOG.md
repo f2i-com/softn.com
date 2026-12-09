@@ -6,6 +6,19 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
+## v0.0.58
+
+- Upgrades the browser engines, FormLogic runtime package, vendored model stack, and Rust/WASI backend runners to **ZIPP v0.0.48**.
+- Integrates all 6 signed proprietary **ZIPP Runtime Extensions** (`LicenseRef-ZIPP-Runtime-Proprietary` v1.1 · Website Live Pty Ltd) as isolated sibling runtimes in `@softn/container` pinned via `extensions.lock.json` and Ed25519 signature verification (`zipp-ext-release-2026-1`):
+  - **`zipp-dotnet@0.0.2`** (`dotnet-v0.0.2` — C# & VB.NET WinForms + VB6)
+  - **`zipp-flash@0.0.3`** (`flash-v0.0.3` — dedicated Web Worker SWF runtime with multi-SWF nested `<softn-app>` container support and rapid-navigation cancellation guards)
+  - **`zipp-android@0.0.2`** (`android-v0.0.2` — Dalvik APK + Android SQLite Canvas 2D Worker)
+  - **`zipp-ios@0.0.2`** (`ios-v0.0.2` — experimental clean-room ARM64 Foundation/UIKit subset for authorised, unencrypted binaries only; explicit opt-in required)
+  - **`zipp-office@0.0.1`** (`office-v0.0.1` — Excel `.xlsx`/`.xlsm` spreadsheet + VBA macro + Access `.mdb`/`.accdb` SQL engine)
+  - **`zipp-bi@0.0.1`** (`bi-v0.0.1` — Power BI `.pbip`/`.pbix` DAX analytical dashboard engine)
+- Adds `frameless` extension host mode and Shadow DOM CSS custom-property forwarding in `@softn/container`, along with live interactive landing-page showcases on `softn.com` (auto-playing Flash Arcade, mobile-friendly Office & BI Suite with full-screen expand, frameless `.NET` Budget & Sketch Studio, and realistic punch-hole Android & Dynamic Island iPhone hardware frames running custom `Pocket Pulse` and `Focus Pulse` showcase apps).
+- Eliminates landing-page CSS flash-of-unstyled-content (FOUC) during initial boot, adds five passes of security & container hardening across `@softn/container`, `@softn/site`, PHP/Rust hosts, and FormLogic bridge, moves `apps/softn-android` to its dedicated repository, trims redundant CI jobs, and refreshes the root `README.md` and Studio agent knowledge index.
+
 ## v0.0.57
 
 - Fixes a regression in `apps/formlogic-host/src/main.tsx` introduced in `v0.0.56` where wrapping classic v1 `.ui` guest `backendCall` with the v2 web container's strict `frameBackendCall` allowlist rejected custom FormLogic hosted actions, workspace actions (`workspaceInfo`, `workspaceRecords`, `workspaceOpen`, `workspaceDashboard`), and plugin actions (`pluginContext`, `pluginDone`, `pluginCamera`).

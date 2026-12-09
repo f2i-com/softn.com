@@ -1,0 +1,8026 @@
+{
+  "schemaVersion": 1,
+  "kind": "zipp-bi-native-bundle",
+  "model": {
+    "version": 1,
+    "id": "model_executive_analytics",
+    "name": "Executive Analytics (2024-2025)",
+    "sourceKind": "formLogicNative",
+    "compatibilityLevel": 1600,
+    "culture": "en-US",
+    "tables": [
+      {
+        "id": "tbl_calendar",
+        "name": "Calendar",
+        "isHidden": false,
+        "isDateTable": true,
+        "dateKeyColumn": "Date",
+        "columns": [
+          {
+            "id": "c_date",
+            "name": "Date",
+            "dataType": "dateTime",
+            "nullable": false,
+            "isKey": true,
+            "isHidden": false
+          },
+          {
+            "id": "c_year",
+            "name": "Year",
+            "dataType": "int64",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          },
+          {
+            "id": "c_qtr",
+            "name": "Quarter",
+            "dataType": "text",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          },
+          {
+            "id": "c_mnum",
+            "name": "MonthNum",
+            "dataType": "int64",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          },
+          {
+            "id": "c_mlbl",
+            "name": "MonthLabel",
+            "dataType": "text",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          },
+          {
+            "id": "c_mname",
+            "name": "MonthName",
+            "dataType": "text",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false,
+            "sortByColumn": "MonthNum"
+          }
+        ],
+        "measures": [],
+        "partitions": []
+      },
+      {
+        "id": "tbl_regions",
+        "name": "Regions",
+        "isHidden": false,
+        "isDateTable": false,
+        "columns": [
+          {
+            "id": "r_id",
+            "name": "RegionID",
+            "dataType": "int64",
+            "nullable": false,
+            "isKey": true,
+            "isHidden": false
+          },
+          {
+            "id": "r_name",
+            "name": "Region",
+            "dataType": "text",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          },
+          {
+            "id": "r_terr",
+            "name": "Territory",
+            "dataType": "text",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          }
+        ],
+        "measures": [],
+        "partitions": []
+      },
+      {
+        "id": "tbl_products",
+        "name": "Products",
+        "isHidden": false,
+        "isDateTable": false,
+        "columns": [
+          {
+            "id": "p_id",
+            "name": "ProductID",
+            "dataType": "int64",
+            "nullable": false,
+            "isKey": true,
+            "isHidden": false
+          },
+          {
+            "id": "p_name",
+            "name": "Product",
+            "dataType": "text",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          },
+          {
+            "id": "p_cat",
+            "name": "Category",
+            "dataType": "text",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          },
+          {
+            "id": "p_cost",
+            "name": "UnitCost",
+            "dataType": "currency",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          }
+        ],
+        "measures": [],
+        "partitions": []
+      },
+      {
+        "id": "tbl_orders",
+        "name": "Orders",
+        "isHidden": false,
+        "isDateTable": false,
+        "columns": [
+          {
+            "id": "o_id",
+            "name": "OrderID",
+            "dataType": "int64",
+            "nullable": false,
+            "isKey": true,
+            "isHidden": false
+          },
+          {
+            "id": "o_date",
+            "name": "OrderDate",
+            "dataType": "dateTime",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          },
+          {
+            "id": "o_rid",
+            "name": "RegionID",
+            "dataType": "int64",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          },
+          {
+            "id": "o_pid",
+            "name": "ProductID",
+            "dataType": "int64",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          },
+          {
+            "id": "o_qty",
+            "name": "Quantity",
+            "dataType": "int64",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          },
+          {
+            "id": "o_rev",
+            "name": "Revenue",
+            "dataType": "currency",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          },
+          {
+            "id": "o_cost",
+            "name": "Cost",
+            "dataType": "currency",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          },
+          {
+            "id": "o_ship",
+            "name": "ShipDate",
+            "dataType": "dateTime",
+            "nullable": false,
+            "isKey": false,
+            "isHidden": false
+          }
+        ],
+        "measures": [
+          {
+            "id": "m_rev",
+            "name": "Total Revenue",
+            "expression": "SUM(Orders[Revenue])",
+            "formatString": "$#,0"
+          },
+          {
+            "id": "m_cost",
+            "name": "Total Cost",
+            "expression": "SUM(Orders[Cost])",
+            "formatString": "$#,0"
+          },
+          {
+            "id": "m_margin",
+            "name": "Gross Margin",
+            "expression": "[Total Revenue] - [Total Cost]",
+            "formatString": "$#,0"
+          },
+          {
+            "id": "m_margin_pct",
+            "name": "Margin %",
+            "expression": "DIVIDE([Gross Margin], [Total Revenue])",
+            "formatString": "0.0%"
+          },
+          {
+            "id": "m_units",
+            "name": "Units Sold",
+            "expression": "SUM(Orders[Quantity])",
+            "formatString": "#,0"
+          },
+          {
+            "id": "m_rev_ly",
+            "name": "Revenue LY",
+            "expression": "CALCULATE([Total Revenue], SAMEPERIODLASTYEAR(Calendar[Date]))",
+            "formatString": "$#,0"
+          },
+          {
+            "id": "m_yoy",
+            "name": "YoY Growth %",
+            "expression": "DIVIDE([Total Revenue] - [Revenue LY], [Revenue LY])",
+            "formatString": "0.0%"
+          },
+          {
+            "id": "m_ytd",
+            "name": "Revenue YTD",
+            "expression": "TOTALYTD([Total Revenue], Calendar[Date])",
+            "formatString": "$#,0"
+          },
+          {
+            "id": "m_roll3m",
+            "name": "3M Rolling Rev",
+            "expression": "VAR d = MAX(Calendar[Date]) RETURN CALCULATE([Total Revenue], DATESINPERIOD(Calendar[Date], d, -3, MONTH))",
+            "formatString": "$#,0"
+          },
+          {
+            "id": "m_target",
+            "name": "Revenue Target",
+            "expression": "180000 * DISTINCTCOUNT(Calendar[Year])",
+            "formatString": "$#,0"
+          },
+          {
+            "id": "m_rank",
+            "name": "Region Rank",
+            "expression": "RANKX(ALL(Regions[Region]), [Total Revenue], , DESC, Dense)",
+            "formatString": "0"
+          },
+          {
+            "id": "m_ship_rev",
+            "name": "Shipped Revenue",
+            "expression": "CALCULATE([Total Revenue], USERELATIONSHIP(Orders[ShipDate], Calendar[Date]))",
+            "formatString": "$#,0"
+          }
+        ],
+        "partitions": []
+      }
+    ],
+    "relationships": [
+      {
+        "id": "rel_cal",
+        "name": "Orders_Calendar",
+        "fromTable": "Orders",
+        "fromColumn": "OrderDate",
+        "toTable": "Calendar",
+        "toColumn": "Date",
+        "cardinality": "manyToOne",
+        "crossFilterDirection": "single",
+        "isActive": true,
+        "relyOnReferentialIntegrity": true
+      },
+      {
+        "id": "rel_reg",
+        "name": "Orders_Regions",
+        "fromTable": "Orders",
+        "fromColumn": "RegionID",
+        "toTable": "Regions",
+        "toColumn": "RegionID",
+        "cardinality": "manyToOne",
+        "crossFilterDirection": "single",
+        "isActive": true,
+        "relyOnReferentialIntegrity": true
+      },
+      {
+        "id": "rel_prd",
+        "name": "Orders_Products",
+        "fromTable": "Orders",
+        "fromColumn": "ProductID",
+        "toTable": "Products",
+        "toColumn": "ProductID",
+        "cardinality": "manyToOne",
+        "crossFilterDirection": "single",
+        "isActive": true,
+        "relyOnReferentialIntegrity": true
+      },
+      {
+        "id": "rel_cal_ship",
+        "name": "Orders_ShipDate_Calendar",
+        "fromTable": "Orders",
+        "fromColumn": "ShipDate",
+        "toTable": "Calendar",
+        "toColumn": "Date",
+        "cardinality": "manyToOne",
+        "crossFilterDirection": "single",
+        "isActive": false,
+        "relyOnReferentialIntegrity": false
+      }
+    ],
+    "roles": [],
+    "expressions": [],
+    "sourceBindings": [],
+    "unsupportedFeatures": []
+  },
+  "report": {
+    "version": 1,
+    "id": "rpt_executive_analytics",
+    "name": "Global Revenue & Margin Executive Report",
+    "reportFormat": "formLogicNative",
+    "pages": [
+      {
+        "id": "exec_overview",
+        "name": "Executive Overview",
+        "displayName": "Executive Overview",
+        "width": 1280,
+        "height": 720,
+        "ordinal": 0,
+        "visuals": [
+          {
+            "id": "v_kpi_rev",
+            "name": "v_kpi_rev",
+            "visualType": "kpi",
+            "rawVisualType": "kpi",
+            "title": "Revenue & Gross Margin",
+            "geometry": {
+              "x": 0,
+              "y": 0,
+              "width": 320,
+              "height": 140,
+              "z": 0
+            },
+            "projections": [
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Total Revenue",
+                "formatString": "$#,0"
+              },
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Margin %",
+                "formatString": "0.0%"
+              }
+            ],
+            "filters": [],
+            "sort": []
+          },
+          {
+            "id": "v_gauge",
+            "name": "v_gauge",
+            "visualType": "gauge",
+            "rawVisualType": "gauge",
+            "title": "Revenue vs Plan Gauge",
+            "geometry": {
+              "x": 330,
+              "y": 0,
+              "width": 320,
+              "height": 140,
+              "z": 0
+            },
+            "projections": [
+              {
+                "role": "Y",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Total Revenue",
+                "formatString": "$#,0"
+              },
+              {
+                "role": "TargetValue",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Revenue Target",
+                "formatString": "$#,0"
+              }
+            ],
+            "filters": [],
+            "sort": []
+          },
+          {
+            "id": "v_slicer_year",
+            "name": "v_slicer_year",
+            "visualType": "slicer",
+            "rawVisualType": "slicer",
+            "title": "Fiscal Year",
+            "geometry": {
+              "x": 660,
+              "y": 0,
+              "width": 300,
+              "height": 140,
+              "z": 0
+            },
+            "projections": [
+              {
+                "role": "Values",
+                "kind": "column",
+                "table": "Calendar",
+                "field": "Year"
+              }
+            ],
+            "filters": [],
+            "sort": [
+              {
+                "field": "Year",
+                "table": "Calendar",
+                "direction": "asc"
+              }
+            ]
+          },
+          {
+            "id": "v_slicer_cat",
+            "name": "v_slicer_cat",
+            "visualType": "slicer",
+            "rawVisualType": "slicer",
+            "title": "Product Line",
+            "geometry": {
+              "x": 970,
+              "y": 0,
+              "width": 300,
+              "height": 140,
+              "z": 0
+            },
+            "projections": [
+              {
+                "role": "Values",
+                "kind": "column",
+                "table": "Products",
+                "field": "Category"
+              }
+            ],
+            "filters": [],
+            "sort": [
+              {
+                "field": "Category",
+                "table": "Products",
+                "direction": "asc"
+              }
+            ]
+          },
+          {
+            "id": "v_area_trend",
+            "name": "v_area_trend",
+            "visualType": "areaChart",
+            "rawVisualType": "areaChart",
+            "title": "Monthly Revenue & Gross Margin Trend",
+            "geometry": {
+              "x": 0,
+              "y": 150,
+              "width": 620,
+              "height": 280,
+              "z": 0
+            },
+            "projections": [
+              {
+                "role": "Category",
+                "kind": "column",
+                "table": "Calendar",
+                "field": "MonthLabel"
+              },
+              {
+                "role": "Y",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Total Revenue",
+                "formatString": "$#,0"
+              },
+              {
+                "role": "Y",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Gross Margin",
+                "formatString": "$#,0"
+              }
+            ],
+            "filters": [],
+            "sort": [
+              {
+                "field": "MonthLabel",
+                "table": "Calendar",
+                "direction": "asc"
+              }
+            ]
+          },
+          {
+            "id": "v_donut_cat",
+            "name": "v_donut_cat",
+            "visualType": "donutChart",
+            "rawVisualType": "donutChart",
+            "title": "Revenue Mix by Product Line",
+            "geometry": {
+              "x": 630,
+              "y": 150,
+              "width": 620,
+              "height": 280,
+              "z": 0
+            },
+            "projections": [
+              {
+                "role": "Category",
+                "kind": "column",
+                "table": "Products",
+                "field": "Category"
+              },
+              {
+                "role": "Y",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Total Revenue",
+                "formatString": "$#,0"
+              }
+            ],
+            "filters": [],
+            "sort": [
+              {
+                "field": "Total Revenue",
+                "direction": "desc"
+              }
+            ]
+          },
+          {
+            "id": "v_hbar_region",
+            "name": "v_hbar_region",
+            "visualType": "clusteredBarChart",
+            "rawVisualType": "clusteredBarChart",
+            "title": "Revenue by Region (Click to Cross-Filter)",
+            "geometry": {
+              "x": 0,
+              "y": 440,
+              "width": 620,
+              "height": 260,
+              "z": 0
+            },
+            "projections": [
+              {
+                "role": "Category",
+                "kind": "column",
+                "table": "Regions",
+                "field": "Region"
+              },
+              {
+                "role": "Y",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Total Revenue",
+                "formatString": "$#,0"
+              }
+            ],
+            "filters": [],
+            "sort": [
+              {
+                "field": "Total Revenue",
+                "direction": "desc"
+              }
+            ]
+          },
+          {
+            "id": "v_matrix_exec",
+            "name": "v_matrix_exec",
+            "visualType": "matrix",
+            "rawVisualType": "matrix",
+            "title": "Regional Performance, Rank & Margin",
+            "geometry": {
+              "x": 630,
+              "y": 440,
+              "width": 620,
+              "height": 260,
+              "z": 0
+            },
+            "projections": [
+              {
+                "role": "Rows",
+                "kind": "column",
+                "table": "Regions",
+                "field": "Region"
+              },
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Total Revenue",
+                "formatString": "$#,0"
+              },
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Gross Margin",
+                "formatString": "$#,0"
+              },
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Margin %",
+                "formatString": "0.0%"
+              },
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Region Rank",
+                "formatString": "0"
+              }
+            ],
+            "filters": [],
+            "sort": [
+              {
+                "field": "Total Revenue",
+                "direction": "desc"
+              }
+            ]
+          }
+        ],
+        "filters": [],
+        "interactions": []
+      },
+      {
+        "id": "time_intel",
+        "name": "Time Intelligence & Product Funnel",
+        "displayName": "Time Intelligence (YoY & 3M Rolling)",
+        "width": 1280,
+        "height": 720,
+        "ordinal": 1,
+        "visuals": [
+          {
+            "id": "v_ti_note",
+            "name": "v_ti_note",
+            "visualType": "textbox",
+            "rawVisualType": "textbox",
+            "title": "D3 Contiguous Date-Table Time Intelligence",
+            "geometry": {
+              "x": 0,
+              "y": 0,
+              "width": 1240,
+              "height": 90,
+              "z": 0
+            },
+            "projections": [],
+            "filters": [],
+            "sort": [],
+            "formatOptions": {
+              "textParagraphs": [
+                "Evaluated live by ZIPP-BI DAX engine over a validated 731-day contiguous Calendar table: SAMEPERIODLASTYEAR (auto-ALL Date table), TOTALYTD, DATESINPERIOD (-3 MONTH rolling), and RANKX Dense."
+              ]
+            }
+          },
+          {
+            "id": "v_combo_yoy",
+            "name": "v_combo_yoy",
+            "visualType": "comboChart",
+            "rawVisualType": "lineClusteredColumnComboChart",
+            "title": "2025 Quarterly Revenue vs Prior Year (SAMEPERIODLASTYEAR)",
+            "geometry": {
+              "x": 0,
+              "y": 100,
+              "width": 620,
+              "height": 280,
+              "z": 0
+            },
+            "projections": [
+              {
+                "role": "Category",
+                "kind": "column",
+                "table": "Calendar",
+                "field": "Quarter"
+              },
+              {
+                "role": "Y",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Total Revenue",
+                "formatString": "$#,0"
+              },
+              {
+                "role": "Y2",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Revenue LY",
+                "formatString": "$#,0"
+              }
+            ],
+            "filters": [
+              {
+                "table": "Calendar",
+                "column": "Year",
+                "op": "in",
+                "values": [
+                  {
+                    "t": "int64",
+                    "v": 2025
+                  }
+                ],
+                "scope": "visual"
+              }
+            ],
+            "sort": [
+              {
+                "field": "Quarter",
+                "table": "Calendar",
+                "direction": "asc"
+              }
+            ]
+          },
+          {
+            "id": "v_funnel_prod",
+            "name": "v_funnel_prod",
+            "visualType": "funnel",
+            "rawVisualType": "funnel",
+            "title": "Product Revenue Funnel",
+            "geometry": {
+              "x": 630,
+              "y": 100,
+              "width": 620,
+              "height": 280,
+              "z": 0
+            },
+            "projections": [
+              {
+                "role": "Category",
+                "kind": "column",
+                "table": "Products",
+                "field": "Product"
+              },
+              {
+                "role": "Y",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Total Revenue",
+                "formatString": "$#,0"
+              }
+            ],
+            "filters": [],
+            "sort": [
+              {
+                "field": "Total Revenue",
+                "direction": "desc"
+              }
+            ]
+          },
+          {
+            "id": "v_table_yoy",
+            "name": "v_table_yoy",
+            "visualType": "table",
+            "rawVisualType": "table",
+            "title": "2025 Quarterly Time-Intelligence Ledger (YTD, LY, YoY %, 3M Rolling)",
+            "geometry": {
+              "x": 0,
+              "y": 390,
+              "width": 1240,
+              "height": 280,
+              "z": 0
+            },
+            "projections": [
+              {
+                "role": "Values",
+                "kind": "column",
+                "table": "Calendar",
+                "field": "Quarter"
+              },
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Total Revenue",
+                "formatString": "$#,0"
+              },
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Revenue LY",
+                "formatString": "$#,0"
+              },
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "YoY Growth %",
+                "formatString": "0.0%"
+              },
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Revenue YTD",
+                "formatString": "$#,0"
+              },
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "3M Rolling Rev",
+                "formatString": "$#,0"
+              }
+            ],
+            "filters": [
+              {
+                "table": "Calendar",
+                "column": "Year",
+                "op": "in",
+                "values": [
+                  {
+                    "t": "int64",
+                    "v": 2025
+                  }
+                ],
+                "scope": "visual"
+              }
+            ],
+            "sort": [
+              {
+                "field": "Quarter",
+                "table": "Calendar",
+                "direction": "asc"
+              }
+            ]
+          }
+        ],
+        "filters": [],
+        "interactions": []
+      },
+      {
+        "id": "matrix_mix",
+        "name": "matrix_mix",
+        "displayName": "2D Matrix, Stacked & Role-Playing Dates",
+        "width": 1280,
+        "height": 720,
+        "ordinal": 2,
+        "filters": [],
+        "interactions": [],
+        "visuals": [
+          {
+            "id": "v_p3_year",
+            "name": "v_p3_year",
+            "visualType": "slicer",
+            "rawVisualType": "slicer",
+            "title": "Fiscal Year",
+            "geometry": {
+              "x": 0,
+              "y": 0,
+              "width": 320,
+              "height": 120,
+              "z": 0
+            },
+            "projections": [
+              {
+                "role": "Values",
+                "kind": "column",
+                "table": "Calendar",
+                "field": "Year",
+                "aggregation": "none",
+                "displayName": "Year",
+                "formatString": "0"
+              }
+            ],
+            "filters": [],
+            "topNFilters": [],
+            "sort": [
+              {
+                "field": "Year",
+                "table": "Calendar",
+                "direction": "asc"
+              }
+            ],
+            "formatOptions": {},
+            "unsupportedReasons": [],
+            "unmappedMetadata": {}
+          },
+          {
+            "id": "v_p3_kpi",
+            "name": "v_p3_kpi",
+            "visualType": "kpi",
+            "rawVisualType": "kpi",
+            "title": "Ordered vs Shipped Revenue (USERELATIONSHIP)",
+            "geometry": {
+              "x": 340,
+              "y": 0,
+              "width": 940,
+              "height": 120,
+              "z": 1
+            },
+            "projections": [
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Total Revenue",
+                "aggregation": "none",
+                "displayName": "Order-Date Revenue",
+                "formatString": "$#,0"
+              },
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Shipped Revenue",
+                "aggregation": "none",
+                "displayName": "Ship-Date Revenue (Inactive Rel)",
+                "formatString": "$#,0"
+              }
+            ],
+            "filters": [],
+            "topNFilters": [],
+            "sort": [],
+            "formatOptions": {},
+            "unsupportedReasons": [],
+            "unmappedMetadata": {}
+          },
+          {
+            "id": "v_p3_stacked",
+            "name": "v_p3_stacked",
+            "visualType": "stackedColumnChart",
+            "rawVisualType": "stackedColumnChart",
+            "title": "Monthly Revenue Mix by Category (sortByColumn: MonthNum)",
+            "geometry": {
+              "x": 0,
+              "y": 140,
+              "width": 640,
+              "height": 280,
+              "z": 2
+            },
+            "projections": [
+              {
+                "role": "Category",
+                "kind": "column",
+                "table": "Calendar",
+                "field": "MonthName",
+                "aggregation": "none",
+                "displayName": "Month"
+              },
+              {
+                "role": "Series",
+                "kind": "column",
+                "table": "Products",
+                "field": "Category",
+                "aggregation": "none",
+                "displayName": "Category"
+              },
+              {
+                "role": "Y",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Total Revenue",
+                "aggregation": "none",
+                "displayName": "Total Revenue",
+                "formatString": "$#,0"
+              }
+            ],
+            "filters": [],
+            "topNFilters": [],
+            "sort": [],
+            "formatOptions": {},
+            "unsupportedReasons": [],
+            "unmappedMetadata": {}
+          },
+          {
+            "id": "v_p3_matrix2d",
+            "name": "v_p3_matrix2d",
+            "visualType": "matrix",
+            "rawVisualType": "matrix",
+            "title": "2D Cross-Tab Matrix: Region × Product Line (Authoritative DAX Totals)",
+            "geometry": {
+              "x": 660,
+              "y": 140,
+              "width": 620,
+              "height": 280,
+              "z": 3
+            },
+            "projections": [
+              {
+                "role": "Rows",
+                "kind": "column",
+                "table": "Regions",
+                "field": "Region",
+                "aggregation": "none",
+                "displayName": "Region"
+              },
+              {
+                "role": "Columns",
+                "kind": "column",
+                "table": "Products",
+                "field": "Category",
+                "aggregation": "none",
+                "displayName": "Category"
+              },
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Total Revenue",
+                "aggregation": "none",
+                "displayName": "Total Revenue",
+                "formatString": "$#,0"
+              }
+            ],
+            "filters": [],
+            "topNFilters": [],
+            "sort": [
+              {
+                "field": "Region",
+                "table": "Regions",
+                "direction": "asc"
+              }
+            ],
+            "formatOptions": {},
+            "unsupportedReasons": [],
+            "unmappedMetadata": {}
+          },
+          {
+            "id": "v_p3_top3",
+            "name": "v_p3_top3",
+            "visualType": "clusteredBarChart",
+            "rawVisualType": "clusteredBarChart",
+            "title": "Top 3 Products by Revenue (Visual-Level TopN Filter)",
+            "geometry": {
+              "x": 0,
+              "y": 440,
+              "width": 640,
+              "height": 240,
+              "z": 4
+            },
+            "projections": [
+              {
+                "role": "Category",
+                "kind": "column",
+                "table": "Products",
+                "field": "Product",
+                "aggregation": "none",
+                "displayName": "Product"
+              },
+              {
+                "role": "Y",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Total Revenue",
+                "aggregation": "none",
+                "displayName": "Total Revenue",
+                "formatString": "$#,0"
+              }
+            ],
+            "filters": [],
+            "topNFilters": [
+              {
+                "table": "Products",
+                "column": "Product",
+                "count": 3,
+                "byExpression": "[Total Revenue]",
+                "top": true
+              }
+            ],
+            "sort": [
+              {
+                "field": "Total Revenue",
+                "direction": "desc"
+              }
+            ],
+            "formatOptions": {},
+            "unsupportedReasons": [],
+            "unmappedMetadata": {}
+          },
+          {
+            "id": "v_p3_ship_tbl",
+            "name": "v_p3_ship_tbl",
+            "visualType": "table",
+            "rawVisualType": "tableEx",
+            "title": "Order-Date vs Ship-Date Revenue by Month (USERELATIONSHIP + sortByColumn)",
+            "geometry": {
+              "x": 660,
+              "y": 440,
+              "width": 620,
+              "height": 240,
+              "z": 5
+            },
+            "projections": [
+              {
+                "role": "Values",
+                "kind": "column",
+                "table": "Calendar",
+                "field": "MonthName",
+                "aggregation": "none",
+                "displayName": "Month"
+              },
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Total Revenue",
+                "aggregation": "none",
+                "displayName": "Order-Date Rev",
+                "formatString": "$#,0"
+              },
+              {
+                "role": "Values",
+                "kind": "measure",
+                "table": "Orders",
+                "field": "Shipped Revenue",
+                "aggregation": "none",
+                "displayName": "Ship-Date Rev",
+                "formatString": "$#,0"
+              }
+            ],
+            "filters": [],
+            "topNFilters": [],
+            "sort": [],
+            "formatOptions": {},
+            "unsupportedReasons": [],
+            "unmappedMetadata": {}
+          }
+        ]
+      }
+    ],
+    "reportFilters": [],
+    "unsupportedFeatures": []
+  },
+  "datasets": {
+    "Calendar": [
+      {
+        "Date": "2024-01-01",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-02",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-03",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-04",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-05",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-06",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-07",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-08",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-09",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-10",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-11",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-12",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-13",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-14",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-15",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-16",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-17",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-18",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-19",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-20",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-21",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-22",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-23",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-24",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-25",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-26",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-27",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-28",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-29",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-30",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-01-31",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2024-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2024-02-01",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-02",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-03",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-04",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-05",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-06",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-07",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-08",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-09",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-10",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-11",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-12",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-13",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-14",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-15",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-16",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-17",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-18",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-19",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-20",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-21",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-22",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-23",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-24",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-25",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-26",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-27",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-28",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-02-29",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2024-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2024-03-01",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-02",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-03",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-04",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-05",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-06",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-07",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-08",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-09",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-10",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-11",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-12",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-13",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-14",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-15",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-16",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-17",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-18",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-19",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-20",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-21",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-22",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-23",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-24",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-25",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-26",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-27",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-28",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-29",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-30",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-03-31",
+        "Year": 2024,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2024-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2024-04-01",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-02",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-03",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-04",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-05",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-06",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-07",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-08",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-09",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-10",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-11",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-12",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-13",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-14",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-15",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-16",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-17",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-18",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-19",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-20",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-21",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-22",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-23",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-24",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-25",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-26",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-27",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-28",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-29",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-04-30",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2024-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2024-05-01",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-02",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-03",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-04",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-05",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-06",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-07",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-08",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-09",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-10",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-11",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-12",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-13",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-14",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-15",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-16",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-17",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-18",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-19",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-20",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-21",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-22",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-23",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-24",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-25",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-26",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-27",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-28",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-29",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-30",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-05-31",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2024-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2024-06-01",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-02",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-03",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-04",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-05",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-06",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-07",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-08",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-09",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-10",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-11",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-12",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-13",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-14",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-15",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-16",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-17",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-18",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-19",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-20",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-21",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-22",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-23",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-24",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-25",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-26",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-27",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-28",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-29",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-06-30",
+        "Year": 2024,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2024-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2024-07-01",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-02",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-03",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-04",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-05",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-06",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-07",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-08",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-09",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-10",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-11",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-12",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-13",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-14",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-15",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-16",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-17",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-18",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-19",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-20",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-21",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-22",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-23",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-24",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-25",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-26",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-27",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-28",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-29",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-30",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-07-31",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2024-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2024-08-01",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-02",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-03",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-04",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-05",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-06",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-07",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-08",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-09",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-10",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-11",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-12",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-13",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-14",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-15",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-16",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-17",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-18",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-19",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-20",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-21",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-22",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-23",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-24",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-25",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-26",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-27",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-28",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-29",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-30",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-08-31",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2024-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2024-09-01",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-02",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-03",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-04",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-05",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-06",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-07",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-08",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-09",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-10",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-11",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-12",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-13",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-14",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-15",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-16",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-17",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-18",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-19",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-20",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-21",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-22",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-23",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-24",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-25",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-26",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-27",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-28",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-29",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-09-30",
+        "Year": 2024,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2024-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2024-10-01",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-02",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-03",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-04",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-05",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-06",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-07",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-08",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-09",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-10",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-11",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-12",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-13",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-14",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-15",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-16",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-17",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-18",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-19",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-20",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-21",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-22",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-23",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-24",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-25",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-26",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-27",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-28",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-29",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-30",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-10-31",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2024-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2024-11-01",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-02",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-03",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-04",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-05",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-06",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-07",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-08",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-09",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-10",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-11",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-12",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-13",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-14",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-15",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-16",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-17",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-18",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-19",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-20",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-21",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-22",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-23",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-24",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-25",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-26",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-27",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-28",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-29",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-11-30",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2024-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2024-12-01",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-02",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-03",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-04",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-05",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-06",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-07",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-08",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-09",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-10",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-11",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-12",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-13",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-14",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-15",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-16",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-17",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-18",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-19",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-20",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-21",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-22",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-23",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-24",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-25",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-26",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-27",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-28",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-29",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-30",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2024-12-31",
+        "Year": 2024,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2024-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-01-01",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-02",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-03",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-04",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-05",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-06",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-07",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-08",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-09",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-10",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-11",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-12",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-13",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-14",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-15",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-16",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-17",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-18",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-19",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-20",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-21",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-22",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-23",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-24",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-25",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-26",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-27",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-28",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-29",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-30",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-01-31",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 1,
+        "MonthLabel": "2025-01",
+        "MonthName": "Jan"
+      },
+      {
+        "Date": "2025-02-01",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-02",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-03",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-04",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-05",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-06",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-07",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-08",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-09",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-10",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-11",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-12",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-13",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-14",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-15",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-16",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-17",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-18",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-19",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-20",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-21",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-22",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-23",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-24",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-25",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-26",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-27",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-02-28",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 2,
+        "MonthLabel": "2025-02",
+        "MonthName": "Feb"
+      },
+      {
+        "Date": "2025-03-01",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-02",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-03",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-04",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-05",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-06",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-07",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-08",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-09",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-10",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-11",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-12",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-13",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-14",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-15",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-16",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-17",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-18",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-19",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-20",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-21",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-22",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-23",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-24",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-25",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-26",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-27",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-28",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-29",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-30",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-03-31",
+        "Year": 2025,
+        "Quarter": "Q1",
+        "MonthNum": 3,
+        "MonthLabel": "2025-03",
+        "MonthName": "Mar"
+      },
+      {
+        "Date": "2025-04-01",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-02",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-03",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-04",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-05",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-06",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-07",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-08",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-09",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-10",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-11",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-12",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-13",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-14",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-15",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-16",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-17",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-18",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-19",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-20",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-21",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-22",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-23",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-24",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-25",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-26",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-27",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-28",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-29",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-04-30",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 4,
+        "MonthLabel": "2025-04",
+        "MonthName": "Apr"
+      },
+      {
+        "Date": "2025-05-01",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-02",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-03",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-04",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-05",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-06",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-07",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-08",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-09",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-10",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-11",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-12",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-13",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-14",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-15",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-16",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-17",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-18",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-19",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-20",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-21",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-22",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-23",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-24",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-25",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-26",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-27",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-28",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-29",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-30",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-05-31",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 5,
+        "MonthLabel": "2025-05",
+        "MonthName": "May"
+      },
+      {
+        "Date": "2025-06-01",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-02",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-03",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-04",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-05",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-06",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-07",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-08",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-09",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-10",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-11",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-12",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-13",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-14",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-15",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-16",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-17",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-18",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-19",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-20",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-21",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-22",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-23",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-24",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-25",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-26",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-27",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-28",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-29",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-06-30",
+        "Year": 2025,
+        "Quarter": "Q2",
+        "MonthNum": 6,
+        "MonthLabel": "2025-06",
+        "MonthName": "Jun"
+      },
+      {
+        "Date": "2025-07-01",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-02",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-03",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-04",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-05",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-06",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-07",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-08",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-09",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-10",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-11",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-12",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-13",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-14",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-15",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-16",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-17",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-18",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-19",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-20",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-21",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-22",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-23",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-24",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-25",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-26",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-27",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-28",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-29",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-30",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-07-31",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 7,
+        "MonthLabel": "2025-07",
+        "MonthName": "Jul"
+      },
+      {
+        "Date": "2025-08-01",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-02",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-03",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-04",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-05",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-06",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-07",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-08",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-09",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-10",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-11",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-12",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-13",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-14",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-15",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-16",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-17",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-18",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-19",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-20",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-21",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-22",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-23",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-24",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-25",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-26",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-27",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-28",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-29",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-30",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-08-31",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 8,
+        "MonthLabel": "2025-08",
+        "MonthName": "Aug"
+      },
+      {
+        "Date": "2025-09-01",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-02",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-03",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-04",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-05",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-06",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-07",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-08",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-09",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-10",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-11",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-12",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-13",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-14",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-15",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-16",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-17",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-18",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-19",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-20",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-21",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-22",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-23",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-24",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-25",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-26",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-27",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-28",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-29",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-09-30",
+        "Year": 2025,
+        "Quarter": "Q3",
+        "MonthNum": 9,
+        "MonthLabel": "2025-09",
+        "MonthName": "Sep"
+      },
+      {
+        "Date": "2025-10-01",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-02",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-03",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-04",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-05",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-06",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-07",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-08",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-09",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-10",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-11",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-12",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-13",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-14",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-15",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-16",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-17",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-18",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-19",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-20",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-21",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-22",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-23",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-24",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-25",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-26",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-27",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-28",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-29",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-30",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-10-31",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 10,
+        "MonthLabel": "2025-10",
+        "MonthName": "Oct"
+      },
+      {
+        "Date": "2025-11-01",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-02",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-03",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-04",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-05",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-06",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-07",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-08",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-09",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-10",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-11",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-12",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-13",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-14",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-15",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-16",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-17",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-18",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-19",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-20",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-21",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-22",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-23",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-24",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-25",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-26",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-27",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-28",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-29",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-11-30",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 11,
+        "MonthLabel": "2025-11",
+        "MonthName": "Nov"
+      },
+      {
+        "Date": "2025-12-01",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-02",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-03",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-04",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-05",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-06",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-07",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-08",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-09",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-10",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-11",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-12",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-13",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-14",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-15",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-16",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-17",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-18",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-19",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-20",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-21",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-22",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-23",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-24",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-25",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-26",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-27",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-28",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-29",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-30",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      },
+      {
+        "Date": "2025-12-31",
+        "Year": 2025,
+        "Quarter": "Q4",
+        "MonthNum": 12,
+        "MonthLabel": "2025-12",
+        "MonthName": "Dec"
+      }
+    ],
+    "Regions": [
+      {
+        "RegionID": 1,
+        "Region": "North America",
+        "Territory": "Americas"
+      },
+      {
+        "RegionID": 2,
+        "Region": "EMEA",
+        "Territory": "Europe"
+      },
+      {
+        "RegionID": 3,
+        "Region": "APAC",
+        "Territory": "Asia-Pacific"
+      },
+      {
+        "RegionID": 4,
+        "Region": "LATAM",
+        "Territory": "Americas"
+      }
+    ],
+    "Products": [
+      {
+        "ProductID": 10,
+        "Product": "Enterprise Platform",
+        "Category": "Cloud SaaS",
+        "UnitCost": 120
+      },
+      {
+        "ProductID": 20,
+        "Product": "Analytics Add-On",
+        "Category": "Cloud SaaS",
+        "UnitCost": 60
+      },
+      {
+        "ProductID": 30,
+        "Product": "Edge Appliance",
+        "Category": "Hardware",
+        "UnitCost": 420
+      },
+      {
+        "ProductID": 40,
+        "Product": "Implementation Pack",
+        "Category": "Services",
+        "UnitCost": 180
+      }
+    ],
+    "Orders": [
+      {
+        "OrderID": 1001,
+        "OrderDate": "2024-01-05",
+        "RegionID": 1,
+        "ProductID": 20,
+        "Quantity": 9,
+        "Revenue": 2340,
+        "Cost": 540,
+        "ShipDate": "2024-01-17"
+      },
+      {
+        "OrderID": 1002,
+        "OrderDate": "2024-01-11",
+        "RegionID": 2,
+        "ProductID": 30,
+        "Quantity": 6,
+        "Revenue": 5340,
+        "Cost": 2520,
+        "ShipDate": "2024-01-23"
+      },
+      {
+        "OrderID": 1003,
+        "OrderDate": "2024-01-17",
+        "RegionID": 3,
+        "ProductID": 40,
+        "Quantity": 4,
+        "Revenue": 1920,
+        "Cost": 720,
+        "ShipDate": "2024-01-29"
+      },
+      {
+        "OrderID": 1004,
+        "OrderDate": "2024-01-23",
+        "RegionID": 4,
+        "ProductID": 10,
+        "Quantity": 2,
+        "Revenue": 1040,
+        "Cost": 240,
+        "ShipDate": "2024-02-04"
+      },
+      {
+        "OrderID": 1005,
+        "OrderDate": "2024-02-05",
+        "RegionID": 1,
+        "ProductID": 30,
+        "Quantity": 6,
+        "Revenue": 5340,
+        "Cost": 2520,
+        "ShipDate": "2024-02-17"
+      },
+      {
+        "OrderID": 1006,
+        "OrderDate": "2024-02-11",
+        "RegionID": 2,
+        "ProductID": 40,
+        "Quantity": 10,
+        "Revenue": 4800,
+        "Cost": 1800,
+        "ShipDate": "2024-02-23"
+      },
+      {
+        "OrderID": 1007,
+        "OrderDate": "2024-02-17",
+        "RegionID": 3,
+        "ProductID": 10,
+        "Quantity": 8,
+        "Revenue": 4160,
+        "Cost": 960,
+        "ShipDate": "2024-02-29"
+      },
+      {
+        "OrderID": 1008,
+        "OrderDate": "2024-02-23",
+        "RegionID": 4,
+        "ProductID": 20,
+        "Quantity": 4,
+        "Revenue": 1040,
+        "Cost": 240,
+        "ShipDate": "2024-03-06"
+      },
+      {
+        "OrderID": 1009,
+        "OrderDate": "2024-03-05",
+        "RegionID": 1,
+        "ProductID": 40,
+        "Quantity": 11,
+        "Revenue": 5280,
+        "Cost": 1980,
+        "ShipDate": "2024-03-17"
+      },
+      {
+        "OrderID": 1010,
+        "OrderDate": "2024-03-11",
+        "RegionID": 2,
+        "ProductID": 10,
+        "Quantity": 8,
+        "Revenue": 4160,
+        "Cost": 960,
+        "ShipDate": "2024-03-23"
+      },
+      {
+        "OrderID": 1011,
+        "OrderDate": "2024-03-17",
+        "RegionID": 3,
+        "ProductID": 20,
+        "Quantity": 5,
+        "Revenue": 1300,
+        "Cost": 300,
+        "ShipDate": "2024-03-29"
+      },
+      {
+        "OrderID": 1012,
+        "OrderDate": "2024-03-23",
+        "RegionID": 4,
+        "ProductID": 30,
+        "Quantity": 2,
+        "Revenue": 1780,
+        "Cost": 840,
+        "ShipDate": "2024-04-04"
+      },
+      {
+        "OrderID": 1013,
+        "OrderDate": "2024-04-05",
+        "RegionID": 1,
+        "ProductID": 10,
+        "Quantity": 7,
+        "Revenue": 3640,
+        "Cost": 840,
+        "ShipDate": "2024-04-17"
+      },
+      {
+        "OrderID": 1014,
+        "OrderDate": "2024-04-11",
+        "RegionID": 2,
+        "ProductID": 20,
+        "Quantity": 12,
+        "Revenue": 3120,
+        "Cost": 720,
+        "ShipDate": "2024-04-23"
+      },
+      {
+        "OrderID": 1015,
+        "OrderDate": "2024-04-17",
+        "RegionID": 3,
+        "ProductID": 30,
+        "Quantity": 9,
+        "Revenue": 8010,
+        "Cost": 3780,
+        "ShipDate": "2024-04-29"
+      },
+      {
+        "OrderID": 1016,
+        "OrderDate": "2024-04-23",
+        "RegionID": 4,
+        "ProductID": 40,
+        "Quantity": 5,
+        "Revenue": 2400,
+        "Cost": 900,
+        "ShipDate": "2024-05-05"
+      },
+      {
+        "OrderID": 1017,
+        "OrderDate": "2024-05-05",
+        "RegionID": 1,
+        "ProductID": 20,
+        "Quantity": 12,
+        "Revenue": 3120,
+        "Cost": 720,
+        "ShipDate": "2024-05-17"
+      },
+      {
+        "OrderID": 1018,
+        "OrderDate": "2024-05-11",
+        "RegionID": 2,
+        "ProductID": 30,
+        "Quantity": 8,
+        "Revenue": 7120,
+        "Cost": 3360,
+        "ShipDate": "2024-05-23"
+      },
+      {
+        "OrderID": 1019,
+        "OrderDate": "2024-05-17",
+        "RegionID": 3,
+        "ProductID": 40,
+        "Quantity": 6,
+        "Revenue": 2880,
+        "Cost": 1080,
+        "ShipDate": "2024-05-29"
+      },
+      {
+        "OrderID": 1020,
+        "OrderDate": "2024-05-23",
+        "RegionID": 4,
+        "ProductID": 10,
+        "Quantity": 3,
+        "Revenue": 1560,
+        "Cost": 360,
+        "ShipDate": "2024-06-04"
+      },
+      {
+        "OrderID": 1021,
+        "OrderDate": "2024-06-05",
+        "RegionID": 1,
+        "ProductID": 30,
+        "Quantity": 7,
+        "Revenue": 6230,
+        "Cost": 2940,
+        "ShipDate": "2024-06-17"
+      },
+      {
+        "OrderID": 1022,
+        "OrderDate": "2024-06-11",
+        "RegionID": 2,
+        "ProductID": 40,
+        "Quantity": 12,
+        "Revenue": 5760,
+        "Cost": 2160,
+        "ShipDate": "2024-06-23"
+      },
+      {
+        "OrderID": 1023,
+        "OrderDate": "2024-06-17",
+        "RegionID": 3,
+        "ProductID": 10,
+        "Quantity": 9,
+        "Revenue": 4680,
+        "Cost": 1080,
+        "ShipDate": "2024-06-29"
+      },
+      {
+        "OrderID": 1024,
+        "OrderDate": "2024-06-23",
+        "RegionID": 4,
+        "ProductID": 20,
+        "Quantity": 5,
+        "Revenue": 1300,
+        "Cost": 300,
+        "ShipDate": "2024-07-05"
+      },
+      {
+        "OrderID": 1025,
+        "OrderDate": "2024-07-05",
+        "RegionID": 1,
+        "ProductID": 40,
+        "Quantity": 11,
+        "Revenue": 5280,
+        "Cost": 1980,
+        "ShipDate": "2024-07-17"
+      },
+      {
+        "OrderID": 1026,
+        "OrderDate": "2024-07-11",
+        "RegionID": 2,
+        "ProductID": 10,
+        "Quantity": 8,
+        "Revenue": 4160,
+        "Cost": 960,
+        "ShipDate": "2024-07-23"
+      },
+      {
+        "OrderID": 1027,
+        "OrderDate": "2024-07-17",
+        "RegionID": 3,
+        "ProductID": 20,
+        "Quantity": 5,
+        "Revenue": 1300,
+        "Cost": 300,
+        "ShipDate": "2024-07-29"
+      },
+      {
+        "OrderID": 1028,
+        "OrderDate": "2024-07-23",
+        "RegionID": 4,
+        "ProductID": 30,
+        "Quantity": 2,
+        "Revenue": 1780,
+        "Cost": 840,
+        "ShipDate": "2024-08-04"
+      },
+      {
+        "OrderID": 1029,
+        "OrderDate": "2024-08-05",
+        "RegionID": 1,
+        "ProductID": 10,
+        "Quantity": 6,
+        "Revenue": 3120,
+        "Cost": 720,
+        "ShipDate": "2024-08-17"
+      },
+      {
+        "OrderID": 1030,
+        "OrderDate": "2024-08-11",
+        "RegionID": 2,
+        "ProductID": 20,
+        "Quantity": 10,
+        "Revenue": 2600,
+        "Cost": 600,
+        "ShipDate": "2024-08-23"
+      },
+      {
+        "OrderID": 1031,
+        "OrderDate": "2024-08-17",
+        "RegionID": 3,
+        "ProductID": 30,
+        "Quantity": 8,
+        "Revenue": 7120,
+        "Cost": 3360,
+        "ShipDate": "2024-08-29"
+      },
+      {
+        "OrderID": 1032,
+        "OrderDate": "2024-08-23",
+        "RegionID": 4,
+        "ProductID": 40,
+        "Quantity": 4,
+        "Revenue": 1920,
+        "Cost": 720,
+        "ShipDate": "2024-09-04"
+      },
+      {
+        "OrderID": 1033,
+        "OrderDate": "2024-09-05",
+        "RegionID": 1,
+        "ProductID": 20,
+        "Quantity": 9,
+        "Revenue": 2340,
+        "Cost": 540,
+        "ShipDate": "2024-09-17"
+      },
+      {
+        "OrderID": 1034,
+        "OrderDate": "2024-09-11",
+        "RegionID": 2,
+        "ProductID": 30,
+        "Quantity": 6,
+        "Revenue": 5340,
+        "Cost": 2520,
+        "ShipDate": "2024-09-23"
+      },
+      {
+        "OrderID": 1035,
+        "OrderDate": "2024-09-17",
+        "RegionID": 3,
+        "ProductID": 40,
+        "Quantity": 4,
+        "Revenue": 1920,
+        "Cost": 720,
+        "ShipDate": "2024-09-29"
+      },
+      {
+        "OrderID": 1036,
+        "OrderDate": "2024-09-23",
+        "RegionID": 4,
+        "ProductID": 10,
+        "Quantity": 2,
+        "Revenue": 1040,
+        "Cost": 240,
+        "ShipDate": "2024-10-05"
+      },
+      {
+        "OrderID": 1037,
+        "OrderDate": "2024-10-05",
+        "RegionID": 1,
+        "ProductID": 30,
+        "Quantity": 5,
+        "Revenue": 4450,
+        "Cost": 2100,
+        "ShipDate": "2024-10-17"
+      },
+      {
+        "OrderID": 1038,
+        "OrderDate": "2024-10-11",
+        "RegionID": 2,
+        "ProductID": 40,
+        "Quantity": 8,
+        "Revenue": 3840,
+        "Cost": 1440,
+        "ShipDate": "2024-10-23"
+      },
+      {
+        "OrderID": 1039,
+        "OrderDate": "2024-10-17",
+        "RegionID": 3,
+        "ProductID": 10,
+        "Quantity": 6,
+        "Revenue": 3120,
+        "Cost": 720,
+        "ShipDate": "2024-10-29"
+      },
+      {
+        "OrderID": 1040,
+        "OrderDate": "2024-10-23",
+        "RegionID": 4,
+        "ProductID": 20,
+        "Quantity": 3,
+        "Revenue": 780,
+        "Cost": 180,
+        "ShipDate": "2024-11-04"
+      },
+      {
+        "OrderID": 1041,
+        "OrderDate": "2024-11-05",
+        "RegionID": 1,
+        "ProductID": 40,
+        "Quantity": 8,
+        "Revenue": 3840,
+        "Cost": 1440,
+        "ShipDate": "2024-11-17"
+      },
+      {
+        "OrderID": 1042,
+        "OrderDate": "2024-11-11",
+        "RegionID": 2,
+        "ProductID": 10,
+        "Quantity": 5,
+        "Revenue": 2600,
+        "Cost": 600,
+        "ShipDate": "2024-11-23"
+      },
+      {
+        "OrderID": 1043,
+        "OrderDate": "2024-11-17",
+        "RegionID": 3,
+        "ProductID": 20,
+        "Quantity": 4,
+        "Revenue": 1040,
+        "Cost": 240,
+        "ShipDate": "2024-11-29"
+      },
+      {
+        "OrderID": 1044,
+        "OrderDate": "2024-11-23",
+        "RegionID": 4,
+        "ProductID": 30,
+        "Quantity": 2,
+        "Revenue": 1780,
+        "Cost": 840,
+        "ShipDate": "2024-12-05"
+      },
+      {
+        "OrderID": 1045,
+        "OrderDate": "2024-12-05",
+        "RegionID": 1,
+        "ProductID": 10,
+        "Quantity": 6,
+        "Revenue": 3120,
+        "Cost": 720,
+        "ShipDate": "2024-12-17"
+      },
+      {
+        "OrderID": 1046,
+        "OrderDate": "2024-12-11",
+        "RegionID": 2,
+        "ProductID": 20,
+        "Quantity": 11,
+        "Revenue": 2860,
+        "Cost": 660,
+        "ShipDate": "2024-12-23"
+      },
+      {
+        "OrderID": 1047,
+        "OrderDate": "2024-12-17",
+        "RegionID": 3,
+        "ProductID": 30,
+        "Quantity": 8,
+        "Revenue": 7120,
+        "Cost": 3360,
+        "ShipDate": "2024-12-29"
+      },
+      {
+        "OrderID": 1048,
+        "OrderDate": "2024-12-23",
+        "RegionID": 4,
+        "ProductID": 40,
+        "Quantity": 4,
+        "Revenue": 1920,
+        "Cost": 720,
+        "ShipDate": "2025-01-04"
+      },
+      {
+        "OrderID": 1049,
+        "OrderDate": "2025-01-05",
+        "RegionID": 1,
+        "ProductID": 20,
+        "Quantity": 11,
+        "Revenue": 2860,
+        "Cost": 660,
+        "ShipDate": "2025-01-17"
+      },
+      {
+        "OrderID": 1050,
+        "OrderDate": "2025-01-11",
+        "RegionID": 2,
+        "ProductID": 30,
+        "Quantity": 8,
+        "Revenue": 7120,
+        "Cost": 3360,
+        "ShipDate": "2025-01-23"
+      },
+      {
+        "OrderID": 1051,
+        "OrderDate": "2025-01-17",
+        "RegionID": 3,
+        "ProductID": 40,
+        "Quantity": 5,
+        "Revenue": 2400,
+        "Cost": 900,
+        "ShipDate": "2025-01-29"
+      },
+      {
+        "OrderID": 1052,
+        "OrderDate": "2025-01-23",
+        "RegionID": 4,
+        "ProductID": 10,
+        "Quantity": 2,
+        "Revenue": 1040,
+        "Cost": 240,
+        "ShipDate": "2025-02-04"
+      },
+      {
+        "OrderID": 1053,
+        "OrderDate": "2025-02-05",
+        "RegionID": 1,
+        "ProductID": 30,
+        "Quantity": 7,
+        "Revenue": 6230,
+        "Cost": 2940,
+        "ShipDate": "2025-02-17"
+      },
+      {
+        "OrderID": 1054,
+        "OrderDate": "2025-02-11",
+        "RegionID": 2,
+        "ProductID": 40,
+        "Quantity": 13,
+        "Revenue": 6240,
+        "Cost": 2340,
+        "ShipDate": "2025-02-23"
+      },
+      {
+        "OrderID": 1055,
+        "OrderDate": "2025-02-17",
+        "RegionID": 3,
+        "ProductID": 10,
+        "Quantity": 9,
+        "Revenue": 4680,
+        "Cost": 1080,
+        "ShipDate": "2025-03-01"
+      },
+      {
+        "OrderID": 1056,
+        "OrderDate": "2025-02-23",
+        "RegionID": 4,
+        "ProductID": 20,
+        "Quantity": 5,
+        "Revenue": 1300,
+        "Cost": 300,
+        "ShipDate": "2025-03-07"
+      },
+      {
+        "OrderID": 1057,
+        "OrderDate": "2025-03-05",
+        "RegionID": 1,
+        "ProductID": 40,
+        "Quantity": 14,
+        "Revenue": 6720,
+        "Cost": 2520,
+        "ShipDate": "2025-03-17"
+      },
+      {
+        "OrderID": 1058,
+        "OrderDate": "2025-03-11",
+        "RegionID": 2,
+        "ProductID": 10,
+        "Quantity": 9,
+        "Revenue": 4680,
+        "Cost": 1080,
+        "ShipDate": "2025-03-23"
+      },
+      {
+        "OrderID": 1059,
+        "OrderDate": "2025-03-17",
+        "RegionID": 3,
+        "ProductID": 20,
+        "Quantity": 7,
+        "Revenue": 1820,
+        "Cost": 420,
+        "ShipDate": "2025-03-29"
+      },
+      {
+        "OrderID": 1060,
+        "OrderDate": "2025-03-23",
+        "RegionID": 4,
+        "ProductID": 30,
+        "Quantity": 3,
+        "Revenue": 2670,
+        "Cost": 1260,
+        "ShipDate": "2025-04-04"
+      },
+      {
+        "OrderID": 1061,
+        "OrderDate": "2025-04-05",
+        "RegionID": 1,
+        "ProductID": 10,
+        "Quantity": 9,
+        "Revenue": 4680,
+        "Cost": 1080,
+        "ShipDate": "2025-04-17"
+      },
+      {
+        "OrderID": 1062,
+        "OrderDate": "2025-04-11",
+        "RegionID": 2,
+        "ProductID": 20,
+        "Quantity": 15,
+        "Revenue": 3900,
+        "Cost": 900,
+        "ShipDate": "2025-04-23"
+      },
+      {
+        "OrderID": 1063,
+        "OrderDate": "2025-04-17",
+        "RegionID": 3,
+        "ProductID": 30,
+        "Quantity": 11,
+        "Revenue": 9790,
+        "Cost": 4620,
+        "ShipDate": "2025-04-29"
+      },
+      {
+        "OrderID": 1064,
+        "OrderDate": "2025-04-23",
+        "RegionID": 4,
+        "ProductID": 40,
+        "Quantity": 6,
+        "Revenue": 2880,
+        "Cost": 1080,
+        "ShipDate": "2025-05-05"
+      },
+      {
+        "OrderID": 1065,
+        "OrderDate": "2025-05-05",
+        "RegionID": 1,
+        "ProductID": 20,
+        "Quantity": 15,
+        "Revenue": 3900,
+        "Cost": 900,
+        "ShipDate": "2025-05-17"
+      },
+      {
+        "OrderID": 1066,
+        "OrderDate": "2025-05-11",
+        "RegionID": 2,
+        "ProductID": 30,
+        "Quantity": 10,
+        "Revenue": 8900,
+        "Cost": 4200,
+        "ShipDate": "2025-05-23"
+      },
+      {
+        "OrderID": 1067,
+        "OrderDate": "2025-05-17",
+        "RegionID": 3,
+        "ProductID": 40,
+        "Quantity": 7,
+        "Revenue": 3360,
+        "Cost": 1260,
+        "ShipDate": "2025-05-29"
+      },
+      {
+        "OrderID": 1068,
+        "OrderDate": "2025-05-23",
+        "RegionID": 4,
+        "ProductID": 10,
+        "Quantity": 3,
+        "Revenue": 1560,
+        "Cost": 360,
+        "ShipDate": "2025-06-04"
+      },
+      {
+        "OrderID": 1069,
+        "OrderDate": "2025-06-05",
+        "RegionID": 1,
+        "ProductID": 30,
+        "Quantity": 9,
+        "Revenue": 8010,
+        "Cost": 3780,
+        "ShipDate": "2025-06-17"
+      },
+      {
+        "OrderID": 1070,
+        "OrderDate": "2025-06-11",
+        "RegionID": 2,
+        "ProductID": 40,
+        "Quantity": 15,
+        "Revenue": 7200,
+        "Cost": 2700,
+        "ShipDate": "2025-06-23"
+      },
+      {
+        "OrderID": 1071,
+        "OrderDate": "2025-06-17",
+        "RegionID": 3,
+        "ProductID": 10,
+        "Quantity": 11,
+        "Revenue": 5720,
+        "Cost": 1320,
+        "ShipDate": "2025-06-29"
+      },
+      {
+        "OrderID": 1072,
+        "OrderDate": "2025-06-23",
+        "RegionID": 4,
+        "ProductID": 20,
+        "Quantity": 6,
+        "Revenue": 1560,
+        "Cost": 360,
+        "ShipDate": "2025-07-05"
+      },
+      {
+        "OrderID": 1073,
+        "OrderDate": "2025-07-05",
+        "RegionID": 1,
+        "ProductID": 40,
+        "Quantity": 14,
+        "Revenue": 6720,
+        "Cost": 2520,
+        "ShipDate": "2025-07-17"
+      },
+      {
+        "OrderID": 1074,
+        "OrderDate": "2025-07-11",
+        "RegionID": 2,
+        "ProductID": 10,
+        "Quantity": 9,
+        "Revenue": 4680,
+        "Cost": 1080,
+        "ShipDate": "2025-07-23"
+      },
+      {
+        "OrderID": 1075,
+        "OrderDate": "2025-07-17",
+        "RegionID": 3,
+        "ProductID": 20,
+        "Quantity": 7,
+        "Revenue": 1820,
+        "Cost": 420,
+        "ShipDate": "2025-07-29"
+      },
+      {
+        "OrderID": 1076,
+        "OrderDate": "2025-07-23",
+        "RegionID": 4,
+        "ProductID": 30,
+        "Quantity": 3,
+        "Revenue": 2670,
+        "Cost": 1260,
+        "ShipDate": "2025-08-04"
+      },
+      {
+        "OrderID": 1077,
+        "OrderDate": "2025-08-05",
+        "RegionID": 1,
+        "ProductID": 10,
+        "Quantity": 7,
+        "Revenue": 3640,
+        "Cost": 840,
+        "ShipDate": "2025-08-17"
+      },
+      {
+        "OrderID": 1078,
+        "OrderDate": "2025-08-11",
+        "RegionID": 2,
+        "ProductID": 20,
+        "Quantity": 13,
+        "Revenue": 3380,
+        "Cost": 780,
+        "ShipDate": "2025-08-23"
+      },
+      {
+        "OrderID": 1079,
+        "OrderDate": "2025-08-17",
+        "RegionID": 3,
+        "ProductID": 30,
+        "Quantity": 9,
+        "Revenue": 8010,
+        "Cost": 3780,
+        "ShipDate": "2025-08-29"
+      },
+      {
+        "OrderID": 1080,
+        "OrderDate": "2025-08-23",
+        "RegionID": 4,
+        "ProductID": 40,
+        "Quantity": 5,
+        "Revenue": 2400,
+        "Cost": 900,
+        "ShipDate": "2025-09-04"
+      },
+      {
+        "OrderID": 1081,
+        "OrderDate": "2025-09-05",
+        "RegionID": 1,
+        "ProductID": 20,
+        "Quantity": 11,
+        "Revenue": 2860,
+        "Cost": 660,
+        "ShipDate": "2025-09-17"
+      },
+      {
+        "OrderID": 1082,
+        "OrderDate": "2025-09-11",
+        "RegionID": 2,
+        "ProductID": 30,
+        "Quantity": 8,
+        "Revenue": 7120,
+        "Cost": 3360,
+        "ShipDate": "2025-09-23"
+      },
+      {
+        "OrderID": 1083,
+        "OrderDate": "2025-09-17",
+        "RegionID": 3,
+        "ProductID": 40,
+        "Quantity": 5,
+        "Revenue": 2400,
+        "Cost": 900,
+        "ShipDate": "2025-09-29"
+      },
+      {
+        "OrderID": 1084,
+        "OrderDate": "2025-09-23",
+        "RegionID": 4,
+        "ProductID": 10,
+        "Quantity": 2,
+        "Revenue": 1040,
+        "Cost": 240,
+        "ShipDate": "2025-10-05"
+      },
+      {
+        "OrderID": 1085,
+        "OrderDate": "2025-10-05",
+        "RegionID": 1,
+        "ProductID": 30,
+        "Quantity": 6,
+        "Revenue": 5340,
+        "Cost": 2520,
+        "ShipDate": "2025-10-17"
+      },
+      {
+        "OrderID": 1086,
+        "OrderDate": "2025-10-11",
+        "RegionID": 2,
+        "ProductID": 40,
+        "Quantity": 10,
+        "Revenue": 4800,
+        "Cost": 1800,
+        "ShipDate": "2025-10-23"
+      },
+      {
+        "OrderID": 1087,
+        "OrderDate": "2025-10-17",
+        "RegionID": 3,
+        "ProductID": 10,
+        "Quantity": 8,
+        "Revenue": 4160,
+        "Cost": 960,
+        "ShipDate": "2025-10-29"
+      },
+      {
+        "OrderID": 1088,
+        "OrderDate": "2025-10-23",
+        "RegionID": 4,
+        "ProductID": 20,
+        "Quantity": 4,
+        "Revenue": 1040,
+        "Cost": 240,
+        "ShipDate": "2025-11-04"
+      },
+      {
+        "OrderID": 1089,
+        "OrderDate": "2025-11-05",
+        "RegionID": 1,
+        "ProductID": 40,
+        "Quantity": 10,
+        "Revenue": 4800,
+        "Cost": 1800,
+        "ShipDate": "2025-11-17"
+      },
+      {
+        "OrderID": 1090,
+        "OrderDate": "2025-11-11",
+        "RegionID": 2,
+        "ProductID": 10,
+        "Quantity": 7,
+        "Revenue": 3640,
+        "Cost": 840,
+        "ShipDate": "2025-11-23"
+      },
+      {
+        "OrderID": 1091,
+        "OrderDate": "2025-11-17",
+        "RegionID": 3,
+        "ProductID": 20,
+        "Quantity": 5,
+        "Revenue": 1300,
+        "Cost": 300,
+        "ShipDate": "2025-11-29"
+      },
+      {
+        "OrderID": 1092,
+        "OrderDate": "2025-11-23",
+        "RegionID": 4,
+        "ProductID": 30,
+        "Quantity": 2,
+        "Revenue": 1780,
+        "Cost": 840,
+        "ShipDate": "2025-12-05"
+      },
+      {
+        "OrderID": 1093,
+        "OrderDate": "2025-12-05",
+        "RegionID": 1,
+        "ProductID": 10,
+        "Quantity": 8,
+        "Revenue": 4160,
+        "Cost": 960,
+        "ShipDate": "2025-12-17"
+      },
+      {
+        "OrderID": 1094,
+        "OrderDate": "2025-12-11",
+        "RegionID": 2,
+        "ProductID": 20,
+        "Quantity": 14,
+        "Revenue": 3640,
+        "Cost": 840,
+        "ShipDate": "2025-12-23"
+      },
+      {
+        "OrderID": 1095,
+        "OrderDate": "2025-12-17",
+        "RegionID": 3,
+        "ProductID": 30,
+        "Quantity": 10,
+        "Revenue": 8900,
+        "Cost": 4200,
+        "ShipDate": "2025-12-29"
+      },
+      {
+        "OrderID": 1096,
+        "OrderDate": "2025-12-23",
+        "RegionID": 4,
+        "ProductID": 40,
+        "Quantity": 5,
+        "Revenue": 2400,
+        "Cost": 900,
+        "ShipDate": "2025-12-31"
+      }
+    ]
+  }
+}

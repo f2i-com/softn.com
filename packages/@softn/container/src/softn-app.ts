@@ -83,7 +83,7 @@ import { startModuleWorker } from './worker-start';
 
 declare const __SOFTN_INLINE_WORKER__: boolean | undefined;
 
-const RUNTIME_VERSION = '0.0.57';
+const RUNTIME_VERSION = '0.0.58';
 const PLATFORM_MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
 const PLATFORM_MAX_WORKSPACE_DBS = 32;
 
@@ -1052,8 +1052,62 @@ export async function mountSoftNContainer(
     extFrameEl.style.cssText = 'display:flex!important;flex-direction:column!important;width:100%!important;height:100%!important;overflow:hidden!important';
     const extBoxEl = document.createElement('div');
     extBoxEl.setAttribute('data-softn-box', '');
-    extBoxEl.style.cssText = 'position:relative!important;flex:1 1 auto!important;width:100%!important;height:100%!important;overflow:auto!important';
+    const extFrameless = options.extensionRuntime?.frameless === true;
+    const extBoxOverflow =
+      extFrameless && (extConfig.id === 'zipp-android' || extConfig.id === 'zipp-ios')
+        ? 'hidden'
+        : 'auto';
+    extBoxEl.style.cssText = `position:relative!important;flex:1 1 auto!important;width:100%!important;height:100%!important;overflow:${extBoxOverflow}!important`;
     const extPageRoot = attachPageRoot(extBoxEl);
+    if (extConfig.id === 'zipp-dotnet' || extFrameless) {
+      const extHostStyle = document.createElement('style');
+      extHostStyle.setAttribute('data-softn-extension-host-style', extConfig.id);
+      const rules: string[] = [];
+      if (extConfig.id === 'zipp-dotnet') {
+        // Mirror zipp-dotnet's :root custom properties onto the Shadow DOM viewport host
+        // because :root inside an adopted/linked stylesheet does not match inside ShadowRoot.
+        rules.push(
+          `[data-softn-extension-viewport="zipp-dotnet"] {` +
+            `--bg:#0f172a;--surface:#1e293b;--border:#334155;--text:#f1f5f9;--muted:#94a3b8;` +
+            `--accent:#3b82f6;--accent-hover:#2563eb;--warn:#d97706;--danger:#dc2626;` +
+            `--wf-bg:#f0f2f5;--wf-text:#111827;--wf-border:#94a3b8;` +
+            `}`
+        );
+      }
+      if (extFrameless) {
+        if (extConfig.id === 'zipp-dotnet') {
+          rules.push(
+            `[data-softn-extension-viewport="zipp-dotnet"] .winforms-stage {` +
+              `background:transparent!important;border:none!important;border-radius:0!important;` +
+              `padding:6px 4px 20px!important;min-height:0!important;box-shadow:none!important;` +
+              `}` +
+              `[data-softn-extension-viewport="zipp-dotnet"] .wf-window {` +
+              `box-shadow:0 24px 56px rgba(0,0,0,0.34),0 0 0 1px rgba(148,163,184,0.28)!important;` +
+              `}`
+          );
+        } else if (extConfig.id === 'zipp-android') {
+          rules.push(
+            `[data-softn-extension-viewport="zipp-android"] > div {` +
+              `background:transparent!important;overflow:hidden!important;padding:0!important;` +
+              `}` +
+              `[data-softn-extension-viewport="zipp-android"] canvas {` +
+              `width:100%!important;height:100%!important;border-radius:0!important;box-shadow:none!important;` +
+              `}`
+          );
+        } else if (extConfig.id === 'zipp-ios') {
+          rules.push(
+            `[data-softn-extension-viewport="zipp-ios"] > div {` +
+              `background:transparent!important;overflow:hidden!important;padding:0!important;` +
+              `}` +
+              `[data-softn-extension-viewport="zipp-ios"] zipp-ios {` +
+              `display:block!important;width:100%!important;height:100%!important;` +
+              `}`
+          );
+        }
+      }
+      extHostStyle.textContent = rules.join('\n');
+      extPageRoot.appendChild(extHostStyle);
+    }
     const extViewportEl = document.createElement('div');
     extViewportEl.setAttribute('data-softn-extension-viewport', extConfig.id);
     extViewportEl.style.cssText = 'width:100%;height:100%;position:relative';
