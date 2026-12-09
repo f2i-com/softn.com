@@ -10,12 +10,8 @@
     <meta name="theme-color" content="#101317" />
     <!--
       Runs before the first paint so a light-mode reader never sees the dark
-      ground flash first, and hides the pre-hydration SSR shell until the
-      stylesheet is applied and React has mounted (preventing an unstyled flash
-      in both Vite dev mode and slow production loads). Crawlers and no-JS
-      visitors never set `data-softn-booting`, so `#boot` stays visible to them.
-      The theme key and resolution rule intentionally mirror @softn/brand's
-      theme.ts because the bundle has not loaded yet.
+      ground flash first. The theme key and resolution rule intentionally mirror
+      @softn/brand's theme.ts verbatim because the bundle has not loaded yet.
     -->
     <script>
       (function () {
@@ -30,11 +26,21 @@
         } catch (e) {
           /* Storage blocked; the dark default stands. */
         }
-        var root = document.documentElement;
-        root.setAttribute('data-theme', theme);
-        root.setAttribute('data-softn-booting', '1');
+        document.documentElement.setAttribute('data-theme', theme);
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', theme === 'light' ? '#f4f6f9' : '#101317');
+      })();
+    </script>
+    <!--
+      Hides the pre-hydration SSR shell until the stylesheet is applied and
+      React has mounted (preventing an unstyled flash in both Vite dev mode and
+      slow production loads). Crawlers and no-JS visitors never set
+      `data-softn-booting`, so `#boot` stays visible to them.
+    -->
+    <script>
+      (function () {
+        var root = document.documentElement;
+        root.setAttribute('data-softn-booting', '1');
         window.setTimeout(function () {
           root.removeAttribute('data-softn-booting');
         }, 3000);
