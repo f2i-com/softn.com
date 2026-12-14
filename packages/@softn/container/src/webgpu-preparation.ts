@@ -1,4 +1,4 @@
-import type { Camera, InstancedMesh, Material, Object3D, Points, RenderTarget, Scene, ShaderMaterial } from 'three';
+import type { BufferGeometry, Camera, InstancedMesh, Material, Object3D, Points, RenderTarget, Scene, ShaderMaterial } from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
 import type { WebGPUMaterials } from './webgpu-materials';
 import type { WebGPUUploads } from './webgpu-uploads';
@@ -22,7 +22,10 @@ function candidate(obj:Object3D):Material|undefined {
 /** Work on one dormant draw at a time between ZIPP frames. No speculative
  * draw calls, second canvas or device, and no strong queue of unloaded cells. */
 export class WebGPUPreparation {
-  private seen=new WeakMap<Object3D,{material:Material;version:number}>();
+  private seen=new WeakMap<Object3D,{
+    material:Material;version:number;geometry:BufferGeometry;
+    matrix:InstancedMesh['instanceMatrix'];colour:InstancedMesh['instanceColor'];
+  }>();
   private cursor=0;
   private busy=false;
   private stopped=false;
@@ -34,10 +37,15 @@ export class WebGPUPreparation {
   constructor(private renderer:Renderer,private materials:WebGPUMaterials,private uploads?:Pick<WebGPUUploads,'stage'>) {}
 
   schedule(scene:Scene,camera:Camera,target?:RenderTarget) {
+    if(this.stopped)return;
+    if(this.scene!==scene || this.camera!==camera || this.target!==target){
+      this.seen=new WeakMap();
+      this.cursor=0;
+    }
     this.scene=scene;
     this.camera=camera;
     this.target=target;
-    if(this.stopped || this.busy || !this.renderer.softnPrepareObject || !scene.userData.softnPrepare)return;
+    if(this.busy || !this.renderer.softnPrepareObject || !scene.userData.softnPrepare)return;
     const children=scene.children;
     // Bound the scan even when thousands of meshes are already warm.
     for(let i=0;i<Math.min(children.length,64);i++){
@@ -45,8 +53,9 @@ export class WebGPUPreparation {
       const obj=children[this.cursor++];
       const material=candidate(obj);
       if(!material)continue;
-      const previous=this.seen.get(obj);
-      if(previous?.material===material && previous.version===material.version)continue;
+      const previous=this.seen.get(obj),mesh=obj as InstancedMesh;
+      if(previous?.material===material && previous.version===material.version &&
+        previous.geometry===mesh.geometry && previous.matrix===mesh.instanceMatrix && previous.colour===mesh.instanceColor)continue;
       this.busy=true;
       this.timer=setTimeout(()=>{
         this.timer=undefined;
@@ -56,11 +65,15 @@ export class WebGPUPreparation {
     }
   }
 
-  private async run(scene:Scene,camera:Camera,target:RenderTarget|undefined,obj:Object3D,material:Material,uploaded=false):Promise<void>{
+  private async run(scene:Scene,camera:Camera,target:RenderTarget|undefined,obj:Object3D,material:Material,uploaded?:BufferGeometry):Promise<void>{
     if(this.stopped || this.scene!==scene || this.camera!==camera || this.target!==target ||
         obj.parent!==scene || !scene.userData.softnPrepare || candidate(obj)!==material)return;
     try {
       let pipeline:Promise<void>|undefined, upload:Promise<void>|undefined;
+      // Cache the canonical streams, not the transient particle adapter.
+      const mesh=obj as InstancedMesh;
+      const {geometry,instanceMatrix:matrix,instanceColor:colour}=mesh;
+      let staged:BufferGeometry|undefined;
       // The particle adapter traverses visible children. Restore the canonical
       // mirrored object before yielding, even if a device request is pending.
       obj.visible=true;
@@ -69,9 +82,11 @@ export class WebGPUPreparation {
         obj.visible=false;
         // The adapted geometry can be a dedicated WebGPU particle quad.
         // Stage it before shader preparation tries to allocate all buffers.
-        if(!uploaded)upload=this.uploads?.stage((obj as Points).geometry);
+        staged=mesh.geometry;
+        if(uploaded && uploaded!==staged)return;
+        if(!uploaded)upload=this.uploads?.stage(staged);
         if(!upload) {
-          this.seen.set(obj,{material,version:material.version});
+          this.seen.set(obj,{material,version:material.version,geometry,matrix,colour});
           pipeline=this.renderer.softnPrepareObject!(obj,scene,camera,target);
         }
       } finally {
@@ -80,7 +95,7 @@ export class WebGPUPreparation {
       }
       if(upload) {
         await upload;
-        return this.run(scene,camera,target,obj,material,true);
+        return this.run(scene,camera,target,obj,material,staged);
       }
       await pipeline;
     } catch {
@@ -93,5 +108,6 @@ export class WebGPUPreparation {
     this.stopped=true;
     if(this.timer!==undefined)clearTimeout(this.timer);
     this.scene=this.camera=this.target=undefined;
+    this.seen=new WeakMap();
   }
 }

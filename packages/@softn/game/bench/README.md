@@ -20,9 +20,12 @@ node packages/@softn/game/bench/browser.mjs "Snowcap Sprint" --sweep
 node packages/@softn/game/bench/browser.mjs "Stunt Lab"
 node packages/@softn/game/bench/browser.mjs "Stunt Lab" --full
 node packages/@softn/game/bench/browser.mjs "Silk Sky" --webgpu --restart
+node packages/@softn/game/bench/browser.mjs "Silk Sky" --warm-shaders
 node packages/@softn/game/bench/browser.mjs "Stunt Lab" --full --performance
 node packages/@softn/game/bench/browser.mjs
 ```
+
+Use `--warm-shaders` for a second WebGPU launch. The benchmark first plays the draft and waits for F3, then stops, reloads the editor and starts a new worker. Compare the **warm hits** count and time to the first frame with a separate `--webgpu` run. Slow devices can still draw before compilation finishes. The browser may also reuse its own graphics caches.
 
 Use `--restart` to compare the initial physics setup with a restart in the same worker. The benchmark sends R, skips the F3 report that can span the restart and labels the following reports **After restart**. Compare the setup slice count and maximum slice duration. Frame intervals exclude setup time. The p95 and peak values belong to individual reporting windows.
 

@@ -637,6 +637,9 @@ copyFirstExisting(
       } );`],
   ]);
   const ready = patchClass(pipelines, 'class WebGPUBackend extends Backend {', [
+    // Keep generated stages local to this device across streamed returns.
+    ['module: this.device.createShaderModule( { code: program.code, label: program.stage } ),',
+      'module: this.softnShaderModule?.( program.code, program.stage ) ?? this.device.createShaderModule( { code: program.code, label: program.stage } ),'],
     // Indirect draws can use per-pass compacted instance streams. Encode the
     // visibility pass after Three has updated its buffers and submit it just
     // before the associated render commands. Older workers have no hook.

@@ -113,6 +113,51 @@ describe('background WebGPU preparation',()=>{
     prep.dispose();
   });
 
+  it('tracks geometry, stream allocations and render context without rewarming ordinary writes',async()=>{
+    const {scene,camera,compile,prep,batch}=fixture();
+    const mesh=batch();
+    const tick=async(target?:T.RenderTarget)=>{prep.schedule(scene,camera,target);await vi.runAllTimersAsync();};
+    await tick();
+    mesh.instanceMatrix.needsUpdate=true;
+    mesh.instanceColor!.needsUpdate=true;
+    await tick();
+    expect(compile).toHaveBeenCalledOnce();
+    mesh.geometry=new T.BoxGeometry();
+    await tick();
+    mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(24),3);
+    await tick();
+    mesh.instanceMatrix=new T.InstancedBufferAttribute(new Float32Array(128),16);
+    await tick();
+    expect(compile).toHaveBeenCalledTimes(4);
+    const target=new T.RenderTarget();
+    await tick(target);
+    await tick(target);
+    expect(compile).toHaveBeenCalledTimes(5);
+    expect(compile).toHaveBeenLastCalledWith(mesh,scene,camera,target);
+    prep.dispose();
+    target.dispose();
+  });
+
+  it('does not compile a replacement geometry on completion of a stale upload',async()=>{
+    let finish!:()=>void;
+    const stage=vi.fn((_geometry:T.BufferGeometry)=>new Promise<void>(resolve=>{finish=resolve;}));
+    const {scene,camera,compile,prep,batch}=fixture({stage});
+    const mesh=batch();
+    prep.schedule(scene,camera);
+    await vi.runAllTimersAsync();
+    mesh.geometry=new T.BoxGeometry();
+    finish();
+    await vi.runAllTimersAsync();
+    expect(compile).not.toHaveBeenCalled();
+    prep.schedule(scene,camera);
+    await vi.runAllTimersAsync();
+    expect(stage).toHaveBeenLastCalledWith(mesh.geometry);
+    finish();
+    await vi.runAllTimersAsync();
+    expect(compile).toHaveBeenCalledOnce();
+    prep.dispose();
+  });
+
   it('ignores unmounted scenes, visible draws, stale jobs and disposed renderers',async()=>{
     const {scene,camera,compile,prep,batch}=fixture();
     const a=batch();

@@ -9,7 +9,8 @@ const gl=options.includes('--webgl2');
 const syncPhysics=options.includes('--sync-physics');
 const cpuCloth=options.includes('--cpu-cloth');
 const software=options.includes('--software-webgpu');
-const gpu=options.includes('--webgpu') || software;
+const warm=options.includes('--warm-shaders');
+const gpu=options.includes('--webgpu') || software || warm;
 if(gl && gpu)throw new Error('Select one renderer per run.');
 const rate=options.find(t=>t.startsWith('--hz='))?.slice(5);
 if(rate!==undefined && rate!=='60' && rate!=='120')throw new Error('Choose --hz=60 or --hz=120.');
@@ -84,6 +85,22 @@ try {
         if(broad!=='auto')await page.getByLabel('Broad phase').selectOption(broad);
       }
     }
+    if(warm) {
+      // Prime one real play session, then discard the entire worker/device.
+      // A restart in the same renderer would only measure live handles.
+      const menu=page.getByRole('button',{name:'Project menu'});
+      const project=await menu.innerText();
+      await click('Play');
+      await page.waitForFunction(()=>window.findHUD('canvas[data-game-renderer]'));
+      await page.keyboard.press('F3');
+      await page.waitForFunction(()=>window.findHUD('#frame-times')?.textContent.includes('FPS'));
+      const cold=await page.evaluate(()=>window.findHUD('#frame-times').textContent);
+      if(!cold.includes('WebGPU'))throw Error('WebGPU unavailable during warmup for '+name);
+      await click('Stop');
+      await page.reload();
+      await menu.waitFor();
+      if(await menu.innerText()!==project)throw Error('Draft did not survive reload for '+name);
+    }
     const start=performance.now();
     await click('Play');
     await page.waitForFunction(()=>{
@@ -140,7 +157,7 @@ try {
       throw new Error('Unexpected cloth backend in Silk Sky');
     if(requested && (actual.gameRenderer!==requested || measurements.some(m=>!m.includes(gpu?'WebGPU':'WebGL 2'))))
       throw new Error(name+' could not sustain '+requested+' ('+(actual.renderFallback || actual.gameRenderer)+')');
-    process.stdout.write(name+' ('+actual.gameRenderer+', first frame observed after '+firstFrame+' ms, HUD after '+hudTime+' ms, '+
+    process.stdout.write(name+' ('+actual.gameRenderer+(warm?', second launch':'')+', first frame observed after '+firstFrame+' ms, HUD after '+hudTime+' ms, '+
       (full?'Full':'Automatic')+' resolution, '+(effects||'automatic')+' effects, '+
       (instancing?'automatic':'no')+' instancing, '+broad+' broad phase'+(rate?', '+rate+' Hz physics':'')+
       (syncPhysics?', synchronous physics setup':'')+

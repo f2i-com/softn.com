@@ -14,7 +14,7 @@ type DrawObject={
 };
 type Stream={
   array:ArrayBufferView; isInstancedInterleavedBuffer?:boolean; isInstancedBufferAttribute?:boolean;
-  stride?:number; itemSize?:number; meshPerAttribute?:number;
+  stride?:number; itemSize?:number; meshPerAttribute?:number; version?:number; usage?:number;
 };
 type Parameters={vertexCount:number;instanceCount:number;firstVertex:number};
 type State={currentPass:GPURenderPassEncoder;currentSets:{attributes:Record<number,unknown>}};
@@ -22,13 +22,20 @@ type State={currentPass:GPURenderPassEncoder;currentSets:{attributes:Record<numb
 // One allocation per renderer, shared by every eligible draw. Excess draws
 // retain Three's ordinary instance streams. No GPU results cross into ZIPP.
 const maxInstances=8192, maxBatches=128, batchWords=24, drawWords=5;
-const kernel=`
+// Round each batch up to a whole workgroup. At most one extra group per
+// batch is needed. Four packed (first lane, batch index) jobs fit in a vec4u.
+const groupSize=64, maxJobs=maxInstances/groupSize+maxBatches;
+export const visibilityKernel=`
+struct View {
+  planes:array<vec4f,6>,
+  jobs:array<vec4u,${maxJobs/4}>,
+};
 struct Batch {
   model:mat4x4f, sphere:vec4f,
   first:u32, count:u32, tinted:u32, sway:f32,
 };
 struct Args { vertices:u32, count:atomic<u32>, start:u32, base:u32, first:u32 };
-@group(0) @binding(0) var<uniform> planes:array<vec4f,6>;
+@group(0) @binding(0) var<uniform> view:View;
 @group(0) @binding(1) var<storage,read> batches:array<Batch>;
 @group(0) @binding(2) var<storage,read> transforms:array<mat4x4f>;
 @group(0) @binding(3) var<storage,read> colours:array<f32>;
@@ -36,24 +43,27 @@ struct Args { vertices:u32, count:atomic<u32>, start:u32, base:u32, first:u32 };
 @group(0) @binding(5) var<storage,read_write> tints:array<f32>;
 @group(0) @binding(6) var<storage,read_write> draws:array<Args>;
 
-@compute @workgroup_size(64)
-fn visible(@builtin(global_invocation_id) id:vec3u) {
-  let batch=batches[id.y];
-  if(id.x>=batch.count){return;}
-  let src=batch.first+id.x;
+@compute @workgroup_size(${groupSize})
+fn visible(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32) {
+  let job=view.jobs[group.x/4u][group.x%4u];
+  let slot=job&255u;
+  let index=(job>>8u)+lane;
+  let batch=batches[slot];
+  if(index>=batch.count){return;}
+  let src=batch.first+index;
   let transform=transforms[src];
   let frame=batch.model*transform;
   let centre=frame*vec4f(batch.sphere.xyz,1.);
   // Project the transformed sphere onto each world-space plane. This
   // handles non-uniform scale, rotation and shear without underestimating.
   for(var i=0u;i<6u;i++) {
-    let p=planes[i];
+    let p=view.planes[i];
     let axes=vec3f(dot(frame[0],p),dot(frame[1],p),dot(frame[2],p));
     let radius=batch.sphere.w*length(axes)+batch.sway;
     let tolerance=0.00001*(1.+abs(p.w)+dot(abs(centre.xyz),abs(p.xyz)));
     if(dot(centre,p)< -radius-tolerance){return;}
   }
-  let dst=batch.first+atomicAdd(&draws[id.y].count,1u);
+  let dst=batch.first+atomicAdd(&draws[slot].count,1u);
   matrices[dst]=transform;
   if(batch.tinted!=0u){
     for(var i=0u;i<3u;i++){ tints[3u*dst+i]=colours[3u*src+i]; }
@@ -64,12 +74,19 @@ fn visible(@builtin(global_invocation_id) id:vec3u) {
  * buffers. Compact copies only for the main view. A shadow or reflection
  * camera always sees the original batch, as do raycasts and scripts. */
 export class WebGPUVisibility {
-  readonly stats={batches:0,instances:0};
+  readonly stats:{batches:number;instances:number;reused?:number;workgroups?:number}={batches:0,instances:0};
   private readonly backend:Backend;
   private readonly metadata=new Float32Array(batchWords*maxBatches);
   private readonly words=new Uint32Array(this.metadata.buffer);
+  private readonly prior=new Uint32Array(batchWords);
   private readonly args=new Uint32Array(drawWords*maxBatches);
-  private readonly planes=new Float32Array(24);
+  private readonly view=new Float32Array(24+maxJobs);
+  private readonly jobs=new Uint32Array(this.view.buffer,24*4);
+  private readonly projection:InstanceType<GPU['Matrix4']>;
+  private readonly frustum:InstanceType<GPU['Frustum']>;
+  private readonly bufferIds=new WeakMap<GPUBuffer,number>();
+  private nextId=1;
+  private readonly sources=new Float64Array(maxBatches*4);
   private readonly buffers:GPUBuffer[]=[];
   private pipeline?:GPUComputePipeline;
   private group?:GPUBindGroup;
@@ -78,16 +95,24 @@ export class WebGPUVisibility {
   private scene?:Scene;
   private camera?:Camera;
   private reserve?:Reserve;
-  private columns=0;
+  private reusable=0;
+  private changedView=false;
+  private firstDirty=maxBatches;
+  private lastDirty=-1;
+  private finished=false;
   private compiling=false;
   private disabled=false;
 
-  constructor(private kit:GPU,renderer:WebGPURenderer,private device:GPUDevice) {
+  constructor(private kit:GPU,renderer:WebGPURenderer,private device:GPUDevice,
+    private warmVisibility?:()=>Promise<GPUComputePipeline>) {
     this.backend=renderer.backend as unknown as Backend;
+    this.projection=new kit.Matrix4();
+    this.frustum=new kit.Frustum();
   }
 
   begin(scene:Scene,camera:Camera,reserve:Reserve) {
     this.stats.batches=this.stats.instances=0;
+    this.stats.reused=this.stats.workgroups=undefined;
     if(this.disabled || !this.backend.softnIndirect || scene.userData.softnGPUCulling===false ||
        (camera as {isArrayCamera?:boolean}).isArrayCamera)return;
     this.scene=scene;
@@ -100,15 +125,17 @@ export class WebGPUVisibility {
     if(this.compiling)return;
     this.compiling=true;
     try {
-      const module=this.device.createShaderModule({label:'SoftN visibility',code:kernel});
-      void this.device.createComputePipelineAsync({label:'SoftN visibility',layout:'auto',compute:{module,entryPoint:'visible'}})
-        .then(pipeline=>{if(!this.disabled)this.pipeline=pipeline;},()=>{this.disabled=true;});
+      const ready=this.warmVisibility ? this.warmVisibility() : this.device.createComputePipelineAsync({
+        label:'SoftN visibility',layout:'auto',compute:{entryPoint:'visible',
+          module:this.device.createShaderModule({label:'SoftN visibility',code:visibilityKernel})},
+      });
+      void ready.then(pipeline=>{if(!this.disabled)this.pipeline=pipeline;},()=>{this.disabled=true;});
     }catch{this.disabled=true;}
   }
 
   private allocate() {
     if(this.group)return true;
-    const sizes=[96,this.metadata.byteLength,64*maxInstances,12*maxInstances,64*maxInstances,12*maxInstances,this.args.byteLength];
+    const sizes=[this.view.byteLength,this.metadata.byteLength,64*maxInstances,12*maxInstances,64*maxInstances,12*maxInstances,this.args.byteLength];
     if(!this.reserve?.('studio-visibility',sizes.reduce((a,b)=>a+b,0)))return false;
     try {
       const u=GPUBufferUsage;
@@ -127,11 +154,28 @@ export class WebGPUVisibility {
     }
   }
 
+  private commands(){
+    return this.encoder??=this.device.createCommandEncoder({label:'SoftN visibility'});
+  }
+
+  // Keep immutable source copies in their previous slots, even when the
+  // camera changes. Weak keys avoid retaining deleted instance buffers.
+  private changed(buffer:GPUBuffer,stream:Stream,key:number) {
+    let id=this.bufferIds.get(buffer);
+    if(!id)this.bufferIds.set(buffer,id=this.nextId++);
+    const version=stream.version;
+    const dirty=this.sources[key]!==id || this.sources[key+1]!==version ||
+      stream.usage===this.kit.DynamicDrawUsage;
+    this.sources[key]=id;
+    this.sources[key+1]=version??-1;
+    return dirty;
+  }
+
   draw(draw:DrawObject,params:Parameters,streams:Stream[],indexed:boolean,state:State) {
     const {object,material,context}=draw;
     const {instanceCount:count,vertexCount,firstVertex}=params;
     const {batches,instances}=this.stats;
-    if(count<32 || instances+count>maxInstances || batches>=maxBatches || !vertexCount ||
+    if(this.finished || count<32 || instances+count>maxInstances || batches>=maxBatches || !vertexCount ||
        this.disabled || !this.camera || draw.camera!==this.camera || draw.scene!==this.scene ||
        (this.context && this.context!==context) || draw.bundle || draw.getIndirect()!=null ||
        !object.frustumCulled || 'isSkinnedMesh' in object || object.morphTargetInfluences ||
@@ -160,17 +204,27 @@ export class WebGPUVisibility {
     if(!transform || transform.size<64*count || !(transform.usage&GPUBufferUsage.COPY_SRC) ||
        (colour>=0 && (!tint || tint.size<12*count || !(tint.usage&GPUBufferUsage.COPY_SRC))))return false;
     if(!this.allocate())return false;
-    if(!this.encoder) {
-      const projection=new this.kit.Matrix4().multiplyMatrices(this.camera.projectionMatrix,this.camera.matrixWorldInverse);
-      const frustum=new this.kit.Frustum().setFromProjectionMatrix(projection,this.kit.WebGPUCoordinateSystem);
-      for(const [i,plane] of frustum.planes.entries()) {
-        plane.normal.toArray(this.planes,i*4);
-        this.planes[i*4+3]=plane.constant;
+    if(!this.context) {
+      this.projection.multiplyMatrices(this.camera.projectionMatrix,this.camera.matrixWorldInverse);
+      this.frustum.setFromProjectionMatrix(this.projection,this.kit.WebGPUCoordinateSystem);
+      this.changedView=false;
+      for(const [i,plane] of this.frustum.planes.entries()) {
+        const p=i*4,n=plane.normal;
+        if(this.view[p]!==Math.fround(n.x) || this.view[p+1]!==Math.fround(n.y) ||
+           this.view[p+2]!==Math.fround(n.z) || this.view[p+3]!==Math.fround(plane.constant))this.changedView=true;
+        n.toArray(this.view,p);
+        this.view[p+3]=plane.constant;
       }
       this.context=context;
-      this.encoder=this.device.createCommandEncoder({label:'SoftN visibility'});
     }
     const pos=batches*batchWords;
+    const moved=batches>=this.reusable || this.words[pos+20]!==instances || this.words[pos+21]!==count;
+    const matrixChanged=this.changed(transform,streams[matrix],4*batches) || moved;
+    const colourChanged=tint && (this.changed(tint,streams[colour],4*batches+2) || moved || !this.words[pos+22]);
+    const start=batches*drawWords;
+    let dirty=this.changedView || matrixChanged || !!colourChanged ||
+      this.args[start]!==vertexCount || this.args[start+2]!==firstVertex;
+    if(!dirty)for(let i=0;i<batchWords;i++)this.prior[i]=this.words[pos+i];
     object.matrixWorld.toArray(this.metadata,pos);
     sphere.center.toArray(this.metadata,pos+16);
     // The grass shader can collapse petals to the origin and displace the
@@ -180,12 +234,16 @@ export class WebGPUVisibility {
     this.words[pos+21]=count;
     this.words[pos+22]=tint?1:0;
     this.metadata[pos+23]=foliage ? Math.max(0,sphere.center.y+sphere.radius)*Math.hypot(foliage.x,foliage.y) : 0;
-    this.args[batches*drawWords]=vertexCount;
-    this.args[batches*drawWords+2]=firstVertex;
-    this.columns=Math.max(this.columns,Math.ceil(count/64));
+    this.args[start]=vertexCount;
+    this.args[start+2]=firstVertex;
+    for(let i=0;!dirty && i<batchWords;i++)dirty=this.words[pos+i]!==this.prior[i];
+    if(dirty){
+      this.firstDirty=Math.min(this.firstDirty,batches);
+      this.lastDirty=batches;
+    }
     const [,,source,tints,matrices,colours,indirect]=this.buffers;
-    this.encoder.copyBufferToBuffer(transform,0,source,instances*64,count*64);
-    if(tint)this.encoder.copyBufferToBuffer(tint,0,tints,instances*12,count*12);
+    if(matrixChanged)this.commands().copyBufferToBuffer(transform,0,source,instances*64,count*64);
+    if(tint && colourChanged)this.commands().copyBufferToBuffer(tint,0,tints,instances*12,count*12);
     const pass=state.currentPass;
     pass.setVertexBuffer(matrix,matrices,instances*64,count*64);
     state.currentSets.attributes[matrix]=null;
@@ -201,26 +259,46 @@ export class WebGPUVisibility {
   }
 
   finish(context:object) {
-    if(context!==this.context || !this.encoder)return;
-    const [planes,metadata,,,,,args]=this.buffers;
+    if(context!==this.context || this.finished)return;
+    const [view,metadata,,,,,args]=this.buffers;
     const {queue}=this.device;
-    queue.writeBuffer(planes,0,this.planes);
-    queue.writeBuffer(metadata,0,this.metadata,0,this.stats.batches*batchWords);
-    queue.writeBuffer(args,0,this.args,0,this.stats.batches*drawWords);
-    const pass=this.encoder.beginComputePass({label:'SoftN visibility'});
+    const {firstDirty:first,lastDirty:last,stats}=this;
+    this.reusable=stats.batches;
+    stats.reused=stats.batches;
+    stats.workgroups=0;
+    if(last<first){this.finished=true;return;}
+    // A single contiguous dirty span bounds queue writes even for alternating
+    // updates. Untouched ends retain both compacted streams and draw counts.
+    const count=last-first+1;
+    let jobs=0;
+    for(let slot=first;slot<=last;slot++) {
+      const instances=this.words[slot*batchWords+21];
+      for(let base=0;base<instances;base+=groupSize)this.jobs[jobs++]=(base<<8)|slot;
+    }
+    stats.reused-=count;
+    stats.workgroups=jobs;
+    queue.writeBuffer(view,0,this.view,0,24+jobs);
+    queue.writeBuffer(metadata,first*batchWords*4,this.metadata,first*batchWords,count*batchWords);
+    queue.writeBuffer(args,first*drawWords*4,this.args,first*drawWords,count*drawWords);
+    const encoder=this.commands();
+    const pass=encoder.beginComputePass({label:'SoftN visibility'});
     pass.setPipeline(this.pipeline!);
     pass.setBindGroup(0,this.group!);
-    pass.dispatchWorkgroups(this.columns,this.stats.batches);
+    pass.dispatchWorkgroups(jobs);
     pass.end();
-    const commands=this.encoder.finish();
+    const commands=encoder.finish();
+    this.finished=true;
     this.encoder=undefined;
     return commands;
   }
 
   end(){
     this.backend.softnVisibility=undefined;
+    if(this.context && !this.finished)this.reusable=0;
     this.context=this.encoder=this.scene=this.camera=undefined;
-    this.columns=0;
+    this.firstDirty=maxBatches;
+    this.lastDirty=-1;
+    this.finished=false;
   }
 
   dispose(){

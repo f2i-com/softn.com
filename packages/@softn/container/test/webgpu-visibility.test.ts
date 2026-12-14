@@ -3,7 +3,7 @@ import * as T from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
 import { WebGPUVisibility } from '../src/webgpu-visibility';
 
-function setup(){
+function setup(warmVisibility?:()=>Promise<GPUComputePipeline>){
   const scene=new T.Scene();
   const camera=new T.PerspectiveCamera();
   camera.coordinateSystem=T.WebGPUCoordinateSystem;
@@ -18,8 +18,12 @@ function setup(){
   const matrix=new T.InstancedInterleavedBuffer(mesh.instanceMatrix.array,16,1);
   const tint=mesh.instanceColor!;
   const streams=[matrix,tint];
+  const buffers=new Map<object,{size:number;usage:number}>();
   const backend={softnIndirect:true,softnVisibility:undefined as WebGPUVisibility|undefined,
-    get:(stream:T.BufferAttribute)=>({buffer:{size:stream.array.byteLength,usage:GPUBufferUsage.COPY_SRC}})};
+    get:(stream:T.BufferAttribute)=>{
+      if(!buffers.has(stream))buffers.set(stream,{size:stream.array.byteLength,usage:GPUBufferUsage.COPY_SRC});
+      return {buffer:buffers.get(stream)!};
+    }};
   const reserve=vi.fn((_key:string,_bytes:number)=>true);
   const createBuffer=vi.fn(({size,label}:{size:number;label:string})=>({size,label,destroy:vi.fn()}));
   const compute={setPipeline:vi.fn(),setBindGroup:vi.fn(),dispatchWorkgroups:vi.fn(),end:vi.fn()};
@@ -32,11 +36,11 @@ function setup(){
   const attributes:Record<number,unknown>={0:matrix,1:tint};
   const state={currentPass:pass as unknown as GPURenderPassEncoder,currentSets:{attributes}};
   const visibility=new WebGPUVisibility(T as unknown as typeof import('three/webgpu'),
-    {backend} as unknown as WebGPURenderer,device as unknown as GPUDevice);
+    {backend} as unknown as WebGPURenderer,device as unknown as GPUDevice,warmVisibility);
   const begin=()=>visibility.begin(scene,camera,reserve);
   const issue=(indexed=true)=>visibility.draw(draw,params,streams,indexed,state);
   return {visibility,begin,issue,draw,params,mesh,material,scene,camera,streams,backend,
-    reserve,device,compute,encoder,pass,attributes};
+    reserve,device,compute,encoder,pass,attributes,buffers};
 }
 describe('GPU visibility pass',()=>{
   beforeEach(()=>vi.stubGlobal('GPUBufferUsage',{COPY_SRC:4,COPY_DST:8,VERTEX:32,UNIFORM:64,STORAGE:128,INDIRECT:256}));
@@ -62,7 +66,7 @@ describe('GPU visibility pass',()=>{
     expect(visibility.finish({})).toBeUndefined();
     expect(compute.dispatchWorkgroups).not.toHaveBeenCalled();
     expect(visibility.finish(draw.context)).toBeDefined();
-    expect(compute.dispatchWorkgroups).toHaveBeenCalledWith(1,2);
+    expect(compute.dispatchWorkgroups).toHaveBeenCalledWith(2);
     expect(Array.from(device.queue.writeBuffer.mock.calls.at(-1)![2].slice(0,10))).toEqual([180,0,8,0,0,180,0,3,0,0]);
     visibility.end();
     expect(backend.softnVisibility).toBeUndefined();
@@ -73,6 +77,160 @@ describe('GPU visibility pass',()=>{
     visibility.dispose();
     for(const result of device.createBuffer.mock.results)expect(result.value.destroy).toHaveBeenCalledOnce();
     expect(reserve).toHaveBeenLastCalledWith('studio-visibility',0);
+  });
+
+  it('schedules only real workgroups for uneven batches in a single dispatch',async()=>{
+    const {visibility,begin,issue,draw,params,streams,mesh,device,compute}=setup();
+    begin();
+    issue();
+    await Promise.resolve();
+    const large=new T.InstancedMesh(mesh.geometry,mesh.material,4096);
+    large.setColorAt(0,new T.Color());
+    const small=streams.slice();
+    params.instanceCount=4096;
+    draw.object=large;
+    streams.splice(0,2,new T.InstancedInterleavedBuffer(large.instanceMatrix.array,16,1),large.instanceColor!);
+    expect(issue()).toBe(true);
+    draw.object=mesh;
+    streams.splice(0,2,...small);
+    params.instanceCount=32;
+    for(let i=1;i<128;i++)expect(issue()).toBe(true);
+    visibility.finish(draw.context);
+    expect(compute.dispatchWorkgroups).toHaveBeenCalledExactlyOnceWith(191);
+    expect(visibility.stats).toMatchObject({instances:8160,batches:128,reused:0,workgroups:191});
+    const view=device.queue.writeBuffer.mock.calls[0];
+    expect(view[4]).toBe(24+191);
+    const jobs=new Uint32Array(view[2].buffer,96,191);
+    expect(jobs.slice(0,64)).toEqual(Uint32Array.from({length:64},(_,i)=>i*64*256));
+    expect(jobs.slice(64)).toEqual(Uint32Array.from({length:127},(_,i)=>i+1));
+    visibility.dispose();
+  });
+
+  it('keeps stable indirect commands and input buffers, reculling on view or bounds changes',async()=>{
+    const {visibility,begin,issue,draw,camera,mesh,streams,device,pass,encoder,compute,buffers}=setup();
+    begin();
+    issue();
+    await Promise.resolve();
+    const submit=()=>{
+      expect(issue()).toBe(true);
+      const commands=visibility.finish(draw.context);
+      visibility.end();
+      begin();
+      return commands;
+    };
+    expect(submit()).toBeDefined();
+    expect(submit()).toBeUndefined();
+    expect(pass.drawIndexedIndirect).toHaveBeenCalledTimes(2);
+    expect(encoder.copyBufferToBuffer).toHaveBeenCalledTimes(2);
+    expect(device.createCommandEncoder).toHaveBeenCalledOnce();
+    expect(device.queue.writeBuffer).toHaveBeenCalledTimes(3);
+    camera.position.x=1;
+    camera.updateMatrixWorld();
+    expect(submit()).toBeDefined();
+    mesh.matrixWorld.makeTranslation(1,0,0);
+    expect(submit()).toBeDefined();
+    mesh.geometry.boundingSphere!.radius+=.5;
+    expect(submit()).toBeDefined();
+    expect(compute.dispatchWorkgroups).toHaveBeenCalledTimes(4);
+    expect(encoder.copyBufferToBuffer).toHaveBeenCalledTimes(2);
+    streams[1].needsUpdate=true;
+    expect(submit()).toBeDefined();
+    expect(encoder.copyBufferToBuffer).toHaveBeenCalledTimes(3);
+    buffers.delete(streams[0]); // replacement allocation at the same version
+    expect(submit()).toBeDefined();
+    expect(encoder.copyBufferToBuffer).toHaveBeenCalledTimes(4);
+    expect(submit()).toBeUndefined();
+    streams[0].setUsage(T.DynamicDrawUsage);
+    expect(submit()).toBeDefined();
+    expect(submit()).toBeDefined();
+    expect(encoder.copyBufferToBuffer).toHaveBeenCalledTimes(6);
+    visibility.dispose();
+  });
+
+  it('recomputes just the changed middle draw and invalidates an interrupted pass',async()=>{
+    const {visibility,begin,issue,draw,params,device,compute,encoder}=setup();
+    begin();
+    issue();
+    await Promise.resolve();
+    const three=(start:number)=>{
+      for(const first of [0,start,2]){
+        params.firstVertex=first;
+        expect(issue()).toBe(true);
+      }
+    };
+    three(1);
+    visibility.finish(draw.context);
+    visibility.end();
+    begin();
+    three(10);
+    visibility.finish(draw.context);
+    expect(visibility.stats).toMatchObject({reused:2,workgroups:1});
+    expect(compute.dispatchWorkgroups).toHaveBeenLastCalledWith(1);
+    const args=device.queue.writeBuffer.mock.calls.at(-1)!;
+    expect(args.slice(1)).toEqual([20,expect.any(Uint32Array),5,5]);
+    expect(args[2][7]).toBe(10);
+    expect(encoder.copyBufferToBuffer).toHaveBeenCalledTimes(6);
+    visibility.end();
+    begin();
+    three(10);
+    expect(visibility.finish(draw.context)).toBeUndefined();
+    expect(visibility.stats).toMatchObject({reused:3,workgroups:0});
+    visibility.end();
+    begin();
+    three(1);
+    visibility.end(); // abandoned the commands, so no GPU state can be assumed
+    begin();
+    three(1);
+    expect(visibility.finish(draw.context)).toBeDefined();
+    expect(encoder.copyBufferToBuffer).toHaveBeenCalledTimes(12);
+    visibility.dispose();
+  });
+
+  it('uses the prepared device pipeline without starting another compilation',async()=>{
+    const pipeline={getBindGroupLayout:vi.fn()} as unknown as GPUComputePipeline;
+    const warm=vi.fn(async()=>pipeline);
+    const {begin,issue,visibility,draw,device,compute}=setup(warm);
+    begin();
+    expect(issue()).toBe(false);
+    await Promise.resolve();
+    expect(issue()).toBe(true);
+    visibility.finish(draw.context);
+    expect(compute.setPipeline).toHaveBeenCalledWith(pipeline);
+    expect(warm).toHaveBeenCalledOnce();
+    expect(device.createShaderModule).not.toHaveBeenCalled();
+    visibility.dispose();
+  });
+
+  it('does not reuse old slots after shortening a list, changing offsets or restoring tint',async()=>{
+    const {visibility,begin,issue,draw,params,streams,mesh,encoder}=setup();
+    begin();
+    issue();
+    await Promise.resolve();
+    const submit=(...counts:number[])=>{
+      encoder.copyBufferToBuffer.mockClear();
+      for(const count of counts){
+        params.instanceCount=count;
+        expect(issue()).toBe(true);
+      }
+      visibility.finish(draw.context);
+      const copies=encoder.copyBufferToBuffer.mock.calls.length;
+      visibility.end();
+      begin();
+      return copies;
+    };
+    expect(submit(32,64)).toBe(4);
+    expect(submit(32,64)).toBe(0);
+    expect(submit(64,64)).toBe(4);
+    expect(submit(64)).toBe(0);
+    expect(submit(64,64)).toBe(2);
+    const tint=mesh.instanceColor!;
+    mesh.instanceColor=null;
+    streams.pop();
+    expect(submit(64,64)).toBe(0);
+    streams.push(tint);
+    mesh.instanceColor=tint;
+    expect(submit(64,64)).toBe(2);
+    visibility.dispose();
   });
 
   it('preserves full batches for shadows, other cameras, transparent draws and unsupported streams',async()=>{

@@ -64,10 +64,9 @@ export function useProject(initial?: GameProject, example?: string) {
       if (!pending) return;
       pending = false;
       try {
-        // Keep the model cache scoped to this draft across reloads. Opening
-        // another file still generates a fresh identity, even for a copy.
-        const scoped=project.backend || project.nodes.some(node=>node.model);
-        localStorage.setItem(storageKey, JSON.stringify(scoped ? current : project));
+        // Shader plans also apply to scenes without a model or a backend.
+        // Keep this draft's identity on reload, never in the exported file.
+        localStorage.setItem(storageKey, JSON.stringify(current));
         setSaved(true);
       } catch { setSaved(false); }
     }

@@ -42,21 +42,27 @@ function packTable(data:ClothTopology) {
   return table;
 }
 
-class Kernels {
-  readonly layout:GPUBindGroupLayout;
-  readonly simulate:GPUComputePipeline;
-  readonly publish:GPUComputePipeline;
-  constructor(device:GPUDevice) {
-    const types:GPUBufferBindingType[]=['storage','read-only-storage','read-only-storage','uniform','storage','storage'];
-    this.layout=device.createBindGroupLayout({entries:types.map((type,binding)=>({
-      binding,visibility:GPUShaderStage.COMPUTE,buffer:{type},
-    }))});
-    const layout=device.createPipelineLayout({bindGroupLayouts:[this.layout]});
-    const module=device.createShaderModule({label:'SoftN cloth',code:clothKernel});
-    const pipeline=(entryPoint:string)=>device.createComputePipeline({layout,compute:{module,entryPoint}});
-    this.simulate=pipeline('simulate');
-    this.publish=pipeline('publish');
-  }
+export interface ClothKernels {
+  layout:GPUBindGroupLayout;
+  simulate:GPUComputePipeline;
+  publish:GPUComputePipeline;
+}
+
+// Both warm and first-use paths must share the same explicit layout.
+export function clothDescriptors(device:GPUDevice) {
+  const types:GPUBufferBindingType[]=['storage','read-only-storage','read-only-storage','uniform','storage','storage'];
+  const layout=device.createBindGroupLayout({entries:types.map((type,binding)=>({
+    binding,visibility:GPUShaderStage.COMPUTE,buffer:{type},
+  }))});
+  const bindings=device.createPipelineLayout({bindGroupLayouts:[layout]});
+  const module=device.createShaderModule({label:'SoftN cloth',code:clothKernel});
+  const spec=(entryPoint:string)=>({layout:bindings,compute:{module,entryPoint}});
+  return {layout,simulate:spec('simulate'),publish:spec('publish')};
+}
+
+export function createClothKernels(device:GPUDevice):ClothKernels {
+  const {layout,simulate,publish}=clothDescriptors(device);
+  return {layout,simulate:device.createComputePipeline(simulate),publish:device.createComputePipeline(publish)};
 }
 
 class Cloth {
@@ -70,7 +76,7 @@ class Cloth {
   private readonly group:GPUBindGroup;
   private tick=-1;
   constructor(readonly object:Mesh,private topology:ClothTopology,private device:GPUDevice,
-    backend:NativeAttributes,private kernels:Kernels) {
+    backend:NativeAttributes,private kernels:ClothKernels) {
     this.source=object.geometry;
     const state=initialState(topology.points),table=packTable(topology);
     this.controls=new Float32Array(160+state.length);
@@ -154,9 +160,10 @@ class Cloth {
 export class WebGPUPhysics {
   private readonly entries=new Map<Mesh,Cloth>();
   private readonly active:Cloth[]=[];
-  private kernels?:Kernels;
+  private kernels?:ClothKernels;
   private reserve?:Reserve;
-  constructor(_kit:GPU,private renderer:Renderer,private device:GPUDevice) {}
+  constructor(_kit:GPU,private renderer:Renderer,private device:GPUDevice,
+    private getKernels?:()=>ClothKernels) {}
 
   begin(scene:Scene,reserve:Reserve):string|undefined {
     if(scene.userData.softnHasCloth===false && !this.entries.size)return;
@@ -197,7 +204,7 @@ export class WebGPUPhysics {
       const {topology,frame}=obj.userData.softnCloth as ClothPacket;
       let cloth=this.entries.get(obj);
       if(!cloth) {
-        this.kernels??=new Kernels(this.device);
+        this.kernels??=this.getKernels?.() ?? createClothKernels(this.device);
         cloth=new Cloth(obj,topology,this.device,this.renderer.backend as unknown as NativeAttributes,this.kernels);
         this.entries.set(obj,cloth);
       }

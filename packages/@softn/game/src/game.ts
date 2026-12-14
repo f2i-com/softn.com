@@ -14,7 +14,9 @@ export interface FrameTiming extends InstanceStats {
   renderer:'webgpu'|'webgl2';
   fallback?:string;
   /** Most recent WebGPU visibility sample. Counts inputs, without GPU readback. */
-  visibility?:{instances:number;batches:number};
+  visibility?:{instances:number;batches:number;reused?:number;workgroups?:number};
+  /** Lifetime WebGPU hits on this device, sampled periodically by the worker. */
+  shaderCache?:{warmPipelines:number;moduleHits:number;readyPipelines:number};
   /** Adaptive scene work allowance in milliseconds. Omitted with fixed scheduling. */
   budgetMs?:number;
   /** Latest completed asynchronous physics setup, including restarts. */
@@ -524,9 +526,9 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
       renderGameFrame(renderer,game.scene,game.camera,budget?.predict);
       const end=trace || budget ? performance.now() : 0;
       budget?.finish(updated,end);
-      const host=renderer as {softnBackend?:'webgpu'|'webgl2';softnFallback?:string;softnVisibility?:FrameTiming['visibility']};
+      const host=renderer as {softnBackend?:'webgpu'|'webgl2';softnFallback?:string;softnVisibility?:FrameTiming['visibility'];softnShaderCache?:FrameTiming['shaderCache']};
       if(trace && interval>0)trace({interval,update:updated-begin,physics:game.physicsMs,
-        renderer:host.softnBackend ?? 'webgl2',fallback:host.softnFallback,visibility:host.softnVisibility,
+        renderer:host.softnBackend ?? 'webgl2',fallback:host.softnFallback,visibility:host.softnVisibility,shaderCache:host.softnShaderCache,
         submit:end-updated,scale:resolution.scale,quality:quality(),
         budgetMs:budget?.milliseconds,physicsPreparation:game.physicsPreparation,
         landscape:game.landscapeStats, animation:game.animationStats,

@@ -1,7 +1,112 @@
-import { describe,expect,it } from 'vitest';
+import { afterEach,describe,expect,it,vi } from 'vitest';
 import * as T from 'three';
 import * as G from 'three/webgpu';
 import { postSettings } from '../src/webgpu-lens';
+import { WebGPUPost,composite,reduce } from '../src/webgpu-post';
+
+function postFixture(cached:boolean) {
+  vi.stubGlobal('GPUBufferUsage',{UNIFORM:64,COPY_DST:8});
+  vi.stubGlobal('GPUTextureUsage',{RENDER_ATTACHMENT:16,TEXTURE_BINDING:4});
+  const texture=()=>({width:320,height:160,format:'bgra8unorm',createView:vi.fn(()=>({})),destroy:vi.fn()});
+  const colour=texture(),depth=texture(),surface=texture();
+  const bind=vi.fn((descriptor:GPUBindGroupDescriptor)=>descriptor);
+  const draw=vi.fn();
+  const pass={setPipeline:vi.fn(),setBindGroup:vi.fn(),draw,end:vi.fn()};
+  const pipeline=()=>({getBindGroupLayout:()=>({})}) as unknown as GPURenderPipeline;
+  const cache={render:vi.fn(pipeline)};
+  const device={
+    createTexture:vi.fn(texture),createBindGroup:bind,createSampler:vi.fn(()=>({})),
+    createRenderPipeline:vi.fn(pipeline),createShaderModule:vi.fn(()=>({})),
+    createBuffer:vi.fn(()=>({destroy:vi.fn()})),
+    createCommandEncoder:()=>({beginRenderPass:()=>pass,finish:vi.fn()}),
+    queue:{writeBuffer:vi.fn(),submit:vi.fn()},
+  };
+  const context={getCurrentTexture:()=>surface} as unknown as GPUCanvasContext;
+  const post=new WebGPUPost(G,device as unknown as GPUDevice,context,cached?cache:undefined);
+  const renderer={setRenderTarget:vi.fn(),render:vi.fn(),
+    backend:{get:(item:unknown)=>({texture:item===post.target.texture?colour:depth})}} as unknown as G.WebGPURenderer;
+  const scene=new T.Scene(),camera=new T.PerspectiveCamera();
+  const reserve=vi.fn(()=>true);
+  const render=()=>post.render(renderer,scene,camera,reserve);
+  return {post,surface,scene,device,cache,draw,reserve,render};
+}
+
+describe('WebGPU post-processing resources',()=>{
+  afterEach(()=>vi.unstubAllGlobals());
+
+  it('keeps bloom entirely dormant until enabled and drops its textures on disable',()=>{
+    const {scene,render,draw,device,reserve,post}=postFixture(false);
+    scene.userData.softnOcclusion=.5;
+    render();
+    expect(reserve).toHaveBeenLastCalledWith('gpu-post',320*160*12);
+    expect(draw).toHaveBeenCalledOnce();
+    expect(device.createRenderPipeline).toHaveBeenCalledOnce();
+    expect(device.createShaderModule).toHaveBeenCalledWith({code:composite});
+    expect(device.createTexture).not.toHaveBeenCalled();
+    const bindings=Array.from(device.createBindGroup.mock.calls[0][0].entries);
+    for(const entry of bindings.slice(3,7))expect(entry.resource).toBe(bindings[1].resource);
+    scene.userData.softnBloom=.5;
+    render();
+    expect(reserve).toHaveBeenLastCalledWith('gpu-post',320*160*12+8*(160*80+80*40+40*20+20*10));
+    expect(device.createShaderModule).toHaveBeenCalledTimes(2);
+    expect(device.createRenderPipeline).toHaveBeenCalledTimes(3);
+    expect(device.createTexture).toHaveBeenCalledTimes(4);
+    render();
+    expect(draw).toHaveBeenCalledTimes(11);
+    expect(device.createBindGroup).toHaveBeenCalledTimes(6);
+    scene.userData.softnBloom=0;
+    render();
+    expect(draw).toHaveBeenCalledTimes(12);
+    expect(reserve).toHaveBeenLastCalledWith('gpu-post',320*160*12);
+    post.dispose();
+    for(const {value} of device.createTexture.mock.results) {
+      expect(value.createView).toHaveBeenCalledOnce();
+      expect(value.destroy).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('uses cached pipelines for active variants only and rebinds a changed surface format',()=>{
+    const {scene,surface,render,device,cache,post}=postFixture(true);
+    render();
+    render();
+    expect(cache.render).toHaveBeenCalledOnce();
+    expect(cache.render).toHaveBeenCalledWith('present','bgra8unorm',composite);
+    scene.userData.softnLens={mist:.1};
+    render();
+    expect(cache.render).toHaveBeenLastCalledWith('lens','bgra8unorm',composite);
+    scene.userData.softnBloom=1;
+    render();
+    expect(cache.render).toHaveBeenCalledWith('extract','rgba16float',reduce);
+    expect(cache.render).toHaveBeenCalledWith('reduce','rgba16float',reduce);
+    surface.format='rgba8unorm';
+    render();
+    expect(cache.render).toHaveBeenCalledTimes(5);
+    expect(cache.render).toHaveBeenLastCalledWith('lens','rgba8unorm',composite);
+    expect(device.createShaderModule).not.toHaveBeenCalled();
+    expect(device.createRenderPipeline).not.toHaveBeenCalled();
+    post.dispose();
+  });
+
+  it('releases inactive targets and rebuilds their bindings on a same-size resume',()=>{
+    const {scene,render,device,cache,post}=postFixture(true);
+    scene.userData.softnBloom=1;
+    expect(post.suspend()).toBe(false);
+    render();
+    const release=vi.fn();
+    post.target.addEventListener('dispose',release);
+    expect(post.suspend()).toBe(true);
+    expect(post.suspend()).toBe(false);
+    expect(release).toHaveBeenCalledOnce();
+    for(const {value} of device.createTexture.mock.results)expect(value.destroy).toHaveBeenCalledOnce();
+    render();
+    expect(cache.render).toHaveBeenCalledTimes(3);
+    expect(device.createBindGroup).toHaveBeenCalledTimes(10);
+    expect(device.createTexture).toHaveBeenCalledTimes(8);
+    post.dispose();
+    expect(release).toHaveBeenCalledTimes(2);
+    for(const {value} of device.createTexture.mock.results)expect(value.destroy).toHaveBeenCalledOnce();
+  });
+});
 
 describe('WebGPU composite uniforms',()=>{
   it('reconstructs camera depth for both projections and updates world-space matrices',()=>{

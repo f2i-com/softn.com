@@ -130,6 +130,16 @@ class PrimitiveBuffers {
   }
 }
 
+// Slots arrive in draw order. Pack adjacent updates as a single span in
+// the ZIPP stream, independently for transforms and tints.
+function markSlot(attribute: THREE.InstancedBufferAttribute, i: number, first: boolean) {
+  if (first) attribute.clearUpdateRanges();
+  const start = i * attribute.itemSize;
+  const tail = attribute.updateRanges[attribute.updateRanges.length - 1];
+  if (tail && tail.start + tail.count === start) tail.count += attribute.itemSize;
+  else attribute.addUpdateRange(start, attribute.itemSize);
+}
+
 class Batch {
   readonly mesh: Instances;
   readonly streamed: boolean;
@@ -209,18 +219,16 @@ class Batch {
       object.updateWorldMatrix(false, false);
       this.mesh.setMatrixAt(i, object.matrix);
       if (typeof __SOFTN_GAME_GUEST__ !== 'undefined' && __SOFTN_GAME_GUEST__) {
-        const matrix = this.mesh.instanceMatrix;
-        if (!this.moved) matrix.clearUpdateRanges();
-        // Slots arrive in draw order. Pack adjacent moves as one ZIPP span.
-        const tail = matrix.updateRanges[matrix.updateRanges.length - 1];
-        if (tail && tail.start + tail.count === i * 16) tail.count += 16;
-        else matrix.addUpdateRange(i * 16, 16);
+        markSlot(this.mesh.instanceMatrix, i, !this.moved);
       }
       this.moved = true;
     }
     if (last[k+10] !== c.r || last[k+11] !== c.g || last[k+12] !== c.b) {
       last[k+10] = c.r; last[k+11] = c.g; last[k+12] = c.b;
       this.mesh.setColorAt(i, c);
+      if (typeof __SOFTN_GAME_GUEST__ !== 'undefined' && __SOFTN_GAME_GUEST__) {
+        markSlot(this.mesh.instanceColor!, i, !this.tinted);
+      }
       this.tinted = true;
     }
   }

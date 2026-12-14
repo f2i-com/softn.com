@@ -185,6 +185,59 @@ function disposeObjectTree(root: import('three').Object3D, forceShared = false):
   });
 }
 
+// xyz, quaternion, scale and visibility share one mask. Partial transforms
+// refer to an existing automatic pose. Consume the payload even for deleted
+// IDs so later objects keep their own offsets. Visibility-only runs need no data.
+function applyTransformDeltas(entry: NativeThreeRendererEntry, op: number[], f32: Float32Array | null) {
+  let off = op[1];
+  if (op.length < 3 || op.length > 258 || !Number.isInteger(off) || off < 0) return;
+  for (let i = 2; i < op.length; i++) {
+    const packed = op[i];
+    if (!Number.isSafeInteger(packed) || packed < 16) return;
+    const start = off;
+    const size = (packed & 1 ? 3 : 0) + (packed & 2 ? 4 : 0) + (packed & 4 ? 3 : 0);
+    off += size;
+    if (off > (f32?.length ?? 0)) return;
+    const obj = entry.objects.get(Math.floor(packed / 16));
+    if (!obj || !obj.matrixAutoUpdate) continue;
+    if (size && f32) {
+      let valid = true;
+      for (let j = start; j < off; j++) if (!Number.isFinite(f32[j])) { valid = false; break; }
+      if (!valid) continue;
+      let p = start;
+      if (packed & 1) { obj.position.set(f32[p], f32[p+1], f32[p+2]); p += 3; }
+      if (packed & 2) { obj.quaternion.set(f32[p], f32[p+1], f32[p+2], f32[p+3]); p += 4; }
+      if (packed & 4) obj.scale.set(f32[p], f32[p+1], f32[p+2]);
+    }
+    obj.visible = Boolean(packed & 8);
+  }
+}
+
+// Validate every span in both streams before changing either allocation.
+function validInstanceSpans(spans: number[], f32: Float32Array | null, capacity: number) {
+  const offset = spans[0];
+  if (!f32 || spans.length < 3 || spans.length > 129 || spans.length % 2 !== 1 ||
+      !Number.isInteger(offset) || offset < 0) return false;
+  let length = 0;
+  for (let j = 1; j < spans.length; j += 2) {
+    const start = spans[j], count = spans[j+1];
+    if (!Number.isInteger(start) || !Number.isInteger(count) ||
+        start < 0 || count <= 0 || start + count > capacity) return false;
+    length += count;
+  }
+  return length <= 65536 && offset + length <= f32.length;
+}
+
+function applyInstanceSpans(target: import('three').InstancedBufferAttribute, spans: number[], f32: Float32Array) {
+  let offset = spans[0];
+  for (let j = 1; j < spans.length; j += 2) {
+    const end = offset + spans[j+1];
+    target.array.set(f32.subarray(offset, end), spans[j]);
+    offset = end;
+  }
+  target.needsUpdate = true;
+}
+
 function estimateBase64Bytes(b64: string): number {
   const len = b64.length;
   if (len === 0) return 0;
@@ -309,7 +362,7 @@ export class ThreeWorkerHost {
     if(this.generation===generation)this.studioMaps=maps;
   }
 
-  private async prepare(config:string) {
+  private async prepare(config:string,scope?:string) {
     if(config.length>256)return;
     // Older games include planar/lens compatibility hints for effects now
     // supported on WebGPU. Only an explicit renderer preference opts out.
@@ -323,7 +376,7 @@ export class ThreeWorkerHost {
     let expired=false;
     let timer:ReturnType<typeof setTimeout>|undefined;
     const setup=this.loadGPU().then(mod=>
-      mod.prepareStudioGPU(this.runtimeBase+'vendor/three-webgpu.js',post===true)).then(gpu=>{
+      mod.prepareStudioGPU(this.runtimeBase+'vendor/three-webgpu.js',post===true,scope)).then(gpu=>{
         if(expired || version!==this.generation)gpu.dispose();
         else this.prepared=gpu;
       });
@@ -338,7 +391,7 @@ export class ThreeWorkerHost {
 
   rendererInfo(id:number) {
     const entry=this.renderers.get(id);
-    return entry ? {backend:entry.gpu?'webgpu':'webgl2',fallback:entry.fallback ?? '',visibility:entry.gpu?.visibility} : null;
+    return entry ? {backend:entry.gpu?'webgpu':'webgl2',fallback:entry.fallback ?? '',visibility:entry.gpu?.visibility,shaderCache:entry.gpu?.shaderCache} : null;
   }
 
   isLoaded(): boolean {
@@ -359,7 +412,7 @@ export class ThreeWorkerHost {
       const url = `${base}vendor/three.js`;
       this.loadPromise = Promise.all([
         import(/* @vite-ignore */ url) as Promise<ThreeNamespace>,
-        studioConfig && this.prepare(studioConfig).catch(()=>undefined),
+        studioConfig && this.prepare(studioConfig,modelCacheScope).catch(()=>undefined),
       ]).then(([mod]) => {
           this.THREE = mod;
           return mod;
@@ -593,12 +646,12 @@ export class ThreeWorkerHost {
 
     if(gpu) {
       gpu.onFailure=reason=>this.recover(entry,reason);
-      return {rendererId,backend:'webgpu',software:gpu.software,isWebGL2:false,maxTextureSize:4096,precision:'highp'};
+      return {rendererId,packedUpdates:true,backend:'webgpu',software:gpu.software,isWebGL2:false,maxTextureSize:4096,precision:'highp'};
     }
     const gl = renderer.getContext();
     return {
       rendererId,
-      backend:'webgl2',fallback:entry.fallback,
+      packedUpdates:true,backend:'webgl2',fallback:entry.fallback,
       isWebGL2: renderer.capabilities.isWebGL2,
       maxTextureSize: renderer.capabilities.maxTextureSize,
       maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
@@ -849,6 +902,9 @@ export class ThreeWorkerHost {
             }
             break;
           }
+          case 'xd':
+            applyTransformDeltas(entry, op, f32);
+            break;
           case 'xf': {
             const obj = entry.objects.get(Number(op[1]));
             if (!obj || !f32) break;
@@ -910,26 +966,11 @@ export class ThreeWorkerHost {
             const inst = entry.objects.get(id) as import('three').InstancedMesh | undefined;
             if (!inst || !inst.isInstancedMesh) break;
             const previousCount = inst.count;
+            if (Array.isArray(op[4]) && (!inst.instanceColor ||
+                !validInstanceSpans(op[4], f32, inst.instanceColor.array.length))) break;
             if (Array.isArray(op[3])) {
-              // Validate every span before changing any retained matrix.
-              const spans = op[3], target = inst.instanceMatrix.array;
-              let offset = spans[0];
-              if (!f32 || spans.length < 3 || spans.length > 129 || spans.length % 2 !== 1 ||
-                  !Number.isInteger(offset) || offset < 0) break;
-              let length = 0;
-              for (let j = 1; j < spans.length; j += 2) {
-                const start = spans[j], count = spans[j+1];
-                if (!Number.isInteger(start) || !Number.isInteger(count) ||
-                    start < 0 || count <= 0 || start + count > target.length) { length = Infinity; break; }
-                length += count;
-              }
-              if (length > 65536 || offset + length > f32.length) break;
-              for (let j = 1; j < spans.length; j += 2) {
-                const end = offset + spans[j+1];
-                target.set(f32.subarray(offset, end), spans[j]);
-                offset = end;
-              }
-              inst.instanceMatrix.needsUpdate = true;
+              if (!validInstanceSpans(op[3], f32, inst.instanceMatrix.array.length)) break;
+              applyInstanceSpans(inst.instanceMatrix, op[3], f32!);
             } else if (typeof op[3] === 'string' && op[3].length > 0) {
               const estBytes = estimateBase64Bytes(op[3]);
               if (estBytes > MAX_UPLOAD_BYTES || !this.trackResourceBytes(entry, `im-mat:${id}`, estBytes)) break;
@@ -947,7 +988,9 @@ export class ThreeWorkerHost {
               inst.count = Math.max(0, Math.min(maxAllowed, Math.floor(op[2])));
             }
             const hadColor = Boolean(inst.instanceColor);
-            if (op[4] === null && hadColor) {
+            if (Array.isArray(op[4])) {
+              applyInstanceSpans(inst.instanceColor!, op[4], f32!);
+            } else if (op[4] === null && hadColor) {
               // Release the old GPU bindings while the attribute is attached.
               inst.dispose();
               inst.instanceColor = null;

@@ -1,6 +1,7 @@
 import type { Camera, Scene, RenderTarget } from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
 import type { Reserve } from './studio-webgpu';
+import type { WebGPUShaderCache } from './webgpu-shader-cache';
 import { lensWGSL,postSettings } from './webgpu-lens';
 
 // Composite directly to the canvas. HDR colour and scene depth never leave the device.
@@ -92,90 +93,121 @@ fn visibility(uv:vec2f)->f32 {
   return vec4f(srgb*base.a,base.a);
 }`;
 
+export {reduce,composite};
+
 export class WebGPUPost {
   readonly target:RenderTarget;
   private readonly sampler:GPUSampler;
   private readonly params:GPUBuffer;
   private readonly settings;
-  private readonly levels:GPUTexture[]=[];
-  private readonly reductions:GPURenderPipeline[];
+  private readonly levels:{texture:GPUTexture;view:GPUTextureView}[]=[];
+  private readonly reductions:GPURenderPipeline[]=[];
   private readonly presentations:GPURenderPipeline[]=[];
-  private readonly compositeModule:GPUShaderModule;
+  private format?:GPUTextureFormat;
+  private compositeModule?:GPUShaderModule;
   private compositeEntries:GPUBindGroupEntry[]=[];
   private readonly presentationBindings:GPUBindGroup[]=[];
   private readonly reductionBindings:GPUBindGroup[]=[];
   private colour?:GPUTexture;
+  private depth?:GPUTexture;
+  private active=false;
 
-  constructor(kit:typeof import('three/webgpu'),private device:GPUDevice,private context:GPUCanvasContext) {
+  constructor(kit:typeof import('three/webgpu'),private device:GPUDevice,private context:GPUCanvasContext,
+    private shaders?:Pick<WebGPUShaderCache,'render'>) {
     this.target=new kit.RenderTarget(1,1,{type:kit.HalfFloatType,depthBuffer:true});
     this.target.depthTexture=new kit.DepthTexture(1,1,kit.FloatType);
     this.sampler=device.createSampler({minFilter:'linear',magFilter:'linear'});
     this.settings=postSettings(kit);
     this.params=device.createBuffer({size:this.settings.values.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-    this.compositeModule=device.createShaderModule({code:composite});
-    const module=device.createShaderModule({code:reduce});
+  }
+
+  private prepareBloom() {
+    if(this.reductions.length)return;
+    if(this.shaders) {
+      this.reductions.push(this.shaders.render('extract','rgba16float',reduce),
+        this.shaders.render('reduce','rgba16float',reduce));
+      return;
+    }
+    const module=this.device.createShaderModule({code:reduce});
     const reduction=(extract:number)=>{
-      return device.createRenderPipeline({layout:'auto',vertex:{module,entryPoint:'vertex'},
+      return this.device.createRenderPipeline({layout:'auto',vertex:{module,entryPoint:'vertex'},
         fragment:{module,entryPoint:'fragment',targets:[{format:'rgba16float'}],constants:{extract}}});
     };
-    this.reductions=[reduction(1),reduction(0)];
+    this.reductions.push(reduction(1),reduction(0));
   }
 
   // Specialize lazily. Even entirely disabled, dynamic ray loops slow down
   // the basic grade/bloom pass on software adapters. Cache at most two variants.
   private presentation(format:GPUTextureFormat,useLens:boolean) {
+    if(this.format!==format) {
+      this.format=format;
+      this.presentations.length=this.presentationBindings.length=0;
+    }
     const index=Number(useLens);
-    const module=this.compositeModule;
-    const pipeline=this.presentations[index]??=this.device.createRenderPipeline({
-      layout:'auto',vertex:{module,entryPoint:'vertex'},
-      fragment:{module,entryPoint:'fragment',targets:[{format}],constants:{useLens:index}},
-    });
+    if(!this.presentations[index]) {
+      if(this.shaders)this.presentations[index]=this.shaders.render(useLens?'lens':'present',format,composite);
+      else {
+        const module=this.compositeModule??=this.device.createShaderModule({code:composite});
+        this.presentations[index]=this.device.createRenderPipeline({
+          layout:'auto',vertex:{module,entryPoint:'vertex'},
+          fragment:{module,entryPoint:'fragment',targets:[{format}],constants:{useLens:index}},
+        });
+      }
+    }
     this.presentationBindings[index]??=this.device.createBindGroup({
-      layout:pipeline.getBindGroupLayout(0),entries:this.compositeEntries,
+      layout:this.presentations[index].getBindGroupLayout(0),entries:this.compositeEntries,
     });
     return index;
   }
 
-  private resize(colour:GPUTexture,depth:GPUTexture) {
+  private resize(colour:GPUTexture,depth:GPUTexture,bloom:boolean) {
     this.clear();
     this.colour=colour;
-    const views=[colour.createView()];
-    let w=colour.width,h=colour.height;
-    for(let i=0;i<4;i++){
-      w=Math.max(1,w>>1);h=Math.max(1,h>>1);
-      const next=this.device.createTexture({size:[w,h],format:'rgba16float',
-        usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
-      this.levels.push(next);
-      views.push(next.createView());
+    this.depth=depth;
+    const source=colour.createView();
+    // With bloom off the shader skips glow taps. Its layout still requires
+    // four sampled views, which can all alias the read-only scene colour.
+    const glow=[source,source,source,source];
+    if(bloom) {
+      this.prepareBloom();
+      let w=colour.width,h=colour.height;
+      for(let i=0;i<4;i++){
+        w=Math.max(1,w>>1);h=Math.max(1,h>>1);
+        const texture=this.device.createTexture({size:[w,h],format:'rgba16float',
+          usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+        glow[i]=texture.createView();
+        this.levels.push({texture,view:glow[i]});
+        this.reductionBindings.push(this.device.createBindGroup({layout:this.reductions[i?1:0].getBindGroupLayout(0),
+          entries:[{binding:0,resource:this.sampler},{binding:1,resource:i?glow[i-1]:source}]}));
+      }
     }
-    const presentation:GPUBindingResource[]=[this.sampler,views[0],depth.createView(),...views.slice(1),{buffer:this.params}];
+    const presentation:GPUBindingResource[]=[this.sampler,source,depth.createView(),...glow,{buffer:this.params}];
     this.compositeEntries=presentation.map((resource,binding)=>({binding,resource}));
-    for(let i=0;i<4;i++){
-      const resources=[this.sampler,views[i]];
-      this.reductionBindings.push(this.device.createBindGroup({layout:this.reductions[i?1:0].getBindGroupLayout(0),
-        entries:resources.map((resource,binding)=>({binding,resource}))}));
-    }
   }
 
   render(renderer:WebGPURenderer,scene:Scene,camera:Camera,reserve:Reserve) {
     const surface=this.context.getCurrentTexture();
     const scale=Math.min(1,3072/Math.max(surface.width,surface.height),Math.sqrt(2097152/(surface.width*surface.height)));
     const w=Math.max(1,Math.floor(surface.width*scale)),h=Math.max(1,Math.floor(surface.height*scale));
-    if(!reserve('gpu-post',w*h*16))throw new Error('Graphics memory limit');
+    const bloom=scene.userData.softnBloom>0;
+    let bytes=w*h*12; // HDR colour plus depth
+    if(bloom)for(let i=1;i<=4;i++)bytes+=8*Math.max(1,w>>i)*Math.max(1,h>>i);
+    if(!reserve('gpu-post',bytes))throw new Error('Graphics memory limit');
+    this.active=true;
     this.target.setSize(w,h);
     renderer.setRenderTarget(this.target);
     try{renderer.render(scene,camera);}finally{renderer.setRenderTarget(null);}
     const read=(t:unknown)=>(renderer.backend as unknown as {get:(item:unknown)=>{texture:GPUTexture}}).get(t).texture;
-    const colour=read(this.target.texture);
-    if(colour!==this.colour)this.resize(colour,read(this.target.depthTexture));
+    const colour=read(this.target.texture),depth=read(this.target.depthTexture);
+    if(colour!==this.colour || depth!==this.depth || bloom!==!!this.levels.length)this.resize(colour,depth,bloom);
     this.settings.update(scene,camera,w,h);
     this.device.queue.writeBuffer(this.params,0,this.settings.values);
     const lens=scene.userData.softnLens;
     const index=this.presentation(surface.format,!!(lens?.aperture || lens?.reflections || lens?.mist));
     const encoder=this.device.createCommandEncoder();
-    for(let i=scene.userData.softnBloom>0 ? 0:4;i<5;i++) {
+    for(let i=bloom ? 0:4;i<5;i++) {
       const pass=encoder.beginRenderPass({colorAttachments:[{
-        view:(i===4 ? surface:this.levels[i]).createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,1],
+        view:i===4 ? surface.createView():this.levels[i].view,loadOp:'clear',storeOp:'store',clearValue:[0,0,0,1],
       }]});
       pass.setPipeline(i===4?this.presentations[index]:this.reductions[i?1:0]);
       pass.setBindGroup(0,i===4?this.presentationBindings[index]:this.reductionBindings[i]);
@@ -185,12 +217,21 @@ export class WebGPUPost {
     this.device.queue.submit([encoder.finish()]);
   }
   private clear(){
-    for(const level of this.levels)level.destroy();
+    for(const level of this.levels)level.texture.destroy();
     this.levels.length=0;
     this.presentationBindings.length=0;
     this.reductionBindings.length=0;
     this.compositeEntries=[];
-    this.colour=undefined;
+    this.colour=this.depth=undefined;
   }
-  dispose(){this.clear();this.target.dispose();this.params.destroy();}
+  /** Three releases the HDR colour and depth attachments on target disposal.
+   * Drop every view and bind group that refers to them before the next draw. */
+  suspend() {
+    if(!this.active)return false;
+    this.active=false;
+    this.clear();
+    this.target.dispose();
+    return true;
+  }
+  dispose(){this.suspend();this.params.destroy();}
 }

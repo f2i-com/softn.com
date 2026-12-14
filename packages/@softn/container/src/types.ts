@@ -857,7 +857,7 @@ export interface SoftNContainerOptions {
    */
   persistStorage?: boolean;
   /**
-   * Persist prepared Game Studio model buffers in the renderer's bounded
+   * Persist prepared Game Studio model buffers and built-in shader variant plans in the bounded
    * browser cache. Defaults to the app's storage scope when persistStorage
    * is enabled. A host can opt out with false, or provide a stable preview
    * scope without enabling game storage. Nested apps always bypass it.

@@ -96,6 +96,68 @@ test('keep a scripted camera across resize and resume without advancing paused t
   await expect.poll(message).toMatch(/^3 51 [\d.]+ 3$/);
 });
 
+test('warm only previously used WebGPU effects across a full ZIPP player reload',async({page})=>{
+  test.skip(!force,'Requires a WebGPU adapter.');
+  const project={...createProject('Warm lights'),bloom:.7,nodes:[makeNode('box','lit')],code:`
+    export function start(game){game.scene.userData.softnBloom=0;}
+    export function update(game){
+      if(game.keys.has('b'))game.scene.userData.softnBloom=.7;
+    }
+  `};
+  await click(page,'Project menu');
+  const openLights=async()=>{
+    const chooser=page.waitForEvent('filechooser');
+    await click(page,'Open project');
+    await (await chooser).setFiles({name:'lights.game.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
+  };
+  await openLights();
+  const play=async()=>{
+    await expect(page.getByRole('button',{name:'Project menu'})).toContainText(project.name);
+    await click(page,'Play');
+    await expect(page.locator('.engine b')).toHaveText('WebGPU',{timeout:45000});
+    await page.keyboard.press('F3');
+    await stats(page).toContain('WebGPU');
+  };
+  await play();
+  await page.keyboard.press('b');
+  await stats(page).toContain('0 warm hits');
+  const plans=()=>page.evaluate(async()=>{
+    if(!(await indexedDB.databases()).some(d=>d.name==='softn-studio-shaders'))return [];
+    return new Promise<Array<{key:string;used:number;variants:string[]}>>((resolve,reject)=>{
+      const open=indexedDB.open('softn-studio-shaders');
+      open.onerror=()=>reject(open.error);
+      open.onsuccess=()=>{
+        const db=open.result;
+        const read=db.transaction('plans').objectStore('plans').getAll();
+        read.onsuccess=()=>resolve(read.result);
+        read.onerror=()=>reject(read.error);
+        db.close();
+      };
+    });
+  });
+  await expect.poll(plans).toEqual([{key:expect.stringMatching(/^[0-9a-f]{64}$/),used:expect.any(Number),
+    variants:['extract','reduce','present']}]);
+  await click(page,'Stop');
+  await page.reload();
+  await play();
+  // Keep the effect off until the prewarm completes. Normal rendering
+  // never waits for it, and slow adapters can miss an immediate first draw.
+  await stats(page).toContain('3 ready');
+  await page.keyboard.press('b');
+  await stats(page).toContain('3 warm hits');
+  expect(await plans()).toHaveLength(1);
+  await click(page,'Stop');
+  const draft=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('softn.game.project.v1')!).previewId);
+  const original=await draft();
+  await click(page,'Project menu');
+  await openLights();
+  await expect.poll(draft).not.toBe(original);
+  await play();
+  await page.keyboard.press('b');
+  await stats(page).toContain('0 warm hits');
+  await expect.poll(plans).toHaveLength(2);
+});
+
 test('reuse a persistent glTF after restarting the ZIPP player',async({page})=>{
   // Isolate Flutter Meadow's textured butterfly. A loading placeholder or
   // an untextured mesh cannot produce cyan patches on both sides of the body.
@@ -613,6 +675,7 @@ test('ZIPP keeps instance colours and transforms across a WebGPU visibility boun
       ball(62,11.4,'#0000ff'),ball(63,12.6,'#ff0000')],
     code:`export function update(game){
       if(game.keys.has('d'))game.camera.position.x=12;
+      if(game.keys.has('t'))game.objects.get('ball-0').material.color.set(0x0000ff);
       if(game.keys.has('w')){
         game.objects.get('ball-62').position.x=12.6;
         game.objects.get('ball-63').position.x=11.4;
@@ -691,6 +754,10 @@ test('ZIPP keeps instance colours and transforms across a WebGPU visibility boun
   if(force)await counts().toContain(3);
   await page.keyboard.press('a');
   await colours().toBe('RG');
+  // Only one slot changes colour. Neither the matrices nor the neighbouring
+  // instance can be disturbed by a sparse colour upload.
+  await page.keyboard.press('t');
+  await colours().toBe('BG');
   if(force){
     await counts().toContain(2);
     await page.keyboard.press('F3');

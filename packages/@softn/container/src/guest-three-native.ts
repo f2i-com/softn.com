@@ -329,6 +329,9 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
   // again as new. Object3Ds are never disposed; each one drawn was kept for good.
   var SWEEP_EVERY = 120;
   var SWEEP_AGE = 240;
+  // A finite double can still overflow the float stream. Never cache a pose
+  // that the worker would reject, since later deltas may omit unchanged axes.
+  var MAX_F32 = 3.4028234663852886e38;
 
   function createNativeRendererClass(THREE) {
     var OrigWebGLRenderer = THREE && THREE.WebGLRenderer ? THREE.WebGLRenderer : null;
@@ -370,6 +373,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       this.isWebGLRenderer = true;
       this.softnBackend = info.backend || 'webgl2';
       this.softnSoftware = !!info.software;
+      this._packedUpdates = info.packedUpdates === true;
       this.softnFallback = info.fallback || '';
       this._rid = info.rendererId;
       this._canvasIdSent = this.domElement.__softnNode || 0;
@@ -483,6 +487,38 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       }
       this._f32Pos = need;
       return off;
+    };
+
+    // Changed spans of an existing attribute share the transform stream.
+    // Replacements and skipped versions require complete data.
+    NativeWebGLRenderer.prototype._instanceDelta = function (attribute, previous, version, size) {
+      var ranges = attribute.updateRanges;
+      var spans = null;
+      if ((size === 16 || this._packedUpdates) && ranges && ranges.length && ranges.length <= 64 &&
+          previous === attribute && version + 1 === attribute.version && attribute.itemSize === size) {
+        var floats = 0;
+        for (var i = 0; i < ranges.length; i++) {
+          var span = ranges[i];
+          if (!Number.isInteger(span.start) || !Number.isInteger(span.count) ||
+              span.start < 0 || span.count <= 0 || span.start + span.count > attribute.array.length) {
+            floats = Infinity;
+            break;
+          }
+          floats += span.count;
+        }
+        if (floats < attribute.array.length && floats <= 65536) {
+          var write = this._allocF32(floats);
+          spans = [write];
+          for (var j = 0; j < ranges.length; j++) {
+            var range = ranges[j];
+            spans.push(range.start, range.count);
+            this._f32.set(attribute.array.subarray(range.start, range.start + range.count), write);
+            write += range.count;
+          }
+        }
+      }
+      if (ranges && ranges.length) ranges.length = 0;
+      return spans || encodeTypedArray(attribute.array).b64;
     };
 
     NativeWebGLRenderer.prototype.getContext = function () { return this._glStub; };
@@ -1099,23 +1135,44 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       if (obj.matrixAutoUpdate !== false) {
         var p = obj.position, q = obj.quaternion, s = obj.scale;
         var prev = st.xf;
-        if ((!prev || prev.length !== 11 ||
-            prev[0] !== p.x || prev[1] !== p.y || prev[2] !== p.z ||
-            prev[3] !== q.x || prev[4] !== q.y || prev[5] !== q.z || prev[6] !== q.w ||
-            prev[7] !== s.x || prev[8] !== s.y || prev[9] !== s.z || prev[10] !== vis) &&
-            isFinite(p.x) && isFinite(p.y) && isFinite(p.z) &&
-            isFinite(q.x) && isFinite(q.y) && isFinite(q.z) && isFinite(q.w) &&
-            isFinite(s.x) && isFinite(s.y) && isFinite(s.z)) {
-          var off = this._allocF32(10);
+        var initial = !prev || prev.length !== 11;
+        var moved = initial || prev[0] !== p.x || prev[1] !== p.y || prev[2] !== p.z;
+        var turned = initial || prev[3] !== q.x || prev[4] !== q.y || prev[5] !== q.z || prev[6] !== q.w;
+        var scaled = initial || prev[7] !== s.x || prev[8] !== s.y || prev[9] !== s.z;
+        if ((moved || turned || scaled || prev[10] !== vis) &&
+            (!moved || (Math.abs(p.x) <= MAX_F32 && Math.abs(p.y) <= MAX_F32 && Math.abs(p.z) <= MAX_F32)) &&
+            (!turned || (Math.abs(q.x) <= MAX_F32 && Math.abs(q.y) <= MAX_F32 && Math.abs(q.z) <= MAX_F32 && Math.abs(q.w) <= MAX_F32)) &&
+            (!scaled || (Math.abs(s.x) <= MAX_F32 && Math.abs(s.y) <= MAX_F32 && Math.abs(s.z) <= MAX_F32))) {
+          var off;
+          if (initial || !this._packedUpdates) {
+            // New objects, manual-to-automatic transitions and older hosts
+            // always get the complete transform.
+            moved = turned = scaled = true;
+            off = this._allocF32(10);
+            this._ops.push(['xf', id, 0, off, vis]);
+            if (initial) prev = st.xf = new Array(11);
+          } else {
+            // Group adjacent updates without crossing another operation.
+            // The low four bits carry position, rotation, scale and visibility.
+            off = this._allocF32((moved ? 3 : 0) + (turned ? 4 : 0) + (scaled ? 3 : 0));
+            var tail = this._ops[this._ops.length - 1];
+            if (!tail || tail[0] !== 'xd' || tail.length >= 258) {
+              tail = ['xd', off];
+              this._ops.push(tail);
+            }
+            tail.push(id * 16 + (moved ? 1 : 0) + (turned ? 2 : 0) + (scaled ? 4 : 0) + vis * 8);
+          }
           var f = this._f32;
-          f[off] = p.x; f[off + 1] = p.y; f[off + 2] = p.z;
-          f[off + 3] = q.x; f[off + 4] = q.y; f[off + 5] = q.z; f[off + 6] = q.w;
-          f[off + 7] = s.x; f[off + 8] = s.y; f[off + 9] = s.z;
-          this._ops.push(['xf', id, 0, off, vis]);
-          if (!prev || prev.length !== 11) prev = st.xf = new Array(11);
-          prev[0] = p.x; prev[1] = p.y; prev[2] = p.z;
-          prev[3] = q.x; prev[4] = q.y; prev[5] = q.z; prev[6] = q.w;
-          prev[7] = s.x; prev[8] = s.y; prev[9] = s.z; prev[10] = vis;
+          if (moved) {
+            f[off++] = prev[0] = p.x; f[off++] = prev[1] = p.y; f[off++] = prev[2] = p.z;
+          }
+          if (turned) {
+            f[off++] = prev[3] = q.x; f[off++] = prev[4] = q.y; f[off++] = prev[5] = q.z; f[off++] = prev[6] = q.w;
+          }
+          if (scaled) {
+            f[off++] = prev[7] = s.x; f[off++] = prev[8] = s.y; f[off++] = prev[9] = s.z;
+          }
+          prev[10] = vis;
         }
       } else {
         var el = obj.matrix.elements;
@@ -1207,41 +1264,13 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         var matrixChanged = st.imMatrix !== obj.instanceMatrix || (obj.instanceMatrix && st.imVer !== obj.instanceMatrix.version);
         var colorChanged = st.imColor !== obj.instanceColor || (obj.instanceColor && st.icVer !== obj.instanceColor.version);
         if (st.imCount !== obj.count || matrixChanged || colorChanged) {
-          var matrices = '';
-          if (matrixChanged && obj.instanceMatrix) {
-            var attribute = obj.instanceMatrix, ranges = attribute.updateRanges;
-            // Send a short list of changed spans in the existing transform
-            // stream. Always bootstrap a new or replaced buffer in full.
-            if (ranges && ranges.length && ranges.length <= 64 && st.imMatrix === attribute &&
-                st.imVer + 1 === attribute.version && attribute.itemSize === 16) {
-              var floats = 0;
-              for (var ri = 0; ri < ranges.length; ri++) {
-                var span = ranges[ri];
-                if (!Number.isInteger(span.start) || !Number.isInteger(span.count) ||
-                    span.start < 0 || span.count <= 0 || span.start + span.count > attribute.array.length) {
-                  floats = Infinity;
-                  break;
-                }
-                floats += span.count;
-              }
-              if (floats < attribute.array.length && floats <= 65536) {
-                var write = this._allocF32(floats);
-                matrices = [write];
-                for (var si = 0; si < ranges.length; si++) {
-                  var range = ranges[si];
-                  matrices.push(range.start, range.count);
-                  this._f32.set(attribute.array.subarray(range.start, range.start + range.count), write);
-                  write += range.count;
-                }
-              }
-            }
-            if (!matrices) matrices = encodeTypedArray(attribute.array).b64;
-            if (ranges && ranges.length) ranges.length = 0;
-          }
+          var matrices = matrixChanged && obj.instanceMatrix ?
+            this._instanceDelta(obj.instanceMatrix, st.imMatrix, st.imVer, 16) : '';
           // Empty means unchanged, null explicitly drops a previous tint.
-          var colB64 = colorChanged && obj.instanceColor ? encodeTypedArray(obj.instanceColor.array).b64 :
+          var colours = colorChanged && obj.instanceColor ?
+            this._instanceDelta(obj.instanceColor, st.imColor, st.icVer, 3) :
             (colorChanged && st.imColor ? null : '');
-          this._ops.push(['im', id, obj.count | 0, matrices, colB64]);
+          this._ops.push(['im', id, obj.count | 0, matrices, colours]);
           st.imCount = obj.count;
           st.imMatrix = obj.instanceMatrix;
           st.imVer = obj.instanceMatrix && obj.instanceMatrix.version;
@@ -1364,6 +1393,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         if (info && info.backend) {
           this.softnBackend = info.backend;
           this.softnVisibility = info.visibility;
+          this.softnShaderCache = info.shaderCache;
           this.softnFallback = info.fallback || '';
         }
         if (this.domElement && this.domElement.setAttribute && this._reportedBackend !== this.softnBackend) {

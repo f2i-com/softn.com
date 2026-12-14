@@ -436,6 +436,122 @@ describe('ThreeWorkerHost safety, depth precision, bounding spheres & material i
     return { host, entry };
   }
 
+  const pose = () => ({
+    visible: true, matrixAutoUpdate: true, position: {x:0,y:0,z:0}, quaternion: {x:0,y:0,z:0,w:1}, scale: {x:1,y:1,z:1},
+    matrix:{elements:[1,0,0,0,0,1,0,0,0,0,1,0,7,6,5,1]},
+  });
+
+  function capture(packedUpdates:boolean, children:unknown[]) {
+    const {host,entry}=makeMockThreeHost();
+    const scene={...pose(),isScene:true,children};
+    const camera={...pose(),isPerspectiveCamera:true,aspect:1,near:.01,far:1000,fov:50,zoom:1};
+    let packet:{ops:unknown[][];payload:string;bytes:number};
+    const bridge={
+      callSync(_:string,cmd:string,id:string,ops:string,payload:string) {
+        if(cmd==='init')return {rendererId:1,packedUpdates};
+        if(cmd==='frame') {
+          packet={ops:JSON.parse(ops),payload,bytes:ops.length+payload.length};
+          host.frame(Number(id),packet.ops,payload);
+          return true;
+        }
+      },
+    };
+    const renderer=new Function('host','globalThis',GUEST_THREE_NATIVE_SOURCE+
+      '\nreturn globalThis.__softnTryNativeWebGLRenderer({});')(bridge,{btoa});
+    const draw=()=>{renderer.render(scene,camera);return packet;};
+    draw();
+    return {draw,host,entry};
+  }
+
+  it('packs mixed pose changes while keeping manual matrices and older hosts in sync',()=>{
+    const run=(packed:boolean)=>{
+      const parts=Array.from({length:128},pose);
+      const {entry,draw}=capture(packed,parts);
+      for(const p of parts)p.position.y=3;
+      const step=draw();
+      parts[0].position.x=5;
+      parts[0].quaternion={x:1,y:0,z:0,w:0};
+      parts[1].visible=false;
+      parts[2].scale.z=9;
+      parts[3].matrixAutoUpdate=false;
+      parts[4].position.y=-2;
+      draw();
+      const mirrored=entry.objects.get(1) as {children:unknown[]};
+      expect(mirrored.children[0]).toMatchObject({position:{x:5,y:3},quaternion:{x:1,w:0}});
+      expect(mirrored.children[1]).toMatchObject({visible:false,position:{y:3}});
+      expect(mirrored.children[2]).toMatchObject({scale:{x:1,z:9},position:{y:3}});
+      expect(mirrored.children[3]).toMatchObject({matrixAutoUpdate:false,matrix:{elements:new Float32Array(parts[3].matrix.elements)}});
+      expect(mirrored.children[4]).toMatchObject({position:{y:-2}});
+      parts[3].matrixAutoUpdate=true;
+      draw();
+      expect(mirrored.children[3]).toMatchObject({matrixAutoUpdate:true,position:{y:3}});
+      // An overflowing pose must not suppress still-needed changes when
+      // position becomes representable again.
+      parts[0].position.x=Number.MAX_VALUE;
+      parts[0].scale.y=5;
+      draw();
+      parts[0].position.x=1;
+      draw();
+      expect(mirrored.children[0]).toMatchObject({position:{x:1},scale:{y:5}});
+      parts[1].visible=true;
+      const visibility=draw();
+      expect(mirrored.children[1]).toMatchObject({visible:true});
+      if(packed)expect(visibility.payload).toBe('');
+      expect(draw().ops.map(op=>op[0])).toEqual(['render']);
+      return step;
+    };
+    const full=run(false),packed=run(true);
+    expect(full.ops.filter(op=>op[0]==='xf')).toHaveLength(128);
+    expect(packed.ops.map(op=>op[0])).toEqual(['xd','render']);
+    expect(Buffer.from(packed.payload,'base64')).toHaveLength(128*3*4);
+    expect(packed.bytes).toBeLessThan(full.bytes*.35);
+  });
+
+  it('keeps packed offsets aligned across missing objects, malformed records and nonfinite transforms',()=>{
+    const {host,entry}=makeMockThreeHost();
+    host.frame(1,[['obj',10,'Object3D',{}],['obj',11,'Object3D',{}]],'');
+    const data=Buffer.from(new Float32Array([0,0,0,Infinity,0,0,4,5,6]).buffer).toString('base64');
+    host.frame(1,[['xd',0,9*16+1,10*16+1,11*16+1]],data);
+    expect(entry.objects.get(10)).toMatchObject({visible:true,position:{x:0}});
+    expect(entry.objects.get(11)).toMatchObject({visible:false,position:{x:4,y:5,z:6}});
+    for(const bad of [['xd',-1,169],['xd',8,169],['xd',6,169.25],['xd',0,160,...Array(256).fill(0)]])
+      host.frame(1,[bad],data);
+    expect(entry.objects.get(10)).toMatchObject({visible:true,position:{x:0}});
+  });
+
+  it('shares a single float stream for sparse matrix and tint updates, falling back on replacement or skipped versions',()=>{
+    const make=(itemSize:number)=>({array:new Float32Array(128*itemSize),count:128,itemSize,version:0,
+      updateRanges:[] as {start:number;count:number}[]});
+    const batch={...pose(),isInstancedMesh:true,count:128,instanceMatrix:make(16),instanceColor:make(3)};
+    const {entry,host,draw}=capture(true,[batch]);
+    const mesh=entry.objects.get(2) as {instanceColor:{array:Float32Array};instanceMatrix:{array:Float32Array}};
+    const oldColor=mesh.instanceColor;
+    batch.instanceMatrix.array[15]=2;
+    batch.instanceMatrix.updateRanges.push({start:0,count:16});
+    batch.instanceMatrix.version++;
+    batch.instanceColor.array[301]=.75;
+    batch.instanceColor.updateRanges.push({start:300,count:3});
+    batch.instanceColor.version++;
+    const delta=draw();
+    expect(delta.ops).toContainEqual(['im',2,128,[0,0,16],[16,300,3]]);
+    expect(Buffer.from(delta.payload,'base64')).toHaveLength(19*4);
+    expect(mesh.instanceColor).toBe(oldColor);
+    expect(mesh.instanceMatrix.array[15]).toBe(2);
+    expect(mesh.instanceColor.array[301]).toBe(.75);
+    expect(batch.instanceColor.updateRanges).toHaveLength(0);
+    host.frame(1,[['im',2,1,[0,15,1],[16,301,1,384,1]]],delta.payload);
+    expect(mesh.instanceMatrix.array[15]).toBe(2);
+    expect(mesh.instanceColor.array[301]).toBe(.75);
+    batch.instanceColor=make(3);
+    for(const version of [2,4]) {
+      batch.instanceColor.version=version;
+      batch.instanceColor.updateRanges.push({start:0,count:3});
+      batch.instanceColor.array[301]=version;
+      expect(draw().ops).toContainEqual(['im',2,128,'',expect.any(String)]);
+      expect(mesh.instanceColor.array[301]).toBe(version);
+    }
+  });
+
   it('clamps extreme perspective near/far ratios, rejects NaN transforms, preserves LineGeometry bs, and sets material needsUpdate', () => {
     const { host, entry } = makeMockThreeHost();
 

@@ -158,7 +158,12 @@ function frameMeter(output:HTMLElement) {
     const gpu:string[]=[];
     if(frame.instances) gpu.push(frame.instances+' instances in '+frame.batches+(frame.batches===1?' batch':' batches'));
     if(frame.reusedBatches || frame.pooledBatches)gpu.push((frame.reusedBatches ?? 0)+(frame.reusedBatches===1?' batch':' batches')+' reused, '+(frame.pooledBatches ?? 0)+' idle');
-    if(frame.visibility?.instances)gpu.push(frame.visibility.instances+' tested for visibility');
+    if(frame.visibility?.instances) {
+      const v=frame.visibility;
+      gpu.push(v.instances+' tested for visibility'+(v.workgroups!==undefined?' in '+v.workgroups+' workgroups':'')+
+        (v.reused?', '+v.reused+(v.reused===1?' cached batch':' cached batches'):''));
+    }
+    const shaders=frame.shaderCache;
     if(frame.particles) gpu.push(frame.particles+' particles');
     if(frame.gpuCloth) gpu.push(frame.gpuCloth+' cloth '+(frame.gpuCloth===1?'mesh':'meshes'));
     const {bodies,mode,pairChecks}=frame.spatial;
@@ -172,6 +177,10 @@ function frameMeter(output:HTMLElement) {
       'Update '+average(update)+'  ·  Physics '+average(physics)+'  ·  Submit '+average(submit)+
       '\nFrame time  ·  p95 '+p95.toFixed(1)+' ms  ·  peak '+peak.toFixed(1)+' ms'+
       (scheduling.length?'\n'+scheduling.join('  ·  '):'')+
+      (shaders && (shaders.warmPipelines || shaders.moduleHits || shaders.readyPipelines)?
+        '\nShaders  ·  '+shaders.warmPipelines+(shaders.warmPipelines===1?' warm hit':' warm hits')+
+        (shaders.readyPipelines?'  ·  '+shaders.readyPipelines+' ready':'')+
+        '  ·  '+shaders.moduleHits+(shaders.moduleHits===1?' module hit':' module hits'):'')+
       (gpu.length?'\nGPU  ·  '+gpu.join('  ·  '):'')+
       (bodies?'\n'+(mode==='tree'?'Spatial tree':'Sweep')+'  ·  '+bodies+' bodies  ·  '+pairChecks+' pair checks':'')+
       (w.near+w.medium+w.far?'\nLOD  ·  '+w.near+' high  ·  '+w.medium+' medium  ·  '+w.far+' low  ·  '+w.trianglesSaved+' triangles saved':'')+
