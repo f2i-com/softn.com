@@ -41,7 +41,30 @@
         pendingIndex = undefined;
       }
     });
-    input.addEventListener('keydown',event => { if(event.key==='Escape'){input.value='';results.replaceChildren();results.hidden=true;serial++;} });
+    search.addEventListener('keydown', event => {
+      if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === 'Escape') {
+        input.value = '';
+        results.replaceChildren();
+        results.hidden = true;
+        serial++;
+        input.focus();
+        return;
+      }
+      if (results.hidden) return;
+      const matches = Array.from(results.querySelectorAll('a'));
+      if (!matches.length) return;
+      if (event.key === 'Enter' && event.target === input) {
+        event.preventDefault();
+        matches[0].click();
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const index = matches.indexOf(event.target);
+        if (index < 0 && event.key === 'ArrowUp') return;
+        event.preventDefault();
+        const next = index + (event.key === 'ArrowDown' ? 1 : -1);
+        (matches[next] ?? input).focus();
+      }
+    });
   }
   // On a phone the product links scroll sideways (bar.css). Keep the current
   // page in view, and mark the ends that have more so docs.css can fade them.

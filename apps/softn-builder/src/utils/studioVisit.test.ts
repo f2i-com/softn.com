@@ -200,8 +200,8 @@ function larger(language: 'javascript' | 'python'): Entry[] {
 }
 
 const PROJECTS: Array<[string, () => Entry[]]> = [
-  ['Studio’s example', () => READING_LIST.files],
-  ['Studio’s example in Python', () => READING_LIST_PYTHON.files],
+  ['Agent’s example', () => READING_LIST.files],
+  ['Agent’s example in Python', () => READING_LIST_PYTHON.files],
   ['a larger project in JavaScript', () => larger('javascript')],
   ['a larger project in Python', () => larger('python')],
 ];
@@ -230,7 +230,7 @@ function editHome(words = 'Welcome back'): void {
   flushCanvasToActiveFile();
 }
 
-describe('a Studio project the Builder is only shown', () => {
+describe('an Agent project the Builder is only shown', () => {
   it.each(PROJECTS)('%s leaves as it came, byte for byte, after every page has been looked at', async (_name, make) => {
     const input = readBundleEntries(studioBundle(make()));
     commitProjectSnapshot(prepareProjectSnapshot(await loadBundle(studioBundle(make()))));
@@ -265,7 +265,7 @@ describe('a Studio project the Builder is only shown', () => {
 async function fromStudio(): Promise<{ projectId: string; url: string }> {
   const projectId = useStudioWorkspace.getState().projectId || openExampleInStores(READING_LIST);
   const visit = await prepareBuilderVisit({ save: saved });
-  if (!visit.ok) throw new Error('Studio did not hand the project over');
+  if (!visit.ok) throw new Error('Agent did not hand the project over');
   return { projectId, url: visit.url };
 }
 
@@ -294,8 +294,8 @@ function comeBack(url: string, confirm: (question: string) => boolean = () => tr
 
 const studioText = (path: string) => useStudioFiles.getState().files.get(path)?.content as string;
 
-describe('from Studio to the Builder and back', () => {
-  it('opens Studio’s project as the Builder’s own, says where it came from, and keeps it for a reload', async () => {
+describe('from Agent to the Builder and back', () => {
+  it('opens Agent’s project as the Builder’s own, says where it came from, and keeps it for a reload', async () => {
     const { projectId, url } = await fromStudio();
     expect(staged()).toHaveLength(1);
     const arrival = await arrive(url);
@@ -316,7 +316,7 @@ describe('from Studio to the Builder and back', () => {
     expect(Object.keys(openVisit()!.came).sort()).toEqual(READING_LIST.files.map((file) => file.path).sort());
   });
 
-  it('takes nothing back where nothing was changed, and Studio makes no step', async () => {
+  it('takes nothing back where nothing was changed, and Agent makes no step', async () => {
     const { projectId, url } = await fromStudio();
     await arrive(url);
     for (const file of [...useFilesStore.getState().uiFiles.values()]) show(file.path);
@@ -328,7 +328,7 @@ describe('from Studio to the Builder and back', () => {
     expect(studioText('pages/home.html')).toBe(READING_LIST.files.find((file) => file.path === 'pages/home.html')!.content);
   });
 
-  it('takes back the page that was changed and nothing else, as one step Studio can undo and redo', async () => {
+  it('takes back the page that was changed and nothing else, as one step Agent can undo and redo', async () => {
     const { projectId, url } = await fromStudio();
     const before = new Map(useStudioFiles.getState().files);
     await arrive(url);
@@ -385,22 +385,22 @@ describe('from Studio to the Builder and back', () => {
     expect((JSON.parse(studioText('manifest.json')) as { files: { ui: string[] } }).files.ui).toEqual(['index.html', 'pages/home.html', 'pages/contact.html']);
   });
 
-  it('asks in Studio about a file changed there while the Builder had the project', async () => {
+  it('asks in Agent about a file changed there while the Builder had the project', async () => {
     const { url } = await fromStudio();
     await arrive(url);
     editHome();
     const back = await goBack();
     // Meanwhile, in Studio: another tab, or a run left working.
-    useStudioFiles.getState().updateFile('pages/home.html', '<Text>Changed in Studio</Text>', 'ai');
+    useStudioFiles.getState().updateFile('pages/home.html', '<Text>Changed in Agent</Text>', 'ai');
     const asked: string[] = [];
     const outcome = await comeBack(back, (question) => { asked.push(question); return false; });
     expect(asked).toHaveLength(1);
-    expect(asked[0]).toMatch(/^pages\/home\.html was changed in Studio while this project was open in the Builder\./);
+    expect(asked[0]).toMatch(/^pages\/home\.html was changed in Agent while this project was open in the Builder\./);
     expect(outcome).toEqual({ kind: 'nothing', kept: ['pages/home.html'] });
-    expect(studioText('pages/home.html')).toBe('<Text>Changed in Studio</Text>');
+    expect(studioText('pages/home.html')).toBe('<Text>Changed in Agent</Text>');
   });
 
-  it('goes again with Studio’s copy, and without a word about what the Builder had before', async () => {
+  it('goes again with Agent’s copy, and without a word about what the Builder had before', async () => {
     const first = await fromStudio();
     await arrive(first.url);
     editHome();
@@ -427,7 +427,7 @@ describe('from Studio to the Builder and back', () => {
     expect(useNotificationStore.getState().notifications.map((notification) => notification.message)).toEqual([]);
   });
 
-  it('asks before opening Studio’s copy over work that never went back', async () => {
+  it('asks before opening Agent’s copy over work that never went back', async () => {
     const first = await fromStudio();
     await arrive(first.url);
     editHome('Only in the Builder');
@@ -437,7 +437,9 @@ describe('from Studio to the Builder and back', () => {
     const asked: string[] = [];
     const goOn = await arrive((await fromStudio()).url, { ask: async (question) => { asked.push(question); return true; } });
     expect(asked).toHaveLength(1);
-    expect(asked[0]).toMatch(/^The Builder has work on Reading list \(example\) from before that did not go back to Studio\. Go on with it, or start again from Studio’s copy\?/);
+    expect(asked[0]).toContain('Your edits to Reading list (example) in Builder haven’t been sent to Agent.');
+    expect(asked[0]).toContain('Back to Agent');
+    expect(asked[0]).toContain('Export → Recovery');
     expect(goOn).toEqual({ kind: 'restored', name: 'Reading list (example)' });
     expect(page('pages/home.html').originalSource).toContain('Only in the Builder');
     expect(useProjectStore.getState().isDirty).toBe(true);
@@ -448,7 +450,7 @@ describe('from Studio to the Builder and back', () => {
     expect(studioText('pages/home.html')).toContain('Only in the Builder');
   });
 
-  it('starts from Studio’s copy when that is the answer, and the work left out is set aside, not lost', async () => {
+  it('starts from Agent’s copy when that is the answer, and the work left out is set aside, not lost', async () => {
     await arrive((await fromStudio()).url);
     editHome('Only in the Builder');
     writeRecoveryCopy({ view: 'design' });
@@ -481,7 +483,7 @@ describe('a reload half way', () => {
     expect(window.location.search).toBe('');
   });
 
-  it('brings back what was changed without asking, and still sends Studio only that', async () => {
+  it('brings back what was changed without asking, and still sends Agent only that', async () => {
     const { projectId, url } = await fromStudio();
     await arrive(url);
     editHome();
@@ -500,7 +502,7 @@ describe('a reload half way', () => {
     expect(flip.kind === 'return' && flip.deleted).toEqual([]);
   });
 
-  it.each(PROJECTS)('%s, changed and then reloaded, still sends Studio the changed page and nothing else', async (_name, make) => {
+  it.each(PROJECTS)('%s, changed and then reloaded, still sends Agent the changed page and nothing else', async (_name, make) => {
     useStudioWorkspace.setState({ projectId: 'studio-project', projectName: 'A project' });
     useStudioFiles.getState().openFiles(make());
     const before = new Map(useStudioFiles.getState().files);
@@ -518,7 +520,7 @@ describe('a reload half way', () => {
     for (const [path, file] of before) if (path !== 'pages/home.html') expect(useStudioFiles.getState().files.get(path), path).toBe(file);
   });
 
-  it('does not send Studio a deletion for a picture the browser’s store had no room for', async () => {
+  it('does not send Agent a deletion for a picture the browser’s store had no room for', async () => {
     useStudioWorkspace.getState().reset();
     const projectId = openExampleInStores(READING_LIST);
     useStudioFiles.getState().createFile('assets/photo.png', PNG);
@@ -569,7 +571,7 @@ describe('the start', () => {
   const history = { state: null, replaceState: vi.fn() } as unknown as History;
   const id = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 
-  it('puts a project Studio has just handed over before a link and before a stored session, and leaves the address as it is', () => {
+  it('puts a project Agent has just handed over before a link and before a stored session, and leaves the address as it is', () => {
     expect(startupAction(location(`?from=studio&handoff=${id}&open=/x.softn`), history, '{"stored":1}')).toEqual({
       kind: 'from-studio', id, tab: null, session: null, otherwise: { kind: 'restore-prompt', raw: '{"stored":1}' },
     });
@@ -609,20 +611,20 @@ describe('the start', () => {
     expect(readTabVisit()).toBeNull();
   });
 
-  it('says why when what Studio handed over is not there, and hands the start back', async () => {
+  it('says why when what Agent handed over is not there, and hands the start back', async () => {
     const arrival = await arrive(`/builder/?from=studio&handoff=${id}`);
     expect(arrival.kind).toBe('failed');
-    expect(useStudioVisitStore.getState().problem).toMatch(/Nothing from Studio is waiting here.*Go back to Studio and choose Open in Builder again\./);
+    expect(useStudioVisitStore.getState().problem).toMatch(/Nothing from Agent is waiting here.*Go back to Agent and choose Open in Builder again\./);
     expect(openVisit()).toBeNull();
   });
 
-  it('says why when the Builder cannot open the project, which is as it was in Studio', async () => {
+  it('says why when the Builder cannot open the project, which is as it was in Agent', async () => {
     openExampleInStores(READING_LIST);
     // An entry page that is not a page.
     useStudioFiles.getState().updateFile('manifest.json', studioText('manifest.json').replace('"main": "index.html"', '"main": "missing.html"'));
     const { url } = await fromStudio();
     const arrival = await arrive(url);
-    expect(arrival.kind === 'failed' && arrival.message).toMatch(/^Reading list \(example\) could not be opened in the Builder: .*It is as it was in Studio\.$/);
+    expect(arrival.kind === 'failed' && arrival.message).toMatch(/^Reading list \(example\) could not be opened in the Builder: .*It is as it was in Agent\.$/);
     expect(staged()).toEqual([]);
     expect(useProjectStore.getState().name).toBe('Untitled App');
   });
@@ -637,13 +639,13 @@ describe('the line over the toolbar', () => {
     return { container, done: () => { act(() => root.unmount()); container.remove(); } };
   }
 
-  it('is drawn for a project that came from Studio, and for no other', async () => {
+  it('is drawn for a project that came from Agent, and for no other', async () => {
     const empty = draw();
     expect(empty.container.textContent).toBe('');
     empty.done();
     await arrive((await fromStudio()).url);
     const line = draw();
-    expect(line.container.querySelector('[data-studio-origin="open"]')?.textContent).toBe('From Studio: Reading list (example)Back to Studio');
+    expect(line.container.querySelector('[data-studio-origin="open"]')?.textContent).toBe('From Agent: Reading list (example)Back to Agent');
     expect(line.container.querySelector('button[data-action="back-to-studio"]')).not.toBeNull();
     // A new project in the Builder is not Studio's.
     act(() => useProjectStore.getState().reset());
@@ -652,7 +654,7 @@ describe('the line over the toolbar', () => {
     line.done();
   });
 
-  it('is not drawn where there is no Studio beside this Builder', async () => {
+  it('is not drawn where there is no Agent beside this Builder', async () => {
     await arrive((await fromStudio()).url);
     site.studio = 'https://softn.com/studio/';
     expect(studioOffered()).toBe(false);

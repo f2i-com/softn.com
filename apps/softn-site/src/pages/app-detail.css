@@ -1,0 +1,48 @@
+.app-workspace-links,
+.app-source-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+}
+
+.app-workspace-links a,
+.app-source-header .link-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.app-source-header {
+  margin-bottom: 0.75rem;
+}
+.app-source-header .section-title {
+  margin: 0;
+}
+.app-source-header .link-btn {
+  margin-left: auto;
+}
+
+.share .popover-manual-link {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.25rem 0.75rem 0.75rem;
+  font-size: 0.8125rem;
+}
+.share .popover-manual-link input {
+  width: 10rem;
+  padding: 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--paper);
+}
+
+@media (pointer: coarse) {
+  .app-workspace-links a,
+  .app-source-header .link-btn {
+    min-height: 44px;
+  }
+}

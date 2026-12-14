@@ -49,7 +49,7 @@ function HostedDraftButton(): React.ReactElement {
     if (state.busy) return;
     const hosted = requestHostedSave();
     if (!hosted.handled) {
-      setState({ label: 'FormLogic draft', error: hosted.reason === 'disconnected' ? 'FormLogic is not connected. Your project stays in Studio; try again in a moment.' : 'Not hosted in FormLogic.', busy: false });
+      setState({ label: 'FormLogic draft', error: hosted.reason === 'disconnected' ? 'FormLogic is not connected. Your project stays in Agent; try again in a moment.' : 'Not hosted in FormLogic.', busy: false });
       return;
     }
     setState({ label: 'Sending to FormLogic…', busy: true });

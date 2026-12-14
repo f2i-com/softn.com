@@ -282,7 +282,10 @@ export function Featured({ apps, categories }: { apps: AppCardData[]; categories
   const leadCategory = byId.get(lead.category);
   return (
     <section className="featured" aria-labelledby="featured-title">
-      <h2 id="featured-title" className="featured-heading">Featured apps</h2>
+      <div className="featured-header">
+        <h2 id="featured-title" className="featured-heading">Featured apps</h2>
+        <a className="shelf-jump" href="#directory">More apps <span aria-hidden="true">↓</span></a>
+      </div>
       <div className="featured-grid">
         <article className="featured-card featured-lead">
           <Thumb app={lead} loading="eager" priority />

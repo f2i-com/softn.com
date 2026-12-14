@@ -132,7 +132,7 @@ describe('the files panel', () => {
     mount();
     const foot = container.querySelector('.st-files-foot')!.textContent!;
     expect(foot).toMatch(/^4 files in the bundle, [\d.]+ (bytes|KB)\./);
-    expect(foot).toMatch(/2 more under builder\/ are Studio’s notes: kept with the project, not exported\./);
+    expect(foot).toMatch(/2 more under builder\/ are Agent’s notes: kept with the project, not exported\./);
     expect(row('builder').textContent).toContain('not exported');
     // The folders that are exported say nothing of the kind, and Studio's own comes last, closed.
     expect(row('ui').textContent).not.toContain('not exported');

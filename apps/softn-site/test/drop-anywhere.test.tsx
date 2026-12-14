@@ -91,6 +91,30 @@ afterEach(() => {
 });
 
 describe('the drop overlay', () => {
+  it('offers to play a project without trying to publish it', async () => {
+    act(() => root.render(<DropAnywhere onPublishPage={false} />));
+    drag(container, 'drop', [new File(['{}'], 'Meadow.GAME.JSON')]);
+    await settle();
+    const dialog = container.querySelector('dialog')!;
+    expect(dialog.textContent).toContain('Play this game locally?');
+    expect(dialog.textContent).toContain('Meadow.GAME.JSON');
+    expect(takeDroppedBundles()).toEqual([]);
+    act(() => dialog.querySelector<HTMLButtonElement>('button:last-child')!.click());
+    expect(container.querySelector('dialog')).toBeNull();
+  });
+
+  it('explains unsupported files without taking over an existing drop handler', async () => {
+    act(() => root.render(<DropAnywhere onPublishPage={false} />));
+    const files = [new File(['{}'], 'settings.json')];
+    container.addEventListener('drop', event => event.preventDefault(), { once: true });
+    drag(container, 'drop', files);
+    await settle();
+    expect(container.querySelector('dialog')).toBeNull();
+    drag(container, 'drop', files);
+    await settle();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('.game.json');
+  });
+
   it('comes down when the file is dropped on the form’s own zone', async () => {
     const zone = container.querySelector('.dropzone')!;
     const file = bundleFile('notes.softn');

@@ -23,7 +23,7 @@ const reply = (apps: unknown[]) => ({
 });
 async function settle() {
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.dynamicImportSettled();
   });
 }
 beforeEach(() => {
@@ -39,6 +39,27 @@ afterEach(() => {
 });
 
 describe('runtime directory integration', () => {
+  it('opens starter bundles within Runtime and links to the matching projects on all three editors', async () => {
+    const onOpen = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async () => reply([])));
+    act(() => root.render(<Launcher apps={[]} onOpenUrl={onOpen} onOpenFile={vi.fn()} onOpenFolder={vi.fn()}
+      onOpenCached={vi.fn()} onRemove={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />));
+    await settle();
+    const cards = Array.from(container.querySelectorAll('.softn-starter'));
+    expect(cards).toHaveLength(3);
+    for (const card of cards) act(() => card.querySelector('button')!.click());
+    expect(onOpen.mock.calls).toEqual([['/examples/Maple-Shrine.softn'], ['/examples/TrailPack.softn'], ['/examples/RatioBar.softn']]);
+    const links = cards.map(card => new URL(card.querySelector('a')!.href));
+    expect(links.map(url => url.port)).toEqual(['1425', '1423', '1422']);
+    expect(links[0].searchParams.get('example')).toBe('maple-shrine');
+    for (const index of [1, 2]) expect(links[index].searchParams.get('open')).toBe(onOpen.mock.calls[index][0]);
+    const offline = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    act(() => window.dispatchEvent(new Event('offline')));
+    expect(container.querySelector('.softn-starter')).toBeNull();
+    expect(container.querySelector('.softn-launcher-open')).not.toBeNull();
+    offline.mockRestore();
+  });
+
   it('waits for a connection and refreshes the shelf when it comes back', async () => {
     const connection = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
     const fetch = vi.fn().mockResolvedValueOnce(reply([card()])).mockResolvedValueOnce(reply([card('second')]));
@@ -81,7 +102,7 @@ describe('runtime directory integration', () => {
     expect(window.location.href).toBe(location);
     expect(fetch.mock.calls[0][0]).toContain('/api/apps?');
     expect(container.querySelector('[aria-label="About Fieldnotes"]')?.getAttribute('href')).toBe(
-      '/app/fieldnotes'
+      'http://localhost:1421/app/fieldnotes'
     );
   });
 
@@ -164,8 +185,15 @@ describe('runtime directory integration', () => {
     await settle();
     expect(container.textContent).toContain('No published apps yet');
     expect(container.textContent).not.toContain('Retry directory');
-    expect(container.querySelector('a[href="/studio/"]')).toBeTruthy();
-    expect(container.querySelector('a[href="/builder/"]')).toBeTruthy();
+    // This runtime is on its standalone Vite origin. Relative product links
+    // there looped back to the runtime instead of opening the selected editor.
+    const links = [...container.querySelectorAll('a')];
+    const href = (name: string) => links.find(a => a.textContent?.startsWith(name))?.getAttribute('href');
+    expect(href('Create with Agent')).toBe('http://localhost:1423');
+    expect(href('Open Game Studio')).toBe('http://localhost:1425/game/');
+    expect(href('Open Builder')).toBe('http://localhost:1422');
+    expect(href('Publish an app')).toBe('http://localhost:1421/publish');
+    expect(href('Browse all apps')).toBe('http://localhost:1421/apps');
   });
 
   it('aborts disposed shelves and ignores late replies after a fresh mount', async () => {
@@ -181,6 +209,7 @@ describe('runtime directory integration', () => {
       .mockResolvedValue(reply([card()]));
     vi.stubGlobal('fetch', fetch);
     act(() => root.render(<DirectoryShelf key="old" onOpen={vi.fn()} />));
+    await settle();
     const signal = fetch.mock.calls[0][1].signal as AbortSignal;
     act(() => root.render(<DirectoryShelf key="new" onOpen={vi.fn()} />));
     await settle();

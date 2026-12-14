@@ -27,6 +27,7 @@ vi.mock('@softn/editor-shared/hostedEditor', async (importOriginal) => {
 
 import { SettingsPanel } from '../src/components/panels/SettingsPanel';
 import { AIStatusPill } from '../src/components/ai/AIStatusPill';
+import { BriefWizard } from '../src/components/brief/BriefWizard';
 import { useAIStore } from '../src/stores/aiStore';
 
 let root: Root;
@@ -99,5 +100,12 @@ describe('Studio in FormLogic', () => {
     expect(pill.tagName).toBe('SPAN');
     expect(pill.textContent).toBe('FormLogic AIDesktop AI — oaiy-engine · flash');
     expect(pill.getAttribute('title')).toContain('Change it in FormLogic: Settings → AI');
+  });
+
+  it('shows the host provider in a brief without offering a picker that cannot change it', () => {
+    if (!Element.prototype.scrollTo) Element.prototype.scrollTo = () => {};
+    act(() => root.render(<BriefWizard onBack={() => {}} />));
+    expect(container.querySelector('.st-ai-pill')?.textContent).toBe('FormLogic AI');
+    expect(container.querySelector('button[aria-haspopup]')).toBeNull();
   });
 });

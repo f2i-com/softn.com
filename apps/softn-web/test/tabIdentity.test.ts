@@ -64,7 +64,16 @@ describe('findTabForAddress', () => {
     expect(findTabForAddress(tabs, '~Other', 't2')).toBeUndefined();
   });
 
-  it('finds a directory app by its slug and not by the name its bundle chose', () => {
+    it('uses the linked release when two tabs have the same address', () => {
+      const latest = { ...running('t1', 'Notes', 'new'), directorySlug: 'notes' };
+      const path = '/api/apps/notes/bundle.softn?v=1';
+      const old = { ...running('t2', 'Notes', 'old'), directorySlug: 'notes', bundleUrl: 'https://example.test' + path };
+      expect(findTabForAddress([latest, old], 'notes', 't1', path)).toBe(old);
+      expect(findTabForAddress([old, latest], 'notes', 't2', null)).toBe(latest);
+      expect(findTabForAddress([latest], 'notes', 't1', path)).toBeUndefined();
+    });
+
+    it('finds a directory app by its slug and not by the name its bundle chose', () => {
     const tabs = [{ ...running('t1', 'notes', 'a'), directorySlug: 'my-team-board' }];
     expect(findTabForAddress(tabs, 'my-team-board', null)?.id).toBe('t1');
     expect(findTabForAddress(tabs, 'notes', null)).toBeUndefined();

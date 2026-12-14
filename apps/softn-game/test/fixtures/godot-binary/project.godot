@@ -1,0 +1,6 @@
+config_version=5
+[application]
+config/name="Mint Drop"
+run/main_scene="res://main.scn"
+[rendering]
+renderer/rendering_method="gl_compatibility"

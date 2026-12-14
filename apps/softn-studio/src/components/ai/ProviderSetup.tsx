@@ -266,7 +266,7 @@ export const ProviderSetup: React.FC<ProviderSetupProps> = ({ provider, onDone, 
     const candidate = draft();
     if (!candidate) return;
     if (!candidate.modelId) {
-      setFormError('Choose a model. Every request uses it, and Studio never picks one for you.');
+      setFormError('Choose a model. Every request uses it, and you can change it in Settings.');
       return;
     }
     const ai = useAIStore.getState();

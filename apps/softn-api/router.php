@@ -6,7 +6,7 @@
  *
  * It does what the deployed .htaccess does — /api/ to the API, /data/ to
  * nowhere, an app's share page and its play page through the API, real files
- * as they are, every navigation inside /web/, /builder/ and /studio/ to the
+ * as they are, every navigation inside /web/, /builder/, /studio/ and /game/ to the
  * shell that owns it, the site's own pages to the site, and any other path
  * to the site with a 404 status. Production does not use this file; Apache
  * reads the rules from .htaccess.
@@ -154,7 +154,7 @@ if ($real !== false && $rootReal !== false && ($real === $rootReal || str_starts
 // were served with. The deployed configs set the headers on
 // every response; this file has to say so for each branch it answers from,
 // and the release smoke test (scripts/release/smoke-site.mjs) checks that it does.
-foreach (['web', 'builder', 'studio'] as $app) {
+foreach (['web', 'builder', 'studio', 'game'] as $app) {
     if (preg_match("#^/$app(/|$)#", $path) && is_file("$root/$app/index.html")) {
         // As the deployed rules have it: a file that is not there is a 404, never
         // the app's page. Under assets/ or demos/ whatever it is called, and

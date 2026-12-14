@@ -176,8 +176,8 @@ function StageArtwork({ item }: { item: FlashExampleItem }): React.ReactElement 
 /**
  * Interactive ZIPP-Flash showcase band on the landing page.
  *
- * Auto-plays by default in real browsers (whenever `Worker` is available) by
- * lazy-importing `@softn/container/mount` and booting the selected app inside
+ * The homepage waits for Play before lazy-importing
+ * `@softn/container/mount` and booting the selected app inside
  * an isolated Web Worker container in free non-commercial demo mode
  * (`personal-noncommercial`, compact inline `LicenseRef-ZIPP-Runtime-Proprietary`
  * v1.0 disclosure bar, no modal popup). Visitors can switch games, restart, or
@@ -595,8 +595,8 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
                     <a className="cta cta-small" href={links.builder} aria-label={`Inspect ${selected.name} in Builder`}>
                       Builder
                     </a>
-                    <a className="cta cta-small" href={links.studio} aria-label={`Edit ${selected.name} in Studio`}>
-                      Studio
+                    <a className="cta cta-small" href={links.studio} aria-label={`Edit ${selected.name} in Agent`}>
+                      Agent
                     </a>
                   </>
                 )}

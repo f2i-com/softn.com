@@ -1,0 +1,33 @@
+{
+  "name": "@softn/game",
+  "version": "0.0.58",
+  "description": "Typed scene, modeling and playable WebGL runtime for SoftN games",
+  "license": "Apache-2.0",
+  "type": "module",
+  "files": ["dist"],
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./react": { "types": "./dist/react.d.ts", "default": "./dist/react.js" }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts src/react.tsx --format esm --dts --target es2020 --clean",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0 || ^19.0.0",
+    "three": "^0.170.0"
+  },
+  "peerDependenciesMeta": { "react": { "optional": true } },
+  "devDependencies": {
+    "@types/react": "^18.2.0",
+    "@types/three": "^0.170.0",
+    "react": "^18.2.0",
+    "three": "^0.170.0",
+    "tsup": "^8.0.0",
+    "typescript": "^5.3.0",
+    "vitest": "^4.1.12"
+  }
+}

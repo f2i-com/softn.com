@@ -13,11 +13,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { docsDevPlugin } from './dev-docs.mjs';
 
-async function startPlugin(t) {
+async function startPlugin(t, env = {}) {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'softn-dev-docs-'));
   const middlewares = [];
   const server = {
-    config: { server: { port: 1420 }, logger: { info() {}, error() {} } },
+    config: { env, server: { port: 1420 }, logger: { info() {}, error() {} } },
     watcher: { add() {}, on() {} },
     ws: { send() {} },
     middlewares: { use: (handler) => middlewares.push(handler) },
@@ -45,6 +45,24 @@ async function startPlugin(t) {
   });
   return { outDir, request };
 }
+
+test('guide actions and product links follow standalone ports and configured editors', async (t) => {
+  const { request } = await startPlugin(t, { VITE_STUDIO_URL: 'https://studio.example.test/editor/' });
+  const { body } = await request('/docs/game-studio/');
+  assert.equal(body.match(/href="http:\/\/localhost:1425\/game\/"/g)?.length, 2);
+  assert.ok(body.includes('href="http://localhost:1420/"'));
+  assert.ok(body.includes('href="https://studio.example.test/editor/"'));
+});
+
+test('the integrated gateway keeps guide navigation on its own origin', async (t) => {
+  const { request } = await startPlugin(t, {
+    VITE_GAME_URL: '/game', VITE_STUDIO_URL: '/studio', VITE_WEB_URL: '/web', VITE_BUILDER_URL: '/builder',
+  });
+  const { body } = await request('/docs/getting-started/');
+  for (const path of ['/game/', '/studio/', '/web/', '/builder/']) {
+    assert.equal(body.split('href="' + path + '"').length - 1, 2);
+  }
+});
 
 test('serves the guides, redirects a missing slash, and 404s what does not exist', async (t) => {
   const { outDir, request } = await startPlugin(t);

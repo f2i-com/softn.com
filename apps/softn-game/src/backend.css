@@ -1,0 +1,150 @@
+.game-backend {
+  grid-column: 1 / -1;
+  grid-row: 2 / -2;
+  min-height: 0;
+  overflow: auto;
+  --backend-code: #12151a;
+}
+.game-backend :is(textarea, pre):focus-visible { outline: 1px solid var(--accent); outline-offset: -1px }
+.game-backend :is(button, select) { height: 34px }
+.game-backend .play { font-weight: 600; color: #0e2723; background: var(--accent) }
+.game-backend .play:hover:not(:disabled) { color: #0e2723; background: #a2f6e1 }
+.backend-title, .backend-setup > *, .backend-toolbar, .backend-files, .backend-settings,
+.backend-settings label, .backend-wins, .backend-request > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.backend-intro { display: grid; place-items: center; padding: 24px; background: var(--backend-code) }
+.backend-intro form {
+  width: min(100%, 480px);
+  min-width: 0;
+  display: grid;
+  gap: 18px;
+  background: var(--shell);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: clamp(18px, 3.4vw, 32px);
+  box-shadow: 0 15px 40px #0002;
+}
+.backend-intro h1 { margin: 0; font-weight: 600; font-size: clamp(19px, 3.5vw, 23px); letter-spacing: -.4px }
+.backend-intro .backend-title > svg {
+  color: var(--accent);
+  width: 38px;
+  height: 38px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--tint);
+}
+.backend-intro p { font-size: 14px; margin-top: -4px }
+.backend-intro .backend-note { font-size: 12px; text-align: center }
+.backend-setup { border: 1px solid var(--border); border-radius: 8px }
+.backend-setup > * { padding: 13px 14px; gap: 12px }
+.backend-setup > label { cursor: pointer }
+.backend-setup > div { border-top: 1px solid var(--border) }
+.backend-setup svg { width: 17px; height: 17px; color: var(--muted) }
+.backend-setup span { flex: 1; font-weight: 600 }
+.backend-setup span code { display: block; margin-top: 4px; color: var(--muted); font-size: 11px }
+.backend-setup select { flex: none; font-size: 13px }
+.backend-wins { cursor: pointer; width: fit-content }
+.backend-wins input { width: 16px; height: 16px; cursor: pointer; margin: 0; accent-color: var(--accent) }
+.backend-intro .play { height: 40px; font-size: 14px }
+.backend-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(356px, 31vw, 500px);
+  grid-template-rows: auto minmax(150px, 1fr);
+}
+.backend-toolbar { border-bottom: 1px solid var(--border); padding: 8px 14px; justify-content: space-between }
+.backend-files { gap: 4px }
+.backend-files button[aria-pressed=true] { color: var(--accent); background: var(--tint) }
+.backend-files .backend-tester-tab { display: none }
+.backend-settings label { color: var(--muted); font-size: 12px }
+.backend-settings select { flex: none }
+.backend-settings .icon { color: var(--muted) }
+.backend-settings .icon:hover, .game-backend .actions .backend-reset:hover:not(:disabled) { color: #ffb8a6; background: #ff977015 }
+.backend-workspace .script { grid-column: 1; grid-row: 2; background: var(--backend-code) }
+.backend-workspace .editor > pre { color: #8894a8 }
+.backend-reference { max-height: 50%; overflow: auto; flex: none; background: var(--shell) }
+.backend-reference summary { color: var(--muted); font-size: 12px; gap: 8px }
+.backend-reference summary svg:last-child { margin-left: auto }
+.backend-reference p { padding: 0 16px 12px }
+.backend-workspace aside {
+  grid-column: 2;
+  grid-row: 1 / -1;
+  min-height: 0;
+  overflow: auto;
+  border-left: 1px solid var(--border);
+}
+.backend-workspace aside > div, .backend-request { display: flex; flex-direction: column; gap: 12px }
+.backend-workspace aside > div { padding: 18px; --backend-gap: 18px }
+.backend-workspace .backend-title { justify-content: space-between; flex-wrap: wrap }
+.backend-workspace .backend-title h2 svg { color: var(--accent) }
+.backend-workspace .backend-title span { font-size: 12px; color: var(--muted) }
+.backend-workspace aside pre, .api-tester input, .api-tester textarea {
+  font: 12px/1.55 var(--mono);
+  padding: 10px 12px;
+  background: var(--backend-code);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin: 0;
+}
+.backend-workspace aside pre { white-space: pre-wrap; overflow-wrap: anywhere; color: #c3ddd7 }
+.backend-request > div { gap: 6px }
+.backend-request select { flex: none; height: 36px; font-weight: 600 }
+.api-tester input { flex: 1; height: 36px }
+.backend-request label { font-size: 12px; color: var(--muted); display: grid; gap: 6px }
+.api-tester textarea { color: var(--text); resize: vertical; min-height: 64px; width: 100% }
+.backend-result:empty { display: none }
+.backend-result strong { color: var(--accent); font: 600 12px var(--mono); display: block; margin-bottom: 8px }
+.backend-result pre { max-height: 210px; overflow: auto }
+.backend-result[data-error=true] strong, .backend-result[data-error=true] pre { color: #ffb8a6 }
+.backend-result + .backend-title { border-top: 1px solid var(--border); margin-top: 6px; padding-top: var(--backend-gap) }
+.api-tester .actions { flex-wrap: wrap }
+.api-tester .actions button, .backend-help > button {
+  background: var(--field);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  gap: 6px;
+  min-width: max-content;
+}
+.api-tester .actions .backend-reset { background: transparent }
+.backend-help { border-top: 1px solid var(--border) }
+.backend-help .backend-copy { font-size: 12px; color: var(--muted); gap: 6px; padding: 0 7px; height: 28px }
+.backend-help .backend-copy svg { width: 14px }
+@media (prefers-reduced-motion: no-preference) {
+  .backend-request .lucide-loader-circle { animation: backend-wait 1s linear infinite }
+  @keyframes backend-wait { to { transform: rotate(360deg) } }
+}
+@media (max-width: 960px) {
+  .backend-settings label { font-size: 0; gap: 0 }
+  .backend-settings { gap: 6px }
+  .backend-toolbar { padding-inline: 10px }
+}
+@media (max-width: 800px) {
+  .backend-workspace { grid-template-columns: minmax(0,1fr) }
+  .backend-files .backend-tester-tab { display: flex }
+  .backend-workspace aside { display: none; grid-column: 1; grid-row: 2; border: none }
+  .backend-workspace[data-testing=true] aside { display: block }
+  .backend-workspace[data-testing=true] :is(.script,.backend-settings) { display: none }
+}
+@media (max-width: 520px) {
+  .backend-intro { padding: 14px }
+  .backend-intro form { gap: 14px }
+  .backend-setup > * { padding: 10px; gap: 7px }
+  .backend-setup svg { display: none }
+  .backend-toolbar { flex-wrap: wrap; gap: 6px }
+  .backend-files { width: 100% }
+  .backend-files button { flex: 1; padding-inline: 4px; gap: 6px; font-size: 12px; height: 36px }
+  .backend-settings { width: 100%; justify-content: space-between; padding: 0 4px }
+  .backend-settings label { font-size: 12px; gap: 8px }
+  .backend-settings .icon { width: 36px }
+  .backend-workspace aside > div { padding: 14px; --backend-gap: 14px }
+  .backend-request > div { flex-wrap: wrap }
+  .api-tester .actions button { padding-inline: 8px }
+}
+@media (max-width: 370px) {
+  .backend-setup span code { display: none }
+  .backend-files button { gap: 4px }
+  .backend-files svg { width: 14px }
+  .api-tester .actions button { padding-inline: 6px; gap: 4px }
+}

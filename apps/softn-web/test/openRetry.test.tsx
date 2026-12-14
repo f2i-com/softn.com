@@ -162,7 +162,7 @@ describe('an address with nothing at it', () => {
     expect(card()?.querySelector('h2')?.textContent).toBe('This app wasn’t found');
     expect(action('Try again')).toBeUndefined();
     const browse = action('Browse apps') as HTMLAnchorElement | undefined;
-    expect(browse?.getAttribute('href')).toBe('/apps');
+    expect(browse?.getAttribute('href')).toBe('http://localhost:1421/apps');
     expect(browse!.className).toContain('softn-shell-error-btn--primary');
     expect(action('Back to home')).toBeDefined();
   });

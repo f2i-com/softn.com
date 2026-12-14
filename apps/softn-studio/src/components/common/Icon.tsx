@@ -8,7 +8,7 @@ type IconName =
   | 'eye' | 'grid' | 'send' | 'upload' | 'download' | 'trash' | 'edit'
   | 'zap' | 'search' | 'menu' | 'maximize' | 'minimize' | 'copy'
   | 'undo' | 'redo' | 'save' | 'folder' | 'file' | 'image' | 'key'
-  | 'sparkles' | 'target' | 'layout' | 'database' | 'terminal'
+  | 'sparkles' | 'target' | 'layout' | 'database' | 'terminal' | 'cube'
   | 'alert-circle' | 'info' | 'warning' | 'bug' | 'clock';
 
 interface IconProps {
@@ -19,6 +19,7 @@ interface IconProps {
 }
 
 const paths: Record<IconName, string> = {
+  cube: 'M12 1 2 6.5v11L12 23l10-5.5v-11L12 1zm0 2.3L19 7l-7 3.8L5 7l7-3.7zM4 8.7l7 3.8v7.7l-7-3.9V8.7zm9 11.5v-7.7l7-3.8v7.6l-7 3.9z',
   pages: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   data: 'M12 2C6.48 2 2 4.02 2 6.5v11C2 19.98 6.48 22 12 22s10-2.02 10-4.5v-11C22 4.02 17.52 2 12 2zM12 4c4.42 0 8 1.57 8 3.5S16.42 11 12 11 4 9.43 4 7.5 7.58 4 12 4z',
   logic: 'M13 10V3L4 14h7v7l9-11h-7z',

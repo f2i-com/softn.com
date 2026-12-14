@@ -320,7 +320,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       aria-busy={importing || undefined} data-drag={isDragOver || undefined}
       onDrop={handleDrop} onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
       onDragLeave={() => setIsDragOver(false)}
-      title="Open a .softn bundle, a .zip archive or a .json project file. You can also drop the file here.">
+      title="Open a .softn bundle, a .zip archive or a .json project file, including .game.json from Game Studio. You can also drop the file here.">
       <Icon name="upload" size={16} />
       {importing ? 'Opening project…' : 'Import a bundle'}
     </button>
@@ -343,7 +343,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const starters = onCreateStarter && (
     <section className="st-web-starters" aria-label="Web starters">
       <h2 className="st-section-title">Web starters</h2>
-      <p>Open a working app in Preview and edit its source.</p>
+      <p>Open an editable app or choose a 3D scene for a new game.</p>
       <div className="st-web-starter-actions">
         {WEB_STARTERS.map((starter) => {
           const component = starter.id === 'vanilla' ? null : COMPONENT_STARTERS[starter.id];
@@ -380,6 +380,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
           );
         })}
+        <div className="st-starter-choice" data-framework="game">
+          <button type="button" className="st-btn st-open-starter" aria-label="Start a new game"
+            aria-describedby="st-starter-name-game" disabled={creatingStarter !== null}
+            onClick={() => onNewProject('game')}>
+            <span className="st-starter-mark"><Icon name="cube" size={22}/></span>
+            <span className="st-starter-name">
+              <strong>Game Studio</strong>
+              <span id="st-starter-name-game">Start a 3D game</span>
+            </span>
+            <Icon name="chevron-right" size={14} />
+          </button>
+        </div>
       </div>
       {starterError && <p role="alert" className="st-notice" data-kind="error">{starterError}</p>}
     </section>
@@ -392,7 +404,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         <p className="st-onboard-lede">
           {onCreateStarter
             ? 'Pick a starter, open an existing project, or connect a model to build with AI.'
-            : 'Choose the model Studio uses to build and edit your apps. You can change it later in Settings.'}
+            : 'Choose the model you want to build apps and games with. You can change it later in Settings.'}
         </p>
       </div>
       {/* The way in without a key comes before the setup, in the page and in the tab order. It
@@ -480,7 +492,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             bar above carries the mark and the theme switch. */}
         <header className="st-home-head">
           <div className="st-home-intro">
-            <h1 id="studio-home-title" className="st-home-title">Studio workspace</h1>
+            <h1 id="studio-home-title" className="st-home-title">Agent workspace</h1>
             {/* Said to someone who has made nothing here yet; a person with projects has read it. */}
             {recentProjects.length === 0 && (
               <p className="st-home-lede">
@@ -494,7 +506,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               Start a new app
             </button>
             {importAction}
-            {onImportProject && <span className="st-home-hint">.softn, .zip or .json. You can also drop the file on Import.</span>}
+            {onImportProject && <span className="st-home-hint">Drop a .softn, .game.json, .zip or .json file on Import.</span>}
             {ai && (
               <div className="st-home-ai">
                 <span>{aiReady ? 'The AI uses' : 'The AI is not connected yet.'}</span>
@@ -520,7 +532,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             {storeSilent && (
               <div role="alert" className="st-store-silent" data-store-silent="true">
                 <p>
-                  This browser’s storage did not answer in time, so Studio cannot tell which of these projects have a saved copy, and none of them can be opened yet. Nothing has been lost by this.
+                  This browser’s storage did not answer in time, so Agent cannot tell which of these projects have a saved copy, and none of them can be opened yet. Nothing has been lost by this.
                 </p>
                 <button
                   type="button"
@@ -549,15 +561,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   // each used to be called the same thing.
                   const why = state === 'missing' ? project.why : undefined;
                   const stateLabel = state === 'unsaved' ? 'Open, not saved' : state === 'saved' ? 'Saved'
-                    : why === 'silent' ? 'Storage did not answer' : why === 'newer' ? 'From a newer Studio' : 'No saved copy';
+                    : why === 'silent' ? 'Storage did not answer' : why === 'newer' ? 'Newer version required' : 'No saved copy';
                   const stateTitle = state === 'unsaved'
                     ? 'This project is in memory but has not been saved to this browser. Open it and export a bundle to keep it.'
                     : state === 'saved'
                       ? 'A saved copy is in this browser.'
                       : why === 'silent'
-                        ? 'This browser’s storage did not answer in time, so Studio cannot tell whether a saved copy of this project is here. Try again above.'
+                        ? 'This browser’s storage did not answer in time, so Agent cannot tell whether a saved copy of this project is here. Try again above.'
                         : why === 'newer'
-                          ? 'This project was saved by a newer version of Studio than this one, which cannot read it. Reload the page to get the newer Studio; nothing here writes over it.'
+                          ? 'This project was saved by a newer version of Agent than this one, which cannot read it. Reload the page to update Agent. Nothing here writes over it.'
                           : 'This entry is only a name: no saved copy of it is in this browser.';
                   return (
                     <li key={project.id} className="st-recent-item">

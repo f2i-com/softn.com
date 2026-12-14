@@ -750,7 +750,7 @@ export default function EditPane({ tabId, tab, host, shown }: EditPaneProps): Re
                 <button type="button" role="menuitem" className="softn-edit-menu-item" disabled={!session?.runningChanges() && !session?.holding()} onClick={discard}>
                   Discard my changes
                 </button>
-                <p className="softn-edit-menu-note">For bigger work, download it and open the file in Studio or the Builder.</p>
+                <p className="softn-edit-menu-note">For bigger work, download it and open the file in Agent or the Builder.</p>
               </div>
             )}
           </span>
@@ -881,7 +881,7 @@ export default function EditPane({ tabId, tab, host, shown }: EditPaneProps): Re
                   // what was measured).
                   <>
                     <p className="softn-edit-large">
-                      {file} is too long to edit here (about {(text.length / 1_000_000).toFixed(1)} million characters). It is shown as it is. To change it, download the app and open it in Studio or the Builder.
+                      {file} is too long to edit here (about {(text.length / 1_000_000).toFixed(1)} million characters). It is shown as it is. To change it, download the app and open it in Agent or the Builder.
                     </p>
                     <textarea key={file} className="softn-edit-plain" readOnly value={text} spellCheck={false} aria-label={`${file}, shown and not edited`} />
                   </>

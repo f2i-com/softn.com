@@ -332,10 +332,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "href": {
-                "type": "string",
-                "format": "uri"
-              },
+              "href": { "$ref": "#/$defs/productOrExternalUrl" },
               "description": {
                 "type": "string",
                 "minLength": 1
@@ -356,6 +353,12 @@
         "items"
       ],
       "additionalProperties": false
+    },
+    "productOrExternalUrl": {
+      "oneOf": [
+        { "type": "string", "format": "uri" },
+        { "type": "string", "pattern": "^/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+/?$" }
+      ]
     },
     "block": {
       "oneOf": [
@@ -902,12 +905,11 @@
                 "minLength": 1
               },
               "href": {
-                "type": "string",
-                "pattern": "^/"
+                "$ref": "#/$defs/productOrExternalUrl"
               }
             }
           },
-          "description": "The other SoftN surfaces the product bar links to, as site-relative paths."
+          "description": "The other SoftN surfaces as site-relative paths or explicit development URLs."
         }
       },
       "required": [

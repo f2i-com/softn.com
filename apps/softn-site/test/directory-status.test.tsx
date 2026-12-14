@@ -100,7 +100,7 @@ describe('the front page with the categories request failed', () => {
     expect(listApps).toHaveBeenCalled();
     expect(container.textContent).toContain('Notes');
     expect(container.textContent).toContain('Snake');
-    const plays = [...container.querySelectorAll('a[aria-label^="Play "]')];
+    const plays = [...container.querySelectorAll('#directory a[aria-label^="Play "]')];
     expect(plays.length).toBe(2);
     // The failure is a notice about categories, with a retry — not "the directory is not answering".
     expect(container.textContent).toContain('Categories could not be loaded');

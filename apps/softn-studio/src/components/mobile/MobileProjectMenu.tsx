@@ -9,6 +9,7 @@ import { ProjectActionError } from '../common/ProjectActionError';
 import { SaveStatusIndicator } from '../common/SaveStatus';
 import { useProjectActions } from '../common/ProjectActions';
 import { StudioPublishDialog } from '../common/StudioPublishDialog';
+import { useGameEditorAction } from '../toolbar/GameEditor';
 
 /**
  * The project's actions on a phone.
@@ -31,6 +32,7 @@ import { StudioPublishDialog } from '../common/StudioPublishDialog';
 export function MobileProjectMenu(): React.ReactElement {
   const actions = useProjectActions();
   const hosted = isHostedEditor();
+  const gameEditor = useGameEditorAction();
   const saveLabel = useHostedSaveLabel() ?? 'Review changes';
   // What coming back from the Builder brought in, said under the bar as Run's link is.
   const { notice: returned, dismiss: dismissReturned } = useBuilderReturnNotice();
@@ -77,10 +79,11 @@ export function MobileProjectMenu(): React.ReactElement {
     items[next].focus();
   };
 
-  const item = (label: string, icon: 'play' | 'upload' | 'export' | 'layout', enabled: boolean, title: string, onSelect: () => void) => (
+  const item = (label: string, icon: 'play' | 'upload' | 'export' | 'layout' | 'cube', enabled: boolean, title: string, onSelect: () => void) => (
     <button
       type="button"
       role="menuitem"
+      aria-haspopup={icon === 'cube' ? 'dialog' : undefined}
       aria-disabled={enabled ? undefined : true}
       title={title}
       onClick={() => {
@@ -124,6 +127,7 @@ export function MobileProjectMenu(): React.ReactElement {
             ? item(saveLabel, 'upload', actions.canPublish, actions.describe('publish', 'Return your changes to FormLogic'), actions.publish)
             : <>
               {item('Run', 'play', actions.canRun, actions.describe('runtime', 'Stage the bundle for the SoftN runtime'), actions.run)}
+              {gameEditor.game && item('Open Game Studio', 'cube', !gameEditor.disabled, gameEditor.title, gameEditor.open)}
               {item('Publish', 'upload', actions.canPublish, actions.describe('publish', 'Publish directly to the SoftN directory'), () => setPublishOpen(true))}
             </>}
           {item(hosted ? 'Download ZIP' : 'Export bundle', 'export', actions.canExport, actions.canExport ? (hosted ? 'Download the editable project as a ZIP' : 'Download the project as a .softn file') : 'No files to export', actions.exportBundle)}
@@ -186,6 +190,8 @@ const styles: Record<string, React.CSSProperties> = {
     zIndex: 30,
     minWidth: 240,
     maxWidth: 'calc(100vw - 24px)',
+    maxHeight: 'calc(100dvh - 64px)',
+    overflowY: 'auto',
     display: 'flex',
     flexDirection: 'column',
     gap: 2,

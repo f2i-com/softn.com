@@ -5,6 +5,39 @@
 
 /* ── Top bar ───────────────────────────────────────────────────── */
 
+.st-game-editor[open] {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: none;
+  padding: 0;
+  background: var(--studio-bg);
+  color: var(--studio-text);
+}
+.st-game-editor iframe { width: 100%; flex: 1; min-height: 0; border: 0; }
+.st-game-actions {
+  display: flex;
+  gap: .75rem;
+  align-items: center;
+  padding: .4rem 1rem;
+  border-bottom: 1px solid var(--studio-border);
+  font-size: .875rem;
+}
+.st-game-actions [role=status] { flex: 1; color: var(--studio-text-muted); }
+.st-game-title { display: flex; align-items: center; gap: .5rem; min-width: 0; max-width: 40%; }
+.st-game-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-game-error { padding: .625rem 1rem; color: var(--studio-error); background: var(--studio-error-soft); overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .st-game-actions { gap: .5rem; padding: .25rem .5rem; }
+  .st-game-actions .st-btn { height: 44px; flex: none; }
+  .st-game-title { flex: 1; max-width: none; }
+  .st-game-actions [role=status] { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+}
+
 .st-topbar {
   position: relative;
   display: flex;
@@ -24,6 +57,16 @@
   align-items: center;
   gap: 0.5rem;
   min-width: 0;
+}
+
+/* Leave enough space for Run and Publish. A long title used to push
+   those controls outside the editor when both visual editors are available. */
+.st-topbar-left { flex: 1 1 0; }
+.st-topbar-right { flex-shrink: 0; max-width: calc(100% - 12rem); }
+.st-topbar-right .st-ai-pill { min-width: 2.5rem; max-width: clamp(8rem, 100vw - 56rem, 20rem); }
+@media (max-width: 1100px) {
+  .st-topbar-right .st-ai-pill-model { display: none; }
+  .st-topbar-right:has(.st-topbar-across) { gap: .375rem; }
 }
 
 /* The editor's skip link (App.tsx): off screen until Tab reaches it, then over the product bar. */
@@ -51,6 +94,18 @@
   outline: none;
 }
 
+.st-chat .st-ai-pill { max-width: 100%; }
+.st-chat button.st-tap:hover:enabled { border-color: var(--studio-accent) !important; }
+.st-chat textarea:focus-visible {
+  border-color: var(--studio-accent) !important;
+  box-shadow: 0 0 0 2px var(--studio-accent-soft);
+}
+@media (max-height: 550px) {
+  .st-chat .st-ai-cta { flex-direction: row; align-items: center; gap: .5rem; padding: .5rem; }
+  .st-chat .st-ai-cta-title { font-size: .8125rem; flex: 1; }
+  .st-chat .st-ai-cta p { display: none; }
+}
+
 /* The ready link or the failure of Run, Publish or Export: a strip under the bar, in the flow,
    so it covers nothing (TopBar.tsx). */
 .st-topbar-notice {
@@ -69,7 +124,7 @@
 /* Open in Builder in a small window: it keeps its drawing and gives up its words, which are still
    its name to a screen reader and in its title. With them the bar was wider than an 800 pixel
    window and Run was off the edge; the bar's other buttons are the project's ways out and keep theirs. */
-@media (max-width: 960px) {
+@media (max-width: 1040px) {
   .st-topbar-across > span {
     position: absolute;
     width: 1px;
@@ -79,11 +134,12 @@
     white-space: nowrap;
   }
 
-  /* And with one more button in it, the room the bar is short of comes off the project's name,
-     which is cut with an ellipsis, before any of it comes off the buttons, which are not. */
-  .st-topbar-right:has(.st-topbar-across) {
-    flex-shrink: 0;
-  }
+  .st-topbar { gap: .5rem; }
+  .st-topbar-right .st-btn { padding-inline: .5rem; }
+}
+@media (max-width: 875px) {
+  .st-topbar-right .st-ai-pill { width: 2.5rem; justify-content: center; padding: 0; }
+  .st-topbar-right .st-ai-pill-name { display: none; }
 }
 
 .st-home-btn {

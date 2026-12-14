@@ -973,7 +973,7 @@ export const FilesPanel: React.FC = () => {
     <p className="st-files-foot">
       <span className="num">{bundle.files}</span> {bundle.componentSource ? 'project files' : `file${bundle.files !== 1 ? 's' : ''} in the bundle`}, <span className="num">{sizeWords(bundle.bytes)}</span>.
       {bundle.componentSource && ' Export includes ready-to-run JavaScript alongside your source.'}
-      {bundle.privateFiles > 0 && ` ${bundle.privateFiles} more under builder/ ${bundle.privateFiles === 1 ? 'is' : 'are'} Studio’s notes: kept with the project, not exported.`}
+      {bundle.privateFiles > 0 && ` ${bundle.privateFiles} more under builder/ ${bundle.privateFiles === 1 ? 'is' : 'are'} Agent’s notes: kept with the project, not exported.`}
     </p>
   );
 
@@ -1069,7 +1069,7 @@ export const FilesPanel: React.FC = () => {
             const picture = file && mediaKindFor(row.path) === 'image' && size <= THUMBNAIL_LIMIT ? file : null;
             const dot = row.isDir ? -1 : row.name.lastIndexOf('.');
             const said = row.isDir
-              ? `${row.name}, folder, ${isEmpty ? 'empty' : row.count === 1 ? '1 file' : `${row.count} files`}${row.isPrivate && row.depth === 0 ? ', Studio’s notes, not exported' : ''}`
+              ? `${row.name}, folder, ${isEmpty ? 'empty' : row.count === 1 ? '1 file' : `${row.count} files`}${row.isPrivate && row.depth === 0 ? ', Agent’s notes, not exported' : ''}`
               : `${row.name}, ${kind!.word}, ${sizeWords(size)}${isMain ? ', the main page' : ''}${current ? ', on the canvas' : ''}`;
             return (
               <React.Fragment key={`${row.isDir ? 'd' : 'f'}:${row.path}`}>

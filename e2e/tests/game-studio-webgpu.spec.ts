@@ -1,0 +1,179 @@
+import { expect,test,type Page } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import { keepShadowRoots,textIn } from '../helpers/container';
+
+// Use full Chromium on software CI. The default headless shell may expose the
+// GPU entry point without an adapter. That run checks the WebGL path as well.
+const force=process.env.SOFTN_TEST_WEBGPU==='1';
+if(force)test.use({channel:'chromium',launchOptions:{
+  args:['--enable-unsafe-webgpu','--enable-unsafe-swiftshader','--use-webgpu-adapter=swiftshader'],
+}});
+
+const click=(page:Page,name:string)=>page.getByRole('button',{name,exact:true}).click();
+const stats=(page:Page)=>expect.poll(()=>textIn(page,'#frame-times'),{timeout:45000});
+
+test.beforeEach(async({page})=>{
+  test.setTimeout(120000);
+  await keepShadowRoots(page);
+  await page.setViewportSize({width:980,height:660});
+  await page.goto('/game/');
+  test.skip(!await page.evaluate(()=>!!document.createElement('canvas').getContext('webgl2') &&
+    typeof OffscreenCanvas!=='undefined'),'Requires a 3D editor canvas and OffscreenCanvas.');
+});
+
+test('display the active backend and keep lighting after adaptive resolution and resize',async({page})=>{
+  const warnings:string[]=[];
+  page.on('console',line=>{if(/SoftN WebGPU|GPUValidationError|Error while parsing WGSL/.test(line.text()))warnings.push(line.text());});
+  const adapter=await page.evaluate(async()=>Boolean(await (navigator as Navigator & {
+    gpu?:{requestAdapter():Promise<unknown>};
+  }).gpu?.requestAdapter()));
+  if(force)expect(adapter).toBe(true);
+  const name=adapter?'WebGPU':'WebGL 2';
+  await click(page,'Play');
+  await expect.poll(()=>textIn(page,'#message'),{timeout:45000}).toContain('WASD');
+  await page.keyboard.press('F3');
+  await stats(page).toContain(name);
+  await expect(page.locator('.engine b')).toHaveText(name);
+  await page.setViewportSize({width:900,height:598});
+  await page.keyboard.down('d');
+  try {await page.waitForTimeout(800);} finally {await page.keyboard.up('d');}
+  await stats(page).toContain(name);
+  const png=await page.screenshot({clip:{x:100,y:145,width:700,height:340}});
+  const lit=await page.evaluate(async data=>{
+    const img=new Image();
+    img.src='data:image/png;base64,'+data;
+    await img.decode();
+    const canvas=document.createElement('canvas');
+    canvas.width=img.width;canvas.height=img.height;
+    const ctx=canvas.getContext('2d')!;
+    ctx.drawImage(img,0,0);
+    const pixels=ctx.getImageData(0,0,img.width,img.height).data;
+    let count=0;
+    for(let i=0;i<pixels.length;i+=4)if(pixels[i+1]>90 && pixels[i+1]>pixels[i+2]*1.4)count++;
+    return count;
+  },png.toString('base64'));
+  expect(lit).toBeGreaterThan(2000);
+  expect(warnings).toEqual([]);
+});
+
+test('keep a selected WebGL renderer without fetching the WebGPU vendor',async({page})=>{
+  let requests=0;
+  page.on('request',r=>{if(r.url().includes('three-webgpu.js'))requests++;});
+  await click(page,'Scene settings');
+  await page.getByLabel('Play renderer').selectOption('webgl2');
+  await click(page,'Play');
+  await expect.poll(()=>textIn(page,'#message'),{timeout:45000}).toContain('WASD');
+  await page.keyboard.press('F3');
+  await stats(page).toContain('WebGL 2');
+  expect(requests).toBe(0);
+});
+
+test('keep a live lens on WebGPU and retain state on an unsupported GLSL effect',async({page})=>{
+  test.skip(!force,'Requires a WebGPU adapter for the first frame.');
+  const project={
+    version:1,name:'Live lens',background:'#273745',sun:2.15,speed:3.5,radius:4.45,
+    nodes:[{id:'floor',kind:'box',name:'Floor',role:'scenery',color:'#92bb54',position:[0,0,0],
+      rotation:[0,0,0],scale:[4,1,4],roughness:.75,metalness:0}],
+    code:`
+      import * as THREE from 'three';
+      export function start(game) {
+        game.stats.gems=0;
+        document.getElementById('message').textContent='Ready';
+      }
+      export function update(game) {
+        if(game.keys.has('a') && game.stats.gems===0) {
+          game.stats.gems=7;
+          game.setLens({aperture:2});
+          document.getElementById('message').textContent='Focusing';
+        }
+        if(game.keys.has('s') && game.stats.gems===7) {
+          game.objects.get('floor').material=new THREE.ShaderMaterial({
+            vertexShader:'void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+            fragmentShader:'void main(){gl_FragColor=vec4(0.7,0.6,0.1,1.0);}'
+          });
+          game.stats.gems++;
+        }
+        if(game.keys.has('d'))document.getElementById('message').textContent=game.stats.gems+' gems';
+      }
+    `,
+  };
+  await click(page,'Project menu');
+  const chooser=page.waitForEvent('filechooser');
+  await click(page,'Open project');
+  await (await chooser).setFiles({name:'lens.game.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
+  await expect(page.getByRole('button',{name:'Project menu'})).toContainText(project.name);
+  await click(page,'Play');
+  await expect.poll(()=>textIn(page,'#message'),{timeout:30000}).toContain('Ready');
+  await page.keyboard.press('F3');
+  await stats(page).toContain('WebGPU');
+  await page.keyboard.press('a');
+  await expect.poll(()=>textIn(page,'#message')).toContain('Focusing');
+  await page.waitForTimeout(1200);
+  await stats(page).toContain('WebGPU');
+  await page.keyboard.press('s');
+  await stats(page).toMatch(/WebGL 2.*material/);
+  await expect(page.locator('.engine b')).toHaveText('WebGL 2');
+  await page.keyboard.press('d');
+  await expect.poll(()=>textIn(page,'#message')).toBe('8 gems');
+});
+
+test('project offscreen objects into separate water levels and clip behind a WebGPU mirror',async({page})=>{
+  test.skip(!force,'Requires a WebGPU adapter.');
+  const script=await build({
+    entryPoints:[fileURLToPath(new URL('../helpers/webgpu-reflection-probe.ts',import.meta.url))],
+    bundle:true,write:false,platform:'browser',format:'iife',globalName:'wgProbe',
+  });
+  await page.route('**/reflection-probe.js',route=>route.fulfill({
+    path:fileURLToPath(new URL('../../node_modules/three/build/three.webgpu.min.js',import.meta.url)),
+    contentType:'text/javascript',
+  }));
+  await page.addScriptTag({content:script.outputFiles[0].text});
+  const results=await page.evaluate(()=> (window as unknown as {
+    wgProbe:typeof import('../helpers/webgpu-reflection-probe')
+  }).wgProbe.reflectionPixels(location.origin+'/reflection-probe.js'));
+  for(const result of results){
+    expect(result.error).toBe(0);
+    expect(result.left[0]).toBeGreaterThan(220);
+    expect(result.left[1]).toBeLessThan(10);
+    expect(result.right[1]).toBeGreaterThan(220);
+    expect(result.right[0]).toBeLessThan(10);
+    expect(result.disabled[1]).toBeLessThan(120);
+    expect(result.mirror[0]).toBeGreaterThan(220);
+    expect(result.mirror[1]).toBeLessThan(10);
+    expect(result.fallback[0]).toBeLessThan(10);
+  }
+});
+
+test('simulate the two Silk Sky banners on WebGPU while scoring on the CPU',async({page})=>{
+  test.skip(!force,'Requires a WebGPU adapter.');
+  await click(page,'Project menu');
+  await click(page,'Load Silk Sky');
+  await expect(page.getByRole('button',{name:'Project menu'})).toContainText('Silk Sky');
+  await click(page,'Play');
+  await expect.poll(()=>textIn(page,'#message'),{timeout:45000}).toContain('jade bell');
+  await page.keyboard.press('F3');
+  await stats(page).toMatch(/WebGPU[\s\S]*2 cloth meshes/);
+  await page.keyboard.down('a');
+  try {await expect.poll(()=>textIn(page,'#score'),{timeout:35000}).toContain('1 / 3');}
+  finally {await page.keyboard.up('a');}
+  await page.keyboard.press('r');
+  await expect.poll(()=>textIn(page,'#score')).toContain('0 / 3');
+  await stats(page).toMatch(/WebGPU[\s\S]*2 cloth meshes/);
+});
+
+test('WebGPU draws streamed terrain, custom materials and weather in a linked game',async({page})=>{
+  test.skip(!force,'Run with SOFTN_TEST_WEBGPU=1 for a required WebGPU adapter.');
+  await click(page,'Project menu');
+  await click(page,'Load Wildlight Trail');
+  await expect(page.getByRole('button',{name:'Project menu'})).toContainText('Wildlight Trail');
+  await click(page,'Play');
+  await expect.poll(()=>textIn(page,'#message'),{timeout:45000}).toContain('Follow the lights');
+  await page.keyboard.press('F3');
+  await stats(page).toMatch(/WebGPU[\s\S]*particles[\s\S]*grass clumps/);
+  await page.setViewportSize({width:780,height:520});
+  await page.keyboard.down('w');
+  try {await expect.poll(()=>textIn(page,'#score'),{timeout:35000}).toContain('1 light');}
+  finally {await page.keyboard.up('w');}
+  await stats(page).toContain('WebGPU');
+});

@@ -29,7 +29,7 @@ test('the offline examples link each editor and Runtime to the same downloadable
     const bytes = new Uint8Array(await archive.body());
     expect(Array.from(bytes.subarray(0, 4))).toEqual([0x50, 0x4b, 0x03, 0x04]);
     expect(Object.keys(unzipSync(bytes))).toContain(source);
-    for (const [label, path] of [[/^Run /, '/web/'], [/ in Builder$/, '/builder/'], [/ in Studio$/, '/studio/']] as const) {
+    for (const [label, path] of [[/^Run /, '/web/'], [/ in Builder$/, '/builder/'], [/ in Agent$/, '/studio/']] as const) {
       const link = new URL((await card.getByRole('link', { name: label }).getAttribute('href'))!, page.url());
       expect(link.origin).toBe(new URL(page.url()).origin);
       expect(link.pathname).toBe(path);

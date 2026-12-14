@@ -1,0 +1,90 @@
+.softn-starters-hint, .softn-starter-detail {
+  color: var(--dim);
+  font-size: .8125rem;
+  line-height: 1.4;
+}
+.softn-starters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .75rem;
+}
+.softn-starter {
+  background: var(--ink-2);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.softn-starter button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .875rem .375rem;
+  align-items: center;
+  color: var(--paper);
+  background: transparent;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+  padding: 0 .875rem .75rem;
+  font-family: var(--body);
+}
+.softn-starter img {
+  width: calc(100% + 1.75rem);
+  margin-inline: -.875rem;
+  height: clamp(7.25rem, 12vw, 11rem);
+  grid-column: 1 / -1;
+  object-fit: cover;
+  object-position: left top;
+  border-bottom: 1px solid var(--line-soft);
+}
+.softn-starter[data-game=true] img { object-position: center; }
+@media (min-width: 761px) {
+  .softn-starter[data-game=true] img { object-fit: contain; background: #262a35; }
+}
+.softn-starter strong {
+  display: block;
+  font: 650 1rem/1.3 var(--display);
+  margin-bottom: .125rem;
+}
+.softn-starter-run {
+  padding: .5rem .75rem;
+  display: inline-flex;
+  gap: .375rem;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: 600 .8125rem/1.25 var(--body);
+  background: var(--ink);
+}
+.softn-starter button:is(:hover, :focus-visible) .softn-starter-run {
+  color: var(--ink);
+  background: var(--paper);
+  border-color: var(--paper);
+}
+.softn-starter a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: .55rem .875rem;
+  border-top: 1px solid var(--line-soft);
+  color: var(--dim);
+  font: 500 .8125rem/1.4 var(--body);
+  text-decoration: none;
+}
+.softn-starter a:is(:hover, :focus-visible) { color: var(--paper); background: var(--inset); }
+.softn-starter :is(a, button):focus-visible { outline: 2px solid var(--mint); outline-offset: -3px; }
+@media (pointer: coarse) {
+  .softn-starter a { min-height: 44px; }
+}
+@media (max-width: 760px) {
+  .softn-starters { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+  .softn-starter { position: relative; }
+  .softn-starter button { grid-template-columns: minmax(0, 1fr) auto; padding: .625rem .75rem .375rem 33%; }
+  .softn-starter img { position: absolute; inset: 0 auto 0 0; width: 30%; height: 100%; margin: 0; border: 0; }
+  .softn-starter a { padding: .45rem .75rem .45rem 0; margin-left: 33%; }
+  .softn-starter-run { padding: .4rem .55rem; }
+}
+@media (max-width: 380px) {
+  .softn-starter strong { font-size: .9375rem; }
+  .softn-starter-run { font-size: 0; gap: 0; padding: .5rem; }
+}

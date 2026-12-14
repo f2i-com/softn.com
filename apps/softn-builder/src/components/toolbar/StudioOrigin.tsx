@@ -25,7 +25,7 @@ export function StudioOrigin({ view }: { view: ViewMode }): React.ReactElement |
   const back = useCallback(async () => {
     if (leaving) return;
     setLeaving(true);
-    const outcome = await backToStudio(view).catch((e: unknown) => ({ kind: 'stayed' as const, message: `The project could not be handed back to Studio: ${e instanceof Error ? e.message : String(e)}` }));
+    const outcome = await backToStudio(view).catch((e: unknown) => ({ kind: 'stayed' as const, message: `The project could not be handed back to Agent: ${e instanceof Error ? e.message : String(e)}` }));
     if (outcome.kind === 'left') return;
     setLeaving(false);
     toast.error(outcome.message);
@@ -43,9 +43,9 @@ export function StudioOrigin({ view }: { view: ViewMode }): React.ReactElement |
 
   if (visit) {
     return (
-      <div className="bl-origin" data-studio-origin="open" role="group" aria-label="Opened from Studio">
+      <div className="bl-origin" data-studio-origin="open" role="group" aria-label="Opened from Agent">
         <span className="bl-origin-from">
-          From Studio: <strong title={visit.name}>{visit.name}</strong>
+          From Agent: <strong title={visit.name}>{visit.name}</strong>
         </span>
         <button
           type="button"
@@ -54,9 +54,9 @@ export function StudioOrigin({ view }: { view: ViewMode }): React.ReactElement |
           onClick={() => void back()}
           disabled={leaving}
           aria-busy={leaving}
-          title="Take your changes back to this project in Studio"
+          title="Take your changes back to this project in Agent"
         >
-          {leaving ? 'Going back…' : 'Back to Studio'}
+          {leaving ? 'Going back…' : 'Back to Agent'}
         </button>
       </div>
     );
@@ -64,7 +64,7 @@ export function StudioOrigin({ view }: { view: ViewMode }): React.ReactElement |
   if (arriving) {
     return (
       <div className="bl-origin" data-studio-origin="arriving" role="status">
-        <span className="bl-origin-from">Opening the project from Studio…</span>
+        <span className="bl-origin-from">Opening the project from Agent…</span>
       </div>
     );
   }
@@ -73,7 +73,7 @@ export function StudioOrigin({ view }: { view: ViewMode }): React.ReactElement |
       <div className="bl-origin" data-studio-origin="problem" role="alert">
         <span className="bl-origin-from bl-origin-problem">{problem}</span>
         <a className="bl-btn bl-btn-sm" href={STUDIO_URL}>
-          Back to Studio
+          Back to Agent
         </a>
         <button type="button" className="bl-mini" aria-label="Dismiss" onClick={() => useStudioVisitStore.setState({ problem: null })}>
           ×

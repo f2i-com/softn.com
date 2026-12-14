@@ -20,6 +20,7 @@ describe('local bundle preflight', () => {
   it('rejects oversized files before allocating their contents', async () => {
     const read = vi.fn();
     await expect(readLocalBundle(file('notes.softn', MAX_ZIP_INPUT_BYTES + 1, read))).rejects.toThrow('too large');
+    await expect(readLocalBundle(file('big.game.json', 96 * 1024 * 1024 + 1, read))).rejects.toThrow('too large');
     expect(read).not.toHaveBeenCalled();
   });
   it('rejects other file types before reading them', async () => {
@@ -77,6 +78,15 @@ describe('runtime file drops', () => {
     expect(host.querySelector('[role="status"]')).toBeNull();
     expect(onFile).toHaveBeenCalledWith(new Uint8Array(4), 'NOTES.SOFTN', expect.any(Function));
   });
+  it('packs only Game Studio project JSON into a normal app on drop', async () => {
+    const project = { version: 1, name: 'Moss', background: '#001122', sun: 2, speed: 3, radius: 5, nodes: [] };
+    const bytes = new TextEncoder().encode(JSON.stringify(project));
+    await drag('drop', [file('other.json'), file('Moss.GAME.JSON', bytes.length, vi.fn().mockResolvedValue(bytes.buffer))]);
+    await vi.waitFor(() => expect(onFile).toHaveBeenCalledOnce(), { timeout: 10_000 });
+    expect(onFile.mock.calls[0][1]).toBe('Moss.softn');
+    expect([...onFile.mock.calls[0][0].slice(0, 2)]).toEqual([0x50, 0x4b]);
+    expect(onError).not.toHaveBeenCalled();
+  }, 15_000);
   it('respects upload zones and native file inputs inside a running app', async () => {
     const input = host.querySelector('input')!;
     const prevent = (event: Event) => event.preventDefault();

@@ -1,0 +1,15 @@
+.studio-dialog.import-dialog { width: min(555px,96vw); height: fit-content; max-height: 90dvh }
+.import-review { display: flex; flex-direction: column; padding: 19px 22px; overflow: auto; gap: 16px }
+.import-review p, .import-review li { font-size: 13px; overflow-wrap: anywhere; line-height: 1.55 }
+.import-stats { padding: 14px; border-radius: 8px; background: #222831 }
+.import-stats > div, .import-stats span, .import-footer { display: flex; gap: 12px; align-items: center; flex-wrap: wrap }
+.import-stats > div { margin-top: 12px; gap: 18px }
+.import-stats span { color: #bed4da; font-size: 12px; gap: 6px }
+.import-stats span svg { color: var(--accent); height: 14px; width: 14px }
+.import-review .import-sample { text-align: left; justify-content: flex-start; gap: 14px; background: #222c37; padding: 14px 16px; height: auto; white-space: normal }
+.import-review .import-sample:hover { background: #2b3948 }
+.import-review .import-sample svg { width: 24px; height: 24px; color: var(--accent); flex: none }
+.import-sample small { display: block; color: var(--muted); margin-top: 5px; font-size: 12px; line-height: 1.4 }
+.import-notices h3 { color: #f7c678 }
+.import-notices ul { color: var(--muted); padding-left: 18px; margin: 6px 0 0 }
+.import-footer { justify-content: flex-end; padding: 13px 18px; border-top: 1px solid var(--border) }

@@ -13,7 +13,7 @@ export class AppBoundary extends React.Component<{ children: React.ReactNode }, 
   }
 
   componentDidCatch(error: unknown): void {
-    console.error('[Studio] Stopped by an error it could not draw past:', error);
+    console.error('[Agent] Stopped by an error it could not draw past:', error);
   }
 
   render(): React.ReactNode {
@@ -22,14 +22,14 @@ export class AppBoundary extends React.Component<{ children: React.ReactNode }, 
     return (
       <div role="alert" data-studio-stopped="true" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24, background: 'var(--ink)', color: 'var(--paper)', fontFamily: 'inherit' }}>
         <div style={{ maxWidth: 520, display: 'grid', gap: 12 }}>
-          <h1 style={{ margin: 0, fontSize: 20 }}>Studio stopped</h1>
+          <h1 style={{ margin: 0, fontSize: 20 }}>SoftN Agent stopped</h1>
           <p style={{ margin: 0, lineHeight: 1.5 }}>
             Something in it could not be drawn: {error.message || 'an error with no message'}.
           </p>
           <p style={{ margin: 0, lineHeight: 1.5 }}>Reload to carry on from what was last saved.</p>
           <div>
             <button type="button" className="st-btn st-btn-primary" onClick={() => window.location.reload()}>
-              Reload Studio
+              Reload SoftN Agent
             </button>
           </div>
         </div>

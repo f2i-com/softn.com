@@ -65,7 +65,7 @@ it('announces an offline compiler only after acknowledgement, once per syntax in
 describe('the notices’ dock', () => {
   it('floats in its corner on a page that has no place for it', () => {
     act(() => root.render(<><main>the page</main><PWAPrompt /></>));
-    expect(dock().textContent).toContain('Studio is ready to work offline.');
+    expect(dock().textContent).toContain('SoftN Agent is ready to work offline.');
     expect(dock().classList.contains('st-pwa-dock-inline')).toBe(false);
     expect(dock().closest('.st-notice-slot')).toBeNull();
   });
@@ -82,14 +82,14 @@ describe('the notices’ dock', () => {
     act(() => root.render(page(true)));
     expect(dock().closest('.st-notice-slot')).not.toBeNull();
     expect(dock().classList.contains('st-pwa-dock-inline')).toBe(true);
-    expect(dock().textContent).toContain('Studio is ready to work offline.');
+    expect(dock().textContent).toContain('SoftN Agent is ready to work offline.');
     // In the flow, before the bar of actions: nothing of it is over a button.
     expect(host.querySelector('.st-notice-slot')!.nextElementSibling?.tagName).toBe('FOOTER');
 
     act(() => root.render(page(false)));
     expect(host.querySelector('.st-notice-slot')).toBeNull();
     expect(dock().classList.contains('st-pwa-dock-inline')).toBe(false);
-    expect(dock().textContent).toContain('Studio is ready to work offline.');
+    expect(dock().textContent).toContain('SoftN Agent is ready to work offline.');
   });
 
   it('has its place in the brief, above Back and Next', () => {

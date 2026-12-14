@@ -6,6 +6,7 @@ is an application; each is imported by several.
 
 | Package | In one line | Used by |
 | --- | --- | --- |
+| [`game/`](@softn/game/README.md) | 3D modeling, terrain, animation, shaders, rigid bodies, logic graphs and a React canvas | Game Studio and JavaScript or TypeScript games |
 | [`container/`](@softn/container) | The primary v2 Web App Container microkernel (`<softn-app>`): Worker-isolated tiered ZIPP WASM engines (`lite`, `js`, `ts`, `python`, `php`, `rust`), closed Shadow DOM surgical patcher, sandboxed full-stack HTTP backends (`LocalBackendTransport` + `RemoteBackendTransport`) with XDB SQLite 3 WASM + IndexedDB persistence, `.htaccess` rewriting, nested `<softn-app>` composition (including archive-local `.swf`/`.exe`/`.apk`/`.ipa` & rewritten Flash `<embed>`/`<object>`), lazy integration layer for optional signed ZIPP Runtime Extensions (`zipp-dotnet`, `zipp-flash`, `zipp-android`, experimental `zipp-ios`), on-demand guest vendor modules (`preact`, `htm`, `marked`, Split-Realm / Native V8 `three` + `GLTFLoader`/`MeshoptDecoder`), `softn:*` bridges, `<softn-*>` custom elements, and optional `legacyUiBridge` | Web runtime, single-app shell, desktop loader, FormLogic host, Studio, Builder, standalone embeds |
 | [`core/`](@softn/core) | The optional v1 `.ui` & `.logic` engine and shared WASM/XDB infrastructure: `.ui` parser and renderer, `.logic` runtime on the ZIPP WebAssembly engine (`wasm-zipp/`, installed from a ZIPP release), XDB records and sync, bundle loading, and the FormLogic starter adapter | Loaded on demand for `.ui` apps; engine/XDB shared by editors and hosts |
 | [`components/`](@softn/components) | SoftN's optional `.ui` component library (layout, forms, data, charts, audio, 3D, smart components), dynamically loaded only when an app or editor opens a `.ui` bundle | Lazy-loaded by `.ui` surfaces (`UiAppSurface`, Studio, Builder) |
@@ -18,7 +19,7 @@ is an application; each is imported by several.
 | [`vite-plugin/`](@softn/vite-plugin) | A Vite plugin that imports `.ui` files as SoftN sources in an ordinary web project | Anyone building with SoftN outside these apps |
 
 Build order matters for the packages that produce `dist/`: `npm run build:packages`
-builds `container`, `core`, `components`, and `vite-plugin`. The others are consumed
+builds `core`, `container`, `components`, `vite-plugin` and `game`. The others are consumed
 as TypeScript sources through workspace links. `bundle-format` is inlined into
 core's published build so core stays self-contained.
 

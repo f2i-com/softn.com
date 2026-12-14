@@ -34,6 +34,14 @@ function subscribe(update: () => void): () => void {
 const currentUrl = () => window.location.href;
 const serverUrl = () => '/';
 
+/** Keep a picker shareable without scrolling away from it or stacking history entries. */
+export function replaceQueryValue(key: string, value: string): void {
+  const url = new URL(window.location.href);
+  url.searchParams.set(key, value);
+  window.history.replaceState(window.history.state, '', url.href);
+  for (const update of listeners) update();
+}
+
 export function navigate(to: string, replace = false): void {
   const url = new URL(to, window.location.origin);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {

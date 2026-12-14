@@ -54,6 +54,46 @@ const app = (id: string) => ({ id, source: new Uint8Array([1, 2, 3]) });
 const asked = (fetch: ReturnType<typeof serve>): string[] => fetch.mock.calls.map(([input]) => String(input).slice(FOLDER.length)).sort();
 
 describe('installing a web container for offline use', () => {
+  it('follows a game renderer’s shared chunk imports once, even if they are absent from the entry', async () => {
+    const scripts: Record<string, string> = {
+      'container-worker.js': `import('./worker-chunks/three-worker-host-a.js'); import('./worker-chunks/guest-react-vendor-a.js');`,
+      'worker-chunks/three-worker-host-a.js': `import {a}from'./chunk-common.js';import('./studio-webgpu-b.js')`,
+      'worker-chunks/studio-webgpu-b.js': `import "./chunk-common.js";import "./chunk-light.js";`,
+      'worker-chunks/chunk-common.js': `import './chunk-light.js';import '../chunk-outside.js';`,
+      'worker-chunks/chunk-light.js': `import './chunk-common.js';`,
+    };
+    const fetch = serve();
+    fetch.mockImplementation(async (input) => new Response(scripts[String(input).slice(FOLDER.length)] ?? ''));
+    const result = await installContainerOffline(app('game-shared'), options(container({
+      three: true, sqlite: true, workerFeatures: ['webgpu'],
+    }), { fetch }));
+    expect(result.ready).toBe(true);
+    expect(asked(fetch).filter((p) => p.startsWith('worker-chunks/'))).toEqual([
+      'worker-chunks/chunk-common.js', 'worker-chunks/chunk-light.js',
+      'worker-chunks/studio-webgpu-b.js', 'worker-chunks/three-worker-host-a.js',
+    ]);
+    expect(asked(fetch)).toEqual(expect.arrayContaining(['vendor/three-webgpu.js', 'backend-worker.js', 'engines/xdb-wasm.wasm']));
+  });
+
+  it('does not report a game ready when its renderer imports a missing shared chunk', async () => {
+    const fetch = serve(['chunk-missing.js']);
+    fetch.mockImplementation(async (input) => {
+      if (String(input).endsWith('/container-worker.js')) return new Response(`import('./worker-chunks/three-worker-host-a.js')`);
+      if (String(input).endsWith('three-worker-host-a.js')) return new Response(`import './chunk-missing.js'`);
+      return new Response('', { status: String(input).endsWith('chunk-missing.js') ? 404 : 200 });
+    });
+    const result = await installContainerOffline(app('game-missing'), options(container({ three: true }), { fetch }));
+    expect(result).toMatchObject({ ready: false, missing: ['worker-chunks/chunk-missing.js'] });
+  });
+
+  it('caches both renderers for a Studio game on a different device',async()=>{
+    const fetch=serve();
+    fetch.mockImplementationOnce(async()=>new Response('import("./worker-chunks/studio-webgpu-demo.js")'));
+    const result=await installContainerOffline(app('game'),options(container({three:true,workerFeatures:['webgpu']}),
+      {fetch:fetch as unknown as typeof globalThis.fetch}));
+    expect(asked(fetch)).toEqual(expect.arrayContaining(['vendor/three.js','vendor/three-webgpu.js','worker-chunks/studio-webgpu-demo.js']));
+    expect(result.ready).toBe(true);
+  });
   it('holds the Worker, and the lite engine with its bindings, for an app of plain script', async () => {
     const fetch = serve();
     const result = await installContainerOffline(app('plain'), options(container({}), { fetch: fetch as unknown as typeof globalThis.fetch }));

@@ -13,6 +13,7 @@ import { Comments } from '../components/directory/Comments';
 import { SourceViewer } from '../components/directory/SourceViewer';
 import { ExternalGlyph, PlayGlyph } from '../components/glyphs';
 import { describeCapability, describeStoragePolicy } from '../lib/capabilities';
+import './app-detail.css';
 
 type Breakdown = AppDetail['ratingBreakdown'];
 type Star = keyof Breakdown;
@@ -207,8 +208,19 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
   // page had its own popup goes straight there. The app page stays the place
   // to read about an app; the runtime is the one place it runs.
   const runUrl = runtimeAppUrl;
+  const playImmediately = route.query.get('play') === '1';
+  const playLocal = route.query.get('mode') === 'local';
   const [showSource, setShowSource] = useState(false);
   const [sourceVersion, setSourceVersion] = useState<number | undefined>(undefined);
+  const sourceToggle = useRef<HTMLButtonElement>(null);
+  const sourcePanel = useRef<HTMLElement>(null);
+
+  // The description and tags can put source several screens below the trigger.
+  useEffect(() => {
+    if (!showSource) return;
+    sourcePanel.current?.focus({ preventScroll: true });
+    sourcePanel.current?.scrollIntoView?.({ block: 'start' });
+  }, [showSource]);
   // Keys are kept by the app's own slug, which is the address's only once it
   // has loaded: a link may spell the name loosely, and the directory answers it.
   const editable = Boolean(savedKey(app?.slug ?? slug));
@@ -235,8 +247,8 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
     const ac = new AbortController();
     setApp(null);
     setError(null);
-    if (route.query.get('play') === '1') {
-      window.location.replace(runUrl(slug));
+    if (playImmediately) {
+      window.location.replace(runUrl(slug, { local: playLocal }));
       return undefined;
     }
     setShowSource(false);
@@ -272,8 +284,7 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
         /* ratings are optional */
       });
     return () => ac.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slug, attempt]);
+  }, [slug, attempt, runUrl, playImmediately, playLocal]);
 
   // Back from the app brings this page out of the browser's memory just as it
   // was left, with the count from before the play.
@@ -344,7 +355,7 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
 
   if (error) {
     return (
-      <main className="app-page">
+      <main id="main" className="app-page">
         <div className="wrap">
           <div className="empty">
             <p className="eyebrow">{error.status === 404 ? 'Not here' : 'Something went wrong'}</p>
@@ -366,7 +377,7 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
   }
   if (!app) {
     return (
-      <main className="app-page">
+      <main id="main" className="app-page">
         <div className="wrap">
           <div className="app-head app-head-skeleton" aria-busy="true">
             <div className="app-head-media">
@@ -394,10 +405,24 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
   const external = app.external;
   // A linked app has no bundle, so its bundle links are null; the page only
   // renders them when they exist, and these are what it renders.
-  const remixUrl = app.urls.remix ?? undefined;
+  const remixUrl = !app.hosting?.withholdBackend && app.urls.remix || undefined;
+  const studio = app.urls.studio;
+  const builder = !app.manifest?.applicationRuntime && app.urls.builder;
+  // Keep the source panel's editor links on the revision being read, even
+  // when another version is published while the listing is open.
+  const revision = app.versions.find(v => v.version === (sourceVersion ?? app.version));
+  function sourceEditorUrl(editor: string): string {
+    if (!revision?.bundle) return editor;
+    const url = new URL(editor, window.location.href);
+    url.searchParams.set('open', revision.bundle);
+    return url.href;
+  }
+  // The regular Play page runs just this app. Opening the same listing in
+  // the full player also gives access to the library and other running apps.
+  const runtime = app.urls.runtime && `${app.urls.runtime}${app.urls.runtime.includes('?') ? '&' : '?'}back=${encodeURIComponent(app.urls.page)}`;
 
   return (
-    <main className="app-page">
+    <main id="main" className="app-page">
       <div className="wrap">
         <nav className="crumbs" aria-label="Breadcrumb">
           <a href="/apps">Apps</a>
@@ -521,17 +546,19 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
               )}
               {!external && (
                 <>
-                  {!app.hosting?.withholdBackend && (
+                  {remixUrl && (
                     <a className="cta" href={remixUrl} rel="nofollow">
                       Remix
                     </a>
                   )}
-                  <button type="button" className="cta" onClick={() => setShowSource((s) => !s)} aria-expanded={showSource} aria-controls="source">
+                  <button ref={sourceToggle} type="button" className="cta" onClick={() => setShowSource((s) => !s)} aria-expanded={showSource} aria-controls={showSource ? 'source' : undefined}>
                     {showSource ? 'Hide source' : 'View source'}
                   </button>
-                  <a className="cta" href={app.urls.download ?? undefined} rel="nofollow" download={`${app.slug}.softn`}>
-                    {app.hosting?.withholdBackend ? 'Download client' : 'Download'}
-                  </a>
+                  {app.urls.download && (
+                    <a className="cta" href={app.urls.download} rel="nofollow" download={`${app.slug}.softn`}>
+                      {app.hosting?.withholdBackend ? 'Download client' : 'Download'}
+                    </a>
+                  )}
                 </>
               )}
               <ShareMenu url={app.urls.page} title={shareTitle} text={shareText} />
@@ -549,14 +576,13 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
                 </a>
                 , in a new tab. It is hosted there, so there is nothing here to download.
               </p>
-            ) : (
-              <p className="app-edit-links muted">
-                Change it: <a href={app.urls.studio ?? undefined} rel="nofollow">Studio</a> (have a model rewrite it)
-                {!app.manifest?.applicationRuntime && app.urls.builder ? (
-                  <> or <a href={app.urls.builder} rel="nofollow">Builder</a> (by hand)</>
-                ) : null}.
-              </p>
-            )}
+            ) : (runtime || studio || builder) ? (
+              <nav className="app-edit-links app-workspace-links muted" aria-label="Open this app in SoftN">
+                {runtime && <a href={runtime} rel="nofollow" onClick={() => void recordRun(app.slug)}>Open in Runtime</a>}
+                {studio && <a href={studio} rel="nofollow">Edit in Agent</a>}
+                {builder && <a href={builder} rel="nofollow">Edit in Builder</a>}
+              </nav>
+            ) : null}
           </div>
         </div>
 
@@ -579,9 +605,9 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
             )}
 
             {!external && showSource && (
-              <section className="app-section" id="source">
-                <h2 className="section-title">
-                  Source
+              <section className="app-section" id="source" tabIndex={-1} ref={sourcePanel} aria-labelledby="source-title">
+                <div className="app-source-header">
+                  <h2 id="source-title" className="section-title">Source</h2>
                   {app.versions.length > 1 && (
                     <select className="section-select" value={sourceVersion ?? app.version} onChange={(e) => setSourceVersion(Number(e.target.value))} aria-label="Version to read">
                       {app.versions.map((v) => (
@@ -591,21 +617,23 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
                       ))}
                     </select>
                   )}
-                </h2>
+                  <button type="button" className="link-btn" onClick={() => {
+                    setShowSource(false);
+                    sourceToggle.current?.focus();
+                  }}>Back to app</button>
+                </div>
                 <p className="muted">
                   {app.hosting?.withholdBackend ? (
                     'Client-side files in this bundle (server backend code is withheld on the host).'
                   ) : (
                     <>
-                      Every file in the bundle, as published. Open it in <a href={app.urls.studio ?? undefined}>Studio</a>
-                      {!app.manifest?.applicationRuntime && app.urls.builder ? (
-                        <> or <a href={app.urls.builder}>Builder</a></>
-                      ) : null}{' '}
-                      to change it.
+                      Every file in the bundle, as published.
+                      {(studio || builder) && <> Open this version in {studio && <a href={sourceEditorUrl(studio)}>Agent</a>}{studio && builder && ' or '}
+                        {builder && <a href={sourceEditorUrl(builder)}>Builder</a>} to change it.</>}
                     </>
                   )}
                 </p>
-                <SourceViewer slug={app.slug} version={sourceVersion} main={app.manifest?.main} />
+                <SourceViewer slug={app.slug} version={revision?.version ?? sourceVersion} main={app.manifest?.main} />
               </section>
             )}
 
@@ -832,16 +860,16 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
                 <p className="muted">
                   {app.hosting?.withholdBackend ? (
                     'This one ships with the site. Its server backend is hosted privately, so remixing is disabled.'
-                  ) : (
+                  ) : remixUrl ? (
                     <>
                       This one ships with the site. To make it yours, <a href={remixUrl}>remix it</a>.
                     </>
-                  )}
+                  ) : 'This one ships with the site.'}
                 </p>
               ) : (
                 <p className="muted">
                   Publishing handed out an edit key. With it, <a href={`/publish?update=${encodeURIComponent(app.slug)}`}>publish a new version</a> or change
-                  the listing.{!app.hosting?.withholdBackend && <> Without it, <a href={remixUrl}>remix</a> instead.</>}
+                  the listing.{remixUrl && <> Without it, <a href={remixUrl}>remix</a> instead.</>}
                 </p>
               )}
             </section>

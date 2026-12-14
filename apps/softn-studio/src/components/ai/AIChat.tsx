@@ -7,10 +7,36 @@ import { activeAgentRunId, answerAgentQuestion, isRunLive, revertChatTurn, stopA
 import { isReadableRun, RunTimeline } from './RunTimeline';
 import { FailureNextStep } from './FailureNextStep';
 import { sessionUse } from '../../lib/agent/sessionUse';
+import { hasGameFiles } from '../../lib/sourceKinds';
+import { HANDOFF_TTL_MS } from '@softn/bundle-format/handoff';
+import { dismissPlayerOffer, playerOffer, type PendingPlayerFiles } from '../../lib/agent/gamePlayer';
 import type { ChatMessage } from '../../types/studio';
 import { AIStatusPill, openSetupFor, useAIReadiness } from './AIStatusPill';
 import { isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { randomUUID } from '@softn/bundle-format/crypto';
+
+function GamePlayerLink({ runId, files }: { runId: string; files: PendingPlayerFiles }) {
+  const name = useWorkspaceStore(s => s.projectName);
+  const offer = playerOffer(runId, files, name);
+  const [closed, setClosed] = useState(false);
+  useEffect(() => {
+    if (!offer?.ok) return;
+    const expiry = offer.ready.stagedAt + HANDOFF_TTL_MS - Date.now();
+    const timer = window.setTimeout(() => setClosed(true), Math.max(0, expiry));
+    return () => window.clearTimeout(timer);
+  }, [offer]);
+  if (closed || !offer) return null;
+  if (!offer.ok) return <p className="st-run-notice" role="status">{offer.message}</p>;
+  return (
+    <a href={offer.ready.url} target="_blank" rel="noopener noreferrer"
+      className="st-btn st-btn-primary" onClick={() => {
+        dismissPlayerOffer(files);
+        window.setTimeout(() => setClosed(true), 0);
+      }}>
+      <Icon name="play" size={14} /> Play in universal player
+    </a>
+  );
+}
 
 export const AIChat: React.FC<{
   /** Show the settings where they are not a panel that takes the chat's place (a phone's tab). */
@@ -34,6 +60,14 @@ export const AIChat: React.FC<{
   // with the project, so it still works after a reload.
   const journal = useVFSStore((s) => s.journal);
   const files = useVFSStore((s) => s.files);
+  const isGame = hasGameFiles(files);
+  const lastRun = messages.at(-1)?.run;
+  const buildOffer = brief ? `Build ${brief.appName} as the brief describes` : '';
+  const gameSuggestions = [
+    'Inspect the scene and check that every pickup is reachable',
+    'Turn the level into a moonlit obstacle course',
+    files.has('backend/schema.sql') ? 'Show the best scores after a win' : 'Add a score API with XDB SQLite and save each win',
+  ];
   const [revertNotice, setRevertNotice] = useState<{ id: string; text: string } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -51,13 +85,13 @@ export const AIChat: React.FC<{
     ws.addConsoleOutput(`[AI] Reverted turn: ${result.paths.join(', ')}`);
   };
 
-  // The newest message is kept in view. With no message there is nothing to follow: an empty
-  // chat was scrolled to its end too, so on a laptop screen it opened below its own title.
+  // Finishing a save can reveal the player link and summary without adding
+  // another message. Follow them too, but leave an empty chat at its title.
   useEffect(() => {
     if (scrollRef.current && messages.length > 0) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages]);
+  }, [messages, agentState]);
 
   // A run waiting on a question takes the next message as its answer.
   const waitingRun = (() => {
@@ -76,6 +110,12 @@ export const AIChat: React.FC<{
       return;
     }
     if (!hasProvider) { openSettings(); return; }
+    // The setup dialog preserves the build request. Sending that untouched
+    // draft afterwards should run the brief, not submit a generic edit.
+    if (!messages.length && brief && blueprint && !hasExistingPages && text === buildOffer && buildFromBrief()) {
+      setInput('');
+      return;
+    }
     const msg: ChatMessage = {
       id: randomUUID(),
       role: 'user',
@@ -145,7 +185,6 @@ export const AIChat: React.FC<{
   // A project laid out from the brief and not built yet: the build is the run the brief
   // wizard's approval starts, with the brief as its request, not an edit run that happens to
   // say "build". Without a provider it waits as the draft, and the setup opens.
-  const buildOffer = brief ? `Build ${brief.appName} as the brief describes` : '';
   const buildTheBrief = () => {
     if (agentState !== 'idle') return;
     if (!hasProvider) {
@@ -159,7 +198,7 @@ export const AIChat: React.FC<{
   };
 
   return (
-    <div style={styles.container}>
+    <div style={styles.container} className="st-chat">
       {/* One line: which model answers, and what the session has used of its limits. It was
           three rows above every conversation: "0/15 runs | 0 tokens" before anything had run,
           and two pills ("Plan ready", "2 pages") that said what the Pages panel and the greeting
@@ -196,6 +235,7 @@ export const AIChat: React.FC<{
                 ? 'This provider has no model chosen. Pick one of the models it offers, and the AI is ready.'
                 : readiness.state === 'unselected'
                   ? 'Pick which of your providers the AI should use.'
+                  : isGame ? 'Play and edit the scene now. Connect a model for agent changes.'
                   : 'The AI needs a model to write your app: one on this computer, or your own OpenAI or Anthropic key.'}
             </p>
             <button type="button" className="st-btn st-btn-primary st-btn-sm" onClick={openSettings}>
@@ -231,10 +271,12 @@ export const AIChat: React.FC<{
               </div>
             )}
             <p style={styles.emptyTitle}>
-              {hasExistingPages ? 'What would you like to change?' : brief && blueprint ? 'Ready to build' : brief ? 'Ready to generate' : 'Describe your app'}
+              {isGame ? 'Create with the agent' : hasExistingPages ? 'What would you like to change?' : brief && blueprint ? 'Ready to build' : brief ? 'Ready to generate' : 'Describe your app'}
             </p>
             {!needsSetup && <p style={styles.emptyDesc}>
-              {hasExistingPages
+              {isGame
+                ? 'Your game is ready to play. Ask the agent to change the level, gameplay or backend.'
+                : hasExistingPages
                 ? 'Ask about the existing source, change a screen, or add a feature.'
                 : brief && blueprint
                 ? 'The pages are laid out and waiting for their content. Ask the AI to build the app, or tell it what to change.'
@@ -271,14 +313,15 @@ export const AIChat: React.FC<{
             {blueprint && messages.length === 0 && (
               <div style={styles.suggestions}>
                 {brief && !hasExistingPages && (
-                  <button onClick={buildTheBrief} className="st-tap" style={styles.suggestionBtn}>
-                    {buildOffer}
+                  <button onClick={buildTheBrief} className={isGame ? 'st-btn st-btn-primary st-tap' : 'st-tap'}
+                    title={isGame ? buildOffer : undefined} style={isGame ? undefined : styles.suggestionBtn}>
+                    {isGame ? <><Icon name="sparkles" size={15}/>Build game from brief</> : buildOffer}
                   </button>
                 )}
-                {[
+                {(isGame ? gameSuggestions : [
                   'Summarize how this app is put together before changing it',
                   'Improve the main page and make it feel more polished',
-                ].map((s) => (
+                ]).map((s) => (
                   <button
                     key={s}
                     onClick={() => sendSuggestedPrompt(s)}
@@ -301,12 +344,17 @@ export const AIChat: React.FC<{
           <div style={styles.briefContext}>
             <div style={styles.briefContextHeader}>
               <Icon name="file" size={13} color="var(--studio-accent)" />
-              <span style={styles.briefContextTitle}>Brief: {brief.appName}</span>
+              <span style={styles.briefContextTitle}>{isGame ? 'Game brief' : 'Brief'} · {brief.appName}</span>
             </div>
             <p style={styles.briefContextDesc}>{brief.description}</p>
             <div style={styles.briefTags}>
-              <span style={styles.briefTag}>{brief.target}</span>
-              <span style={styles.briefTag}>{brief.style}</span>
+              {isGame ? <>
+                <span style={styles.briefTag}>{files.has('game.ts') ? 'TypeScript' : 'JavaScript'}</span>
+                {files.has('backend/schema.sql') && <span style={styles.briefTag}>XDB SQLite</span>}
+              </> : <>
+                <span style={styles.briefTag}>{brief.target}</span>
+                <span style={styles.briefTag}>{brief.style}</span>
+              </>}
               {brief.authNeeded && <span style={styles.briefTag}>auth</span>}
               {brief.pages.map((p) => (
                 <span key={p} style={styles.briefTag}>{p}</span>
@@ -393,6 +441,19 @@ export const AIChat: React.FC<{
           </div>
         ))}
 
+        {isGame && agentState === 'idle' && lastRun?.status === 'finished' && !lastRun.reverted && (
+          <GamePlayerLink key={lastRun.id} runId={lastRun.id} files={files} />
+        )}
+        {isGame && messages.length === 1 && messages[0].role === 'assistant' && !messages[0].run && (
+          <div style={styles.suggestions}>
+            {gameSuggestions.map((prompt) => (
+              <button key={prompt} onClick={() => sendSuggestedPrompt(prompt)} className="st-tap" style={styles.suggestionBtn}>
+                {prompt}
+              </button>
+            ))}
+          </div>
+        )}
+
         {agentState === 'building' && !messages.at(-1)?.run && (
           <div style={styles.typingIndicator}>
             <div style={styles.aiAvatar}>
@@ -425,7 +486,7 @@ export const AIChat: React.FC<{
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={waitingRun ? 'Answer the question above…' : blueprint ? 'Ask the AI to change your app…' : 'Describe the app you want to build…'}
+          placeholder={waitingRun ? 'Answer the question above…' : isGame ? 'Ask the agent to change your game…' : blueprint ? 'Ask the AI to change your app…' : 'Describe the app you want to build…'}
           style={styles.textarea}
           rows={Math.min(5, input.split('\n', 5).length)}
           disabled={agentState !== 'idle'}
@@ -470,6 +531,8 @@ export const AIChat: React.FC<{
 
 const styles: Record<string, React.CSSProperties> = {
   container: {
+    minWidth: 0,
+    overflowWrap: 'anywhere',
     display: 'flex',
     flexDirection: 'column',
     flex: 1,
@@ -606,6 +669,7 @@ const styles: Record<string, React.CSSProperties> = {
     width: '100%',
   },
   suggestionBtn: {
+    overflowWrap: 'anywhere',
     padding: '8px 12px',
     fontSize: 12.5,
     color: 'var(--studio-text-muted)',

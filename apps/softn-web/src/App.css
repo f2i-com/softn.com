@@ -29,6 +29,11 @@
 .softn-shell.softn-shell--playing {
   --softn-chrome-base: 3rem;
 }
+/* A classic app can load a global a:hover rule after the product bar. */
+.softn-shell .softn-bar-mark:is(:hover, :focus) {
+  color: var(--paper);
+  text-decoration: none;
+}
 .softn-shell-loading {
   animation: softn-shell-fade-in 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -65,6 +70,27 @@
 }
 .softn-chrome-peek:hover, .softn-chrome-peek:focus-visible { opacity: 1; color: var(--paper); }
 .softn-chrome-peek:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+.softn-chrome-peek span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: min(50vw, 20rem);
+}
+/* Game Studio puts Restart and Levels at top right. Dock the reveal
+   handle below the HUD, clear of the touch controls along the bottom. */
+.softn-chrome-peek[data-game] {
+  top: clamp(4.5rem, 32dvh, 10rem);
+  right: 0;
+  min-height: 2.75rem;
+  width: 2rem;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-right: 0;
+  border-radius: 10px 0 0 10px;
+  color: var(--paper);
+}
+.softn-chrome-peek[data-game] svg { width: 16px; height: 16px; transform: rotate(90deg); }
 /* With the bar folded, the corner tab sits over the top of the tab — which
    is where a pending permission bar is, and it covered the end of the
    sentence saying what the app wants. The bar steps down below it. */

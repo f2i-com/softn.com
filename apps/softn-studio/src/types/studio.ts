@@ -47,6 +47,10 @@ export interface ProjectBrief {
   style: VisualStyle;
   /** Container format (`'container'` for v2 HTML/CSS/JS/TS web containers, `'ui'` for v1 SoftN templates). */
   appFormat?: StudioAppFormat;
+  /** A Game Studio scene uses the same v2 Web Container file format. */
+  gameStudio?: boolean;
+  /** Initial Game Studio scene. Existing briefs start from the coin arena. */
+  gameTemplate?: 'arena' | 'grove';
   /** Optional embedded sandboxed backend runtime for v2 Web App Containers (runs locally in ZIPP WASM and hosted in ZIPP safe-sandbox). */
   containerBackend?: ContainerBackendRuntime;
   /**

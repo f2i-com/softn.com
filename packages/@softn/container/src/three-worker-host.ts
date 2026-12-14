@@ -3,7 +3,7 @@
  *
  * Lazily loads SoftN's external `/runtime/vendor/three.js` directly in Native V8
  * inside the isolated `container-worker.js` Web Worker (zero host DOM/cookie access),
- * renders onto a hardware-accelerated `OffscreenCanvas` WebGL2 context, and transfers
+ * renders onto an OffscreenCanvas using WebGPU or WebGL 2, and transfers
  * finished frames zero-copy via `OffscreenCanvas.transferToImageBitmap()` -> host
  * `ImageBitmapRenderingContext.transferFromImageBitmap()`.
  *
@@ -13,6 +13,12 @@
 
 import { base64ToBytes, bytesToBase64, canvasSide } from './worker-gpu-utils';
 import type { WebGLExecResolvers, WebGLFramePayload } from './webgl-worker-host';
+import { GltfPlayback } from './gltf-playback';
+import { SceneColorPass } from './scene-color';
+import { validEnvironment } from './studio-sky';
+import { validLens } from './lens';
+import type { StudioGPU } from './studio-webgpu';
+import { clothPacket } from './webgpu-physics-data';
 
 export interface ThreeFrameResolvers extends WebGLExecResolvers {
   /** Read a bundled file (e.g. `.glb`, `.gltf`, or sibling `.bin`/image) strictly from the sandboxed archive. */
@@ -27,7 +33,7 @@ type GltfLoaderModule = {
     parse: (
       data: ArrayBuffer | string,
       path: string,
-      onLoad: (gltf: { scene: import('three').Group }) => void,
+      onLoad: (gltf: { scene: import('three').Group; animations?: import('three').AnimationClip[] }) => void,
       onError?: (err: unknown) => void
     ) => void;
   };
@@ -82,6 +88,12 @@ interface NativeThreeRendererEntry {
   canvasId: number;
   canvas: OffscreenCanvas;
   renderer: import('three').WebGLRenderer;
+  gpu?:StudioGPU;
+  cloth?:Set<number>;
+  fallback?:string;
+  asyncDirty?:()=>void;
+  antialias?:boolean;
+  sceneColor?: SceneColorPass;
   objects: Map<number, import('three').Object3D>;
   geometries: Map<number, import('three').BufferGeometry>;
   materials: Map<number, import('three').Material>;
@@ -92,6 +104,7 @@ interface NativeThreeRendererEntry {
   allocatedBytes: number;
   dirty: boolean;
   disposed?: boolean;
+  gltfDrawPending?: boolean;
   lastRender?: { sceneId: number; cameraId: number };
 }
 
@@ -148,6 +161,9 @@ function disposeMaterialWithTextures(mat: unknown, forceShared = false): void {
 
 function disposeObjectTree(root: import('three').Object3D, forceShared = false): void {
   root.traverse((node) => {
+    if ((node as import('three').SkinnedMesh).isSkinnedMesh) {
+      (node as import('three').SkinnedMesh).skeleton?.dispose();
+    }
     const m = node as {
       geometry?: { userData?: Record<string, unknown>; dispose?: () => void };
       material?: unknown | unknown[];
@@ -266,13 +282,50 @@ function decodeUniformValue(
 }
 
 export class ThreeWorkerHost {
+  constructor(private readonly loadGPU=()=>import('./studio-webgpu')) {}
   private THREE: ThreeNamespace | null = null;
   private loadPromise: Promise<ThreeNamespace | null> | null = null;
   private runtimeBase = '/runtime/';
   private gltfModulePromise: Promise<GltfLoaderModule | null> | null = null;
   private readonly gltfTemplateCache = new Map<string, Promise<import('three').Object3D | null>>();
+  private readonly playback = new WeakMap<import('three').Object3D, GltfPlayback>();
   private readonly renderers = new Map<number, NativeThreeRendererEntry>();
   private nextRendererId = 1;
+  private prepared?:StudioGPU;
+  private generation=0;
+  private fallback?:string;
+
+  private async prepare(config:string) {
+    if(config.length>256)return;
+    // Older games include planar/lens compatibility hints for effects now
+    // supported on WebGPU. Only an explicit renderer preference opts out.
+    const {api,post}=JSON.parse(config);
+    if(api!=='auto')return;
+    if(typeof navigator==='undefined' || !navigator.gpu){
+      this.fallback='WebGPU unavailable';
+      return;
+    }
+    const version=this.generation;
+    let expired=false;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const setup=this.loadGPU().then(mod=>
+      mod.prepareStudioGPU(this.runtimeBase+'vendor/three-webgpu.js',post===true)).then(gpu=>{
+        if(expired || version!==this.generation)gpu.dispose();
+        else this.prepared=gpu;
+      });
+    try {
+      await Promise.race([setup,new Promise<void>(resolve=>{
+        timer=setTimeout(()=>{expired=true;this.fallback='WebGPU startup timed out';resolve();},4500);
+      })]);
+    } catch(error){
+      this.fallback=error instanceof Error && error.message==='No WebGPU adapter' ? error.message : 'WebGPU initialization failed';
+    } finally {clearTimeout(timer);}
+  }
+
+  rendererInfo(id:number) {
+    const entry=this.renderers.get(id);
+    return entry ? {backend:entry.gpu?'webgpu':'webgl2',fallback:entry.fallback ?? ''} : null;
+  }
 
   isLoaded(): boolean {
     return this.THREE !== null;
@@ -282,15 +335,17 @@ export class ThreeWorkerHost {
     return this.renderers.size > 0;
   }
 
-  async ensureLoaded(runtimeUrl: string): Promise<boolean> {
+  async ensureLoaded(runtimeUrl: string,studioConfig?:string): Promise<boolean> {
     if (this.THREE) return true;
     if (typeof OffscreenCanvas !== 'function') return false;
     if (!this.loadPromise) {
       const base = (runtimeUrl || '/runtime/').replace(/\/?$/, '/');
       this.runtimeBase = base;
       const url = `${base}vendor/three.js`;
-      this.loadPromise = (import(/* @vite-ignore */ url) as Promise<ThreeNamespace>)
-        .then((mod) => {
+      this.loadPromise = Promise.all([
+        import(/* @vite-ignore */ url) as Promise<ThreeNamespace>,
+        studioConfig && this.prepare(studioConfig).catch(()=>undefined),
+      ]).then(([mod]) => {
           this.THREE = mod;
           return mod;
         })
@@ -330,6 +385,8 @@ export class ThreeWorkerHost {
   ): void {
     const cleanSrc = rawSrc.replace(/^\.\/+/, '').replace(/^\/+/, '');
     if (!cleanSrc || !resolvers?.getArchiveBytes) return;
+    const playback = new GltfPlayback();
+    this.playback.set(holder, playback);
 
     let templatePromise = this.gltfTemplateCache.get(cleanSrc);
     if (!templatePromise) {
@@ -371,7 +428,10 @@ export class ThreeWorkerHost {
               baseDir,
               (gltf) => {
                 const scene = gltf?.scene ?? null;
-                if (scene) markSharedTemplateTree(scene);
+                if (scene) {
+                  scene.animations = gltf.animations ?? [];
+                  markSharedTemplateTree(scene);
+                }
                 resolve(scene);
               },
               () => resolve(null)
@@ -393,17 +453,31 @@ export class ThreeWorkerHost {
     }
 
     void templatePromise.then((template) => {
-      if (!template || entry.disposed) return;
+      if (!template || entry.disposed || entry.objects.get(holder.userData.__snId) !== holder) return;
       try {
-        holder.add(template.clone(true));
-        if (entry.lastRender) {
-          const sc = entry.objects.get(entry.lastRender.sceneId) as import('three').Scene | undefined;
-          const cam = entry.objects.get(entry.lastRender.cameraId) as import('three').Camera | undefined;
-          if (sc && cam) {
-            entry.renderer.render(sc, cam);
-            entry.dirty = true;
-            resolvers.onAsyncDirty?.();
+        const instance = playback.instantiate(THREE, template);
+        instance.traverse(child => {
+          if ((child as import('three').Mesh).isMesh) {
+            child.castShadow ||= holder.castShadow;
+            child.receiveShadow ||= holder.receiveShadow;
           }
+        });
+        holder.add(instance);
+        // Repeated instances resolve from one template promise. Batch their
+        // first frame instead of redrawing the entire scene once per actor.
+        if (entry.lastRender && !entry.gltfDrawPending) {
+          entry.gltfDrawPending=true;
+          void Promise.resolve().then(()=>{
+            entry.gltfDrawPending=false;
+            if(entry.disposed || !entry.lastRender)return;
+            const sc=entry.objects.get(entry.lastRender.sceneId) as import('three').Scene | undefined;
+            const cam=entry.objects.get(entry.lastRender.cameraId) as import('three').Camera | undefined;
+            if(sc && cam) {
+              this.draw(entry,sc,cam);
+              entry.dirty=true;
+              resolvers.onAsyncDirty?.();
+            }
+          }).catch(()=>undefined);
         }
       } catch {
         // ignore clone/render errors on disposed entries
@@ -426,13 +500,16 @@ export class ThreeWorkerHost {
 
     let canvas: OffscreenCanvas;
     let renderer: import('three').WebGLRenderer;
+    const gpu=this.prepared?.healthy ? this.prepared : undefined;
+    if(!gpu && this.prepared)this.prepared.dispose();
+    this.prepared=undefined;
     try {
-      canvas = new OffscreenCanvas(w, h);
+      canvas = gpu?.canvas ?? new OffscreenCanvas(w, h);
       // Defensive stub for any Three.js path that inspects canvas.style
       if (!('style' in canvas)) {
         Object.defineProperty(canvas, 'style', { value: {}, writable: true, configurable: true });
       }
-      renderer = new THREE.WebGLRenderer({
+      renderer = gpu?.controls ?? new THREE.WebGLRenderer({
         canvas: canvas as unknown as HTMLCanvasElement,
         antialias: opts?.antialias !== undefined ? Boolean(opts.antialias) : true,
         alpha: opts?.alpha !== undefined ? Boolean(opts.alpha) : false,
@@ -447,6 +524,11 @@ export class ThreeWorkerHost {
       });
       renderer.setSize(w, h, false);
     } catch {
+      if(gpu){
+        gpu.dispose();
+        this.fallback='WebGPU resize failed';
+        return this.init(canvasId,width,height,opts);
+      }
       return null;
     }
 
@@ -456,6 +538,9 @@ export class ThreeWorkerHost {
       canvasId: Number.isInteger(canvasId) && canvasId > 0 ? canvasId : 0,
       canvas,
       renderer,
+      gpu,
+      fallback:gpu?undefined:this.fallback,
+      antialias:opts?.antialias!==false,
       objects: new Map(),
       geometries: new Map(),
       materials: new Map(),
@@ -466,9 +551,14 @@ export class ThreeWorkerHost {
     };
     this.renderers.set(rendererId, entry);
 
+    if(gpu) {
+      gpu.onFailure=reason=>this.recover(entry,reason);
+      return {rendererId,backend:'webgpu',software:gpu.software,isWebGL2:false,maxTextureSize:4096,precision:'highp'};
+    }
     const gl = renderer.getContext();
     return {
       rendererId,
+      backend:'webgl2',fallback:entry.fallback,
       isWebGL2: renderer.capabilities.isWebGL2,
       maxTextureSize: renderer.capabilities.maxTextureSize,
       maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
@@ -487,6 +577,7 @@ export class ThreeWorkerHost {
     const THREE = this.THREE;
     const entry = this.renderers.get(rendererId);
     if (!THREE || !entry) return false;
+    if(entry.gpu)entry.asyncDirty=resolvers?.onAsyncDirty;
 
     let f32: Float32Array | null = null;
     if (f32B64 && f32B64.length > 0 && Math.ceil((f32B64.length * 3) / 4) <= MAX_UPLOAD_BYTES) {
@@ -549,6 +640,28 @@ export class ThreeWorkerHost {
             this.applyTextureOp(THREE, entry, Number(op[1]), (op[2] ?? {}) as Record<string, unknown>, resolvers);
             break;
           }
+          case 'cloth': {
+            if(!entry.gpu)break;
+            const id=Number(op[1]), object=entry.objects.get(id) as import('three').Mesh|undefined;
+            if(!object?.isMesh || (object as import('three').InstancedMesh).isInstancedMesh)break;
+            const packet=clothPacket(op[2],op[3],object.userData.softnCloth);
+            const key='cloth-config:'+id;
+            if(!packet) {
+              delete object.userData.softnCloth;
+              entry.cloth?.delete(id);
+              this.releaseResourceBytes(entry,key);
+              break;
+            }
+            const {points,links,triangles,slots}=packet.topology, f=packet.frame;
+            const bytes=1024+8*(points.length+links.length+triangles.length+slots.length+
+              f.params.length+f.solids.length+f.pins.length+f.kicks.length);
+            if(!this.trackResourceBytes(entry,key,bytes))this.switchToGL(entry,'Cloth memory limit');
+            else {
+              (entry.cloth??=new Set()).add(id);
+              object.userData.softnCloth=packet;
+            }
+            break;
+          }
           case 'geo': {
             this.applyGeometryOp(THREE, entry, Number(op[1]), (op[2] ?? {}) as Record<string, unknown>);
             break;
@@ -576,10 +689,40 @@ export class ThreeWorkerHost {
             this.applyObjectOp(THREE, entry, Number(op[1]), String(op[2]), (op[3] ?? {}) as Record<string, unknown>, resolvers);
             break;
           }
+          case 'gp':
+          case 'gd': {
+            const holder=entry.objects.get(Number(op[1]));
+            const player=holder && this.playback.get(holder);
+            if(op[0]==='gd')player?.setDetail(op[2]);
+            else player?.patch(op[2],op[3]);
+            break;
+          }
+          case 'ga': {
+            const holder = entry.objects.get(Number(op[1]));
+            if (holder) this.playback.get(holder)?.sample(op[2], op[3], op[4]);
+            break;
+          }
           case 'scene': {
             const sc = entry.objects.get(Number(op[1])) as import('three').Scene | undefined;
             const spec = (op[2] ?? {}) as Record<string, unknown>;
             if (sc && sc.isScene) {
+              sc.userData.softnFast=spec.fast===true;
+              if (typeof spec.ao === 'number' && Number.isFinite(spec.ao)) sc.userData.softnOcclusion=Math.min(2,Math.max(0,spec.ao));
+              if (Number.isInteger(spec.mirrors)) sc.userData.softnReflectionPlanes=spec.mirrors;
+              if ('sky' in spec) {
+                let sky=spec.sky as Record<string,unknown> | null;
+                if (sky?.preset==='custom' && sky.rgbe==='') {
+                  const bytes=resolvers?.getArchiveBytes?.('environment.rgbe');
+                  if (bytes?.byteLength===699052) sky={...sky,rgbe:new TextDecoder().decode(bytes)};
+                }
+                sc.userData.softnEnvironment=validEnvironment(sky) ? sky : undefined;
+              }
+              sc.userData.softnLens=validLens(spec.lens) ? spec.lens : undefined;
+              if (sc.userData.softnEnvironment || sc.userData.softnOcclusion || sc.userData.softnLens) this.ensureScenePass(THREE,entry);
+              if (typeof spec.bloom === 'number' && Number.isFinite(spec.bloom)) {
+                sc.userData.softnBloom = Math.min(2,Math.max(0,spec.bloom));
+                if (sc.userData.softnBloom > 0) this.ensureScenePass(THREE,entry);
+              }
               if ('bg' in spec) {
                 const bg = spec.bg as Record<string, unknown> | null;
                 if (!bg) sc.background = null;
@@ -706,7 +849,28 @@ export class ThreeWorkerHost {
             const id = Number(op[1]);
             const inst = entry.objects.get(id) as import('three').InstancedMesh | undefined;
             if (!inst || !inst.isInstancedMesh) break;
-            if (typeof op[3] === 'string' && op[3].length > 0) {
+            const previousCount = inst.count;
+            if (Array.isArray(op[3])) {
+              // Validate every span before changing any retained matrix.
+              const spans = op[3], target = inst.instanceMatrix.array;
+              let offset = spans[0];
+              if (!f32 || spans.length < 3 || spans.length > 129 || spans.length % 2 !== 1 ||
+                  !Number.isInteger(offset) || offset < 0) break;
+              let length = 0;
+              for (let j = 1; j < spans.length; j += 2) {
+                const start = spans[j], count = spans[j+1];
+                if (!Number.isInteger(start) || !Number.isInteger(count) ||
+                    start < 0 || count <= 0 || start + count > target.length) { length = Infinity; break; }
+                length += count;
+              }
+              if (length > 65536 || offset + length > f32.length) break;
+              for (let j = 1; j < spans.length; j += 2) {
+                const end = offset + spans[j+1];
+                target.set(f32.subarray(offset, end), spans[j]);
+                offset = end;
+              }
+              inst.instanceMatrix.needsUpdate = true;
+            } else if (typeof op[3] === 'string' && op[3].length > 0) {
               const estBytes = estimateBase64Bytes(op[3]);
               if (estBytes > MAX_UPLOAD_BYTES || !this.trackResourceBytes(entry, `im-mat:${id}`, estBytes)) break;
               const arr = decodeTypedArray('f32', op[3]) as Float32Array;
@@ -743,7 +907,10 @@ export class ThreeWorkerHost {
               }
             }
             try {
-              inst.computeBoundingSphere();
+              if (previousCount !== inst.count || op[3]) {
+                inst.boundingBox = null;
+                inst.computeBoundingSphere();
+              }
             } catch {
               // ignore degenerate instance matrices
             }
@@ -766,12 +933,16 @@ export class ThreeWorkerHost {
             } else if (kind === 'obj') {
               const o = entry.objects.get(id);
               o?.parent?.remove(o);
+              (o as import('three').Light | undefined)?.shadow?.dispose();
+              if ((o as import('three').InstancedMesh | undefined)?.isInstancedMesh) (o as import('three').InstancedMesh).dispose();
               if (o && (o.userData as Record<string, unknown> | undefined)?.__softnGltf) {
                 disposeObjectTree(o);
               }
               entry.objects.delete(id);
               this.releaseResourceBytes(entry, `im-mat:${id}`);
               this.releaseResourceBytes(entry, `im-col:${id}`);
+              this.releaseResourceBytes(entry,'cloth-config:'+id);
+              entry.cloth?.delete(id);
             }
             break;
           }
@@ -782,7 +953,7 @@ export class ThreeWorkerHost {
             const cam = entry.objects.get(camId) as import('three').Camera | undefined;
             if (sc && cam) {
               entry.lastRender = { sceneId: scId, cameraId: camId };
-              entry.renderer.render(sc, cam);
+              this.draw(entry, sc, cam);
               entry.dirty = true;
             }
             break;
@@ -793,6 +964,91 @@ export class ThreeWorkerHost {
       }
     }
     return true;
+  }
+
+  private ensureScenePass(THREE: ThreeNamespace, entry: NativeThreeRendererEntry) {
+    entry.sceneColor ??= new SceneColorPass(THREE,
+      bytes => this.trackResourceBytes(entry,'scene-color',bytes),
+      bytes => this.trackResourceBytes(entry,'bloom',bytes),
+      bytes => this.trackResourceBytes(entry,'water-mirror',bytes),
+      bytes => this.trackResourceBytes(entry,'studio-sky',bytes));
+  }
+
+  private draw(entry: NativeThreeRendererEntry, scene: import('three').Scene, camera: import('three').Camera) {
+    if(entry.gpu) {
+      let reason:string|undefined;
+      try {
+        scene.userData.softnHasCloth=!!entry.cloth?.size;
+        reason=entry.gpu.render(scene,camera,(key,bytes)=>this.trackResourceBytes(entry,key,bytes));
+        if(!reason)return;
+      } catch(error) {
+        console.warn('SoftN WebGPU draw failed',error);
+        reason='WebGPU drawing failed';
+      }
+      this.switchToGL(entry,reason);
+    }
+    if (entry.sceneColor) entry.sceneColor.render(entry.renderer, scene, camera);
+    else entry.renderer.render(scene, camera);
+  }
+
+  /** A canvas cannot change its context type. Replace only the worker surface.
+   * The mirrored scene, live actors, decoded assets and input remain intact. */
+  private switchToGL(entry:NativeThreeRendererEntry,reason:string) {
+    const gpu=entry.gpu,three=this.THREE;
+    if(!gpu || !three)return;
+    const old=entry.renderer, size=old.getSize(new three.Vector2());
+    const canvas=new OffscreenCanvas(entry.canvas.width,entry.canvas.height);
+    const next=new three.WebGLRenderer({canvas:canvas as unknown as HTMLCanvasElement,alpha:true,antialias:entry.antialias});
+    next.setPixelRatio(old.getPixelRatio());
+    next.setSize(size.x,size.y,false);
+    next.setClearColor(old.getClearColor(new three.Color()),old.getClearAlpha());
+    next.outputColorSpace=old.outputColorSpace;
+    next.toneMapping=old.toneMapping;
+    next.toneMappingExposure=old.toneMappingExposure;
+    next.autoClear=old.autoClear;
+    next.shadowMap.enabled=old.shadowMap.enabled;
+    next.shadowMap.type=old.shadowMap.type;
+    entry.renderer=next;
+    entry.canvas=canvas;
+    entry.gpu=undefined;
+    entry.cloth?.clear();
+    entry.fallback=reason;
+    for(const obj of entry.objects.values()) {
+      if(obj.userData.softnCloth) {
+        delete obj.userData.softnCloth;
+        this.releaseResourceBytes(entry,'cloth-config:'+obj.userData.__snId);
+      }
+      const camera=obj as import('three').PerspectiveCamera;
+      if(camera.isCamera) {
+        camera.coordinateSystem=three.WebGLCoordinateSystem;
+        camera.updateProjectionMatrix?.();
+      }
+      const light=obj as import('three').DirectionalLight;
+      if(light.shadow) {
+        light.shadow.dispose();
+        light.shadow.map=null;
+        light.shadow.camera.coordinateSystem=three.WebGLCoordinateSystem;
+        light.shadow.camera.updateProjectionMatrix();
+      }
+    }
+    try {gpu.dispose();}catch{/* Lost device. */}
+    this.releaseResourceBytes(entry,'gpu-post');
+    this.releaseResourceBytes(entry,'studio-sky');
+  }
+
+  private recover(entry:NativeThreeRendererEntry,reason:string) {
+    if(!entry.gpu || entry.disposed)return;
+    try {
+      this.switchToGL(entry,reason);
+      if(!entry.lastRender)return;
+      const scene=entry.objects.get(entry.lastRender.sceneId) as import('three').Scene | undefined;
+      const cam=entry.objects.get(entry.lastRender.cameraId) as import('three').Camera | undefined;
+      if(scene && cam){
+        this.draw(entry,scene,cam);
+        entry.dirty=true;
+        entry.asyncDirty?.();
+      }
+    } catch(error) {console.warn('SoftN graphics recovery failed',error);}
   }
 
   private trackResourceBytes(entry: NativeThreeRendererEntry, key: string, nextBytes: number): boolean {
@@ -944,11 +1200,27 @@ export class ThreeWorkerHost {
         if (BLOCKED_THREE_KEYS.has(name)) continue;
         if (!aSpec || typeof aSpec.b64 !== 'string') continue;
         const estBytes = estimateBase64Bytes(aSpec.b64);
-        if (estBytes > MAX_UPLOAD_BYTES || !this.trackResourceBytes(entry, `geo:${id}:attr:${name}`, estBytes)) continue;
-        const arr = decodeTypedArray(String(aSpec.tc || 'f32'), aSpec.b64);
-        if (!this.trackResourceBytes(entry, `geo:${id}:attr:${name}`, arr.byteLength)) continue;
+        if (estBytes > MAX_UPLOAD_BYTES) continue;
         const itemSize = Number(aSpec.s) || 3;
-        const normalized = Boolean(aSpec.n);
+        const tc=String(aSpec.tc || 'f32');
+        // A packed normal can have three bytes per vertex. WebGPU strides
+        // must be aligned to four bytes. Keep the original packed VFS and
+        // wire representation and charge the expanded buffer before upload.
+        const width=tc==='i16'||tc==='u16'?2:tc==='f32'||tc==='u32'||tc==='i32'?4:1;
+        const expand=!!entry.gpu && (width*itemSize)%4!==0;
+        const bytes=expand?estBytes*4/width:estBytes;
+        const key=`geo:${id}:attr:${name}`;
+        if(bytes>MAX_UPLOAD_BYTES || !this.trackResourceBytes(entry,key,bytes))continue;
+        let arr = decodeTypedArray(tc, aSpec.b64);
+        let normalized = Boolean(aSpec.n);
+        if(expand) {
+          const signed=tc==='i8' || tc==='i16';
+          const max=(2**(width*8-Number(signed)))-1;
+          arr=normalized ? Float32Array.from(arr,v=>Math.max(-1,v/max))
+            : signed ? Int32Array.from(arr) : Uint32Array.from(arr);
+          normalized=false;
+        }
+        if (!this.trackResourceBytes(entry,key,arr.byteLength)) continue;
         if (aSpec.inst) {
           geo.setAttribute(name, new THREE.InstancedBufferAttribute(arr, itemSize, normalized, Number(aSpec.mpa) || 1));
         } else {
@@ -1096,6 +1368,9 @@ export class ThreeWorkerHost {
           cleanDefines[dk] = dv;
         }
         sm.defines = cleanDefines;
+        if (cleanDefines.SOFTN_SCENE_COLOR === 1 || cleanDefines.SOFTN_WATER === 1 || cleanDefines.SOFTN_MIRROR_AXIS) {
+          this.ensureScenePass(THREE,entry);
+        }
         recompile = true;
       }
       if (spec.extensions && typeof spec.extensions === 'object' && !Array.isArray(spec.extensions)) {
@@ -1119,6 +1394,18 @@ export class ThreeWorkerHost {
           }
         }
         sm.uniforms = nextUniforms;
+      }
+      if (sm.defines?.SOFTN_SCENE_LIGHTS === 1) {
+        if (!sm.userData.softnLights) {
+          Object.assign(sm.uniforms,THREE.UniformsUtils.merge([THREE.UniformsLib.lights,THREE.UniformsLib.fog]));
+          sm.userData.softnLights = true;
+          recompile = true;
+        }
+        sm.lights = sm.fog = true;
+      } else if (sm.userData.softnLights) {
+        sm.lights = sm.fog = false;
+        delete sm.userData.softnLights;
+        recompile = true;
       }
       if (recompile) sm.needsUpdate = true;
     } else if (spec.needsUpdate || shaderPropsChanged) {
@@ -1177,18 +1464,24 @@ export class ThreeWorkerHost {
           break;
         }
         case 'Points': {
-          obj = new THREE.Points(entry.geometries.get(Number(spec.geo)), this.resolveMaterial(entry, spec.mat));
+          const points = new THREE.Points(entry.geometries.get(Number(spec.geo)), this.resolveMaterial(entry, spec.mat));
+          // Procedural particles use gl_VertexID, with no CPU positions to raycast.
+          const raycast = points.raycast;
+          points.raycast = function(raycaster, hits) {
+            if (this.geometry.attributes.position) raycast.call(this, raycaster, hits);
+          };
+          obj = points;
           break;
         }
         case 'Sprite': {
           obj = new THREE.Sprite(this.resolveMaterial(entry, spec.mat) as import('three').SpriteMaterial);
           break;
         }
-        case 'AmbientLight': obj = new THREE.AmbientLight(); break;
-        case 'HemisphereLight': obj = new THREE.HemisphereLight(); break;
-        case 'DirectionalLight': obj = new THREE.DirectionalLight(); break;
-        case 'PointLight': obj = new THREE.PointLight(); break;
-        case 'SpotLight': obj = new THREE.SpotLight(); break;
+        case 'AmbientLight': obj = new (entry.gpu?.lights ?? THREE).AmbientLight(); break;
+        case 'HemisphereLight': obj = new (entry.gpu?.lights ?? THREE).HemisphereLight(); break;
+        case 'DirectionalLight': obj = new (entry.gpu?.lights ?? THREE).DirectionalLight(); break;
+        case 'PointLight': obj = new (entry.gpu?.lights ?? THREE).PointLight(); break;
+        case 'SpotLight': obj = new (entry.gpu?.lights ?? THREE).SpotLight(); break;
         case 'PerspectiveCamera': {
           const far = Number(spec.far) || 2000;
           const near = safePerspectiveNear(Number(spec.near) || 0.1, far);
@@ -1265,9 +1558,12 @@ export class ThreeWorkerHost {
       if (spec.shadow && typeof spec.shadow === 'object' && 'shadow' in obj && (obj as import('three').DirectionalLight).shadow) {
         const sh = (obj as import('three').DirectionalLight).shadow;
         const sSpec = spec.shadow as Record<string, unknown>;
-        if (Array.isArray(sSpec.mapSize)) {
-          const mw = Math.max(64, Math.min(2048, Number(sSpec.mapSize[0]) || 512));
-          const mh = Math.max(64, Math.min(2048, Number(sSpec.mapSize[1]) || 512));
+        // Three r170 shadow nodes retain references to their original depth view.
+        // Keep a live WebGPU shadow target stable as play resolution changes.
+        if (Array.isArray(sSpec.mapSize) && !(entry.gpu && sh.map)) {
+          const limit=entry.gpu?.software?512:2048;
+          const mw = Math.max(64, Math.min(limit, Number(sSpec.mapSize[0]) || 512));
+          const mh = Math.max(64, Math.min(limit, Number(sSpec.mapSize[1]) || 512));
           if (sh.mapSize.width !== mw || sh.mapSize.height !== mh) {
             sh.mapSize.set(mw, mh);
             if (sh.map) {
@@ -1427,6 +1723,9 @@ export class ThreeWorkerHost {
   }
 
   disposeAll(): void {
+    this.generation++;
+    this.prepared?.dispose();
+    this.prepared=undefined;
     for (const entry of this.renderers.values()) {
       this.releaseEntry(entry);
     }
@@ -1439,6 +1738,7 @@ export class ThreeWorkerHost {
 
   private releaseEntry(entry: NativeThreeRendererEntry): void {
     entry.disposed = true;
+    entry.sceneColor?.dispose();
     for (const g of entry.geometries.values()) {
       try { g.dispose(); } catch { /* ignore */ }
     }
@@ -1451,14 +1751,20 @@ export class ThreeWorkerHost {
     entry.geometries.clear();
     entry.materials.clear();
     entry.textures.clear();
+    for (const obj of entry.objects.values()) {
+      (obj as import('three').Light).shadow?.dispose();
+      if ((obj as import('three').InstancedMesh).isInstancedMesh) (obj as import('three').InstancedMesh).dispose();
+      if (this.playback.has(obj)) disposeObjectTree(obj);
+    }
     entry.objects.clear();
     try {
-      entry.renderer.dispose();
+      if(entry.gpu)entry.gpu.dispose();
+      else entry.renderer.dispose();
     } catch {
       // ignore
     }
     try {
-      entry.renderer.getContext()?.getExtension('WEBGL_lose_context')?.loseContext();
+      if(!entry.gpu)entry.renderer.getContext()?.getExtension('WEBGL_lose_context')?.loseContext();
     } catch {
       // ignore
     }

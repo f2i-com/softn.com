@@ -166,7 +166,7 @@ export function MediaView({ path, content }: MediaViewProps): React.ReactElement
       <div className="st-media-empty" role="status">
         <Icon name="file" size={28} />
         <strong>No preview for this file type</strong>
-        Studio can show images, audio, video, fonts, PDFs and text. This file is kept in the bundle as it is; download it to open it elsewhere.
+        Agent can show images, audio, video, fonts, PDFs and text. This file is kept in the bundle as it is; download it to open it elsewhere.
       </div>
     );
   }

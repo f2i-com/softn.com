@@ -444,7 +444,7 @@ body {
   white-space: nowrap;
 }
 
-@container bl-toolbar (max-width: 1040px) {
+@container bl-toolbar (max-width: 1220px) {
   .bl-tool[data-compact='1'] .bl-tool-label {
     position: absolute;
     width: 1px;
@@ -455,7 +455,7 @@ body {
   }
 }
 
-@container bl-toolbar (max-width: 900px) {
+@container bl-toolbar (max-width: 1120px) {
   .bl-tool[data-compact='2'] .bl-tool-label {
     position: absolute;
     width: 1px;
@@ -463,6 +463,83 @@ body {
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+}
+
+.bl-project-tools,
+.bl-tools-list {
+  display: contents;
+}
+
+.bl-tools-toggle,
+.bl-tools-caption {
+  display: none;
+}
+
+.bl-toolbar [data-tool='run'] {
+  flex: none;
+  min-height: 2rem;
+  margin-left: 0.25rem;
+  padding-inline: 0.75rem;
+}
+
+/* On phones and narrow tablets the project tools would squeeze the title
+ * down to one letter and push the last button onto a third row. */
+@container bl-toolbar (max-width: 850px) {
+  .bl-project-tools {
+    position: relative;
+    display: block;
+    z-index: 30;
+  }
+  .bl-tools-toggle {
+    display: inline-flex;
+  }
+  .bl-tools-caption {
+    display: inline;
+  }
+  .bl-tools-list {
+    display: none;
+    position: absolute;
+    top: calc(100% + 4px);
+    right: -5.25rem;
+    width: min(13.5rem, 85vw);
+    max-height: calc(100dvh - 12.5rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.375rem;
+    border: 1px solid var(--line);
+    background: var(--ink-2);
+    border-radius: var(--bl-radius);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 15%);
+  }
+  .bl-tools-toggle[aria-expanded='true'] + .bl-tools-list {
+    display: grid;
+  }
+  .bl-toolbar .bl-tools-list .bl-tool {
+    gap: 0.75rem;
+    justify-content: flex-start;
+    color: var(--paper);
+    min-height: 2.75rem;
+  }
+  .bl-toolbar .bl-tools-list .bl-tool .bl-tool-label {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+}
+
+@container bl-toolbar (min-width: 851px) and (max-width: 1024px) {
+  .bl-tool[data-compact='3'] .bl-tool-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .bl-toolbar > [data-tool='views'] > button {
+    padding-inline: 0.375rem;
   }
 }
 
@@ -1035,9 +1112,8 @@ body {
  * The toolbar on a phone or a narrow tablet. One row cannot hold it: at 390
  * pixels the row was 130 longer than the window, which is why the editor was
  * not offered there at all. It is two rows now, and nothing is dropped: the
- * project's name with New, Open, Save, Export and the shortcuts, every one
- * drawn without its word; then Undo and Redo beside the four views, which
- * share the row's width.
+ * project's name with project tools, Save, Export and Run, then Undo and
+ * Redo beside the four views, which share the row's width.
  */
 @container bl-shell (max-width: 899px) {
   .bl-toolbar {
@@ -1495,6 +1571,10 @@ body {
   .bl-toolbar .bl-tool {
     min-width: 2.75rem;
     justify-content: center;
+  }
+
+  .bl-toolbar [data-tool='run'] {
+    min-height: 2.75rem;
   }
 }
 

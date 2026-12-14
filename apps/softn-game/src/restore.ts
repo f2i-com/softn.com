@@ -1,0 +1,128 @@
+import { openBundleArchive } from '@softn/bundle-format';
+import { cellPath, levelIdPattern, validateProject, type GameNode, type GameProject } from '@softn/game';
+import { embeddedLevel } from './bundle';
+
+type Content = string | Uint8Array;
+export type ProjectFiles = ReadonlyMap<string, { content: Content }>;
+type Reader = { has(path: string): boolean; read(path: string): Content | undefined };
+type EditorNode = Pick<GameNode, 'id' | 'prefab' | 'modifiers' | 'rig'> & {
+  graph?: NonNullable<GameNode['shader']>['graph'];
+};
+
+// Import only data. Never load another project's HTML, launcher or SDK into
+// the editor. A new play session uses our own SDK inside the ZIPP worker.
+function restore(files: Reader): GameProject {
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let remaining = 96 * 1024 * 1024;
+  function read(path: string) {
+    const value = files.read(path);
+    if (value === undefined) throw new Error('Missing game file ' + path);
+    if ((remaining -= value.length) < 0) throw new Error('Game Studio project exceeds the import limit.');
+    return value;
+  }
+  function text(path: string) {
+    const value = read(path);
+    return typeof value === 'string' ? value : decoder.decode(value);
+  }
+  function json(path: string) {
+    const source = text(path);
+    try { return JSON.parse(source); }
+    catch { throw new Error('Check the JSON in ' + path + '.'); }
+  }
+  const manifest = json('manifest.json');
+  if (manifest?.engine !== 2 || !files.has('scene.json') || !files.has('sdk.js') ||
+      files.has('game.js') === files.has('game.ts')) {
+    throw new Error('Choose a SoftN Game Studio game with one game.js or game.ts file.');
+  }
+  const project: GameProject = json('scene.json');
+  if (!Array.isArray(project?.nodes) || project.backend !== undefined || project.levels !== undefined) {
+    throw new Error('Check scene.json. Backend and level files must be separate.');
+  }
+  project.language = files.has('game.ts') ? 'ts' : 'js';
+  project.code = text('game.' + project.language);
+  if (manifest.backend) {
+    const { entry, runtime } = manifest.backend;
+    const language = runtime === 'typescript' ? 'ts' : 'js';
+    if (!['javascript', 'typescript'].includes(runtime) || entry !== 'backend/index.' + language ||
+        !manifest.databases?.some?.((db: {name: string; seedSql: string}) =>
+          db.name === 'game' && db.seedSql === 'backend/schema.sql')) {
+      throw new Error('Open this custom backend in Agent’s file editor. Game Studio supports its JS/TS handler and game.db schema.');
+    }
+    project.backend = { language, code: text(entry), schema: text('backend/schema.sql') };
+  }
+  if (files.has('studio-levels.json')) {
+    const links = json('studio-levels.json');
+    if (links?.version !== 1 || !Array.isArray(links.levels) || links.levels.length > 24) {
+      throw new Error('Invalid Game Studio level list.');
+    }
+    project.levelMenu = links.menu;
+    project.levels = links.levels.map(({ id, name, url, sha256 }: Record<string, string>) => {
+      if (typeof id !== 'string' || !levelIdPattern.test(id)) throw new Error('Invalid level ID.');
+      if (url !== undefined) return { id, name, url, sha256 };
+      const bytes = read('levels/' + id + '.softn');
+      if (!(bytes instanceof Uint8Array)) throw new Error('Expected a binary embedded level.');
+      return { ...embeddedLevel(id, bytes), name };
+    });
+  }
+  if (project.worldCells !== undefined) {
+    if (!Array.isArray(project.worldCells) || project.worldCells.length > 1024) throw new Error('Invalid world index.');
+    for (const cell of project.worldCells) {
+      if (!Number.isInteger(cell.x) || !Number.isInteger(cell.z) || !Array.isArray(cell.ids)) throw new Error('Invalid world cell.');
+      const nodes = json(cellPath(cell));
+      if (!Array.isArray(nodes) || nodes.length !== cell.ids.length || nodes.some((n, i) => n?.id !== cell.ids[i])) {
+        throw new Error('World cell does not match its index.');
+      }
+      project.nodes.push(...nodes);
+    }
+    delete project.worldCells;
+  }
+  if (project.environment?.rgbe === '') project.environment.rgbe = text('environment.rgbe');
+  const models = new Map<string, string>();
+  const byId = new Map(project.nodes.map(node => [node.id, node]));
+  for (const node of project.nodes) {
+    if (!node.model || node.model.source) continue;
+    const id = node.model.archiveId ?? node.id;
+    if (typeof id !== 'string' || !/^[\w-]{1,80}$/.test(id)) throw new Error('Invalid model ID.');
+    if (!models.has(id)) models.set(id, text('models/' + id + '.gltf'));
+    node.model.source = models.get(id)!;
+    delete node.model.archiveId;
+  }
+  if (files.has('studio-edit.json')) {
+    const data = json('studio-edit.json');
+    if (data?.version !== 1 || !Array.isArray(data.edits)) throw new Error('Invalid editor metadata.');
+    project.prefabs = data.prefabs;
+    for (const { id, modifiers, rig, prefab, graph } of data.edits as EditorNode[]) {
+      const node = byId.get(id);
+      if (!node) continue;
+      if (modifiers) node.modifiers = modifiers;
+      if (rig) node.rig = rig;
+      if (prefab) node.prefab = prefab;
+      if (graph && node.shader) node.shader.graph = graph;
+    }
+    if (Array.isArray(data.order)) {
+      const order = new Map<string, number>(data.order.map((id: string, i: number) => [id, i]));
+      project.nodes.sort((a,b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
+    }
+  }
+  return validateProject(project);
+}
+
+export function projectFromFiles(files: ProjectFiles) {
+  return restore({ has: path => files.has(path), read: path => files.get(path)?.content });
+}
+
+export function parseGameProject(bytes: Uint8Array): GameProject {
+  if (bytes.byteLength > 96 * 1024 * 1024) throw new Error('Choose a Game Studio project of 96 MB or less.');
+  let source: unknown;
+  try {
+    source = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw new Error('This .game.json file is not valid JSON. Save the project again in Game Studio.');
+  }
+  return validateProject(source);
+}
+
+export function projectFromBundle(bytes: Uint8Array) {
+  const archive = openBundleArchive(bytes);
+  return restore(archive);
+}

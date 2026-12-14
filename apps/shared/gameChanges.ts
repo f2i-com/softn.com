@@ -1,0 +1,78 @@
+import type { GameProject } from '@softn/game';
+import { playFiles } from '../softn-game/src/bundle';
+import type { ProjectFiles } from '../softn-game/src/restore';
+
+type Content = string | Uint8Array;
+type GameChange = { path: string; op: 'create' | 'update' | 'delete'; content?: Content };
+
+function same(a?: Content, b?: Content): boolean {
+  return a === b || (a instanceof Uint8Array && b instanceof Uint8Array &&
+    a.length === b.length && a.every((v, i) => v === b[i]));
+}
+
+// Agent adds an empty permissions file to new games. Keep any additional
+// capabilities, and only adjust hosts managed by the level list. A custom
+// net policy needs an explicit edit instead of accidentally widening it.
+function updatePermissions(current: string, before?: Content, after?: Content) {
+  const doc = JSON.parse(current);
+  const oldNet = before ? JSON.parse(String(before)).permissions.net : undefined;
+  const newNet = after ? JSON.parse(String(after)).permissions.net : undefined;
+  if (!doc?.permissions || typeof doc.permissions !== 'object' || Array.isArray(doc.permissions) ||
+      JSON.stringify(doc.permissions.net) !== JSON.stringify(oldNet)) {
+    throw new Error('Review the custom network policy in permission.json before changing remote levels.');
+  }
+  if (newNet) doc.permissions.net = newNet;
+  else delete doc.permissions.net;
+  return JSON.stringify(doc, null, 2);
+}
+
+// Compare generated outputs, not a fresh export against the entire working
+// directory. Preserve hand-edited files and refuse collisions when a new
+// asset wants to occupy an existing path.
+export function gameFileChanges(files: ProjectFiles, before: GameProject, after: GameProject): GameChange[] {
+  const from = playFiles(before);
+  const to = playFiles(after);
+  const changes: GameChange[] = [];
+  for (const path of new Set([...Object.keys(from), ...Object.keys(to)])) {
+    const old = from[path];
+    let content: Content | undefined = to[path];
+    const current = files.get(path)?.content;
+    if (same(old, content) || same(current, content)) continue;
+    if (path === 'permission.json' && typeof current === 'string') {
+      content = updatePermissions(current, old, content);
+    } else if (path === 'manifest.json' && typeof current === 'string') {
+      const next = JSON.parse(current);
+      const target = JSON.parse(String(content));
+      if (before.name !== after.name) next.name = after.name;
+      if (before.backend?.language !== after.backend?.language) {
+        if (!before.backend && (next.backend || files.has('game.db') ||
+            next.databases?.some((db: { name: string; file: string }) => db.name === 'game' || db.file === 'game.db'))) {
+          throw new Error('A database or handler already uses this name. Review the backend in Agent.');
+        }
+        if (after.backend) next.backend = { ...next.backend, ...target.backend };
+        else delete next.backend;
+        if (!!before.backend !== !!after.backend) {
+          const databases = (next.databases ?? []).filter((db: {name: string}) => db.name !== 'game');
+          if (after.backend) databases.push(...target.databases);
+          if (databases.length) next.databases = databases;
+          else delete next.databases;
+        }
+      }
+      content = JSON.stringify(next, null, 2);
+    } else if (current !== undefined && !same(current, old)) {
+      // scene.json is the editable source. Re-serializing it can change
+      // whitespace, order and baked navigation data. Other generated files
+      // (e.g. a custom launcher) should never be silently overwritten.
+      const generatedJson = path === 'scene.json' || path === 'studio-render.json' ||
+        path === 'studio-edit.json' || path === 'studio-levels.json' || path.startsWith('world/');
+      const formatted = typeof current === 'string' && typeof old === 'string' && path.endsWith('.json')
+        && JSON.stringify(JSON.parse(current)) === JSON.stringify(JSON.parse(old));
+      if (old === undefined || (!generatedJson && !formatted)) {
+        throw new Error('Resolve the custom file ' + path + ' in Agent before applying this change.');
+      }
+    }
+    if (content === undefined) changes.push({ path, op: 'delete' });
+    else if (!same(current, content)) changes.push({ path, content, op: current === undefined ? 'create' : 'update' });
+  }
+  return changes;
+}

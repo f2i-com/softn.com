@@ -712,8 +712,8 @@ export class EditSession {
       // An ending the runtime does not know (.csv, .mjs, .ts) is text
       // to the person who wrote it, and bytes to the runtime.
       return sort.kind === 'binary'
-        ? 'A file with that ending is carried as it is and not read as text, so it cannot be written here. Add it in Studio or the Builder.'
-        : 'That is a picture, a sound or another file that is not text. Add it in Studio or the Builder.';
+        ? 'A file with that ending is carried as it is and not read as text, so it cannot be written here. Add it in Agent or the Builder.'
+        : 'That is a picture, a sound or another file that is not text. Add it in Agent or the Builder.';
     }
     if (kindOf(name, true) === 'other') return 'Give it an ending the app reads: .ui, .html, .logic, .js, .css or .json.';
     this.files.set(name, text);

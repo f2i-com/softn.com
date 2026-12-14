@@ -7,8 +7,8 @@
  * does not answers a real 404, so a stale link is seen as one by a crawler
  * and a person alike, rather than the site's front page with a 200.
  *
- * The bar is the same element on every surface, with the same six products on
- * the site as in the runtime, Studio and Builder, and it is the only bar a page
+ * The bar is the same element on every surface, with the same products on
+ * the site as in the runtime, Agent and Builder, and it is the only bar a page
  * has: the front page's own places (all the apps, making one, how it works)
  * are the hero's actions, not a second row of links under the bar.
  * At a phone's 390 px every link must be on screen at once — the bar may
@@ -21,7 +21,8 @@ import { watchConsole } from '../helpers/console';
 const PRODUCTS = [
   { label: 'Apps', href: '/apps' },
   { label: 'Runtime', href: '/web/' },
-  { label: 'Studio', href: '/studio/' },
+  { label: 'Agent', href: '/studio/' },
+  { label: 'Game Studio', href: '/game/' },
   { label: 'Builder', href: '/builder/' },
   { label: 'Publish', href: '/publish' },
   { label: 'Docs', href: '/docs/' },
@@ -50,10 +51,42 @@ test('/docs/ serves a guide, and a guide that does not exist is a 404', async ({
   expect(missing.status()).toBe(404);
 });
 
+test('Agent and Game Studio have distinct guides and workspace links', async ({ page }) => {
+  await page.goto('/docs/');
+  const input = page.getByRole('searchbox', { name: 'Search these guides' });
+  await input.fill('SoftN Agent');
+  await expect(page.locator('#search-results a').first()).toHaveAttribute('href', '/docs/studio/');
+  await input.press('Enter');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('SoftN Agent');
+  const nav = page.getByRole('navigation', { name: 'SoftN', exact: true }).first();
+  await expect(nav.getByRole('link', { name: 'Game Studio', exact: true })).toHaveAttribute('href', '/game/');
+  await nav.getByRole('link', { name: 'Agent', exact: true }).click();
+  await expect(page).toHaveURL(/\/studio\/$/);
+  await expect(page).toHaveTitle(/SoftN Agent/);
+});
+
+test('find the Game Studio guide by keyboard and follow the editor link on the same site', async ({ page }) => {
+  await page.goto('/docs/');
+  const search = page.getByRole('searchbox', { name: 'Search these guides' });
+  await search.fill('game studio');
+  const first = page.locator('#search-results a').first();
+  await expect(first).toHaveAttribute('href', '/docs/game-studio/');
+  await search.press('ArrowDown');
+  await expect(first).toBeFocused();
+  await first.press('ArrowUp');
+  await expect(search).toBeFocused();
+  await search.press('Enter');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('SoftN Game Studio');
+  const editor = page.getByRole('link', { name: 'Open Game Studio', exact: true });
+  await expect(editor).toHaveAttribute('href', '/game/');
+  await editor.click();
+  await expect(page.getByRole('button', { name: 'Project menu' })).toBeVisible();
+});
+
 test.describe('at 390 px', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  for (const [where, path] of [['the site', '/'], ['the runtime', '/web/'], ['Studio', '/studio/'], ['Builder', '/builder/']] as const) {
+  for (const [where, path] of [['the site', '/'], ['the runtime', '/web/'], ['Agent', '/studio/'], ['Builder', '/builder/'], ['the docs', '/docs/']] as const) {
   test(`on ${where}, the product bar shows every destination without scrolling`, async ({
     page,
   }, testInfo) => {

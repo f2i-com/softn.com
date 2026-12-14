@@ -134,7 +134,7 @@ async function performInstall(app: ContainerInstallApp, options: ContainerInstal
         // The body is read to its end: a response cut short is not a file held.
         if (response.ok) {
           const buf = await response.arrayBuffer();
-          if (url.endsWith('/container-worker.js') && buf.byteLength > 32) {
+          if (url.endsWith('/container-worker.js')) {
             workerScriptText = new TextDecoder().decode(buf);
           }
         }
@@ -150,13 +150,24 @@ async function performInstall(app: ContainerInstallApp, options: ContainerInstal
     if (!fetched[index]) result.missing.push(url.slice(host.runtimeUrl.length));
   });
 
-  // Also cache static shared `worker-chunks/chunk-*.js` and any optional `worker-chunks/*.js`
-  // or Worker-side `vendor/three.js` referenced by the built `container-worker.js`.
+  // Shared chunks can be imported only by lazy modules (e.g. both renderers
+  // import shared lighting and geometry code). Follow the selected modules
+  // from our built worker, never imports from the guest's own scripts.
   if (workerScriptText) {
-    const extraFiles = new Set<string>();
+    const queued = new Set<string>();
+    let pending: string[] = [];
+    const enqueue = (path: string) => {
+      if (queued.has(path)) return;
+      queued.add(path);
+      pending.push(path);
+    };
     const wantedChunkPrefixes: string[] = ['chunk-'];
     const wf = new Set(needs.workerFeatures ?? []);
     if (needs.three) wantedChunkPrefixes.push('three-worker-host-', 'guest-three-native-');
+    if (wf.has('webgpu')) {
+      wantedChunkPrefixes.push('studio-webgpu-');
+      enqueue('vendor/three-webgpu.js');
+    }
     if (needs.three || wf.has('webgl')) wantedChunkPrefixes.push('webgl-worker-host-', 'guest-webgl-');
     if (wf.has('indexeddb')) wantedChunkPrefixes.push('guest-indexeddb-');
     if (wf.has('react')) wantedChunkPrefixes.push('guest-react-vendor-');
@@ -164,25 +175,32 @@ async function performInstall(app: ContainerInstallApp, options: ContainerInstal
     if (wf.has('worker')) wantedChunkPrefixes.push('guest-worker-scope-');
     if (wf.has('vendors')) wantedChunkPrefixes.push('guest-vendors-');
     if (needs.legacyUi) wantedChunkPrefixes.push('guest-legacy-v1-');
-    for (const m of workerScriptText.matchAll(/["']\.\/(worker-chunks\/[A-Za-z0-9._-]+\.js)["']/g)) {
-      const rel = m[1];
-      const baseName = rel.slice('worker-chunks/'.length);
-      if (wantedChunkPrefixes.some((p) => baseName.startsWith(p))) {
-        extraFiles.add(rel);
+    const enqueueImports = (script: string, entry: boolean) => {
+      // Entry imports are relative to the runtime root, chunk imports to
+      // worker-chunks/. Only flat, known names can be added to the queue.
+      const imports = entry
+        ? /["']\.\/worker-chunks\/([A-Za-z0-9._-]+\.js)["']/g
+        : /["']\.\/([A-Za-z0-9._-]+\.js)["']/g;
+      for (const [, name] of script.matchAll(imports)) {
+        if (wantedChunkPrefixes.some((p) => name.startsWith(p))) enqueue('worker-chunks/' + name);
       }
-    }
+    };
+    enqueueImports(workerScriptText, true);
     if (needs.three) {
-      extraFiles.add('vendor/three.js');
-      if (needs.models) extraFiles.add('vendor/gltf-loader.js');
+      enqueue('vendor/three.js');
+      if (needs.models) enqueue('vendor/gltf-loader.js');
     }
-    if (extraFiles.size > 0) {
-      const extraList = [...extraFiles];
+    while (pending.length > 0) {
+      const extraList = pending;
+      pending = [];
       const extraOk = await Promise.all(
         extraList.map(async (rel) => {
           try {
             const response = await fetchFn(host.runtimeUrl + rel, { cache: 'reload', credentials: 'same-origin', signal });
-            if (response.ok) await response.arrayBuffer();
-            return response.ok;
+            if (!response.ok) return false;
+            const bytes = await response.arrayBuffer();
+            if (rel.startsWith('worker-chunks/')) enqueueImports(new TextDecoder().decode(bytes), false);
+            return true;
           } catch {
             return false;
           }

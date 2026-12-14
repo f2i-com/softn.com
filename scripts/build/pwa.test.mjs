@@ -51,8 +51,8 @@ test('the precache takes what the globs take, revisions what its name does not, 
 });
 
 test('the manifest is written as the plugin it replaces wrote it', () => {
-  const json = manifestJson({ name: 'SoftN Studio', short_name: 'Studio', description: 'd', display: 'standalone', orientation: 'any', theme_color: '#101317', background_color: '#101317', start_url: '.', scope: '.', categories: ['developertools'], icons: [{ src: 'a.png' }] });
-  assert.equal(json, '{"name":"SoftN Studio","short_name":"Studio","description":"d","start_url":".","display":"standalone","background_color":"#101317","theme_color":"#101317","lang":"en","scope":".","orientation":"any","categories":["developertools"],"icons":[{"src":"a.png"}]}');
+  const json = manifestJson({ name: 'SoftN Agent', short_name: 'Agent', description: 'd', display: 'standalone', orientation: 'any', theme_color: '#101317', background_color: '#101317', start_url: '.', scope: '.', categories: ['developertools'], icons: [{ src: 'a.png' }] });
+  assert.equal(json, '{"name":"SoftN Agent","short_name":"Agent","description":"d","start_url":".","display":"standalone","background_color":"#101317","theme_color":"#101317","lang":"en","scope":".","orientation":"any","categories":["developertools"],"icons":[{"src":"a.png"}]}');
 });
 
 test('a worker takes over at once only when the build registers it', () => {
@@ -77,6 +77,30 @@ test('a path route matches the path of a request to this origin with no query', 
   // An absolute pattern stays the RegExp route it was.
   const fonts = routeMatcher('^https:\\/\\/fonts\\.googleapis\\.com\\/.*', 'i', origin);
   assert.ok(fonts instanceof RegExp && fonts.test('https://fonts.googleapis.com/css2?family=x'));
+});
+
+test('a same-origin worker import uses the offline installer’s cache key only for versioned runtime assets', async () => {
+  const { containerCacheKey } = await import('./sw-route-match.js');
+  const origin = 'https://softn.test';
+  const scope = origin + '/web/';
+  const part = 'container-runtime/123456abcdef/worker-chunks/chunk-shared.js';
+  const request = (url, from = origin) => new Request(url, { headers: { Origin: from, 'Accept-Language': 'en' } });
+  for (const base of [scope + 'assets/', origin + '/shared/']) {
+    const worker = request(base + part);
+    const key = containerCacheKey(worker, scope);
+    assert.equal(key.url, worker.url);
+    assert.equal(key.headers.has('origin'), false);
+    assert.equal(key.headers.get('accept-language'), 'en');
+    assert.equal(worker.headers.get('origin'), origin);
+  }
+  for (const other of [
+    new Request(scope + 'assets/' + part),
+    request(scope + 'assets/' + part, 'https://another.test'),
+    request('https://another.test/shared/' + part),
+    request(scope + 'assets/container-runtime/unversioned.js'),
+    request(scope + 'assets/' + part + '?query=1'),
+    request(scope + 'other/assets/' + part),
+  ]) assert.equal(containerCacheKey(other, scope), other);
 });
 
 test('a page answered in place of a file is told from the file', async () => {

@@ -1,0 +1,125 @@
+[gd_scene load_steps=19 format=3]
+
+[sub_resource type="BoxMesh" id="box"]
+size = Vector3(1.2, 0.5, 1)
+
+[sub_resource type="Animation" id="Idle"]
+length = 2.0
+loop_mode = 1
+tracks/0/type = "position_3d"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Skiff")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = PackedFloat32Array(0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 2, 1, 0, 0, 0)
+
+[sub_resource type="Animation" id="Drive"]
+length = 2.0
+loop_mode = 1
+tracks/0/type = "position_3d"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Skiff")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = PackedFloat32Array(0, 1, 0, 0, 0, 1, 1, 4, 0, 0, 2, 1, 0, 0, 0)
+
+[sub_resource type="Animation" id="Rise"]
+length = 2.0
+loop_mode = 1
+tracks/0/type = "position_3d"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Skiff")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = PackedFloat32Array(0, 1, 0, 0, 0, 1, 1, 0, 2, 0, 2, 1, 0, 0, 0)
+
+[sub_resource type="AnimationLibrary" id="lib"]
+_data = {
+&"Drive": SubResource("Drive"),
+&"Idle": SubResource("Idle"),
+&"Rise": SubResource("Rise")
+}
+
+[sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_8yr7g"]
+animation = &"Rise"
+
+[sub_resource type="AnimationNodeAnimation" id="leaf0"]
+animation = &"Idle"
+
+[sub_resource type="AnimationNodeAnimation" id="leaf1"]
+animation = &"Drive"
+
+[sub_resource type="AnimationNodeAnimation" id="leaf2"]
+animation = &"Rise"
+
+[sub_resource type="AnimationNodeBlendSpace2D" id="plane"]
+blend_point_0/node = SubResource("leaf0")
+blend_point_0/pos = Vector2(0, 0)
+blend_point_1/node = SubResource("leaf1")
+blend_point_1/pos = Vector2(1, 0)
+blend_point_2/node = SubResource("leaf2")
+blend_point_2/pos = Vector2(0, 1)
+x_label = "Thrust"
+y_label = "Lift"
+
+[sub_resource type="AnimationNodeBlend2" id="AnimationNodeBlend2_e6jjp"]
+
+[sub_resource type="AnimationNodeBlendTree" id="AnimationNodeBlendTree_2ts3v"]
+nodes/Pitch/node = SubResource("plane")
+nodes/Pitch/position = Vector2(-450, 0)
+nodes/Arc/node = SubResource("AnimationNodeAnimation_8yr7g")
+nodes/Arc/position = Vector2(-450, 160)
+nodes/Power/node = SubResource("AnimationNodeBlend2_e6jjp")
+nodes/Power/position = Vector2(-150, 100)
+node_connections = [&"output", 0, &"Power", &"Power", 0, &"Pitch", &"Power", 1, &"Arc"]
+
+[sub_resource type="AnimationNodeAnimation" id="AnimationNodeAnimation_0lvb0"]
+animation = &"Drive"
+
+[sub_resource type="AnimationNodeBlendSpace1D" id="AnimationNodeBlendSpace1D_0ro41"]
+blend_point_0/node = SubResource("AnimationNodeAnimation_0lvb0")
+blend_point_0/pos = -1.0
+blend_point_1/node = SubResource("AnimationNodeAnimation_8yr7g")
+blend_point_1/pos = 1.0
+value_label = "Heading"
+
+[sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_wtb5t"]
+advance_mode = 2
+
+[sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_0r58a"]
+xfade_time = 0.12
+advance_mode = 2
+advance_condition = &"boost"
+
+[sub_resource type="AnimationNodeStateMachineTransition" id="AnimationNodeStateMachineTransition_r5w8k"]
+xfade_time = 0.13
+switch_mode = 2
+advance_mode = 2
+
+[sub_resource type="AnimationNodeStateMachine" id="AnimationNodeStateMachine_hiyam"]
+states/Glide/node = SubResource("AnimationNodeBlendTree_2ts3v")
+states/Glide/position = Vector2(300, 100)
+states/Shift/node = SubResource("AnimationNodeBlendSpace1D_0ro41")
+states/Shift/position = Vector2(580, 100)
+transitions = ["Start", "Glide", SubResource("AnimationNodeStateMachineTransition_wtb5t"), "Glide", "Shift", SubResource("AnimationNodeStateMachineTransition_0r58a"), "Shift", "Glide", SubResource("AnimationNodeStateMachineTransition_r5w8k")]
+
+[node name="Bay" type="Node3D"]
+
+[node name="Skiff" type="MeshInstance3D" parent="."]
+mesh = SubResource("box")
+
+[node name="AnimationPlayer" type="AnimationPlayer" parent="."]
+libraries = {
+&"": SubResource("lib")
+}
+
+[node name="Steering" type="AnimationTree" parent="."]
+tree_root = SubResource("AnimationNodeStateMachine_hiyam")
+anim_player = NodePath("../AnimationPlayer")
+parameters/conditions/boost = false
+parameters/Glide/Pitch/blend_position = Vector2(0.25, 0.5)
+parameters/Glide/Power/blend_amount = 0.5
+parameters/Shift/blend_position = -0.6

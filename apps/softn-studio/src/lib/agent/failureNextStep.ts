@@ -77,7 +77,7 @@ export function nextStepFor(failure: AIFailure, context: NextStepContext = {}): 
     }
     case 'network':
       step = {
-        title: 'Studio could not reach the AI provider',
+        title: 'Agent could not reach the AI provider',
         advice: `Check that it is running and that its address is right, ${then}.`,
         action: check,
       };
@@ -140,7 +140,7 @@ export function nextStepFor(failure: AIFailure, context: NextStepContext = {}): 
   }
   // No setup to open in a hosted editor: its AI is chosen in the host.
   if (context.hosted && step.action && step.action.opens !== 'limits') {
-    return { title: step.title, advice: `${step.advice} The AI here is the one chosen in the site Studio is opened in.` };
+    return { title: step.title, advice: `${step.advice} The host site controls which AI provider is used.` };
   }
   return step;
 }

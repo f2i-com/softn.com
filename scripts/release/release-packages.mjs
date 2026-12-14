@@ -73,10 +73,10 @@ export const PACKAGES = [
     title: 'The complete softn.com website',
     archive: (tag, engine) => `softn-website-${tag}-zipp-${engine}.zip`,
     pattern: 'softn-website-<tag>-zipp-<engine>.zip',
-    what: 'The whole softn.com in one folder: the landing page, the app directory, the web runtime, Builder, Studio, the documentation and the directory API.',
+    what: 'The complete softn.com website includes the landing page, app directory, web runtime, Builder, AI Studio, Game Studio, documentation and directory API.',
     chooseIf: [
       'You want to run your own SoftN site: a directory people can publish apps to and play them from.',
-      'You want Builder, Studio and the web runtime on your own domain.',
+      'You want Builder, AI Studio, Game Studio and the web runtime on your own domain.',
     ],
     notIf: [
       'You only want to host one app on a page of your own site. Take `softn-app-static-<tag>.zip` instead; it is far smaller.',
@@ -87,6 +87,7 @@ export const PACKAGES = [
       { path: 'web/', what: 'The web runtime: opens and runs a `.softn` app in the browser.' },
       { path: 'builder/', what: 'The visual editor.' },
       { path: 'studio/', what: 'The AI studio (brings its own provider key).' },
+      { path: 'game/', what: 'Game Studio for modelling and testing 3D games in the browser.' },
       { path: 'play/', what: 'The single-app page the directory uses for `/play/<slug>`.' },
       { path: 'docs/', what: 'The documentation, readable without JavaScript.' },
       { path: 'api/, api/README.md', what: 'The directory API: plain PHP, no database server; its README explains publishing and moderation.' },

@@ -41,20 +41,22 @@ export interface AppVersions {
  * an app produces a genuinely different app, so the launcher filled up with
  * cards that all had the same name — every build of a demo sitting beside every
  * other. Both facts are worth keeping: the isolation, and one card per app. So
- * grouping is a presentation decision made here, and says nothing about what any
- * of these builds may read.
+ * grouping is a presentation decision made here. A game and an ordinary app
+ * can have the same title. Keep each in its own card so that filtering for
+ * games never hides the game or offers the other app's data as a prior build.
  */
 export function groupByApp(apps: CachedApp[]): AppVersions[] {
   const groups = new Map<string, CachedApp[]>();
   for (const app of apps) {
-    const list = groups.get(app.name);
+    const key = (app.gameStudio ? 'game:' : 'app:') + app.name;
+    const list = groups.get(key);
     if (list) list.push(app);
-    else groups.set(app.name, [app]);
+    else groups.set(key, [app]);
   }
-  return [...groups.entries()]
-    .map(([name, versions]) => {
+  return [...groups.values()]
+    .map((versions) => {
       const ordered = [...versions].sort((a, b) => b.lastOpened - a.lastOpened);
-      return { name, current: ordered[0], versions: ordered };
+      return { name: ordered[0].name, current: ordered[0], versions: ordered };
     })
     .sort((a, b) => b.current.lastOpened - a.current.lastOpened);
 }
@@ -62,7 +64,7 @@ export function groupByApp(apps: CachedApp[]): AppVersions[] {
 /** Cache a new app, or update the one with these exact contents. */
 export async function cacheApp(
   bundleData: Uint8Array,
-  manifest: { name: string; version: string; description?: string; format?: CachedApp['format'] },
+  manifest: Pick<CachedApp, 'name' | 'version' | 'description' | 'format' | 'gameStudio'>,
   icon?: string,
   directorySlug?: string,
   requestedCapabilities?: string[],
@@ -118,6 +120,7 @@ export async function cacheApp(
         version: manifest.version,
         description,
         format: manifest.format ?? existing.format,
+        gameStudio: manifest.gameStudio ?? existing.gameStudio,
         bundleData,
         lastOpened: Date.now(),
         icon: icon ?? existing.icon,
@@ -153,6 +156,7 @@ export async function cacheApp(
       version: manifest.version,
       description,
       format: manifest.format,
+      gameStudio: manifest.gameStudio,
       bundleData,
       cachedAt: Date.now(),
       lastOpened: Date.now(),

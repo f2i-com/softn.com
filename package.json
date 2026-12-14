@@ -11,7 +11,7 @@
   ],
   "scripts": {
     "build": "npm run build:packages && npm run build:apps",
-    "build:packages": "npm run build -w @softn/core && npm run build -w @softn/container && npm run build -w @softn/components && npm run build -w @softn/vite-plugin",
+    "build:packages": "npm run build -w @softn/core && npm run build -w @softn/container && npm run build -w @softn/components && npm run build -w @softn/vite-plugin && npm run build -w @softn/game",
     "build:container": "npm run build -w @softn/container",
     "demo:container": "npm run build -w @softn/container && node examples/container-showcase/build.mjs && node examples/container-showcase/serve.mjs",
     "build:apps": "npm run build --workspace=apps --if-present",
@@ -47,6 +47,8 @@
     "dev:web": "node scripts/demos/fetch-demos.mjs && npm run dev -w @softn/web",
     "dev:builder": "npm run dev -w @softn/builder",
     "dev:studio": "npm run dev -w @softn/studio",
+    "dev:game": "npm run dev -w @softn/game-editor",
+    "demo:game": "npm run build -w @softn/game && node examples/maple-shrine/build.mjs",
     "dev:desktop": "npm run tauri dev -w @softn/loader",
     "generate:native-icons": "node scripts/brand/generate-native-icons.mjs",
     "dev:desktop:builder": "npm run tauri dev -w @softn/builder",

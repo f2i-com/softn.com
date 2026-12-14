@@ -20,7 +20,7 @@ import {
 } from './on-demand-chunks.mjs';
 import { repoRoot } from '../lib/paths.mjs';
 
-const SITE_APPS = ['softn-web', 'softn-builder', 'softn-studio', 'softn-single', 'softn-site'];
+const SITE_APPS = ['softn-web', 'softn-builder', 'softn-studio', 'softn-game', 'softn-single', 'softn-site'];
 
 test('every app the site serves splits its chunks by the shared groups', () => {
   for (const app of SITE_APPS) {

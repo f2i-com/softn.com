@@ -19,11 +19,13 @@ import {
   handoffUrl,
   sameOriginTarget,
   stageBundleHandoff,
-  type HandoffDestination,
+  type HandoffDestination as BundleDestination,
   type HandoffSource,
 } from '@softn/bundle-format/handoff';
 
-export type { HandoffDestination, HandoffSource } from '@softn/bundle-format/handoff';
+export type { HandoffSource };
+/** The editor toolbar only stages Run and Publish. */
+export type HandoffDestination = Extract<BundleDestination, 'runtime' | 'publish'>;
 
 /** A staged bundle, ready for its receiver, and the address that claims it. */
 export interface ReadyHandoff {

@@ -32,7 +32,7 @@ import { isPrivatePath } from './paths';
 /** Why a file is not edited by hand, in words for the person, or null when it is. */
 export function handEditRefusal(path: string, file: Pick<VFSFile, 'content'> | undefined): string | null {
   if (!file) return `${path} is not in the project.`;
-  if (isPrivatePath(path)) return 'Studio keeps this file for itself (builder/ holds its notes on the project, and is not exported), so it is shown and not edited.';
+  if (isPrivatePath(path)) return 'Agent keeps this file for itself (builder/ holds its notes on the project, and is not exported), so it is shown and not edited.';
   if (typeof file.content !== 'string') return `This file is kept as bytes (${classifyAsset(path).mime}), not text, so it is shown and not edited.`;
   return null;
 }

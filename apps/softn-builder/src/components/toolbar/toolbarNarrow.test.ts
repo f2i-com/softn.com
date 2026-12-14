@@ -40,8 +40,10 @@ declare global {
 const css = readFileSync(resolve(__dirname, '../../styles/builder.css'), 'utf8').replace(/\r\n/g, '\n');
 let host: HTMLDivElement;
 let root: Root;
+const onRun = vi.fn();
 
 beforeEach(() => {
+  onRun.mockClear();
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   useProjectStore.getState().reset();
   useProjectStore.getState().setName('Field Notes');
@@ -51,7 +53,7 @@ beforeEach(() => {
   const nothing = () => undefined;
   act(() =>
     root.render(
-      React.createElement(Toolbar, { view: 'design', onViewChange: nothing, onSave: nothing, onNew: nothing, onOpen: nothing, onShortcuts: nothing, onExport: nothing, activeFileType: 'ui' })
+      React.createElement(Toolbar, { view: 'design', onViewChange: nothing, onSave: nothing, onNew: nothing, onOpen: nothing, onShortcuts: nothing, onExport: nothing, onRun, activeFileType: 'ui' })
     )
   );
 });
@@ -64,6 +66,25 @@ afterEach(() => {
 const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.getAttribute('aria-label') === name);
 
 describe('the toolbar in a narrow window', () => {
+  it('returns keyboard focus to the project actions button on Escape', () => {
+    const more = button('More project actions')!;
+    act(() => more.click());
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    const open = button('Open')!;
+    expect(document.getElementById(more.getAttribute('aria-controls')!)?.contains(open)).toBe(true);
+    open.focus();
+    act(() => { open.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(more);
+  });
+
+  it('offers Run outside the project actions disclosure', () => {
+    const run = button('Run')!;
+    expect(run.closest('.bl-project-tools')).toBeNull();
+    act(() => run.click());
+    expect(onRun).toHaveBeenCalledTimes(1);
+  });
+
   it('measures its own row', () => {
     expect(host.querySelector('[role="toolbar"]')!.classList.contains('bl-toolbar')).toBe(true);
     expect(/\.bl-toolbar\s*\{[^}]*container-type:\s*inline-size/.test(css)).toBe(true);

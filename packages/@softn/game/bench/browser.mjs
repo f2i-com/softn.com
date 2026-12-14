@@ -1,0 +1,111 @@
+// With Game Studio running, e.g. node packages/@softn/game/bench/browser.mjs "Stunt Lab" --full
+// Observe the same F3 meter players see. No script replacement or script access
+// to host state. Each sample is an average over at least half a second.
+import { chromium } from 'playwright';
+
+const options=process.argv.slice(2);
+const full=options.includes('--full');
+const gl=options.includes('--webgl2');
+const cpuCloth=options.includes('--cpu-cloth');
+const software=options.includes('--software-webgpu');
+const gpu=options.includes('--webgpu') || software;
+if(gl && gpu)throw new Error('Select one renderer per run.');
+const rate=options.find(t=>t.startsWith('--hz='))?.slice(5);
+if(rate!==undefined && rate!=='60' && rate!=='120')throw new Error('Choose --hz=60 or --hz=120.');
+const instancing=!options.includes('--no-instancing');
+const worldFlags=[['--no-lod','Automatic LOD'],['--no-culling','Occlusion culling'],['--resident','World streaming']]
+  .filter(([option])=>options.includes(option));
+const broad=options.includes('--tree')?'tree':options.includes('--sweep')?'sweep':'auto';
+const effects=options.includes('--performance')?'performance':full?'full':'';
+const samples=options.filter(t=>!t.startsWith('--'));
+if(!samples.length)samples.push('Stunt Lab','Dune Rally','Puppet Lab','Silk Sky','Lantern Vale');
+const url=process.env.SOFTN_GAME_URL ?? 'http://localhost:1425/game/';
+const browser=await chromium.launch({
+  channel:gpu || gl ? 'chromium' : undefined,
+  headless:!options.includes('--headed'),
+  args:software?['--enable-unsafe-swiftshader','--enable-unsafe-webgpu','--use-webgpu-adapter=swiftshader'] :
+    (gpu || gl ? [] : ['--enable-unsafe-swiftshader']),
+});
+try {
+  for(const name of samples) {
+    const page=await browser.newPage({viewport:{width:1024,height:640},deviceScaleFactor:1});
+    // A dev-server refresh would discard the current measurement window.
+    await page.routeWebSocket('**/*',()=>{});
+    await page.addInitScript(()=>{
+      const attach=Element.prototype.attachShadow;
+      const roots=[];
+      Element.prototype.attachShadow=function(init){
+        const root=attach.call(this,init);
+        roots.push(root);
+        return root;
+      };
+      window.findHUD=selector=>roots.filter(root=>root.host.isConnected)
+        .map(root=>root.querySelector(selector)).find(Boolean);
+    });
+    await page.goto(url);
+    const click=name=>page.getByRole('button',{name,exact:true}).click();
+    await click('Project menu');
+    await click('Load '+name);
+    await page.getByRole('button',{name:'Project menu'}).getByText(name,{exact:true}).waitFor();
+    // Keep the same renderer, geometry and camera for both measurements.
+    if(cpuCloth && name==='Silk Sky')for(const banner of ['Jade silk','Rose silk']){
+      await page.locator('button.node').filter({hasText:banner}).click();
+      const field=page.getByLabel('Use WebGPU for cloth');
+      if(!await field.isVisible())await page.locator('summary').filter({hasText:/^Physics$/}).click();
+      await field.uncheck();
+    }
+    if(rate || gl || effects || !instancing || broad!=='auto' || worldFlags.length){
+      await click('Scene settings');
+      if(gl)await page.getByLabel('Play renderer').selectOption('webgl2');
+      if(full)await page.getByLabel('Play resolution').selectOption('1');
+      if(effects)await page.getByLabel('Play effects').selectOption(effects);
+      if(!instancing)await page.getByLabel('GPU instancing').uncheck();
+      for(const [,label] of worldFlags)await page.getByLabel(label,{exact:true}).uncheck();
+      if(rate || broad!=='auto'){
+        await page.locator('summary').filter({hasText:/^Physics$/}).click();
+        if(rate)await page.getByLabel('Physics tick rate').selectOption(rate);
+        if(broad!=='auto')await page.getByLabel('Broad phase').selectOption(broad);
+      }
+    }
+    const start=performance.now();
+    await click('Play');
+    await page.waitForFunction(()=>{
+      const failure=document.querySelector('.player [role="alert"]');
+      if(failure)throw new Error(failure.textContent);
+      return window.findHUD('canvas[data-game-renderer]');
+    },null,{timeout:60000});
+    const firstFrame=Math.round(performance.now()-start);
+    await page.waitForFunction(()=>{
+      const message=window.findHUD('#message')?.textContent;
+      return message && !message.startsWith('Loading');
+    });
+    await page.keyboard.press('F3');
+    await page.waitForFunction(()=>window.findHUD('#frame-times')?.textContent.includes('FPS'));
+    await page.evaluate(()=>{
+      window.frameSamples=[];
+      const output=window.findHUD('#frame-times');
+      new MutationObserver(()=>{
+        if(output.textContent.includes('FPS'))window.frameSamples.push(output.textContent);
+      }).observe(output,{childList:true,characterData:true,subtree:true});
+    });
+    await page.waitForFunction(()=>window.frameSamples.length>=2);
+    if(name==='Stunt Lab'||name==='Snowcap Sprint')await page.keyboard.press('Space');
+    await page.waitForFunction(()=>window.frameSamples.length>=8);
+    const measurements=await page.evaluate(()=>window.frameSamples.slice(2,8));
+    const actual=await page.evaluate(()=>window.findHUD('canvas[data-game-renderer]').dataset);
+    const requested=gpu?'webgpu':gl?'webgl2':undefined;
+    if(name==='Silk Sky' && actual.gameRenderer==='webgpu' &&
+        measurements.some(m=>cpuCloth?/cloth mesh/.test(m):!m.includes('2 cloth meshes')))
+      throw new Error('Unexpected cloth backend in Silk Sky');
+    if(requested && (actual.gameRenderer!==requested || measurements.some(m=>!m.includes(gpu?'WebGPU':'WebGL 2'))))
+      throw new Error(name+' could not sustain '+requested+' ('+(actual.renderFallback || actual.gameRenderer)+')');
+    process.stdout.write(name+' ('+actual.gameRenderer+', first frame observed after '+firstFrame+' ms, '+
+      (full?'Full':'Automatic')+' resolution, '+(effects||'automatic')+' effects, '+
+      (instancing?'automatic':'no')+' instancing, '+broad+' broad phase'+(rate?', '+rate+' Hz physics':'')+
+      (name==='Silk Sky' && cpuCloth?', CPU cloth':'')+
+      worldFlags.map(([,label])=>', '+label+' off').join('')+')\n'+measurements.map(s=>s.replaceAll('\n','  ·  ')).join('\n')+'\n');
+    await page.close();
+  }
+} finally {
+  await browser.close();
+}

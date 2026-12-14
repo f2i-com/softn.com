@@ -5,12 +5,12 @@
  * locator can see into. A spec keeps each root as it is attached, reads the page through
  * it, and acts on it as a person does: a real click at an element's place, real keys.
  */
-import { expect, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
 
 type WithRoots = { __softnRoots?: ShadowRoot[] };
 
 /** Keep each shadow root as it is attached, before any of the page's own scripts run. */
-export async function keepShadowRoots(page: Page): Promise<void> {
+export async function keepShadowRoots(page: Page | BrowserContext): Promise<void> {
   await page.addInitScript(() => {
     const attach = Element.prototype.attachShadow;
     const roots: ShadowRoot[] = [];

@@ -1,0 +1,105 @@
+import { test, expect } from '@playwright/test';
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/game/');
+  await expect(page.getByRole('button', { name: 'Project menu' })).toBeVisible();
+});
+
+test('search the library, switch game, undo, and filter and navigate a scene', async ({ page }) => {
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Project menu').click();
+  await button('Browse examples').click();
+  const gallery = page.getByRole('dialog', { name: 'Game examples' });
+  const first = gallery.locator('img').first();
+  await expect.poll(() => first.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(gallery.getByText('Maple Shrine', { exact: true })).toBeInViewport();
+  await button('Physics').click();
+  await gallery.getByRole('searchbox').fill('cloth');
+  await expect(button('Open Silk Sky')).toBeVisible();
+  await gallery.getByRole('searchbox').fill('no such example');
+  await button('Clear filters').click();
+  await button('Open Amber Run').click();
+  await expect(button('Project menu')).toContainText('Amber Run');
+  await button('Backend').click();
+  await expect(page.getByLabel('Backend handler')).toBeVisible();
+  await button('Undo (Ctrl+Z)').click();
+  await expect(button('Project menu')).toContainText('Maple Shrine');
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Fox');
+  await expect(page.locator('.tree-list .row.child')).toHaveCount(12);
+  await page.getByLabel('Search objects').fill('player');
+  await expect(page.locator('.tree-list .row.child')).toHaveCount(1);
+  await expect(page.locator('.tree-list .row.child')).toHaveText('Fox');
+  await page.getByLabel('Search objects').clear();
+  await button('Filter objects').click();
+  await button('Pickup').click();
+  await expect(page.locator('.tree-list .row.child')).toHaveCount(5);
+  await page.getByLabel('Search objects').fill('coin0');
+  await page.getByLabel('Search objects').press('Enter');
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Coin 1');
+  await button('Jump to section').click();
+  await button('Physics').click();
+  await expect(page.locator('.inspector summary').filter({ hasText: /^Physics$/ }).first()).toBeInViewport();
+  await button('Collapse assets').click();
+  await expect(page.locator('.cards')).toBeHidden();
+  await button('Models').click();
+  await expect(page.locator('.cards')).toBeVisible();
+});
+
+test('mobile drawers, code editing and landscape orientation keep the project usable', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 760 });
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  await click('Scene tree');
+  await click('Scene settings');
+  await expect(page.locator('.inspector')).toBeVisible();
+  await click('Jump to section');
+  await expect(page.getByRole('button', { name: 'Game camera', exact: true })).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.inspector')).toBeVisible();
+  // Tap the exposed backdrop to the left of the inspector.
+  await page.getByRole('button', { name: 'Close panel' }).click({ position: { x: 10, y: 60 } });
+  await click('Script');
+  const source = page.getByLabel('Game script');
+  const code = 'export function start(game) {\n  game.speed = 2;\n}';
+  await source.fill(code);
+  await expect(page.locator('.source-colors')).toHaveText(code);
+  await page.setViewportSize({ width: 820, height: 344 });
+  await expect.poll(() => source.evaluate(el => el.clientHeight)).toBeGreaterThan(140);
+  await expect(source).toHaveValue(code);
+  await page.reload();
+  await click('Script');
+  await expect(source).toHaveValue(code);
+  await click('Scene');
+  await click('Show assets');
+  await expect(page.getByTitle('Add Butterfly')).toBeVisible();
+});
+
+test('keyboard navigation and undo keep each example’s backend with its own project', async ({ page }) => {
+  const menu = page.getByRole('button', { name: 'Project menu' });
+  const backend = page.getByRole('button', { name: 'Backend', exact: true });
+  await page.keyboard.press('?');
+  await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await menu.press('ArrowDown');
+  await expect(page.getByRole('button', { name: 'New scene' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeFocused();
+
+  for (const [term, title] of [['xdb', 'Amber Run'], ['maple', 'Maple Shrine']]) {
+    await page.keyboard.press('Control+k');
+    const search = page.getByLabel('Search examples');
+    await search.fill(term);
+    await search.press('Enter');
+    await expect(menu).toContainText(title);
+    await backend.click();
+    if (term === 'xdb') await expect(page.getByLabel('Backend handler')).toBeVisible();
+    else await expect(page.getByRole('button', { name: 'Add backend' })).toBeVisible();
+  }
+  await page.keyboard.press('Control+z');
+  await expect(menu).toContainText('Amber Run');
+  await backend.click();
+  await expect(page.getByLabel('Backend handler')).toBeVisible();
+  await page.keyboard.press('Control+Shift+z');
+  await expect(menu).toContainText('Maple Shrine');
+  await backend.click();
+  await expect(page.getByRole('button', { name: 'Add backend' })).toBeVisible();
+});

@@ -19,7 +19,7 @@ SoftN packages an entire web application — **any frontend** (HTML/JS, React, V
 
 Open a `.softn` bundle in the browser and the whole stack runs **completely locally inside WebAssembly Workers** powered by [ZIPP](https://github.com/f2i-com/zipp.org) (`v0.0.48`) and **XDB SQLite 3 WASM** (`v0.1.4`) — no server, no Docker, no install. When you are ready to share it with a team, deploy the **exact same `.softn` file** multi-user on **[FormLogic](https://formlogic.com)**, `softn-server`, or PHP hosting inside ZIPP `safe-sandbox` with **zero app code changes**.
 
-> **Try it live:** [softn.com](https://softn.com/) · [App Directory](https://softn.com/apps) · [Web Runtime](https://softn.com/web/) · [AI Studio](https://softn.com/studio/) · [Visual Builder](https://softn.com/builder/) · [Documentation](https://softn.com/docs/)
+> **Try it live:** [softn.com](https://softn.com/) · [App Directory](https://softn.com/apps) · [Web Runtime](https://softn.com/web/) · [Agent](https://softn.com/studio/) · [Game Studio](https://softn.com/game/) · [Visual Builder](https://softn.com/builder/) · [Documentation](https://softn.com/docs/)
 
 ---
 
@@ -49,21 +49,21 @@ Think of a `.softn` bundle as a portable, capability-sandboxed container for a w
 
 ### 1. Run a real full-stack app locally — zero backend setup
 
-![Order Desk full-stack PHP 8 and SQLite 3 app running live inside SoftN AI Studio completely in the browser](docs/readme-assets/fullstack-preview.jpg)
+![Order Desk full-stack PHP 8 and SQLite 3 app running live inside SoftN Agent completely in the browser](docs/readme-assets/fullstack-preview.jpg)
 
-**Order Desk** runs inside **SoftN AI Studio** with no external server. Standard frontend code calls `fetch('/api/orders')`, routed directly to `backend/index.php` inside a **PHP 8.4 ZIPP WebAssembly Worker**, persisting changes to **SQLite 3** in IndexedDB.
+**Order Desk** runs inside **SoftN Agent** with no external server. Standard frontend code calls `fetch('/api/orders')`, routed directly to `backend/index.php` inside a **PHP 8.4 ZIPP WebAssembly Worker**, persisting changes to **SQLite 3** in IndexedDB.
 
 ### 2. Edit standard backend code right beside your UI
 
-![Editing backend/index.php with standard PHP 8 PDO SQLite queries inside SoftN AI Studio](docs/readme-assets/fullstack-backend-code.jpg)
+![Editing backend/index.php with standard PHP 8 PDO SQLite queries inside SoftN Agent](docs/readme-assets/fullstack-backend-code.jpg)
 
-Write standard **PHP 8** (`new PDO('sqlite:app.db')` or Slim 4), **JavaScript / TypeScript**, **Rust / Axum**, or **Python** handlers alongside your frontend, and edit them directly in **AI Studio** or **SoftN Builder** with zero proprietary backend lock-in.
+Write standard **PHP 8** (`new PDO('sqlite:app.db')` or Slim 4), **JavaScript / TypeScript**, **Rust / Axum**, or **Python** handlers alongside your frontend, and edit them directly in **Agent** or **SoftN Builder** with zero proprietary backend lock-in.
 
 ### 3. Inspect and edit SQLite visually (and with AI)
 
-![SoftN AI Studio Data tab showing the built-in mini-phpMyAdmin SQLite 3 Explorer browsing the orders table](docs/readme-assets/fullstack-sqlite-data.jpg)
+![SoftN Agent Data tab showing the built-in mini-phpMyAdmin SQLite 3 Explorer browsing the orders table](docs/readme-assets/fullstack-sqlite-data.jpg)
 
-The shared **Data** tab in **AI Studio** and **Builder** provides a built-in **mini-phpMyAdmin SQLite 3 Explorer** — create/alter/drop tables, columns, and indexes, browse/edit rows, run SQL queries, export `.sql`/`.db`, sync edits back into your `.softn` bundle, or let AI Studio's coding agent inspect schemas and run migrations safely.
+The shared **Data** tab in **Agent** and **Builder** provides a built-in **mini-phpMyAdmin SQLite 3 Explorer** — create/alter/drop tables, columns, and indexes, browse/edit rows, run SQL queries, export `.sql`/`.db`, sync edits back into your `.softn` bundle, or let SoftN Agent inspect schemas and run migrations safely.
 
 ---
 
@@ -77,7 +77,8 @@ The shared **Data** tab in **AI Studio** and **Builder** provides a built-in **m
 | **Pay-as-you-go WASM Engines** | Boots on `zipp-javascript-lite.wasm` (~781 KB Brotli) and lazily loads `javascript`, `typescript`, `python-base`, `php`, `rust` (`ZIPP v0.0.48`), and `xdb-wasm` (`v0.1.4`) only when an app needs them. |
 | **Optional Runtime Extensions** | Embed Flash (`.swf`), .NET / VB6, Office (VBA, Access, Excel), BI (PBIP/DAX/Power Query), Android (`.apk`), and experimental iOS runtimes inside isolated signed Workers via [`f2i-com/zipp-extensions`](https://github.com/f2i-com/zipp-extensions) — opt-in, never bundled in core builds. |
 | **Native V8 Three.js & Widgets** | Import `'three'` directly (including `THREE.loadGLTF` + `MeshoptDecoder`) to offload WebGL2 onto host GPU without bundling Three.js, plus zero-bundle `'preact'`, `'htm'`, `'marked'`, `<softn-chart>`, and `<softn-datagrid>`. |
-| **Studio, Builder & AI Tools** | Hybrid visual + code editors for v2 containers and v1 `.ui` apps, with the shared SQLite 3 Explorer, automatic session restore, and AI Studio support for OpenAI, Anthropic, Ollama, LM Studio, or custom endpoints. |
+| **Agent, Builder & AI Tools** | Hybrid visual + code editors for v2 containers and v1 `.ui` apps, with the shared SQLite 3 Explorer, automatic session restore, and Agent support for OpenAI, Anthropic, Ollama, LM Studio, or custom endpoints. |
+| **[Game Studio and the 3D SDK](packages/@softn/game/README.md)** | Edit Blender Geometry Nodes, surface scatter, Bézier curves, modifiers, IK, materials and sampled NLA stacks. Import Godot text and binary scenes with layered animation trees, discrete blends, named transitions, one-shots, track masks, events, supported GDScript and spatial shaders. Bake multi-level navigation meshes, light scenes with HDR skies, volumetric fog and planar mirrors, and simulate cloth, rope, two-way soft-body collisions, vehicles, buoyancy and ragdolls. Stream procedural terrain with GPU vegetation and dynamic weather in Wildlight Trail. Carry player stats across embedded or HTTPS-hosted `.softn` levels. Try animated character LOD in Manta School and world streaming, occlusion culling and GPU particle collisions in Cloud Post. Inspect instancing and spatially indexed physics in Snowcap Sprint. Debug visual logic in ZIPP and export `.softn` games. Play and exports prefer WebGPU with automatic WebGL 2 fallback. Supports JavaScript, TypeScript and React. |
 | **Strict Capability Permissions** | Every network host, camera, microphone, file picker, GPU, sync, and storage access requires explicit declaration in `permission.json` and user consent. [Permissions guide →](https://softn.com/docs/permissions/) |
 
 ---
@@ -191,6 +192,7 @@ Open `http://localhost:1420` (all web apps are proxied under one origin, plus `/
 | `/apps` | Searchable app directory with category and hosting-mode filters |
 | `/builder/` | Hybrid visual + code IDE with SQLite 3 Explorer and live viewport preview |
 | `/studio/` | AI-assisted workspace (OpenAI, Anthropic, Ollama, LM Studio, or local manual editing) |
+| `/game/` | [Game Studio](packages/@softn/game/README.md) for modeling and testing 3D games in the browser |
 | `/web/` | Multi-tab browser runtime, local library, offline cache, and **Open folder** picker |
 | `/docs/` | Live-rebuilding documentation generated from `docs/content/softn-docs.json` |
 | `/api/` | Directory & flexible hosting PHP API (auto-started when PHP 8.1+ is on `PATH`) |
@@ -247,7 +249,7 @@ Open `http://localhost:1420` (all web apps are proxied under one origin, plus `/
 | **Your Own Website** | Unbranded static deployment of a single `.softn` app (with optional `backendUrl`). | [Single-App Runtime](docs/engineering/SINGLE_APP_RUNTIME.md) |
 | **Private PHP Hosting** | Serving a single app from a private server-side archive on standard Apache/PHP hosts. | [Private PHP Guide](docs/engineering/SINGLE_APP_PRIVATE.md) |
 | **Multi-User Backend** | Running v1 `server/*.logic` or v2 PHP/JS/TS/Rust/Python backends strictly inside ZIPP `safe-sandbox` against WAL SQLite. | [Rust Host](apps/softn-host-rust/PRIVATE_BACKEND.md) · [PHP Host](apps/softn-host-php/SINGLE_APP_DEPLOYMENT.md) |
-| **FormLogic Workspace** | Connected hosted tables, auth, embedded Studio/Builder, and `softn.backend.call` / `containerHttp` actions. | [FormLogic Guide](docs/engineering/FORMLOGIC_INTEGRATION.md) |
+| **FormLogic Workspace** | Connected hosted tables, auth, embedded Agent/Builder, and `softn.backend.call` / `containerHttp` actions. | [FormLogic Guide](docs/engineering/FORMLOGIC_INTEGRATION.md) |
 
 ```text
 # v2 Web App Container (.softn or .zip)        # v1 Visual Component Bundle (.softn)
@@ -368,6 +370,7 @@ Supports two-way `:bind={value}`, event modifiers (`.prevent`, `.stop`, `.self`,
 | **`softn-site`** | Marketing landing page, interactive Flash showcase, and app directory (`/`, `/apps`, `/app/<slug>`, `/publish`) |
 | **`softn-web`** | Browser PWA runtime for v2 Web Containers and v1 `.ui` bundles (`/web/`) |
 | **`softn-studio`** | AI-assisted full-stack workspace with headless ZIPP verification and SQLite tools (`/studio/`) |
+| **`softn-game`** | Browser game editor with Maple Shrine, Flutter Meadow, Motion Lab, Motor Works, Skyport and Tilt Garden examples (`/game/`) |
 | **`softn-builder`** | Hybrid visual + code IDE with mini-phpMyAdmin SQLite 3 Explorer (`/builder/`) |
 | **`softn-loader`** | Tauri desktop runtime for local `.softn` files |
 | **`softn-api`** | PHP directory & flexible `browser`/`server`/`hybrid` container hosting API (`/api/`) |
@@ -423,7 +426,7 @@ npm run sync:extensions                       # fetch & verify signed extension 
 npm run clean                                 # remove build artifacts & Vite caches (-- --deps for node_modules)
 ```
 
-Individual app dev servers (`dev:site`, `dev:web`, `dev:builder`, `dev:studio`, `dev:desktop`, `dev:desktop:builder`) and workspace layout guides live in [`apps/README.md`](apps/README.md) and [`packages/README.md`](packages/README.md).
+Individual app dev servers (`dev:site`, `dev:web`, `dev:builder`, `dev:studio`, `dev:game`, `dev:desktop`, `dev:desktop:builder`) and workspace layout guides live in [`apps/README.md`](apps/README.md) and [`packages/README.md`](packages/README.md).
 
 ### Verification & CI
 
@@ -446,7 +449,7 @@ cargo test --locked --manifest-path apps/softn-host-rust/Cargo.toml
 | `crates/softn-core/` & `crates/softn-wasm/` | Unified Rust/WASM container kernel (VFS, HTML/CSS sanitization, `.ui` compiler, `.htaccess`, capabilities, XDB) |
 | `packages/@softn/container/` | `<softn-app>` Web Container runtime, Worker bridge, `BackendTransport`, SQLite 3 WASM, and `src/runtimes/` extension manager |
 | `packages/@softn/runtime-shell/` | Shared React host wrapper (`WebContainerView.tsx`) and bundle detector used across apps |
-| `packages/@softn/editor-shared/` | Shared mini-phpMyAdmin SQLite 3 Explorer (`SqliteDatabaseAdmin.tsx`) for Studio and Builder |
+| `packages/@softn/editor-shared/` | Shared mini-phpMyAdmin SQLite 3 Explorer (`SqliteDatabaseAdmin.tsx`) for Agent and Builder |
 | `packages/@softn/core/` & `packages/@softn/components/` | v1 `.ui` parser/renderer, ZIPP VM adapter, XDB service, and 107 built-in components |
 | `apps/softn-api/lib/hosted_backend.php` | Directory flexible hosting (`browser` / `server` / `hybrid`) inside ZIPP `safe-sandbox` |
 | `apps/softn-host-rust/` & `apps/softn-host-php/` | Multi-user Rust (`softn-server`) and Apache/PHP container/backend hosts |

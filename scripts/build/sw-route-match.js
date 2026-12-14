@@ -18,6 +18,26 @@ export function routeMatcher(pattern, flags, origin) {
 }
 
 /**
+ * Static container assets have a content digest in their URL. A same-origin
+ * module import in a worker can send Origin where the installer's fetch did
+ * not. Servers that send Vary: Origin then hide the installed copy offline.
+ * Normalise only this header on the cache key, never on the network request.
+ */
+export function containerCacheKey(request, scope) {
+  const origin = new URL(scope).origin;
+  if (request.headers.get('origin') !== origin) return request;
+  const url = new URL(request.url);
+  if (url.origin !== origin || url.search) return request;
+  const roots = [new URL('assets/container-runtime/', scope).href, origin + '/shared/container-runtime/'];
+  if (!roots.some((root) => request.url.startsWith(root) && /^[a-f0-9]{12}\//.test(request.url.slice(root.length)))) {
+    return request;
+  }
+  const headers = new Headers(request.headers);
+  headers.delete('origin');
+  return new Request(request, { headers });
+}
+
+/**
  * Whether a response is a page given in place of the file that was asked for.
  *
  * Every runtime route keeps scripts, stylesheets or WebAssembly, by a pattern on the end of

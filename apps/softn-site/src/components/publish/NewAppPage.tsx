@@ -282,7 +282,7 @@ export function NewAppPage({
   );
   useDroppedBundles(takeDropped);
 
-  // Opened by Builder or Studio with a bundle staged for this page: take it
+  // Opened by Builder or Agent with a bundle staged for this page: take it
   // as if it had been dropped here. A stale or missing hand-off falls back
   // to the ordinary upload, with a line saying why. The hand-off reserves
   // its place in the selection before its bytes arrive: if the visitor
@@ -525,7 +525,7 @@ export function NewAppPage({
       setError(null);
     };
     return (
-      <main className="publish">
+      <main id="main" className="publish">
         <div className="wrap wrap-narrow">
           <p className="eyebrow">{finished ? 'Published' : 'Publish'}</p>
           <h1 className="page-title">
@@ -719,7 +719,7 @@ export function NewAppPage({
     const filedUnder = categories.find((c) => c.id === app.category);
     const filedSub = filedUnder?.subcategories?.find((s) => s.slug === app.subcategory);
     return (
-      <main className="publish">
+      <main id="main" className="publish">
         <div className="wrap wrap-narrow">
           <p className="eyebrow">Published</p>
           <h1 className="page-title">{app.name} is live.</h1>
@@ -850,22 +850,22 @@ export function NewAppPage({
   // and under it on a phone. They were all one 820px column in the middle of
   // the window, with "Your apps" a screen and a half below the heading.
   return (
-    <main className="publish">
+    <main id="main" className="publish">
       <div className="wrap publish-layout">
         <div className="publish-main">
         {/* "Publish" over "Put an app in the directory" said the page's name twice; a remix's line says something the title does not. */}
         {parent && <p className="eyebrow">Publish a remix</p>}
         <h1 className="page-title">{parent ? `Your take on ${parent.name}` : 'Put an app in the directory'}</h1>
         <p className="band-sub">
-          Drop a <code>.softn</code> bundle (or a whole folder) below — or publish directly from inside{' '}
-          <a href={STUDIO_HREF}>AI Studio</a> and <a href={BUILDER_HREF}>Builder</a> without leaving the editor. No account needed: you get an edit key when it goes live.
+          Drop a <code>.softn</code> bundle or folder below. You can also send a project here from{' '}
+          <a href={STUDIO_HREF}>Agent</a> or <a href={BUILDER_HREF}>Builder</a>. You’ll get an edit key when your app goes live. No account needed.
         </p>
 
         {!single && !parent && (
           <div className="publish-create-strip" aria-label="Build and publish directly from an editor">
             <a className="publish-create-card" href={STUDIO_HREF}>
-              <span className="publish-create-title">Build in AI Studio →</span>
-              <span className="muted">Describe an app with AI, preview it live, and click Publish right inside Studio.</span>
+              <span className="publish-create-title">Build in Agent →</span>
+              <span className="muted">Describe your app to AI, preview it live and choose Publish to review your listing.</span>
             </a>
             <a className="publish-create-card" href={BUILDER_HREF}>
               <span className="publish-create-title">Build in Visual Builder →</span>

@@ -1,0 +1,236 @@
+import * as THREE from 'three';
+import type { GameNode, GameProject } from './project';
+import type { DetailLevels } from './detail';
+
+declare const __SOFTN_GAME_GUEST__: boolean;
+type Primitive = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+
+export interface InstanceStats {
+  /** Visible primitives submitted in batches, before camera and shadow culling. */
+  instances: number;
+  /** Nonempty instanced draws in a single pass, before culling. */
+  batches: number;
+}
+
+// Keep batches local so a large world can still cull distant groups and
+// moving a single object never streams an entire forest across the VM.
+const minBatch = 4;
+const maxBatch = 64;
+
+class Batch {
+  readonly mesh: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  private readonly previous: number[];
+  private readonly sources: Primitive[] = [];
+  private count = 0;
+  private moved = false;
+  private tinted = false;
+  private readonly variants:Batch[]=[];
+
+  constructor(source: Primitive, private capacity: number, private live:Set<Batch>) {
+    // A private copy avoids mutating every instance when a script deforms
+    // the first primitive. The editable objects keep their own materials.
+    const material = new THREE.MeshStandardMaterial({
+      roughness: source.material.roughness, metalness: source.material.metalness, side: THREE.DoubleSide,
+    });
+    this.mesh = new THREE.InstancedMesh(source.geometry.clone(), material, capacity);
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
+    // Guest-only lookup for native raycast hits. Never serialised to the GPU.
+    this.mesh.userData.softnInstanceSources = this.sources;
+    this.mesh.matrixAutoUpdate = false;
+    this.previous = new Array<number>(capacity * 13).fill(NaN);
+    live.add(this);
+  }
+
+  forLevel(level:number, source:Primitive) {
+    if (!level) return this;
+    if (!this.variants[level]) {
+      const variant=new Batch(source,this.capacity,this.live);
+      variant.mesh.material.side=this.mesh.material.side;
+      this.variants[level]=variant;
+    }
+    return this.variants[level];
+  }
+
+  add(object: Primitive) {
+    // Compact visible instances in scene order. A cached pose belongs to a
+    // GPU slot, so hiding/removing a sibling also updates the shifted slots.
+    const i = this.count++, k = i * 13, last = this.previous;
+    this.sources[i] = object;
+    const p = object.position, q = object.quaternion, s = object.scale, c = object.material.color;
+    if (last[k] !== p.x || last[k+1] !== p.y || last[k+2] !== p.z ||
+        last[k+3] !== q.x || last[k+4] !== q.y || last[k+5] !== q.z || last[k+6] !== q.w ||
+        last[k+7] !== s.x || last[k+8] !== s.y || last[k+9] !== s.z) {
+      last[k] = p.x; last[k+1] = p.y; last[k+2] = p.z;
+      last[k+3] = q.x; last[k+4] = q.y; last[k+5] = q.z; last[k+6] = q.w;
+      last[k+7] = s.x; last[k+8] = s.y; last[k+9] = s.z;
+      object.updateWorldMatrix(false, false);
+      this.mesh.setMatrixAt(i, object.matrix);
+      if (typeof __SOFTN_GAME_GUEST__ !== 'undefined' && __SOFTN_GAME_GUEST__) {
+        if (!this.moved) this.mesh.instanceMatrix.clearUpdateRanges();
+        this.mesh.instanceMatrix.addUpdateRange(i * 16, 16);
+      }
+      this.moved = true;
+    }
+    if (last[k+10] !== c.r || last[k+11] !== c.g || last[k+12] !== c.b) {
+      last[k+10] = c.r; last[k+11] = c.g; last[k+12] = c.b;
+      this.mesh.setColorAt(i, c);
+      this.tinted = true;
+    }
+  }
+
+  finish() {
+    const mesh = this.mesh;
+    this.sources.length = this.count;
+    if (this.moved) mesh.instanceMatrix.needsUpdate = true;
+    if (this.tinted) mesh.instanceColor!.needsUpdate = true;
+    if (this.moved || mesh.count !== this.count) {
+      mesh.count = this.count;
+      // The worker computes its own bounds. Three computes these lazily
+      // on the next camera pass in the direct WebGL renderer.
+      mesh.boundingSphere = null;
+      mesh.boundingBox = null;
+    }
+    this.moved = this.tinted = false;
+    this.count = 0;
+    return mesh;
+  }
+
+  dispose() {
+    this.live.delete(this);
+    for(const variant of this.variants)variant?.dispose();
+    this.mesh.dispose();
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
+  }
+}
+
+class Member {
+  readonly geometry: THREE.BufferGeometry;
+  readonly material: THREE.MeshStandardMaterial;
+  constructor(readonly object: Primitive, readonly batch: Batch) {
+    this.geometry = object.geometry;
+    this.material = object.material;
+  }
+
+  // A script may attach a child, replace a material, deform a primitive or
+  // change its draw state at any time. Draw such an object normally.
+  submit(detail?: DetailLevels) {
+    const { object: o, material: m, geometry: g, batch } = this;
+    const level=o.geometry===g ? 0 : detail?.variant(o,g);
+    if (o.children.length || (o.geometry !== g && !level) || o.material !== m || !o.matrixAutoUpdate ||
+        !o.castShadow || !o.receiveShadow || !o.frustumCulled || o.renderOrder || o.layers.mask !== 1 ||
+        o.scale.x <= 0 || o.scale.y <= 0 || o.scale.z <= 0 ||
+        o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender ||
+        o.onAfterRender !== THREE.Object3D.prototype.onAfterRender ||
+        (g.attributes.position as THREE.BufferAttribute)?.version !== 0 ||
+        (g.attributes.normal as THREE.BufferAttribute)?.version !== 0 || (g.attributes.uv as THREE.BufferAttribute)?.version !== 0 ||
+        g.index?.version !== 0 || g.drawRange.count !== Infinity ||
+        m.side !== batch.mesh.material.side || m.roughness !== batch.mesh.material.roughness ||
+        m.metalness !== batch.mesh.material.metalness || m.transparent || m.opacity !== 1 ||
+        m.emissive.r || m.emissive.g || m.emissive.b || m.flatShading || m.map || m.normalMap ||
+        m.alphaMap || m.emissiveMap || m.roughnessMap || m.metalnessMap || m.envMap || m.aoMap ||
+        m.bumpMap || m.displacementMap || m.lightMap || m.wireframe || m.vertexColors ||
+        !m.depthTest || !m.depthWrite || !m.colorWrite || m.polygonOffset || !m.fog || !m.toneMapped ||
+        m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return false;
+    if (o.visible && m.visible) (level ? batch.forLevel(level,o) : batch).add(o);
+    return true;
+  }
+}
+
+/** Only the draw list is swapped. Scene queries, scripts, colliders and the
+ * editor keep the original mesh identities, including between render passes. */
+export class InstanceBatches {
+  readonly stats: InstanceStats = { instances: 0, batches: 0 };
+  private readonly members = new Map<THREE.Object3D, Member>();
+  private readonly batches = new Set<Batch>();
+  private culling=false;
+  private readonly drawList: THREE.Object3D[] = [];
+
+  constructor(project: GameProject, objects: Map<string, THREE.Object3D>) {
+    this.add(project.nodes,objects);
+  }
+
+  add(nodes:GameNode[],objects:Map<string,THREE.Object3D>) {
+    const groups = new Map<string, Primitive[]>();
+    for (const node of nodes) {
+      if (node.shader || node.softBody || !['box','sphere','cone','cylinder'].includes(node.kind)) continue;
+      const key = node.kind + '/' + node.roughness + '/' + node.metalness;
+      let group = groups.get(key);
+      if (!group) groups.set(key, group = []);
+      group.push(objects.get(node.id) as Primitive);
+    }
+    for (const group of groups.values()) this.partition(group);
+  }
+
+  private partition(group: Primitive[]) {
+    if (group.length < minBatch) return;
+    if (group.length > maxBatch) {
+      const bounds = new THREE.Box3();
+      for (const mesh of group) bounds.expandByPoint(mesh.position);
+      const span = bounds.getSize(new THREE.Vector3());
+      const axis = span.x >= span.y && span.x >= span.z ? 'x' : span.y > span.z ? 'y' : 'z';
+      group.sort((a,b) => a.position[axis] - b.position[axis]);
+      const mid = group.length >> 1;
+      this.partition(group.slice(0,mid));
+      this.partition(group.slice(mid));
+      return;
+    }
+    const batch = new Batch(group[0], group.length,this.batches);
+    if(this.culling)batch.mesh.material.side=THREE.FrontSide;
+    for (const mesh of group) this.members.set(mesh, new Member(mesh, batch));
+  }
+
+  // A group never spans cells. Remove a complete registration at once.
+  remove(nodes:GameNode[],objects:Map<string,THREE.Object3D>) {
+    for(const node of nodes) {
+      const object=objects.get(node.id)!;
+      const member=this.members.get(object);
+      if(member && this.batches.has(member.batch))member.batch.dispose();
+      this.members.delete(object);
+    }
+  }
+
+  get active() { return this.batches.size > 0; }
+
+  setCulling(cull: boolean) {
+    this.culling=cull;
+    const side = cull ? THREE.FrontSide : THREE.DoubleSide;
+    for (const { mesh } of this.batches) {
+      if (mesh.material.side !== side) {
+        mesh.material.side = side;
+        mesh.material.needsUpdate = true;
+      }
+    }
+  }
+
+  begin(scene: THREE.Scene, detail?:DetailLevels) {
+    const children = scene.children, list = this.drawList;
+    list.length = 0;
+    this.stats.instances = this.stats.batches = 0;
+    for (const child of children) {
+      if (!this.members.get(child)?.submit(detail)) list.push(child);
+    }
+    for (const batch of this.batches) {
+      const mesh = batch.finish();
+      if (!mesh.count) continue;
+      this.stats.instances += mesh.count;
+      this.stats.batches++;
+      mesh.parent = scene;
+      list.push(mesh);
+    }
+    scene.children = list;
+    return children;
+  }
+
+  end(scene: THREE.Scene, children: THREE.Object3D[]) {
+    scene.children = children;
+    for (const batch of this.batches) batch.mesh.parent = null;
+    this.drawList.length = 0;
+  }
+
+  dispose() {
+    for (const batch of this.batches) batch.dispose();
+    this.batches.clear();
+    this.members.clear();
+  }
+}

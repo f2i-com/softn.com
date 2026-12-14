@@ -21,7 +21,7 @@ export async function checkSourceModules(files: ReadonlyMap<string, string>): Pr
     // its source file; accepting digestless headers would let a tampered bundle
     // strip line 2 to execute arbitrary JS that contradicts the source file.
     if (!code.startsWith(await sourceModuleHeader(path, source))) {
-      throw new Error(`${path} has changed since its JavaScript was generated. Open the project in SoftN Studio or Builder and export it again.`);
+      throw new Error(`${path} has changed since its JavaScript was generated. Open the project in SoftN Agent or Builder and export it again.`);
     }
   }
 }

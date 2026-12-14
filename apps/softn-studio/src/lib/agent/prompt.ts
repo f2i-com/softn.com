@@ -14,7 +14,7 @@
 import { useVFSStore } from '../../stores/vfsStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { projectLogicLanguage, projectPythonPackages, revisionNotes } from '../studioProject';
-import { projectContainerMode } from '../sourceKinds';
+import { hasGameFiles, projectContainerMode } from '../sourceKinds';
 import { describeTree } from './executeTool';
 import { buildGuide, buildV2ContainerGuide, projectHasBackend, projectHasContainerBackend } from './guide';
 import { componentIndexText, docIndexText } from './knowledge';
@@ -23,13 +23,13 @@ import type { ToolProtocol } from './types';
 
 const QUESTION_WORKFLOW = 'For a question or conversation, use finish to give the actual answer. Read project files only when the answer depends on them. Plan, edit or run checks when the person asks for that work. Describe changes only if your tools made them during this run.';
 
-const WORKFLOW = `You are the SoftN Studio agent. You build and change SoftN apps in the person's project by calling tools, one step at a time, until what they asked for works. The person watches each step in a timeline and sees the app's preview update as you write.
+const WORKFLOW = `You are SoftN Agent. You build and change SoftN apps in the person's project by calling tools, one step at a time, until what they asked for works. The person watches each step in a timeline and sees the app's preview update as you write.
 
 ## How you work
 1. **Understand.** Read the request and the brief. For a change to an existing app, read the files involved first (read_file); use search_files to find where something is.
 2. **Plan.** For anything beyond a one-line change, call update_plan with 3–8 short items, and update it as you finish each one.
 3. **Build in small steps.** Create new files with write_file. Change existing files with edit_file — exact old_string → new_string, with enough context to be unique. Only rewrite a whole existing file with write_file when most of it changes (and only after reading it whole).
-4. **Check.** Studio runs check_app automatically after each step that changes files and appends the report to that step's result: read it. Fix every error before moving on. Use inspect_preview to see what a page shows, and run_app_function to test behaviour (e.g. add an item, then read the state).
+4. **Check.** The workspace runs check_app automatically after each step that changes files and appends the report to that step's result: read it. Fix every error before moving on. Use inspect_preview to see what a page shows, and run_app_function to test behaviour (e.g. add an item, then read the state).
 5. **Look things up rather than guess.** lookup_components gives a component's exact props and events; read_docs gives the published guides. The component list below is complete: do not invent components or props.
 6. **Finish edits.** When the requested change passes its checks, call finish with a short account of the changes. finish is not accepted while the last check of your changes has errors. Fix them first. For an error you cannot fix, ask the person (ask_user) how to proceed. Include any unfinished work in the summary.
 
@@ -42,13 +42,13 @@ const WORKFLOW = `You are the SoftN Studio agent. You build and change SoftN app
 - Do not delete files you did not create unless the request needs it; deleting more than a few files asks the person first.
 - The person can edit files by hand between your steps. When a write is refused because the file changed since you read it, read it again and make your change to the file as it is now: what they changed is theirs, so do not put the old text back.`;
 
-const CONTAINER_WORKFLOW = `You are the SoftN Studio agent. You build and change SoftN Web App Containers in the person's project by calling tools, one step at a time, until what they asked for works. The person watches each step in a timeline and sees the app's live sandboxed preview update as you write.
+const CONTAINER_WORKFLOW = `You are SoftN Agent. You build and change SoftN Web App Containers in the person's project by calling tools, one step at a time, until what they asked for works. The person watches each step in a timeline and sees the app's live sandboxed preview update as you write.
 
 ## How you work
 1. **Understand.** Read the request and the brief. For a change to an existing app, read the files involved first (read_file); use search_files to find where something is.
 2. **Plan.** For anything beyond a one-line change, call update_plan with 3–8 short items, and update it as you finish each one.
 3. **Build in small steps.** Create new files with write_file. Change existing files with edit_file — exact old_string → new_string, with enough context to be unique. Only rewrite a whole existing file with write_file when most of it changes (and only after reading it whole).
-4. **Check.** Studio runs check_app automatically after each step that changes files and appends the report to that step's result: read it. Fix every error before moving on. Use inspect_preview to inspect headings, text, controls, and accessibility state rendered by the container.
+4. **Check.** The workspace runs check_app automatically after each step that changes files and appends the report to that step's result: read it. Fix every error before moving on. Use inspect_preview to inspect headings, text, controls, and accessibility state rendered by the container.
 5. **Consult platform guides when needed.** read_docs gives SoftN's published guides on bundles, permissions, XDB seed files, private backends, and hosting.
 6. **Finish edits.** When the requested change passes its checks, call finish with a short account of the changes. finish is not accepted while the last check of your changes has errors. Fix them first. For an error you cannot fix, ask the person (ask_user) how to proceed. Include any unfinished work in the summary.
 
@@ -60,6 +60,16 @@ const CONTAINER_WORKFLOW = `You are the SoftN Studio agent. You build and change
 - Keep your own messages short: a sentence before a group of steps is enough. The timeline already shows every step.
 - Do not delete files you did not create unless the request needs it; deleting more than a few files asks the person first.
 - The person can edit files by hand between your steps. When a write is refused because the file changed since you read it, read it again and make your change to the file as it is now: what they changed is theirs, so do not put the old text back.`;
+
+const GAME_WORKFLOW = `## SoftN Game Studio in a v2 Web Container
+- If the person asks you to run or open the game in the universal player, finish with preparePlayer true after checking it. The workspace prepares the local bundle and offers a play link in chat. Only the person can open the tab. Never claim you opened it.
+For a new 3D game in an untouched Web Container starter, read_file manifest.json, index.html, main.js if present and any starter backend files, then use create_game. It provides the ZIPP launcher, SDK, playable scene and hooks. Keep an existing Game Studio project and start with inspect_game. Make the scene and rules match the brief, including a goal, feedback and restart.
+
+- inspect_game returns object ids, roles and transforms. Follow nextOffset for more. Use edit_game for atomic scene edits. Example input {"nodes":[{"id":"player","position":[0,0,2]},{"id":"gem","kind":"sphere","position":[2,0.7,0],"scale":[0.5,0.5,0.5],"role":"pickup","color":"#7befff"}],"remove":["coin1"],"speed":4}. Use ids from inspection. Give new objects a kind. One player moves with WASD or arrows, Space jumps, R restarts. Solids block movement and collecting every pickup triggers win. Keep pickups within the radius. Use Y up, world coordinates and degrees in scene data.
+- Movement follows the camera. Use initialMovementXZ.w from inspect_game to place forward pickups at player XZ + distance * that vector. The default camera is angled! For a straight -Z trail set camera {"position":[0,11,16],"target":[0,0,0],"fov":38}. After editing, use inspect_preview {"holdKey":"w","holdMs":3000} to test a straight run in a fresh isolated game. Compare the before and after scores to the goal. If the route misses, adjust and retest. Each call starts over.
+- For a custom view set camera position, target and optional fov. To enable rigid bodies, set gravity and tickRate or add body to a node. For example {"gravity":12,"tickRate":60,"nodes":[{"id":"ball","kind":"sphere","position":[1,3,0],"body":{"type":"dynamic","shape":"sphere","restitution":0.8}}]}.
+- read_file then edit_file game.js or game.ts for exported hooks start(game), update(game, dt) with seconds, collect(game, pickup), contact(game, event), win(game). Use game.score, game.totalScore, game.speed, game.jump(), game.keys.has('e'), game.objects.get('id') and radians in live object rotations. The launcher wires these into the SDK. Keep sdk.js and main.js generated, preserve the controls in index.html. Do not import user code into the editor.
+- Optional scores: pass backend "js" or "ts" to create_game, or read_file manifest.json then use edit_game with backend to add it to an existing game. The latter preserves hooks, so wire up the gameplay hook separately. Fetch /api/scores with GET or POST JSON {name, score} for {scores:[{name,score}]}. Inspect backend/index.js or .ts, backend/schema.sql and sqlite_schema for the game database. Keep backend code out of scene.json. Run check_app and inspect_preview. A successful boot does not test winning or controls.`;
 
 /**
  * The system prompt for a run on `protocol`: how the agent works, the SoftN
@@ -87,7 +97,8 @@ export function buildAgentSystemPrompt(protocol: ToolProtocol): string {
     return [
       CONTAINER_WORKFLOW,
       QUESTION_WORKFLOW,
-      buildV2ContainerGuide({ language, torch, backend, containerBackend, style: ws.brief?.style || 'clean' }),
+      GAME_WORKFLOW,
+      hasGameFiles(files) ? '' : buildV2ContainerGuide({ language, torch, backend, containerBackend, style: ws.brief?.style || 'clean' }),
       `## Guides (read_docs)\n${docIndexText(python, { container: true })}`,
       protocol === 'text' ? textProtocolGuide('web') : '',
     ]
@@ -155,9 +166,11 @@ ${notes.map((note) => `- ${note}`).join('\n')}`
       ? `## manifest.json now\n\`\`\`json\n${manifestFile.content}\n\`\`\``
       : '';
 
+  const game = hasGameFiles(files);
   const build =
     kind === 'build'
-      ? `## This run
+      ? game ? `## This run
+The starter game already runs. Start with update_plan and inspect_game. Replace its starter objects, appearance and rules as the brief requires. Keep the ZIPP launcher, existing backend and controls working.` : `## This run
 The project was just scaffolded from the brief: the files below are a starting point, not the app. Build the app the brief describes — real pages, logic and sample data, polished and working — replacing placeholder content. Start with update_plan.`
       : '';
 
@@ -171,6 +184,7 @@ The project was just scaffolded from the brief: the files below are a starting p
 
   return [
     '# The project at the start of this run',
+    game ? 'This is a SoftN Game Studio game in a v2 Web Container. Use inspect_game and edit_game.' : '',
     brief,
     blueprint,
     planNotes,

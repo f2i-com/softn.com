@@ -95,6 +95,23 @@ describe('runtime entry and navigation ownership', () => {
     expect(new URLSearchParams(window.location.search).get('back')).toBe('/app/example?from=directory#details');
   });
 
+  it('returns only the app opened by the site to its original page', async () => {
+    const local = bundle('Local game');
+    cache.apps = [{ id: 'local', name: 'Local game', version: '1.0.0', bundleData: local, cachedAt: 1, lastOpened: 1 }];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => String(input).endsWith('/Example.softn') ? response(bundle('Example')) : emptyDirectory()));
+    await mount('/?open=/Example.softn&back=%2F%23games');
+    await click('.softn-frame-home');
+    await click('[aria-label="Open Local game"]');
+    expect(window.location.pathname).toBe('/app/~Local%20game');
+    expect(new URLSearchParams(window.location.search).has('back')).toBe(false);
+    expect(container.querySelector('.softn-frame-close')?.getAttribute('title')).toContain('runtime');
+    await click('.softn-frame-close');
+    await click('.softn-launcher-run-open');
+    expect(window.location.pathname).toBe('/app/~Example');
+    expect(new URLSearchParams(window.location.search).get('back')).toBe('/#games');
+    expect(container.querySelector('.softn-frame-close')?.getAttribute('title')).toContain('return to the page');
+  });
+
   it('leaves Home selected when an initial download completes in the background', async () => {
     let deliver!: (response: Response) => void;
     const pending = new Promise<Response>((resolve) => { deliver = resolve; });

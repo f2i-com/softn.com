@@ -49,6 +49,43 @@ function streamWithABadTail(): { payload: Uint8Array; plain: Uint8Array } {
   return { payload, plain };
 }
 
+describe('transient reads', () => {
+  it('can revisit every entry without holding the expanded data or triggering automatic compaction', () => {
+    const archive = openBundleArchive(zipSync({ first: enc('alpha'), last: enc('omega') }));
+    expect(archive.readTransient('missing')).toBeUndefined();
+    for (let i = 0; i < 3; i++) {
+      expect(dec(archive.readTransient('first'))).toBe('alpha');
+      expect(dec(archive.readTransient('last'))).toBe('omega');
+      expect(archive.heldBytes()).toBe(0);
+      expect(archive.isRead('first')).toBe(false);
+      expect(archive.compact()).toBe(false);
+    }
+    const held = archive.read('first');
+    expect(archive.readTransient('first')).toBe(held);
+    expect(archive.heldBytes()).toBe(5);
+    archive.read('last');
+    expect(archive.compacted).toBe(true);
+    expect(dec(archive.readTransient('last'))).toBe('omega');
+    archive.release();
+    expect(() => archive.readTransient('last')).toThrow(/released/);
+  });
+
+  it('enforces CRC checks and shares the persistent failed stream budget with normal reads', () => {
+    const archive = openBundleArchive(craftZip([
+      { name: 'crc', data: enc('data'), crc: 1 },
+      ...[1,2,3,4].map(i => ({ name: 'bad'+i, method: 8, payload: new Uint8Array(32).fill(0xff), uncompressedSize: 10, crc: 0 })),
+      { name: 'ok', data: enc('valid') },
+    ]).bytes);
+    expect(() => archive.readTransient('crc')).toThrow(/checksum mismatch/);
+    for (let i = 1; i <= 4; i++) {
+      expect(() => archive.readTransient('bad'+i)).toThrow(/could not decompress/);
+    }
+    expect(archive.heldBytes()).toBe(0);
+    expect(() => archive.read('ok')).toThrow(/4 of its entries did not inflate/);
+    expect(() => archive.readTransient('ok')).toThrow(/4 of its entries did not inflate/);
+  });
+});
+
 describe('a deflate stream longer than its entry declares', () => {
   it('is refused rather than cut to the declared size', () => {
     // The size and the checksum both sit in the central directory, so an

@@ -8,7 +8,8 @@
  * decides each of those when the page that needs it is shown; this decides them for every
  * page at once, by the same rules.
  */
-import { ContainerArchive } from './archive';
+import { ContainerArchive, studioHostFile } from './archive';
+import { embeddedStudioPaths, inspectStudioLevel } from './studio-levels';
 import { DIRECT_EXTENSION_BINARY_RE } from './host-policy';
 import { prepareHtmlDocument } from './sanitize';
 import { selectEngineTier } from './engine-tier';
@@ -140,11 +141,12 @@ export async function containerRuntimeNeeds(
       return needs;
     }
 
+    const campaign = archive.isStudioCampaign;
     const names = archive.names().filter((name) => archive.isFrontendPath(name));
     // Text only, and only what is read as text: a picture is not inflated to be looked through.
     const textFiles: Record<string, string> = Object.create(null);
     for (const name of names) {
-      if (!TEXT_FILE.test(name)) continue;
+      if (!TEXT_FILE.test(name) || (campaign && studioHostFile(name))) continue;
       const text = archive.readText(name);
       if (text !== null) textFiles[name] = text;
     }
@@ -168,15 +170,35 @@ export async function containerRuntimeNeeds(
     if (archive.manifest.backend || (archive.manifest.databases && archive.manifest.databases.length > 0)) {
       needs.sqlite = true;
     }
-    needs.tiers = [...tiers];
-
     const scripts = Object.entries(textFiles).filter(([name]) => SCRIPT_FILE.test(name));
+    if (campaign) {
+      // The home page can run on a different tier from its levels. Offline
+      // installation inspects the actual embedded scripts, never downloads
+      // external levels, and never opens their dormant SDKs or model data.
+      const runtime = selectEngineTier([], { 'sdk.js': textFiles['sdk.js'] ?? '' });
+      for (const path of embeddedStudioPaths(archive)) {
+        try {
+          const child = inspectStudioLevel(archive, path);
+          if (!child) continue;
+          const tier = selectEngineTier([], { [child.script]: child.code });
+          tiers.add(tier === 'lite' ? runtime : tier);
+          scripts.push([path + '/' + child.script, child.code]);
+          if (child.models) needs.models = true;
+        } catch {
+          // A broken route is reported on selection and must not prevent
+          // the rest of the game from being installed.
+        }
+      }
+    }
+    needs.tiers = [...tiers];
     const hasBundledThree = (text: string) => text.includes('THREE.WebGLRenderer') && text.includes('isWebGLRenderer');
     needs.three = scripts.some(([, text]) => IMPORTS_THREE.test(text) || hasBundledThree(text));
-    needs.models = names.some((name) => MODEL_FILE.test(name));
+    needs.models ||= names.some((name) => MODEL_FILE.test(name));
     needs.extensions = BUILT_IN_EXTENSIONS.filter((tag) => scripts.some(([, text]) => text.includes(tag)));
 
     const workerFeatures: string[] = [];
+    if(needs.three && (archive.has('studio-render.json') || (archive.has('sdk.js') && archive.has('scene.json'))))
+      workerFeatures.push('webgpu');
     const hasJsx = scripts.some(([name]) => /\.(?:jsx|tsx)$/i.test(name));
     if (needs.three || scripts.some(([, text]) => USES_WEBGL.test(text))) workerFeatures.push('webgl');
     if (scripts.some(([, text]) => USES_IDB.test(text))) workerFeatures.push('indexeddb');
@@ -221,7 +243,7 @@ export async function containerRuntimeNeeds(
         }
       }
     }
-    const nestedCandidates = names.filter((n) => NESTED_ARCHIVE.test(n)).slice(0, 16);
+    const nestedCandidates = names.filter((n) => NESTED_ARCHIVE.test(n) && !(campaign && studioHostFile(n))).slice(0, 16);
     for (const nestName of nestedCandidates) {
       const b = archive.readBytes(nestName);
       if (!b || b.byteLength < 22 || b.byteLength > 64 * 1024 * 1024) continue;

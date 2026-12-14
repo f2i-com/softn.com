@@ -129,7 +129,7 @@ export function useProjectActions(): ProjectActions {
         return;
       }
       if (hosted.reason === 'disconnected') {
-        useWorkspaceStore.getState().addConsoleOutput('FormLogic is not connected. Your project stays in Studio; try again in a moment.');
+        useWorkspaceStore.getState().addConsoleOutput('FormLogic is not connected. Your project stays in Agent; try again in a moment.');
         return;
       }
       if (!hasFiles || refused || pending.current || activeScope.current !== scope) return;

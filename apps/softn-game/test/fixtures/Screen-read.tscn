@@ -1,0 +1,30 @@
+[gd_scene format=3]
+[sub_resource type="Shader" id="view"]
+code = "shader_type spatial;
+render_mode unshaded;
+uniform sampler2D screen : hint_screen_texture, repeat_disable, filter_linear_mipmap;
+void fragment() {
+  ALBEDO = textureLod(screen, SCREEN_UV - vec2(0.26, 0.0), 0.0).rgb;
+}"
+[sub_resource type="ShaderMaterial" id="glass"]
+shader = SubResource("view")
+[sub_resource type="StandardMaterial3D" id="pink"]
+albedo_color = Color(1, 0, 0, 1)
+[sub_resource type="StandardMaterial3D" id="blue"]
+albedo_color = Color(0, 0, 1, 1)
+[node name="Screen" type="Node3D"]
+[node name="Camera" type="Camera3D" parent="."]
+position = Vector3(0,0,6)
+fov = 32.0
+[node name="Left" type="CSGBox3D" parent="."]
+position = Vector3(-5.8,0,0)
+size = Vector3(10,8,0.2)
+material = SubResource("pink")
+[node name="Right" type="CSGBox3D" parent="."]
+position = Vector3(4.2,0,0)
+size = Vector3(10,8,0.2)
+material = SubResource("blue")
+[node name="Window" type="CSGBox3D" parent="."]
+position = Vector3(0,0,1)
+size = Vector3(0.85,1.5,0.08)
+material = SubResource("glass")

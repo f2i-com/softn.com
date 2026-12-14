@@ -4,7 +4,7 @@
  *
  * This deliberately reads package-lock.json rather than `npm ls`: the lock is
  * the reproducible record of exact versions, registry tarballs and integrity
- * hashes. The dependency walk starts only at the four browser apps, so desktop,
+ * hashes. The dependency walk starts only at the browser apps, so desktop,
  * test and build-only packages do not leak into the deployment inventory.
  *
  * Usage:
@@ -28,6 +28,7 @@ const DEPLOYED_WORKSPACES = [
   'apps/softn-web',
   'apps/softn-builder',
   'apps/softn-studio',
+  'apps/softn-game',
   'apps/softn-single',
   'apps/softn-single-private',
 ];

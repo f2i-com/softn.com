@@ -1,0 +1,14 @@
+.program-editor .dialog-body { grid-template-columns: minmax(0,1fr) minmax(335px,36%) }
+.program-editor .source-pane { background: #11151c; display: flex; flex-direction: column; min-height: 0 }
+.program-editor .source-pane .bar { justify-content: flex-start; flex: none; gap: 3px; border-bottom: 1px solid var(--border) }
+.program-editor .bar button[aria-pressed=true] { background: var(--tint) }
+.program-editor textarea { flex: 1; width: 100%; padding: 18px; tab-size: 2; font: 13px/1.75 var(--mono); color: #bce5da; background: transparent; resize: none }
+.program-editor .compiler-output { border-top: 1px solid var(--border); padding: 13px 16px; color: var(--accent); font: 12px/1.6 var(--mono); max-height: 26%; overflow: auto }
+.program-editor .compiler-output.issue { color: #ffb3a6 }
+.program-editor .shader-preview { height: clamp(170px,30vh,300px); margin: 0 15px 17px; border-radius: 8px; overflow: hidden }
+.surface-flags { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; font-size: 12px }
+@media(max-width:760px){
+  .program-editor .dialog-body { grid-template-columns: minmax(0,1fr); grid-template-rows: 58% minmax(0,42%) }
+  .program-editor textarea { padding: 10px; font-size: 12px }
+  .program-editor .shader-preview { height: 140px }
+}

@@ -568,8 +568,8 @@ export function OfficeBiShowcase({ autoPlay }: { autoPlay?: boolean } = {}): Rea
                     <a className="cta cta-small" href={links.builder} aria-label={`Inspect ${selected.name} in Builder`}>
                       Builder
                     </a>
-                    <a className="cta cta-small" href={links.studio} aria-label={`Edit ${selected.name} in Studio`}>
-                      Studio
+                    <a className="cta cta-small" href={links.studio} aria-label={`Edit ${selected.name} in Agent`}>
+                      Agent
                     </a>
                   </>
                 )}

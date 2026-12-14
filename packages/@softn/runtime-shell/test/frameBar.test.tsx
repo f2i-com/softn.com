@@ -31,6 +31,19 @@ afterEach(() => {
 });
 
 describe('runtime frame controls', () => {
+  it('opens the running release in both editors without sharing unrelated query parameters', () => {
+    const hash = 'a'.repeat(64);
+    const bundleUrl = 'https://softn.test/api/apps/fieldnotes/bundle.softn?download=1&v=2&client=1&sha256=' + hash;
+    act(() => root.render(<FrameBar {...props} tab={{ ...tab, bundleUrl }} />));
+    act(() => menuButton().click());
+    const links = Array.from(container.querySelectorAll<HTMLAnchorElement>('a[role="menuitem"]'))
+      .filter(a => a.textContent?.startsWith('Edit in')).map(a => new URL(a.href));
+    expect(links.map(url => url.pathname)).toEqual(['/studio/', '/builder/']);
+    for (const url of links) {
+      expect(url.searchParams.get('open')).toBe('/api/apps/fieldnotes/bundle.softn?v=2&client=1&sha256=' + hash);
+    }
+  });
+
   it('moves focus into the menu, supports arrows and returns to the trigger on Escape', () => {
     act(() => root.render(<FrameBar {...props} />));
     act(() => menuButton().focus());
@@ -118,7 +131,7 @@ describe('runtime frame controls', () => {
     expect(items()).toEqual([
       'Download fieldnotes.softn',
       'App page: comments, ratings, source',
-      'Edit in Studio',
+      'Edit in Agent',
       'Edit in Builder',
       'Publish a remix',
       'Copy share link',

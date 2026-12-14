@@ -21,7 +21,7 @@ export function HandoffReady({ ready, onDone, compact = false }: { ready: ReadyH
           <Icon name={ready.to === 'runtime' ? 'play' : 'upload'} size={14} />
           <span>Open in a new tab</span>
         </a>
-        <a href={ready.url} style={styles.secondary} title="Leave Studio and open it in this tab">
+        <a href={ready.url} style={styles.secondary} title="Leave Agent and open it in this tab">
           Open here
         </a>
         <button type="button" onClick={onDone} style={styles.dismiss} aria-label={`Dismiss: ${ready.name} is ready for ${label}`}>

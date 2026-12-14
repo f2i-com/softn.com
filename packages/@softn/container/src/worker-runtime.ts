@@ -671,7 +671,9 @@ export class ContainerWorkerSession {
     if (!this.threeHostPromise) {
       this.threeHostPromise = import('./three-worker-host')
         .then(({ ThreeWorkerHost: Ctor }) => {
-          const host = new Ctor();
+          // Keep this lazy import visible in container-worker.js so the offline
+          // installer can discover the content-hashed renderer chunk.
+          const host = new Ctor(()=>import('./studio-webgpu'));
           if (this.disposed) {
             host.disposeAll();
             return host;
@@ -1241,13 +1243,17 @@ export class ContainerWorkerSession {
         (this.bundledThreeDetected ||
           Object.values(this.textFiles).some((t) => hasBundledThree(t)) ||
           msg.scripts.some((s) => typeof s.code === 'string' && hasBundledThree(s.code)));
+      const studioRenderer=this.textFiles['studio-render.json'] ?? (
+        this.textFiles['sdk.js'] && this.textFiles['scene.json'] && (this.textFiles['game.js'] || this.textFiles['game.ts'])
+          ? '{"api":"auto"}' : undefined);
       if (importsThreeVendor && typeof OffscreenCanvas === 'function') {
-        const [threeHost, , threeVendorSource] = await Promise.all([
-          this.ensureThreeHost(),
+        // Prepare the worker renderer while downloading the guest library. A Studio
+        // game can use WebGPU without changing its synchronous Three.js API in ZIPP.
+        const [nativeLoaded, , threeVendorSource] = await Promise.all([
+          this.ensureThreeHost().then(host=>host.ensureLoaded(this.runtimeUrl,studioRenderer)),
           this.ensureThreeNative(),
           this.fetchExternalVendorModuleSource('three'),
         ]);
-        const nativeLoaded = await threeHost.ensureLoaded(this.runtimeUrl);
         if (nativeLoaded && threeVendorSource && !this.disposed) {
           this.mirrorCanvases = true;
           this.externalThreeLoaded = true;
@@ -1272,7 +1278,7 @@ export class ContainerWorkerSession {
         }
       } else if (hasBundledThreeApp && typeof OffscreenCanvas === 'function') {
         const [threeHost] = await Promise.all([this.ensureThreeHost(), this.ensureThreeNative()]);
-        const nativeLoaded = await threeHost.ensureLoaded(this.runtimeUrl);
+        const nativeLoaded = await threeHost.ensureLoaded(this.runtimeUrl,studioRenderer);
         if (nativeLoaded && !this.disposed) {
           this.mirrorCanvases = true;
           this.externalThreeLoaded = true;
@@ -4324,6 +4330,7 @@ export class ContainerWorkerSession {
             if (res) this.mirrorCanvases = true;
             return res;
           }
+          if (sub === 'rendererInfo') return this.threeHost?.rendererInfo(Number(args[1])) ?? null;
           if (sub === 'frame') {
             if (!this.threeHost) return null;
             let ops: unknown[] = [];

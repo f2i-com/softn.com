@@ -2,12 +2,13 @@ import React from 'react';
 import { Mark } from './Mark';
 import { ThemeToggle } from './ThemeToggle';
 
-/** The six places the bar can take you, plus where the source lives. */
+/** Destinations in the product bar and the source repository. */
 export interface ProductUrls {
   home: string;
   apps: string;
   runtime: string;
   studio: string;
+  game: string;
   builder: string;
   publish: string;
   /** The guides: static pages beside the site, generated from docs/. */
@@ -25,18 +26,20 @@ export const DEFAULT_URLS: ProductUrls = {
   apps: '/apps',
   runtime: '/web/',
   studio: '/studio/',
+  game: '/game/',
   builder: '/builder/',
   publish: '/publish',
   docs: '/docs/',
   repo: 'https://github.com/f2i-com/softn.com',
 };
 
-export type Product = 'home' | 'apps' | 'runtime' | 'studio' | 'builder' | 'publish' | 'docs';
+export type Product = Exclude<keyof ProductUrls, 'repo'>;
 
 const PRODUCTS: Array<{ id: Exclude<Product, 'home'>; label: string }> = [
   { id: 'apps', label: 'Apps' },
   { id: 'runtime', label: 'Runtime' },
-  { id: 'studio', label: 'Studio' },
+  { id: 'studio', label: 'Agent' },
+  { id: 'game', label: 'Game Studio' },
   { id: 'builder', label: 'Builder' },
   { id: 'publish', label: 'Publish' },
   { id: 'docs', label: 'Docs' },
@@ -53,7 +56,7 @@ export interface ProductBarProps {
   /** Which product (or, with `links`, which link's id) this bar sits on, so it can be marked. */
   current: Product | string | null;
   urls?: Partial<ProductUrls>;
-  /** In place of the six products: the site leads with what a newcomer wants, the tools sit inside its pages. */
+  /** An optional set of links in place of the default products. */
   links?: ProductLink[];
   /** Desktop hosts open companion pages in the system browser. */
   onNavigate?: (href: string) => void;
@@ -65,7 +68,7 @@ export interface ProductBarProps {
 
 /**
  * The strip at the top of every SoftN surface. It is the same element in the
- * site, the runtime, Studio and Builder — the same mark, the same six
+ * site, the runtime, Agent and Builder — the same mark, the same
  * destinations, the same theme switch — so that moving between them feels
  * like moving around one product rather than leaving it. It has one
  * geometry: the same inset from the window's edge on every surface, so the

@@ -212,14 +212,14 @@ export function describeConnectionError(kind: ConnectionErrorKind, context: Erro
     case 'mixed-content':
       return `This page is served over HTTPS, and browsers block it from calling a plain http:// address that is not on this computer (${hostOf(context.url)}). For a server on this computer use http://localhost or http://127.0.0.1; for one elsewhere, put it behind HTTPS.`;
     case 'network': {
-      if (!local) return `Studio could not reach ${hostOf(context.url)}. Check the internet connection, and whether an extension, proxy or firewall is blocking it.`;
+      if (!local) return `Agent could not reach ${hostOf(context.url)}. Check the internet connection, and whether an extension, proxy or firewall is blocking it.`;
       const page = context.pageOrigin ?? 'this site';
       const fix = context.serverKind === 'lmstudio'
         ? 'In LM Studio, open the Developer tab, start the server, and switch on “Enable CORS”.'
         : context.serverKind === 'other'
           ? `Allow requests from ${page} in the server’s CORS settings.`
           : `For Ollama, quit it and start it again with OLLAMA_ORIGINS set to include ${page} (for example OLLAMA_ORIGINS="${page}" ollama serve). LM Studio has an “Enable CORS” switch in its server settings.`;
-      return `Studio could not reach ${originOf(context.url)}. Either the server is not running there, or it is blocking requests from this page (CORS). ${fix}`;
+      return `Agent could not reach ${originOf(context.url)}. Either the server is not running there, or it is blocking requests from this page (CORS). ${fix}`;
     }
     case 'invalid-response':
       return `${who} answered, but not with a model list. Check that the address points at an OpenAI-compatible API${local ? ' (usually ending in /v1)' : ''}.`;

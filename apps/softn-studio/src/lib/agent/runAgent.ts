@@ -41,6 +41,7 @@ import { buildAgentSystemPrompt, buildProjectContext } from './prompt';
 import { projectContainerMode } from '../sourceKinds';
 import { takePreviewFaults } from '../previewFaults';
 import { saveForRun } from '../projectSession';
+import { stageAgentGame, type PendingPlayerFiles } from './gamePlayer';
 import {
   canStream,
   encodeText,
@@ -117,6 +118,7 @@ interface PendingCalls {
   wrote: boolean;
   checkedAfterWrite: boolean;
   finishSummary?: string;
+  playerFiles?: PendingPlayerFiles;
 }
 
 /** A reply being streamed: what has arrived so far. */
@@ -790,14 +792,18 @@ function failRun(ctl: RunController, reason: string, summary?: string, failure: 
 
 /** A write checkpoint can still say "running". Commit the completed message itself before
  * releasing the page or announcing completion to the editor and its host. */
-async function finishRun(ctl: RunController, summary: string): Promise<void> {
+async function finishRun(ctl: RunController, summary: string, playerFiles?: PendingPlayerFiles): Promise<void> {
   useAIStore.getState().setCurrentStep('Saving the result…');
   recordStatus(ctl, 'finished', undefined, { summary });
   const saved = await saveForRun(ctl.messageId);
   if (!ctl.alive || activeRunId !== ctl.id) return;
   if (saved.failed) {
-    failRun(ctl, `Studio could not save the completed conversation. ${saved.failed.message}\n\n${summary}`, summary, null);
+    failRun(ctl, `SoftN Agent could not save the completed conversation. ${saved.failed.message}\n\n${summary}`, summary, null);
     return;
+  }
+  if (playerFiles && playerFiles === useVFSStore.getState().files) {
+    await stageAgentGame(ctl.id, playerFiles);
+    if (!ctl.alive || activeRunId !== ctl.id) return;
   }
   publishStatus(ctl, 'finished');
   ctl.abort = null;
@@ -977,7 +983,7 @@ async function request(ctl: RunController, system: string, model: string, protoc
         addEntry(ctl, {
           kind: 'text',
           id: newId(),
-          text: `${model} allows at most ${limit.toLocaleString()} output tokens in a reply, so Studio asks for that instead of the ${maxOutputTokens.toLocaleString()} set as Max output tokens.`,
+          text: `${model} allows at most ${limit.toLocaleString()} output tokens in a reply, so Agent asks for that instead of the ${maxOutputTokens.toLocaleString()} set as Max output tokens.`,
           at: Date.now(),
         });
         continue;
@@ -1081,7 +1087,10 @@ async function runOneCall(ctl: RunController, call: AgentToolCall, step: number,
   // The model's own check counts as the run's last one, as the automatic check does.
   if (call.name === 'check_app' && outcome.check) ctl.failingCheck = outcome.check.ok ? null : outcome.check;
   if (outcome.control?.kind === 'plan') patch(ctl, (run) => ({ ...run, plan: outcome.control && outcome.control.kind === 'plan' ? outcome.control.items : run.plan }));
-  if (outcome.control?.kind === 'finish') pending.finishSummary = outcome.control.summary;
+  if (outcome.control?.kind === 'finish') {
+    pending.finishSummary = outcome.control.summary;
+    if (outcome.control.preparePlayer) pending.playerFiles = useVFSStore.getState().files;
+  }
   if (outcome.check) {
     ctl.resultSteps.set(call.id, { step, name: call.name, check: true });
   } else {
@@ -1324,7 +1333,7 @@ async function finishCalls(ctl: RunController): Promise<boolean> {
   if (summary !== undefined) {
     const answer = completedSummary(ctl, summary);
     const conflict = conflictingFiles.length ? `Changes to ${conflictingFiles.join(', ')} are only in this tab because another tab saved a different version.` : '';
-    await finishRun(ctl, [answer, conflict].filter(Boolean).join('\n\n'));
+    await finishRun(ctl, [answer, conflict].filter(Boolean).join('\n\n'), conflict ? undefined : pending.playerFiles);
     return true;
   }
   return false;
@@ -1597,7 +1606,7 @@ async function drive(ctl: RunController): Promise<void> {
       const wroteAnything = (record(ctl)?.transactions.length ?? 0) > 0;
       if (!wroteAnything && !ctl.answer) {
         if (protocol === 'text' && /<tool_call\b/i.test(reply.text)) {
-          failRun(ctl, 'The model wrote tool calls in a format Studio could not read, so no changes were made. Continue to try again, or choose a tool-capable model in AI setup.', undefined, { kind: 'empty', fix: 'provider' });
+          failRun(ctl, 'The model returned unreadable tool calls. No changes were made. Continue to try again, or choose a tool-capable model in AI setup.', undefined, { kind: 'empty', fix: 'provider' });
           return;
         }
         if (!reply.text.trim()) {

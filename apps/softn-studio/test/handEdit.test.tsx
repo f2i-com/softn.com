@@ -423,8 +423,8 @@ describe('what is not edited by hand', () => {
   it('Studio’s own files and files kept as bytes have no Edit, and say why', () => {
     open('builder/requirements.md');
     expect(button('Edit')).toBeUndefined();
-    expect(container.textContent).toMatch(/Studio keeps this file for itself.*shown and not edited/);
-    expect(beginHandEdit('builder/requirements.md')).toMatch(/Studio keeps this file for itself/);
+    expect(container.textContent).toMatch(/Agent keeps this file for itself.*shown and not edited/);
+    expect(beginHandEdit('builder/requirements.md')).toMatch(/Agent keeps this file for itself/);
     expect(beginHandEdit('assets/logo.png')).toMatch(/kept as bytes \(image\/png\), not text/);
     expect(beginHandEdit('ui/missing.ui')).toMatch(/not in the project/);
     expect(draft()).toBeNull();

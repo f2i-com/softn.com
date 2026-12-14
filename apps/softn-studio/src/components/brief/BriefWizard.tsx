@@ -8,11 +8,14 @@ import { projectContainerMode } from '../../lib/sourceKinds';
 import { hostedWebContainersEnabled, isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { AIStatusPill, openSetupFor, useAIReadiness } from '../ai/AIStatusPill';
 import { NoticeSlot } from '../common/NoticeSlot';
+import arenaImage from './arena.jpg';
+import groveImage from './grove.jpg';
 
 interface BriefWizardProps {
   /** Leave without generating: to the home page, or to the plan when `revising`. */
   onBack: () => void;
   onSubmit?: () => void;
+  startGame?: boolean;
   /**
    * The brief is that of a plan sent back for revision (the plan's "Revise brief"). The wizard
    * says so, and its way back is named for the plan: it was titled "New app" and its way back
@@ -79,7 +82,12 @@ const withNames = (list: string[], names: string[]): string[] => {
   return next;
 };
 
-export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revising = false }) => {
+const gameScenes = [
+  { id: 'arena', name: 'Coin Arena', image: arenaImage, detail: 'Open arena · 3 coins' },
+  { id: 'grove', name: 'Maple Shrine', image: groveImage, detail: 'Wooded island · 5 coins' },
+] as const;
+
+export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revising = false, startGame = false }) => {
   const { setBrief, setProjectName, setMode, setBlueprint, setTaskGraph, setActivePage, addConsoleOutput, brief: existingBrief } = useWorkspaceStore();
   const { providers, activeProviderId, setActiveProvider } = useAIStore();
   const setupOpen = useAIStore((st) => st.setupDialog !== null);
@@ -108,6 +116,7 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
       authNeeded: false,
       style: 'clean',
       appFormat: supportsWeb ? 'container' : 'ui',
+      ...(startGame && supportsWeb ? { gameStudio: true } : {}),
       logicLanguage: 'javascript',
       referenceImages: [],
     }
@@ -116,6 +125,18 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
   const [pageInput, setPageInput] = useState('');
   const [collInput, setCollInput] = useState('');
   const [showProviderDropdown, setShowProviderDropdown] = useState(false);
+  const [loadingGame, setLoadingGame] = useState(false);
+  const [gameError, setGameError] = useState('');
+  const gameLoad = useRef<AbortController>();
+  // Editing the brief or stepping back while the lazy SDK downloads
+  // invalidates the original submission, just as leaving the wizard does.
+  useEffect(() => {
+    const request = new AbortController();
+    gameLoad.current = request;
+    setLoadingGame(false);
+    setGameError('');
+    return () => request.abort();
+  }, [brief, pageInput, collInput, step]);
   const [isMobile, setIsMobile] = useState(false);
   // A window wide enough for the whole brief: its three parts are shown together, side by side,
   // and there are no steps to go through. Each step was a card 620px wide in the middle of the
@@ -132,6 +153,7 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
       ? 'Go back to the plan? The changes you made to the brief here are not kept.'
       : 'Leave this brief? What you entered here is not kept.';
     if (entered && !window.confirm(question)) return;
+    gameLoad.current?.abort();
     onBack();
   };
 
@@ -183,21 +205,40 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
     updateBrief((b) => ({ ...b, [field]: b[field].filter((_, i) => i !== idx) }));
   };
 
-  const canSubmit = brief.appName.trim() && brief.description.trim();
+  // The brief becomes manifest.name. The bundle inspector refuses more
+  // than 64 characters, even if the local project name allows more.
+  const invalidTitle = brief.appName.trim().length > 64;
+  const canSubmit = !invalidTitle && brief.appName.trim() && brief.description.trim();
   const usesTorch = brief.pythonPackages?.includes('torch') ?? false;
   const stepIdx = STEPS.findIndex((s) => s.id === step);
   // One page has no step before it and none after: its way back leaves, and its button generates.
   const isFirst = wide || stepIdx === 0;
   const isLast = wide || stepIdx === STEPS.length - 1;
 
-  const handleSubmit = useCallback(() => {
-    if (!canSubmit) return;
-    const final = withTyped(brief);
+  const handleSubmit = useCallback(async () => {
+    if (!canSubmit || loadingGame) return;
+    const final = withTyped({ ...brief, appName: brief.appName.trim() });
     // Made again from a brief sent back for revision, the plan keeps the notes the person had
     // put on the one it replaces (a new app has no plan yet, and so none).
     const blueprint = withRevisionNotesOf(generateBlueprintFromBrief(final), useWorkspaceStore.getState().blueprint);
     const tasks = generateTaskGraph(blueprint, final);
-    const starterFiles = scaffoldProjectFiles(final, blueprint);
+    let starterFiles: Array<{ path: string; content: string | Uint8Array }>;
+    if (final.gameStudio) {
+      const request = gameLoad.current;
+      if (!request || request.signal.aborted) return;
+      setLoadingGame(true);
+      setGameError('');
+      try {
+        const { gameStarterFiles } = await import('../../lib/agent/gameTools');
+        if (request.signal.aborted) return;
+        starterFiles = gameStarterFiles(final, blueprint);
+      } catch (error) {
+        if (!request.signal.aborted) setGameError(error instanceof Error ? error.message : String(error));
+        return;
+      } finally {
+        if (!request.signal.aborted) setLoadingGame(false);
+      }
+    } else starterFiles = scaffoldProjectFiles(final, blueprint);
 
     // The scaffold is where the project starts, not something the AI did to it: the files are
     // placed, as a restored project's are, and the history begins empty. Recorded as an AI
@@ -214,11 +255,11 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
     addConsoleOutput(`[Architect] Blueprint generated for ${final.appName}`);
     addConsoleOutput(`[Builder] Scaffolded ${starterFiles.length} starter file(s)`);
     onSubmit?.();
-  }, [brief, withTyped, canSubmit, resetVFS, hydrateFiles, setProjectName, setBrief, setBlueprint, setTaskGraph, setActivePage, setMode, addConsoleOutput, onSubmit]);
+  }, [brief, withTyped, canSubmit, loadingGame, resetVFS, hydrateFiles, setProjectName, setBrief, setBlueprint, setTaskGraph, setActivePage, setMode, addConsoleOutput, onSubmit]);
 
   const handleNext = () => {
     if (isLast) {
-      handleSubmit();
+      void handleSubmit();
     } else {
       goToStep(STEPS[stepIdx + 1].id);
     }
@@ -282,12 +323,133 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
   // While the AI setup is open over the wizard, the setup owns the keyboard:
   // Escape closes it, not the wizard (which would throw the brief away).
   const dialogRef = useModalFocus(!setupOpen, leave, 'textarea, input[type="text"]');
+  // The provider picker sits above the brief. Escape dismisses only the picker,
+  // and tabbing through its choices must not reach the form behind the backdrop.
+  const pickerOpen = showProviderDropdown && !hosted && !setupOpen && providers.length > 0;
+  const pickerRef = useModalFocus(pickerOpen, () => setShowProviderDropdown(false), 'button[aria-pressed="true"]');
 
   const renderCheck = (size = 18) => (
     <span style={{ ...s.selectedBadge, width: size, height: size }}>
       <Icon name="check" size={size - 7} color="var(--studio-bg)" />
     </span>
   );
+
+  const planningFields = <>
+    <div style={s.field}>
+      <label htmlFor="brief-pages" style={s.label}>{brief.gameStudio ? 'Game screens' : 'Pages'}</label>
+      <div style={s.tagInputRow}>
+        <input
+          id="brief-pages"
+          style={s.tagInput}
+          value={pageInput}
+          onChange={(e) => setPageInput(e.target.value)}
+          onKeyDown={(e) => { if (addsOnEnter(e)) { addTag('pages', pageInput); setPageInput(''); } }}
+          placeholder={brief.gameStudio ? 'e.g., Play, High scores, Settings...' : 'e.g., Dashboard, Settings, Profile...'}
+          // The step opens on its first field; on one page that is the app's name.
+          autoFocus={!wide && !brief.gameStudio}
+        />
+        {/* Named for what it adds: the step had two buttons called "Add". */}
+        <button
+          type="button"
+          className="st-brief-tap"
+          style={s.tagAddBtn}
+          aria-label={brief.gameStudio ? 'Add game screen' : 'Add page'}
+          onClick={() => { addTag('pages', pageInput); setPageInput(''); }}
+          {...hover('var(--studio-bg-muted)', 'var(--studio-surface-hover)')}
+        >
+          Add
+        </button>
+      </div>
+      {brief.pages.length > 0 && (
+        <div style={s.tags}>
+          {brief.pages.map((p, i) => (
+            <span key={i} style={s.tag}>
+              {p}
+              <button
+                onClick={() => removeTag('pages', i)}
+                className="st-brief-tap"
+                style={s.tagX}
+                aria-label={brief.gameStudio ? `Remove game screen ${p}` : `Remove page ${p}`}
+              >
+                <Icon name="x" size={12} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+
+    <div style={s.field}>
+      <label htmlFor="brief-collections" style={s.label}>Data collections</label>
+      <div style={s.tagInputRow}>
+        <input
+          id="brief-collections"
+          style={s.tagInput}
+          value={collInput}
+          onChange={(e) => setCollInput(e.target.value)}
+          onKeyDown={(e) => { if (addsOnEnter(e)) { addTag('collections', collInput); setCollInput(''); } }}
+          placeholder={brief.gameStudio ? 'e.g., Players, Achievements...' : 'e.g., Tasks, Users, Categories...'}
+        />
+        <button
+          type="button"
+          className="st-brief-tap"
+          style={s.tagAddBtn}
+          aria-label="Add collection"
+          onClick={() => { addTag('collections', collInput); setCollInput(''); }}
+          {...hover('var(--studio-bg-muted)', 'var(--studio-surface-hover)')}
+        >
+          Add
+        </button>
+      </div>
+      {brief.collections.length > 0 && (
+        <div style={s.tags}>
+          {brief.collections.map((c, i) => (
+            <span key={i} style={s.tag}>
+              {c}
+              <button
+                onClick={() => removeTag('collections', i)}
+                className="st-brief-tap"
+                style={s.tagX}
+                aria-label={`Remove collection ${c}`}
+              >
+                <Icon name="x" size={12} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+
+    <div style={s.field}>
+      <div id="brief-auth-label" style={s.label}>Authentication</div>
+      <button
+        onClick={() => set('authNeeded', !brief.authNeeded)}
+        aria-pressed={brief.authNeeded}
+        aria-labelledby="brief-auth-label brief-auth-text"
+        style={{
+          ...s.choiceRow,
+          borderColor: brief.authNeeded ? 'var(--studio-accent)' : 'var(--studio-border)',
+          borderWidth: brief.authNeeded ? 2 : 1,
+          padding: brief.authNeeded ? '13px 15px' : '14px 16px',
+          background: brief.authNeeded ? 'var(--studio-accent-soft)' : 'var(--studio-bg-muted)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Icon name="key" size={16} color={brief.authNeeded ? 'var(--studio-accent)' : 'var(--studio-text-dim)'} />
+          <span id="brief-auth-text" style={s.toggleLabel}>Require user login</span>
+        </div>
+        <div style={{
+          ...s.toggle,
+          background: brief.authNeeded ? 'var(--studio-accent)' : 'var(--studio-border-strong)',
+        }}>
+          <div style={{
+            ...s.toggleKnob,
+            transform: brief.authNeeded ? 'translateX(16px)' : 'translateX(2px)',
+          }} />
+        </div>
+      </button>
+    </div>
+  </>;
 
   return (
     <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="brief-wizard-title" tabIndex={-1} style={s.root}>
@@ -306,22 +468,24 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
         </button>
 
         <div style={s.headerCenter}>
-          <Icon name="sparkles" size={14} color="var(--studio-accent)" />
-          <span id="brief-wizard-title" style={s.headerTitle}>{revising ? 'Revise the brief' : 'New app'}</span>
+          <Icon name={brief.gameStudio ? 'cube' : 'sparkles'} size={15} color="var(--studio-accent)" />
+          <span id="brief-wizard-title" style={s.headerTitle}>{revising ? 'Revise the brief' : brief.gameStudio ? 'New game' : 'New app'}</span>
         </div>
 
         {/* The AI: with no provider, the pill that opens the setup; with
             providers, a menu to pick one, which can also open the setup. */}
-        {!hosted && providers.length === 0 ? (
+        {hosted || providers.length === 0 ? (
           <AIStatusPill compact />
         ) : (
         <div style={s.aiWrap}>
           <button
-            onClick={() => setShowProviderDropdown(!showProviderDropdown)}
+            onClick={() => setShowProviderDropdown(!pickerOpen)}
             className="st-brief-tap"
             style={s.aiBadge}
-            aria-haspopup="menu"
-            aria-expanded={showProviderDropdown}
+            aria-label={activeProvider ? `AI provider, ${aiLabel}` : aiLabel}
+            aria-haspopup="dialog"
+            aria-expanded={pickerOpen}
+            aria-controls={pickerOpen ? 'brief-provider-picker' : undefined}
           >
             <Icon
               name="key"
@@ -332,42 +496,39 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
             <Icon name="chevron-down" size={12} color="var(--studio-text-dim)" />
           </button>
 
-          {showProviderDropdown && (
+          {pickerOpen && (
             <>
               <div style={s.dropBackdrop} onClick={() => setShowProviderDropdown(false)} />
-              <div style={s.dropdown}>
-                {providers.length > 0 ? (
-                  <div style={s.dropSection}>
-                    <span style={s.dropTitle}>Provider</span>
-                    {providers.map((p) => (
-                      <button
-                        key={p.id}
-                        onClick={() => { setActiveProvider(p.id); setShowProviderDropdown(false); }}
-                        style={{
-                          ...s.dropItem,
-                          ...(activeProviderId === p.id ? s.dropItemActive : {}),
-                        }}
-                      >
-                        <div style={{
-                          width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
-                          background: activeProviderId === p.id ? 'var(--studio-accent)' : 'var(--studio-border-strong)',
-                        }} />
-                        <span style={{ flex: 1 }}>{p.name}</span>
-                        {activeProviderId === p.id && <Icon name="check" size={14} color="var(--studio-accent)" />}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-                {!hosted && (
-                  <button
-                    type="button"
-                    onClick={() => { setShowProviderDropdown(false); openSetupFor(readiness); }}
-                    style={s.dropItem}
-                  >
-                    <Icon name="key" size={13} color="var(--studio-text-dim)" />
-                    <span style={{ flex: 1 }}>{readiness.state === 'no-model' ? 'Choose a model…' : 'Set up the AI…'}</span>
-                  </button>
-                )}
+              <div ref={pickerRef} id="brief-provider-picker" role="dialog" aria-modal="true" aria-label="Choose an AI provider" style={s.dropdown}>
+                <div style={s.dropSection}>
+                  <span style={s.dropTitle}>Provider</span>
+                  {providers.map((p) => (
+                    <button
+                      key={p.id}
+                      aria-pressed={activeProviderId === p.id}
+                      onClick={() => { setActiveProvider(p.id); setShowProviderDropdown(false); }}
+                      style={{
+                        ...s.dropItem,
+                        ...(activeProviderId === p.id ? s.dropItemActive : {}),
+                      }}
+                    >
+                      <div style={{
+                        width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
+                        background: activeProviderId === p.id ? 'var(--studio-accent)' : 'var(--studio-border-strong)',
+                      }} />
+                      <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{p.name}</span>
+                      {activeProviderId === p.id && <Icon name="check" size={14} color="var(--studio-accent)" />}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setShowProviderDropdown(false); openSetupFor(readiness); }}
+                  style={s.dropItem}
+                >
+                  <Icon name="key" size={13} color="var(--studio-text-dim)" />
+                  <span style={{ flex: 1 }}>{readiness.state === 'no-model' ? 'Choose a model…' : 'Set up the AI…'}</span>
+                </button>
               </div>
             </>
           )}
@@ -393,6 +554,7 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
                   onClick={() => goToStep(st.id)}
                   className="st-brief-tap"
                   aria-current={active ? 'step' : undefined}
+                  aria-label={st.label}
                   style={{
                     ...s.stepBtn,
                     padding: m ? '0 6px' : '0 8px',
@@ -434,20 +596,23 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
             <section className="st-brief-part" data-part="basics" aria-labelledby="brief-part-basics">
               <div style={s.stepHeader}>
                 <h2 id="brief-part-basics" style={{ ...s.stepTitle, fontSize: titleSize }}>What are you building?</h2>
-                <p style={s.stepSub}>Give your app a name and describe what it does.</p>
+                <p style={s.stepSub}>{brief.gameStudio ? 'Describe the player, the world and how to win.' : 'Give your app a name and describe what it does.'}</p>
               </div>
 
               <div style={s.field}>
-                <label htmlFor="brief-app-name" style={s.label}>App name <span style={s.req}>*</span></label>
+                <label htmlFor="brief-app-name" style={s.label}>{brief.gameStudio ? 'Game name' : 'App name'} <span style={s.req}>*</span></label>
                 <input
                   id="brief-app-name"
                   type="text"
+                  aria-invalid={invalidTitle || undefined}
+                  aria-describedby={invalidTitle ? 'brief-name-error' : undefined}
                   style={s.input}
                   value={brief.appName}
                   onChange={(e) => set('appName', e.target.value)}
-                  placeholder="My Amazing App"
+                  placeholder={brief.gameStudio ? 'Forest Run' : 'My Amazing App'}
                   autoFocus
                 />
+                {invalidTitle && <p id="brief-name-error" style={{ ...s.hint, color: 'var(--studio-error)' }}>Use up to 64 characters so the bundle can run and publish.</p>}
               </div>
 
               <div style={s.field}>
@@ -457,7 +622,7 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
                   style={s.textarea}
                   value={brief.description}
                   onChange={(e) => set('description', e.target.value)}
-                  placeholder="A task management app with categories, due dates, and priority levels. Users can drag tasks between columns like a kanban board."
+                  placeholder={brief.gameStudio ? 'Race through a forest as a fox. Collect all the coins before sunset and save the fastest time.' : 'A task management app with categories, due dates, and priority levels. Users can drag tasks between columns like a kanban board.'}
                   // One page shows all three parts on a laptop screen with a line less here.
                   rows={wide ? 4 : 5}
                 />
@@ -511,131 +676,17 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
           {(wide || step === 'structure') && (
             <section className="st-brief-part" data-part="structure" aria-labelledby="brief-part-structure">
               <div style={s.stepHeader}>
-                <h2 id="brief-part-structure" style={{ ...s.stepTitle, fontSize: titleSize }}>App structure</h2>
-                <p style={s.stepSub}>Define the pages and data your app needs. All optional.</p>
+                <h2 id="brief-part-structure" style={{ ...s.stepTitle, fontSize: titleSize }}>{brief.gameStudio ? 'Game setup' : 'App structure'}</h2>
+                <p style={s.stepSub}>{brief.gameStudio ? 'Choose a starting scene. Edit it in Game Studio or ask the agent to change it.' : 'Define the pages and data your app needs. All optional.'}</p>
               </div>
 
-              <div style={s.field}>
-                <label htmlFor="brief-pages" style={s.label}>Pages</label>
-                <div style={s.tagInputRow}>
-                  <input
-                    id="brief-pages"
-                    style={s.tagInput}
-                    value={pageInput}
-                    onChange={(e) => setPageInput(e.target.value)}
-                    onKeyDown={(e) => { if (addsOnEnter(e)) { addTag('pages', pageInput); setPageInput(''); } }}
-                    placeholder="e.g., Dashboard, Settings, Profile..."
-                    // The step opens on its first field; on one page that is the app's name.
-                    autoFocus={!wide}
-                  />
-                  {/* Named for what it adds: the step had two buttons called "Add". */}
-                  <button
-                    type="button"
-                    className="st-brief-tap"
-                    style={s.tagAddBtn}
-                    aria-label="Add page"
-                    onClick={() => { addTag('pages', pageInput); setPageInput(''); }}
-                    {...hover('var(--studio-bg-muted)', 'var(--studio-surface-hover)')}
-                  >
-                    Add
-                  </button>
-                </div>
-                {brief.pages.length > 0 && (
-                  <div style={s.tags}>
-                    {brief.pages.map((p, i) => (
-                      <span key={i} style={s.tag}>
-                        {p}
-                        <button
-                          onClick={() => removeTag('pages', i)}
-                          className="st-brief-tap"
-                          style={s.tagX}
-                          aria-label={`Remove page ${p}`}
-                        >
-                          <Icon name="x" size={12} />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div style={s.field}>
-                <label htmlFor="brief-collections" style={s.label}>Data collections</label>
-                <div style={s.tagInputRow}>
-                  <input
-                    id="brief-collections"
-                    style={s.tagInput}
-                    value={collInput}
-                    onChange={(e) => setCollInput(e.target.value)}
-                    onKeyDown={(e) => { if (addsOnEnter(e)) { addTag('collections', collInput); setCollInput(''); } }}
-                    placeholder="e.g., Tasks, Users, Categories..."
-                  />
-                  <button
-                    type="button"
-                    className="st-brief-tap"
-                    style={s.tagAddBtn}
-                    aria-label="Add collection"
-                    onClick={() => { addTag('collections', collInput); setCollInput(''); }}
-                    {...hover('var(--studio-bg-muted)', 'var(--studio-surface-hover)')}
-                  >
-                    Add
-                  </button>
-                </div>
-                {brief.collections.length > 0 && (
-                  <div style={s.tags}>
-                    {brief.collections.map((c, i) => (
-                      <span key={i} style={s.tag}>
-                        {c}
-                        <button
-                          onClick={() => removeTag('collections', i)}
-                          className="st-brief-tap"
-                          style={s.tagX}
-                          aria-label={`Remove collection ${c}`}
-                        >
-                          <Icon name="x" size={12} />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div style={s.field}>
-                <div id="brief-auth-label" style={s.label}>Authentication</div>
-                <button
-                  onClick={() => set('authNeeded', !brief.authNeeded)}
-                  aria-pressed={brief.authNeeded}
-                  aria-labelledby="brief-auth-label brief-auth-text"
-                  style={{
-                    ...s.choiceRow,
-                    borderColor: brief.authNeeded ? 'var(--studio-accent)' : 'var(--studio-border)',
-                    borderWidth: brief.authNeeded ? 2 : 1,
-                    padding: brief.authNeeded ? '13px 15px' : '14px 16px',
-                    background: brief.authNeeded ? 'var(--studio-accent-soft)' : 'var(--studio-bg-muted)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <Icon name="key" size={16} color={brief.authNeeded ? 'var(--studio-accent)' : 'var(--studio-text-dim)'} />
-                    <span id="brief-auth-text" style={s.toggleLabel}>Require user login</span>
-                  </div>
-                  <div style={{
-                    ...s.toggle,
-                    background: brief.authNeeded ? 'var(--studio-accent)' : 'var(--studio-border-strong)',
-                  }}>
-                    <div style={{
-                      ...s.toggleKnob,
-                      transform: brief.authNeeded ? 'translateX(16px)' : 'translateX(2px)',
-                    }} />
-                  </div>
-                </button>
-              </div>
-
+              {!brief.gameStudio && planningFields}
               <div style={s.field}>
                 <div id="brief-format-label" style={s.label}>App runtime</div>
                 <div
                   role="group"
                   aria-labelledby="brief-format-label"
-                  style={{ ...s.radioGroup, flexDirection: m ? 'column' : 'row' }}
+                  style={{ ...s.radioGroup, flexDirection: m ? 'column' : 'row', flexWrap: 'wrap' }}
                 >
                   {[
                     {
@@ -650,11 +701,17 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
                       ext: '.ui / DSL',
                       desc: 'Compose screens from SoftN components. Scripted interactions use the full engine.',
                     },
+                    {
+                      id: 'game' as const,
+                      label: 'Game Studio',
+                      ext: '3D · v2',
+                      desc: 'Build a 3D game with playable scenes, scripting and optional high scores.',
+                    },
                   ]
                     // A host's Studio offers what the host runs (see the default above).
                     .filter((fmt) => fmt.id === 'ui' || supportsWeb || brief.appFormat === 'container')
                     .map((fmt) => {
-                    const currentFormat = brief.appFormat ?? (brief.logicLanguage === 'typescript' ? 'container' : 'ui');
+                    const currentFormat = brief.gameStudio ? 'game' : brief.appFormat ?? (brief.logicLanguage === 'typescript' ? 'container' : 'ui');
                     const on = currentFormat === fmt.id;
                     return (
                       <button
@@ -663,23 +720,25 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
                         onClick={() => {
                           updateBrief((b) => ({
                             ...b,
-                            appFormat: fmt.id,
-                            logicLanguage: fmt.id === 'ui' && b.logicLanguage === 'typescript' ? 'javascript' : b.logicLanguage,
+                            appFormat: fmt.id === 'game' ? 'container' : fmt.id,
+                            gameStudio: fmt.id === 'game' || undefined,
+                            logicLanguage: (fmt.id === 'ui' && b.logicLanguage === 'typescript') || (fmt.id === 'game' && b.logicLanguage === 'python') ? 'javascript' : b.logicLanguage,
+                            containerBackend: fmt.id === 'game' && (b.containerBackend === 'php' || b.containerBackend === 'formlogic') ? 'none' : b.containerBackend,
                           }));
                         }}
                         aria-pressed={on}
                         style={{
                           ...s.radioCard,
-                          flex: m ? 'none' : '1 1 0',
+                          flex: m ? 'none' : !brief.gameStudio && fmt.id === 'game' ? '1 0 100%' : '1 1 0',
                           ...(on ? s.radioCardActive : {}),
                         }}
                       >
                         <div style={{ minWidth: 0, paddingRight: 18 }}>
                           <div style={s.radioLabel}>
                             {fmt.label}
-                            <span style={s.langExt}>{fmt.ext}</span>
+                            {!brief.gameStudio && <span style={s.langExt}>{fmt.ext}</span>}
                           </div>
-                          <div style={s.radioDesc}>{fmt.desc}</div>
+                          {!brief.gameStudio && <div style={s.radioDesc}>{fmt.desc}</div>}
                         </div>
                         {on && <span style={s.cardCheck}>{renderCheck(18)}</span>}
                       </button>
@@ -689,13 +748,28 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
               </div>
 
               <div style={{ ...s.field, marginBottom: 0 }}>
-                <div id="brief-language-label" style={s.label}>Logic language</div>
+                {brief.gameStudio && <div style={s.field}>
+                  <div id="brief-scene-label" style={s.label}>Starting scene</div>
+                  <div role="group" aria-labelledby="brief-scene-label" className="st-game-scenes">
+                    {gameScenes.map(scene => {
+                      const selected = (brief.gameTemplate ?? 'arena') === scene.id;
+                      return <button key={scene.id} type="button" aria-pressed={selected}
+                        onClick={() => set('gameTemplate', scene.id)}>
+                        <img alt="" src={scene.image} width={500} height={300} />
+                        <strong>{scene.name}</strong>
+                        <small>{scene.detail}</small>
+                        {selected && <span style={s.cardCheck}>{renderCheck(18)}</span>}
+                      </button>;
+                    })}
+                  </div>
+                </div>}
+                <div id="brief-language-label" style={s.label}>{brief.gameStudio ? 'Game script' : 'Logic language'}</div>
                 <div
                   role="group"
                   aria-labelledby="brief-language-label"
                   style={{ ...s.radioGroup, flexDirection: m ? 'column' : 'row' }}
                 >
-                  {languages.map((language) => {
+                  {languages.filter(({ id }) => !brief.gameStudio || id !== 'python').map((language) => {
                     const on = (brief.logicLanguage ?? 'javascript') === language.id;
                     return (
                       <button
@@ -717,7 +791,9 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
                             {language.label}
                             <span style={s.langExt}>{language.ext}</span>
                           </div>
-                          <div style={s.radioDesc}>{language.desc}</div>
+                          <div style={s.radioDesc}>{brief.gameStudio
+                            ? language.id === 'typescript' ? 'Add typed game logic in game.ts.' : 'Edit gameplay in game.js.'
+                            : language.desc}</div>
                         </div>
                         {on && <span style={s.cardCheck}>{renderCheck(18)}</span>}
                       </button>
@@ -725,7 +801,9 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
                   })}
                 </div>
                 <p style={{ ...s.hint, margin: '10px 0 0' }}>
-                  One language for the whole app: the runtime refuses a bundle that mixes them.
+                  {brief.gameStudio
+                    ? 'Gameplay hooks run inside ZIPP. An optional API saves high scores in XDB SQLite.'
+                    : 'One language for the whole app: the runtime refuses a bundle that mixes them.'}
                 </p>
                 <div style={{ marginTop: 18 }}>
                   <div id="brief-backend-label" style={s.label}>Backend &amp; database</div>
@@ -737,9 +815,9 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
                     {[
                       {
                         id: 'none' as const,
-                        label: 'Local collections',
-                        ext: '.xdb',
-                        desc: 'Offline local XDB collections — works on both Web Containers and .ui apps.',
+                        label: brief.gameStudio ? 'No API' : 'Local collections',
+                        ext: brief.gameStudio ? '' : '.xdb',
+                        desc: brief.gameStudio ? 'Play without a score database.' : 'Offline local XDB collections — works on both Web Containers and .ui apps.',
                       },
                       {
                         id: 'formlogic' as const,
@@ -757,15 +835,15 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
                         id: 'javascript' as const,
                         label: 'JS API + SQLite',
                         ext: '.js',
-                        desc: 'Sandboxed JavaScript HTTP API handler with SQLite.',
+                        desc: brief.gameStudio ? 'Save scores with a JavaScript API.' : 'Sandboxed JavaScript HTTP API handler with SQLite.',
                       },
                       {
                         id: 'typescript' as const,
                         label: 'TS API + SQLite',
                         ext: '.ts',
-                        desc: 'Typed TypeScript HTTP API handler with SQLite.',
+                        desc: brief.gameStudio ? 'Save scores with a TypeScript API.' : 'Typed TypeScript HTTP API handler with SQLite.',
                       },
-                    ].map((opt) => {
+                    ].filter(({ id }) => !brief.gameStudio || (id !== 'php' && id !== 'formlogic')).map((opt) => {
                       const on = (brief.containerBackend ?? 'none') === opt.id;
                       return (
                         <button
@@ -837,6 +915,12 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
                   </button>
                 )}
               </div>
+              {brief.gameStudio && (
+                <details className="st-game-brief-extra" open={!!(brief.pages.length || brief.collections.length || brief.authNeeded) || undefined}>
+                  <summary>Game screens, collections and sign-in</summary>
+                  {planningFields}
+                </details>
+              )}
             </section>
           )}
 
@@ -845,7 +929,7 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
             <section className="st-brief-part" data-part="style" aria-labelledby="brief-part-style">
               <div style={s.stepHeader}>
                 <h2 id="brief-part-style" style={{ ...s.stepTitle, fontSize: titleSize }}>Visual style</h2>
-                <p style={s.stepSub}>Pick the look and feel. You can refine it later.</p>
+                <p style={s.stepSub}>{brief.gameStudio ? 'Set a style for the agent to follow when designing game screens.' : 'Pick the look and feel. You can refine it later.'}</p>
               </div>
 
               <div style={{ ...s.field, marginBottom: 0 }}>
@@ -955,13 +1039,14 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
             color={canSubmit ? 'var(--studio-live)' : 'var(--studio-text-dim)'}
           />
           <span>
-            {!canSubmit
-              ? 'An app name and a description are needed to generate'
+            {loadingGame ? 'Preparing Game Studio…' : brief.gameStudio && gameError ? gameError : invalidTitle
+              ? 'Shorten the name to 64 characters.' : !canSubmit
+              ? brief.gameStudio ? 'Enter a game name and description.' : 'An app name and a description are needed to generate'
               : hosted || readiness.state === 'ready'
                 ? 'Ready to generate'
-                : 'Ready. Without an AI provider, Generate lays out the pages and the AI waits.'}
+                : brief.gameStudio ? 'Ready to play. Connect AI for agent edits.' : 'Ready. Without an AI provider, Generate lays out the pages and the AI waits.'}
           </span>
-          {canSubmit && !hosted && readiness.state !== 'ready' && (
+          {canSubmit && !hosted && readiness.state !== 'ready' && !(m && brief.gameStudio && providers.length === 0) && (
             <button type="button" className="st-link-btn st-brief-tap" onClick={() => openSetupFor(readiness)}>
               {readiness.state === 'no-model' ? 'Choose a model' : 'Connect a provider'}
             </button>
@@ -971,7 +1056,7 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ onBack, onSubmit, revi
         <button
           onClick={handleNext}
           className="st-brief-tap"
-          disabled={isLast && !canSubmit}
+          disabled={loadingGame || (isLast && !canSubmit)}
           style={{
             ...s.bottomNext,
             background: isLast && !canSubmit ? 'var(--studio-bg-muted)' : 'var(--studio-accent)',
@@ -1099,6 +1184,8 @@ const s: Record<string, React.CSSProperties> = {
     right: 0,
     marginTop: 6,
     width: 240,
+    maxWidth: 'calc(100vw - 32px)',
+    maxHeight: 'min(60dvh, 360px)',
     background: 'var(--studio-panel-strong)',
     borderWidth: 1,
     borderStyle: 'solid',
@@ -1106,7 +1193,7 @@ const s: Record<string, React.CSSProperties> = {
     borderRadius: 12,
     boxShadow: 'var(--studio-shadow)',
     zIndex: 200,
-    overflow: 'hidden',
+    overflow: 'auto',
   },
   dropSection: {
     padding: '8px 6px',

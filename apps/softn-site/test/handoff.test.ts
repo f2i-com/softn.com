@@ -11,8 +11,8 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { installFakeIndexedDB, type FakeIndexedDB } from '@softn/test-utils/fake-indexeddb';
-import { handoffUrl, stageBundleHandoff, HANDOFF_DB as CORE_DB, HANDOFF_STORE as CORE_STORE, HANDOFF_PARAM as CORE_PARAM, HANDOFF_TTL_MS as CORE_TTL } from '@softn/bundle-format/handoff';
-import { HANDOFF_DB, HANDOFF_PARAM, HANDOFF_STORE, HANDOFF_TTL_MS, handoffIdFrom, openedForHandoff, resetHandoffClaims, takeBundleHandoff } from '../src/lib/handoff';
+import { handoffUrl, stageBundleHandoff, takeBundleHandoff as take, HANDOFF_DB as CORE_DB, HANDOFF_STORE as CORE_STORE, HANDOFF_PARAM as CORE_PARAM, HANDOFF_TTL_MS as CORE_TTL } from '@softn/bundle-format/handoff';
+import { HANDOFF_DB, HANDOFF_PARAM, HANDOFF_STORE, HANDOFF_TTL_MS, handoffIdFrom, openedForHandoff, playerFileUrl, resetHandoffClaims, takeBundleHandoff } from '../src/lib/handoff';
 import { isOwnedPath } from '../src/lib/router';
 
 let fake: FakeIndexedDB;
@@ -21,6 +21,33 @@ const bytes = new TextEncoder().encode('a bundle from an editor');
 beforeEach(() => {
   fake = installFakeIndexedDB();
   resetHandoffClaims();
+});
+
+describe('opening a local file in Runtime', () => {
+  function picked(name: string, size = bytes.byteLength): File {
+    return { name, size, arrayBuffer: async () => bytes.buffer } as File;
+  }
+
+  it.each(['PrivateGame.GAME.JSON', 'PrivateGame.softn', 'PrivateGame.zip'])('keeps %s local and addressed only to Runtime', async (name) => {
+    const url = new URL(await playerFileUrl(picked(name), '/web/'), window.location.origin);
+    expect(url.pathname).toBe('/web/');
+    expect(url.searchParams.get('open')).toBe('handoff');
+    expect(url.toString()).not.toContain('PrivateGame');
+    const id = url.searchParams.get('handoff');
+    expect(await takeBundleHandoff(id)).toEqual({ ok: false, reason: 'wrong-destination' });
+    const result = await take(id, 'runtime');
+    expect(result).toMatchObject({ ok: true, handoff: { name, from: 'site' } });
+    expect(result.ok && Array.from(result.handoff.bytes)).toEqual(Array.from(bytes));
+    expect(fake.records(HANDOFF_DB, HANDOFF_STORE).size).toBe(0);
+  });
+
+  it('avoids reading rejected files or staging across origins', async () => {
+    const file = { name: 'Moon.game.json', size: 97 * 1024 * 1024 } as File;
+    await expect(playerFileUrl(file, '/web/')).rejects.toThrow('96 MB');
+    await expect(playerFileUrl(file, 'https://other.example.org/web/')).rejects.toThrow('Open Runtime');
+    await expect(playerFileUrl(picked('Notes.json'), '/web/')).rejects.toThrow('.game.json');
+    expect(fake.records(HANDOFF_DB, HANDOFF_STORE).size).toBe(0);
+  });
 });
 
 describe('the contract with core', () => {

@@ -148,7 +148,7 @@ ${screens}
     'formlogic.modules.json': json({ version: 1, modules: modules.map(form => ({ formId: form.sourceFormId, component: form.component, ui: form.ui, logic: form.logic, collection: form.collection, records: form.recordsName })) }),
     'README.md': [
       `# ${input.app.name}`,
-      'In FormLogic, open Apps → Create app → Bring an app you have and choose this ZIP. Open Edit to customise the project in Builder or Studio.',
+      'In FormLogic, open Apps → Create app → Bring an app you have and choose this ZIP. Open Edit to customise the project in Builder or Agent.',
       '## Form screens',
       'Each form has a screen in ui/forms/ and field definitions in logic/forms/. The main screen links them together. formlogic.modules.json lists each module, its collection and its source form.',
       'To reuse a module, copy its UI and logic files, add both paths to manifest.json, then import the component and its collection in the main screen. Exporting your forms again creates a fresh copy.',

@@ -311,6 +311,7 @@ describe('ThreeWorkerHost safety, depth precision, bounding spheres & material i
     }
     class MockAttr {
       array: Float32Array; itemSize: number; needsUpdate = false;
+      get count(){ return this.array.length / this.itemSize; }
       constructor(arr: Float32Array, itemSize: number) { this.array = arr; this.itemSize = itemSize; }
     }
     class MockGeo {
@@ -390,6 +391,7 @@ describe('ThreeWorkerHost safety, depth precision, bounding spheres & material i
         this.instanceMatrix = new MockAttr(new Float32Array(cap * 16), 16);
       }
       computeBoundingSphere() {}
+      dispose() {}
     }
     const mockThree = {
       Vector3: MockVec3,
@@ -488,6 +490,19 @@ describe('ThreeWorkerHost safety, depth precision, bounding spheres & material i
       ['im', 20, 1, '', colB64],
     ], '');
     expect(mat1.needsUpdate).toBe(true);
+
+    // Sparse updates leave the retained colour, untouched matrices and
+    // capacity intact. Reject the entire update if even one range is bad.
+    host.frame(1, [['obj', 21, 'InstancedMesh', { geo: 1, mat: 1, cap: 3 }]], '');
+    const mesh = entry.objects.get(21) as {instanceMatrix:{array: Float32Array},count:number};
+    const packed = Buffer.from(new Float32Array([42, 2, 3, 4, 5]).buffer).toString('base64');
+    host.frame(1, [['im', 21, 2, [1, 0, 2, 32, 2], '']], packed);
+    const matrices = mesh.instanceMatrix.array;
+    expect([mesh.count, matrices[0], matrices[1], matrices[16], matrices[32], matrices[33]]).toEqual([2,2,3,0,4,5]);
+    for (const bad of [[0, 0, 1, 48, 1], [0, 0, 6], [-1, 0, 1], [0, 0], [1, 0, .5]]) {
+      host.frame(1, [['im', 21, 1, bad, '']], packed);
+      expect([mesh.count, matrices[0]]).toEqual([2,2]);
+    }
   });
 });
 
@@ -591,6 +606,24 @@ describe('Bundled/inlined Three.js automatic Native V8 offloading', () => {
       expect([hits[0].point.x, hits[0].point.y, hits[0].point.z]).toEqual([3, 4, 5]);
       expect(hits[0].point.isVector3).toBe(true);
       expect([hits[0].uv?.x, hits[0].uv?.y]).toEqual([0.25, 0.75]);
+      const instanceMatrix = { array:new Float32Array(48), count:3, itemSize:16, version:0, updateRanges:[] as {start:number;count:number}[] };
+      const instanceColor = { array:new Float32Array(9), version:0 };
+      const batch = {...fakeScene, isScene:false, isInstancedMesh:true, count:3, instanceMatrix, instanceColor};
+      const draw = () => {
+        (r.render as (s: unknown, c: unknown) => void)(batch, fakeCam);
+        const ops=JSON.parse(String(calls.at(-1)!.args[2])) as unknown[][];
+        return ops.find(op=>op[0]==='im')?.slice(2);
+      };
+      expect(draw()).toEqual([3,expect.stringMatching(/.+/),expect.stringMatching(/.+/)]);
+      expect(draw()).toBeUndefined();
+      instanceMatrix.version++;
+      instanceMatrix.updateRanges.push({start:16,count:16});
+      expect(draw()).toEqual([3,[0,16,16],'']);
+      expect(instanceMatrix.updateRanges).toHaveLength(0);
+      instanceColor.version++;
+      expect(draw()).toEqual([3,'',expect.stringMatching(/.+/)]);
+      batch.count--;
+      expect(draw()).toEqual([2,'','']);
     } finally {
       (globalThis as Record<string, unknown>).__softnTryNativeWebGLRenderer = prevTry;
       (globalThis as Record<string, unknown>).__softnPatchBundledRaycaster = prevPatchRay;

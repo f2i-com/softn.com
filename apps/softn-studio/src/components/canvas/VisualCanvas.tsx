@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useAIStore, useWorkspaceStore, useVFSStore } from '../../stores';
+import { gameEditorOpen } from '../../stores/gameEditor';
 import { Icon } from '../common/Icon';
 import { declarePythonPackage, getBundleEntryPath, MAIN_PAGE_PATH, resolveActivePreviewPath, resolveManifest, undeclaredPythonPackage } from '../../lib/studioProject';
 import { createEphemeralXDBScope, type AppUpdateResult, type SoftNRendererProps, type XDBService } from '@softn/core/authoring';
@@ -87,6 +88,7 @@ const StudioWebContainerPreview: React.FC<{
   const [bootStatus, setBootStatus] = useState<string | null>(null);
 
   const vfsSource = useMemo(() => containerSource(files), [files]);
+  useEffect(() => gameEditorOpen.subscribe(open => handleRef.current?.setActive(!open)), []);
 
   const onConsoleRef = useRef(onConsole);
   onConsoleRef.current = onConsole;
@@ -143,6 +145,7 @@ const StudioWebContainerPreview: React.FC<{
           return;
         }
         handleRef.current = mounted;
+        if (gameEditorOpen.getState()) mounted.setActive(false);
         setBootStatus(null);
         mounted.setGrantedCapabilities(grantedRef.current as import('@softn/bundle-format/capabilities').Capability[]);
         mounted.setTheme?.(themeRef.current);

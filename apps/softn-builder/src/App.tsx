@@ -280,7 +280,7 @@ function App() {
   const [foldHierarchy, setFoldHierarchy] = useState(false);
   const [foldData, setFoldData] = useState(true);
   const [showExportDialog, setShowExportDialog] = useState(false);
-  const [exportInitialAction, setExportInitialAction] = useState<'publish' | null>(null);
+  const [exportInitialAction, setExportInitialAction] = useState<'publish' | 'run' | null>(null);
   const [showPublishDialog, setShowPublishDialog] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showNewProjectDialog, setShowNewProjectDialog] = useState(false);
@@ -469,7 +469,7 @@ function App() {
         toast.success(`Opened: ${outcome.snapshot.label}`);
       } else if (outcome.kind === 'failed') {
         const e = outcome.error;
-        toast.error(`Could not open ${url.pathname}: ${e instanceof Error ? e.message : String(e)}`);
+        toast.error(`Could not open ${'handoffId' in url ? 'the game' : url.pathname}: ${e instanceof Error ? e.message : String(e)}`);
       }
       // superseded: quiet — the workspace moved on; declined: the person said no.
     });
@@ -931,6 +931,10 @@ function App() {
             onClear={!isHostedEditor() ? handleClear : undefined}
             onShortcuts={openShortcuts}
             onExport={handleExport}
+            onRun={() => {
+              setExportInitialAction('run');
+              setShowExportDialog(true);
+            }}
             onPublish={!isHostedEditor() ? () => setShowPublishDialog(true) : undefined}
             activeFileType={activeFileType}
           />

@@ -52,6 +52,63 @@ function library(): CachedApp[] {
 }
 
 describe('Home, drawing a card for each saved app', () => {
+  it('keeps a game and a same-titled app separate, including earlier versions and filters', () => {
+    const [current, old, other] = library();
+    const game = { ...old, gameStudio: true };
+    const open = vi.fn();
+    act(() => root.render(
+      <Launcher apps={[current, game, other]} onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onOpenCached={open}
+        onRemove={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />
+    ));
+    expect(container.querySelectorAll('.softn-launcher-card')).toHaveLength(2);
+    expect(container.querySelectorAll('.softn-launcher-chip')).toHaveLength(1);
+    act(() => container.querySelector<HTMLButtonElement>('.softn-library-games')!.click());
+    expect(container.querySelector('.softn-launcher-chip')).toBeNull();
+    act(() => container.querySelector<HTMLButtonElement>('.softn-launcher-card-open')!.click());
+    expect(open).toHaveBeenCalledWith(game);
+  });
+
+  it('resumes the running game by tab id, separately from opening its saved copy', () => {
+    const resume = vi.fn();
+    const open = vi.fn();
+    const game = { ...library()[0], name: 'Amber Run', format: 'web' as const, gameStudio: true };
+    act(() => root.render(
+      <Launcher apps={[game]} running={[{ id: 'running', name: game.name, gameStudio: true }]}
+        onResume={resume} onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onOpenCached={open}
+        onRemove={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />
+    ));
+    const button = container.querySelector<HTMLButtonElement>('.softn-launcher-run-open')!;
+    expect(button.textContent).toContain('Resume');
+    act(() => button.click());
+    expect(resume).toHaveBeenCalledWith('running');
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('filters games without changing launch targets, and resets after the last game is removed', () => {
+    const game = { ...library()[0], name: 'Amber Run', format: 'web' as const, gameStudio: true };
+    const app = { ...library()[3], name: 'Notes', format: 'web' as const };
+    const open = vi.fn();
+    const render = (apps: CachedApp[]) => act(() => root.render(
+      <Launcher apps={apps} onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onOpenCached={open}
+        onRemove={vi.fn()} onRemoveAll={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />
+    ));
+    render([game, app]);
+    const toggle = container.querySelector<HTMLButtonElement>('.softn-library-games')!;
+    expect(container.querySelectorAll('.softn-launcher-card')).toHaveLength(2);
+    act(() => toggle.click());
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelectorAll('.softn-launcher-card')).toHaveLength(1);
+    expect(container.querySelector('.softn-launcher-card-meta')?.textContent).toContain('Game');
+    expect(container.querySelector<HTMLButtonElement>('.softn-launcher-section-action--danger')!.disabled).toBe(true);
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Open Amber Run"]')!.click());
+    expect(open).toHaveBeenCalledWith(game);
+    render([app]);
+    expect(container.querySelector('.softn-library-games')).toBeNull();
+    expect(container.querySelector<HTMLButtonElement>('.softn-launcher-section-action--danger')!.disabled).toBe(false);
+    render([game, app]);
+    expect(container.querySelectorAll('.softn-launcher-card')).toHaveLength(2);
+  });
+
   it('reads each stored key once a drawing, and says the same of each build', () => {
     const apps = library();
     const noop = () => {};

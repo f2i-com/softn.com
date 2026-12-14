@@ -7,6 +7,8 @@ import { CategoriesNotice, CategoryChips } from '../components/directory/Control
 import { LearnDocs } from '../components/LearnDocs';
 import { StartWays } from '../components/home/StartWays';
 import { OfflineExamples } from '../components/home/OfflineExamples';
+import { GameStarters } from '../components/home/GameStarters';
+import { OpenLocalApp } from '../components/DropAnywhere';
 import { FlashShowcase } from '../components/home/FlashShowcase';
 import { OfficeBiShowcase } from '../components/home/OfficeBiShowcase';
 import { NativeAppsShowcase } from '../components/home/NativeAppsShowcase';
@@ -34,13 +36,14 @@ const SHELF_SIZE = 5;
  * visitor came to do — find an app, make one, see how it works. Then the rest of the directory, the ways to start, the
  * four steps from playing an app to publishing one, what makes it different, a page of markup, the guides and the
  * questions people ask.
- * The tools' names (Studio, Builder, the runtime) are in the product bar, and introduced in the page where each is the
+ * The tools' names (Agent, Builder, the runtime) are in the product bar, and introduced in the page where each is the
  * next step. The language, the engine's pipeline and the component list are in the guides.
  *
  * The list under the shelf is "more apps": it leaves out the ones the shelf is already showing, which were its first
  * four rows on every visit, and it waits for the shelf so that it does not draw them and then take them away.
  *
- * Nothing runs here: an app's bundle is only fetched when someone presses Play, which opens it in the runtime.
+ * Directory cards and 3D games open in the player. The optional inline
+ * showcases only fetch their bundles when someone presses Play.
  *
  * Three requests feed the page — categories, the featured shelf, the list — and each has its own status. None gates
  * another: the categories are labels on the cards, and a failure there used to be read as "the directory is down",
@@ -107,13 +110,14 @@ export function HomePage({
               <div className="hero-copy">
                 <p className="hero-eyebrow">
                   <span className="hero-eyebrow-dot" aria-hidden="true" />
-                  Sandboxed Full-Stack Web Containers
+                  SoftN · Apps and games
                 </p>
                 <h1 className="hero-title">
                   Full web apps — frontend and backend — sandboxed in your browser.
                 </h1>
                 <p className="hero-lede">
-                  Bring standard HTML, React, Vue, or TypeScript frontends — or optional <code>.ui</code> files — paired with sandboxed PHP (Slim 4), JS/TS, Rust, or Python backends and SQLite persisted in IndexedDB. Run locally with zero install, or host the exact same <code>.softn</code> bundle multi-user inside ZIPP safe-sandbox.
+                  Open a working app or game, change how it looks and runs, then share it as one <code>.softn</code> file.
+                  Even the backend and SQLite database can run locally with ZIPP.
                 </p>
               </div>
               <div className="hero-cta">
@@ -125,9 +129,11 @@ export function HomePage({
                   Create an app
                   <Arrow />
                 </a>
-                <a className="hero-more" href="#how">
-                  How it works
-                </a>
+              </div>
+              <div className="hero-tools">
+                <a className="hero-more" href="#how">How it works</a>
+                <OpenLocalApp className="hero-more" />
+                <a className="hero-more" href="#games">3D games</a>
               </div>
             </div>
 
@@ -203,7 +209,7 @@ export function HomePage({
                 <div className="blueprint-foot">
                   <a className="blueprint-foot-try" href="#flash-showcase">Try Flash demos →</a>
                   <div className="blueprint-foot-links">
-                    <a href={STUDIO_HREF}>Studio <span aria-hidden="true">↗</span></a>
+                    <a href={STUDIO_HREF}>Agent <span aria-hidden="true">↗</span></a>
                     <a href={BUILDER_HREF}>Builder <span aria-hidden="true">↗</span></a>
                   </div>
                 </div>
@@ -225,7 +231,8 @@ export function HomePage({
               </div>
               <h2>React, Vue, or plain HTML</h2>
               <p>
-                Run standard HTML5, CSS, TypeScript, React, Vue, Preact, or Three.js inside an isolated WebAssembly Worker + Shadow DOM — and nest other <code>.softn</code> apps or embedded binaries like <code>.swf</code> games cleanly inside a page with zero ambient host access.
+                Start with a working app and change its layout or logic in JavaScript or TypeScript.
+                {' '}<a href="#offline-examples">Choose a starter</a>.
               </p>
             </article>
             <article className="hero-sandbox-card">
@@ -241,7 +248,8 @@ export function HomePage({
               </div>
               <h2>ZIPP WASM + IndexedDB</h2>
               <p>
-                Bundle real PHP (Slim 4 + PDO), JS/TS, Rust, or Python HTTP backends and SQLite inside the same <code>.softn</code> file. Every <code>{'fetch("/api/...")'}</code> runs locally in your browser.
+                Use PHP, JavaScript, TypeScript, Rust or Python with SQLite. Try a local scores API in{' '}
+                <a href="#game-amber-run">Amber Run</a>.
               </p>
             </article>
             <article className="hero-sandbox-card">
@@ -255,14 +263,12 @@ export function HomePage({
                 <span className="hero-sandbox-badge hero-sandbox-badge-coral">Nested &amp; Extensions</span>
                 <span className="hero-sandbox-num" aria-hidden="true">03</span>
               </div>
-              <h2>Embed Flash &amp; nested apps</h2>
+              <h2>Embed apps and games</h2>
               <p>
-                Nest multiple <code>.swf</code> games, Office workbooks, BI dashboards, or <code>.softn</code> apps inside
-                one web container — sharing signed <code>zipp-flash</code>, .NET, Office, BI, Android, or experimental iOS
-                Worker runtimes.{' '}
+                See how optional ZIPP extensions work with{' '}
                 <a href="#flash-showcase">Flash Arcade</a>,{' '}
                 <a href="#office-bi-showcase">Office &amp; BI</a>, or{' '}
-                <a href="#native-apps-showcase">.NET, Android &amp; iOS</a> live.
+                <a href="#native-apps-showcase">.NET, Android and experimental iOS</a>.
               </p>
             </article>
             <article className="hero-sandbox-card">
@@ -278,24 +284,22 @@ export function HomePage({
               </div>
               <h2>Browser-only or SoftN-hosted</h2>
               <p>
-                Let visitors download and run the whole app in their browser sandbox, or host its backend on SoftN, FormLogic, or <a href={HOSTING_GUIDE_HREF}>softn-server</a> with shared WAL SQLite — always inside ZIPP safe-sandbox.
+                Share a file for people to run locally or <a href={HOSTING_GUIDE_HREF}>host its backend</a> so a team can work with shared data.
               </p>
             </article>
           </div>
 
-          <ul className="hero-facts" aria-label="Before you start">
-            <li>React, Vue, HTML/JS, TS &amp; optional .ui frontends</li>
-            <li>PHP (Slim 4), JS/TS, Rust &amp; Python + SQLite in ZIPP</li>
-            <li>Optional signed ZIPP runtimes for .NET/VB6, Flash, Office, BI, Android &amp; experimental iOS</li>
-            <li>Runs locally in IndexedDB — or scales multi-user in ZIPP safe-sandbox</li>
-          </ul>
         </div>
       </header>
 
+      <StartWays />
       <OfflineExamples />
-      <FlashShowcase />
-      <OfficeBiShowcase />
-      <NativeAppsShowcase />
+      <GameStarters />
+      {/* Opening or scrolling the homepage must not start optional runtimes,
+          fetch their packs or prompt for a licence before Play. */}
+      <FlashShowcase autoPlay={false} />
+      <OfficeBiShowcase autoPlay={false} />
+      <NativeAppsShowcase autoPlay={false} />
 
       <section className="band band-featured" id="directory">
         <div className="wrap">
@@ -336,12 +340,12 @@ export function HomePage({
                 <div className="dir-empty-copy">
                   <strong>The directory is empty.</strong>
                   <p>
-                    Create the first app in <a href={STUDIO_HREF}>Studio</a> or <a href={BUILDER_HREF}>Builder</a>, then{' '}
+                    Create the first app in <a href={STUDIO_HREF}>Agent</a> or <a href={BUILDER_HREF}>Builder</a>, then{' '}
                     <a href="/publish">publish your <code>.softn</code> file</a> to share it here.
                   </p>
                 </div>
                 <div className="dir-empty-actions">
-                  <a className="cta cta-primary cta-small" href={STUDIO_HREF}>Open Studio <Arrow /></a>
+                  <a className="cta cta-primary cta-small" href={STUDIO_HREF}>Open Agent <Arrow /></a>
                   <a className="cta cta-small" href={BUILDER_HREF}>Open Builder <Arrow /></a>
                   <a className="cta cta-small" href="/publish">Publish .softn</a>
                 </div>
@@ -362,11 +366,11 @@ export function HomePage({
               Explore all apps
               <Arrow />
             </a>
+            <a className="shelf-jump" href="#top">Back to top <span aria-hidden="true">↑</span></a>
           </div>
         </div>
       </section>
 
-      <StartWays />
       <HowItWorks />
       <WhyDifferent />
       <ForDevelopers />

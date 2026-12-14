@@ -8,6 +8,7 @@
  * (powered by `crates/softn-wasm`).
  */
 import { describeCapability, inspectDeclaration, type Capability } from '@softn/bundle-format/capabilities';
+import { directoryBundlePath } from '@softn/bundle-format/url';
 import type { PermissionConfig, PythonProject } from '@softn/core';
 import type { ContainerPageMeta, SoftNContainerHandle } from '@softn/container/mount';
 import { mountSoftNContainer } from '@softn/container/mount';
@@ -33,6 +34,7 @@ export type { HostBackendCall } from './host';
 export interface RunnableApplication {
   config: {
     id?: string;
+    bundle?: string;
     title: string;
     theme: 'light' | 'dark';
     loadingText: string;
@@ -402,7 +404,8 @@ function buildFrameBarEl(
   };
 
   const encodedSlug = encodeURIComponent(slug);
-  const bundleQuery = encodeURIComponent(`/api/apps/${encodedSlug}/bundle.softn`);
+  const bundle = directoryBundlePath(slug, app.config.bundle);
+  const bundleQuery = encodeURIComponent(bundle);
 
   const menuWrap = document.createElement('div');
   menuWrap.className = 'softn-frame-menu-wrap';
@@ -464,9 +467,9 @@ function buildFrameBarEl(
   };
 
   addMenuLink('App page', `/app/${encodedSlug}`);
-  addMenuLink('Edit in Studio', `/studio/?open=${bundleQuery}`);
+  addMenuLink('Edit in Agent', `/studio/?open=${bundleQuery}`);
   addMenuLink('Edit in Builder', `/builder/?open=${bundleQuery}`);
-  addMenuLink('Download .softn', `/api/apps/${encodedSlug}/bundle.softn?download=1`);
+  addMenuLink('Download .softn', bundle + (bundle.includes('?') ? '&' : '?') + 'download=1');
 
   const mobileFsBtn = addMenuAction(
     'Fullscreen',

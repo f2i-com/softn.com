@@ -212,6 +212,33 @@ describe('ThreeWorkerHost raycasting', () => {
 });
 
 describe('the objects a native renderer keeps', () => {
+  it('retires a streamed cell on its next render, including the guest picking reference', () => {
+    const { frames, guest, restore } = guestWithHost();
+    try {
+      const [id, remaining, next] = vm.runInContext(`
+        var r = __softnTryNativeWebGLRenderer({ canvas: { __softnNode: 9, width: 8, height: 8, style: {} } });
+        var piece = object3d({isGroup:true,userData:{softnStreamed:true},
+          addEventListener:function(name,cb){ if(name==='dispose') this.retire=cb; }});
+        var scene = object3d({ isScene: true, background: null, fog: null, children: [piece] });
+        var cam = object3d({ isPerspectiveCamera:true, fov:50, aspect:1, near:.1, far:100, zoom:1 });
+        r.render(scene,cam);
+        var id = piece._snThreeId;
+        scene.children.length=0;
+        piece.retire();
+        r.render(scene,cam);
+        var remaining = r._objById[id];
+        scene.children.push(piece);
+        r.render(scene,cam);
+        [id,remaining,piece._snThreeId];
+      `, guest);
+      expect(remaining).toBeUndefined();
+      expect(frames[1]).toContainEqual(['del','obj',id]);
+      expect(next).toBeGreaterThan(id);
+    } finally {
+      restore();
+    }
+  });
+
   it('lets go of objects the app no longer draws, so a game that keeps making them still shows the new ones', () => {
     // Every object the app ever drew was kept by the guest's renderer (by id, for raycasting)
     // and by the Worker, though nothing drew it again: a game making a bullet, a particle or an
@@ -292,6 +319,19 @@ describe('the objects a native renderer lets go of', () => {
 });
 
 describe('what ThreeWorkerHost counts of a geometry', () => {
+  it('aligns packed tree normals only on WebGPU and accounts for their decoded size',()=>{
+    for(const gpu of [false,true]) {
+      const {host,entry}=hostWithRenderer();
+      if(gpu)Object.assign(entry,{gpu:{}});
+      const packed=new Int8Array([-128,0,127,63,-127,0]);
+      host.frame(1,[['geo',1,{attrs:{normal:{tc:'i8',s:3,n:true,b64:b64(new Uint8Array(packed.buffer))}}}]],'');
+      const attribute=(entry.geometries.get(1) as import('three').BufferGeometry).getAttribute('normal');
+      expect(attribute.itemSize).toBe(3);
+      expect(attribute.array).toEqual(gpu?new Float32Array([-1,0,1,63/127,-1,0]):packed);
+      expect(entry.allocatedBytes).toBe(gpu?24:6);
+    }
+  });
+
   it('lets go of exactly the deleted geometry’s parts, whatever else is counted', () => {
     const { host, entry } = hostWithRenderer();
     const f = b64(new Uint8Array(new Float32Array([0, 0, 0, 1, 1, 1]).buffer));

@@ -18,6 +18,16 @@
  */
 
 import { MAX_ZIP_INPUT_BYTES } from '@softn/bundle-format/zip';
+import { describeHandoffFailure, handoffIdFrom, takeBundleHandoff } from '@softn/bundle-format/handoff';
+
+/** An editor receives either a validated site URL or an addressed local copy.
+ * The receiver, never a query parameter, chooses which destination can be claimed. */
+export type EditorBundle = URL | { handoffId: string | null; editor: 'studio' | 'builder' };
+
+export function editorHandoff(search: string, editor: 'studio' | 'builder') {
+  const claim = handoffIdFrom(search, editor);
+  return claim.opened ? { handoffId: claim.id, editor } : null;
+}
 
 // The limit the message names is the bundle format's, whatever cap a caller
 // passes (tests pass small ones): that is the number a person can act on.
@@ -79,7 +89,7 @@ export interface RemoteBundleFetch {
 }
 
 export type RemoteBundleResult =
-  | { kind: 'bytes'; bytes: Uint8Array<ArrayBuffer> }
+  | { kind: 'bytes'; bytes: Uint8Array<ArrayBuffer>; name?: string }
   | { kind: 'superseded' };
 
 /**
@@ -89,9 +99,18 @@ export type RemoteBundleResult =
  * of this site. An abort surfaces as the fetch's own AbortError, which the
  * caller treats as superseded too.
  */
-export async function fetchSameOriginBundle(url: URL, deps: RemoteBundleFetch): Promise<RemoteBundleResult> {
-  const doFetch = deps.fetch ?? fetch;
+export async function fetchSameOriginBundle(url: EditorBundle, deps: RemoteBundleFetch): Promise<RemoteBundleResult> {
   const superseded = () => deps.signal.aborted || (deps.superseded?.() ?? false);
+  if ('handoffId' in url) {
+    if (superseded()) return { kind: 'superseded' };
+    const result = await takeBundleHandoff(url.handoffId, url.editor);
+    if (superseded()) return { kind: 'superseded' };
+    if (!result.ok) throw new Error(describeHandoffFailure(result.reason, url.editor));
+    const { bytes, name } = result.handoff;
+    if (bytes.byteLength > (deps.maxBytes ?? MAX_ZIP_INPUT_BYTES)) throw new Error(TOO_LARGE);
+    return { kind: 'bytes', bytes: bytes.slice(), name };
+  }
+  const doFetch = deps.fetch ?? fetch;
   const resp = await doFetch(url.href, { credentials: 'same-origin', mode: 'same-origin', signal: deps.signal });
   const drop = () => { void resp.body?.cancel().catch(() => {}); };
   if (superseded()) {

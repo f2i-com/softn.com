@@ -84,6 +84,7 @@ test('the built package carries it only under its own entry', (t) => {
 for (const [name, dir] of [
   ['the builder', 'apps/softn-builder/dist'],
   ['the studio', 'apps/softn-studio/dist'],
+  ['the game editor', 'apps/softn-game/dist'],
   ['the web app', 'apps/softn-web/dist'],
   ['the single-app shell', 'apps/softn-single/dist'],
   ['the private single-app shell', 'apps/softn-single-private/dist'],

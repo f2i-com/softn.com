@@ -227,6 +227,33 @@ describe('the native Three.js path, end to end', () => {
     scope.createImageBitmap = hadBitmap;
   });
 
+  it('reuses only clean game frames and invalidates on all visible deltas',async()=>{
+    const {handle,result}=await open({
+      'index.html':`<!doctype html><html><body><canvas id="gl" width="8" height="8"></canvas><p id="out">waiting</p><script>
+        ${BUNDLED_THREE_PRELUDE}
+        var r=new Renderer({canvas:document.getElementById('gl')});
+        var mesh=object3d({isMesh:true,geometry:geometry(),material:basicMaterial(null)});
+        var scene=object3d({isScene:true,children:[mesh],userData:{softnRetainFrame:true}});
+        var cam=object3d({isPerspectiveCamera:true,fov:50,aspect:1,near:0.1,far:100,zoom:1});
+        var reuse=[];
+        function frame(){r.render(scene,cam);reuse.push(r.softnFrameReused);}
+        frame();frame();
+        mesh.position.x=1;frame();frame();
+        mesh.material.color.g=.99999;frame();
+        mesh.material.side=2;frame();
+        cam.fov=46;frame();
+        scene.userData.softnFast=true;frame();frame();
+        scene.children=[];frame();frame();
+        scene.userData.softnRetainFrame=false;frame();frame();
+        document.getElementById('out').textContent=JSON.stringify({reuse:reuse});
+      </script></body></html>`,
+    });
+    try{
+      expect(await result()).toEqual({reuse:[false,true,false,true,false,false,false,false,true,false,true,false,false]});
+      expect(log.renders).toBe(9);
+    }finally{handle.dispose();}
+  });
+
   it.each([
     // three.js's TextureLoader asks for every picture with crossOrigin = 'anonymous' and never
     // puts the image on the page. Its picture was decoded for the Worker by the name such an

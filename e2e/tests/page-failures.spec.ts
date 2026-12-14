@@ -61,7 +61,7 @@ test.describe('a page whose code did not arrive', () => {
     ['the site', '/'],
     ['the runtime', '/web/'],
     ['Builder', '/builder/'],
-    ['Studio', '/studio/'],
+    ['Agent', '/studio/'],
     ['a play page', `/play/${SLUG}`],
   ] as const) {
     for (const [how, answer] of [

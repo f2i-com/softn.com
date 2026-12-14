@@ -19,6 +19,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BriefWizard } from '../src/components/brief/BriefWizard';
 import { generateBlueprintFromBrief, scaffoldProjectFiles } from '../src/lib/studioProject';
+import { pageScriptToEdit } from '../src/lib/sourceKinds';
 import { useAIStore, useVFSStore, useWorkspaceStore } from '../src/stores';
 import type { ProjectBrief } from '../src/types/studio';
 
@@ -57,10 +58,101 @@ afterEach(() => {
 const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === name)!;
 
 describe('the brief wizard', () => {
+  it('keeps the mobile brief open when Escape dismisses the provider picker', () => {
+    const initial = useAIStore.getState();
+    vi.stubGlobal('innerWidth', 360);
+    const back = vi.fn();
+    try {
+      useAIStore.setState({ providers: [
+        { id: 'a', type: 'openai', name: 'First provider', apiKey: '', modelId: 'a' },
+        { id: 'b', type: 'openai', name: 'Second provider', apiKey: '', modelId: 'b' },
+      ], activeProviderId: 'b' });
+      act(() => root.render(<BriefWizard startGame onBack={back} />));
+      const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+      expect(trigger.getAttribute('aria-label')).toContain('Second provider');
+      trigger.focus();
+      act(() => trigger.click());
+      expect(document.activeElement).toBe(button('Second provider'));
+      expect(trigger.getAttribute('aria-expanded')).toBe('true');
+      act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(document.activeElement).toBe(trigger);
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      expect(back).not.toHaveBeenCalled();
+      act(() => trigger.click());
+      act(() => button('First provider').click());
+      expect(document.activeElement).toBe(trigger);
+      expect(trigger.getAttribute('aria-label')).toContain('First provider');
+      act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(back).toHaveBeenCalledOnce();
+    } finally {
+      act(() => useAIStore.setState(initial));
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('opens with the keyboard in the app name, the first thing it asks for', () => {
     act(() => root.render(<BriefWizard onBack={() => {}} onSubmit={() => {}} />));
     expect(document.activeElement?.id).toBe('brief-app-name');
   });
+
+  it('offers both 3D starters from the game shortcut and opens the typed gameplay hooks for editing', async () => {
+    const submit = vi.fn();
+    const option = (name: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.trim().startsWith(name))!;
+    act(() => root.render(<BriefWizard startGame onBack={() => {}} onSubmit={submit} />));
+    expect(host.querySelector('#brief-wizard-title')?.textContent).toBe('New game');
+    const type = (id: string, value: string) => {
+      const field = host.querySelector('#' + id)!;
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!;
+      act(() => { setter.call(field, value); field.dispatchEvent(new Event('input', { bubbles: true })); });
+    };
+    type('brief-app-name', 'a'.repeat(65));
+    expect(host.querySelector('#brief-name-error')?.textContent).toContain('64 characters');
+    expect(host.querySelector('#brief-app-name')?.getAttribute('aria-invalid')).toBe('true');
+    type('brief-app-name', 'a'.repeat(64));
+    expect(host.querySelector('#brief-name-error')).toBeNull();
+    type('brief-app-name', 'Lantern Lane');
+    type('brief-description', 'Spot five coins on the island.');
+    act(() => button('Next').click());
+    expect(option('Coin Arena').getAttribute('aria-pressed')).toBe('true');
+    act(() => option('Maple Shrine').click());
+    act(() => option('TypeScript').click());
+    act(() => button('Next').click());
+    await act(async () => {
+      button('Generate').click();
+      await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce(), { timeout: 6000 });
+    });
+    expect(useWorkspaceStore.getState().brief).toMatchObject({ gameStudio: true, gameTemplate: 'grove' });
+    const files = useVFSStore.getState().files;
+    const scene = JSON.parse(String(files.get('scene.json')!.content));
+    expect(scene.name).toBe('Lantern Lane');
+    expect(scene.nodes.filter((node: { role: string }) => node.role === 'pickup')).toHaveLength(5);
+    expect(pageScriptToEdit('index.html', String(files.get('index.html')!.content), files)).toBe('game.ts');
+  }, 10000);
+
+  it('starts a playable game with an optional XDB API and keeps the initial scene out of AI history', async () => {
+    useWorkspaceStore.setState({ brief: { ...BRIEF, appFormat: 'container', logicLanguage: 'python', containerBackend: 'php' } });
+    const submit = vi.fn();
+    const option = (label: string) => [...host.querySelectorAll('button')].find((node) => node.textContent?.trim().startsWith(label));
+    act(() => root.render(<BriefWizard onBack={() => {}} onSubmit={submit} />));
+    act(() => button('Next').click());
+    act(() => option('Game Studio')!.click());
+    expect(option('Python')).toBeUndefined();
+    expect(option('PHP + SQLite')).toBeUndefined();
+    expect(option('JavaScript')?.getAttribute('aria-pressed')).toBe('true');
+    act(() => option('TS API + SQLite')!.click());
+    act(() => button('Next').click());
+    await act(async () => {
+      button('Generate').click();
+      await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce(), { timeout: 6_000 });
+    });
+    const vfs = useVFSStore.getState();
+    expect(useWorkspaceStore.getState().brief).toMatchObject({ gameStudio: true, appFormat: 'container', containerBackend: 'typescript' });
+    expect(vfs.readFile('game.js')).toContain('/api/scores');
+    expect(pageScriptToEdit('index.html', String(vfs.readFile('index.html')), vfs.files)).toBe('game.js');
+    expect(vfs.readFile('backend/index.ts')).toContain('game.db');
+    expect(vfs.readFile('scene.json')).toContain('"role":"player"');
+    expect(vfs.journal).toEqual([]);
+  }, 10_000);
 
   it('scaffolds the project as its starting point, so undoing the AI can never take the project away', () => {
     useWorkspaceStore.setState({ brief: BRIEF });

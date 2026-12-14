@@ -312,7 +312,7 @@ async function arriveFromStudio(id: string, tab: TabVisit | null, deps: VisitDep
     snapshot = prepareProjectSnapshot(await loadBundle(record.bytes));
   } catch (e) {
     await removeFlip(id);
-    return failed(`${record.name} could not be opened in the Builder: ${e instanceof Error ? e.message : String(e)} It is as it was in Studio.`);
+    return failed(`${record.name} could not be opened in the Builder: ${e instanceof Error ? e.message : String(e)} It is as it was in Agent.`);
   }
   if (moved()) return SUPERSEDED;
 
@@ -327,8 +327,8 @@ async function arriveFromStudio(id: string, tab: TabVisit | null, deps: VisitDep
     }
     if (restore) {
       const keep = await ask(
-        `The Builder has work on ${earlier.visit.name} from before that did not go back to Studio. Go on with it, or start again from Studio’s copy?\n\nGoing on keeps it, and Back to Studio brings it in. Starting again leaves it out: work that was never saved to a file is kept under Export → Recovery.`,
-        { title: 'Work that did not go back', confirmLabel: 'Go on with it', cancelLabel: 'Start from Studio’s copy' },
+        `Your edits to ${earlier.visit.name} in Builder haven’t been sent to Agent. Which copy do you want to open?\n\nChoose the Builder copy to continue editing, then select Back to Agent to send your changes. If you open the Agent copy, you can find unsaved edits under Export → Recovery.`,
+        { title: 'Choose a project copy', confirmLabel: 'Open Builder copy', cancelLabel: 'Open Agent copy' },
       );
       if (moved()) return SUPERSEDED;
       if (keep) {
@@ -340,7 +340,7 @@ async function arriveFromStudio(id: string, tab: TabVisit | null, deps: VisitDep
     }
   }
   if (useProjectStore.getState().isDirty) {
-    const replace = await ask(`Open ${record.name} from Studio? The edits made here since the page opened will be lost.`, { title: 'Unsaved changes', confirmLabel: 'Discard and open', danger: true });
+    const replace = await ask(`Open ${record.name} from Agent? The edits made here since the page opened will be lost.`, { title: 'Unsaved changes', confirmLabel: 'Discard and open', danger: true });
     if (moved()) return SUPERSEDED;
     if (!replace) return { kind: 'declined' };
   }
@@ -407,7 +407,7 @@ export async function startFromStudio(start: StudioStart, deps: VisitDeps): Prom
     if (start.session) return await offerVisitSession(start.session, deps);
     return NONE;
   } catch (e) {
-    return failed(`What Studio handed over could not be opened: ${e instanceof Error ? e.message : String(e)}`);
+    return failed(`What Agent handed over could not be opened: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
     useStudioVisitStore.setState({ arriving: false });
   }
@@ -441,7 +441,7 @@ export async function stageReturn(visit: OpenVisit, bytes: Uint8Array, stage: ty
   const sent: FileDigests = {};
   for (const path of [...changed, ...gone]) if (visit.sent[path] !== undefined) sent[path] = visit.sent[path];
   const id = await stage(bytes, visit.name, 'studio', { kind: 'return', projectId: visit.projectId, changed, deleted: gone, sent });
-  if (!id) throw new Error('This browser could not hold the changes for Studio. They are still here, and Export keeps a copy of them.');
+  if (!id) throw new Error('This browser could not hold the changes for Agent. They are still here, and Export keeps a copy of them.');
   return { url: flipUrl(STUDIO_URL, 'studio', { id, projectId: visit.projectId }), changed: changed.length + gone.length, id };
 }
 
@@ -461,8 +461,8 @@ export interface LeaveDeps {
  */
 export async function backToStudio(view: ViewMode, deps: LeaveDeps = {}): Promise<Leaving> {
   const visit = openVisit();
-  if (!visit) return { kind: 'stayed', message: 'This project did not come from Studio.' };
-  if (!studioOffered()) return { kind: 'stayed', message: 'Studio is not beside this Builder. Export the project and import the file in Studio instead.' };
+  if (!visit) return { kind: 'stayed', message: 'This project did not come from Agent.' };
+  if (!studioOffered()) return { kind: 'stayed', message: 'Agent is unavailable here. Export the project and open the file in Agent.' };
   const save = deps.save ?? saveProject;
   for (let attempt = 0; attempt < 3; attempt++) {
     let staged: StagedReturn | null = null;
@@ -474,10 +474,10 @@ export async function backToStudio(view: ViewMode, deps: LeaveDeps = {}): Promis
         return null;
       },
     });
-    if (outcome.kind === 'failed') return { kind: 'stayed', message: `The project could not be handed back to Studio: ${outcome.error instanceof Error ? outcome.error.message : String(outcome.error)}` };
+    if (outcome.kind === 'failed') return { kind: 'stayed', message: `The project could not be handed back to Agent: ${outcome.error instanceof Error ? outcome.error.message : String(outcome.error)}` };
     const sent = staged as StagedReturn | null;
-    if (outcome.kind !== 'saved' || !sent) return { kind: 'stayed', message: 'The project was not handed back to Studio.' };
-    if (outcome.projectChanged) return { kind: 'stayed', message: 'Another project was opened while this one was being handed back to Studio.' };
+    if (outcome.kind !== 'saved' || !sent) return { kind: 'stayed', message: 'The project was not handed back to Agent.' };
+    if (outcome.projectChanged) return { kind: 'stayed', message: 'Another project was opened while this one was being handed back to Agent.' };
     if (outcome.stale) continue;
     await noteReturned({ id: sent.id, workspace: outcome.projectId, revision: outcome.revision });
     // Nothing for Studio to take: this revision is in Studio already.
@@ -487,5 +487,5 @@ export async function backToStudio(view: ViewMode, deps: LeaveDeps = {}): Promis
     (deps.navigate ?? ((url: string) => window.location.assign(url)))(sent.url);
     return { kind: 'left', url: sent.url, changed: sent.changed };
   }
-  return { kind: 'stayed', message: 'The project kept changing while it was being handed back to Studio. Try again.' };
+  return { kind: 'stayed', message: 'The project kept changing while it was being handed back to Agent. Try again.' };
 }

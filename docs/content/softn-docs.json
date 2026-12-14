@@ -1,7 +1,7 @@
 {
   "$schema": "./softn-docs.schema.json",
   "schemaVersion": "1.0.0",
-  "contentVersion": "1.2.0",
+  "contentVersion": "1.3.0",
   "site": {
     "name": "SoftN",
     "documentationTitle": "SoftN documentation",
@@ -17,7 +17,7 @@
       "home": "Home",
       "navigation": "Documentation navigation",
       "search": "Search these guides",
-      "searchPlaceholder": "Try “bundle”, “permissions” or “hosting”",
+      "searchPlaceholder": "Search…",
       "searchHint": "Search is unavailable right now. Every guide is listed in the navigation.",
       "onThisPage": "On this page",
       "related": "Keep exploring",
@@ -46,8 +46,12 @@
         "href": "/web/"
       },
       {
-        "label": "Studio",
+        "label": "Agent",
         "href": "/studio/"
+      },
+      {
+        "label": "Game Studio",
+        "href": "/game/"
       },
       {
         "label": "Builder",
@@ -109,6 +113,7 @@
       "pageIds": [
         "builder",
         "studio",
+        "game-studio",
         "runtime",
         "web-containers",
         "softn-app-format"
@@ -280,12 +285,21 @@
     },
     {
       "id": "softn-studio-source",
-      "title": "SoftN Studio source",
+      "title": "SoftN Agent source",
       "url": "https://github.com/f2i-com/softn.com/tree/main/apps/softn-studio",
       "kind": "repository-source",
       "reviewedAt": "2026-11-18",
       "retrieval": "retrieved",
       "notes": "Web starters, providers, blueprint review, run summaries, file transactions, import, export and preview."
+    },
+    {
+      "id": "softn-game-source",
+      "title": "SoftN Game Studio and 3D SDK",
+      "url": "https://github.com/f2i-com/softn.com/tree/main/packages/@softn/game",
+      "kind": "repository-source",
+      "reviewedAt": "2026-12-14",
+      "retrieval": "retrieved",
+      "notes": "Authoring, test databases, level transitions, runtime support and game exports."
     },
     {
       "id": "softn-bundle-format",
@@ -361,7 +375,7 @@
     },
     {
       "id": "softn-editor-shared",
-      "title": "Studio and Builder project tools",
+      "title": "Agent and Builder project tools",
       "url": "https://github.com/f2i-com/softn.com/tree/main/packages/@softn/editor-shared/src",
       "kind": "repository-source",
       "reviewedAt": "2026-11-18",
@@ -392,9 +406,9 @@
       "groupId": "start",
       "seo": {
         "title": "SoftN documentation | SoftN Docs",
-        "description": "Guides to portable .softn apps: Builder, Studio, Runtime, app logic in JavaScript or Python, XDB data, machine learning with torch, permissions and hosting."
+        "description": "Guides to portable .softn apps: Builder, Agent, Runtime, app logic in JavaScript or Python, XDB data, machine learning with torch, permissions and hosting."
       },
-      "updatedAt": "2026-11-21",
+      "updatedAt": "2026-12-14",
       "sourceIds": [
         "softn-readme",
         "softn-languages"
@@ -406,7 +420,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "SoftN brings an editable interface, application logic and local data together in one portable app. Shape an app visually in Builder, describe it to your own AI provider in Studio, or write the source yourself. Runtime opens the result so you can use it."
+              "text": "SoftN brings an editable interface, application logic and local data together in one portable app. Shape an app visually in Builder, describe it to your own AI provider in Agent, or write the source yourself. Runtime opens the result so you can use it."
             },
             {
               "type": "paragraph",
@@ -416,7 +430,7 @@
               "type": "callout",
               "tone": "tip",
               "title": "New here?",
-              "text": "Open a homepage example in Studio or Builder, change a label, then preview the app. Choose Fieldnotes to try the classic UI designer."
+              "text": "Open a homepage example in Agent or Builder, change a label, then preview the app. Choose Fieldnotes to try the classic UI designer."
             },
             {
               "type": "cards",
@@ -449,7 +463,11 @@
                 ],
                 [
                   "Create from a written brief",
-                  "Studio, then review the generated source"
+                  "Agent, then review the generated source"
+                ],
+                [
+                  "Build and play a 3D game",
+                  "Game Studio, then export to Runtime"
                 ],
                 [
                   "Write the behaviour yourself",
@@ -479,6 +497,7 @@
               "pageIds": [
                 "builder",
                 "studio",
+                "game-studio",
                 "runtime"
               ]
             }
@@ -540,7 +559,7 @@
       "groupId": "start",
       "seo": {
         "title": "What is SoftN? | SoftN Docs",
-        "description": "SoftN is an open-source sandbox for web and classic apps. Edit Vanilla JS, React or Vue in Studio or Builder, preview changes and share the project as an archive."
+        "description": "SoftN is an open-source sandbox for web and classic apps. Edit Vanilla JS, React or Vue in Agent or Builder, preview changes and share the project as an archive."
       },
       "updatedAt": "2026-11-21",
       "sourceIds": [
@@ -559,13 +578,13 @@
             },
             {
               "type": "paragraph",
-              "text": "Start from a working example, make a new project in Builder or describe an idea to your AI provider in Studio. You can move the exported source between the editors and test the same project in Runtime."
+              "text": "Start from a working example, make a new project in Builder or describe an idea to your AI provider in Agent. You can move the exported source between the editors and test the same project in Runtime."
             }
           ]
         },
         {
           "id": "the-tools",
-          "title": "Builder, Studio and Runtime",
+          "title": "Builder, Agent and Runtime",
           "blocks": [
             {
               "type": "definitions",
@@ -575,7 +594,7 @@
                   "description": "The workspace for visual design, source editing, data modelling and previewing an app."
                 },
                 {
-                  "term": "Studio",
+                  "term": "Agent",
                   "description": "AI-assisted creation. Choose a provider, describe the app in a short brief, approve a plan and review what it generates."
                 },
                 {
@@ -668,7 +687,7 @@
         "title": "Getting started with SoftN | SoftN Docs",
         "description": "Get started with SoftN in the browser or from source: Node.js 24.19 or newer, the setup commands, the local routes and your first edit, export and reopen."
       },
-      "updatedAt": "2026-11-21",
+      "updatedAt": "2026-12-14",
       "sourceIds": [
         "softn-readme",
         "softn-package",
@@ -682,30 +701,35 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Choose Vanilla JS, React or Vue on the homepage to try an example in Runtime or edit it in Studio or Builder. To start a fresh project, pick a starter on Studio’s welcome screen or choose New in Builder. Each starter opens in Preview and works without installing packages or connecting an AI provider. Fieldnotes is the classic SoftN example."
+              "text": "Choose Vanilla JS, React or Vue on the homepage to try an example in Runtime or edit it in Agent or Builder. To start a fresh project, pick a starter on Agent’s welcome screen or choose New in Builder. Each starter opens in Preview and works without installing packages or connecting an AI provider. Fieldnotes is the classic SoftN example."
             },
             {
               "type": "links",
               "items": [
                 {
                   "label": "Explore apps",
-                  "href": "https://softn.com/apps",
+                  "href": "/apps",
                   "description": "Browse the directory for an app to try."
                 },
                 {
                   "label": "Open Builder",
-                  "href": "https://softn.com/builder/",
+                  "href": "/builder/",
                   "description": "Create a project or reopen an existing bundle."
                 },
                 {
-                  "label": "Open Studio",
-                  "href": "https://softn.com/studio/",
+                  "label": "Open Agent",
+                  "href": "/studio/",
                   "description": "Preview a web starter, explore an example or describe an app to your AI provider."
                 },
                 {
+                  "label": "Open Game Studio",
+                  "href": "/game/",
+                  "description": "Edit a 3D scene, test it in ZIPP and export a playable game."
+                },
+                {
                   "label": "Open Runtime",
-                  "href": "https://softn.com/web/",
-                  "description": "Open a `.zip` or `.softn` app bundle."
+                  "href": "/web/",
+                  "description": "Open a .zip or .softn app bundle or a .game.json project."
                 }
               ]
             }
@@ -767,6 +791,10 @@
                   "AI-assisted creation and the bundled examples"
                 ],
                 [
+                  "/game/",
+                  "3D scene editing, game scripts, physics and playtesting"
+                ],
+                [
                   "/docs/",
                   "These guides, rebuilt as you edit their content"
                 ],
@@ -792,7 +820,7 @@
               "items": [
                 {
                   "title": "Open a working example",
-                  "text": "Open one of the three web examples in Studio or Builder. For a tour of a classic app, choose Fieldnotes."
+                  "text": "Open one of the three web examples in Agent or Builder. For a tour of a classic app, choose Fieldnotes."
                 },
                 {
                   "title": "Change one visible thing",
@@ -994,7 +1022,7 @@
       "id": "examples",
       "slug": "examples",
       "title": "Learn from SoftN examples",
-      "summary": "Try a Vanilla JS, React or Vue app, follow the source of the classic Fieldnotes example and explore the apps that ship with the repository and Studio.",
+      "summary": "Try a Vanilla JS, React or Vue app, follow the source of the classic Fieldnotes example and explore the apps that ship with the repository and Agent.",
       "kind": "guide",
       "audience": [
         "app creators",
@@ -1003,9 +1031,9 @@
       "groupId": "start",
       "seo": {
         "title": "Learn from SoftN examples | SoftN Docs",
-        "description": "Edit a Vanilla JS, React or Vue example in Studio or Builder. Explore Fieldnotes, the torch trainer, Studio’s reading lists and the wider app catalogue."
+        "description": "Edit a Vanilla JS, React or Vue example in Agent or Builder. Explore Fieldnotes, the torch trainer, Agent’s reading lists and the wider app catalogue."
       },
-      "updatedAt": "2026-11-21",
+      "updatedAt": "2026-12-14",
       "sourceIds": [
         "softn-readme",
         "torch-trainer-example",
@@ -1019,7 +1047,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "For a web app, use the framework picker on the homepage. Trail Pack (Vanilla JS) saves a packing checklist, Ratio Bar (React) calculates water from a coffee dose, and Swatchbook (Vue) saves a color palette. Open the example in Studio or Builder to edit `app.js`, `main.jsx` or `App.vue`, or open it directly in Runtime to try it first."
+              "text": "For a web app, use the framework picker on the homepage. Trail Pack (Vanilla JS) saves a packing checklist, Ratio Bar (React) calculates water from a coffee dose, and Swatchbook (Vue) saves a color palette. Open the example in Agent or Builder to edit `app.js`, `main.jsx` or `App.vue`, or open it directly in Runtime to try it first."
             }
           ]
         },
@@ -1070,7 +1098,7 @@
         },
         {
           "id": "in-the-repository",
-          "title": "Examples in the repository and in Studio",
+          "title": "Examples in the repository and in Agent",
           "blocks": [
             {
               "type": "table",
@@ -1100,19 +1128,19 @@
                   "A connected communications workspace whose services stay with the host"
                 ],
                 [
-                  "Studio: Reading list",
+                  "Agent: Reading list",
                   "A small app to open without an AI key, in JavaScript"
                 ],
                 [
-                  "Studio: Reading list in Python",
+                  "Agent: Reading list in Python",
                   "The same app with its logic in Python"
                 ],
                 [
-                  "Studio: Full-Stack Notes — PHP + SQLite",
+                  "Agent: Full-Stack Notes — PHP + SQLite",
                   "A runnable v2 Web Container with a sandboxed PHP + PDO SQLite backend and HTML/JS frontend, openable with no AI key"
                 ]
               ],
-              "caption": "Studio’s examples are under Start from an example on its dashboard."
+              "caption": "Agent’s examples are under Start from an example on its dashboard."
             }
           ]
         },
@@ -1129,7 +1157,7 @@
               "items": [
                 {
                   "label": "SoftN app directory",
-                  "href": "https://softn.com/apps",
+                  "href": "/apps",
                   "description": "Try published apps in the browser."
                 },
                 {
@@ -1333,8 +1361,8 @@
                   "text": "Use the Data view for collections and the seeds the app will carry."
                 },
                 {
-                  "title": "Preview and export",
-                  "text": "Check the sizes you support, export the bundle and reopen that exported copy."
+                  "title": "Preview, run and export",
+                  "text": "Check the sizes you support in Preview. Choose Run, then Open in the runtime to try the current project in the universal player. Choose Export to save a portable copy."
                 }
               ]
             }
@@ -1456,8 +1484,8 @@
     {
       "id": "studio",
       "slug": "studio",
-      "title": "SoftN Studio",
-      "summary": "Start from a Vanilla JS, React or Vue project, or build a classic app with your AI provider. Review the files Studio changed, preview the result and keep the editable source.",
+      "title": "SoftN Agent",
+      "summary": "Start from a Vanilla JS, React or Vue project, or build a classic app with your AI provider. Review the files Agent changed, preview the result and keep the editable source.",
       "kind": "guide",
       "audience": [
         "app creators",
@@ -1465,16 +1493,17 @@
       ],
       "groupId": "create",
       "seo": {
-        "title": "SoftN Studio | SoftN Docs",
-        "description": "SoftN Studio for AI-assisted app creation: provider presets, the brief, JavaScript or Python logic, torch, the blueprint review, preview, the validator and export."
+        "title": "SoftN Agent | SoftN Docs",
+        "description": "SoftN Agent for AI-assisted app creation: provider presets, the brief, JavaScript or Python logic, torch, the blueprint review, preview, the validator and export."
       },
-      "updatedAt": "2026-11-21",
+      "updatedAt": "2026-12-14",
       "sourceIds": [
         "softn-studio-source",
         "softn-languages",
         "softn-readme",
         "softn-container-source",
-        "softn-editor-shared"
+        "softn-editor-shared",
+        "softn-game-source"
       ],
       "sections": [
         {
@@ -1483,7 +1512,11 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Studio is SoftN’s AI-assisted way to create an app. You connect a provider, describe the app, approve a plan, and an AI agent builds it: it reads and edits the files, checks the app after every change and fixes what breaks, until the app does what you asked. The result is ordinary SoftN source you can keep editing."
+              "text": "SoftN Agent is the workspace for building apps and games with AI. Connect a provider, describe your project and approve a plan. Agent edits the files and checks the app after each change. You can inspect the changes, edit the source and try the result in Preview."
+            },
+            {
+              "type": "paragraph",
+              "text": "For a 3D game, choose Start a new game. Game Studio is the scene editor. You can play a starter before connecting a provider. Use Game Studio in the toolbar to edit the scene, then Apply changes to bring your edits back to Agent."
             },
             {
               "type": "definitions",
@@ -1508,11 +1541,11 @@
             },
             {
               "type": "paragraph",
-              "text": "To use AI generation, connect a provider on the welcome screen or in Settings. Studio lists the provider’s available models. Test connection can identify a wrong key or a local server that needs CORS. Studio stores the key in this browser’s local storage and sends it directly to the provider."
+              "text": "To use AI generation, connect a provider on the welcome screen or in Settings. Agent lists the provider’s available models. Test connection can identify a wrong key or a local server that needs CORS. Agent stores the key in this browser’s local storage and sends it directly to the provider."
             },
             {
               "type": "paragraph",
-              "text": "To work without AI, choose a web starter on the welcome screen or dashboard. Choose React JSX to work in App.jsx or Vue SFC to work in App.vue. From Preview, use Edit to open the source file, then Save & preview to try your change. Preview a component format once online to keep its tools for offline editing in Studio. Export bundle includes the original files, local dependencies and runnable JavaScript. Open the download in Runtime and wait for Offline ready on its Home card before disconnecting."
+              "text": "To work without AI, choose a web starter on the welcome screen or dashboard. Choose React JSX to work in App.jsx or Vue SFC to work in App.vue. From Preview, use Edit to open the source file, then Save & preview to try your change. Preview a component format once online to keep its tools for offline editing in Agent. Export bundle includes the original files, local dependencies and runnable JavaScript. Open the download in Runtime and wait for Offline ready on its Home card before disconnecting."
             }
           ]
         },
@@ -1550,11 +1583,11 @@
             },
             {
               "type": "paragraph",
-              "text": "For a question, the final Answer shows what the AI found. “No files changed” marks a run without edits. For an edit, Change summary uses the changes Studio actually saved and can show the old and new text for a small replacement. Expand the steps in the timeline to inspect the file diffs and validation results. The completed result is saved with the conversation."
+              "text": "For a question, the final Answer shows what the AI found. “No files changed” marks a run without edits. For an edit, Change summary uses the changes Agent actually saved and can show the old and new text for a small replacement. Expand the steps in the timeline to inspect the file diffs and validation results. The completed result is saved with the conversation."
             },
             {
               "type": "paragraph",
-              "text": "After every step that changes files, Studio checks the app the way Run does — the composer, the validator and a real render — and hands any error back, so a mistake is fixed in the next step rather than left for you. A run cannot finish while the check fails."
+              "text": "After every step that changes files, Agent checks the app the way Run does — the composer, the validator and a real render — and hands any error back, so a mistake is fixed in the next step rather than left for you. A run cannot finish while the check fails."
             },
             {
               "type": "list",
@@ -1626,7 +1659,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "A new project is written as HTML pages: `index.html`, the page the app opens on, which names its code with `<script src=\"main.js\">` and places each page of the blueprint from `pages/`, such as `pages/dashboard.html`; and `main.js`, or `main.py` in a Python app. Beside them are `manifest.json`, `permission.json`, an `xdb/` seed file for each collection, `assets/icon.svg`, and Studio’s own notes on the brief and blueprint under `builder/`. A project made before, with `.ui` pages under `ui/` and `.logic` files under `logic/`, still opens and is edited as it is."
+              "text": "A new project is written as HTML pages: `index.html`, the page the app opens on, which names its code with `<script src=\"main.js\">` and places each page of the blueprint from `pages/`, such as `pages/dashboard.html`; and `main.js`, or `main.py` in a Python app. Beside them are `manifest.json`, `permission.json`, an `xdb/` seed file for each collection, `assets/icon.svg`, and Agent’s own notes on the brief and blueprint under `builder/`. A project made before, with `.ui` pages under `ui/` and `.logic` files under `logic/`, still opens and is edited as it is."
             },
             {
               "type": "paragraph",
@@ -1644,7 +1677,7 @@
             },
             {
               "type": "paragraph",
-              "text": "To use LM Studio, load a chat model, start its local API server and enable CORS for browser requests. In Studio’s provider setup choose Local model, then LM Studio. Enter the server address shown by LM Studio, connect, select the model, test the connection and save. Try asking which file contains a button label, then ask Studio to change it and check the result in Preview."
+              "text": "To use LM Studio, load a chat model, start its local API server and enable CORS for browser requests. In Agent’s provider setup choose Local model, then LM Studio. Enter the server address shown by LM Studio, connect, select the model, test the connection and save. Try asking which file contains a button label, then ask Agent to change it and check the result in Preview."
             },
             {
               "type": "callout",
@@ -1681,11 +1714,11 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Refine the result in Studio or open the export in Builder. The useful outcome is an app whose behaviour you understand and whose source you can change, not a prompt you can never reproduce."
+              "text": "Refine the result in Agent or open the export in Builder. The useful outcome is an app whose behaviour you understand and whose source you can change, not a prompt you can never reproduce."
             },
             {
               "type": "paragraph",
-              "text": "Open in Builder, on the project bar (the project menu on a phone), saves the project and opens it in the visual Builder in the same tab, under “From Studio” and the project’s name. Back to Studio brings the files you changed into the same project as one History step; a file changed on both sides is asked about. It is offered where Studio and Builder are served from one site, and not inside FormLogic."
+              "text": "Choose Open in Builder on the project bar or in the phone menu. Builder opens in the same tab and labels the project “From Agent”. Choose Back to Agent to bring your changes back as one History step. If a file changed in both editors, you can choose which copy to keep. This option is available when both editors share a site outside FormLogic."
             },
             {
               "type": "paragraph",
@@ -1695,24 +1728,210 @@
         },
         {
           "id": "container-backends-in-studio",
-          "title": "Full-stack Web Containers in Studio",
+          "title": "Full-stack Web Containers in Agent",
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Studio’s Brief wizard supports selecting a Sandboxed backend (`PHP + SQLite`, `JS API + SQLite`, or `TS API + SQLite`) for Web Container (v2) projects, and Studio ships with a runnable Full-Stack Notes — PHP + SQLite example you can open immediately without configuring an AI key."
+              "text": "Agent’s Brief wizard supports selecting a Sandboxed backend (`PHP + SQLite`, `JS API + SQLite`, or `TS API + SQLite`) for Web Container (v2) projects, and Agent ships with a runnable Full-Stack Notes — PHP + SQLite example you can open immediately without configuring an AI key."
             },
             {
               "type": "paragraph",
-              "text": "Studio imports, validates and edits `.php`, `.sql`, `.rs` and `.htaccess` files alongside HTML/CSS/TS, resolves static asset links against `manifest.frontendRoot`, validates `manifest.backend` and `databases[].seedSql`, displays live backend boot progress in the preview, and preserves `vendor/` and backend manifest fields on export."
+              "text": "Agent imports, validates and edits `.php`, `.sql`, `.rs` and `.htaccess` files alongside HTML/CSS/TS, resolves static asset links against `manifest.frontendRoot`, validates `manifest.backend` and `databases[].seedSql`, displays live backend boot progress in the preview, and preserves `vendor/` and backend manifest fields on export."
             }
           ]
         }
       ],
       "relatedPageIds": [
+        "game-studio",
         "builder",
         "permissions",
         "private-backend",
         "web-containers"
+      ]
+    },
+    {
+      "id": "game-studio",
+      "slug": "game-studio",
+      "title": "SoftN Game Studio",
+      "summary": "Change a 3D scene, play it in ZIPP, save a score in XDB and open the finished game in SoftN Runtime.",
+      "kind": "guide",
+      "audience": [
+        "app creators",
+        "developers"
+      ],
+      "groupId": "create",
+      "seo": {
+        "title": "Build a 3D game with SoftN Game Studio | SoftN Docs",
+        "description": "Play Maple Shrine, edit a scene, add a JavaScript or TypeScript backend with XDB SQLite and export a .softn game for SoftN Runtime."
+      },
+      "updatedAt": "2026-12-14",
+      "sourceIds": [
+        "softn-game-source",
+        "softn-studio-source",
+        "softn-container-source"
+      ],
+      "sections": [
+        {
+          "id": "first-game",
+          "title": "Move your first object",
+          "blocks": [
+            {
+              "type": "links",
+              "items": [
+                {
+                  "label": "Open Game Studio",
+                  "href": "/game/",
+                  "description": "The scene editor runs in the browser. No Blender or Godot installation is needed."
+                }
+              ]
+            },
+            {
+              "type": "steps",
+              "items": [
+                {
+                  "title": "Open Maple Shrine",
+                  "text": "The first visit opens this scene. If you have a draft, save a copy from the project menu first. Choose Browse examples and search for Maple Shrine. Undo restores the previous project."
+                },
+                {
+                  "title": "Move a coin",
+                  "text": "Enter `coin0` in Search objects and press Enter. Choose the Move tool and drag a coloured axis. You can also change Position under Transform in the Inspector."
+                },
+                {
+                  "title": "Test the change",
+                  "text": "Choose Play and use WASD, the arrow keys or the touch controls to collect five coins. Press Space to jump or R to restart. Stop takes you back to the editor."
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "On a phone, tap Scene tree to find objects and Inspector to adjust the selection. On a keyboard, press ? in the scene for shortcuts. Ctrl+K (⌘K on Mac) opens the examples."
+            }
+          ]
+        },
+        {
+          "id": "files",
+          "title": "Keep the source and play the export",
+          "blocks": [
+            {
+              "type": "definitions",
+              "items": [
+                {
+                  "term": "Save project",
+                  "description": "The project menu downloads a `.game.json` file. Keep it to resume editing or transfer your work to another browser."
+                },
+                {
+                  "term": "Export",
+                  "description": "Download a `.softn` game. Choose Open file in Runtime to play it. Runtime can also play the original `.game.json` file."
+                },
+                {
+                  "term": "Open project",
+                  "description": "In Game Studio, choose the saved project or a Game Studio export to edit the scene again."
+                }
+              ]
+            },
+            {
+              "type": "links",
+              "items": [
+                {
+                  "label": "Open Runtime",
+                  "href": "/web/",
+                  "description": "Try your download in the same player as other SoftN apps."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "backend",
+          "title": "Test a saved score",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "Open Amber Run from Browse examples to try a working leaderboard. For your own game, choose Backend → Add backend. Select JavaScript or TypeScript. The starter provides a score handler and an XDB SQLite schema."
+            },
+            {
+              "type": "steps",
+              "items": [
+                {
+                  "title": "Write a score",
+                  "text": "In the API tester, choose POST and use `/api/scores`. Enter the JSON below as the request body and choose Send request."
+                },
+                {
+                  "title": "Read it back",
+                  "text": "Select GET for the same path and send the request again. The starter keeps each player’s best result. Play and the API tester share this test database."
+                }
+              ]
+            },
+            {
+              "type": "code",
+              "language": "json",
+              "code": "{ \"name\": \"River\", \"score\": 42 }",
+              "caption": "A sample request body for the starter score API."
+            },
+            {
+              "type": "callout",
+              "tone": "note",
+              "title": "Each install has its own scores",
+              "text": "Export includes the handler and schema. Test scores stay in the editor. Keep secrets out of the files you distribute. A shared leaderboard needs a hosted service."
+            }
+          ]
+        },
+        {
+          "id": "studio",
+          "title": "Build a game with SoftN Agent",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "Choose Create a game with AI on the home page or Start a new game in Agent. Pick a starter, describe the game and review the blueprint. With an AI provider connected, choose Approve and build. You can also connect a provider later and choose Build game from brief in chat."
+            },
+            {
+              "type": "paragraph",
+              "text": "Try asking the agent to turn Coin Arena into a trail of four coins you can collect by holding W. Ask it to playtest the route and report the score. Movement follows the camera. The agent can inspect the starting directions and hold W, A, S, D or Space for up to five seconds in a fresh preview. Each test starts over."
+            },
+            {
+              "type": "paragraph",
+              "text": "Open Game Studio from the toolbar or mobile project menu. Choose Apply changes to bring the edited scene into Agent as one undo step. Your separate Game Studio draft stays intact."
+            },
+            {
+              "type": "paragraph",
+              "text": "Starting in Game Studio? Choose Open in, pick Agent, Builder or the universal player, then choose Open in new tab. The new tab gets an independent copy. Changes there leave your original scene intact. The link works once in this browser and expires after ten minutes. If the tools run on different sites or ports, export a .softn file and open it in the other tool."
+            },
+            {
+              "type": "paragraph",
+              "text": "Ask the agent to run the game in the universal player. When the game is ready, choose Play in universal player in chat. You can also choose Run and then Open in a new tab from the toolbar. Choose Export bundle to save a .softn file you can open again."
+            },
+            {
+              "type": "links",
+              "items": [
+                {
+                  "label": "Open Agent",
+                  "href": "/studio/",
+                  "description": "Start a game or import a saved project."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "graphics",
+          "title": "Check rendering and performance",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "The editor needs WebGL 2. Play uses a worker with OffscreenCanvas and prefers WebGPU when available. Press F3 during play to see the renderer and frame times. If the browser uses WebGL 2, check the fallback reason in the overlay."
+            },
+            {
+              "type": "paragraph",
+              "text": "To import an existing scene, choose Import Blender or Import Godot from the project menu. Check the conversion report and compare the animation, materials and gameplay in Play before relying on the export."
+            }
+          ]
+        }
+      ],
+      "relatedPageIds": [
+        "studio",
+        "runtime",
+        "web-containers",
+        "threejs-games"
       ]
     },
     {
@@ -1730,12 +1949,13 @@
         "title": "SoftN Runtime | SoftN Docs",
         "description": "Open .zip and .softn apps, switch running apps, and use the offline library. See when Runtime downloads ZIPP Lite, the full engine and classic components."
       },
-      "updatedAt": "2026-11-21",
+      "updatedAt": "2026-12-14",
       "sourceIds": [
         "softn-readme",
         "softn-languages",
         "softn-core-source",
-        "softn-container-source"
+        "softn-container-source",
+        "softn-game-source"
       ],
       "sections": [
         {
@@ -1748,7 +1968,7 @@
             },
             {
               "type": "paragraph",
-              "text": "Creation tools change an app; Runtime uses it. The same bundle can be reopened in Builder or Studio when you want to customise it."
+              "text": "For a game, open the .softn export or the original .game.json project. In a library with both apps and games, choose Games to filter the list. To edit the scene, open the file in Game Studio."
             }
           ]
         },
@@ -1793,7 +2013,7 @@
               "ordered": false,
               "items": [
                 "An app from the directory or a link is never changed: your first change makes your own copy in your library, named “(my copy)”, and that is what you edit and run from then on.",
-                "An app you opened from a file, or made in Studio or Builder, is edited as itself. Your changes are kept with it in this browser and are there after a reload; Discard my changes returns it to how it was opened.",
+                "An app you opened from a file, or made in Agent or Builder, is edited as itself. Your changes are kept with it in this browser and are there after a reload; Discard my changes returns it to how it was opened.",
                 "A change to what an app asks permission for opens it again, and it asks you.",
                 "The app cannot open the editor, read it or tell that it is open, and there is no Edit where the runtime is embedded in another page."
               ]
@@ -1871,6 +2091,7 @@
         }
       ],
       "relatedPageIds": [
+        "game-studio",
         "offline-local-data",
         "permissions",
         "hosting",
@@ -2170,7 +2391,7 @@
         },
         {
           "id": "authoring-tools",
-          "title": "Create and edit full-stack containers in Studio and Builder",
+          "title": "Create and edit full-stack containers in Agent and Builder",
           "blocks": [
             {
               "type": "list",
@@ -2178,7 +2399,7 @@
               "items": [
                 "In SoftN Builder (`/builder/`), choose New App -> Web Container (v2) and select a Sandboxed backend (`PHP + SQLite`, `JS API + SQLite`, or `TS API + SQLite`) to scaffold frontend HTML/CSS/TS alongside `backend/index.*` and `backend/schema.sql`, with live preview inside the ZIPP WASM sandbox.",
                 "Use Builder’s Data view to inspect and edit embedded XDB SQLite 3 databases in a mini-phpMyAdmin explorer (create/alter/drop tables and indexes, browse/insert/edit/delete rows, run SQL, export `.sql`/`.db`) with changes written straight back into the `.softn` bundle.",
-                "In SoftN Studio (`/studio/`), open the built-in Full-Stack Notes — PHP + SQLite example with zero setup, or pick a sandboxed backend in the Brief wizard so the AI agent builds and validates both frontend and backend files together.",
+                "In SoftN Agent (`/studio/`), open the built-in Full-Stack Notes — PHP + SQLite example with zero setup, or pick a sandboxed backend in the Brief wizard so the AI agent builds and validates both frontend and backend files together.",
                 "Both editors open existing multi-file bundles (including PHP Slim 4 apps with `vendor/` and `.htaccess`), preserve `manifest.backend`, `manifest.databases`, `frontendRoot` and `vendor/` on round-trip export, and validate backend entries and database seed paths."
               ]
             }
@@ -2222,7 +2443,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "A `.softn` file is a ZIP-based app bundle. Runtime also accepts `.zip` web apps with an `index.html` entry and local scripts and assets. Studio and Builder include the original JSX or Vue component source and runnable JavaScript when you export one of their component starters. Reopen that project in either editor to change the source again."
+              "text": "A `.softn` file is a ZIP-based app bundle. Runtime also accepts `.zip` web apps with an `index.html` entry and local scripts and assets. Agent and Builder include the original JSX or Vue component source and runnable JavaScript when you export one of their component starters. Reopen that project in either editor to change the source again."
             },
             {
               "type": "paragraph",
@@ -2238,7 +2459,7 @@
               "type": "code",
               "language": "text",
               "code": "my-app.softn\n├── manifest.json\n├── permission.json\n├── index.html\n├── pages/\n├── main.js\n├── xdb/\n└── assets/",
-              "caption": "A classic Studio project. A Python app uses `main.py` in place of `main.js`. Classic Builder projects and older bundles can keep pages in `ui/` and logic in `logic/`. A web starter uses an HTML entry and framework-specific source files."
+              "caption": "A classic Agent project. A Python app uses `main.py` in place of `main.js`. Classic Builder projects and older bundles can keep pages in `ui/` and logic in `logic/`. A web starter uses an HTML entry and framework-specific source files."
             },
             {
               "type": "definitions",
@@ -2443,7 +2664,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "A page can be written the way an HTML page is written, and mix in SoftN’s components and syntax wherever it likes. Lower-case tags are HTML elements, `<div>`, `<span>`, `<a>`, `<table>`, `<form>` and the rest; capitalised tags are SoftN components, `<Button>`, `<Stack>`, `<DataGrid>`. The file can be called `index.html` and its code `main.js`: a page and its logic are found by what names them, `manifest.json`’s `main`, an `<import from>` or a `<script src>`, not by their file names, so `.ui` and `.logic` keep working beside them. Studio makes a new project this way (`index.html`, `pages/*.html`, `main.js`); the Builder’s own new projects are still `.ui` and `.logic`, and it opens and saves either. An app written this way runs in the browser runtime, in a standalone deployment and as a page of your own site."
+              "text": "A page can be written the way an HTML page is written, and mix in SoftN’s components and syntax wherever it likes. Lower-case tags are HTML elements, `<div>`, `<span>`, `<a>`, `<table>`, `<form>` and the rest; capitalised tags are SoftN components, `<Button>`, `<Stack>`, `<DataGrid>`. The file can be called `index.html` and its code `main.js`: a page and its logic are found by what names them, `manifest.json`’s `main`, an `<import from>` or a `<script src>`, not by their file names, so `.ui` and `.logic` keep working beside them. Agent makes a new project this way (`index.html`, `pages/*.html`, `main.js`); the Builder’s own new projects are still `.ui` and `.logic`, and it opens and saves either. An app written this way runs in the browser runtime, in a standalone deployment and as a page of your own site."
             },
             {
               "type": "code",
@@ -2819,7 +3040,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Choose Open folder on Runtime Home and select the folder containing `index.html`. Plain JavaScript starters run directly. For JSX or Vue single-file components, open the .softn export from Studio or Builder, or bring the output of your usual build. The editors keep the original component files alongside the runnable modules. The rest of this guide describes HTML in SoftN’s optional v1 UI language."
+              "text": "Choose Open folder on Runtime Home and select the folder containing `index.html`. Plain JavaScript starters run directly. For JSX or Vue single-file components, open the .softn export from Agent or Builder, or bring the output of your usual build. The editors keep the original component files alongside the runnable modules. The rest of this guide describes HTML in SoftN’s optional v1 UI language."
             },
             {
               "type": "paragraph",
@@ -3026,8 +3247,8 @@
                   "text": "Copy stylesheets and code from other sites into the project, replace `confirm()`, `prompt()` and `XMLHttpRequest`, and turn a form that posts to a server into one handled on the page."
                 },
                 {
-                  "title": "Import the site into Studio",
-                  "text": "Zip the folder with `index.html` at its top and its other pages, code, stylesheets and pictures around it, and choose Import a bundle in Studio: it takes a `.zip` as well as a `.softn`. Studio gives the project its manifest and exports a `.softn`, which Builder opens too."
+                  "title": "Import the site into Agent",
+                  "text": "Zip the folder with `index.html` at its top and its other pages, code, stylesheets and pictures around it, and choose Import a bundle in Agent: it takes a `.zip` as well as a `.softn`. Agent gives the project its manifest and exports a `.softn`, which Builder opens too."
                 },
                 {
                   "title": "Preview it at each size",
@@ -3244,7 +3465,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "The PHP and Rust hosts run server-side `.logic` as JavaScript. Python is for client logic: a `.py` file under `server/` would never run, and Studio’s validator says so. There are no timers in server logic: a request ends when its handler returns, so `setTimeout` and the others throw an error that says so."
+              "text": "The PHP and Rust hosts run server-side `.logic` as JavaScript. Python is for client logic: a `.py` file under `server/` would never run, and Agent’s validator says so. There are no timers in server logic: a request ends when its handler returns, so `setTimeout` and the others throw an error that says so."
             }
           ]
         },
@@ -3831,7 +4052,7 @@
             },
             {
               "type": "paragraph",
-              "text": "In Builder, open Data to design a local collection and its seed records. In Studio, open Files → Database or ask the AI to create a local collection with the fields you need. Studio writes an editable XDB file and adds it to the manifest. Vanilla JavaScript, React and Vue apps can import the same local database API."
+              "text": "In Builder, open Data to design a local collection and its seed records. In Agent, open Files → Database or ask the AI to create a local collection with the fields you need. Agent writes an editable XDB file and adds it to the manifest. Vanilla JavaScript, React and Vue apps can import the same local database API."
             },
             {
               "type": "code",
@@ -3964,7 +4185,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "`softn.storage` keeps an app’s records in a database of its own on the app directory that published it, shared by everyone who runs the app. It answers only in an app opened from that directory: from its listing in SoftN Web, or on its `/play/<slug>` page. Anywhere else (a Builder or Studio preview, a `.softn` file opened in SoftN Web, the desktop runtime, a single-app site) every call answers `{ error: \"This app has no server storage: it was not opened from a directory that publishes it.\" }`. The app also needs the `storage` capability."
+              "text": "`softn.storage` keeps an app’s records in a database of its own on the app directory that published it, shared by everyone who runs the app. It answers only in an app opened from that directory: from its listing in SoftN Web, or on its `/play/<slug>` page. Anywhere else (a Builder or Agent preview, a `.softn` file opened in SoftN Web, the desktop runtime, a single-app site) every call answers `{ error: \"This app has no server storage: it was not opened from a directory that publishes it.\" }`. The app also needs the `storage` capability."
             },
             {
               "type": "code",
@@ -4221,7 +4442,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Before an app runs, the source composer resolves each page’s `<logic src>`, decides the language from the file names and checks the rules: one language per app, Python in files, valid and unique module names, declared packages. Builder’s preview, Studio’s preview and validator, and Runtime all use the same composer, so a refusal appears in the editor before Run."
+              "text": "Before an app runs, the source composer resolves each page’s `<logic src>`, decides the language from the file names and checks the rules: one language per app, Python in files, valid and unique module names, declared packages. Builder’s preview, Agent’s preview and validator, and Runtime all use the same composer, so a refusal appears in the editor before Run."
             }
           ]
         },
@@ -4259,7 +4480,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Builder, Studio and Runtime work with the same editable bundle, while a browser, the desktop loader or a configured website provides the execution environment. FormLogic is an optional connected host with its own authenticated backend."
+              "text": "Builder, Agent and Runtime work with the same editable bundle, while a browser, the desktop loader or a configured website provides the execution environment. FormLogic is an optional connected host with its own authenticated backend."
             },
             {
               "type": "callout",
@@ -4426,17 +4647,28 @@
         "title": "3D scenes and games with SoftN | SoftN Docs",
         "description": "Build games and interactive 3D scenes in SoftN: a frame loop with dt, keys, gamepad and touch as one record, Scene3D objects, a follow camera, scenes made in Blender, and five tested examples."
       },
-      "updatedAt": "2026-11-13",
+      "updatedAt": "2026-12-14",
       "sourceIds": [
         "softn-readme",
         "softn-core-source",
-        "zipp-wasm"
+        "zipp-wasm",
+        "softn-game-source"
       ],
       "sections": [
         {
           "id": "the-pieces",
           "title": "What a game is made of",
           "blocks": [
+            {
+              "type": "paragraph",
+              "text": "Want to place objects and test a scene visually? Use Game Studio for a JavaScript or TypeScript game. The examples below show how to build games with the classic SoftN UI language."
+            },
+            {
+              "type": "cards",
+              "pageIds": [
+                "game-studio"
+              ]
+            },
             {
               "type": "paragraph",
               "text": "A game in SoftN is a page like any other. Its state is the top-level variables of its logic, the page draws from them, and a loop calls one function again and again to move things on. Four pieces do the work, and each is a tag or a function you can copy from the examples below."
@@ -4655,7 +4887,7 @@
             },
             {
               "type": "paragraph",
-              "text": "Ask Studio’s assistant, or read the component reference, for every field of an object, a light, a hit and the effects: the reference is generated from the component’s own source and lists each with its meaning and its unit."
+              "text": "Ask SoftN Agent, or read the component reference, for every field of an object, a light, a hit and the effects: the reference is generated from the component’s own source and lists each with its meaning and its unit."
             }
           ]
         },
@@ -4949,6 +5181,7 @@
         }
       ],
       "relatedPageIds": [
+        "game-studio",
         "state-events",
         "audio-media",
         "assets-themes-responsive",
@@ -5003,7 +5236,7 @@
             },
             {
               "type": "paragraph",
-              "text": "Builder offers this as Machine learning (torch) when you create a Python project, and in the Python section of Export. Studio’s brief offers Uses machine learning `torch`. Either preview offers Enable torch if the app imports torch without the declaration."
+              "text": "Builder offers this as Machine learning (torch) when you create a Python project, and in the Python section of Export. Agent’s brief offers Uses machine learning `torch`. Either preview offers Enable torch if the app imports torch without the declaration."
             },
             {
               "type": "list",
@@ -5724,7 +5957,7 @@
             },
             {
               "type": "paragraph",
-              "text": "Open the app online and wait for Offline ready on its Runtime Home card. The card lists the engines prepared for that build. A vanilla, React or Vue bundle can stay entirely on the lite JavaScript engine. If another bundled page needs the full engine, for example to format dates with Intl, Runtime saves it before marking the app ready. Studio and Builder also keep the full engine after a preview first needs it."
+              "text": "Open the app online and wait for Offline ready on its Runtime Home card. The card lists the engines prepared for that build. A vanilla, React or Vue bundle can stay entirely on the lite JavaScript engine. If another bundled page needs the full engine, for example to format dates with Intl, Runtime saves it before marking the app ready. Agent and Builder also keep the full engine after a preview first needs it."
             },
             {
               "type": "paragraph",
@@ -5864,7 +6097,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "An app’s client logic can be Python instead of JavaScript. In Builder, choose Python (logic/main.py) as the Logic Language of a new project; in Studio, choose Python in the brief. Or write the file yourself: a logic file whose name ends `.py` is Python, and nothing else says so."
+              "text": "An app’s client logic can be Python instead of JavaScript. In Builder, choose Python (logic/main.py) as the Logic Language of a new project; in Agent, choose Python in the brief. Or write the file yourself: a logic file whose name ends `.py` is Python, and nothing else says so."
             },
             {
               "type": "code",
@@ -6000,7 +6233,7 @@
                   "The manifest declares every package the app imports"
                 ]
               ],
-              "caption": "Builder, Studio and Runtime all compose apps the same way, so each refusal appears before the app runs."
+              "caption": "Builder, Agent and Runtime all compose apps the same way, so each refusal appears before the app runs."
             }
           ]
         },
@@ -6010,7 +6243,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Python needs a Python-capable ZIPP engine. Runtime, Studio and Builder load the full `javascript-python-base` engine for apps with Python logic. A FormLogic workspace configured to use the JavaScript-only `zipp-web` engine reports an unsupported Python app before compilation."
+              "text": "Python needs a Python-capable ZIPP engine. Runtime, Agent and Builder load the full `javascript-python-base` engine for apps with Python logic. A FormLogic workspace configured to use the JavaScript-only `zipp-web` engine reports an unsupported Python app before compilation."
             },
             {
               "type": "links",
@@ -6790,7 +7023,7 @@
           "id": "native-api",
           "title": "Give a web app its own API",
           "blocks": [
-            { "type": "paragraph", "text": "In FormLogic, create an app, choose Vanilla JS, React or Vue and open it in Studio or Builder. Define a shared FormLogic table in Studio’s database designer or Builder’s Data view. Each new table adds a numbered SQL migration. Open Files → Backend in Studio or Files → API in Builder to add a route, edit its handler and save the backend." },
+            { "type": "paragraph", "text": "In FormLogic, create an app, choose Vanilla JS, React or Vue and open it in Agent or Builder. Define a shared FormLogic table in Agent’s database designer or Builder’s Data view. Each new table adds a numbered SQL migration. Open Files → Backend in Agent or Files → API in Builder to add a route, edit its handler and save the backend." },
             { "type": "paragraph", "text": "Save the project back to FormLogic, or import the full project archive there. FormLogic installs the backend and applies pending migrations to the app’s private SQLite database. Test a write in the hosted app, then reopen the app and read the saved record. For members-only data, check the FormLogic caller identity in each handler that reads or writes a row. The owner’s downloadable project includes the handlers and migrations. Guests receive the client files." },
             { "type": "code", "language": "javascript", "code": "import { api } from 'softn:api';\nconst response = await api.fetch('/api/status');\nif (!response.ok) throw new Error('Status request failed');\nconst status = await response.json();", "caption": "Call the starter route from vanilla JavaScript, React or Vue while the app is hosted in FormLogic." }
           ]
@@ -7082,7 +7315,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Studio writes and changes an app with the AI you connect, in your browser; publishing it is your step, on the Publish page. An AI agent can also work through a FormLogic site’s MCP server: it builds the app there as a hosted SoftN app, prepares a draft for a SoftN directory, and gives you a link. Nothing is public until you approve it on that link."
+              "text": "Agent writes and changes an app with the AI you connect, in your browser; publishing it is your step, on the Publish page. An AI agent can also work through a FormLogic site’s MCP server: it builds the app there as a hosted SoftN app, prepares a draft for a SoftN directory, and gives you a link. Nothing is public until you approve it on that link."
             }
           ]
         },
@@ -7372,7 +7605,7 @@
               "items": [
                 {
                   "title": "Read the refusal",
-                  "text": "An app that breaks a composition rule, such as mixing languages or importing torch undeclared, is refused with a message naming the file. Builder and Studio show the same message in their previews."
+                  "text": "An app that breaks a composition rule, such as mixing languages or importing torch undeclared, is refused with a message naming the file. Builder and Agent show the same message in their previews."
                 },
                 {
                   "title": "Check the artifact",
@@ -7585,7 +7818,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "No. You can try Fieldnotes, build in Builder, open Studio’s examples or write source by hand without one. Studio’s generation uses a provider you choose: Anthropic, any OpenAI-compatible service or a local model. A hosted provider can have its own credentials, limits and charges."
+              "text": "No. You can try Fieldnotes, build in Builder, open Agent’s examples or write source by hand without one. Agent’s generation uses a provider you choose: Anthropic, any OpenAI-compatible service or a local model. A hosted provider can have its own credentials, limits and charges."
             }
           ]
         },
@@ -7595,7 +7828,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Builder offers visual design, data modelling and preview, and Studio can generate a starting point. Source stays available for behaviour that needs direct editing. It is fairer to promise an editable visual-and-code workflow than an app that never needs code."
+              "text": "Builder offers visual design, data modelling and preview, and Agent can generate a starting point. Source stays available for behaviour that needs direct editing. It is fairer to promise an editable visual-and-code workflow than an app that never needs code."
             }
           ]
         },
@@ -7635,7 +7868,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Yes. In v1 apps, link a `.py` file with `<logic src>` or choose Python in Builder or Studio (`import softn` reaches host capabilities; v1 `server/*.logic` stays JavaScript). In v2 Web Containers, Python is also supported for sandboxed container backends inside ZIPP `safe-sandbox`."
+              "text": "Yes. In v1 apps, link a `.py` file with `<logic src>` or choose Python in Builder or Agent (`import softn` reaches host capabilities; v1 `server/*.logic` stays JavaScript). In v2 Web Containers, Python is also supported for sandboxed container backends inside ZIPP `safe-sandbox`."
             }
           ]
         },

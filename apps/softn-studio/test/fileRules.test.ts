@@ -111,8 +111,8 @@ describe('a name that is taken', () => {
 
 describe('what a new file may be', () => {
   it('is not one of Studio’s own notes', () => {
-    expect(newPathProblem('builder/notes.md')).toMatch(/Studio keeps its own notes/);
-    expect(newPathProblem('Builder/notes.md')).toMatch(/Studio keeps its own notes/);
+    expect(newPathProblem('builder/notes.md')).toMatch(/Agent keeps its own notes/);
+    expect(newPathProblem('Builder/notes.md')).toMatch(/Agent keeps its own notes/);
     expect(newPathProblem('assets/notes.md')).toBeNull();
   });
 

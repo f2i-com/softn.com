@@ -1,0 +1,28 @@
+.open-in > button {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+}
+.open-in .options { right: 0; left: auto; width: min(252px, calc(100vw - 24px)); max-height: calc(100dvh - 76px) }
+.open-in .options button { height: auto; min-height: 56px; padding: 8px 10px; text-align: left; color: var(--text) }
+.open-in .options button:hover, .open-in .options button:focus-visible { background: var(--tint) }
+.open-in .options svg:first-child { color: var(--accent); width: 18px; height: 18px }
+.open-in .options svg:last-child { margin-left: auto; color: var(--dim) }
+.open-in small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; white-space: normal; margin-top: 2px }
+.studio-dialog.transfer-dialog { width: min(370px, 94vw); height: fit-content; max-height: 90dvh; border-radius: 12px }
+.transfer-content { display: grid; gap: 12px; padding: 18px; overflow: auto; overflow-wrap: anywhere }
+.transfer-content strong { font-size: 17px; line-height: 1.2 }
+.transfer-content p { font-size: 13px }
+.transfer-content a { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; font-weight: 600; text-decoration: none; border-radius: 6px }
+.transfer-content a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+.transfer-content a:hover { filter: brightness(1.08) }
+@media (max-width: 1290px) {
+  .open-in > button { padding: 0; width: 34px }
+  .open-in > button span { display: none }
+}
+@media (min-width: 641px) and (max-width: 1150px) {
+  main:has(.open-in) header { grid-template-columns: minmax(0,1fr) auto auto }
+}
+@media (max-width: 640px) {
+  .open-in .options { position: fixed; right: 8px; top: 49px; max-height: calc(100dvh - 60px) }
+}

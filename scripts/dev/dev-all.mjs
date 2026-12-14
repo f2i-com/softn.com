@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Bring up the four web apps behind one local origin.
+ * Bring up the web apps behind one local origin.
  *
  * The site is the public gateway. It serves `/` and the generated guides at
  * `/docs/` itself (scripts/dev/dev-docs.mjs) and proxies `/web/`, `/builder/`,
- * `/studio/` and `/demos/` to three private Vite servers. The
+ * `/studio/`, `/game/` and `/demos/` to four private Vite servers. The
  * browser therefore sees the production path layout during development too.
  * Each process still pins an internal port with `strictPort`; this launcher
  * probes first and moves an occupied preferred port before starting the set.
@@ -76,9 +76,10 @@ const APPS = [
   { dir: 'apps/softn-builder', label: 'builder', port: 1422, base: '/builder/' },
   { dir: 'apps/softn-studio', label: 'studio', port: 1423, base: '/studio/' },
   ...(havePhp ? [{ dir: 'apps/softn-api', label: 'api', port: 1424, isPhp: true }] : []),
+  { dir: 'apps/softn-game', label: 'game', port: 1425, base: '/game/' },
 ];
 
-const COLOURS = { web: '\x1b[36m', site: '\x1b[33m', builder: '\x1b[35m', studio: '\x1b[32m', api: '\x1b[34m' };
+const COLOURS = { web: '\x1b[36m', site: '\x1b[33m', builder: '\x1b[35m', studio: '\x1b[32m', api: '\x1b[34m', game: '\x1b[96m' };
 
 /** True if nothing answers on `host:port` within a moment. */
 function nothingAnswers(port, host) {
@@ -150,6 +151,7 @@ console.log(`  ${COLOURS.site}softn.com${RESET} ${publicUrl}${siteNote}`);
 console.log(`  ${DIM}/web/      runtime`);
 console.log(`  /builder/  visual builder`);
 console.log(`  /studio/   AI studio`);
+console.log(`  /game/     3D game editor`);
 console.log(`  /docs/     documentation, rebuilt as it is edited`);
 console.log(`  /demos/    app bundles`);
 if (havePhp) console.log(`  /api/      directory API${RESET}`);
@@ -191,9 +193,11 @@ for (const app of resolved) {
           VITE_WEB_URL: '/web',
           VITE_BUILDER_URL: '/builder',
           VITE_STUDIO_URL: '/studio',
+          VITE_GAME_URL: '/game',
           VITE_WEB_PROXY_TARGET: urlFor('web'),
           VITE_BUILDER_PROXY_TARGET: urlFor('builder'),
           VITE_STUDIO_PROXY_TARGET: urlFor('studio'),
+          VITE_GAME_PROXY_TARGET: urlFor('game'),
           VITE_API_PROXY_TARGET: resolved.some((a) => a.label === 'api') ? urlFor('api') : undefined,
         },
         stdio: ['ignore', 'pipe', 'pipe'],

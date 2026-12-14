@@ -1,0 +1,68 @@
+.studio-dialog.material-editor { width: min(1220px, 97vw); height: min(832px, 94dvh) }
+.material-editor .dialog-body > aside { padding: 0; background: #191d25 }
+.mat-left { display: flex; min-height: 0; flex-direction: column; min-width: 0 }
+.mat-left > .bar { padding: 8px 15px; height: auto; background: #1e232c; flex: none }
+.mat-left > .bar select { flex: none; width: 129px; font-size: 12px; color: #d1d7e5; background-color: #303744; height: 30px }
+.mat-left > .bar select:first-child { color: var(--accent); background-color: var(--tint) }
+.mat-left > .bar span { margin-left: auto; color: var(--muted); font-size: 12px }
+.mat-area { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #12161e }
+.mat-board { position: absolute; inset: 0; cursor: grab; touch-action: none; user-select: none; overflow: hidden;
+  background-image: radial-gradient(circle, #343b48 1px, transparent 1.1px) }
+.mat-board:active { cursor: grabbing }
+.mat-plane { position: absolute; left: 0; top: 0; transform-origin: top left }
+.mat-wires { width: 1px; height: 1px; overflow: visible; position: absolute; fill: none; stroke-width: 2.5; pointer-events: none }
+.mat-wires .mat-hit { stroke: transparent; pointer-events: stroke; stroke-width: 14; cursor: pointer }
+.mat-wires g:hover path:first-child { stroke: #ff7e75; stroke-width: 4 }
+.mat-card { position: absolute; padding: 0 0 7px; border-radius: 9px; background: #242b37; box-shadow: 0 5px 18px #0005;
+  outline: 1px solid #414b5b; cursor: default }
+.mat-card[data-active=true] { outline: 2px solid var(--accent); z-index: 1 }
+.mat-card .mat-title { height: 33px; width: 100%; justify-content: flex-start; cursor: grab; font-size: 12px; font-weight: 600;
+  border-radius: 8px 8px 0 0; background: #303a48; margin-bottom: 7px; padding: 0 10px; gap: 7px }
+.mat-title:active { cursor: grabbing }
+.mat-title svg:last-child { margin-left: auto; color: #8b96a9; width: 14px }
+.mat-card button.mat-port { width: 100%; position: relative; height: 27px; font-size: 12px; font-weight: 400; color: #e3e8f2; padding: 0 15px; border-radius: 0 }
+.mat-card .mat-port:hover { background: #ffffff10 }
+.mat-port i { position: absolute; height: 12px; width: 12px; border: 2px solid #1e232d; border-radius: 50% }
+.mat-in { justify-content: flex-start }
+.mat-in i { left: -6px }
+.mat-out { justify-content: flex-end }
+.mat-out i { right: -6px }
+.mat-port[aria-pressed=true] i, .mat-port:hover i { transform: scale(1.34); box-shadow: 0 0 0 1px white }
+.mat-in small { font: 10px var(--mono); margin-left: auto; color: #b0bdce; overflow: hidden; text-overflow: ellipsis }
+.mat-in span { width: 54px; height: 14px; margin-left: auto; border-radius: 3px }
+.mat-gradient { margin: 6px 14px; height: 15px; border-radius: 4px }
+.mat-camera, .mat-tip { position: absolute; background: #202734f5; border: 1px solid #353f4b; border-radius: 8px; display: flex; align-items: center }
+.mat-camera { left: 15px; top: 13px; padding: 2px 4px; font-size: 12px }
+.mat-camera span { width: 42px; font: 11px var(--mono); text-align: center; color: var(--muted) }
+.mat-camera button:last-child { border-left: 1px solid #475263; border-radius: 0; margin-left: 3px }
+.mat-camera select { width: 107px; color: #cbd6e8; background-color: transparent; border: 0; border-left: 1px solid #475263; border-radius: 0 }
+.mat-camera select option { background-color: #252c38 }
+.mat-preview-field { margin: 10px 15px 0 }
+.mat-preview-field select { min-width: 0 }
+.mat-preview-field[data-isolated=true] select { color: var(--accent) }
+.mat-tip { left: 50%; bottom: 13px; transform: translateX(-50%); width: max-content; max-width: 94%; padding: 6px 11px; pointer-events: none; font-size: 12px; color: #b2bfcd }
+.mat-status { padding: 9px 15px; color: #b9c8d9; border-top: 1px solid var(--border); font-size: 12px; max-height: 90px; overflow: auto; display: flex; gap: 7px; align-items: center }
+.mat-status svg { width: 15px; height: 15px; flex: none }
+.mat-status:not(.issue) svg { color: var(--accent) }
+.mat-preview { height: clamp(164px, 29vh, 300px); cursor: grab }
+.material-editor aside > .actions { margin: 12px 15px 0 }
+.mat-settings .bar { padding: 0; border-bottom: 0; height: 44px }
+.mat-settings .bar button, .mat-linked button { margin-left: auto }
+.mat-linked { font-size: 12px; color: #7cdcc2 }
+.mat-number input[type=number] { flex: 1 }
+.mat-settings .actions .icon { flex: none }
+.mat-settings .actions select { flex: 1 }
+.mat-ramp { height: 21px; margin: 3px 7px 9px; border-radius: 4px; position: relative }
+.mat-ramp button { height: 18px; width: 14px; position: absolute; top: 12px; transform: translateX(-50%); padding: 0; border: 2px solid #a4acbb; border-radius: 7px 7px 3px 3px; box-shadow: 0 1px 4px #080912 }
+.mat-ramp button[aria-pressed=true] { border-color: white; z-index: 1; outline: 1px solid #16202e }
+@media (max-width: 760px) {
+  .studio-dialog.material-editor { width: 100%; height: 100dvh }
+  .material-editor .dialog-body { grid-template-rows: minmax(0, 59%) minmax(0, 41%) }
+  .mat-left > .bar { padding: 5px 8px }
+  .mat-left > .bar span, .mat-tip { display: none }
+  .mat-camera { top: 4px; left: 8px; transform: scale(.84); transform-origin: top left }
+  .mat-camera select { width: 94px }
+  .mat-preview { height: 125px }
+  .mat-status { padding: 6px 10px }
+  .material-editor .bar h2 { font-size: 12px }
+}

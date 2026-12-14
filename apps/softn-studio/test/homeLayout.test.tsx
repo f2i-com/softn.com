@@ -57,9 +57,9 @@ describe('the home page', () => {
 
   it('is one heading and no introduction for a person who has projects', () => {
     draw(entries);
-    expect([...container.querySelectorAll('h1')].map((h) => h.textContent)).toEqual(['Studio workspace']);
+    expect([...container.querySelectorAll('h1')].map((h) => h.textContent)).toEqual(['Agent workspace']);
     expect(container.querySelector('.st-home-lede')).toBeNull();
-    expect(container.textContent).not.toMatch(/How Studio works/);
+    expect(container.textContent).not.toMatch(/How Agent works/);
   });
 
   it('shows the examples without an empty project list on a first visit', () => {

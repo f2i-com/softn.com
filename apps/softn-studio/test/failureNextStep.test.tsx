@@ -121,7 +121,7 @@ describe('the step for each kind of failure', () => {
   it('offers no setup in a hosted editor, whose AI is its host’s, but still the limits', () => {
     const provider = nextStepFor({ kind: 'network', message: 'x', fix: 'provider', at }, { hosted: true })!;
     expect(provider.action).toBeUndefined();
-    expect(provider.advice).toMatch(/the one chosen in the site Studio is opened in/);
+    expect(provider.advice).toMatch(/The host site controls which AI provider is used/);
     expect(nextStepFor({ kind: 'budget', message: 'x', fix: 'limits', at }, { hosted: true })!.action).toEqual({ label: 'Open the limits', opens: 'limits' });
   });
 
@@ -134,7 +134,7 @@ describe('the step for each kind of failure', () => {
     const empty = nextStepFor({ kind: 'empty', message: 'The AI returned an empty reply without making any changes.', fix: 'provider', at }, { goOn: 'continue', hosted: true })!;
     expect(empty.title).toBe('The AI returned an empty reply');
     expect(empty.advice).toMatch(/context and output budget/i);
-    expect(empty.advice).toMatch(/the one chosen in the site Studio is opened in/);
+    expect(empty.advice).toMatch(/The host site controls which AI provider is used/);
 
     const reasoning = nextStepFor(
       { kind: 'empty', message: 'The AI finished reasoning without writing a reply again after being asked to keep its reasoning brief.', fix: 'provider', at },
@@ -143,7 +143,7 @@ describe('the step for each kind of failure', () => {
     expect(reasoning.title).toBe('The AI finished reasoning without writing a reply');
     expect(reasoning.advice).toMatch(/context and output budget/i);
     expect(reasoning.advice).toMatch(/press Continue on the run above/);
-    expect(reasoning.advice).toMatch(/the one chosen in the site Studio is opened in/);
+    expect(reasoning.advice).toMatch(/The host site controls which AI provider is used/);
 
     const textOnly = nextStepFor({ kind: 'empty', message: 'The model stopped without building anything: it answered in text.', fix: 'provider', at }, { goOn: 'continue' })!;
     expect(textOnly.title).toBe('The model answered without building anything');

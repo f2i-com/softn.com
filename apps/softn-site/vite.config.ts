@@ -1,4 +1,5 @@
 import { defineConfig, loadEnv } from 'vite';
+import { gameStartersPlugin, localExamplesPlugin } from '../../scripts/build/game-starters.mjs';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { retireServiceWorkersPlugin } from '../../scripts/dev/dev-service-worker.mjs';
@@ -23,12 +24,13 @@ export default defineConfig(({ mode }) => {
 
   // Standalone site development can point directly at another runtime.
   // `npm run dev` instead supplies private proxy targets and browser-facing
-  // paths, making this Vite server the one public origin for all four apps.
+  // paths, making this Vite server the one public origin for all apps.
   const webRuntimeTarget = env.VITE_WEB_PROXY_TARGET || env.VITE_WEB_URL || 'http://localhost:1420';
   const appProxies = [
     ['/web/', env.VITE_WEB_PROXY_TARGET],
     ['/builder/', env.VITE_BUILDER_PROXY_TARGET],
     ['/studio/', env.VITE_STUDIO_PROXY_TARGET],
+    ['/game/', env.VITE_GAME_PROXY_TARGET],
     ['/api', env.VITE_API_PROXY_TARGET],
   ].filter((entry): entry is [string, string] => Boolean(entry[1]));
   const demoProxy = {
@@ -39,7 +41,7 @@ export default defineConfig(({ mode }) => {
     ...(env.VITE_WEB_PROXY_TARGET && { rewrite: (url: string) => `/web${url}` }),
   };
 
-  // Match production .htaccess / nginx: `/web`, `/builder`, `/studio` without a
+  // Match production .htaccess / nginx: `/web`, `/builder`, `/studio`, `/game` without a
   // trailing slash redirect to their canonical directory URLs so Vite's base
   // check never answers 404 when a developer types `/studio` or `/builder`.
   const canonicalAppSlashesPlugin = {
@@ -56,7 +58,7 @@ export default defineConfig(({ mode }) => {
       };
     }) {
       server.middlewares.use((req, res, next) => {
-        const match = /^\/(web|builder|studio)(\?.*)?$/.exec(req.url ?? '');
+        const match = /^\/(web|builder|studio|game)(\?.*)?$/.exec(req.url ?? '');
         if (match) {
           res.statusCode = 308;
           res.setHeader('Location', `/${match[1]}/${match[2] ?? ''}`);
@@ -96,7 +98,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     // scriptPolicyPlugin: what runs as script is this deployment's files only (scripts/build/script-policy.mjs).
-    plugins: [canonicalAppSlashesPlugin, retireServiceWorkersPlugin(), docsDevPlugin(), containerRuntimeAssetPlugin(), woff2OnlyFontsPlugin(), react(), preloadPrimaryFontsPlugin, scriptPolicyPlugin()],
+    plugins: [canonicalAppSlashesPlugin, localExamplesPlugin(), gameStartersPlugin(), retireServiceWorkersPlugin(), docsDevPlugin(), containerRuntimeAssetPlugin(), woff2OnlyFontsPlugin(), react(), preloadPrimaryFontsPlugin, scriptPolicyPlugin()],
     server: {
       port: env.VITE_PORT ? Number(env.VITE_PORT) : 1421,
       strictPort: true,

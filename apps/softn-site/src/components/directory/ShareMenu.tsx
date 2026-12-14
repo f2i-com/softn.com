@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SHARE_TARGETS, canSystemShare, copyText, systemShare } from '../../lib/share';
 import { Popover } from './Controls';
 
@@ -8,6 +8,7 @@ export function ShareMenu({ url, title, text, className = '' }: { url: string; t
   const [copied, setCopied] = useState<'no' | 'yes' | 'refused'>('no');
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLSpanElement>(null);
+  const manual = useRef<HTMLInputElement>(null);
   const absolute = typeof window !== 'undefined' ? new URL(url, window.location.origin).href : url;
 
   const onShare = async () => {
@@ -22,16 +23,28 @@ export function ShareMenu({ url, title, text, className = '' }: { url: string; t
     // is for the browsers that lack one. Closing the sheet is a choice not to
     // share, not a reason to offer the menu instead.
     if (canSystemShare() && (await systemShare(absolute, title, text)) !== 'failed') return;
+    setCopied('no');
     setOpen(true);
   };
 
   // Closing from inside takes the pressed control out of the page with the
   // menu, so focus goes back to the button that opened it instead of nowhere.
-  const closeFromInside = () => {
+  const closeFromInside = useCallback(() => {
     const inside = Boolean(menu.current?.querySelector('.popover')?.contains(document.activeElement));
     setOpen(false);
     if (inside) button.current?.focus();
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    if (copied === 'refused') {
+      manual.current?.focus();
+      manual.current?.select();
+    }
+    if (copied !== 'yes') return;
+    const timer = window.setTimeout(closeFromInside, 900);
+    return () => window.clearTimeout(timer);
+  }, [copied, open, closeFromInside]);
 
   return (
     <span className={`share ${className}`} ref={menu}>
@@ -48,16 +61,20 @@ export function ShareMenu({ url, title, text, className = '' }: { url: string; t
         <button
           type="button"
           className="popover-item"
-          onClick={async () => {
-            setCopied((await copyText(absolute)) ? 'yes' : 'refused');
-            setTimeout(() => {
-              setCopied('no');
-              closeFromInside();
-            }, 900);
+          onClick={async (event) => {
+            const control = event.currentTarget;
+            const ok = await copyText(absolute);
+            if (control.isConnected) setCopied(ok ? 'yes' : 'refused');
           }}
         >
-          {copied === 'yes' ? 'Copied' : copied === 'refused' ? 'Could not copy' : 'Copy link'}
+          {copied === 'yes' ? 'Copied' : copied === 'refused' ? 'Try copying again' : 'Copy link'}
         </button>
+        {copied === 'refused' && (
+          <label className="popover-manual-link">
+            Copy the link manually
+            <input type="text" readOnly ref={manual} value={absolute} onFocus={(e) => e.currentTarget.select()} />
+          </label>
+        )}
         <div className="popover-sep" />
         {SHARE_TARGETS.map((t) => (
           <a key={t.id} className="popover-item" href={t.href(absolute, title)} target="_blank" rel="noreferrer noopener" onClick={closeFromInside}>

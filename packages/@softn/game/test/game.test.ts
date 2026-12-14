@@ -1,0 +1,273 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Mesh, MeshStandardMaterial } from 'three';
+import { Game, mountGame } from '../src/game';
+import { createGrove } from '../src/grove';
+import { primitiveMesh } from '../src/modeling';
+import { createProject, makeNode, maxNodes, validateProject, type GameNode } from '../src/project';
+import { createRenderer, GameScene } from '../src/scene';
+
+// Keep the real Three.js objects, cameras and cleanup logic. Only WebGL needs a GPU.
+vi.mock('../src/scene', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/scene')>(),
+  createRenderer: vi.fn(),
+}));
+
+function level(...nodes: GameNode[]) {
+  const player = makeNode('box', 'hero', { role: 'player', position: [0, 1, 0] });
+  return { ...createProject(), nodes: [player, ...nodes] };
+}
+
+describe('project format', () => {
+  it('round-trips the starter and treats guest source as data in the host SDK', () => {
+    const project = createGrove();
+    project.code = 'throw new Error("Guest only")';
+    project.language = 'ts';
+    const loaded = validateProject(JSON.parse(JSON.stringify(project)));
+    expect(loaded).toEqual(project);
+    const game = new Game(loaded);
+    game.restart();
+    game.step(0.1);
+    expect(game.player).toBeDefined();
+    expect(game.pickups.length).toBeGreaterThan(0);
+    expect(game.objects.size).toBe(project.nodes.length);
+    expect(loaded).toEqual(project);
+    game.dispose();
+  });
+
+  it('rejects malformed fields, duplicate identities and ambiguous player assignments', () => {
+    const node = makeNode('box', 'one');
+    for (const invalid of [
+      { version: 2 }, { name: '' }, { background: 'red' }, { radius: 0 }, { sun: NaN },
+      { speed: Infinity }, { language: 'unknown' }, { code: ' '.repeat(100001) },
+      { nodes: [node, node] }, { nodes: Array.from({ length: maxNodes + 1 }, (_, i) => makeNode('box', String(i))) },
+      level(makeNode('sphere', 'rival', { role: 'player' })),
+    ]) expect(() => validateProject({ ...createProject(), ...invalid })).toThrow();
+    for (const invalid of [
+      { position: [1, 2] }, { scale: [0, 1, 1] }, { rotation: [NaN, 0, 1] },
+      { role: 'unknown' }, { kind: 'mesh' }, { hidden: 1 }, { mesh: primitiveMesh('box') },
+    ]) expect(() => validateProject({ ...createProject(), nodes: [{ ...node, ...invalid }] })).toThrow();
+  });
+
+  it('enforces a total corner budget even with individually valid meshes', () => {
+    const mesh = primitiveMesh('box');
+    mesh.faces = Array(8192).fill(mesh.faces[0]);
+    const nodes = Array.from({ length: 4 }, (_, i) => makeNode('mesh', String(i), { mesh }));
+    expect(() => validateProject(level(...nodes))).toThrow(/corners/);
+  });
+});
+
+describe('simulation', () => {
+  it('preserves a saved camera angle and accounts for its target when moving', () => {
+    const game = new Game({ ...level(), camera: { position: [8, 3, 5], target: [2, 0, 5] } });
+    expect(game.camera.position.toArray()).toEqual([8, 3, 5]);
+    game.keys.add('w');
+    game.step(0.1);
+    expect(game.player!.position.x).toBeCloseTo(-game.speed * 0.1);
+    expect(game.player!.position.z).toBeCloseTo(0);
+    game.dispose();
+    expect(() => validateProject({ ...level(), camera: { position: [0, 0, 0], target: [0, 0, 0] } })).toThrow();
+  });
+
+  it('uses camera-relative WASD and arrows, normalizes diagonal motion and bounds long frames', () => {
+    const game = new Game({ ...level(), radius: 0.5 });
+    game.camera.position.set(10, 5, 0);
+    game.keys.add('w');
+    game.keys.add('arrowright');
+    game.step(1);
+    const { position } = game.player!;
+    expect(game.time).toBeCloseTo(0.1);
+    expect(position.x).toBeCloseTo(-game.speed * 0.1 / Math.SQRT2);
+    expect(position.z).toBeCloseTo(position.x);
+    game.step(0.1);
+    expect(Math.hypot(position.x, position.z)).toBeCloseTo(0.5);
+    game.dispose();
+  });
+
+  it('blocks fast motion through a solid and ignores hidden obstacles', () => {
+    const wall = makeNode('box', 'wall', { role: 'solid', position: [1.5, 0, 0] });
+    const game = new Game({ ...level(wall), speed: 30 });
+    game.camera.position.set(0, 5, 10);
+    game.keys.add('d');
+    game.step(0.1);
+    expect(game.player!.position.x).toBeLessThan(1);
+    game.objects.get('wall')!.visible = false;
+    game.step(0.1);
+    expect(game.player!.position.x).toBeGreaterThanOrEqual(3);
+    game.dispose();
+  });
+
+  it('collects pickups crossed between frames without passing through solid walls', () => {
+    const project = level(
+      makeNode('box', 'near', { role: 'pickup', position: [1, 0, 0] }),
+      makeNode('box', 'wall', { role: 'solid', position: [2.5, 0, 0] }),
+      makeNode('box', 'far', { role: 'pickup', position: [3, 0, 0] }),
+    );
+    const game = new Game({ ...project, speed: 30 });
+    game.camera.position.set(0, 5, 10);
+    game.keys.add('d');
+    game.step(0.1);
+    expect(game.score).toBe(1);
+    expect(game.objects.get('near')!.visible).toBe(false);
+    expect(game.objects.get('far')!.visible).toBe(true);
+    expect(game.player!.position.x).toBeGreaterThan(1.64);
+    game.dispose();
+  });
+
+  it('jumps once until landing at the authored height', () => {
+    const game = new Game(level());
+    game.jump();
+    game.step(0.1);
+    const first = game.player!.position.y - 1;
+    expect(first).toBeGreaterThan(0);
+    game.jump();
+    game.step(0.1);
+    expect(game.player!.position.y - 1).toBeLessThan(2 * first);
+    for (let i = 0; i < 10; i++) game.step(0.1);
+    expect(game.player!.position.y).toBe(1);
+    expect(game.won).toBe(false);
+    game.dispose();
+  });
+
+  it('fires collect and win once per run and restores authored transforms on restart', () => {
+    const project = level(
+      makeNode('sphere', 'first', { role: 'pickup' }),
+      makeNode('sphere', 'second', { role: 'pickup', position: [1.5, 0.5, 0] }),
+      makeNode('sphere', 'hidden', { role: 'pickup', hidden: true }),
+    );
+    const events: string[] = [];
+    const game = new Game(project, {
+      start: () => events.push('start'),
+      collect: (state, node) => events.push(node.id + state.score),
+      win: () => events.push('win'),
+    });
+    game.camera.position.set(0, 5, 10);
+    for (let run = 1; run <= 2; run++) {
+      game.restart();
+      expect(game.time).toBe(0);
+      expect(game.speed).toBe(project.speed);
+      expect(game.score).toBe(0);
+      expect(game.keys.size).toBe(0);
+      expect(game.player!.position.toArray()).toEqual([0, 1, 0]);
+      expect(game.objects.get('second')!.visible).toBe(true);
+      expect(game.objects.get('hidden')!.visible).toBe(false);
+      game.keys.add('arrowright');
+      for (let i = 0; i < 6; i++) game.step(0.1);
+      expect(game.won).toBe(true);
+      expect(game.objects.get('second')!.visible).toBe(false);
+      expect(events.slice((run - 1) * 4)).toEqual(['start', 'first1', 'second2', 'win']);
+      game.speed = 0;
+    }
+    game.dispose();
+  });
+});
+
+describe('scene and canvas lifecycle', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function browser() {
+    const canvas = { clientWidth: 640, clientHeight: 320 } as HTMLCanvasElement;
+    const renderer = { setSize: vi.fn(), render: vi.fn(), dispose: vi.fn() };
+    vi.mocked(createRenderer).mockReturnValue(renderer as unknown as ReturnType<typeof createRenderer>);
+    const disconnect = vi.fn();
+    const observe = vi.fn();
+    vi.stubGlobal('ResizeObserver', class { observe = observe; disconnect = disconnect; });
+    vi.stubGlobal('window', new EventTarget());
+    const request = vi.fn((_callback: FrameRequestCallback) => request.mock.calls.length);
+    const cancel = vi.fn();
+    vi.stubGlobal('requestAnimationFrame', request);
+    vi.stubGlobal('cancelAnimationFrame', cancel);
+    return { canvas, renderer, disconnect, observe, request, cancel };
+  }
+
+  it('reuses objects on transform changes and disposes geometry and materials on replacement', () => {
+    const project = level();
+    const scene = new GameScene(project);
+    const hero = scene.objects.get('hero') as Mesh;
+    const geometry = vi.spyOn(hero.geometry, 'dispose');
+    const material = vi.spyOn(hero.material as MeshStandardMaterial, 'dispose');
+    scene.sync({ ...project, nodes: [{ ...project.nodes[0], position: [3, 2, 1], rotation: [0, 90, 0] }] });
+    expect(scene.objects.get('hero')).toBe(hero);
+    expect(hero.position.toArray()).toEqual([3, 2, 1]);
+    expect(hero.rotation.y).toBeCloseTo(Math.PI / 2);
+    expect(geometry).not.toHaveBeenCalled();
+    scene.sync({ ...project, nodes: [makeNode('cone', 'hero')] });
+    expect(scene.objects.get('hero')).not.toBe(hero);
+    expect(hero.parent).toBeNull();
+    expect(geometry).toHaveBeenCalledOnce();
+    expect(material).toHaveBeenCalledOnce();
+    scene.dispose();
+    expect(scene.objects.size).toBe(0);
+  });
+
+  it('binds the keyboard and resize events, clears held keys on blur and releases the frame loop', () => {
+    const { canvas, renderer, disconnect, observe, request, cancel } = browser();
+    const key = (type: string, key: string, options = {}) =>
+      window.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { key }, options));
+    const { game, dispose } = mountGame(canvas, level());
+    expect(observe).toHaveBeenCalledWith(canvas);
+    expect(game.camera.aspect).toBe(2);
+    Object.assign(canvas, { clientWidth: 320 });
+    window.dispatchEvent(new Event('resize'));
+    expect(game.camera.aspect).toBe(1);
+    key('keydown', 's', { ctrlKey: true });
+    key('keydown', 'd', { targetEditable: true });
+    expect(game.keys.size).toBe(0);
+    key('keydown', 'D');
+    expect(game.keys.has('d')).toBe(true);
+    key('keyup', 'd');
+    expect(game.keys.has('d')).toBe(false);
+    expect(key('keydown', 'ArrowUp')).toBe(false);
+    request.mock.calls[0][0](0);
+    request.mock.calls[1][0](50);
+    expect(game.time).toBeCloseTo(0.05);
+    expect(game.player!.position.z).toBeLessThan(0);
+    window.dispatchEvent(new Event('blur'));
+    expect(game.keys.size).toBe(0);
+    key('keydown', 'R');
+    expect(game.time).toBe(0);
+    dispose();
+    expect(cancel).toHaveBeenCalledWith(3);
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(renderer.dispose).toHaveBeenCalledOnce();
+    expect(game.objects.size).toBe(0);
+    key('keydown', 'a');
+    window.dispatchEvent(new Event('resize'));
+    expect(game.keys.has('a')).toBe(false);
+    expect(renderer.setSize).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps scripted camera transforms when play resolution adapts',()=>{
+    const {canvas,renderer,request}=browser();
+    const frames:string[]=[];
+    const session=mountGame(canvas,level(),{frameTiming:t=>frames.push(t.quality)});
+    const surface=(session.game.objects.get('hero') as Mesh).material as MeshStandardMaterial;
+    const initial=surface.version;
+    session.game.camera.position.set(2,3,4);
+    for(let i=0;i<8;i++)request.mock.calls[i][0](i*100);
+    expect(session.renderScale).toBe(.5);
+    expect(surface.version).toBe(initial);
+    expect(renderer.setSize).toHaveBeenLastCalledWith(320,160,false);
+    expect(session.game.camera.position.toArray()).toEqual([2,3,4]);
+    expect(frames[0]).toBe('full');
+    expect(frames.at(-1)).toBe('performance');
+    session.dispose();
+  });
+
+  it('can unmount inside a game hook without rendering or scheduling another frame', () => {
+    const { canvas, renderer, request } = browser();
+    const session = mountGame(canvas, level(), { update: () => session.dispose() });
+    request.mock.calls[0][0](0);
+    session.dispose();
+    expect(renderer.render).not.toHaveBeenCalled();
+    expect(renderer.dispose).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it('releases GPU resources if a start hook fails', () => {
+    const { canvas, renderer, request } = browser();
+    const start = () => { throw new Error('Script error'); };
+    expect(() => mountGame(canvas, level(), { start })).toThrow('Script error');
+    expect(renderer.dispose).toHaveBeenCalledOnce();
+    expect(request).not.toHaveBeenCalled();
+  });
+});

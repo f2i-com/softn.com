@@ -2,7 +2,7 @@ import { useAIStore, useEditStore, useVFSStore, useWorkspaceStore } from '../sto
 import { DEFAULT_TOKEN_BUDGET } from '../stores/aiStore';
 import { bundleNameFromUrl, resolveBundleUrl } from '@softn/bundle-format/url';
 import { randomUUID } from '@softn/bundle-format/crypto';
-import { fetchSameOriginBundle } from '@softn/editor-shared/remoteOpen';
+import { editorHandoff, fetchSameOriginBundle, type EditorBundle } from '@softn/editor-shared/remoteOpen';
 import {
   clearLegacySnapshots,
   deleteProjectRecord,
@@ -1322,7 +1322,9 @@ export async function deleteProject(projectId: string): Promise<OpenOutcome> {
  * The `?open=` link, checked: same origin as this page and a .softn path.
  * Null when there is no such parameter.
  */
-export function readOpenLink(search: string, origin: string): { url: URL } | { error: string } | null {
+export function readOpenLink(search: string, origin: string): { url: EditorBundle } | { error: string } | null {
+  const local = editorHandoff(search, 'studio');
+  if (local) return { url: local };
   const params = new URLSearchParams(search);
   const open = params.get('open');
   if (!open) return null;
@@ -1362,16 +1364,17 @@ export interface RemoteOpenDeps {
  * has moved on, and a stale "could not open" would be about a project they
  * are no longer looking at.
  */
-export async function openRemoteBundle(url: URL, deps: RemoteOpenDeps): Promise<void> {
+export async function openRemoteBundle(url: EditorBundle, deps: RemoteOpenDeps): Promise<void> {
   const claim = claimWorkspace();
   try {
     // Redirect-origin check, bounded read, body cancelled when superseded:
     // the shared fetch (@softn/editor-shared) does what Builder's does too.
     const fetched = await fetchSameOriginBundle(url, { fetch: deps.fetch, signal: claim.signal, superseded: () => !ownsWorkspace(claim.generation) });
     if (fetched.kind === 'superseded') return;
-    await deps.importFile(new File([fetched.bytes], `${bundleNameFromUrl(url)}.softn`), claim.generation);
+    const name = 'handoffId' in url ? fetched.name || 'Game' : bundleNameFromUrl(url);
+    await deps.importFile(new File([fetched.bytes], `${name}.softn`), claim.generation);
   } catch (error) {
     if (!ownsWorkspace(claim.generation)) return;
-    deps.log(`Could not open ${url.pathname}: ${error instanceof Error ? error.message : String(error)}`);
+    deps.log(`Could not open ${'handoffId' in url ? 'the game' : url.pathname}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }

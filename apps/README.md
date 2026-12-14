@@ -8,6 +8,7 @@ except `shared/`, which is one file kept for FormLogic.
 
 | Folder | In one line | Runs where | Ships as |
 | --- | --- | --- | --- |
+| [`softn-game/`](#softn-game) | 3D scene and mesh editor with ZIPP playtesting and `.softn` export | Browser, at `/game/` | Part of the website archive |
 | [`softn-site/`](#softn-site) | softn.com: the landing page, the app directory pages (with Business Apps category and flexible hosting filters) and the publish form | Browser, at `/` | Part of `softn-website-<tag>-zipp-<engine>.zip` |
 | [`softn-web/`](#softn-web) | The browser runtime: open v2 full-stack Web Containers (frontend + ZIPP WASM backend + IndexedDB SQLite) and v1 `.softn` apps, with Close all, Remove all and Toast+Undo library controls | Browser, at `/web/` | Part of the website archive |
 | [`softn-builder/`](#softn-builder) | Hybrid IDE: v2 Web Container editor (HTML/CSS/TS/PHP/Rust/SQL) + mini-phpMyAdmin XDB SQLite 3 explorer + 107-component visual editor for v1 `.ui` apps, auto-restore, Clear and `.softn` export | Browser at `/builder/`, and as a desktop app | Part of the website archive; a Tauri build for desktop |
@@ -28,6 +29,10 @@ A `.softn` file is the unit everything agrees on: either a **v2 Web App Containe
 Every v2 Web Container runs inside `@softn/container` (Worker-isolated ZIPP WASM + closed Shadow DOM + XDB SQLite 3) and every v1 app renders through `@softn/core` on the same ZIPP WebAssembly sandbox, so an app behaves the same in each of them. What differs is who owns the page, where the data lives and which capabilities the host is willing to grant.
 
 ## The browser apps
+
+### softn-game
+
+Game Studio uses the [3D SDK](../packages/@softn/game/README.md) for modeling, animation, physics, shaders and visual scripting. Run `npm run dev:game` to open the editor on port 1425 at `/game/`. Choose **Load Flutter Meadow** from the project menu for a working example. Test the export with `npm test -w @softn/game-editor`.
 
 ### softn-site
 

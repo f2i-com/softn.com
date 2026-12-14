@@ -563,6 +563,9 @@ export const GUEST_BUNDLE_MODULES_SOURCE = String.raw`
   }
 
   var softnApps = {
+    openLevel: function (id, state, failed) {
+      return hostCallAsync('apps.op', ['studio_level', JSON.stringify([String(id), JSON.stringify(state), failed === true])]);
+    },
     preview: async function (opts) {
       var o = opts || {};
       var src = await resolveArtifactSource(o.artifact);

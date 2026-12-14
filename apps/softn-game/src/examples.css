@@ -1,0 +1,96 @@
+.file .options {
+  display: grid; grid-template-columns: 185px 220px; width: max-content; padding: 8px;
+  overflow: hidden; max-height: none; border-radius: 10px; box-shadow: 0 12px 52px #060a1280;
+}
+.file-actions { padding-right: 8px; border-right: 1px solid #3c424d; overflow-y: auto }
+.file-actions > button { height: 34px }
+.file-actions > a {
+  display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; text-decoration: none;
+  font-size: 13px; color: var(--text); border-radius: 5px
+}
+.file-actions > a svg { width: 16px; height: 16px; flex-shrink: 0 }
+.file-actions > a:hover { background: #303844 }
+.starter-status { margin: auto; padding: 3rem 1.5rem; text-align: center }
+.starter-status a { color: var(--accent) }
+.file-actions svg, .sample-list svg { color: #a8b5c5 }
+.quick-examples { padding-left: 8px; display: flex; flex-direction: column; min-height: 0 }
+.file-actions, .quick-examples { max-height: min(410px, 100dvh - 90px) }
+.quick-examples .browse-all { color: var(--accent); font-weight: 600; flex-shrink: 0 }
+.browse-all svg:last-child { margin-left: auto }
+.quick-examples .search { margin: 5px 2px; background: #151a20; border-color: var(--border) }
+.sample-list { overflow-y: auto; flex: 1; min-height: 0; height: 220px; overscroll-behavior: contain }
+.sample-list button { font-size: 12px; font-weight: 400; height: 30px }
+.sample-list p { padding: 7px }
+.file .options button:hover:not(:disabled) { background: #303844 }
+.studio-dialog.example-browser { width: min(948px,95vw); height: min(790px,92dvh); background: #161a21; border-radius: 16px }
+.example-browser > .bar, .shortcut-dialog > .bar { padding: 15px 20px; background: #1b2028; border-bottom: none }
+.example-browser > .bar h2, .shortcut-dialog > .bar h2 { font-size: 21px; letter-spacing: -.6px; font-family: 'Bricolage Grotesque Variable', system-ui, sans-serif }
+.example-filters {
+  display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 0 20px 16px;
+  background: #1b2028; border-bottom: 1px solid var(--border)
+}
+.example-filters .search { margin: 0; flex: 1; max-width: 320px }
+.example-filters input { height: 36px; font-size: 13px }
+.example-filters [role=group] { display: flex; gap: 4px; flex-wrap: wrap }
+.example-filters button { padding: 0 12px; font-size: 13px; color: var(--muted); border-radius: 7px }
+.example-filters button[aria-pressed=true], .example-empty button { background: #23423e; color: var(--accent) }
+.example-choices {
+  flex: 1; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); grid-auto-rows: max-content; gap: 16px;
+  align-content: start; padding: 20px; overflow: auto; overscroll-behavior: contain; min-height: 0
+}
+.example-choices > button {
+  display: flex; flex-direction: column; justify-content: flex-start; border: 1px solid #343b49;
+  background: #21262f; border-radius: 11px; min-width: 0; height: auto; padding: 0 0 14px;
+  text-align: left; align-items: stretch; overflow: hidden; white-space: normal; gap: 5px
+}
+.example-choices > button:hover:not(:disabled), .example-choices > button:focus-visible {
+  background: #27343b; border-color: var(--accent);
+}
+.example-choices img { width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: #252b36; margin-bottom: 6px }
+.example-choices strong { font-size: 15px; font-weight: 600; color: var(--text); display: flex; align-items: center; padding-inline: 14px }
+.example-choices strong svg { color: var(--muted); margin-left: auto }
+.example-choices > button:is(:hover,:focus-visible) svg { color: var(--accent) }
+.example-choices span { padding-inline: 14px; color: var(--muted); font-size: 12px; font-weight: 400 }
+.example-note { display: flex; gap: 12px; padding: 12px 20px; color: var(--muted); border-top: 1px solid var(--border); font-size: 12px }
+.example-note [role=status] { color: var(--accent); margin-right: auto; flex: none }
+.example-empty { grid-column: 1/-1; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 5vh 0 }
+.example-empty > svg { color: var(--dim); width: 32px; height: 32px }
+.studio-dialog.shortcut-dialog { width: min(620px,95vw); height: auto; max-height: 93dvh }
+.shortcut-groups { display: grid; grid-template-columns: 1fr 1fr; padding: 20px; column-gap: 34px; row-gap: 20px; overflow: auto }
+.shortcut-groups section > div { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; color: var(--muted); gap: 8px }
+.shortcut-groups kbd { background: var(--field); border: 1px solid var(--track); padding: 4px 7px; border-radius: 5px; color: var(--text); font: 11px var(--mono) }
+@media (max-width:830px) {
+  .example-filters { flex-direction: column; align-items: stretch; gap: 9px }
+  .example-filters .search { max-width: none }
+  .example-choices { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .example-filters button { padding-inline: 10px }
+}
+@media (max-width:545px) {
+  .shortcut-groups { grid-template-columns: 1fr }
+  .file .options {
+    position: fixed; inset: 47px 8px auto; max-height: calc(100dvh - 58px); width: auto;
+    grid-template-columns: minmax(0,1fr); overflow-y: auto
+  }
+  .file-actions { display: grid; grid-template-columns: 1fr 1fr; padding: 0 0 6px; border: 0; border-bottom: 1px solid var(--border); max-height: none }
+  .file-actions hr, .file-actions kbd { display: none }
+  .file .options button, .file-actions > a { font-size: 12px; padding-inline: 7px; gap: 6px }
+  .quick-examples { padding: 6px 0 0; max-height: 40dvh }
+  .example-browser > .bar { padding: 12px 14px }
+  .example-filters { padding: 0 14px 10px }
+  .example-filters button { height: 29px; font-size: 12px; padding-inline: 9px }
+  .example-choices { gap: 12px; padding: 12px }
+  .example-choices strong { font-size: 14px; padding: 0 9px }
+  .example-choices strong svg { display: none }
+  .example-choices span { padding-inline: 9px; line-height: 1.35 }
+  .example-note { display: block; padding: 10px 14px; font-size: 11px }
+  .example-note [role=status] { display: block; margin-bottom: 4px }
+}
+@media(max-height:500px) {
+  .example-browser > .bar { padding: 6px 12px }
+  .example-browser > .bar h2 { font-size: 16px }
+  .example-filters { flex-direction: row; padding: 4px 12px 7px; align-items: center }
+  .example-filters button { padding-inline: 7px; font-size: 12px; height: 26px }
+  .example-filters .search { min-width: 120px }
+  .example-note span:last-child { display: none }
+  .example-note { padding-block: 7px }
+}

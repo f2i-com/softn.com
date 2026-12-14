@@ -4,6 +4,7 @@ import {
   AI_PUBLISHING_GUIDE_HREF,
   DATA_GUIDE_HREF,
   FORMLOGIC_GUIDE_HREF,
+  GAME_STUDIO_GUIDE_HREF,
   HOSTING_GUIDE_HREF,
   HTML_GUIDE_HREF,
   NESTED_APPS_GUIDE_HREF,
@@ -22,6 +23,19 @@ interface Answer {
  * claim nothing the runtime, the directory or FormLogic does not do.
  */
 const FAQ: Answer[] = [
+  {
+    q: 'How do Agent and Game Studio work together?',
+    a: (
+      <>
+        Under <a href="#games">3D games</a>, choose <strong>Create a game with AI</strong>. In Agent, connect a
+        model and describe the scene, controls and win condition. Ask Agent to playtest the game and prepare a
+        link, then choose <strong>Play in universal player</strong> in chat. To move objects yourself, open
+        Game Studio from the toolbar, choose <strong>Apply changes</strong> and then <strong>Run</strong>.
+        You can also edit examples in Game Studio without AI.{' '}
+        <a href={GAME_STUDIO_GUIDE_HREF}>Read the Game Studio guide</a>.
+      </>
+    ),
+  },
   {
     q: 'Can SoftN run real backend code locally in my browser?',
     a: (
@@ -72,7 +86,7 @@ const FAQ: Answer[] = [
     q: 'Can I edit the React or Vue starter after exporting it?',
     a: (
       <>
-        Yes. Reopen its <code>.softn</code> file in Studio or Builder and edit <code>app.js</code>,{' '}
+        Yes. Reopen its <code>.softn</code> file in Agent or Builder and edit <code>app.js</code>,{' '}
         <code>App.jsx</code> or <code>App.vue</code>. Preview runs your change. Each editor downloads the
         JSX or Vue tools when you first preview that format, then keeps them for offline editing. If you
         import a compiled site, you can edit the files you included in the upload.
@@ -95,7 +109,7 @@ const FAQ: Answer[] = [
     q: 'Can I edit someone else’s app?',
     a: (
       <>
-        Open a directory bundle in Studio or Builder to edit your own copy of its files. Publishing your changes
+        Open a directory bundle in Agent or Builder to edit your own copy of its files. Publishing your changes
         as a remix credits the original author. Updating their original listing requires their edit key.
       </>
     ),
@@ -125,7 +139,7 @@ const FAQ: Answer[] = [
     q: 'How can an AI publish for me?',
     a: (
       <>
-        Studio’s AI writes and changes apps; publishing is your step. An AI agent connected to a FormLogic site can build
+        SoftN Agent writes and changes apps. You decide when to publish. An AI agent connected to a FormLogic site can build
         an app there and prepare it for the directory, then hand you a link: nothing is public until you approve it.{' '}
         <a href={AI_PUBLISHING_GUIDE_HREF}>Publish with your AI agent</a>. A script can also publish a <code>.softn</code>{' '}
         with one request to the directory’s API, which answers with an edit key: whoever holds it can update the app, so

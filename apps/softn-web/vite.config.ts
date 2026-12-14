@@ -1,8 +1,10 @@
 import { defineConfig } from 'vite';
+import { localExamplesPlugin } from '../../scripts/build/game-starters.mjs';
 import react from '@vitejs/plugin-react';
 import { softnPwa } from '../../scripts/build/pwa.mjs';
 import { coreWorkerAssetPlugin } from '../../scripts/build/core-worker-assets.mjs';
 import { containerRuntimeAssetPlugin } from '../../scripts/build/container-runtime-assets.mjs';
+import { gameRuntimePlugin, gameSdk } from '../../scripts/build/game-runtime.mjs';
 import { retireServiceWorkersPlugin } from '../../scripts/dev/dev-service-worker.mjs';
 import { exampleBundlesPlugin } from '../../scripts/dev/example-bundles.mjs';
 import { scriptPolicyPlugin } from '../../scripts/build/script-policy.mjs';
@@ -28,11 +30,14 @@ export default defineConfig({
   // Serving from a subpath such as /web/ is a deployment decision, so the base
   // is an env var rather than a constant.
   base: env.VITE_BASE || '/',
+  resolve: { alias: { '@softn/game': gameSdk } },
   plugins: [
+    localExamplesPlugin(),
     retireServiceWorkersPlugin(),
     exampleBundlesPlugin(),
     woff2OnlyFontsPlugin(),
     react(),
+    gameRuntimePlugin(),
     coreWorkerAssetPlugin(),
     containerRuntimeAssetPlugin(),
     // What runs as script: this deployment's files only (scripts/build/script-policy.mjs).
@@ -125,6 +130,13 @@ export default defineConfig({
         globIgnores: [
           '**/core-runtime/**',
           '**/container-runtime/**',
+          // Load the project packer only to open editable .game.json files.
+          // Saved library copies are regular .softn archives.
+          '**/assets/gameProject-*.js',
+          // Same-origin file transfers share their reader with the live editor.
+          // Fetch these on a handoff or Edit and let the hashed asset route keep them.
+          '**/assets/openHandoff-*.js',
+          '**/assets/handoff-*.js',
           // The inline container session. Browsers run container-worker.js, which each
           // app's offline install fetches. The hashed-chunk route keeps an inline session
           // if one is used.

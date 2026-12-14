@@ -315,8 +315,8 @@ export function flipTaken(projectId: string, storage: KeyStore | undefined = own
 
 /** What to tell the person when a flip could not be read. */
 export function describeFlipFailure(reason: FlipFailure, to: FlipSide): string {
-  const other = to === 'builder' ? 'Studio' : 'the Builder';
-  const again = to === 'builder' ? 'Go back to Studio and choose Open in Builder again.' : 'Open the Builder again and choose Back to Studio: your changes are still there.';
+  const other = to === 'builder' ? 'Agent' : 'the Builder';
+  const again = to === 'builder' ? 'Go back to Agent and choose Open in Builder again.' : 'Open the Builder again and choose Back to Agent: your changes are still there.';
   switch (reason) {
     case 'no-id':
     case 'unknown':

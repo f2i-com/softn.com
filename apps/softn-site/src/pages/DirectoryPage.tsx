@@ -218,7 +218,7 @@ export function DirectoryPage({
   ];
 
   return (
-    <main className="directory">
+    <main id="main" className="directory">
       <div className="wrap">
         <header className="directory-top">
           <div className="directory-intro">

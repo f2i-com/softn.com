@@ -305,6 +305,7 @@ test('every app that mounts a container asks the host options for its folder and
     'apps/softn-studio/src/components/canvas/VisualCanvas.tsx',
     'apps/softn-studio/src/lib/agent/appCheck.ts',
     'apps/softn-builder/src/components/preview/ContainerPreviewRuntime.tsx',
+    'apps/softn-game/src/Player.tsx',
   ]) {
     const source = fs.readFileSync(path.join(root, file), 'utf8');
     assert.ok(source.includes('hostedContainerOptions()'), `${file} mounts with hostedContainerOptions()`);
@@ -316,7 +317,7 @@ test('every app that mounts a container asks the host options for its folder and
     assert.ok(source.includes('containerRuntimeUrl()'), `${file} asks containerRuntimeUrl() for its folder`);
     assert.ok(!/assets\/container-runtime/.test(source), `${file} names the folder itself`);
   }
-  for (const app of ['softn-web', 'softn-studio', 'softn-builder', 'softn-single', 'softn-single-private', 'softn-loader', 'formlogic-host']) {
+  for (const app of ['softn-web', 'softn-studio', 'softn-game', 'softn-builder', 'softn-single', 'softn-single-private', 'softn-loader', 'formlogic-host']) {
     const source = fs.readFileSync(path.join(root, `apps/${app}/vite.config.ts`), 'utf8');
     // Embedded editors pass the shared FormLogic runtime directory to the plugin.
     assert.match(source, /\bcontainerRuntimeAssetPlugin\s*\(/, app);

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Mark } from '@softn/brand';
+import { directoryBundlePath } from '@softn/bundle-format/url';
 
 export interface TabInfo {
   id: string;
@@ -7,6 +8,7 @@ export interface TabInfo {
   icon?: string;
   /** The app's slug in the site's directory, when it was opened from there. */
   directorySlug?: string;
+  bundleUrl?: string;
 }
 
 interface FrameBarProps {
@@ -224,7 +226,7 @@ const frameBarStyles = `
 /**
  * What can be done with the running app beyond running it: take its bundle
  * away as a file — the exact bytes that were opened — and, for an app that
- * came from the site's directory, go to its page, open it in Studio or
+ * came from the site's directory, go to its page, open it in Agent or
  * Builder, or copy the link that opens it anywhere.
  */
 function AppMenu({
@@ -281,7 +283,7 @@ function AppMenu({
   }, [open]);
 
   const slug = tab.directorySlug ? encodeURIComponent(tab.directorySlug) : null;
-  const bundle = slug ? `/api/apps/${slug}/bundle.softn` : null;
+  const bundle = tab.directorySlug ? directoryBundlePath(tab.directorySlug, tab.bundleUrl) : null;
   const share = slug ? `${window.location.origin}/app/${slug}` : null;
 
   const copy = async () => {
@@ -367,7 +369,7 @@ function AppMenu({
                 App page: comments, ratings, source
               </a>
               <a role="menuitem" className="softn-frame-menu-item" href={`/studio/?open=${encodeURIComponent(bundle!)}`}>
-                Edit in Studio
+                Edit in Agent
               </a>
               <a role="menuitem" className="softn-frame-menu-item" href={`/builder/?open=${encodeURIComponent(bundle!)}`}>
                 Edit in Builder
@@ -384,7 +386,7 @@ function AppMenu({
             </>
           ) : (
             // Not published here, however it was opened: a file, a link, or
-            // Studio or Builder handing it over. Saying "opened from a file"
+            // Agent or Builder handing it over. Saying "opened from a file"
             // was wrong for an app a link opened.
             <div className="softn-frame-menu-note">
               This app isn’t in the directory. <a href="/publish" role="menuitem">Publish it</a> to share it, remix it or edit it

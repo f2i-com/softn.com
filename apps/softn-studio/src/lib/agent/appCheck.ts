@@ -31,7 +31,7 @@ import { checkStorageScope, formatConsoleArgs, loadPageLogic, LOGIC_SYNTAX, quie
 import { buildPreviewXDBState, composePreviewProject, stripTemplateComments } from '../previewProject';
 import { getBundleEntryPath } from '../studioProject';
 import { isPrivatePath, normalizeProjectPath } from '../paths';
-import { projectContainerMode } from '../sourceKinds';
+import { hasGameFiles, projectContainerMode } from '../sourceKinds';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { checkTemplateNames, type LogicNames, type TemplateFile } from './templateNames';
 import type { CheckReport } from './types';
@@ -52,10 +52,12 @@ export interface RunFunctionRequest {
   page?: string;
 }
 
+interface GameInputTest { key: string; ms: number }
+
 /** The parts of checking that need a document or an engine, swappable in tests. */
 export interface AgentEnvironment {
   checkApp(files: Map<string, VFSFile>, options: { page?: string; blueprint: Blueprint | null }): Promise<CheckReport>;
-  inspectPreview(files: Map<string, VFSFile>, page?: string): Promise<{ ok: boolean; text: string }>;
+  inspectPreview(files: Map<string, VFSFile>, page?: string, input?: GameInputTest): Promise<{ ok: boolean; text: string }>;
   runFunction(files: Map<string, VFSFile>, request: RunFunctionRequest): Promise<{ ok: boolean; text: string }>;
 }
 
@@ -639,7 +641,8 @@ export async function templateNameErrors(files: Map<string, VFSFile>, page: stri
 
 async function renderV2ContainerHeadless(
   files: Map<string, VFSFile>,
-  targetPage: string
+  targetPage: string,
+  input?: GameInputTest
 ): Promise<{ errors: string[]; warnings: string[]; text: string; snapshot: string }> {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -679,9 +682,33 @@ async function renderV2ContainerHeadless(
       // timer, or once its own files have loaded, was reported as rendering no visible text.
       const viewport = handle.shadowRoot.querySelector('[data-softn-viewport]') ?? handle.shadowRoot;
       const shown = () => (viewport.textContent ?? '').replace(/\s+/g, ' ').trim();
-      await settle(shown, () => true, 300, 4_000, 300);
-      const text = shown();
-      const snapshot = describeDom(viewport as unknown as Element);
+      const game = hasGameFiles(files) && targetPage === handle.manifest.main;
+      const renderer = () => handle.shadowRoot.getElementById('view')?.getAttribute('data-game-renderer');
+      if (game) await settle(shown, () => !!renderer() || errors.length > 0, 300, 8_000, 8_000);
+      else await settle(shown, () => true, 300, 4_000, 300);
+      const api = game && renderer();
+      if (game && !api && !errors.length) warnings.push('Game Studio did not report a renderer before the check finished. Verify the scene in Play.');
+      let prefix = api ? 'Game renderer ' + api + '\n' : '';
+      if (input && !api) errors.push('Control check could not start. The game renderer is unavailable.');
+      if (input && api) {
+        // Deliver only to the offscreen guest. Keep focus and Studio's shortcuts untouched.
+        const canvas = handle.shadowRoot.getElementById('view')!;
+        const hud = () => ['score', 'message'].map(id =>
+          (handle.shadowRoot.getElementById(id)?.textContent ?? '').trim().slice(0, 200)
+        ).filter(Boolean).join(' · ') || '(empty HUD)';
+        const key = input.key === 'space' ? ' ' : input.key;
+        const emit = (type: string) => canvas.dispatchEvent(new KeyboardEvent(type, {
+          key, code: key === ' ' ? 'Space' : 'Key' + key.toUpperCase(), bubbles: true, cancelable: true, composed: false,
+        }));
+        const before = hud();
+        emit('keydown');
+        try { await new Promise(resolve => setTimeout(resolve, input.ms)); }
+        finally { emit('keyup'); }
+        await new Promise(resolve => setTimeout(resolve, 200));
+        prefix += `Held ${input.key.toUpperCase()} for ${input.ms} ms. Before: ${before}\nAfter: ${hud()}\n`;
+      }
+      const text = prefix + shown();
+      const snapshot = prefix + describeDom(viewport as unknown as Element);
       // A request the check did not grant is said as what it is for this project: the
       // container's own line reads as something to fix, and for an app that declares `net`
       // there is nothing to fix.
@@ -712,6 +739,14 @@ const checks: AgentEnvironment = {
       const backend = await backendProblems(files);
       errors.push(...backend.errors);
       warnings.push(...backend.warnings);
+      if (hasGameFiles(files)) {
+        try {
+          const { projectFromFiles } = await import('../../../../shared/gameStudio');
+          projectFromFiles(files);
+        } catch (err) {
+          errors.push('Game Studio: ' + (err instanceof Error ? err.message : String(err)));
+        }
+      }
       const target = pageToCheck(files, page);
       if (!target) {
         if (page) errors.push(`${page} is not a file in the project.`);
@@ -792,17 +827,20 @@ const checks: AgentEnvironment = {
     return { ok: errs.length === 0, errors: errs, warnings: dedupe(warnings), page: target, rendered, renderedHeadless };
   },
 
-  async inspectPreview(files, page) {
+  async inspectPreview(files, page, input) {
     const target = pageToCheck(files, page);
     if (!target) return { ok: false, text: page ? `${page} is not a file in the project.` : 'There is no page to render.' };
+    if (input && (!hasGameFiles(files) || target !== getBundleEntryPath(files))) {
+      return { ok: false, text: 'Control checks require the main Game Studio page.' };
+    }
     if (typeof document === 'undefined') return { ok: false, text: 'inspect_preview needs a browser document, and there is none here. Use check_app.' };
     if (projectContainerMode(files, useWorkspaceStore.getState().brief) === 'web') {
       if (isExtensionRuntimeProject(files)) {
         return { ok: true, text: `${target}: headless preview inspection skipped for binary ZIPP runtime extension bundle.` };
       }
-      const outcome = await renderV2ContainerHeadless(files, target);
+      const outcome = await renderV2ContainerHeadless(files, target, input);
       const errors = outcome.errors.length > 0 ? `\n\nErrors while rendering:\n${outcome.errors.map((e) => `- ${e}`).join('\n')}` : '';
-      return { ok: true, text: `${target} renders:\n${outcome.snapshot || outcome.text || '(nothing visible)'}${errors}` };
+      return { ok: !input || !outcome.errors.length, text: `${target} renders:\n${outcome.snapshot || outcome.text || '(nothing visible)'}${errors}` };
     }
     const outcome = await renderHeadless(files, target);
     if ('composeError' in outcome) return { ok: false, text: `${target} cannot be composed: ${outcome.composeError}` };
@@ -838,7 +876,7 @@ const RENDERER_CALLS = (fn: string): boolean => fn === '_init' || fn === '_onDat
  */
 export const browserEnvironment: AgentEnvironment = {
   checkApp: (files, options) => duringCheck(RENDERER_CALLS, () => checks.checkApp(files, options)),
-  inspectPreview: (files, page) => duringCheck(RENDERER_CALLS, () => checks.inspectPreview(files, page)),
+  inspectPreview: (files, page, input) => duringCheck(RENDERER_CALLS, () => checks.inspectPreview(files, page, input)),
   runFunction: (files, request) => {
     const asked = new Set([request.name, ...(request.setup_calls ?? []).map((step) => step.name ?? '')]);
     return duringCheck((fn) => RENDERER_CALLS(fn) || asked.has(fn), () => checks.runFunction(files, request));

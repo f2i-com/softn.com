@@ -152,7 +152,7 @@ export function freeName(taken: ReadonlySet<string>, folder: string, name: strin
 
 /** Why a new file may not have this path, in words for the person, or null when it may. */
 export function newPathProblem(path: string): string | null {
-  if (isPrivatePath(path)) return 'builder/ is where Studio keeps its own notes on the project. They are not exported, and files are not added there.';
+  if (isPrivatePath(path)) return 'builder/ is where Agent keeps its own notes on the project. They are not exported, and files are not added there.';
   const dropped = bundleNameProblem(path);
   if (dropped) return `${nameOf(path)} cannot go in the app’s bundle: ${dropped}.`;
   if (/\.py$/i.test(path)) {

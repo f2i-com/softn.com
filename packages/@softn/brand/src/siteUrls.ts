@@ -23,7 +23,7 @@ export interface SiteUrlInputs {
   dev: boolean;
   /** `import.meta.env.BASE_URL`; an app path here means the integrated launcher is the public origin. */
   baseUrl?: string;
-  /** `import.meta.env`, or any object naming the receivers (VITE_SITE_URL, VITE_WEB_URL, VITE_STUDIO_URL, VITE_BUILDER_URL). */
+  /** `import.meta.env`, or any object naming the receivers with VITE_*_URL. */
   env: { readonly [key: string]: unknown };
 }
 
@@ -31,6 +31,7 @@ export interface SiteUrls {
   SITE_URL: string;
   RUNTIME_URL: string;
   STUDIO_URL: string;
+  GAME_URL: string;
   BUILDER_URL: string;
   PUBLISH_URL: string;
   /** Overrides for the header when the products live at different addresses. */
@@ -44,25 +45,27 @@ export function resolveSiteUrls(input: SiteUrlInputs): SiteUrls {
   // private Vite port is not a receiving site and cannot share staged bundles.
   const sharedOrigin = /^\/(?:studio|builder|web)\/?$/.test(input.baseUrl ?? '/');
   const standaloneDev = input.dev && !sharedOrigin;
-  const address = (key: string, deployed: string, devPort: number): string => {
+  const address = (key: string, deployed: string, devPort: number, devPath = ''): string => {
     if (input.desktop) return PRODUCTION + deployed;
     const value = input.env[key];
     if (typeof value === 'string' && value) return value;
-    return standaloneDev ? `http://localhost:${devPort}` : deployed;
+    return standaloneDev ? `http://localhost:${devPort}${devPath}` : deployed;
   };
   const SITE_URL = address('VITE_SITE_URL', DEFAULT_URLS.home, 1421);
   const RUNTIME_URL = address('VITE_WEB_URL', DEFAULT_URLS.runtime, 1420);
   const STUDIO_URL = address('VITE_STUDIO_URL', DEFAULT_URLS.studio, 1423);
+  // Unlike the other editors, Game Studio keeps its /game/ base on its own port.
+  const GAME_URL = address('VITE_GAME_URL', DEFAULT_URLS.game, 1425, DEFAULT_URLS.game);
   const BUILDER_URL = address('VITE_BUILDER_URL', DEFAULT_URLS.builder, 1422);
   const siteBase = SITE_URL.replace(/\/+$/, '');
   const PUBLISH_URL = siteBase + DEFAULT_URLS.publish;
   const needsOverrides = SITE_URL !== DEFAULT_URLS.home || RUNTIME_URL !== DEFAULT_URLS.runtime
-    || STUDIO_URL !== DEFAULT_URLS.studio || BUILDER_URL !== DEFAULT_URLS.builder;
+    || STUDIO_URL !== DEFAULT_URLS.studio || BUILDER_URL !== DEFAULT_URLS.builder || GAME_URL !== DEFAULT_URLS.game;
   return {
-    SITE_URL, RUNTIME_URL, STUDIO_URL, BUILDER_URL, PUBLISH_URL,
+    SITE_URL, RUNTIME_URL, STUDIO_URL, GAME_URL, BUILDER_URL, PUBLISH_URL,
     PRODUCT_URLS: needsOverrides ? {
       home: SITE_URL, apps: siteBase + DEFAULT_URLS.apps, runtime: RUNTIME_URL,
-      studio: STUDIO_URL, builder: BUILDER_URL, publish: PUBLISH_URL,
+      studio: STUDIO_URL, game: GAME_URL.replace(/\/*$/, '/'), builder: BUILDER_URL, publish: PUBLISH_URL,
       docs: siteBase + DEFAULT_URLS.docs, repo: DEFAULT_URLS.repo,
     } : undefined,
   };

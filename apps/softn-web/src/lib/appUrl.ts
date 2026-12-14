@@ -1,3 +1,5 @@
+import { directoryBundlePath } from '@softn/bundle-format/url';
+
 /**
  * The paths the shell reads and writes, resolved against the deployment base.
  *
@@ -104,12 +106,15 @@ export function savedOnlyName(address: string): string | null {
 }
 
 /**
- * Where a tab's app can be fetched again, if that is a page of this site and
- * not the directory: an app opened by a link, whose address is otherwise only
- * good in the browser that has it. A path, as `?from=` carries it.
+ * Where a linked app or a pinned directory release can be fetched again.
+ * The plain directory address already identifies the latest release.
  */
 export function tabLink(tab: { directorySlug?: string; bundleUrl?: string }): string | null {
-  if (tab.directorySlug || !tab.bundleUrl) return null;
+  if (!tab.bundleUrl) return null;
+  if (tab.directorySlug) {
+    const path = directoryBundlePath(tab.directorySlug, tab.bundleUrl);
+    return path.includes('?') ? path : null;
+  }
   const url = new URL(tab.bundleUrl);
   return url.pathname + url.search;
 }

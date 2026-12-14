@@ -44,6 +44,9 @@ describe('the address a tab is at', () => {
     expect(tabLink({ bundleUrl: 'https://softn.example/demos/Twenty48.softn' })).toBe('/demos/Twenty48.softn');
     expect(tabLink({ bundleUrl: 'https://softn.example/x.softn?v=2' })).toBe('/x.softn?v=2');
     expect(tabLink({ bundleUrl: 'https://softn.example/api/apps/notes/bundle.softn', directorySlug: 'notes' })).toBeNull();
+    expect(tabLink({ bundleUrl: 'https://softn.example/api/apps/notes/bundle.softn?download=1&v=4', directorySlug: 'notes' }))
+      .toBe('/api/apps/notes/bundle.softn?v=4');
+    expect(tabLink({ bundleUrl: 'https://softn.example/api/apps/notes/bundle.softn?v=oops&sha256=broken', directorySlug: 'notes' })).toBeNull();
     expect(tabLink({})).toBeNull();
   });
 

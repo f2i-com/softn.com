@@ -42,9 +42,9 @@ describe('the page', () => {
     document.body.append(element);
     const root = createRoot(element);
     act(() => root.render(<AppBoundary><Broken /></AppBoundary>));
-    expect(element.textContent).toContain('Studio stopped');
+    expect(element.textContent).toContain('SoftN Agent stopped');
     expect(element.textContent).toContain('a part of Studio could not be drawn');
-    expect(element.querySelector('button')?.textContent).toBe('Reload Studio');
+    expect(element.querySelector('button')?.textContent).toBe('Reload SoftN Agent');
     act(() => root.unmount());
     element.remove();
   });

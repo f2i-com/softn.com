@@ -23,7 +23,7 @@ describe('describeFailure', () => {
   it('names a broken manifest and says how to get a working copy', () => {
     const view = describeFailure(new Error('Invalid manifest.json: The manifest.json is not valid JSON.'));
     expect(view.title).toBe('This app’s manifest is broken');
-    expect(view.hint).toMatch(/Studio or Builder/);
+    expect(view.hint).toMatch(/Agent or Builder/);
     expect(view.detail).toBe('The manifest.json is not valid JSON.');
     expect(view.offerAnotherFile).toBe(true);
   });
@@ -42,7 +42,7 @@ describe('describeFailure', () => {
     for (const message of ['Encrypted bundles are not supported', 'ZIP64 bundles are not supported']) {
       const view = describeFailure(new Error(message));
       expect(view.title, message).toBe('This kind of archive can’t be opened');
-      expect(view.hint, message).toMatch(/Export the app again from Studio or Builder/);
+      expect(view.hint, message).toMatch(/Export the app again from Agent or Builder/);
       expect(view.detail, message).toBe(message);
       expect(view.offerAnotherFile, message).toBe(true);
     }

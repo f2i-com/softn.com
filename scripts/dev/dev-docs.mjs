@@ -17,6 +17,24 @@ const docsDir = path.join(root, 'docs');
 const defaultOutDir = path.join(docsDir, 'dist');
 const WATCHED = ['content', 'assets', 'scripts'].map((dir) => path.join(docsDir, dir));
 
+// Match the site's Vite destinations. The gateway sets /web, /game, etc.,
+// while a standalone site reaches the other tools on their own ports.
+function configureProductLinks(doc, env = {}) {
+  const urls = new Map([
+    ['/web/', env.VITE_WEB_URL || 'http://localhost:1420'],
+    ['/builder/', env.VITE_BUILDER_URL || 'http://localhost:1422'],
+    ['/studio/', env.VITE_STUDIO_URL || 'http://localhost:1423'],
+    ['/game/', env.VITE_GAME_URL || 'http://localhost:1425/game'],
+  ]);
+  const update = link => {
+    if (urls.has(link.href)) link.href = urls.get(link.href).replace(/\/+$/, '') + '/';
+  };
+  doc.site.products?.forEach(update);
+  for (const page of doc.pages) for (const section of page.sections) {
+    for (const block of section.blocks) if (block.type === 'links') block.items.forEach(update);
+  }
+}
+
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -58,12 +76,15 @@ export function docsDevPlugin({ outDir = defaultOutDir } = {}) {
       // Imported here, not at the top, so a production build of the site never
       // loads the generator through its Vite config.
       const { buildSite } = await import('../../docs/scripts/build-docs.mjs');
+      const { loadDocument } = await import('../../docs/scripts/validate.mjs');
       let building = null;
       let lastError = null;
       const build = async () => {
         try {
           const origin = `http://localhost:${server.config.server.port ?? 1420}`;
-          const result = await buildSite({ outDir, origin });
+          const doc = await loadDocument();
+          configureProductLinks(doc, server.config.env);
+          const result = await buildSite({ outDir, origin, doc });
           lastError = null;
           server.config.logger.info(`  docs: ${result.pages} guides at /docs/`, { timestamp: true });
         } catch (error) {

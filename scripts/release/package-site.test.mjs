@@ -221,7 +221,7 @@ function rawBlock(name) {
 }
 
 const SITE_PAGES = ['', 'apps', 'apps/', 'app/space-invaders', 'app/space-invaders/', 'app/x%20y', 'publish', 'publish/'];
-const NOT_PAGES = ['nothing-here', 'nothing-here/', 'apps/extra', 'app', 'app/', 'app/x/y', 'publishing', 'apps.html', 'web/app/Notes', 'studio/x', 'play/x', 'api/apps'];
+const NOT_PAGES = ['nothing-here', 'nothing-here/', 'apps/extra', 'app', 'app/', 'app/x/y', 'publishing', 'apps.html', 'web/app/Notes', 'studio/x', 'game/x', 'play/x', 'api/apps'];
 
 test('the Apache rules serve the site only for its own pages and 404 the rest, with the site as the error body', () => {
   const apache = rawBlock('APACHE_CONFIG');
@@ -239,12 +239,13 @@ test('the Apache rules serve the site only for its own pages and 404 the rest, w
     'RewriteRule ^play/?$ /apps [R=302,L]',
     'RewriteRule ^play/index\\.html$ /apps [R=301,L]',
     'RewriteRule ^play/(?!assets(?:/|$))[^/]+(?:/.*)?$ api/index.php [L]',
-    'RewriteRule ^(web|builder|studio)$ $1/ [R=308,L,NE]',
+    'RewriteRule ^(web|builder|studio|game)$ $1/ [R=308,L,NE]',
     'RewriteRule ^(?:assets|demos|softn-files|shared)(?:/|$) - [R=404,L]',
-    'RewriteRule ^(?:web|builder|studio|play)/(?:assets|demos)(?:/|$) - [R=404,L]',
+    'RewriteRule ^(?:web|builder|studio|game|play)/(?:assets|demos)(?:/|$) - [R=404,L]',
     'RewriteRule ^web(?:/.*)?$ web/index.html [END]',
     'RewriteRule ^builder(?:/.*)?$ builder/index.html [END]',
     'RewriteRule ^studio(?:/.*)?$ studio/index.html [END]',
+    'RewriteRule ^game(?:/.*)?$ game/index.html [END]',
   ]) {
     assert.ok(apache.includes(kept), kept);
   }
@@ -272,8 +273,11 @@ test('the nginx config maps the same pages, 404s the rest, and uses the site as 
     'location /web/ { try_files $uri $uri/ @softn_web; }',
     'location /builder/ { try_files $uri $uri/ @softn_builder; }',
     'location /studio/ { try_files $uri $uri/ @softn_studio; }',
+    'location = /game { return 308 /game/$is_args$args; }',
+    'location /game/ { try_files $uri $uri/ @softn_game; }',
+    'try_files /game/index.html =404;',
     'location / { try_files $uri $uri/ @softn_site; }',
-    'location ~ ^/(?:assets|demos|softn-files|shared|web/(?:assets|demos)|builder/assets|studio/assets|play/assets)(?:/|$) {',
+    'location ~ ^/(?:assets|demos|softn-files|shared|web/(?:assets|demos)|builder/assets|studio/assets|game/(?:assets|demos)|play/assets)(?:/|$) {',
   ]) {
     assert.ok(nginx.includes(kept), kept);
   }

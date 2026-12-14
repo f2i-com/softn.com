@@ -51,6 +51,7 @@ function fallbackFor(pathname) {
   if (pathname === '/web' || pathname.startsWith('/web/')) return 'web/index.html';
   if (pathname === '/builder' || pathname.startsWith('/builder/')) return 'builder/index.html';
   if (pathname === '/studio' || pathname.startsWith('/studio/')) return 'studio/index.html';
+  if (pathname === '/game' || pathname.startsWith('/game/')) return 'game/index.html';
   return 'index.html';
 }
 
@@ -69,7 +70,7 @@ function mayUseSpaFallback(pathname) {
   // /web/app/, as on the hosts: an address in the runtime is no file, whatever it says.
   if (/\/[^/]*\.[^/]+$/.test(pathname) && !pathname.startsWith('/web/app/')) return false;
   if (/^\/(?:assets|demos|softn-files|shared)(?:\/|$)/.test(pathname)) return false;
-  if (/^\/(?:web|builder|studio)\/(?:assets|demos)(?:\/|$)/.test(pathname)) return false;
+  if (/^\/(?:web|builder|studio|game)\/(?:assets|demos)(?:\/|$)/.test(pathname)) return false;
   return true;
 }
 
@@ -148,7 +149,7 @@ function handleRequest(req, res) {
     return;
   }
   const pathname = url.pathname;
-  if (['/web', '/builder', '/studio'].includes(pathname)) {
+  if (['/web', '/builder', '/studio', '/game'].includes(pathname)) {
     res.writeHead(308, { Location: `${pathname}/${url.search}` });
     res.end();
     return;
@@ -230,5 +231,6 @@ server.listen(port, host, () => {
   console.log(`\n  softn.com preview  http://localhost:${port}`);
   console.log('  /web/              runtime');
   console.log('  /builder/           visual builder');
-  console.log('  /studio/            AI studio\n');
+  console.log('  /studio/            AI studio');
+  console.log('  /game/              3D game editor\n');
 });

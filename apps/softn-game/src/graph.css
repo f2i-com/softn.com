@@ -1,0 +1,166 @@
+.logic {
+  position: relative; isolation: isolate; flex: 1; min-height: 0;
+  display: flex; flex-direction: column; container-type: inline-size;
+  --signal: var(--accent);
+}
+.logic .trigger { --signal: #bdabff }
+.logic .condition { --signal: #ffcb77 }
+.logic .action { --signal: var(--accent) }
+.logic .negative, .logic .missing { --signal: #fb928c; color: var(--signal) }
+.logic .logic-zoom { color: var(--muted); width: 47px; padding: 0; font: 11px var(--mono) }
+.logic .logic-add {
+  background: var(--tint); color: var(--accent); margin-left: 10px;
+  height: 30px; font-size: 12px; font-weight: 600; gap: 5px;
+}
+.logic .logic-add:hover:not(:disabled) { background: #2d514a; color: #b4ffea }
+.logic-menu {
+  display: grid; grid-template-columns: repeat(3, max-content); gap: 6px; position: absolute;
+  z-index: 5; max-width: calc(100% - 22px); top: 43px; right: 12px; max-height: calc(100% - 54px);
+  background: #20242c; border: 1px solid #3d434f; border-radius: 10px;
+  box-shadow: 0 12px 30px #070c1580; padding: 10px; overflow: auto;
+}
+.logic-menu b {
+  display: block; font-size: 11px; letter-spacing: .06em; text-transform: uppercase;
+  padding: 4px 10px 7px; font-weight: 600; color: var(--signal);
+}
+.logic-menu button { width: 100%; justify-content: flex-start; font-size: 12px; height: 31px }
+.logic-menu svg { width: 15px; color: var(--signal) }
+.logic-board {
+  flex: 1; min-height: 0; position: relative; overflow: hidden; outline: none;
+  background: #14171d radial-gradient(#343a46 1px, transparent 1.2px);
+  touch-action: none; user-select: none; cursor: grab;
+}
+.logic-board:active { cursor: grabbing }
+.logic-empty {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+  justify-content: safe center; cursor: default; padding: 18px; overflow: auto;
+  text-align: center; background: radial-gradient(ellipse at center, #14171dfc 0, #14171df5 32%, #14171d00 74%);
+}
+.logic-empty > div { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; color: #525c6b }
+.logic-empty span {
+  display: grid; place-items: center; width: 48px; height: 48px; border-radius: 13px;
+  color: var(--signal); border: 1px solid color-mix(in srgb, var(--signal) 35%, transparent);
+  background: color-mix(in srgb, var(--signal) 11%, #15191e);
+}
+.logic-empty h3 { font: 600 20px 'Bricolage Grotesque Variable', system-ui, sans-serif; margin: 0 0 6px }
+.logic-empty p { max-width: 330px; font-size: 13px }
+.logic-empty .logic-add { height: 36px; padding: 0 16px; margin: 24px 0 6px; gap: 9px; flex-shrink: 0 }
+.logic-empty .logic-add + p { font-size: 11px }
+.logic-empty button:last-child { margin-top: 16px; font-size: 12px; color: #ced4e0 }
+.logic-world { position: absolute; left: 0; top: 0; transform-origin: 0 0 }
+.logic-wires { width: 1px; height: 1px; position: absolute; overflow: visible; pointer-events: none; fill: none }
+.logic .wire { stroke: var(--signal); stroke-width: 2; stroke-linecap: round; opacity: .78 }
+.logic .wire-hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer }
+.logic .logic-wires g:hover .wire { stroke: #ff8b7d; stroke-width: 3; stroke-dasharray: 5 4; opacity: 1 }
+.logic .wire.loose { stroke-dasharray: 5 5 }
+.logic-node {
+  position: absolute; border-radius: 9px; background: #20242c; box-shadow: 0 5px 16px #0004;
+  outline: 1px solid #3e4450; color: var(--text); cursor: auto;
+}
+.logic-node.active, .logic-node:focus-within { z-index: 1; outline-color: var(--signal) }
+.logic-title {
+  height: 36px; padding: 0 9px 0 15px; display: flex; align-items: center; gap: 7px;
+  font-size: 13px; font-weight: 600; cursor: move; color: var(--signal);
+  background: color-mix(in srgb, var(--signal) 10%, #20242c); border-radius: 9px 9px 0 0;
+}
+.logic-title > svg { width: 15px; height: 15px }
+.logic-title button { margin-left: auto; width: 21px; height: 21px; color: var(--muted); padding: 0 }
+.logic-title button svg { width: 13px }
+.logic-params { padding: 10px 13px; font-size: 12px; color: var(--muted); display: grid; gap: 9px }
+.logic-params > span { line-height: 27px }
+.logic-params label { display: flex; align-items: center; gap: 9px; min-width: 0 }
+.logic-params select, .logic-params input[type=number] {
+  height: 27px; padding: 0 6px; border: 1px solid #363c48; border-radius: 5px;
+  background-color: #171b21; color: var(--text); font-size: 12px;
+}
+.logic-params input[type=number] { text-align: right; flex: 1; width: 50px }
+.logic-params select[aria-label=Axis] { flex: none; width: 43px }
+.logic-params > select { width: 100%; min-width: 0 }
+.logic-params select.missing { color: #fb928c }
+.logic-params input:invalid { border-color: #fb928c }
+.logic-node .socket {
+  position: absolute; width: 26px; height: 26px; padding: 0; transform: translate(-50%,-50%);
+  cursor: crosshair; color: var(--signal); background: transparent;
+}
+.logic-node .socket.input { top: 18px; left: 0; --signal: #a4afbf }
+.logic-node .socket.output { left: 100% }
+.logic-node .socket::after {
+  content: ''; width: 9px; height: 9px; border-radius: 50%; background: #1c2229;
+  border: 2px solid var(--signal); box-shadow: 0 0 0 2px #191c23;
+}
+.logic-node .socket.wired::after { background: var(--signal) }
+.logic-node .socket:hover::after, .logic-node .socket[aria-pressed=true]::after {
+  background: #fff; box-shadow: 0 0 0 5px #9af7d43d;
+}
+.logic-node .socket span {
+  position: absolute; right: 29px; font-size: 11px; color: var(--signal);
+  min-width: 130px; text-align: right;
+}
+.logic-status {
+  display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 4px 14px;
+  color: var(--muted); font-size: 11px; border-top: 1px solid var(--border);
+}
+.logic-status svg { flex-shrink: 0; width: 14px; height: 14px }
+.logic-status button { height: 26px; padding: 0 6px; font-size: 11px }
+.logic-status button:first-of-type { margin-left: auto }
+.logic-fields { border: 0; padding: 0; margin: 0; min-width: 0 }
+.logic-title { gap: 5px; padding-right: 8px; font-size: 12px }
+.logic-title button { flex: none; width: 17px }
+.logic-title button + button { margin-left: 0 }
+.logic-break svg { opacity: .63 }
+.logic-break:hover svg, .logic-break[aria-pressed=true] svg { opacity: 1; color: #ff8a86; fill: #ef595e }
+.logic .logic-debug, .logic-controls button { gap: 6px; font-size: 12px; height: 30px; border: 1px solid var(--border) }
+.logic-controls { display: flex; align-items: center; gap: 6px }
+.logic-controls span { font-size: 12px; color: var(--accent); display: flex; align-items: center; gap: 7px; margin-right: 6px }
+.logic-controls span::before { content: ''; width: 6px; height: 6px; background: currentColor; border-radius: 50% }
+.logic-controls span.paused { color: #ffcb77 }
+.logic .logic-debug { margin-left: 7px; color: var(--accent) }
+.logic .logic-debug.stop { background: #40252c; border-color: #733a3f; color: #ffaaa3 }
+.logic.debugging .logic-title { cursor: default }
+.logic.debugging .wire-hit { pointer-events: none }
+.logic-node.executing { outline: 2px solid #ffce78; box-shadow: 0 0 0 6px #ffce7817 }
+.logic .traversed .wire { stroke-width: 3; stroke-dasharray: 9 5; opacity: 1 }
+main:has(.logic.debugging) > .panel { display: none }
+main:has(.logic.debugging) > .stage { grid-column: 1 / -1 }
+.logic-lab {
+  height: 43%; min-height: 0; border-top: 1px solid var(--track); background: var(--shell);
+  display: grid; grid-template-columns: minmax(0,1.6fr) minmax(180px,.7fr) minmax(230px,1fr);
+}
+.logic-live { position: relative; min-width: 0; min-height: 0; overflow: hidden }
+.logic-inspect, .logic-trace { padding: 14px 16px; border-left: 1px solid var(--border); font-size: 12px; overflow: auto }
+.logic-lab h3 {
+  color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+  margin: 0 0 9px; display: flex; gap: 10px; align-items: center;
+}
+.logic-inspect strong { color: #ffce78; font-weight: 600; font-size: 15px }
+.logic-inspect dl { margin: 7px 0 15px }
+.logic-inspect dl div { display: flex; padding: 4px 0; justify-content: space-between; gap: 12px }
+.logic-inspect dt { color: var(--muted) }
+.logic-inspect dd { margin: 0; font: 12px var(--mono); overflow-wrap: anywhere }
+.logic-trace { display: flex; flex-direction: column }
+.logic-trace h3 span { font: 11px var(--mono); color: var(--accent) }
+.logic-trace h3 button { color: var(--accent); font-size: 11px; height: 18px; margin-left: auto }
+.logic-history { overflow-y: auto; min-height: 0 }
+.logic-history button { width: 100%; justify-content: flex-start; font-size: 12px; height: 29px; gap: 10px }
+.logic-history button[aria-pressed=true] { background: var(--tint); color: var(--accent) }
+.logic-history time { color: var(--muted); font: 11px var(--mono) }
+.logic-history b { color: var(--signal); font: 11px var(--mono); margin-left: auto }
+@container (max-width: 780px) {
+  .debugging .bar h2, .debugging .logic-zoom, .debugging .tools > .icon { display: none }
+  .logic-lab { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; height: 56% }
+  .logic-live { grid-column: 1 / -1 }
+  .logic-controls { gap: 2px }
+  .logic-controls button, .logic .logic-debug { padding: 0 5px }
+  .logic-inspect, .logic-trace { padding: 7px }
+  .logic-inspect dl div { padding: 1px 0 }
+  .logic-status span { display: none }
+}
+@container (max-width: 460px) {
+  .logic .bar { padding-inline: 7px }
+  .logic .bar h2 { font-size: 12px }
+  .logic .bar h2 svg, .logic .logic-zoom { display: none }
+  .logic-menu { grid-template-columns: repeat(2, 1fr) }
+  .logic-menu button { padding: 0 4px }
+  .logic-menu .action { grid-column: span 2; display: grid; grid-template-columns: repeat(2, 1fr) }
+  .logic-menu .action b { grid-column: span 2 }
+}

@@ -12,6 +12,7 @@ import { useInstallPrompt } from './useInstallPrompt';
 import { pageInHand, viewsFor } from '../../utils/workspaceViews';
 import { withMod } from '../../utils/platformKeys';
 import { redoCanvas, undoCanvas } from '../../utils/canvasHistory';
+import { isDesktop } from '../../utils/desktop';
 
 // The controls are classes in styles/builder.css (.bl-tool, .bl-seg), which
 // can draw hover and focus; these are only the row's own layout.
@@ -171,6 +172,50 @@ function IconKeyboard() {
   );
 }
 
+/** The same tools form a labelled disclosure when the toolbar is short. */
+function ProjectTools({ children }: React.PropsWithChildren) {
+  const [expanded, setExpanded] = React.useState(false);
+  const trigger = React.useRef<HTMLButtonElement>(null);
+  const group = React.useRef<HTMLDivElement>(null);
+  const id = React.useId();
+  const close = () => {
+    setExpanded(false);
+    trigger.current?.focus();
+  };
+  React.useEffect(() => {
+    if (!expanded) return;
+    const outside = (event: Event) => {
+      if (!group.current?.contains(event.target as Node)) setExpanded(false);
+    };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', outside, true);
+    };
+  }, [expanded]);
+  return (
+    <div ref={group} className="bl-project-tools" onKeyDown={(event) => {
+      if (event.key === 'Escape' && expanded) {
+        event.stopPropagation();
+        close();
+      }
+    }}>
+      <button type="button" ref={trigger} className="bl-tool bl-tools-toggle" aria-controls={id}
+        aria-expanded={expanded} aria-label="More project actions" title="More project actions" onClick={() => setExpanded(!expanded)}>
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
+          <circle cx="3" cy="9" r="1.5" /><circle cx="9" cy="9" r="1.5" /><circle cx="15" cy="9" r="1.5" />
+        </svg>
+      </button>
+      <div id={id} className="bl-tools-list" onClickCapture={(event) => {
+        if (expanded && (event.target as Element).closest('button')) close();
+      }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 interface ToolbarProps {
   view: 'design' | 'preview' | 'code' | 'data';
   onViewChange: (view: 'design' | 'preview' | 'code' | 'data') => void;
@@ -181,6 +226,7 @@ interface ToolbarProps {
   onClear?: () => void;
   onShortcuts: () => void;
   onExport: () => void;
+  onRun?: () => void;
   onPublish?: () => void;
   activeFileType?: 'ui' | 'logic' | 'asset' | null;
 }
@@ -196,6 +242,7 @@ export function Toolbar({
   onClear,
   onShortcuts,
   onExport,
+  onRun,
   onPublish,
   activeFileType,
 }: ToolbarProps) {
@@ -272,50 +319,51 @@ export function Toolbar({
 
       <div style={styles.spacer} data-toolbar-spacer="" />
 
-      <button className="bl-tool" data-compact="2" aria-label="New" onClick={onNew} title={`New app (${withMod('N')})`}>
-        <IconNew /> <span className="bl-tool-label">New</span>
-      </button>
-
-      <button className="bl-tool" data-compact="2" aria-label="Open" onClick={onOpen} title={`${hosted ? 'Open a project ZIP' : 'Open a .softn file'} (${withMod('O')})`}>
-        <IconOpen /> <span className="bl-tool-label">Open</span>
-      </button>
-
-      {onClear && (
-        <button className="bl-tool" data-compact="2" data-tool="clear" aria-label="Clear" onClick={onClear} title="Clear builder workspace and remove saved session">
-          <IconClear /> <span className="bl-tool-label">Clear</span>
+      <ProjectTools>
+        <button className="bl-tool" data-compact="2" aria-label="New" onClick={onNew} title={`New app (${withMod('N')})`}>
+          <IconNew /> <span className="bl-tool-label">New</span>
         </button>
-      )}
 
-      {/* Save and Export keep their words longest: they give them up only
-          where the row is a phone's (data-compact="3"). */}
+        <button className="bl-tool" data-compact="2" aria-label="Open" onClick={onOpen} title={`${hosted ? 'Open a project ZIP' : 'Open a .softn file'} (${withMod('O')})`}>
+          <IconOpen /> <span className="bl-tool-label">Open</span>
+        </button>
+
+        {onClear && (
+          <button className="bl-tool" data-compact="2" data-tool="clear" aria-label="Clear" onClick={onClear} title="Clear builder workspace and remove saved session">
+            <IconClear /> <span className="bl-tool-label">Clear</span>
+          </button>
+        )}
+
+        {!hosted && onPublish && (
+          <button className="bl-tool" data-compact="3" data-tool="publish" aria-label="Publish" onClick={onPublish} title="Publish directly to the SoftN directory">
+            <IconPublish /> <span className="bl-tool-label">Publish</span>
+          </button>
+        )}
+
+        {!hosted && canInstall && (
+          <button className="bl-tool" data-compact="3" aria-label="Install" onClick={promptInstall} title="Install SoftN Builder as an app">
+            <IconInstall /> <span className="bl-tool-label">Install</span>
+          </button>
+        )}
+
+        <button className="bl-tool" data-tool="shortcuts" onClick={onShortcuts} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
+          <IconKeyboard /> <span className="bl-tools-caption">Keyboard shortcuts</span>
+        </button>
+      </ProjectTools>
+
+      <div style={styles.divider} data-toolbar-divider="" />
       <button className="bl-tool" data-compact="3" data-tool="save" aria-label={isSaving ? 'Saving…' : saveLabel} onClick={onSave} disabled={isSaving} aria-busy={isSaving} title={`Save (${withMod('S')})`}>
         <IconSave /> <span className="bl-tool-label">{isSaving ? 'Saving…' : saveLabel}</span>
       </button>
-
-      {/* Export had no control anywhere in the app. Its only route was
-          Ctrl+Shift+E, a shortcut whose condition could never be true, so the
-          feature was unreachable by any means. */}
       <button className="bl-tool" data-compact="3" data-tool="export" aria-label="Export" onClick={onExport} title={`${hosted ? 'Export project ZIP' : 'Export, run or publish'} (${withMod('Shift+E')})`}>
         <IconExport /> <span className="bl-tool-label">Export</span>
       </button>
-
-      {!hosted && onPublish && (
-        <button className="bl-tool" data-compact="3" data-tool="publish" aria-label="Publish" onClick={onPublish} title="Publish directly to the SoftN directory">
-          <IconPublish /> <span className="bl-tool-label">Publish</span>
+      {!hosted && !isDesktop() && onRun && (
+        <button className="bl-btn bl-btn-primary" data-tool="run" aria-label="Run" onClick={onRun} title="Run in the universal player">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3.5 2.5v11L13 8z" /></svg>
+          Run
         </button>
       )}
-
-      {!hosted && canInstall && (
-        <button className="bl-tool" data-compact="3" aria-label="Install" onClick={promptInstall} title="Install SoftN Builder as an app">
-          <IconInstall /> <span className="bl-tool-label">Install</span>
-        </button>
-      )}
-
-      <div style={styles.divider} data-toolbar-divider="" />
-
-      <button className="bl-tool" data-tool="shortcuts" onClick={onShortcuts} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
-        <IconKeyboard />
-      </button>
     </div>
   );
 }

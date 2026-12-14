@@ -1,0 +1,161 @@
+// Runs inside ZIPP in both the editor preview and the downloaded .softn file.
+import { type LevelSession, type LevelState, LogicDebugger, mountGame, type GameHooks, type FrameTiming, type Game, type GameProject } from '@softn/game';
+
+type Campaign=Pick<LevelSession,'id'|'levels'|'state'> & {menu?:boolean;failed?:boolean};
+type SoftNHost={softn?:{apps?:{openLevel?(id:string,state:LevelState):Promise<void>}}};
+
+export function play(project: GameProject, script: GameHooks, breakpoints?: string[], links?:Campaign) {
+  const canvas = document.getElementById('view') as HTMLCanvasElement;
+  const message = document.getElementById('message')!;
+  const score = document.getElementById('score')!;
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const showScore = (game: Game) => {
+    score.textContent = game.pickups.length ? '◆   ' + game.score + ' / ' + game.pickups.length : '';
+  };
+  const debug = breakpoints && new LogicDebugger(breakpoints);
+  const hooks:GameHooks = {
+    session:links && {
+      ...links,
+      async open(id,state) {
+        const apps=(globalThis as SoftNHost).softn?.apps;
+        if(!apps?.openLevel)throw new Error('Update SoftN to play linked levels.');
+        const before=message.textContent;
+        document.getElementById('level-error')!.textContent='';
+        message.textContent='Loading '+(links.levels.find(link=>link.id===id)?.name ?? 'home')+'…';
+        try { await apps.openLevel(id,state); }
+        catch(e) { message.textContent=before;throw e; }
+      },
+      error(reason){document.getElementById('level-error')!.textContent=reason;},
+    },
+    debugger: debug,
+    start(game) {
+      showScore(game);
+      const controls = touch ? 'Hold an arrow to move' : 'WASD / Arrows   ·   Space to jump   ·   R to restart';
+      message.textContent = game.player ? controls : 'Scene preview';
+      script.start?.(game);
+    },
+    collect(game, node) {
+      showScore(game);
+      script.collect?.(game, node);
+    },
+    win(game) {
+      message.textContent = 'All collected!   ·   Restart to play again';
+      script.win?.(game);
+    },
+    update: script.update,
+    contact: script.contact,
+    motionEvent: script.motionEvent,
+  };
+  const session=mountGame(canvas,project,hooks);
+  if(links?.failed)document.getElementById('level-error')!.textContent='Level startup failed. Returned home.';
+  if(links && links.menu!==false) {
+    const toggle=document.getElementById('levels')!;
+    const panel=document.getElementById('destinations')!;
+    toggle.hidden=false;
+    toggle.addEventListener('click',()=>{
+      panel.hidden=!panel.hidden;
+      document.getElementById('level-error')!.textContent='';
+    });
+    for(const link of [{id:'home',name:'Home'},...links.levels])if(link.id!==links.id) {
+      const button=document.createElement('button');
+      button.textContent=link.name;
+      button.addEventListener('click',()=>{
+        panel.hidden=true;
+        void session.game.travel(link.id);
+      });
+      panel.appendChild(button);
+    }
+  }
+  const stats=document.getElementById('frame-times')!;
+  const toggle=(event:KeyboardEvent)=>{
+    if(event.key!=='F3' || event.repeat || event.ctrlKey || event.altKey || event.metaKey)return;
+    event.preventDefault();
+    if(hooks.frameTiming){
+      hooks.frameTiming=undefined;
+      stats.textContent='';
+    }else{
+      stats.textContent='Measuring frames…';
+      hooks.frameTiming=frameMeter(stats);
+    }
+  };
+  window.addEventListener('keydown',toggle);
+  document.getElementById('restart')!.addEventListener('click', () => {
+    document.getElementById('level-error')!.textContent='';
+    session.game.restart();
+  });
+  if (debug) debugPanel(session.game, debug);
+  for (const key of ['w', 'a', 's', 'd',' ']) {
+    const button = document.getElementById(key===' ' ? 'jump' : key)!;
+    button.addEventListener('pointerdown', () => {
+      session.game.setKey(key,true);
+      if(key===' ' && !debug?.blocked)session.game.jump();
+    });
+    for (const event of ['pointerup', 'pointercancel', 'pointerleave']) {
+      button.addEventListener(event, () => session.game.setKey(key,false));
+    }
+  }
+  canvas.focus();
+}
+
+// Preview-only controls use the container's DOM event channel. A snapshot
+// is data only, and the editor never evaluates text supplied by the guest.
+function debugPanel(game: Game, debug: LogicDebugger) {
+  const panel = document.getElementById('logic-debug')!;
+  const state = document.createElement('output');
+  state.id = 'logic-state';
+  panel.appendChild(state);
+  let last = '';
+  function report() {
+    const data = JSON.stringify(debug.snapshot(game));
+    if (last !== data) state.textContent = last = data;
+  }
+  function command(id: string, run: () => void) {
+    const button = document.createElement('button');
+    button.id = 'logic-' + id;
+    button.addEventListener('click', () => { run(); report(); });
+    panel.appendChild(button);
+  }
+  command('pause', () => debug.pause());
+  command('resume', () => debug.resume());
+  command('step', () => debug.step(game));
+  command('reset', () => game.restart());
+  for (const { id } of game.project.graph?.nodes ?? []) {
+    command('break-' + id, () => {
+      if (!debug.breakpoints.delete(id)) debug.breakpoints.add(id);
+    });
+  }
+  report();
+  const timer = setInterval(() => { if (game.disposed) clearInterval(timer); else report(); }, 120);
+}
+
+function frameMeter(output:HTMLElement) {
+  let elapsed=0,count=0,update=0,physics=0,submit=0,reused=0;
+  return (frame:FrameTiming)=>{
+    elapsed+=frame.interval;
+    update+=frame.update;
+    physics+=frame.physics;
+    submit+=frame.submit;
+    if(frame.reused)reused++;
+    count++;
+    if(elapsed<500)return;
+    const average=(ms:number)=>(ms/count).toFixed(1)+' ms';
+    const gpu:string[]=[];
+    if(frame.instances) gpu.push(frame.instances+' instances in '+frame.batches+(frame.batches===1?' batch':' batches'));
+    if(frame.particles) gpu.push(frame.particles+' particles');
+    if(frame.gpuCloth) gpu.push(frame.gpuCloth+' cloth '+(frame.gpuCloth===1?'mesh':'meshes'));
+    const {bodies,mode,pairChecks}=frame.spatial;
+    const w=frame.world,l=frame.landscape,a=frame.animation;
+    output.textContent=(count*1000/elapsed).toFixed(1)+' FPS  ·  '+average(elapsed)+'  ·  '+Math.round(frame.scale*100)+'%  ·  '+frame.quality+(reused?'  ·  '+reused+'/'+count+' reused':'')+'\n'+
+      (frame.renderer==='webgpu'?'WebGPU':'WebGL 2')+(frame.fallback?'  ·  '+frame.fallback:'')+'\n'+
+      'Update '+average(update)+'  ·  Physics '+average(physics)+'  ·  Submit '+average(submit)+
+      (gpu.length?'\nGPU  ·  '+gpu.join('  ·  '):'')+
+      (bodies?'\n'+(mode==='tree'?'Spatial tree':'Sweep')+'  ·  '+bodies+' bodies  ·  '+pairChecks+' pair checks':'')+
+      (w.near+w.medium+w.far?'\nLOD  ·  '+w.near+' high  ·  '+w.medium+' medium  ·  '+w.far+' low  ·  '+w.trianglesSaved+' triangles saved':'')+
+      (w.occluders?'\nVisibility  ·  '+w.occluders+' occluders  ·  '+w.occluded+' hidden':'')+
+      (l.chunks?'\nTerrain  ·  '+l.chunks+' tiles  ·  '+l.grass+' grass clumps  ·  '+l.trees+' trees':'')+
+      (a.sampled+a.skipped?'\nCharacters  ·  '+a.full+' full  ·  '+a.medium+' medium  ·  '+a.far+' far  ·  '+a.offscreen+' offscreen  ·  '+a.skipped+' poses skipped':'')+
+      (w.cells?'\nWorld  ·  '+w.loaded+'/'+w.cells+' cells  ·  '+w.objects+' streamed  ·  '+w.pending+' loading'+
+        (w.errors?'  ·  '+w.errors+' failed':''):'');
+    elapsed=count=update=physics=submit=reused=0;
+  };
+}

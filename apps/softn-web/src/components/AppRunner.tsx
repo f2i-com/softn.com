@@ -526,6 +526,9 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
           {webContainer && containerSource && (bundleData || textFiles) ? (
             <WebContainerView
               source={containerSource}
+              // openBundle hashes these exact archive bytes before opening
+              // the tab. An unpacked file map or insecure ID needs its own hash.
+              precomputedDigest={bundleData && appId && /^[a-f0-9]{64}$/.test(appId) ? appId : undefined}
               appId={runtimeAppId}
               // With the build's other data, so Home counts it, Remove clears it and an
               // update can bring it forward (lib/appCacheStorage.ts).

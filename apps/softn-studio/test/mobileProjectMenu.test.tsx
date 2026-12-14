@@ -17,6 +17,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MobileProjectMenu } from '../src/components/mobile/MobileProjectMenu';
 import { useAIStore, useVFSStore, useWorkspaceStore } from '../src/stores';
+import { gameEditorOpen } from '../src/stores/gameEditor';
 
 describe('MobileProjectMenu', () => {
   let container: HTMLDivElement;
@@ -36,6 +37,7 @@ describe('MobileProjectMenu', () => {
 
   afterEach(() => {
     act(() => root.unmount());
+    gameEditorOpen.setState(false);
     container.remove();
   });
 
@@ -61,6 +63,22 @@ describe('MobileProjectMenu', () => {
     expect(labels).toEqual(['Run', 'Publish', 'Export bundle']);
     expect(menu.textContent).toMatch(/2 files · 0 problems/);
     expect(menu.querySelector('[data-save-state]')).not.toBeNull();
+  });
+
+  it('opens Game Studio from the mobile menu, but waits while the agent edits', () => {
+    for (const path of ['game.ts', 'scene.json', 'sdk.js']) useVFSStore.getState().createFile(path, '');
+    useAIStore.setState({ agentState: 'building' });
+    mount();
+    act(() => trigger().click());
+    const launch = container.querySelector<HTMLButtonElement>('[role="menuitem"][aria-haspopup="dialog"]')!;
+    expect(launch.textContent).toContain('Open Game Studio');
+    expect(launch.getAttribute('aria-disabled')).toBe('true');
+    act(() => launch.click());
+    expect(gameEditorOpen.getState()).toBe(false);
+    act(() => useAIStore.setState({ agentState: 'idle' }));
+    act(() => launch.click());
+    expect(gameEditorOpen.getState()).toBe(true);
+    expect(trigger().getAttribute('aria-expanded')).toBe('false');
   });
 
   it('keeps Export bundle enabled while a bundle-refused error disables Run and Publish', () => {

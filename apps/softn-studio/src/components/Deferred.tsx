@@ -25,7 +25,7 @@ class LoadBoundary extends React.Component<{ children: React.ReactNode }, { fail
     if (!this.state.failed) return this.props.children;
     return (
       <div role="alert" style={styles.notice}>
-        <span>This part of Studio did not load. Check your connection, then reload the page.</span>
+        <span>This part of SoftN Agent did not load. Check your connection, then reload the page.</span>
         <button type="button" style={styles.button} onClick={() => window.location.reload()}>
           Reload
         </button>

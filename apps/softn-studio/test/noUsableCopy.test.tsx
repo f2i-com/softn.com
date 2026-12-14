@@ -115,8 +115,8 @@ describe('the dashboard, of a project it cannot open', () => {
     ));
     expect(row('Only a name').querySelector('.st-state')?.textContent).toBe('No saved copy');
     const newer = row('From the future');
-    expect(newer.querySelector('.st-state')?.textContent).toBe('From a newer Studio');
-    expect(newer.querySelector('.st-recent-open')?.getAttribute('title')).toMatch(/saved by a newer version of Studio.*Reload the page.*nothing here writes over it/i);
+    expect(newer.querySelector('.st-state')?.textContent).toBe('Newer version required');
+    expect(newer.querySelector('.st-recent-open')?.getAttribute('title')).toMatch(/saved by a newer version of Agent.*Reload the page.*nothing here writes over it/i);
     // It cannot be opened here, and nothing offers to delete or replace what the newer Studio wrote.
     expect(newer.querySelector('.st-recent-open')?.getAttribute('aria-disabled')).toBe('true');
     expect([...newer.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Open From the future', 'Remove From the future from the recent list']);
@@ -131,7 +131,7 @@ describe('the dashboard, of a project it cannot open', () => {
     ));
     const notice = host.querySelector<HTMLElement>('[data-store-silent]')!;
     expect(notice.getAttribute('role')).toBe('alert');
-    expect(notice.textContent).toMatch(/This browser’s storage did not answer in time, so Studio cannot tell which of these projects have a saved copy/);
+    expect(notice.textContent).toMatch(/This browser’s storage did not answer in time, so Agent cannot tell which of these projects have a saved copy/);
     expect(row('Notes').querySelector('.st-state')?.textContent).toBe('Storage did not answer');
     const button = [...notice.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Try again')!;
     act(() => button.click());

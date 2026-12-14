@@ -25,7 +25,7 @@ import zippSource from '../../../packages/@softn/core/wasm-zipp/SOURCE.json';
 // the site's own ZIPP where FormLogic serves one, so Studio runs the ZIPP the
 // site has, which may be newer than the one it was built with.
 if (isHostedEditor()) {
-  document.title = "FormLogic · AI Studio";
+  document.title = "FormLogic · Agent";
   awaitZippWasmSource(hostedEngineSource(zippSource));
   // The site's torch package with its glue: the one built for its engine.
   awaitZippGlue(hostedGlueSource().then(site => {

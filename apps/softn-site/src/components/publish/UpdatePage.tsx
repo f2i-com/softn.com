@@ -135,7 +135,7 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
 
   if (loadError) {
     return (
-      <main className="publish">
+      <main id="main" className="publish">
         <div className="wrap wrap-narrow">
           <div className="empty" role="alert">
             <p className="eyebrow">{loadError.missing ? 'Not here' : 'Not loaded'}</p>
@@ -165,7 +165,7 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
   }
   if (!app) {
     return (
-      <main className="publish">
+      <main id="main" className="publish">
         <div className="wrap wrap-narrow">
           <p className="muted">Loading…</p>
         </div>
@@ -174,7 +174,7 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
   }
   if (app.source === 'seed') {
     return (
-      <main className="publish">
+      <main id="main" className="publish">
         <div className="wrap wrap-narrow">
           <p className="eyebrow">Update</p>
           <h1 className="page-title">{app.name} ships with the site.</h1>
@@ -188,7 +188,7 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
   }
 
   return (
-    <main className="publish">
+    <main id="main" className="publish">
       <div className="wrap wrap-narrow">
         <nav className="crumbs" aria-label="Breadcrumb">
           <a href="/apps">Apps</a>

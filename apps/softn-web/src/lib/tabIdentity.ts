@@ -15,7 +15,7 @@
  * apart with their version where the name alone would not.
  */
 
-import { tabAddress } from './appUrl';
+import { tabAddress, tabLink } from './appUrl';
 
 export interface TabLike {
   id: string;
@@ -27,6 +27,7 @@ export interface TabLike {
   version?: string;
   /** The app's slug in the site's directory, when it was opened from there. */
   directorySlug?: string;
+  bundleUrl?: string;
   /** The name its address is written with, where that is not its own (appUrl's tabAddress). */
   addressName?: string;
 }
@@ -56,10 +57,10 @@ export function findPlaceholder<T extends TabLike>(tabs: readonly T[], placehold
  * going back and forward between two Notes tabs does not flip to the other
  * one. Otherwise the first match, as before.
  */
-export function findTabForAddress<T extends TabLike>(tabs: readonly T[], address: string, activeId: string | null): T | undefined {
-  const active = activeId ? tabs.find((t) => t.id === activeId) : undefined;
-  if (active && tabAddress(active) === address) return active;
-  return tabs.find((t) => tabAddress(t) === address);
+export function findTabForAddress<T extends TabLike>(tabs: readonly T[], address: string, activeId: string | null, from?: string | null): T | undefined {
+  const matches = (tab: T) => tabAddress(tab) === address &&
+    (!tab.directorySlug || from === undefined || tabLink(tab) === from);
+  return tabs.find(t => t.id === activeId && matches(t)) ?? tabs.find(matches);
 }
 
 /**

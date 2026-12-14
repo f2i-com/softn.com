@@ -1,7 +1,7 @@
 /**
- * Where the three SoftN apps live, as seen from this page.
+ * Where the SoftN apps live, as seen from this page.
  *
- * A deployed softn.com serves all four builds from one origin — the site at `/`
+ * A deployed softn.com serves all builds from one origin — the site at `/`
  * and each app under its own directory — so the defaults are plain paths and no
  * configuration is needed. `npm run dev` provides those same paths through the
  * site's proxy; a standalone `npm run dev:site` falls back to the apps' direct
@@ -19,6 +19,7 @@ function resolve(configured: string | undefined, devUrl: string, prodPath: strin
 export const WEB_URL = resolve(import.meta.env.VITE_WEB_URL, 'http://localhost:1420', '/web');
 export const BUILDER_URL = resolve(import.meta.env.VITE_BUILDER_URL, 'http://localhost:1422', '/builder');
 export const STUDIO_URL = resolve(import.meta.env.VITE_STUDIO_URL, 'http://localhost:1423', '/studio');
+export const GAME_URL = resolve(import.meta.env.VITE_GAME_URL, 'http://localhost:1425/game', '/game');
 
 /**
  * The same app as a link target.
@@ -29,6 +30,7 @@ export const STUDIO_URL = resolve(import.meta.env.VITE_STUDIO_URL, 'http://local
 export const WEB_HREF = `${WEB_URL}/`;
 export const BUILDER_HREF = `${BUILDER_URL}/`;
 export const STUDIO_HREF = `${STUDIO_URL}/`;
+export const GAME_HREF = `${GAME_URL}/`;
 
 export const REPO_URL = 'https://github.com/f2i-com/softn.com';
 export const ZIPP_URL = 'https://github.com/f2i-com/zipp.org';

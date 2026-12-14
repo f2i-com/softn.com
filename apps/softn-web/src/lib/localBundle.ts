@@ -1,16 +1,17 @@
-import { MAX_ZIP_INPUT_BYTES } from '@softn/core/web-host';
+import { gameProject, readPlayerFile } from '../../../shared/playerFile';
+export { LOCAL_APP_ACCEPT, isLocalApp } from '../../../shared/playerFile';
 
-/** Check before allocating: ZIP validation cannot protect the initial file read. */
+export function localArchiveName(name: string): string {
+  return name.replace(gameProject, '.softn');
+}
+
 export async function readLocalBundle(file: File): Promise<Uint8Array> {
-  if (!/\.(?:softn|zip)$/i.test(file.name)) {
-    throw new Error('Choose a .softn or .zip app file to open it in the runtime.');
-  }
-  if (file.size > MAX_ZIP_INPUT_BYTES) {
-    throw new Error(`This app is too large to open. Choose an archive of ${MAX_ZIP_INPUT_BYTES / 1024 / 1024} MB or less.`);
-  }
-  try {
-    return new Uint8Array(await file.arrayBuffer());
-  } catch {
-    throw new Error(`“${file.name}” could not be read. Try selecting the file again or copying it to a local folder first.`);
-  }
+  return localBundleBytes(file.name, await readPlayerFile(file));
+}
+
+/** Site handoffs carry original files. Editor handoffs are already archives. */
+export async function localBundleBytes(fileName: string, bytes: Uint8Array): Promise<Uint8Array> {
+  if (!gameProject.test(fileName)) return bytes;
+  const { packGameProject } = await import('./gameProject');
+  return packGameProject(bytes);
 }

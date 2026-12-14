@@ -358,18 +358,40 @@ export function Popover({
       document.removeEventListener('keydown', onKey);
     };
   }, [open, onClose, opener]);
-  // Measured once it is in the page and before it is painted, so it is never
-  // seen on the wrong side.
+  // Resizing can move the button to another row while the menu is open.
+  // Limit the list to the space on its side of the button, clear of the sticky bar.
   useLayoutEffect(() => {
     if (!open) {
       setSide(align);
       return;
     }
-    const box = ref.current?.getBoundingClientRect();
-    if (!box) return;
-    if (box.left < 0) setSide('left');
-    else if (box.right > document.documentElement.clientWidth) setSide('right');
-  }, [open, align]);
+    const menu = ref.current;
+    if (!menu) return;
+    const fit = () => {
+      menu.style.transform = '';
+      const box = menu.getBoundingClientRect();
+      const width = document.documentElement.clientWidth || window.innerWidth;
+      const gutter = 8;
+      const anchor = opener?.current?.getBoundingClientRect();
+      // When neither side fits, keep the current side and shift into view.
+      if (box.left < gutter && side === 'right') setSide('left');
+      else if (box.right > width - gutter && side === 'left' && anchor && anchor.right - box.width >= gutter) setSide('right');
+      const shift = Math.min(width - gutter - box.right, Math.max(0, gutter - box.left));
+      if (shift) menu.style.transform = `translateX(${shift}px)`;
+      if (!anchor) return;
+      const header = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      const above = anchor.top - header - gutter * 2;
+      const below = window.innerHeight - anchor.bottom - gutter * 2;
+      const up = below < menu.scrollHeight + 2 && above > below;
+      menu.style.top = up ? 'auto' : '';
+      menu.style.bottom = up ? 'calc(100% + 6px)' : '';
+      menu.style.maxHeight = `${Math.max(80, Math.floor(up ? above : below))}px`;
+      menu.style.overflowY = 'auto';
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [open, align, side, opener]);
   if (!open) return null;
   return (
     <div className={`popover popover-${side}`} ref={ref} role="group" aria-label={label}>

@@ -66,6 +66,15 @@ describe('Dashboard recent projects', () => {
     }
   });
 
+  it('opens the game brief on a first visit without requiring a model or changing provider setup', () => {
+    const onNewProject = vi.fn();
+    const onSkip = vi.fn();
+    mount({ onNewProject, onCreateStarter: vi.fn(), ai: { gate: true, onSkip } });
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Start a new game"]')!.click());
+    expect(onNewProject).toHaveBeenCalledWith('game');
+    expect(onSkip).not.toHaveBeenCalled();
+  });
+
   it('can import and retry a project on first visit without AI setup', async () => {
     const onImportProject = vi.fn().mockResolvedValueOnce({ ok: false, message: 'Invalid project' }).mockResolvedValueOnce({ ok: true });
     const onSkip = vi.fn();

@@ -36,7 +36,7 @@ import { useHistoryStore } from '../stores/historyStore';
 import { useSchemaStore } from '../stores/schemaStore';
 import { ensureFieldIds } from './schemaFields';
 import { useFilesStore } from '../stores/filesStore';
-import { fetchSameOriginBundle, isAbort } from '@softn/editor-shared/remoteOpen';
+import { editorHandoff, fetchSameOriginBundle, isAbort, type EditorBundle } from '@softn/editor-shared/remoteOpen';
 import { classifyAsset, readPythonPackages } from '@softn/core/authoring';
 import { loadBundle, type LoadedBundle } from './bundleLoader';
 import { base64ToBytes, bytesToBase64 } from './base64';
@@ -821,7 +821,7 @@ export async function exportQuarantinedSession(shown: Pick<QuarantinedSession, '
 
 export type StartupAction =
   /** `view`: the link's `&view=` (a starter opens on its running preview), else the bundle's own. */
-  | { kind: 'remote-open'; url: URL; view?: ViewMode }
+  | { kind: 'remote-open'; url: EditorBundle; view?: ViewMode }
   | { kind: 'restore-prompt'; raw: string }
   | { kind: 'nothing' }
   | { kind: 'refused-link'; message: string }
@@ -861,10 +861,13 @@ export function startupAction(location: Location, history: History, storedSessio
   if (open !== null) {
     const asked = params.get('view');
     const view = VIEW_MODES.find((mode) => mode === asked);
+    const local = editorHandoff(location.search, 'builder');
+    if (local) params.delete('handoff');
     params.delete('open');
     params.delete('view');
     const rest = params.toString();
     history.replaceState(history.state, '', location.pathname + (rest ? `?${rest}` : '') + (location.hash || ''));
+    if (local) return { kind: 'remote-open', url: local, view: view ?? 'preview' };
     let url: URL | null = null;
     try {
       url = new URL(open, location.origin);
@@ -1117,7 +1120,7 @@ export interface RemoteOpenDeps {
  * an open or a restore is dropped whether or not the fetch honoured the
  * signal. An abort — ours, from a superseding action or unmount — is quiet.
  */
-export async function openRemoteBundle(url: URL, signal: AbortSignal, deps: RemoteOpenDeps = {}): Promise<RemoteOpenOutcome> {
+export async function openRemoteBundle(url: EditorBundle, signal: AbortSignal, deps: RemoteOpenDeps = {}): Promise<RemoteOpenOutcome> {
   const confirmReplace = deps.confirmReplace
     ?? ((message: string) => askConfirm(message, { title: 'Unsaved changes', confirmLabel: 'Discard and open', danger: true }));
   const load = deps.load ?? loadBundle;

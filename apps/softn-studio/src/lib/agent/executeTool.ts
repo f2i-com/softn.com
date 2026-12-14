@@ -25,7 +25,8 @@ import { lineDiff, type LineDiff } from './diff';
 import { lookupComponents, readDocs } from './knowledge';
 import type { AgentToolCall, CheckReport, PlanItem } from './types';
 import type { LoadedXdbBindings } from '@softn/container';
-import { isLogicPath, isPagePath, projectContainerMode } from '../sourceKinds';
+import { hasGameFiles, isLogicPath, isPagePath, projectContainerMode } from '../sourceKinds';
+import { agentToolsForMode } from './tools';
 import { SEARCH_DEADLINE_MS, searchProject } from './searchLines';
 import {
   runSqliteExecute,
@@ -53,7 +54,7 @@ export interface ToolContext {
 export type ToolControl =
   | { kind: 'plan'; items: PlanItem[] }
   | { kind: 'ask'; question: string }
-  | { kind: 'finish'; summary: string };
+  | { kind: 'finish'; summary: string; preparePlayer?: boolean };
 
 export interface ToolOutcome {
   content: string;
@@ -270,12 +271,87 @@ function inLineEndingsOf(content: string, text: string): string {
   return content.includes('\r\n') ? text.replace(/\r?\n/g, '\r\n') : text.replace(/\r\n/g, '\n');
 }
 
+// Scene summaries are only a basis for structured edits, never authority for
+// generic write_file. Include streamed cells and editor metadata in the check.
+const inspectedGames = new WeakMap<SuppliedFiles, Map<string, number>>();
+function gameVersions(files: Map<string, VFSFile>) {
+  const versions = new Map<string, number>();
+  for (const [path, file] of files) {
+    if (['scene.json', 'studio-render.json', 'studio-edit.json'].includes(path) || path.startsWith('world/')) versions.set(path, file.version);
+  }
+  return versions;
+}
+
+async function gameTool(call: AgentToolCall, files: Map<string, VFSFile>, ctx: ToolContext): Promise<ToolOutcome> {
+  const subject = 'Game Studio';
+  const { brief } = useWorkspaceStore.getState();
+  if (projectContainerMode(files, brief) !== 'web') return fail(subject, 'Game Studio requires a v2 Web Container.');
+  try {
+    const game = await import('./gameTools');
+    if (ctx.isCurrent?.() === false || files !== useVFSStore.getState().files) return fail(subject, 'The run stopped or the project changed. Inspect the current project again.');
+    const versions = gameVersions(files);
+    if (call.name === 'inspect_game') {
+      const content = game.inspectGame(files, call.input);
+      inspectedGames.set(ctx.seen, versions);
+      return { subject, content, isError: false };
+    }
+    const creating = call.name === 'create_game';
+    if (!creating) {
+      const seen = inspectedGames.get(ctx.seen);
+      if (!seen || seen.size !== versions.size || [...versions].some(([path, version]) => seen.get(path) !== version)) {
+        return fail(subject, 'Call inspect_game before editing. The scene is new or changed since the last inspection.');
+      }
+    }
+    const { project, records } = creating
+      ? game.createGamePlan(call.input, files, brief, ctx.blueprint)
+      : game.editGamePlan(call.input, files);
+    if (!records.length) return { subject, content: 'The game already matches these settings.', isError: false };
+    const diff: LineDiff[] = [];
+    const read: string[] = [];
+    for (const { path, content, op } of records) {
+      const target = resolveWritable(path, files, true);
+      if (!target.ok) return fail(subject, target.reason);
+      const current = files.get(path);
+      if (target.path !== path || (current && typeof current.content !== 'string') || (op !== 'delete' && typeof content !== 'string')) {
+        return fail(subject, 'Game tools can only change canonical text files.');
+      }
+      if (!creating && !versions.has(path) && !/^world\/-?\d+_-?\d+\.json$/.test(path)
+        && !['studio-render.json', 'studio-edit.json', 'manifest.json', 'backend/index.js', 'backend/index.ts', 'backend/schema.sql'].includes(path)) {
+        return fail(subject, 'This edit would also change ' + path + '. Use the Game Studio editor for this operation.');
+      }
+      if (creating || !versions.has(path)) {
+        const refusal = checkWrite(path, ctx.seen, current, creating ? 'replace' : 'edit');
+        if (refusal) read.push(path);
+      }
+      // Keep generated code and large imported meshes out of the chat timeline.
+      const before = typeof current?.content === 'string' ? current.content : null;
+      if (path !== 'sdk.js' && (before?.length ?? 0) + (content?.length ?? 0) <= MAX_READ_CHARS) {
+        diff.push(lineDiff(path, before, typeof content === 'string' ? content : null));
+      }
+    }
+    if (read.length) return fail(subject, 'Call read_file on these files first, then retry with the current versions: ' + read.join(', '));
+    const transactionId = commit(records, ctx, [], files);
+    inspectedGames.set(ctx.seen, gameVersions(useVFSStore.getState().files));
+    return {
+      subject: project.name, changed: true, transactionId, diff, isError: false,
+      content: (creating ? 'Created ' : 'Updated ') + project.name + ' in ' + records.map(({ path }) => path).join(', ') + '.\n'
+        + (creating ? game.describeGame(project) : project.nodes.length + ' objects. Use inspect_game for the current scene.'),
+    };
+  } catch (error) {
+    return fail(subject, error instanceof Error ? error.message : String(error));
+  }
+}
+
 export async function executeTool(call: AgentToolCall, ctx: ToolContext): Promise<ToolOutcome> {
   const input = call.input;
   if (call.parseError) return fail(call.name, call.parseError);
   const files = useVFSStore.getState().files;
 
   switch (call.name) {
+    case 'create_game':
+    case 'inspect_game':
+    case 'edit_game':
+      return gameTool(call, files, ctx);
     case 'design_database': {
       const subject = str(input, 'name') ?? 'database';
       try {
@@ -334,6 +410,7 @@ export async function executeTool(call: AgentToolCall, ctx: ToolContext): Promis
       const found = resolveExisting(str(input, 'path'), files);
       if (!found.ok) return fail(str(input, 'path') ?? '', found.reason);
       const { path, file } = found;
+      if (path === 'sdk.js' && hasGameFiles(files)) return fail(path, 'Game Studio generates sdk.js. Use inspect_game and read the game.js or game.ts hooks instead.');
       if (typeof file.content !== 'string') {
         return { content: `${path} is a binary file (${classifyAsset(path).mime}, ${sizeOf(file)}). Its bytes are not text; reference it by path.`, isError: false, subject: path };
       }
@@ -402,6 +479,7 @@ export async function executeTool(call: AgentToolCall, ctx: ToolContext): Promis
       const prefix = fromRoot(str(input, 'path_prefix') ?? '');
       const searched: Array<[string, string]> = [];
       for (const [path, file] of [...files].sort(([a], [b]) => a.localeCompare(b))) {
+        if (path === 'sdk.js' && hasGameFiles(files)) continue;
         if (isPrivatePath(path) || !path.startsWith(prefix) || typeof file.content !== 'string') continue;
         searched.push([path, file.content]);
       }
@@ -560,8 +638,21 @@ export async function executeTool(call: AgentToolCall, ctx: ToolContext): Promis
     }
 
     case 'inspect_preview': {
-      const result = await ctx.env.inspectPreview(files, str(input, 'page'));
-      return { content: result.text, isError: !result.ok, subject: str(input, 'page') ?? 'main page' };
+      let test;
+      if (input.holdKey !== undefined || input.holdMs !== undefined) {
+        if (!hasGameFiles(files)) return fail('Game Studio', 'Control checks require a Game Studio project.');
+        const key = str(input, 'holdKey')?.toLowerCase();
+        if (!key || !['w', 'a', 's', 'd', 'space'].includes(key)) return fail('Game Studio', 'Use holdKey w, a, s, d or space.');
+        const duration = input.holdMs === undefined ? 2500 : input.holdMs;
+        const ms = typeof duration === 'string' && /^\d+$/.test(duration) ? Number(duration) : duration;
+        if (typeof ms !== 'number' || !Number.isInteger(ms) || ms < 100 || ms > 5000) {
+          return fail('Game Studio', 'Use an integer holdMs from 100 to 5000.');
+        }
+        test = { key, ms };
+      }
+      const page = str(input, 'page');
+      const result = await ctx.env.inspectPreview(files, page, test);
+      return { content: result.text, isError: !result.ok, subject: test ? `Hold ${test.key.toUpperCase()} · ${test.ms} ms` : page ?? 'main page' };
     }
 
     case 'run_app_function': {
@@ -623,10 +714,16 @@ export async function executeTool(call: AgentToolCall, ctx: ToolContext): Promis
 
     case 'finish': {
       const summary = str(input, 'summary')?.trim() || 'Done.';
+      if (input.preparePlayer === true || input.preparePlayer === 'true') {
+        if (!hasGameFiles(files)) return fail('Game Studio', 'preparePlayer requires a Game Studio game.');
+        return { content: 'Finished.', isError: false, subject: '', control: { kind: 'finish', summary, preparePlayer: true } };
+      }
       return { content: 'Finished.', isError: false, subject: '', control: { kind: 'finish', summary } };
     }
 
-    default:
-      return fail(call.name, `There is no tool called ${call.name}. The tools are: list_files, read_file, search_files, design_database, sqlite_list_databases, sqlite_schema, sqlite_query, sqlite_execute, write_file, edit_file, delete_file, rename_file, check_app, inspect_preview, run_app_function, lookup_components, read_docs, update_plan, ask_user, finish.`);
+    default: {
+      const mode = projectContainerMode(files, useWorkspaceStore.getState().brief);
+      return fail(call.name, `There is no tool called ${call.name}. The tools are: ${agentToolsForMode(mode).map((tool) => tool.name).join(', ')}.`);
+    }
   }
 }

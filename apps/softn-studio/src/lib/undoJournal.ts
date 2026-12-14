@@ -263,7 +263,7 @@ export function readPersistedJournal(value: unknown): UndoEntry[] {
 /** Why a transaction cannot be put back, in words for the timeline. Null when it can. */
 export function undoUnavailableReason(entries: UndoEntry[], transactionId: string): string | null {
   const entry = entries.find((e) => e.id === transactionId);
-  if (!entry) return "Can't be undone from here: no undo data was saved for this change (the project was saved by an earlier Studio, or the change was undone already).";
+  if (!entry) return "Can't be undone from here: no undo data was saved for this change (the project was saved by an earlier version of Agent, or the change was undone already).";
   if (entry.lost === 'binary') return "Can't be undone after a reload: it changed a binary file, and binary contents aren't kept for undo.";
   if (entry.lost === 'too-large') return "Can't be undone after a reload: the change was too large to keep undo data for.";
   if (entry.lost === 'trimmed') return "Can't be undone any more: only the newest changes keep their undo data, and this one is older.";

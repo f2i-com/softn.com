@@ -1,0 +1,14 @@
+.modifiers small { background: var(--field); border-radius: 4px; padding: 2px 6px; color: var(--muted) }
+.modifiers .actions select { width: 60% }
+.modifiers .actions button { font-size: 12px; padding: 0 6px }
+.modifier-list { background: var(--field); border: 1px solid var(--track); border-radius: 6px; overflow: hidden }
+.modifier-row { display: flex; align-items: center; padding: 2px; gap: 1px }
+.modifier-row[data-active=true] { background: var(--tint) }
+.modifier-row button { width: 26px; height: 26px; padding: 0; color: var(--muted) }
+.modifier-row button svg { width: 14px; height: 14px }
+.modifier-row .modifier-name { flex: 1; justify-content: start; font-size: 12px; padding-left: 3px }
+.modifier-check { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; cursor: pointer }
+.modifier-check input { accent-color: var(--accent); margin: 0 }
+.modifiers .field button { padding: 0; flex: 1; background: var(--field) }
+.modifiers .field button[aria-pressed=true] { background: var(--tint) }
+.modifiers .field select { flex: 1; min-width: 0 }

@@ -1,0 +1,96 @@
+.library.timeline-active { height: clamp(184px, 22vh, 230px); max-height: 46% }
+.library.timeline-active:has(.timeline-imported) { height: 156px }
+.timeline {
+  display: flex; flex-direction: column; flex: 1; min-height: 0; container-type: inline-size;
+  user-select: none; border-top: 1px solid var(--border); background: #15181e;
+}
+.timeline-scroll { flex: 1; min-height: 0; overflow: auto; scroll-padding-top: 33px }
+.timeline-track {
+  display: grid; grid-template-columns: 140px minmax(0, 1fr); height: 27px;
+  border-bottom: 1px solid #282c35;
+}
+.timeline-head { position: sticky; top: 0; z-index: 2; height: 33px; background: var(--field) }
+.timeline-controls, .timeline-bone { display: flex; align-items: center; border-right: 1px solid var(--border) }
+.timeline-controls { padding-left: 6px; gap: 2px }
+.timeline-controls button { width: 26px; height: 26px; padding: 0; flex-shrink: 0 }
+.timeline-controls button svg, .timeline-bone svg { width: 14px; height: 14px; flex-shrink: 0 }
+.timeline-controls output { margin: 0 auto; color: var(--accent); font: 11px var(--mono) }
+.timeline-lane {
+  position: relative; margin-inline: 14px; touch-action: none; cursor: ew-resize;
+  background: linear-gradient(to right, var(--border) 1px, transparent 1px) 0 0 / 12.5% 100%;
+}
+.timeline-lane::after {
+  content: ''; position: absolute; left: var(--cursor); top: 0; bottom: -1px; width: 1px;
+  pointer-events: none; background: var(--accent);
+}
+.timeline-ruler {
+  background: linear-gradient(to right, var(--dim) 1px, transparent 1px) 0 100% / 12.5% 8px repeat-x,
+              linear-gradient(to right, var(--track) 1px, transparent 1px) 0 100% / 3.125% 4px repeat-x;
+}
+.timeline-ruler::after { top: 22px }
+.timeline-ruler:focus-visible { outline: 1px solid var(--accent) }
+.timeline-ruler[aria-disabled=true] { opacity: .5; cursor: default }
+.timeline-ruler span {
+  position: absolute; top: 5px; transform: translateX(-50%); font: 10px var(--mono);
+  color: var(--muted); pointer-events: none;
+}
+.timeline-ruler span:first-child { transform: none }
+.timeline-ruler span:last-of-type { transform: translateX(-100%) }
+.timeline-ruler i {
+  position: absolute; bottom: 0; left: var(--cursor); transform: translateX(-5px);
+  width: 11px; height: 10px; background: var(--accent);
+  clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%);
+}
+.timeline-bone {
+  gap: 8px; height: 100%; border-radius: 0; padding: 0 12px; justify-content: start;
+  font-size: 12px; background: var(--shell);
+}
+.timeline-bone span, .timeline-clip { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.timeline-track.current { background: #1b292b }
+.timeline-track.current .timeline-bone { background: var(--tint); box-shadow: inset 2px 0 var(--accent) }
+.timeline-key {
+  position: absolute; z-index: 1; top: 50%; transform: translate(-50%, -50%); touch-action: none;
+  width: 20px; height: 23px; padding: 0; cursor: grab; color: #f9c880;
+}
+.timeline-key:active { cursor: grabbing }
+.timeline-weight .timeline-lane > svg { position: absolute; inset: 20% 0; width: 100%; height: 60%; color: #9d9fff }
+.timeline-weight .timeline-lane > button {
+  position: absolute; transform: translate(-50%, -50%); width: 6px; height: 6px; padding: 0;
+  border-radius: 50%; background: #b0b7ff;
+}
+.timeline-weight .timeline-lane > button:hover { background: white; outline: 3px solid var(--tint) }
+.timeline-key svg { width: 12px; height: 12px; filter: drop-shadow(0 1px 1px #181b21) }
+.timeline-imported { height: 44px }
+.timeline-clip {
+  margin-top: 7px; height: 29px; font: 11px/27px var(--mono); color: #a6bffa;
+  padding-inline: 12px; border: 1px solid #546797; border-radius: 4px; background: #2b3854;
+}
+.timeline-note {
+  border-top: 1px solid var(--border); padding: 6px 12px; color: var(--muted);
+  font-size: 11px; background: var(--shell); text-align: center;
+}
+.timeline-note svg { vertical-align: -1px; margin-right: 6px; width: 10px; height: 10px; color: #f9c880 }
+.timeline-note strong { color: var(--text); font-weight: 500 }
+@container (max-width: 660px) {
+  .timeline-ruler span:nth-child(even) { display: none }
+}
+@container (max-width: 445px) {
+  .timeline-ruler span:nth-child(4n+3) { display: none }
+  .timeline-track { grid-template-columns: 120px minmax(0, 1fr) }
+  .timeline-controls { padding-left: 2px; gap: 0 }
+  .timeline-bone { padding-inline: 8px }
+  .timeline-clip { padding-inline: 6px }
+}
+@media (max-width: 500px) {
+  .library.timeline-active { height: 205px }
+}
+@media (max-width: 380px) {
+  .library .bar button[aria-pressed], .library .bar .import { padding-inline: 6px }
+}
+@media (max-height: 670px) {
+  .library.timeline-active { height: 156px }
+}
+@media (max-height: 500px) {
+  .timeline-note { display: none }
+  .library.timeline-active .bar { min-height: 33px }
+}

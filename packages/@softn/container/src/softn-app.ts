@@ -12,6 +12,7 @@
 import { inspectDeclaration, type Capability } from '@softn/bundle-format/capabilities';
 import { MAX_ZIP_INPUT_BYTES, openBundleArchive, sha256Hex, validateBundleBytes } from '@softn/bundle-format';
 import { base64ToBytes, bytesToBase64, ContainerArchive, VIRTUAL_ORIGIN } from './archive';
+import { openStudioLevel, type StudioPage } from './studio-levels';
 import { bytesWithin } from './capped-body';
 import { HostAudioController, type AudioPlayOptions, type AudioStreamBlock, type AudioStreamOpenOptions, type AudioStreamUpdateOptions } from './audio-host';
 import { buildBackendRoutingConfig, matchBackendTarget, RemoteBackendTransport } from './backend-transport';
@@ -2172,7 +2173,12 @@ export async function mountSoftNContainer(
     },
   });
 
+  const studioRoot=archive;
+  let levelArchive:ContainerArchive|undefined;
+  let pendingLevel:{controller:AbortController;remote:boolean}|undefined;
   const teardownPage = () => {
+    pendingLevel?.controller.abort();
+    pendingLevel=undefined;
     audioHost.silence();
     clearRaf();
     clearInitWatchdog();
@@ -2224,6 +2230,8 @@ export async function mountSoftNContainer(
     threeHost = null;
     threeHostPromise = null;
     archive.clearRuntimeBlobs();
+    levelArchive?.dispose();
+    levelArchive=undefined;
     viewportResizeObserver?.disconnect();
     viewportResizeObserver = null;
     hostFontStyleEl?.remove();
@@ -2916,19 +2924,21 @@ export async function mountSoftNContainer(
   // An app can follow a link while its first worker is still starting. Its caller
   // should wait for the replacement page, even when the original worker never replies.
   let pendingPage: ((replacement?: Promise<void>) => void) | undefined;
-  const mountPage = (pagePath: string, overrideHtml?: string, virtualUrlPath?: string): Promise<void> => {
+  const mountPage = (pagePath: string, overrideHtml?: string, virtualUrlPath?: string, level?:StudioPage): Promise<void> => {
     const previous = pendingPage;
     pendingPage = undefined;
-    const next = loadPage(pagePath, overrideHtml, virtualUrlPath);
+    const next = loadPage(pagePath, overrideHtml, virtualUrlPath,level);
     previous?.(next);
     return next;
   };
 
-  const loadPage = async (pagePath: string, overrideHtml?: string, virtualUrlPath?: string): Promise<void> => {
+  const loadPage = async (pagePath: string, overrideHtml?: string, virtualUrlPath?: string, level?:StudioPage): Promise<void> => {
     // A mount the element no longer shows draws nothing: the root is the newer mount's.
     if (disposed || !owns()) return;
     currentPageEntryPath = pagePath;
     teardownPage();
+    const archive=level?.archive ?? studioRoot;
+    if(archive!==studioRoot)levelArchive=archive;
     // The page before, and the bars that were about it (preserving persistent virtual-nav bar).
     pageRoot.replaceChildren();
     for (const bar of Array.from(frameEl.children)) if (bar !== boxEl && bar !== navEl) bar.remove();
@@ -3689,7 +3699,11 @@ export async function mountSoftNContainer(
       return;
     }
 
-    const { textFiles, binaryFiles } = (cachedWorkerVfs ??= archive.exportWorkerVfs());
+    // The home file map is reusable. A child owns its files until page
+    // teardown; its arrival is already present in that archive.
+    const files=levelArchive ? archive.exportWorkerVfs() : (cachedWorkerVfs ??= archive.exportWorkerVfs());
+    const binaryFiles=files.binaryFiles;
+    const textFiles=level && !levelArchive ? {...files.textFiles,'studio-levels.json':level.arrival} : files.textFiles;
     activeTier = selectEngineTier(prepared.scripts, textFiles, archive.manifest.pythonPackages);
 
     // Boot Worker (or inline session when `isolation: 'inline'` or `Worker` is absent in JSDOM)
@@ -4651,6 +4665,40 @@ export async function mountSoftNContainer(
               const aargs = Array.isArray(msg.payload?.args) ? msg.payload.args : [];
               void (async () => {
                 switch (aop) {
+                  case 'studio_level': {
+                    if(nested || disposed || !owns() || currentPatcher!==patcher || pendingLevel)
+                      throw new Error('Level change is unavailable.');
+                    const controller=new AbortController();
+                    const request={controller,remote:false};
+                    pendingLevel=request;
+                    const timer=setTimeout(()=>controller.abort(),20000);
+                    try {
+                      const level=await openStudioLevel(studioRoot,aargs[0],aargs[1],{
+                        permissions,granted:()=>grantedCaps.has('net'),signal:controller.signal,netFetchHandler:options.netFetchHandler,
+                        onRemote:()=>{request.remote=true;},
+                      });
+                      if(disposed || !owns() || currentPatcher!==patcher || controller.signal.aborted) {
+                        if(level.archive!==studioRoot)level.archive.dispose();
+                        throw new Error('Level change cancelled.');
+                      }
+                      const transition=++navSeq;
+                      if(aargs[0]==='home' && aargs[2]===true)level.arrival=JSON.stringify({...JSON.parse(level.arrival),failed:true});
+                      try {
+                        await mountPage('index.html',undefined,undefined,level);
+                      } catch(error) {
+                        // The old worker cannot receive a reply after page teardown. If the
+                        // child failed to boot, restore the home page with the same player.
+                        if(disposed || !owns() || transition!==navSeq || level.archive===studioRoot)throw error;
+                        options.onConsole?.('warn','Returning home after level startup failed: '+String(error));
+                        const arrival=JSON.stringify({...JSON.parse(level.arrival),id:'home',failed:true});
+                        await mountPage('index.html',undefined,undefined,{archive:studioRoot,arrival});
+                      }
+                      return true;
+                    } finally {
+                      clearTimeout(timer);
+                      if(pendingLevel===request)pendingLevel=undefined;
+                    }
+                  }
                   case 'preview_mount': {
                     if (disposed || !owns() || currentPatcher !== patcher) {
                       throw new Error('Container disposed');
@@ -5104,7 +5152,7 @@ export async function mountSoftNContainer(
             } catch {
               // Console unavailable
             }
-            options.onError?.(err);
+            if(!(level && level.archive!==studioRoot && !settledReady && msg.fatal))options.onError?.(err);
             if (!settledReady && msg.fatal) {
               clearInitWatchdog();
               settledReady = true;
@@ -5362,6 +5410,7 @@ export async function mountSoftNContainer(
   abortHook = disposeContainer;
 
   const setGranted = (caps: Capability[]): void => {
+    if(grantedCaps.has('net') && !caps.includes('net') && pendingLevel?.remote)pendingLevel.controller.abort();
     grantedCaps = new Set(caps.filter((cap) => allowedCaps.has(cap)));
     for (const bar of Array.from(frameEl.children)) {
       if (bar.hasAttribute('data-softn-container-consent')) bar.remove();

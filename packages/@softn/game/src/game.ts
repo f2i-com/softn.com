@@ -1,0 +1,400 @@
+import { levelState, type LevelSession, type PlayerStats } from './levels';
+import { AdaptiveResolution } from './resolution';
+import { createRenderer, disposeGameRenderer, frameCamera, GameScene, movementYaw, renderGameFrame } from './scene';
+import { validateProject, type GameNode, type GameProject, type Vec3 } from './project';
+import { PhysicsWorld, type PhysicsContact, type SpatialStats } from './physics';
+import type { InstanceStats } from './instancing';
+import type { WorldStats } from './scene';
+import type { WorldLoader } from './streaming';
+import { createGraphHooks, type LogicDebugger } from './graph';
+import { NavigationWorld } from './navigation';
+import type { MotionEvent } from './motion';
+
+export interface FrameTiming extends InstanceStats {
+  renderer:'webgpu'|'webgl2';
+  fallback?:string;
+  world:WorldStats;
+  landscape:GameScene['landscapeStats'];
+  animation:GameScene['animationStats'];
+  particles:number;
+  /** One-way cloth meshes currently simulated by the WebGPU worker. */
+  gpuCloth:number;
+  spatial:SpatialStats;
+  /** Wall time since the previous presentation request. All times are milliseconds. */
+  interval:number;
+  /** Entire game update including physics and callbacks. */
+  update:number;
+  physics:number;
+  /** Time spent issuing rendering commands. GPU work may finish later. */
+  submit:number;
+  scale:number;
+  quality:'performance'|'full';
+  /** The worker could reuse the last image because nothing visible changed. */
+  reused:boolean;
+}
+
+export interface GameHooks {
+  /** Studio supplies a ZIPP session automatically. Native SDK hosts may provide their own router. */
+  session?:LevelSession;
+  /** Optional loader for the indexed cells of an exported world. */
+  loadWorldCell?:WorldLoader;
+  frameTiming?(timing:FrameTiming):void;
+  debugger?: LogicDebugger;
+  start?(game: Game): void;
+  update?(game: Game, delta: number): void;
+  collect?(game: Game, pickup: GameNode): void;
+  win?(game: Game): void;
+  contact?(game: Game, event: PhysicsContact): void;
+  motionEvent?(game:Game, event:MotionEvent):void;
+}
+
+/** A deterministic step API. Game state lives outside the editable document. */
+export class Game extends GameScene {
+  readonly keys = new Set<string>();
+  private readonly unsampled=new Set<string>();
+  private readonly tapReleases=new Set<string>();
+
+  /** Deliver even a complete press/release between animation frames once. */
+  setKey(key:string,pressed:boolean) {
+    if(pressed){
+      this.tapReleases.delete(key);
+      if(!this.keys.has(key))this.unsampled.add(key);
+      this.keys.add(key);
+    }else{
+      if(this.unsampled.has(key))this.tapReleases.add(key);
+      this.keys.delete(key);
+    }
+  }
+  clearInput(){
+    this.keys.clear();
+    this.unsampled.clear();
+    this.tapReleases.clear();
+  }
+  readonly pickups: GameNode[];
+  readonly playerNode?: GameNode;
+  readonly solids: GameNode[];
+  readonly physics: PhysicsWorld;
+  readonly navigation: NavigationWorld;
+  private readonly graph: GameHooks;
+  score = 0;
+  readonly levelId:string;
+  readonly previousLevel?:string;
+  readonly playerId:string;
+  readonly stats:PlayerStats;
+  private readonly arrivalScore:number;
+  private traveling=false;
+  get totalScore(){return this.arrivalScore+this.score;}
+  get loadingLevel(){return this.traveling;}
+  async travel(id:string,patch:PlayerStats={}):Promise<boolean>{
+    if(this.traveling || this.disposed)return false;
+    const session=this.hooks.session;
+    if(!session || id===this.levelId || !(id==='home' || session.levels.some(item=>item.id===id)))return false;
+    this.traveling=true;
+    try {
+      const state=levelState(this.playerId,this.totalScore,{...this.stats,...patch},this.levelId);
+      await session.open(id,state);
+      return true;
+    } catch(error) {
+      if(!this.disposed)session.error?.(String(error));
+      return false;
+    } finally {
+      this.traveling=false;
+    }
+  }
+  time = 0;
+  physicsMs = 0;
+  speed: number;
+  private velocityY = 0;
+  private jumpHeight = 0;
+  private ended = false;
+
+  constructor(readonly project: GameProject, readonly hooks: GameHooks = {}) {
+    super(validateProject(project), undefined, true, hooks.loadWorldCell);
+    const nodes = project.nodes.filter(n => !n.hidden);
+    this.playerNode = nodes.find(n => n.role === 'player');
+    this.levelId=hooks.session?.id ?? 'home';
+    const state=hooks.session?.state;
+    this.previousLevel=state?.from;
+    this.arrivalScore=state?.totalScore ?? 0;
+    this.stats=Object.assign(Object.create(null),state?.stats);
+    this.playerId=state?.playerId ?? this.playerNode?.id ?? 'player';
+    this.pickups = nodes.filter(n => n.role === 'pickup');
+    this.solids = nodes.filter(n => n.role === 'solid');
+    this.speed = project.speed;
+    this.navigation=new NavigationWorld(project,this.objects);
+    this.graph = createGraphHooks(project.graph, hooks.debugger);
+    for (const driver of this.ragdolls.values()) driver.reset();
+    this.physics = new PhysicsWorld(project, this.objects, event => {
+      if (this.disposed) return;
+      this.hooks.contact?.(this, event);
+      if (!this.disposed) this.graph.contact?.(this, event);
+    });
+    this.recordRagdolls();
+  }
+
+  get player() { return this.playerNode && this.objects.get(this.playerNode.id); }
+  get won() { return this.pickups.length > 0 && this.score === this.pickups.length; }
+  get disposed() { return this.ended; }
+
+  override dispose() {
+    if (this.ended) return;
+    this.ended = true;
+    this.hooks.debugger?.reset();
+    this.clearInput();
+    this.physics.dispose();
+    super.dispose();
+  }
+
+  restart() {
+    if (this.disposed || this.traveling) return;
+    this.hooks.debugger?.reset();
+    this.clearInput();
+    this.speed = this.project.speed;
+    this.score = this.time = this.velocityY = this.jumpHeight = 0;
+    this.resetTransforms();
+    for (const driver of this.ragdolls.values()) driver.reset();
+    this.physics.reset();
+    this.navigation.reset();
+    this.resetEffects();
+    this.recordRagdolls();
+    this.hooks.start?.(this);
+    if (!this.disposed) this.graph.start?.(this);
+    if (!this.disposed) this.updateWorld();
+  }
+
+  /** Blend a skin between animation (0) and physical bodies (1). Fades use simulation seconds. */
+  setRagdoll(id: string, weight: number, fadeSeconds = 0) {
+    return this.ragdolls.get(id)?.set(this.physics,this.time,weight,fadeSeconds,() => this.animationFrames(id)) ?? false;
+  }
+
+  ragdollWeight(id: string) { return this.ragdolls.get(id)?.weight; }
+
+  /** Start from the current posed skeleton, optionally applying a world impulse
+   * to a linked bone. Defaults to the first linked body. */
+  activateRagdoll(id: string, impulse?: Vec3, fadeSeconds = 0, bone?: number) {
+    return this.ragdolls.get(id)?.set(this.physics,this.time,1,fadeSeconds,() => this.animationFrames(id),impulse,bone) ?? false;
+  }
+
+  jump() {
+    if (this.physics.active) return this.physics.jump();
+    if (this.jumpHeight === 0) this.velocityY = 5;
+  }
+
+  step(seconds: number) {
+    if (this.disposed || this.traveling || this.hooks.debugger?.blocked) return;
+    this.unsampled.clear();
+    if(!this.tapReleases.size)return this.advance(seconds);
+    for(const key of this.tapReleases)this.keys.add(key);
+    try{this.advance(seconds);}
+    finally{
+      for(const key of this.tapReleases)this.keys.delete(key);
+      this.tapReleases.clear();
+    }
+  }
+
+  private advance(seconds:number) {
+    const dt = Math.min(0.1, Math.max(0, seconds)) || 0;
+    this.time += dt;
+    for (const driver of this.ragdolls.values()) driver.update(this.time);
+    this.updateMotion(this.time);
+    if (dt>0 && this.hooks.motionEvent) for (const event of this.motionEvents()) {
+      this.hooks.motionEvent(this,event);
+      if (this.disposed) return;
+    }
+    const player = this.player;
+    let vx = 0, vz = 0;
+    if (player && this.playerNode) {
+      const held = (a: string, b: string) => Number(this.keys.has(a) || this.keys.has(b));
+      const x = held('d', 'arrowright') - held('a', 'arrowleft');
+      const z = held('s', 'arrowdown') - held('w', 'arrowup');
+      if (x || z) {
+        const yaw = movementYaw(this.project.camera, this.camera.position);
+        const angle = Math.atan2(x, z) + yaw;
+        player.rotation.y = angle;
+        // Keep hook-driven speeds within the same bounds as project files.
+        const speed = Math.min(30, Math.max(0, this.speed)) || 0;
+        vx = Math.sin(angle) * speed;
+        vz = Math.cos(angle) * speed;
+      }
+      if (!this.physics.active) {
+        const steps = Math.ceil(Math.hypot(vx, vz) * dt / 0.15);
+        for (let i = 0; i < steps; i++) {
+          this.move(vx * dt / steps, vz * dt / steps);
+          // Check intermediate positions too, so long frames cannot skip pickups.
+          if (i + 1 < steps) this.collectPickups();
+          if (this.disposed) return;
+        }
+        this.velocityY -= 12 * dt;
+        this.jumpHeight = Math.max(0, this.jumpHeight + this.velocityY * dt);
+        player.position.y = this.playerNode.position[1] + this.jumpHeight +
+          ((x || z) ? Math.abs(Math.sin(this.time * 11)) * 0.065 : 0);
+      }
+    }
+    this.navigation.step(dt);
+    if (this.physics.active) {
+      const start=this.hooks.frameTiming ? performance.now() : 0;
+      this.physics.step(dt, vx, vz, () => this.collectPickups());
+      if(this.hooks.frameTiming)this.physicsMs=performance.now()-start;
+    }
+    if (this.disposed) return;
+    for (const item of this.pickups) {
+      const object = this.objects.get(item.id)!;
+      if (!object.visible || item.body) continue;
+      object.rotation.y += dt * 2;
+      object.position.y = item.position[1] + Math.sin(this.time * 3 + item.position[0]) * 0.09;
+    }
+    this.collectPickups();
+    if (!this.disposed) this.hooks.update?.(this, dt);
+    if (!this.disposed) this.graph.update?.(this, dt);
+    if (!this.disposed) {
+      this.updateEffects(this.time);
+      this.recordRagdolls();
+    }
+  }
+
+  private recordRagdolls() {
+    for (const [id,driver] of this.ragdolls) if (driver.tracking) {
+      driver.record(this.time,this.animationFrames(id));
+    }
+  }
+
+  private collectPickups() {
+    const player = this.player;
+    if (!player) return;
+    for (const item of this.pickups) {
+      const object = this.objects.get(item.id)!;
+      if (object.visible && (!this.physics.active || Math.abs(player.position.y - object.position.y) < 1.3) &&
+          Math.hypot(player.position.x - object.position.x, player.position.z - object.position.z) < 0.64) {
+        object.visible = false;
+        this.score++;
+        this.hooks.collect?.(this, item);
+        if (!this.disposed) this.graph.collect?.(this, item);
+        if (!this.disposed && this.won) {
+          this.hooks.win?.(this);
+          if (!this.disposed) this.graph.win?.(this);
+        }
+        if (this.disposed) return;
+      }
+    }
+  }
+
+  private move(dx: number, dz: number) {
+    const p = this.player!.position;
+    const free = (x: number, z: number) => this.solids.every(node => {
+      const obj = this.objects.get(node.id)!;
+      const r = 0.25 + 0.4 * Math.max(obj.scale.x, obj.scale.z);
+      return !obj.visible || Math.hypot(x - obj.position.x, z - obj.position.z) >= r;
+    });
+    if (free(p.x + dx, p.z)) p.x += dx;
+    if (free(p.x, p.z + dz)) p.z += dz;
+    const ratio = Math.max(1, Math.hypot(p.x, p.z) / this.project.radius);
+    p.x /= ratio;
+    p.z /= ratio;
+  }
+}
+
+/** Start a keyboard-controlled game on an existing canvas. Call dispose on unmount. */
+export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks: GameHooks = {}) {
+  const game = new Game(project, hooks);
+  let renderer: ReturnType<typeof createRenderer>;
+  let observer: ResizeObserver | undefined;
+  let disposed = false;
+  const resolution=new AdaptiveResolution(project.renderScale);
+  let width=0,height=0;
+  const quality=()=>project.playQuality ?? (resolution.scale<1 ? 'performance' : 'full');
+  const applyResolution=()=>{
+    renderer.setSize(Math.max(1,Math.round(width*resolution.scale)), Math.max(1,Math.round(height*resolution.scale)), false);
+    game.setPlayQuality(quality(),project.playQuality!=='full');
+  };
+  function resize() {
+    if (disposed) return;
+    const w=canvas.clientWidth || window.innerWidth || 800;
+    const h=canvas.clientHeight || window.innerHeight || 600;
+    if(w===width && h===height)return;
+    width=w;height=h;
+    game.camera.aspect = width / height;
+    game.camera.updateProjectionMatrix();
+    frameCamera(game.camera, game.camera.aspect, project.camera);
+    applyResolution();
+  }
+  const down = (e: KeyboardEvent & { targetEditable?: boolean }) => {
+    // SoftN forwards targetEditable even when the event target is the guest window.
+    const target = e.target as HTMLElement | null;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.targetEditable ||
+        target?.isContentEditable || /^(input|textarea|select)$/i.test(target?.tagName ?? '')) return;
+    const key = e.key.toLowerCase();
+    if (key === ' ' && target?.tagName === 'BUTTON') return;
+    if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) e.preventDefault();
+    if (key === ' ' && !e.repeat && !hooks.debugger?.blocked) game.jump();
+    if (key === 'r' && !e.repeat) game.restart();
+    if(!e.repeat)game.setKey(key,true);
+  };
+  const up = (e: KeyboardEvent) => game.setKey(e.key.toLowerCase(),false);
+  const clear = () => game.clearInput();
+  let frame: number | undefined;
+  let last: number | undefined;
+  function tick(now: number) {
+    if (disposed) return;
+    try {
+      // Resolution changes must never reset a script-driven camera.
+      if(last!==undefined && resolution.update(now-last))applyResolution();
+      const trace=hooks.frameTiming;
+      const interval=last===undefined ? 0 : now-last;
+      const begin=trace ? performance.now() : 0;
+      game.physicsMs=0;
+      game.physics.setGPUCloth((renderer as {softnBackend?:string}).softnBackend==='webgpu');
+      game.step(last === undefined ? 0 : (now - last) / 1000);
+      if (game.disposed) return dispose();
+      last = now;
+      const updated=trace ? performance.now() : 0;
+      renderGameFrame(renderer, game.scene, game.camera);
+      const host=renderer as {softnBackend?:'webgpu'|'webgl2';softnFallback?:string};
+      if(trace && interval>0)trace({interval,update:updated-begin,physics:game.physicsMs,
+        renderer:host.softnBackend ?? 'webgl2',fallback:host.softnFallback,
+        submit:performance.now()-updated,scale:resolution.scale,quality:quality(),
+        landscape:game.landscapeStats, animation:game.animationStats,
+        ...game.instanceStats, particles:game.particleCount, gpuCloth:game.physics.gpuClothCount,
+        spatial:game.physics.spatialStats(), world:game.worldStats,
+        reused:(renderer as {softnFrameReused?:boolean}).softnFrameReused===true});
+      if(disposed)return;
+      frame = requestAnimationFrame(tick);
+    } catch (error) {
+      dispose();
+      throw error;
+    }
+  }
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    observer?.disconnect();
+    window.removeEventListener('resize', resize);
+    window.removeEventListener('keydown', down);
+    window.removeEventListener('keyup', up);
+    window.removeEventListener('blur', clear);
+    game.dispose();
+    if (renderer) disposeGameRenderer(renderer);
+  }
+  try {
+    renderer = createRenderer(canvas,!!(project.bloom || project.lens || project.occlusion));
+    if(!project.renderScale && (renderer as {softnSoftware?:boolean}).softnSoftware)resolution.scale=.75;
+    game.scene.userData.softnRetainFrame=true;
+    resize();
+    game.restart();
+    observer = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : undefined;
+    observer?.observe(canvas);
+    window.addEventListener('resize', resize);
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', clear);
+    // The initial archive reads finish before the first visible frame.
+    // Subsequent cell loads run alongside play without stalling input.
+    if (project.streaming && game.worldStats.pending) {
+      void game.worldReady().then(()=>{if(!disposed)frame=requestAnimationFrame(tick);});
+    } else frame = requestAnimationFrame(tick);
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+  return { game, dispose, get renderScale(){return resolution.scale;} };
+}

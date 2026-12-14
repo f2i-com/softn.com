@@ -26,7 +26,9 @@ vi.mock('../src/lib/api', async () => {
 });
 
 import App from '../src/App';
+import { BUILDER_HREF, GAME_HREF, STUDIO_HREF, WEB_HREF } from '../src/lib/appUrls';
 import { HomePage } from '../src/pages/HomePage';
+import { OfflineExamples } from '../src/components/home/OfflineExamples';
 import { DirectoryPage } from '../src/pages/DirectoryPage';
 import { shelfApps, Thumb } from '../src/components/directory/AppCard';
 
@@ -111,7 +113,7 @@ describe('the front page', () => {
     expect(container.querySelector('img')?.getAttribute('src')).toBe('/new.png');
   });
 
-  it('has one bar, and the hero leads to its three places', async () => {
+  it('has one bar and direct paths to the directory, starters, instructions and games', async () => {
     listApps.mockResolvedValue(reply([]));
     window.history.replaceState({}, '', '/');
     act(() => root.render(<App />));
@@ -120,15 +122,55 @@ describe('the front page', () => {
     expect(container.querySelectorAll('nav[aria-label="SoftN"]')).toHaveLength(1);
     expect(container.querySelector('nav[aria-label="On this page"]')).toBeNull();
     const hero = container.querySelector('#top')!;
-    const places = [...hero.querySelectorAll<HTMLAnchorElement>('.hero-cta a')].map((a) => [a.textContent, a.getAttribute('href')]);
+    const places = [...hero.querySelectorAll<HTMLAnchorElement>('.hero-cta a, .hero-tools a[href^="#"]')].map((a) => [a.textContent, a.getAttribute('href')]);
     expect(places).toEqual([
       ['Explore all apps', '/apps'],
       ['Create an app', '#create'],
       ['How it works', '#how'],
+      ['3D games', '#games'],
     ]);
     // Each place the hero names is on the page.
-    expect(container.querySelector('#create')).not.toBeNull();
+    const workspaces = [...container.querySelectorAll<HTMLAnchorElement>('#create .start-tool')];
+    expect(workspaces.map(a => [a.querySelector('strong')?.textContent, a.getAttribute('href')])).toEqual([
+      ['Agent', STUDIO_HREF], ['Builder', BUILDER_HREF], ['Game Studio', GAME_HREF], ['Runtime', WEB_HREF],
+    ]);
+    for (const link of container.querySelectorAll<HTMLAnchorElement>('#create a[href^="#"]')) {
+      expect(container.querySelector(link.hash)).not.toBeNull();
+    }
     expect(container.querySelector('#how')).not.toBeNull();
+    expect(container.querySelectorAll('#games .game-poster')).toHaveLength(3);
+    const create = container.querySelector<HTMLAnchorElement>('#games .game-start-actions .cta-primary')!;
+    expect(create.textContent).toContain('Create a game with AI');
+    expect(new URL(create.href).searchParams.get('create')).toBe('game');
+    expect(container.querySelector('#games .game-guide-link')?.getAttribute('href')).toBe('/docs/game-studio/');
+    const game = container.querySelector('#games article')!;
+    expect(game.querySelector('a[aria-label="Edit Maple Shrine in Game Studio"]')?.textContent).toContain('Edit in Game Studio');
+    const agent = game.querySelector<HTMLAnchorElement>('a[aria-label="Open Maple Shrine in Agent"]')!;
+    expect(agent.textContent).toBe('Open in Agent');
+    expect(new URL(agent.href).searchParams.get('open')).toBe('/examples/Maple-Shrine.softn');
+    expect(agent.href.split('?')[0]).toBe(create.href.split('?')[0]);
+  });
+
+  it('keeps framework links and previews aligned across reloads and browser history without moving focus', () => {
+    window.history.replaceState({}, '', '/?starter=vue&ref=demo#create');
+    act(() => root.render(<OfflineExamples />));
+    const card = () => container.querySelector('.starter-preview')?.getAttribute('aria-label');
+    expect(card()).toBe('Run Swatchbook');
+    const react = container.querySelectorAll<HTMLInputElement>('[name="starter-framework"]')[1];
+    react.focus();
+    act(() => react.click());
+    expect(window.location.search).toBe('?starter=react&ref=demo');
+    expect(window.location.hash).toBe('#create');
+    expect(document.activeElement).toBe(react);
+    expect(window.scrollTo).not.toHaveBeenCalled();
+    act(() => root.render(null));
+    act(() => root.render(<OfflineExamples />));
+    expect(card()).toBe('Run Ratio Bar');
+    act(() => {
+      window.history.replaceState({}, '', '/?starter=vanilla#create');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(card()).toBe('Run Trail Pack');
   });
 
   it('lists more apps under the shelf, not the shelf’s own again', async () => {
@@ -137,6 +179,8 @@ describe('the front page', () => {
     await settle();
 
     const onShelf = [...container.querySelectorAll('.hero-shelf a.featured-name')].map((a) => a.textContent);
+    expect(container.querySelector('.hero-shelf a[href="#directory"]')).toBeTruthy();
+    expect(container.querySelector('#directory a[href="#top"]')).toBeTruthy();
     expect(onShelf).toEqual(['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon']);
     expect(listed()).toEqual(['Zeta', 'Eta', 'Theta', 'Iota']);
     // Asked for enough that the list is still full once the shelf's apps are out of it.

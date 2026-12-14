@@ -3,6 +3,7 @@ import { ProductBar, currentTheme, subscribeTheme } from '@softn/brand';
 import { PRODUCT_URLS } from './lib/siteUrls';
 import { useWorkspaceStore, useVFSStore, useAIStore } from './stores';
 import { TopBar } from './components/toolbar/TopBar';
+import { GameEditorHost } from './components/toolbar/GameEditor';
 import { LeftRail } from './components/layout/LeftRail';
 import { VisualCanvas, writeCanvasViewMode } from './components/canvas/VisualCanvas';
 import { createWebStarter, type WebStarter } from '@softn/editor-shared/webStarters';
@@ -47,6 +48,7 @@ import {
 import {
   hasZipSignature,
   normalizeProjectPath,
+  readGameProject,
   readJsonProject,
   readProjectArchive,
   readProjectFile,
@@ -119,7 +121,9 @@ function SkipToMain(): React.ReactElement {
 
 const App: React.FC = () => {
   const [view, setView] = useState<View>('dashboard');
+  const [startGame, setStartGame] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
+  const [openError, setOpenError] = useState('');
   // Each field on its own: taken as the whole store, every line of the log, every check and
   // every change of the dirty flag drew the whole editor again, preview and panels included.
   const leftPanel = useWorkspaceStore((s) => s.leftPanel);
@@ -148,6 +152,7 @@ const App: React.FC = () => {
   const autosaveRef = useRef<AutosaveController | null>(null);
   /** The `?open=` link read once on first mount; `undefined` until read. */
   const openLinkRef = useRef<ReturnType<typeof readOpenLink> | undefined>(undefined);
+  const newGameRef = useRef(false);
   /** What the Builder sent this page back with, read once on first mount; null once taken, or when there is none. */
   const builderReturnRef = useRef<BuilderReturn | null | undefined>(undefined);
 
@@ -220,7 +225,7 @@ const App: React.FC = () => {
     );
   }, []);
 
-  const handleNewProject = useCallback(async () => {
+  const handleNewProject = useCallback(async (template?: string) => {
     // A generation still running would finish against the project that replaces
     // this one and write its files there, so it is discarded: after the person
     // has been asked about a draft they have not saved (lib/replaceProject.ts).
@@ -229,6 +234,7 @@ const App: React.FC = () => {
     if (!(await checkpointBeforeReplace())) return;
     if (!ownsWorkspace(generation)) return;
     beginNewProjectSession();
+    setStartGame(template === 'game');
     setView('brief');
   }, [checkpointBeforeReplace]);
 
@@ -319,6 +325,10 @@ const App: React.FC = () => {
       // file in it and nothing said the bundle was empty.
       if (batch.length === 0 && zipParsed) {
         throw new Error(`${file.name} is a valid bundle but contains no files.`);
+      } else if (batch.length === 0 && /\.game\.json$/i.test(file.name)) {
+        // Parse and validate the complete scene before swapping projects. A
+        // broken game must never fall through into a one-file text project.
+        batch.push(...await readGameProject(data));
       } else if (batch.length === 0) {
         const text = decoder.decode(data);
         // Try as JSON project manifest. Unsafe paths and non-string file values
@@ -340,7 +350,7 @@ const App: React.FC = () => {
         useWorkspaceStore.getState().addConsoleOutput(`${name} was left out: its name has two dots in a row, which SoftN takes for a way out of the bundle wherever it opens one. Add the file again under another name.`);
       }
       for (const name of notText) {
-        useWorkspaceStore.getState().addConsoleOutput(`${name} is not UTF-8 text, so it is kept as it came, byte for byte, and exported unchanged; Studio cannot show or edit it as text. To change it here, save it as UTF-8 and add it again.`);
+        useWorkspaceStore.getState().addConsoleOutput(`${name} is not UTF-8 text, so it is kept as it came, byte for byte, and exported unchanged; Agent cannot show or edit it as text. To change it here, save it as UTF-8 and add it again.`);
       }
       setView('editor');
       void refreshRecent();
@@ -407,23 +417,38 @@ const App: React.FC = () => {
     if (builderReturnRef.current === undefined) builderReturnRef.current = readBuilderReturn(window.location.search);
     if (openLinkRef.current === undefined) {
       openLinkRef.current = readOpenLink(window.location.search, window.location.origin);
-      if (openLinkRef.current) {
-        const params = new URLSearchParams(window.location.search);
+      const params = new URLSearchParams(window.location.search);
+      // Opening an existing bundle or returning from Builder takes precedence.
+      // Consume the shortcut once, so a refresh never restarts the wizard.
+      const game = params.get('create') === 'game';
+      newGameRef.current = game && !openLinkRef.current && !builderReturnRef.current;
+      if (openLinkRef.current || game) {
+        if (params.get('open') === 'handoff') params.delete('handoff');
         params.delete('open');
+        if (game) params.delete('create');
         const rest = params.toString();
-        window.history.replaceState({}, '', window.location.pathname + (rest ? `?${rest}` : ''));
+        window.history.replaceState({}, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
       }
     }
     void (async () => {
       const outcome = await restoreSession();
       if (cancelled) return;
       if (outcome.restored) setView('editor');
+      if (newGameRef.current) {
+        newGameRef.current = false;
+        await handleNewProject('game');
+        if (cancelled) return;
+      }
       if (outcome.notice) useWorkspaceStore.getState().addConsoleOutput(outcome.notice);
       setIsHydrated(true);
       void refreshRecent();
       const link = openLinkRef.current;
       if (!link) return;
-      const log = useWorkspaceStore.getState().addConsoleOutput;
+      const log = (message: string) => {
+        if (cancelled) return;
+        useWorkspaceStore.getState().addConsoleOutput(message);
+        setOpenError(message);
+      };
       if ('error' in link) {
         log(link.error);
         return;
@@ -441,7 +466,7 @@ const App: React.FC = () => {
       releaseWorkspace();
       abortAgentTurn();
     };
-  }, [refreshRecent]);
+  }, [handleNewProject, refreshRecent]);
 
   // Save project: one record per project, written after changes settle. The
   // controller reports through the save status the bars show. Leaving the
@@ -584,7 +609,11 @@ const App: React.FC = () => {
 
   // The same bar as the site, the runtime and Builder, over every view: the
   // way between them.
-  const bar = isHostedEditor() ? null : <ProductBar current="studio" urls={PRODUCT_URLS} />;
+  const openNotice = openError && <div className="st-open-error" role="alert">
+    <span>{openError}</span>
+    <button className="st-btn st-btn-sm" onClick={() => setOpenError('')}>Dismiss</button>
+  </div>;
+  const bar = isHostedEditor() ? null : <><ProductBar current="studio" urls={PRODUCT_URLS} />{openNotice}</>;
   // The AI setup, over any view: every prompt to connect a provider opens it.
   const setupDialog = isHostedEditor() ? null : <ProviderSetupDialog />;
 
@@ -608,7 +637,7 @@ const App: React.FC = () => {
       <div style={styles.root}>
         <SkipToMain />
         {bar}
-        <main style={styles.fill} id={MAIN_ID} tabIndex={-1} aria-label="Studio home">
+        <main style={styles.fill} id={MAIN_ID} tabIndex={-1} aria-label="Agent home">
           <Dashboard
             onNewProject={handleNewProject}
             onImportProject={handleImportProject}
@@ -643,7 +672,7 @@ const App: React.FC = () => {
         <SkipToMain />
         {bar}
         <main style={styles.fill} id={MAIN_ID} tabIndex={-1} aria-label="Project brief">
-          <Deferred><BriefWizard revising={revising} onBack={revising ? () => setView('editor') : handleBackToDashboard} onSubmit={() => setView('editor')} /></Deferred>
+          <Deferred><BriefWizard startGame={startGame} revising={revising} onBack={revising ? () => setView('editor') : handleBackToDashboard} onSubmit={() => setView('editor')} /></Deferred>
         </main>
         {setupDialog}
       </div>
@@ -666,6 +695,8 @@ const App: React.FC = () => {
     return (
       <div style={styles.mobileRoot}>
         <SkipToMain />
+        {openNotice}
+        <GameEditorHost />
         {/* A phone's editor is the work and its own controls. The site's bar is not drawn over
             it: on a phone that bar is two rows, 90 pixels of a screen the preview needs, and it
             leads away from a project that is open. It is one press away, on the home page the
@@ -681,7 +712,7 @@ const App: React.FC = () => {
             >
               <Icon name="chevron-left" size={20} />
             </button>}
-            <ProjectNameControl name={projectName} fallback="SoftN Studio" hosted={isHostedEditor()} textStyle={styles.mobileProjectName} />
+            <ProjectNameControl name={projectName} fallback="SoftN Agent" hosted={isHostedEditor()} textStyle={styles.mobileProjectName} />
           </div>
           <div style={styles.mobileTopRight}>
             <SaveStatusIndicator compact />
@@ -781,6 +812,7 @@ const App: React.FC = () => {
   return (
     <div style={styles.root}>
       <SkipToMain />
+      <GameEditorHost />
       {bar}
       <TopBar onBackToDashboard={handleBackToDashboard} />
       <div style={styles.main}>
@@ -911,7 +943,8 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     alignItems: 'center',
     gap: 8,
-    minWidth: 0,
+    flexShrink: 0,
+    maxWidth: '55%',
   },
   mobileContent: {
     flex: 1,

@@ -1,5 +1,6 @@
 import { reopenBundle } from './lib/reopenBundle';
 import { useLocalBundleFile } from './lib/useLocalBundleFile';
+import { LOCAL_APP_ACCEPT } from './lib/localBundle';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import './App.css';
 import { DropZone } from './components/DropZone';
@@ -8,7 +9,7 @@ import { Launcher } from './components/Launcher';
 import { AppRunner } from './components/AppRunner';
 import { FrameBar } from '@softn/runtime-shell/FrameBar';
 import { ProductBar } from '@softn/brand';
-import { describeHandoffFailure, handoffIdFrom, takeBundleHandoff } from '@softn/core/web-host';
+import { productUrls } from './lib/siteUrls';
 import { carryAppSync, debug, forgetAppSync } from '@softn/core/web-host';
 import { randomUUID } from '@softn/bundle-format/crypto';
 
@@ -280,7 +281,7 @@ function restoreForwardedPath(): void {
  * cache would leave whichever lost holding a tab that never finishes loading.
  */
 function readEntry(): {
-  openValue: string | null;
+  openValue: string | { handoffSearch: string } | null;
   appName: string | null;
   page: string | null;
   embedded: boolean;
@@ -298,8 +299,7 @@ function readEntry(): {
   const backTo = sameOriginPath(params.get('back'));
   const openValue = params.get('open');
   if (openValue === 'handoff') {
-    const { id } = handoffIdFrom(window.location.search, 'runtime');
-    return { openValue: id ? `handoff:${id}` : 'handoff', appName: null, page: null, embedded, backTo, linkedFrom: null };
+    return { openValue: { handoffSearch: window.location.search }, appName: null, page: null, embedded, backTo, linkedFrom: null };
   }
   if (openValue) return { openValue, appName: null, page: null, embedded, backTo, linkedFrom: null };
   return { openValue: null, ...parseAppUrl(), embedded, backTo, linkedFrom: sameOriginPath(params.get('from')) };
@@ -338,6 +338,7 @@ function App(): React.ReactElement {
   // Set when the app was opened from a page of this site — its directory page —
   // so that Close returns there rather than to the runtime's home.
   const backTo = urlInit.backTo;
+  const handoff = !!urlInit.openValue && typeof urlInit.openValue !== 'string';
   // The tab bar can be folded away for a game that wants the whole viewport;
   // the choice is remembered, and a fresh session keeps it.
   const [chromeHidden, setChromeHiddenState] = useState<boolean>(() => {
@@ -361,6 +362,7 @@ function App(): React.ReactElement {
     if (urlInit.appName && urlTabId) {
       return [{
         id: urlTabId,
+        backTo,
         name: savedOnlyName(urlInit.appName) ?? urlInit.appName,
         source: '', // empty = still loading
         initialPage: urlInit.page || undefined,
@@ -371,14 +373,16 @@ function App(): React.ReactElement {
   const [activeTabId, setActiveTabId] = useState<string | null>(urlTabId); // skeleton tab or Home
   const [apps, setApps] = useState<CachedApp[]>([]);
   const [error, setError] = useState<Error | null>(null);
-  const [loadingTabId, setLoadingTabId] = useState<string | null>(null);
-  const [loadingFileName, setLoadingFileName] = useState('');
+  // A Studio transfer can spend several frames loading its reader and
+  // claiming the archive from IndexedDB before it has a named tab.
+  const [loadingTabId, setLoadingTabId] = useState<string | null>(handoff ? 'handoff' : null);
+  const [loadingFileName, setLoadingFileName] = useState('your app');
   /**
    * The last app asked for by address that has not opened: what "Try again" on
    * the error card asks for again. Forgotten once another app is asked for, a
    * file or a saved app, whose card that then is.
    */
-  const [urlOpen, setUrlOpen] = useState<{ value: string; initialPage?: string } | null>(null);
+  const [urlOpen, setUrlOpen] = useState<{ value: string; initialPage?: string; backTo?: string | null } | null>(null);
   /**
    * One line of the runtime's own over a running app: something that did not
    * go as asked while the app itself goes on (its editor could not be
@@ -475,15 +479,15 @@ function App(): React.ReactElement {
   // and an app opened by a link keeps where it came from, so that its address
   // is good in a browser that has no saved copy.
   const entryUrl = useCallback(
-    (path: string, linkedFrom?: string | null) => {
+    (path: string, linkedFrom?: string | null, returnPath?: string | null) => {
       const params = new URLSearchParams();
       if (embedded) params.set('embed', '1');
-      if (backTo) params.set('back', backTo);
+      if (returnPath) params.set('back', returnPath);
       if (linkedFrom) params.set('from', linkedFrom);
       const query = params.toString();
       return query ? `${path}?${query}` : path;
     },
-    [embedded, backTo]
+    [embedded]
   );
 
   // Load cached apps on mount. An import of app data that the browser cut
@@ -659,36 +663,20 @@ function App(): React.ReactElement {
    * demo card on the launcher clicks.
    */
   const openFromUrl = useCallback(
-    (value: string, isForeground: () => boolean = () => true, initialPage?: string): Promise<string | null> => {
-      // A bundle handed over by Builder or Studio on this origin, staged in
-      // IndexedDB rather than fetched. Taking it removes it; a reload finds
-      // nothing and says so, rather than reopening a bundle the editor has
-      // since changed.
-      if (value.startsWith('handoff')) {
-        // The id rides in the value as `handoff:<id>`, put there by readEntry
-        // before the address bar is rewritten; the record it names was staged
-        // for the runtime and no other page, and is claimed exactly once.
-        const id = value.includes(':') ? value.slice(value.indexOf(':') + 1) : null;
-        return takeBundleHandoff(id, 'runtime').then((result) => {
-          if (!result.ok) {
+    (value: string | { handoffSearch: string }, isForeground: () => boolean = () => true, initialPage?: string, returnPath?: string | null): Promise<string | null> => {
+      // Only an addressed launch needs to claim a staged file from IndexedDB.
+      if (typeof value !== 'string') {
+        return import('./lib/openHandoff')
+          .then(({ openHandoff }) => openHandoff(value.handoffSearch))
+          .then(bundle => processBundleData({ ...bundle, initialPage, isForeground, backTo: returnPath }))
+          .catch((err: unknown) => {
             if (isForeground()) {
-              setError(new Error(describeHandoffFailure(result.reason, 'runtime')));
+              setError(err instanceof Error ? err : new Error(String(err)));
               setActiveTabId(null);
             }
             return null;
-          }
-          return processBundleData({ data: result.handoff.bytes, fileName: `${result.handoff.name || 'app'}.softn`, initialPage, isForeground });
-        }).catch((err: unknown) => {
-          // The hand-off read itself can fail (IndexedDB refused, the store
-          // gone); it used to reject unobserved, and the launcher waited on a
-          // load that would never report. It is the error card now, like a
-          // bundle that will not open.
-          if (isForeground()) {
-            setError(err instanceof Error ? err : new Error(String(err)));
-            setActiveTabId(null);
-          }
-          return null;
-        });
+          })
+          .finally(() => setLoadingTabId(current => current === 'handoff' ? null : current));
       }
 
       let url: URL;
@@ -706,15 +694,14 @@ function App(): React.ReactElement {
 
       // A bundle from the directory is known by its slug; the placeholder tab
       // wears it until the manifest's own name arrives.
-      // A tab already opened from this address is the same app — the slug is
-      // the directory's identity for it, the address the runtime's — and is
-      // shown again rather than fetched again. Not by name: that is the
-      // bundle's own, and two bundles may share it.
+      // A slug can have several releases open. Only reuse a tab at the
+      // requested revision, or compare the full address for other links.
       const directorySlug = directorySlugOf(url);
       const displayName = directorySlug ?? bundleNameFromUrl(url);
-      const loadedTab = openTabsRef.current.find(
-        (t) => t.source && (directorySlug ? t.directorySlug === directorySlug : t.bundleUrl === url.href)
-      );
+      const revision = directorySlug && tabLink({ directorySlug, bundleUrl: url.href });
+      const loadedTab = openTabsRef.current.find(t => t.source && (directorySlug
+        ? t.directorySlug === directorySlug && tabLink(t) === revision
+        : t.bundleUrl === url.href));
       if (loadedTab) {
         if (isForeground()) setActiveTabId(loadedTab.id);
         return Promise.resolve(loadedTab.name);
@@ -750,14 +737,14 @@ function App(): React.ReactElement {
       // processBundleData adopts it once the real name is known.
       const skeletonTabId = randomUUID();
       const claim = { isForeground };
-      const retry = { value, initialPage };
+      const retry = { value, initialPage, backTo: returnPath };
       // Asked of whichever press now owns the load.
       const run = async (isForeground: () => boolean): Promise<string | null> => {
         if (isForeground()) setError(null);
         // What the error card's "Try again" asks for again, should this open
         // fail: the address as it was given. Forgotten once the app is open.
         if (isForeground()) setUrlOpen(retry);
-        const placeholder: OpenTab = { id: skeletonTabId, name: displayName, source: '', directorySlug };
+        const placeholder: OpenTab = { id: skeletonTabId, name: displayName, source: '', directorySlug, backTo: returnPath };
         // In the list now, ahead of the draw, for the two that ask below whether
         // this tab is still open (here, after the download, and openBundle after
         // each of its steps). The list they read was the last draw's, so a
@@ -825,7 +812,15 @@ function App(): React.ReactElement {
           // Named for the loading screen's progress only when this tab is the
           // one on screen: a tab restored in the background is not.
           const [fetched, resolvedBackend] = await Promise.all([
-            fetchRemoteBundle(url, controller.signal, isForeground() ? displayName : undefined),
+            fetchRemoteBundle(url, controller.signal, isForeground() ? displayName : undefined).catch(async error => {
+              // Offline, a saved build with the same name or slug can be a
+              // different release. A directory pin gives us its exact cache key.
+              const hash = url.searchParams.get('sha256');
+              if (controller.signal.aborted || !directorySlug || !hash || !/^[a-f0-9]{64}$/i.test(hash)) throw error;
+              const cached = await getCachedAppByOrigin(hash.toLowerCase());
+              if (cached?.directorySlug !== directorySlug) throw error;
+              return { data: cached.bundleData, directorySlug };
+            }),
             hostingPromise,
           ]);
           data = fetched.data;
@@ -860,6 +855,7 @@ function App(): React.ReactElement {
             directorySlug: slug,
             backendUrl: hostedBackendUrl,
             placeholderId: skeletonTabId,
+            backTo: returnPath,
             isForeground,
             // Someone else's app, from the directory or a link: the runtime's
             // editor does not change it (a first edit makes the person's copy).
@@ -1480,7 +1476,7 @@ function App(): React.ReactElement {
     if (activeTabIdRef.current === tabId) {
       const tab = openTabsRef.current.find((t) => t.id === tabId);
       if (tab) {
-        const url = entryUrl(buildAppUrl(tabAddress(tab), page), tabLink(tab));
+        const url = entryUrl(buildAppUrl(tabAddress(tab), page), tabLink(tab), tab.backTo);
         if (currentUrl() !== url) {
           window.history.replaceState({}, '', url);
         }
@@ -1504,7 +1500,7 @@ function App(): React.ReactElement {
       // result: the user may have returned Home or selected another tab by now.
       // Whatever the open does, the URL becomes one a reload can act on: a
       // rejection here used to leave `urlReady` unset for the session.
-      openFromUrl(urlInit.openValue, isForeground)
+      openFromUrl(urlInit.openValue, isForeground, undefined, backTo)
         .catch((err: unknown) => {
           if (isForeground()) setError(err instanceof Error ? err : new Error(String(err)));
         })
@@ -1519,10 +1515,10 @@ function App(): React.ReactElement {
       if (urlTabId) discardPlaceholder(urlTabId);
       const wanted = urlInit.appName;
       const fromApi = (cached?: CachedApp | null): Promise<string | null> =>
-        openFromUrl(`/api/apps/${encodeURIComponent(cached?.directorySlug || wanted)}/bundle.softn`, isForeground, urlInit.page || undefined);
+        openFromUrl(`/api/apps/${encodeURIComponent(cached?.directorySlug || wanted)}/bundle.softn`, isForeground, urlInit.page || undefined, backTo);
       const fromCatalogue = async (): Promise<string | null> => {
         const demoUrl = await demoBundleUrlFor(wanted);
-        return demoUrl ? openFromUrl(demoUrl, isForeground, urlInit.page || undefined) : null;
+        return demoUrl ? openFromUrl(demoUrl, isForeground, urlInit.page || undefined, backTo) : null;
       };
       // A saved directory slug is authoritative. Display names can change,
       // contain spaces or collide with a bundled development example.
@@ -1538,8 +1534,9 @@ function App(): React.ReactElement {
       // An app opened by a link refreshes from it, as a directory app does from
       // the directory, with the same fallback to the saved copy. Whatever else
       // this browser has saved under that name is not what the link names.
-      const attempt = urlInit.linkedFrom !== null && savedOnlyName(wanted) !== null
-        ? openFromUrl(urlInit.linkedFrom, isForeground, urlInit.page || undefined)
+      const pinned = isDirectorySlug(wanted) && urlInit.linkedFrom?.startsWith(`/api/apps/${encodeURIComponent(wanted)}/bundle.softn?`);
+      const attempt = urlInit.linkedFrom !== null && (savedOnlyName(wanted) !== null || pinned)
+        ? openFromUrl(urlInit.linkedFrom, isForeground, urlInit.page || undefined, backTo)
         : reopenBundle(
             () => getCachedAppByAddress(wanted),
             (cached) =>
@@ -1548,6 +1545,7 @@ function App(): React.ReactElement {
                 fileName: `${cached.name}.softn`,
                 cachedAppId: cached.id,
                 initialPage: urlInit.page || undefined,
+                backTo,
                 isForeground,
               }),
             fromRemote,
@@ -1558,7 +1556,7 @@ function App(): React.ReactElement {
           );
       attempt
         .then(async (appName) => {
-          if (!appName) {
+          if (!appName && !pinned) {
             // If server fetch failed (e.g. offline), fall back to cached version:
             // the address's own app, or one a name in an old address still finds.
             const cachedApp = (await getCachedAppByAddress(wanted)) ?? (await getCachedAppByName(wanted));
@@ -1568,6 +1566,7 @@ function App(): React.ReactElement {
                 fileName: `${cachedApp.name}.softn`,
                 cachedAppId: cachedApp.id,
                 initialPage: urlInit.page || undefined,
+                backTo,
                 directorySlug: cachedApp.directorySlug,
                 isForeground,
               });
@@ -1583,7 +1582,7 @@ function App(): React.ReactElement {
     } else {
       setUrlReady(true);
     }
-  }, [processBundleData, openFromUrl, entryUrl, urlInit, urlTabId, discardPlaceholder, claimNavigation]);
+  }, [processBundleData, openFromUrl, entryUrl, urlInit, urlTabId, discardPlaceholder, claimNavigation, backTo]);
 
   // ── URL Routing: Sync activeTabId → URL ──────────────────────
 
@@ -1596,23 +1595,25 @@ function App(): React.ReactElement {
 
     let url = buildAppUrl(null);
     let linkedFrom: string | null = null;
+    let returnPath = backTo;
     if (activeTabId) {
       const tab = openTabs.find((t) => t.id === activeTabId);
       if (tab) {
         const page = tabPagesRef.current[activeTabId] ?? tab.initialPage;
         url = buildAppUrl(tabAddress(tab), page);
         linkedFrom = tabLink(tab);
+        returnPath = tab.backTo ?? null;
       }
     }
 
-    const next = entryUrl(url, linkedFrom);
+    const next = entryUrl(url, linkedFrom, returnPath);
     if (currentUrl() !== next) {
       if (replaceNextUrlRef.current) window.history.replaceState({}, '', next);
       else window.history.pushState({}, '', next);
     }
     replaceNextUrlRef.current = false;
     skipNextUrlPushRef.current = false;
-  }, [activeTabId, openTabs, entryUrl, urlReady]);
+  }, [activeTabId, openTabs, entryUrl, urlReady, backTo]);
 
   // ── URL Routing: Browser back/forward ────────────────────────
 
@@ -1623,7 +1624,8 @@ function App(): React.ReactElement {
 
       // The tab being looked at wins a tie. An app that is not open as a tab
       // is Home.
-      const tab = appName ? findTabForAddress(openTabsRef.current, appName, activeTabIdRef.current) : undefined;
+      const from = new URLSearchParams(window.location.search).get('from');
+      const tab = appName ? findTabForAddress(openTabsRef.current, appName, activeTabIdRef.current, from) : undefined;
       const next = tab ? tab.id : null;
 
       // The address is already the browser's: the sync above is told not to
@@ -1680,7 +1682,8 @@ function App(): React.ReactElement {
       // heading focused with preventScroll was then above the fold: focus
       // somewhere the person cannot see. Home opens at its top instead.
       if (homeRef.current) homeRef.current.scrollTop = 0;
-    } else if (previous.tab === activeTabId && previous.hidden !== chromeHidden && previous.failed === failed) {
+    } else if (previous.tab === activeTabId && previous.hidden !== chromeHidden && previous.failed === failed &&
+        !openTabsRef.current.find(tab => tab.id === activeTabId)?.gameStudio) {
       // The bar was folded or brought back: to whichever replaced it.
       // Hide bar, which undoes what was just done; not Edit, which stands
       // before it and on a narrow screen is in the app's menu, not the bar.
@@ -1688,6 +1691,8 @@ function App(): React.ReactElement {
         ? shell.querySelector<HTMLElement>('.softn-chrome-peek')
         : shell.querySelector<HTMLElement>('.softn-frame-bar .softn-frame-btn:not(.softn-frame-edit)');
     } else {
+      // Games need focus back on their tab after folding the bar. Otherwise
+      // the reveal button consumes Space and keeps WASD out of the game.
       target = Array.from(shell.querySelectorAll<HTMLElement>('[data-softn-tab]')).find((el) => el.dataset.softnTab === activeTabId) ?? null;
     }
     target?.focus({ preventScroll: true });
@@ -1695,6 +1700,17 @@ function App(): React.ReactElement {
 
   const isHome = activeTabId === null;
   const activeTab = isHome ? null : openTabs.find((t) => t.id === activeTabId) ?? null;
+  useEffect(() => {
+    if (!activeTab?.gameStudio) return;
+    const returnToGame = () => {
+      const shell = shellRef.current;
+      if (!shell || !shell.querySelector('.softn-frame-bar')?.contains(document.activeElement)) return;
+      Array.from(shell.querySelectorAll<HTMLElement>('[data-softn-tab]'))
+        .find(el => el.dataset.softnTab === activeTabId)?.focus({ preventScroll: true });
+    };
+    document.addEventListener('fullscreenchange', returnToGame);
+    return () => document.removeEventListener('fullscreenchange', returnToGame);
+  }, [activeTabId, activeTab?.gameStudio]);
   const editingTab = editingTabId === null ? null : openTabs.find((t) => t.id === editingTabId) ?? null;
 
   /**
@@ -1704,10 +1720,11 @@ function App(): React.ReactElement {
    */
   const closeAndLeave = useCallback(
     (tabId: string): void => {
+      const returnPath = openTabsRef.current.find(tab => tab.id === tabId)?.backTo;
       handleCloseTab(tabId, true);
-      if (backTo) window.location.assign(backTo);
+      if (returnPath) window.location.assign(returnPath);
     },
-    [handleCloseTab, backTo]
+    [handleCloseTab]
   );
 
   /** What each tab's runner is handed of this component: the same functions on every drawing (TabRunner). */
@@ -1743,7 +1760,7 @@ function App(): React.ReactElement {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".softn,.zip"
+        accept={LOCAL_APP_ACCEPT}
         onChange={handleFileInputChange}
         style={{ display: 'none' }}
         data-softn-host=""
@@ -1772,11 +1789,12 @@ function App(): React.ReactElement {
             </a>
           </div>
         )}
-        {!embedded && isHome && <ProductBar current="runtime" />}
+        {!embedded && isHome && <ProductBar current="runtime" urls={productUrls} />}
         {!embedded && !isHome && activeTab && chromeHidden && (
           <button
             type="button"
             className="softn-chrome-peek"
+            data-game={activeTab.gameStudio}
             // The runtime's own, drawn over the app's corner: an app that
             // listens on its window is not told of a press on it (core's
             // appHears refuses what is aimed at `data-softn-host`).
@@ -1785,7 +1803,7 @@ function App(): React.ReactElement {
             title="Show the bar"
             aria-label={`${activeTab.name}: show the bar`}
           >
-            {activeTab.name}
+            {!activeTab.gameStudio && <span>{activeTab.name}</span>}
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="m6 9 6 6 6-6" />
             </svg>
@@ -1793,9 +1811,9 @@ function App(): React.ReactElement {
         )}
         {!embedded && !isHome && activeTab && !chromeHidden && (
           <FrameBar
-            tab={{ id: activeTab.id, name: activeTab.name, icon: activeTab.icon, directorySlug: activeTab.directorySlug }}
+            tab={{ id: activeTab.id, name: activeTab.name, icon: activeTab.icon, directorySlug: activeTab.directorySlug, bundleUrl: activeTab.bundleUrl }}
             onHome={() => handleSelectTab(null)}
-            closeTitle={backTo ? 'Stop the app and return to the page that opened it' : undefined}
+            closeTitle={activeTab.backTo ? 'Stop the app and return to the page that opened it' : undefined}
             onClose={() => closeAndLeave(activeTab.id)}
             onHide={() => setChromeHidden(true)}
             fullscreenTarget={shellRef}
@@ -1865,11 +1883,11 @@ function App(): React.ReactElement {
                 urlOpen
                   ? () => {
                       setError(null);
-                      void openFromUrl(urlOpen.value, claimNavigation(), urlOpen.initialPage);
+                      void openFromUrl(urlOpen.value, claimNavigation(), urlOpen.initialPage, urlOpen.backTo);
                     }
                   : undefined
               }
-              backHref={urlOpen && backTo ? backTo : undefined}
+              backHref={urlOpen?.backTo ?? undefined}
             />
           )}
 
@@ -1907,7 +1925,7 @@ function App(): React.ReactElement {
             <Launcher
               apps={apps}
               installing={installing}
-              running={openTabs.map((t) => ({ id: t.id, name: displayNameFor(t, openTabs), icon: t.icon }))}
+              running={openTabs.map((t) => ({ id: t.id, name: displayNameFor(t, openTabs), icon: t.icon, gameStudio: t.gameStudio }))}
               onResume={(id) => handleSelectTab(id)}
               onStop={(id) => handleCloseTab(id, true)}
               onStopAll={handleStopAll}

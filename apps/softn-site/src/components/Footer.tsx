@@ -1,6 +1,6 @@
 import React from 'react';
 import { Mark } from '@softn/brand';
-import { BUILDER_HREF, REPO_URL, STUDIO_HREF, WEB_HREF, ZIPP_EXTENSIONS_URL, ZIPP_URL } from '../lib/appUrls';
+import { BUILDER_HREF, GAME_HREF, REPO_URL, STUDIO_HREF, WEB_HREF, ZIPP_EXTENSIONS_URL, ZIPP_URL } from '../lib/appUrls';
 import { COMPONENTS_GUIDE_HREF, RUNTIME_EXTENSIONS_GUIDE_HREF, UI_LANGUAGE_GUIDE_HREF } from '../lib/guides';
 
 export function Footer(): React.ReactElement {
@@ -37,8 +37,9 @@ export function Footer(): React.ReactElement {
             <div className="foot-col">
               <div className="foot-col-head">Tools</div>
               <a href="/#how">How it works</a>
-              <a href={STUDIO_HREF}>Studio</a>
+              <a href={STUDIO_HREF}>Agent</a>
               <a href={BUILDER_HREF}>Builder</a>
+              <a href={GAME_HREF}>Game Studio</a>
               <a href={WEB_HREF}>Web runtime</a>
             </div>
 

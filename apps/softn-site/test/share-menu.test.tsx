@@ -63,10 +63,21 @@ describe('the Share menu without a system share sheet', () => {
     expect(shareButton().getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('gives focus back when the menu closes itself after Copy link, and says when the copy was refused', async () => {
+  it('keeps a manually selectable link available when the clipboard is unavailable', async () => {
+    const menu = await open();
+    await act(async () => menu.querySelector<HTMLButtonElement>('button')!.click());
+    const link = menu.querySelector('input')!;
+    expect(document.activeElement).toBe(link);
+    expect(link.value).toBe(new URL('/app/snake', location.origin).href);
+    expect(link.selectionStart).toBe(0);
+    expect(link.selectionEnd).toBe(link.value.length);
+  });
+
+  it('returns focus after copying and cancels the timer when the menu reopens', async () => {
     vi.useFakeTimers();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     try {
-      // jsdom has no clipboard, as a page served over plain http has none.
       const menu = await open();
       const copy = menu.querySelector<HTMLButtonElement>('button')!;
       copy.focus();
@@ -75,13 +86,22 @@ describe('the Share menu without a system share sheet', () => {
         await Promise.resolve();
         await Promise.resolve();
       });
-      expect(copy.textContent).toBe('Could not copy');
+      expect(copy.textContent).toBe('Copied');
+      expect(writeText).toHaveBeenCalledWith(new URL('/app/snake', location.origin).href);
       await act(async () => {
         vi.advanceTimersByTime(1000);
       });
       expect(container.querySelector('.popover')).toBeNull();
       expect(document.activeElement).toBe(shareButton());
+      const second = await open();
+      await act(async () => second.querySelector<HTMLButtonElement>('button')!.click());
+      await act(async () => shareButton().click());
+      const third = await open();
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(third.isConnected).toBe(true);
+      expect(third.querySelector('button')!.textContent).toBe('Copy link');
     } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
       vi.useRealTimers();
     }
   });

@@ -6,6 +6,7 @@
     "module": "ESNext",
     "skipLibCheck": true,
     "moduleResolution": "bundler",
+    "paths": { "@softn/game": ["../../packages/@softn/game/src/index.ts"] },
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
@@ -16,6 +17,6 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "../../scripts/build/pwa-client.d.ts", "../../scripts/build/starter-vendors-client.d.ts"],
+  "include": ["src", "../softn-game/src/env.d.ts", "../../scripts/build/pwa-client.d.ts", "../../scripts/build/starter-vendors-client.d.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

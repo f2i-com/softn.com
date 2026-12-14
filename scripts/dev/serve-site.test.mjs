@@ -40,6 +40,7 @@ async function startPreview(t) {
   const files = {
     'dist/index.html': '<!doctype html><title>site</title>',
     'dist/web/index.html': '<!doctype html><title>runtime</title>',
+    'dist/game/index.html': '<!doctype html><title>Game Studio</title>',
     'dist/assets/app.js': 'console.log(1)',
     'dist/.htaccess': 'Options -Indexes\n',
     'dist/.well-known/security.txt': 'Contact: mailto:security@example.test\n',
@@ -129,6 +130,18 @@ test('serves the site and nothing a host keeps private', async (t) => {
   assert.equal(dotted.status, 200);
   assert.equal(dotted.body, '<!doctype html><title>runtime</title>');
   assert.equal((await get('/web/app/~Notes%20v1.2')).status, 404, 'to a browser navigation alone');
+});
+
+test('serves Game Studio at its own root and leaves missing assets as 404s', async (t) => {
+  const { get } = await startPreview(t);
+  assert.equal((await get('/game')).status, 308);
+  for (const path of ['/game/', '/game/scene']) {
+    const answer = await get(path, 'text/html');
+    assert.equal(answer.status, 200);
+    assert.equal(answer.body, '<!doctype html><title>Game Studio</title>');
+  }
+  assert.equal((await get('/game/assets/missing', 'text/html')).status, 404);
+  assert.equal((await get('/game/missing.js', 'text/html')).status, 404);
 });
 
 test('reaches nothing outside dist/, however the path is spelt', async (t) => {

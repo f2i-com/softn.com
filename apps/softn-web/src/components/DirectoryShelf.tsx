@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { DEFAULT_URLS } from '@softn/brand';
-import { listApps, type AppCard } from '../../../softn-site/src/lib/api';
+import { appDetailsBase, productUrls } from '../lib/siteUrls';
+import type { AppCard } from '../../../softn-site/src/lib/api';
 
 function subscribeConnection(refresh: () => void) {
   window.addEventListener('online', refresh);
@@ -11,10 +11,13 @@ function subscribeConnection(refresh: () => void) {
   };
 }
 const isOnline = () => navigator.onLine !== false;
+export function useOnline() {
+  return useSyncExternalStore(subscribeConnection, isOnline, () => true);
+}
 
 /** Use the site's API client so this shelf and the directory show the same apps. */
 export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void }) {
-  const online = useSyncExternalStore(subscribeConnection, isOnline, () => true);
+  const online = useOnline();
   const [apps, setApps] = useState<AppCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -25,9 +28,14 @@ export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void })
     const controller = new AbortController();
     setLoading(true);
     setError(false);
-    listApps({ sort: 'trending', perPage: 6 }, controller.signal)
+    // A game opened directly or an offline library doesn't need the website's
+    // directory client. Keep failures in the shelf, including a failed import.
+    import('../../../softn-site/src/lib/api')
+      .then(({ listApps }) => {
+        if (!controller.signal.aborted) return listApps({ sort: 'trending', perPage: 6 }, controller.signal);
+      })
       .then((result) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || !result) return;
         if (!Array.isArray(result.items)) throw new Error('Invalid directory response');
         setApps(
           result.items.filter(
@@ -54,10 +62,10 @@ export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void })
         </div>
         {online && (
           <div className="softn-explore-links">
-            <a className="softn-explore-pill" href={`${DEFAULT_URLS.apps}?category=business`}>
+            <a className="softn-explore-pill" href={`${productUrls.apps}?category=business`}>
               Business apps
             </a>
-            <a className="softn-explore-pill" href={DEFAULT_URLS.apps}>
+            <a className="softn-explore-pill" href={productUrls.apps}>
               Browse all apps <span aria-hidden="true">↗</span>
             </a>
           </div>
@@ -92,16 +100,16 @@ export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void })
         <div className="softn-explore-message">
           <div>
             <strong>No published apps yet on this site.</strong>
-            <p>Create an app in Studio or Builder, then publish it to share it here.</p>
+            <p>Create an app with Agent or Builder, then publish it to share it here.</p>
           </div>
-          <a className="softn-explore-secondary" href={DEFAULT_URLS.publish}>
+          <a className="softn-explore-secondary" href={productUrls.publish}>
             Publish an app
           </a>
         </div>
       ) : (
         <div className="softn-launcher-grid">
           {apps.map((app) => {
-            const slug = encodeURIComponent(app.slug);
+            const details = appDetailsBase + encodeURIComponent(app.slug);
             const external = app.external ? webUrl(app.external.url) : null;
             const bundle = !app.external ? webUrl(app.urls?.bundle, true) : null;
             const picture = webUrl(app.thumbnail);
@@ -109,7 +117,7 @@ export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void })
               <article className="softn-explore-card" key={app.slug}>
                 <a
                   className="softn-explore-picture"
-                  href={`/app/${slug}`}
+                  href={details}
                   tabIndex={-1}
                   aria-hidden="true"
                 >
@@ -127,7 +135,7 @@ export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void })
                 </a>
                 <div className="softn-explore-card-body">
                   <h3>
-                    <a href={`/app/${slug}`}>{app.name}</a>
+                    <a href={details}>{app.name}</a>
                   </h3>
                   <p>{typeof app.description === 'string' ? app.description : ''}</p>
                 </div>
@@ -161,7 +169,7 @@ export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void })
                   )}
                   <a
                     className="softn-explore-link softn-explore-about"
-                    href={`/app/${slug}`}
+                    href={details}
                     aria-label={`About ${app.name}`}
                   >
                     About
@@ -175,12 +183,15 @@ export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void })
       <div className="softn-explore-create" role="group" aria-label="Create with SoftN">
         <div>
           <strong>Make it your own.</strong>
-          <span>Start an app, then bring it here to run.</span>
+          <span>Create an app or game, then bring it here to run.</span>
         </div>
-        <a className="softn-explore-secondary" href={DEFAULT_URLS.studio}>
-          Create in Studio
+        <a className="softn-explore-secondary" href={productUrls.studio}>
+          Create with Agent
         </a>
-        <a className="softn-explore-secondary" href={DEFAULT_URLS.builder}>
+        <a className="softn-explore-secondary" href={productUrls.game}>
+          Open Game Studio
+        </a>
+        <a className="softn-explore-secondary" href={productUrls.builder}>
           Open Builder
         </a>
       </div>

@@ -27,8 +27,8 @@ export const ProviderSetupDialog: React.FC = () => {
             <h2 id="st-setup-dialog-title" className="st-dialog-title">{title}</h2>
             <p className="st-dialog-sub">
               {provider && !provider.modelId
-                ? 'Studio no longer picks a model for you. Choose one of the models this provider offers.'
-                : 'Studio’s AI runs on a provider you choose: a model on your computer, or your own OpenAI or Anthropic account.'}
+                ? 'Choose a model from this provider to continue.'
+                : 'Use a local model on your computer or connect your OpenAI or Anthropic account.'}
             </p>
           </div>
           <button type="button" className="st-icon-btn" onClick={close} aria-label="Close">

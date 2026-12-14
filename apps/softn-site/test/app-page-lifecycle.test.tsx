@@ -9,6 +9,7 @@ vi.mock('../src/lib/api', async () => ({
   getApp, getRating, rate, updateListing,
   listApps: async () => ({ items: [] }),
   getComments: async () => ({ items: [], pages: 1, total: 0 }),
+  getSource: async () => ({ files: [], truncated: false }),
 }));
 vi.mock('../src/lib/keyStore', async () => ({
   ...await vi.importActual<typeof import('../src/lib/keyStore')>('../src/lib/keyStore'),
@@ -43,6 +44,59 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
 describe('app listing lifecycle', () => {
+  it('opens the full player with the listing as its return address and only offers available editors', async () => {
+    const item = app('garden');
+    item.urls.runtime = '/web/app/garden';
+    item.urls.studio = '/studio/?open=garden';
+    item.urls.builder = null;
+    getApp.mockResolvedValue(item);
+    await render('garden');
+    const links = container.querySelectorAll<HTMLAnchorElement>('.app-workspace-links a');
+    expect(Array.from(links, (link) => link.getAttribute('href'))).toEqual([
+      '/web/app/garden?back=%2Fapp%2Fgarden', '/studio/?open=garden',
+    ]);
+    expect(links[1].textContent).toBe('Edit in Agent');
+    expect(container.querySelector('.app-actions [download]')).toBeNull();
+  });
+
+  it('opens the selected source version in Agent and Builder with its digest and editor options intact', async () => {
+    const item = app('garden');
+    item.version = 2;
+    item.versions = [2, 1].map(version => ({
+      version, manifestVersion: '1.0.0', size: 100, sha256: String(version).repeat(64),
+      createdAt: item.createdAt, notes: '',
+      bundle: `/api/apps/garden/bundle.softn?v=${version}&sha256=${String(version).repeat(64)}`,
+    }));
+    item.urls.studio = '/studio/?open=garden';
+    item.urls.builder = '/builder/?open=garden&view=preview';
+    getApp.mockResolvedValue(item);
+    await render('garden');
+    await act(async () => container.querySelector<HTMLButtonElement>('.app-actions button[aria-expanded]')!.click());
+    const links = () => [...container.querySelectorAll<HTMLAnchorElement>('#source p.muted a')].map(a => new URL(a.href));
+    expect(links().map(url => url.searchParams.get('open'))).toEqual([item.versions[0].bundle, item.versions[0].bundle]);
+    const select = container.querySelector<HTMLSelectElement>('#source select')!;
+    await act(async () => {
+      select.value = '1';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(links().map(url => url.pathname)).toEqual(['/studio/', '/builder/']);
+    expect(links().map(url => url.searchParams.get('open'))).toEqual([item.versions[1].bundle, item.versions[1].bundle]);
+    expect(links()[1].searchParams.get('view')).toBe('preview');
+    expect(container.querySelector('.app-workspace-links a')?.getAttribute('href')).toBe('/studio/?open=garden');
+  });
+
+  it('moves focus into source and offers a direct way back to the app actions', async () => {
+    await render('garden');
+    const toggle = container.querySelector<HTMLButtonElement>('.app-actions button[aria-expanded]')!;
+    await act(async () => toggle.click());
+    const panel = container.querySelector('#source');
+    expect(panel).not.toBeNull();
+    expect(document.activeElement).toBe(panel);
+    await act(async () => panel!.querySelector<HTMLButtonElement>('.app-source-header button')!.click());
+    expect(document.activeElement).toBe(toggle);
+    expect(container.querySelector('#source')).toBeNull();
+  });
+
   it('keeps a newly submitted vote when the initial rating read finishes late', async () => {
     let finish!: (value: Rating) => void;
     getRating.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));

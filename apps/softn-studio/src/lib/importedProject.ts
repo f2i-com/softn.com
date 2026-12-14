@@ -2,7 +2,7 @@ import { useAIStore, useVFSStore, useWorkspaceStore } from '../stores';
 import { asProject, type ProjectImportEntry } from './projectImport';
 import { resetProjectSessionForImport } from './projectSession';
 import { generateTaskGraph, inferBlueprintFromFiles, inferBriefFromBlueprint, projectLogicLanguage, resolveManifest } from './studioProject';
-import { projectContainerMode } from './sourceKinds';
+import { hasGameFiles, projectContainerMode } from './sourceKinds';
 import { randomUUID } from '@softn/bundle-format/crypto';
 import { hostedWebContainersEnabled, isHostedEditor } from '@softn/editor-shared/hostedEditor';
 
@@ -45,6 +45,7 @@ export function openImportedInStores(fileName: string, imported: ProjectImportEn
   const inferredBlueprint = inferBlueprintFromFiles(importedProjectName, importedSnapshot);
   const appFormat = projectContainerMode(importedSnapshot) === 'web' ? 'container' : 'ui';
   const inferredBrief = inferBriefFromBlueprint(inferredBlueprint, projectLogicLanguage(importedSnapshot), resolveManifest(importedSnapshot)?.description, appFormat);
+  if (appFormat === 'container' && hasGameFiles(importedSnapshot)) inferredBrief.gameStudio = true;
   importedWorkspace.setBrief(inferredBrief);
   importedWorkspace.setBlueprint(inferredBlueprint);
   importedWorkspace.setBlueprintApproved(true);
@@ -67,7 +68,9 @@ export function openImportedInStores(fileName: string, imported: ProjectImportEn
   useAIStore.getState().addMessage({
     id: randomUUID(),
     role: 'assistant',
-    content: `Imported \`${fileName}\` and mapped ${inferredBlueprint.pages.length} page(s). Ask me to restyle screens, reorganize flows, improve data bindings, or prepare the bundle for export.`,
+    content: inferredBrief.gameStudio
+      ? `Imported \`${fileName}\` from Game Studio. Ask me to inspect the scene, move objects, change the gameplay or add an XDB SQLite score API.`
+      : `Imported \`${fileName}\` and mapped ${inferredBlueprint.pages.length} page(s). Ask me to restyle screens, reorganize flows, improve data bindings, or prepare the bundle for export.`,
     timestamp: Date.now(),
   });
   return projectId;

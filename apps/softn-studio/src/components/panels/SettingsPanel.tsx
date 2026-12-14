@@ -96,7 +96,7 @@ const LearnedAboutModels: React.FC<{ provider: ProviderConfig }> = ({ provider }
       {models.length > 0 && (
         <>
           <p className="st-settings-note">
-            What Studio has learned from {provider.name}’s answers, and uses without asking again. Forget one after the server or the model has changed, and the next run finds out afresh.
+            What Agent has learned from {provider.name}’s answers, and uses without asking again. Forget one after the server or the model has changed, and the next run finds out afresh.
           </p>
           <ul className="st-learned-list">
             {models.map(({ key, model, facts }) => (
@@ -206,7 +206,7 @@ const HostedAi: React.FC = () => {
       <section className="st-settings-section" aria-labelledby="studio-providers-heading">
         <h3 id="studio-providers-heading" className="st-settings-heading">AI</h3>
         <p className="st-settings-note">
-          Here, Studio uses FormLogic’s AI: your default AI in FormLogic’s Settings → AI answers every request, with the model chosen there.
+          Here, Agent uses FormLogic’s AI: your default AI in FormLogic’s Settings → AI answers every request, with the model chosen there.
         </p>
         <ul className="st-provider-list">
           <li className="st-provider-row" data-active>
@@ -227,7 +227,7 @@ const HostedAi: React.FC = () => {
           </li>
         </ul>
         <p className="st-settings-note">
-          To use another AI, change it in FormLogic: Settings → AI, then open Studio again. A test sends a short prompt, which your AI provider may charge for.
+          To use another AI, change it in FormLogic: Settings → AI, then open Agent again. A test sends a short prompt, which your AI provider may charge for.
         </p>
         {provider && <LearnedAboutModels provider={provider} />}
       </section>
@@ -495,7 +495,7 @@ export const SettingsPanel: React.FC = () => {
               <p className="st-settings-note">
                 Changes apply when you leave a field or press Enter; Escape cancels an unfinished edit.
                 A session is your work on one project in this tab: what is used starts again from zero when a project is opened or the page is reloaded, and is not saved with the project.
-                The token budget is a guardrail, not a billing cap: Studio counts what the provider reports and refuses a request the remainder cannot cover. The provider bills what it bills.
+                Agent counts the tokens your provider reports and stops requests that would exceed the remaining budget. Your provider calculates charges separately.
               </p>
             </section>
 
@@ -538,7 +538,7 @@ export const SettingsPanel: React.FC = () => {
                   the bar at the top of the page, which a phone's editor does not draw. A hosted
                   editor has no choice of its own: its host sets the theme. */}
               {isHostedEditor() ? (
-                <p className="st-settings-note">Studio follows the light or dark theme of the site it is opened in.</p>
+                <p className="st-settings-note">Agent follows the light or dark theme of the site it is opened in.</p>
               ) : (
                 <>
                   <div className="st-view-switch st-theme-switch" role="group" aria-labelledby="studio-theme-heading">
@@ -552,7 +552,7 @@ export const SettingsPanel: React.FC = () => {
                     </button>
                   </div>
                   <p className="st-settings-note">
-                    The same choice as the switch in the bar at the top of SoftN’s pages, shared with the rest of SoftN. There is no separate Studio theme.
+                    The same choice as the switch in the bar at the top of SoftN’s pages, shared with the rest of SoftN. There is no separate Agent theme.
                   </p>
                 </>
               )}

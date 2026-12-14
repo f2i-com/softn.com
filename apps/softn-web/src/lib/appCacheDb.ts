@@ -15,6 +15,8 @@ export interface CachedApp {
   description?: string;
   /** Recorded by Runtime when it opens the archive. Older records acquire it on their next open. */
   format?: 'web' | 'classic';
+  /** A Game Studio export is still a web container. Only affects presentation. */
+  gameStudio?: boolean;
   bundleData: Uint8Array;
   cachedAt: number;
   lastOpened: number;

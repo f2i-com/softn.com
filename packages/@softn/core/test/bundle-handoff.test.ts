@@ -100,6 +100,19 @@ describe('staging and taking', () => {
     expect(other).toEqual({ ok: false, reason: 'unknown' });
   });
 
+  it.each(['studio', 'builder', 'runtime'] as const)('delivers a Game Studio copy just to %s', async to => {
+    const staged = (await stageBundleHandoff(bytesA, 'Grove', 'game', to))!;
+    const link = new URL(handoffUrl('/' + to + '/', to, staged.id), 'https://softn.test');
+    const { id } = handoffIdFrom(link.search, to);
+    const other = to === 'studio' ? 'builder' : 'studio';
+    expect(await takeBundleHandoff(id, other)).toEqual({ ok: false, reason: 'wrong-destination' });
+    const result = await takeBundleHandoff(id, to);
+    expect(result.ok && result.handoff).toMatchObject({ name: 'Grove', from: 'game', to });
+    expect(result.ok && Array.from(result.handoff.bytes)).toEqual(Array.from(bytesA));
+    resetHandoffClaims();
+    expect(await takeBundleHandoff(id, to)).toEqual({ ok: false, reason: 'unknown' });
+  });
+
   it('leaves a record for another page where it is', async () => {
     const staged = (await stageBundleHandoff(bytesA, 'a', 'builder', 'publish'))!;
     expect(await takeBundleHandoff(staged.id, 'runtime')).toEqual({ ok: false, reason: 'wrong-destination' });

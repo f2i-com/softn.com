@@ -1,0 +1,17 @@
+.motion-mixer { display:grid; min-width:0; gap:7px; background:var(--field); padding:10px; border-radius:8px }
+.motion-mixer strong { display:flex; align-items:center; gap:6px; font-size:12px }
+.motion-mixer strong svg, .motion-mixer .motion-nest, .motion-mixer .motion-parents button { color:var(--accent) }
+.motion-parents { display:flex; flex-wrap:wrap; gap:3px }
+.motion-mixer button { font-size:11px; height:24px; min-width:0 }
+.motion-branches,.motion-leaves { display:grid; min-width:0; max-height:152px; overflow:auto }
+.motion-branches button { width:100%; display:flex; gap:6px; justify-content:flex-start; align-items:center; padding-right:6px }
+.motion-branches small { margin-left:auto; font-size:10px }
+.motion-branches button[aria-pressed=true] { background:var(--tint); color:var(--accent) }
+.motion-branches button:disabled { background:var(--tint); opacity:1; color:var(--accent) }
+.motion-mixer span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.motion-leaves div { line-height:20px; font:11px var(--mono); display:grid; grid-template-columns:minmax(0,1fr) minmax(32px,.7fr) 33px; align-items:center; gap:6px }
+.motion-leaves b { font-weight:500; color:var(--accent); text-align:right }
+.motion-leaves meter { width:100%; accent-color:var(--accent) }
+.motion-nest { justify-self:start; gap:3px }
+.fields .field.motion-threshold > button { flex:0 0 26px; padding:0 }
+.fields .field.motion-threshold > select { flex:1 }

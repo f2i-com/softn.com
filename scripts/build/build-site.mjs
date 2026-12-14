@@ -10,6 +10,7 @@
  *   dist/web/        the web runtime
  *   dist/builder/    the visual builder
  *   dist/studio/     the AI studio
+ *   dist/game/       the 3D game editor
  *   dist/play/       the single-app shell: /play/<slug> is an app's own page,
  *                    rendered by the API with the app's configuration written
  *                    in, so the page fetches the bundle and nothing else first
@@ -32,7 +33,7 @@
  *                    worker mode depends on
  *   dist/BUILD-INFO.json  what was built, from which revision
  *
- * The three apps are built with a `VITE_BASE` matching where they land, which
+ * The apps are built with a `VITE_BASE` matching where they land, which
  * is what makes their assets, their service worker scope and their own internal
  * routes agree with the directory they are served from.
  */
@@ -93,6 +94,7 @@ const APPS = [
   { workspace: '@softn/web', dir: 'apps/softn-web', base: '/web/', into: 'web' },
   { workspace: '@softn/builder', dir: 'apps/softn-builder', base: '/builder/', into: 'builder' },
   { workspace: '@softn/studio', dir: 'apps/softn-studio', base: '/studio/', into: 'studio' },
+  { workspace: '@softn/game-editor', dir: 'apps/softn-game', base: '/game/', into: 'game' },
 ];
 
 // The single-app shell, the same build that ships on its own as the
@@ -229,7 +231,7 @@ ErrorDocument 404 /index.html
   RewriteRule ^play/(?!assets(?:/|$))[^/]+(?:/.*)?$ api/index.php [L]
 
   # Canonical app roots keep relative assets and service-worker scopes correct.
-  RewriteRule ^(web|builder|studio)$ $1/ [R=308,L,NE]
+  RewriteRule ^(web|builder|studio|game)$ $1/ [R=308,L,NE]
 
   # /softn-files/ is a page of links to the bundles under /demos/; a bundle
   # linked at its old address there is found where it is.
@@ -275,7 +277,7 @@ ErrorDocument 404 /index.html
   # A missing asset is a real 404, never a successful HTML response. This also
   # protects extensionless files requested from known static directories.
   RewriteRule ^(?:assets|demos|softn-files|shared)(?:/|$) - [R=404,L]
-  RewriteRule ^(?:web|builder|studio|play)/(?:assets|demos)(?:/|$) - [R=404,L]
+  RewriteRule ^(?:web|builder|studio|game|play)/(?:assets|demos)(?:/|$) - [R=404,L]
   # Not /web/app/: that is an address in the runtime whatever it says, and an
   # app from a file is at ~<its name>, so "Notes v1.2" was lost on a reload.
   # What asks for one that is no browser navigation has its 404 below.
@@ -293,6 +295,9 @@ ErrorDocument 404 /index.html
 
   RewriteCond %{HTTP_ACCEPT} text/html [NC]
   RewriteRule ^studio(?:/.*)?$ studio/index.html [END]
+
+  RewriteCond %{HTTP_ACCEPT} text/html [NC]
+  RewriteRule ^game(?:/.*)?$ game/index.html [END]
 
   # The site's own pages, and only those: the front door, the directory, an
   # app's page and the publish form, with or without a trailing slash (the
@@ -451,6 +456,7 @@ server {
     location = /web { return 308 /web/$is_args$args; }
     location = /builder { return 308 /builder/$is_args$args; }
     location = /studio { return 308 /studio/$is_args$args; }
+    location = /game { return 308 /game/$is_args$args; }
 
     # /softn-files/ is a page of links to the bundles under /demos/; a bundle
     # linked at its old address there is found where it is. Before the .softn
@@ -477,7 +483,7 @@ server {
 
     # Missing static files must stay 404s, including extensionless files in
     # asset/catalogue directories and ordinary files with an extension.
-    location ~ ^/(?:assets|demos|softn-files|shared|web/(?:assets|demos)|builder/assets|studio/assets|play/assets)(?:/|$) {
+    location ~ ^/(?:assets|demos|softn-files|shared|web/(?:assets|demos)|builder/assets|studio/assets|game/(?:assets|demos)|play/assets)(?:/|$) {
         try_files $uri $uri/ =404;
     }
     location ~* /[^/]*\.[^/]+$ {
@@ -494,6 +500,7 @@ server {
     location /web/ { try_files $uri $uri/ @softn_web; }
     location /builder/ { try_files $uri $uri/ @softn_builder; }
     location /studio/ { try_files $uri $uri/ @softn_studio; }
+    location /game/ { try_files $uri $uri/ @softn_game; }
     location / { try_files $uri $uri/ @softn_site; }
 
     location @softn_web {
@@ -507,6 +514,10 @@ server {
     location @softn_studio {
         if ($softn_html_navigation = 0) { return 404; }
         try_files /studio/index.html =404;
+    }
+    location @softn_game {
+        if ($softn_html_navigation = 0) { return 404; }
+        try_files /game/index.html =404;
     }
     location @softn_site {
         if ($softn_html_navigation = 0) { return 404; }
@@ -676,6 +687,7 @@ the admin key.
 - \`/play/\` — the single-app shell; \`/play/<slug>\` is where an app plays
 - \`/builder/\` — visual builder
 - \`/studio/\` — AI studio
+- \`/game/\` — Game Studio, the 3D game editor
 - \`/examples/\` — the editable Vanilla JavaScript, React, and Vue starters plus the standalone and multi-game ZIPP-Flash demo bundles on the landing page
 - \`/shared/\` — what the site and the apps above are built into, kept once for all of them: \`/shared/assets/\` holds every script, stylesheet and font, the ZIPP engine, the QR decoder and the runtime's workers (no app has an \`assets/\` folder of its own), and \`/shared/container-runtime/\` the web container's files (its Worker and the smaller ZIPP engines it runs plain web apps on)
 ${withDemos ? '- `/demos/` — the example bundles the live site links to\n- `/softn-files/` — a page of download links for those bundles\n' : ''}- \`/docs/\` — the documentation: static pages, readable without JavaScript, with \`sitemap-docs.xml\` and \`robots.txt\` at the root
@@ -893,7 +905,8 @@ async function writeDocumentation() {
       `- [Documentation](${result.origin}/docs/): Guides on Web Containers, hosting, sandboxing, .ui markup, FormLogic, and AI publishing.`,
       `- [Web Runtime](${result.origin}/web/): Browser runtime for opening and running .softn bundles offline.`,
       `- [Visual Builder](${result.origin}/builder/): Visual editor for building and exporting .softn apps.`,
-      `- [AI Studio](${result.origin}/studio/): Code & AI workspace for authoring .softn bundles.`,
+      `- [SoftN Agent](${result.origin}/studio/): Code & AI workspace for authoring .softn bundles.`,
+      `- [Game Studio](${result.origin}/game/) for modelling and testing 3D .softn games.`,
       `- [Publish](${result.origin}/publish): Publish a .softn bundle to the directory.`,
       '',
       '## Machine-Readable Indexes',
@@ -990,6 +1003,7 @@ run(['run', 'build', '-w', '@softn/site'], {
   VITE_WEB_URL: '/web',
   VITE_BUILDER_URL: '/builder',
   VITE_STUDIO_URL: '/studio',
+  VITE_GAME_URL: '/game',
   SOFTN_SHARED_ASSETS: SHARED_ASSETS,
   SOFTN_SHARED_CONTAINER_RUNTIME: SHARED_CONTAINER_RUNTIME,
 });
@@ -1065,7 +1079,7 @@ for (const app of APPS) {
   for (const sub of ['', ...APPS.map((app) => app.into), PLAY.into]) {
     fs.rmSync(path.join(outDir, sub, '.vite'), { recursive: true, force: true });
   }
-  console.log(`\nWhat the site and its four apps built, once: ${kept.names.length} files in ${SHARED_ASSETS} (the builds held ${kept.copies} between them)`);
+  console.log(`\nWhat the site and its apps built, once: ${kept.names.length} files in ${SHARED_ASSETS} (the builds held ${kept.copies} between them)`);
   console.log(`The web container's ${runtime.files.length} files, once: ${runtime.url}`);
 }
 

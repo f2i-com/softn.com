@@ -3,6 +3,10 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "paths": {
+      "@softn/game": ["./packages/@softn/game/src/index.ts"],
+      "@softn/game/react": ["./packages/@softn/game/src/react.tsx"]
+    },
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "strict": true,
     "esModuleInterop": true,

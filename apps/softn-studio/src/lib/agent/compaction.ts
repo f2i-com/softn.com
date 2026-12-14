@@ -18,6 +18,7 @@ const COMPACTABLE = new Set([
   'search_files',
   'list_files',
   'inspect_preview',
+  'inspect_game',
   'run_app_function',
   'lookup_components',
   'read_docs',

@@ -79,6 +79,8 @@ export function validateDocument(doc, schema) {
   }
   const pageIds = new Set(doc.pages.map(x => x.id));
   const sourceIds = new Set(doc.sources.map(x => x.id));
+  const products = new Set((doc.site.products ?? []).map(product => product.href));
+  for (const href of products) if (!href.startsWith('/')) webUrl(href, 'product link', errors);
   const groups = new Map(doc.navigation.map(x => [x.id,x]));
   const requirePage = (id, where) => { if (!pageIds.has(id)) errors.push(`${where}: unknown page ${id}`); };
   if (doc.pages.filter(x => x.slug === '').length !== 1) errors.push('Exactly one documentation index page with an empty slug is required');
@@ -98,7 +100,9 @@ export function validateDocument(doc, schema) {
     for (const section of page.sections) for (const block of section.blocks) {
       if (block.type === 'cards') block.pageIds.forEach(id => requirePage(id,page.id));
       if (block.type === 'table' && block.rows.some(row => row.length !== block.columns.length)) errors.push(`${page.id}: table width mismatch`);
-      if (block.type === 'links') block.items.forEach(item => webUrl(item.href,`${page.id} link`,errors));
+      if (block.type === 'links') for (const {href} of block.items) {
+        if (!products.has(href)) webUrl(href,`${page.id} link`,errors);
+      }
     }
   }
   webUrl(doc.site.origin,'site.origin',errors);

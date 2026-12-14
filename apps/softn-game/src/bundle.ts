@@ -1,0 +1,159 @@
+import { openBundleArchive } from '@softn/bundle-format';
+import { archiveScene, gameBackendFiles, maxLevelBytes, studioRenderSettings, type GameProject, type LevelLink } from '@softn/game';
+import { strToU8, zipSync } from 'fflate';
+import runtime from 'virtual:game-runtime';
+
+export const starterCode = `// Hooks run inside ZIPP. Press Play to try changes.
+export function start(game) {
+  game.speed = game.project.speed;
+}
+
+export function collect(game, pickup) {
+  // Give the player a small burst of speed.
+  game.speed += 0.25;
+}
+
+export function update(game, dt) {
+  // dt is in seconds. Try spinning the gate:
+  // const gate = game.objects.get('gate');
+  // if (gate) gate.rotation.y += dt;
+}
+
+export function win(game) {
+  game.jump();
+}
+`;
+
+const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#252a35;color:#fff;font:14px system-ui,sans-serif}
+  canvas{width:100%;height:100%;display:block;outline:none}
+  #score,#message,button{position:absolute;z-index:2;padding:9px 16px;border-radius:9px;background:#10151ed9}
+  #score{top:16px;left:16px;color:#ffcf64;font-weight:700;font-size:18px}
+  #frame-times{position:absolute;z-index:2;left:16px;top:72px;padding:8px 12px;border-radius:8px;pointer-events:none;
+    background:#0e1320ed;color:#dafff0;white-space:pre-wrap;font:12px/1.6 monospace;max-width:calc(100% - 60px)}
+  #score:empty,#frame-times:empty{display:none}
+  #message{bottom:16px;left:50%;transform:translateX(-50%);white-space:pre;text-align:center}
+  button{font:inherit;border:1px solid #ffffff26;color:white;cursor:pointer;touch-action:none;user-select:none}
+  #restart{top:16px;right:16px}
+  #levels{top:16px;right:112px}
+  #destinations,#level-error{position:absolute;z-index:4;top:65px;right:16px;max-width:75%;max-height:60%;overflow:auto;background:#10151ef5;padding:6px;border-radius:10px}
+  #destinations button{display:block;position:static;width:100%;text-align:left;padding:12px}
+  #destinations button:hover{background:#297663}
+  #level-error{color:#ffc899}
+  #level-error:empty{display:none}
+  #pad{display:none}
+  @media(pointer:coarse) {
+    #pad{display:flex;position:absolute;bottom:16px;left:16px;right:16px;gap:4px;align-items:flex-end}
+    #pad button{position:static;width:44px;height:44px;padding:0;font-size:19px}
+    #pad button:active{background:#297663}
+    #pad #jump{margin-left:auto;width:68px;font-size:14px}
+    #pad div{display:grid;gap:4px}
+    #message{bottom:120px}
+  }
+  @media(max-width:500px){#message{font-size:11px}}
+</style></head><body>
+<canvas id="view" tabindex="0"></canvas><div id="score"></div><div id="frame-times"></div>
+<div id="message">Loading scene…</div><button id="restart">Restart</button>
+<button id="levels" hidden>Levels</button><div id="destinations" hidden></div><div id="level-error"></div>
+<div id="pad"><button id="a">←</button><div><button id="w">↑</button><button id="s">↓</button></div>
+<button id="d">→</button><button id="jump">Jump</button></div>
+<script type="module" src="./main.js"></script></body></html>`;
+
+export function inspectLevel(bytes:Uint8Array) {
+  if(bytes.length>maxLevelBytes)throw new Error('Choose a Game Studio .softn file up to 16 MiB.');
+  const zip=openBundleArchive(bytes);
+  if(!zip.has('scene.json') || !zip.has('sdk.js') || !zip.has('game.js') && !zip.has('game.ts') ||
+    (zip.declaredSize('manifest.json')??0)>65536 || (zip.declaredSize('scene.json')??0)>maxLevelBytes)
+    throw new Error('Choose a game exported by SoftN Game Studio.');
+  const read=(name:string)=>JSON.parse(new TextDecoder().decode(zip.read(name)));
+  const scene=read('scene.json');
+  if(read('manifest.json').engine!==2 || scene.version!==1 || !Array.isArray(scene.nodes) || typeof scene.name!=='string')
+    throw new Error('Unsupported Game Studio scene.');
+  return scene.name as string;
+}
+
+export function embeddedLevel(id:string,bytes:Uint8Array):LevelLink {
+  const name=inspectLevel(bytes);
+  let raw='';
+  for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
+  return {id,name,bundle:btoa(raw)};
+}
+
+function launcher(language:string,linked:boolean,breakpoints?:string[]) {
+  const args=linked ? ', '+(JSON.stringify(breakpoints)??'undefined')+', links' :
+    breakpoints ? ', '+JSON.stringify(breakpoints) : '';
+  const boot="fetch('./scene.json').then(response => response.json()).then(scene => play(scene, script"+args+"))";
+  return `import { play } from './sdk.js';
+import * as script from './game.${language}';
+${linked ? `fetch('./studio-levels.json').then(r=>r.json()).then(links=>
+    ${boot}.catch(error=>{
+      if(links.id==='home')throw error;
+      console.warn('Returning home after level startup failed: '+String(error));
+      return globalThis.softn.apps.openLevel('home',links.state,true);
+    }))` : boot}
+  .catch(error => { console.error(String(error)); document.getElementById('message').textContent = String(error); });`;
+}
+
+export function gameFiles(project: GameProject, breakpoints?: string[]) {
+  const { code = starterCode, language = 'js', assets, scene } = archiveScene(project);
+  const backend = gameBackendFiles(project.backend);
+  // Preserve only the authoring data archiveScene strips. The runtime still
+  // reads the compact scene, and there is just one copy of each model/script.
+  const edits = project.nodes.flatMap(({ id, modifiers, rig, prefab, shader }) => {
+    const graph = shader?.graph;
+    return modifiers || rig || prefab || graph ? [{ id, modifiers, rig, prefab, graph }] : [];
+  });
+  if (edits.length || project.prefabs?.length || project.streaming) {
+    assets['studio-edit.json'] = JSON.stringify({
+      version: 1, edits, prefabs: project.prefabs,
+      order: project.streaming ? project.nodes.map(n => n.id) : undefined,
+    });
+  }
+  const levels=project.levels ?? [];
+  assets['studio-render.json']=JSON.stringify(studioRenderSettings(project));
+  if(levels.length) {
+    assets['studio-levels.json']=JSON.stringify({version:1,id:'home',menu:project.levelMenu,levels:levels.map(({id,name,url,sha256})=>({id,name,url,sha256}))});
+    assets['level-game.js']=launcher('js',true);
+    assets['level-game.ts']=launcher('ts',true);
+    const hosts=Array.from(new Set(levels.flatMap(link=>link.url ? [new URL(link.url).hostname] : [])));
+    if(hosts.length)assets['permission.json']=JSON.stringify({permissions:{net:{enabled:true,allowed_hosts:hosts}}});
+  }
+  return {
+    ...assets,
+    ...backend.files,
+    'manifest.json': JSON.stringify({ name: scene.name, version: '1.0.0', engine: 2, main: 'index.html', theme: 'dark', ...backend.manifest }),
+    'index.html': breakpoints ? html.replace('</body>', '<div id="logic-debug" hidden></div></body>') : html,
+    'scene.json': JSON.stringify(scene),
+    'sdk.js': runtime,
+    ['game.' + language]: code,
+    'main.js': launcher(language,!!levels.length,breakpoints),
+  };
+}
+
+/** Keep compressed child archives separate from text, including in editor Play. */
+export function playFiles(project:GameProject,breakpoints?:string[]) {
+  const files:Record<string,string|Uint8Array>=gameFiles(project,breakpoints);
+  for(const link of project.levels ?? [])if(link.bundle) {
+    // Decode bytes without an intermediate array of UTF-16 characters. A
+    // destination is inspected when attached, exported, or opened by the host.
+    const binary=atob(link.bundle);
+    const bytes=new Uint8Array(binary.length);
+    for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+    files['levels/'+link.id+'.softn']=bytes;
+  }
+  return files;
+}
+
+export function bundleGame(project: GameProject) {
+  const files = Object.entries(playFiles(project)).map(([name, source]) => {
+    if(typeof source==='string')return [name,strToU8(source)];
+    inspectLevel(source);
+    // Embedded levels are already ZIPs. Store them intact for direct reads.
+    return [name,[source,{level:0}]];
+  });
+  // A repeated export of the same files must not invalidate a pinned level URL.
+  return zipSync(Object.fromEntries(files), { level: 6, mtime:new Date(2000,0,1) });
+}

@@ -1,0 +1,16 @@
+.studio-dialog.prefabs { width:min(720px,95vw); height:auto; max-height:90dvh }
+.prefab-panes { display:grid; grid-template-columns:1fr 1.15fr; overflow:auto }
+.prefab-panes section { padding:18px; min-width:0; display:flex; flex-direction:column; gap:10px }
+.prefab-panes section+section { border-left:1px solid var(--border) }
+.prefab-panes h3, .prefab-panes p { margin:0; line-height:1.55; overflow-wrap:anywhere }
+.prefab-panes h3, .prefab-panes .actions, .prefab-list label, .prefab-list>div { display:flex; gap:8px; align-items:center }
+.prefab-panes .actions { flex-wrap:wrap }
+.prefab-list { overflow:auto; min-height:90px; max-height:27dvh; flex:auto; border:1px solid var(--border); border-radius:6px }
+.prefab-list label,.prefab-list>div { padding:5px 8px; overflow-wrap:anywhere }
+.prefab-list label:hover { background:var(--field) }
+.prefab-panes section>input { color:inherit; padding:9px; border-radius:5px; background:var(--field) }
+.prefab-list small,.prefab-list>div button:nth-child(2) { margin-left:auto }
+.prefab-list>div button:first-child { white-space:normal; overflow-wrap:anywhere; text-align:left; height:auto; min-height:32px }
+.prefab-panes small { color:var(--dim); line-height:1.5; font-size:12px }
+.prefabs [role=alert] { color:#ffbc83; padding:12px 18px }
+@media(max-width:620px){ .prefab-panes { display:block } }

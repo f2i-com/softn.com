@@ -1,0 +1,41 @@
+[gd_scene load_steps=5 format=3]
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_3oyug"]
+radius = 0.3
+height = 1.8
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_6f37g"]
+radius = 0.3
+height = 1.8
+
+[sub_resource type="BoxMesh" id="BoxMesh_stgit"]
+size = Vector3(7, 0.2, 1)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_d273v"]
+size = Vector3(7, 0.2, 1)
+
+[node name="RailDemo" type="Node3D"]
+
+[node name="Rider" type="RigidBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
+linear_velocity = Vector3(8, 0, 0)
+
+[node name="Pod" type="MeshInstance3D" parent="Rider"]
+mesh = SubResource("CapsuleMesh_3oyug")
+
+[node name="PodShape" type="CollisionShape3D" parent="Rider"]
+shape = SubResource("CapsuleShape3D_6f37g")
+
+[node name="Track" type="AnimatableBody3D" parent="."]
+
+[node name="Base" type="MeshInstance3D" parent="Track"]
+mesh = SubResource("BoxMesh_stgit")
+
+[node name="BaseShape" type="CollisionShape3D" parent="Track"]
+shape = SubResource("BoxShape3D_d273v")
+
+[node name="Rail" type="SliderJoint3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 0)
+node_a = NodePath("../Rider")
+node_b = NodePath("../Track")
+linear_limit/upper_distance = 2.5

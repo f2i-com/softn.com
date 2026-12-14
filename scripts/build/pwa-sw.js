@@ -14,7 +14,7 @@ import { CacheFirst, NetworkFirst } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 import { clientsClaim } from 'workbox-core';
-import { isPageInPlaceOfFile, routeMatcher } from './sw-route-match.js';
+import { containerCacheKey, isPageInPlaceOfFile, routeMatcher } from './sw-route-match.js';
 import { installedClassicGroups } from './sw-classic-upgrade.js';
 
 const config = self.__SOFTN_SW__;
@@ -150,6 +150,9 @@ if (config.classicAssets) {
 
 for (const route of config.routes) {
   const plugins = [fileNotPage];
+  if (route.cacheName === 'softn-container-runtime') plugins.push({
+    cacheKeyWillBeUsed: ({ request }) => containerCacheKey(request, self.registration.scope),
+  });
   // An older open tab may request a hash from the preceding build after activation.
   if (config.classicAssets && route.handler === 'CacheFirst') plugins.push({
     handlerDidError: async ({ request }) => (await caches.open('softn-classic-assets-' + self.registration.scope)).match(request),

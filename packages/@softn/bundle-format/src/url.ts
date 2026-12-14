@@ -53,6 +53,20 @@ export function resolveBundleUrl(value: string, origin: string): URL {
   return url;
 }
 
+/** Preserve the directory release the visitor opened. Never copy arbitrary
+ * query parameters (such as a download flag) into another editor's URL. */
+export function directoryBundlePath(slug: string, source?: string): string {
+  const path = '/api/apps/' + encodeURIComponent(slug) + '/bundle.softn';
+  if (!source) return path;
+  const params = new URL(source, 'https://softn.invalid').searchParams;
+  const revision = new URLSearchParams();
+  const v = params.get('v'), hash = params.get('sha256');
+  if (v && /^[1-9]\d*$/.test(v)) revision.set('v', v);
+  if (params.get('client') === '1') revision.set('client', '1');
+  if (hash && /^[a-f0-9]{64}$/i.test(hash)) revision.set('sha256', hash);
+  return revision.size ? path + '?' + revision : path;
+}
+
 /**
  * The bundle's name from its address. The directory serves every bundle as
  * `bundle.softn` under the app's own segment (`/app/<slug>/bundle.softn`), so

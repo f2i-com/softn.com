@@ -15,8 +15,16 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
+import { createHash, webcrypto } from 'node:crypto';
 
 const seen = vi.hoisted(() => ({ providers: [] as Array<Record<string, unknown>> }));
+const mounted = vi.hoisted(() => vi.fn());
+vi.mock('@softn/runtime-shell/WebContainerView', () => ({
+  WebContainerView(props: Record<string, unknown>) {
+    mounted(props);
+    return null;
+  },
+}));
 vi.mock('@softn/components/theme', () => ({
   ThemeProvider: (props: Record<string, unknown> & { children: ReactNode }) => {
     seen.providers.push(props);
@@ -34,6 +42,7 @@ vi.mock('../src/lib/appCache', async (original) => ({
 }));
 
 import App from '../src/App';
+import { cacheApp } from '../src/lib/appCache';
 
 let root: Root;
 let container: HTMLDivElement;
@@ -80,6 +89,48 @@ afterEach(async () => {
 });
 
 describe("a project's declared theme in the web runtime", () => {
+  it('passes a Game Studio archive with its top-level theme and the digest of those bytes', async () => {
+    vi.stubGlobal('crypto', webcrypto);
+    const bytes = zipSync({
+      'manifest.json': strToU8(JSON.stringify({ name: 'Woods', engine: 2, main: 'index.html', theme: 'dark' })),
+      'index.html': strToU8('<canvas id="view"></canvas>'),
+      'scene.json': strToU8('{}'),
+    });
+    await open('Woods.softn', bytes);
+    expect(mounted.mock.lastCall?.[0]).toMatchObject({
+      source: bytes,
+      precomputedDigest: createHash('sha256').update(bytes).digest('hex'),
+      theme: 'dark',
+    });
+    // A filename alone must not label an ordinary web app as a game.
+    expect(vi.mocked(cacheApp).mock.lastCall?.[1].gameStudio).toBeUndefined();
+  });
+
+  it.each([
+    ['React', ['studio-render.json', 'app.js']],
+    ['JavaScript', ['scene.json', 'sdk.js', 'game.js']],
+    ['TypeScript', ['scene.json', 'sdk.js', 'game.ts']],
+  ] as const)('identifies %s games and hands focus back to the player after toolbar actions', async (_, paths) => {
+    const bytes = zipSync({
+      'manifest.json': strToU8(JSON.stringify({ name: 'Trail', engine: 2, main: 'index.html' })),
+      'index.html': strToU8('<canvas id="view"></canvas>'),
+      ...Object.fromEntries(paths.map(path => [path, strToU8('{}')])),
+    });
+    await open('Trail.softn', bytes);
+    expect(vi.mocked(cacheApp).mock.lastCall?.[1]).toMatchObject({ format: 'web', gameStudio: true });
+    const tab = container.querySelector('[data-softn-tab]');
+    const hide = container.querySelector<HTMLButtonElement>('[aria-label="Hide bar"]')!;
+    hide.focus();
+    document.dispatchEvent(new Event('fullscreenchange'));
+    expect(document.activeElement).toBe(tab);
+    act(() => hide.click());
+    const reveal = container.querySelector<HTMLButtonElement>('.softn-chrome-peek')!;
+    expect(reveal.dataset.game).toBe('true');
+    expect(document.activeElement).toBe(tab);
+    act(() => reveal.click());
+    expect(document.activeElement).toBe(tab);
+  });
+
   it('hands the manifest’s mode to the provider around that app, with the box the app is drawn in', async () => {
     await open('Dark.softn', bundle('Dark app', { theme: { primary: '#22d3ee', mode: 'dark' } }));
     const provider = running().at(-1);

@@ -1,4 +1,6 @@
 import { defineConfig } from 'vite';
+import { localExamplesPlugin } from '../../scripts/build/game-starters.mjs';
+import { gameRuntimePlugin, gameSdk } from '../../scripts/build/game-runtime.mjs';
 import react from '@vitejs/plugin-react';
 import { softnPwa } from '../../scripts/build/pwa.mjs';
 import { starterVendorsPlugin } from '../../scripts/build/starter-vendors.mjs';
@@ -14,7 +16,10 @@ import { fullEngineGlob, fullEngineRuntimeCaching, sharedChunkGroups } from '../
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 
 export default defineConfig({
+  resolve: { alias: { '@softn/game': gameSdk } },
   plugins: [
+    localExamplesPlugin(),
+    gameRuntimePlugin(),
     starterVendorsPlugin(),
     retireServiceWorkersPlugin(),
     exampleBundlesPlugin(),
@@ -39,9 +44,9 @@ export default defineConfig({
       // the service worker.
       includeManifestIcons: false,
       manifest: {
-        name: 'SoftN Studio',
-        short_name: 'Studio',
-        description: 'Design and generate SoftN applications in the browser',
+        name: 'SoftN Agent',
+        short_name: 'Agent',
+        description: 'Build, edit and run apps and 3D games with AI in your browser.',
         display: 'standalone',
         orientation: 'any',
         // The ground the app actually paints (--studio-bg), and the same value
@@ -64,7 +69,7 @@ export default defineConfig({
       workbox: {
         // Install the editor tools and lite previews for offline use. A preview that needs
         // the full engine fetches it once, into the same runtime cache as SoftN Web.
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2,wasm}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,jpg,woff2,wasm}'],
         globIgnores: [fullEngineGlob, '**/container-runtime/*/extensions/**'],
         sourceCompilers: true,
         // Full-tier web previews import this helper even when the project has

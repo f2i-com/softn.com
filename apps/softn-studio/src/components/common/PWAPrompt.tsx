@@ -120,11 +120,11 @@ export const PWAPrompt: React.FC = () => {
   const slot = useNoticeSlot();
 
   const notice = offlineFailure
-    ? { text: `Studio could not be installed for offline use: ${offlineFailure.replace(/[.\s]+$/, '')}. It still works while you are online; reload to try again.`, dismiss: () => setOfflineFailure(null) }
+    ? { text: `Could not install SoftN Agent for offline use. ${offlineFailure.replace(/[.\s]+$/, '')}. It still works while you are online; reload to try again.`, dismiss: () => setOfflineFailure(null) }
     : compilerNotice
       ? { text: compilerNotice, dismiss: () => setCompilerNotice(null) }
       : offlineReady
-        ? { text: 'Studio is ready to work offline. Preview a classic app or an app that uses the full engine online first to save its runtime files.', dismiss: () => setOfflineReady(false) }
+        ? { text: 'SoftN Agent is ready to work offline. Preview a classic app or an app that uses the full engine online first to save its runtime files.', dismiss: () => setOfflineReady(false) }
         : null;
 
   const dock = (

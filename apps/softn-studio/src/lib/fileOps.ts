@@ -89,7 +89,7 @@ export function busyReason(): string | null {
   return runIsWorking() ? 'The AI is working, and may be reading or writing these files. Changes wait until the run stops.' : null;
 }
 
-export const PRIVATE_REASON = 'builder/ is where Studio keeps its own notes on the project. They stay with it, are not exported, and are not changed from here.';
+export const PRIVATE_REASON = 'builder/ is where Agent keeps its own notes on the project. They stay with it, are not exported, and are not changed from here.';
 
 /** The files a row stands for: the file, or every file in the folder. */
 export function filesUnder(files: ReadonlyMap<string, unknown>, path: string, isDir: boolean): string[] {
@@ -395,7 +395,7 @@ function relocate(from: string, isDir: boolean, to: string, label: string, said:
   if (others.length > 0) notes.push(`${listed(others)} ${others.length === 1 ? 'names' : 'name'} ${isDir ? 'what is in it' : 'it'} as ${to} now.`);
   if (followed.stillNames.length > 0) {
     caution = true;
-    notes.push(`${listed(followed.stillNames)} still ${followed.stillNames.length === 1 ? 'names' : 'name'} ${from}, in a way Studio does not rewrite. Change it there by hand, or ask the AI to.`);
+    notes.push(`${listed(followed.stillNames)} still ${followed.stillNames.length === 1 ? 'names' : 'name'} ${from}, in a way Agent does not rewrite. Change it there by hand, or ask the AI to.`);
   }
   // A main page the manifest does not name is found by where it is; moved, another is found, or none.
   const entryAfter = getBundleEntryPath(useVFSStore.getState().files);

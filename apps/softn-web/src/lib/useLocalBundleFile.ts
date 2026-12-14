@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { readLocalBundle } from './localBundle';
+import { localArchiveName, readLocalBundle } from './localBundle';
 
 /** Archive and folder opens share the same navigation and unmount checks. */
 export function useLocalBundleFile(
@@ -16,7 +16,7 @@ export function useLocalBundleFile(
     try {
       const bundle = Array.isArray(source)
         ? await (await import('./localWebFolder')).readLocalWebFolder(source)
-        : { data: await readLocalBundle(source), fileName: source.name };
+        : { data: await readLocalBundle(source), fileName: localArchiveName(source.name) };
       if (isForeground()) await onFile(bundle.data, bundle.fileName, isForeground);
     } catch (error) {
       if (isForeground()) {

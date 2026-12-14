@@ -47,7 +47,7 @@ const RULES: Rule[] = [
   {
     test: /^Invalid manifest\.json:\s*(.*)$/s,
     title: 'This app’s manifest is broken',
-    hint: 'The file opened, but its manifest.json can’t be used. If you made this app, fix it in Studio or Builder and export it again; otherwise ask whoever shared it for a new copy.',
+    hint: 'The file opened, but its manifest.json can’t be used. If you made this app, fix it in Agent or Builder and export it again; otherwise ask whoever shared it for a new copy.',
     anotherFile: true,
     detailFrom: 1,
   },
@@ -62,7 +62,7 @@ const RULES: Rule[] = [
     // downloading it again gives the same file.
     test: /^(?:Encrypted|ZIP64) bundles are not supported/,
     title: 'This kind of archive can’t be opened',
-    hint: 'A .softn file is a plain ZIP: not password-protected, and not in the ZIP64 format very large archives use. Export the app again from Studio or Builder, or ask whoever shared it for a new copy.',
+    hint: 'A .softn file is a plain ZIP: not password-protected, and not in the ZIP64 format very large archives use. Export the app again from Agent or Builder, or ask whoever shared it for a new copy.',
     anotherFile: true,
   },
   {

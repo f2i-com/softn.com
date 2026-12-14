@@ -1,0 +1,277 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { inspectBundle } from '@softn/core';
+import { bundleGame, createGameBackend, createGrove, embeddedLevel, projectFromBundle, projectFromFiles } from '../../shared/gameStudio';
+import { browserEnvironment } from '../src/lib/agent/appCheck';
+import { executeTool, type ToolContext } from '../src/lib/agent/executeTool';
+import { gameStarterFiles } from '../src/lib/agent/gameTools';
+import { dismissPlayerOffer, playerOffer, stageAgentGame } from '../src/lib/agent/gamePlayer';
+import * as handoff from '../src/lib/handoff';
+import { buildAgentSystemPrompt, buildProjectContext } from '../src/lib/agent/prompt';
+import { parseTextToolCalls } from '../src/lib/agent/protocol';
+import { revertAgentRun, startAgentRun } from '../src/lib/agent/runAgent';
+import { agentToolsForMode, anthropicTools, openAITools, textProtocolGuide } from '../src/lib/agent/tools';
+import { buildBundle } from '../src/lib/exportBundle';
+import { readGameProject, readProjectArchive } from '../src/lib/projectImport';
+import { openImportedInStores } from '../src/lib/importedProject';
+import { generateBlueprintFromBrief, projectLogicLanguage, scaffoldProjectFiles } from '../src/lib/studioProject';
+import { useVFSStore } from '../src/stores/vfsStore';
+import { useWorkspaceStore } from '../src/stores/workspaceStore';
+import type { ProjectBrief } from '../src/types/studio';
+import { assertScriptsPassed, fakeProvider, lastRun, nodeEnvironment, resetAgent, resultsIn, say, text } from './helpers/agentHarness';
+
+const brief: ProjectBrief = {
+  appName: 'Pocket Nebula', description: 'Collect stars and keep my best score.', target: 'web',
+  style: 'dark', pages: [], collections: [], authNeeded: false, referenceImages: [],
+  appFormat: 'container', logicLanguage: 'javascript',
+};
+
+const vfs = useVFSStore.getState;
+let ctx: ToolContext;
+let id: number;
+
+function setup(changes: Partial<ProjectBrief> = {}) {
+  const options = { ...brief, ...changes };
+  const blueprint = generateBlueprintFromBrief(options);
+  useWorkspaceStore.getState().setBrief(options);
+  useWorkspaceStore.getState().setBlueprint(blueprint);
+  ctx.blueprint = blueprint;
+  vfs().openFiles(options.gameStudio ? gameStarterFiles(options, blueprint) : scaffoldProjectFiles(options, blueprint));
+}
+
+function call(name: string, input: Record<string, unknown> = {}) {
+  return executeTool({ id: String(++id), name, input }, ctx);
+}
+
+beforeEach(() => {
+  resetAgent();
+  id = 0;
+  ctx = { seen: new Map(), env: nodeEnvironment, blueprint: null, newTransactionId: () => 'txn-' + id };
+});
+afterEach(() => { assertScriptsPassed(); resetAgent(); });
+
+describe('Studio agent with Game Studio', () => {
+  it('keeps the local player address out of the model and binds it to one run and file revision', async () => {
+    setup();
+    expect((await call('finish', { preparePlayer: true })).isError).toBe(true);
+    setup({ gameStudio: true });
+    const files = vfs().files;
+    const name = useWorkspaceStore.getState().projectName;
+    const ready = { name, to: 'runtime' as const, url: '/web/?handoff=single-use', stagedAt: Date.now() };
+    const stage = vi.spyOn(handoff, 'prepareHandoff').mockResolvedValue({ ok: true, ready });
+    try {
+      const result = await call('finish', { preparePlayer: true });
+      expect(stage).not.toHaveBeenCalled();
+      expect(result.control).toMatchObject({ kind: 'finish', preparePlayer: true });
+      expect(JSON.stringify(result)).not.toContain(ready.url);
+      await stageAgentGame('run1', files);
+      expect(stage).toHaveBeenCalledWith('runtime', files, name);
+      expect(playerOffer('run1', files, name)).toEqual({ ok: true, ready });
+      expect(playerOffer('run2', files, name)).toBeNull();
+      expect(playerOffer('run1', files, name + ' renamed')).toBeNull();
+      expect(playerOffer('run1', new Map(files), name)).toBeNull();
+      dismissPlayerOffer(files);
+      expect(playerOffer('run1', files, name)).toBeNull();
+    } finally {
+      stage.mockRestore();
+    }
+  });
+
+  it('matches the 64-character bundle title limit even for a direct tool call', async () => {
+    useWorkspaceStore.getState().setBrief(brief);
+    expect((await call('create_game', { name: 'a'.repeat(65) })).isError).toBe(true);
+    expect(vfs().files.size).toBe(0);
+    expect((await call('create_game', { name: 'a'.repeat(64) })).isError).toBe(false);
+    expect(inspectBundle(buildBundle(vfs().files)).problem).toBeNull();
+  });
+
+  it('reports camera-relative movement and only forwards bounded game controls', async () => {
+    setup();
+    expect((await call('inspect_preview', { holdKey: 'w' })).isError).toBe(true);
+    setup({ gameStudio: true });
+    const movement = async () => JSON.parse((await call('inspect_game')).content).initialMovementXZ;
+    expect((await movement()).w).toEqual([-0.47059, -0.88235]);
+    await call('edit_game', { camera: { position: [0, 11, 16], target: [0, 0, 0], fov: 38 } });
+    expect(await movement()).toEqual({ w: [0, -1], d: [1, 0], s: [0, 1], a: [-1, 0] });
+    const controls: unknown[] = [];
+    ctx.env = { ...ctx.env, async inspectPreview(_files, _page, input) {
+      controls.push(input);
+      return { ok: true, text: 'preview' };
+    } };
+    for (const input of [{ holdKey: 'tab' }, { holdMs: 500 }, ...[0, 99, 5001, 102.3, 'NaN', null].map(holdMs => ({ holdKey: 'w', holdMs }))]) {
+      expect((await call('inspect_preview', input)).isError).toBe(true);
+    }
+    await call('inspect_preview', { holdKey: 'W', holdMs: '3000' });
+    await call('inspect_preview', { holdKey: 'space' });
+    expect(controls).toEqual([{ key: 'w', ms: 3000 }, { key: 'space', ms: 2500 }]);
+  });
+
+  it('offers game tools in the web protocols and keeps legacy UI separate', async () => {
+    for (const name of ['create_game', 'inspect_game', 'edit_game']) {
+      expect(anthropicTools('web').some(t => t.name === name)).toBe(true);
+      expect(openAITools('web').some(t => t.function.name === name)).toBe(true);
+      expect(textProtocolGuide('web')).toContain(name);
+      expect(agentToolsForMode('legacy-ui').some(t => t.name === name)).toBe(false);
+    }
+    expect(parseTextToolCalls('<tool_call name="edit_game"><arg name="nodes">[{"id":"coin2"}]</arg><arg name="speed">4.5</arg></tool_call>').calls[0].input)
+      .toEqual({ nodes: [{ id: 'coin2' }], speed: 4.5 });
+    useWorkspaceStore.getState().setBrief({ ...brief, appFormat: 'ui' });
+    expect((await call('create_game')).isError).toBe(true);
+    expect(vfs().files.size).toBe(0);
+  });
+
+  it('runs the tool loop with an actual v2 starter, exports a playable game and reverts the whole run', async () => {
+    setup();
+    const original = text('manifest.json');
+    const provider = fakeProvider('anthropic', [
+      { calls: ['manifest.json', 'index.html', 'main.js'].map(path => ({ name: 'read_file', input: { path } })) },
+      { calls: [{ name: 'create_game', input: { backend: 'ts' } }] },
+      { calls: [{ name: 'inspect_game', input: {} }] },
+      (body) => {
+        expect(resultsIn(body)).toContain('backend/index.ts + backend/schema.sql');
+        return { calls: [{ name: 'edit_game', input: {
+          speed: 6, bloom: 1, nodes: [{ id: 'star', kind: 'sphere', role: 'pickup', position: [1, 0.6, 0], color: '#ffdb75' }], remove: ['coin1'],
+        } }] };
+      },
+      (body) => {
+        expect(resultsIn(body)).toContain('[Automatic check] Check passed');
+        return { calls: [{ name: 'finish', input: { summary: 'Made the game.' } }] };
+      },
+    ]);
+    say('Create a Game Studio game that saves scores.');
+    await startAgentRun({ kind: 'build' });
+    const { run, message } = lastRun();
+    expect(run.status).toBe('finished');
+    expect(run.transactions).toHaveLength(2);
+    expect(JSON.stringify(provider.bodies)).not.toContain(text('sdk.js').slice(200, 340));
+    const archive = buildBundle(vfs().files);
+    expect(inspectBundle(archive).problem).toBeNull();
+    const project = projectFromBundle(archive);
+    expect(project.backend?.language).toBe('ts');
+    expect(project.code).toContain('/api/scores');
+    expect(project.speed).toBe(6);
+    expect(project.nodes.find(n => n.id === 'star')?.role).toBe('pickup');
+    expect(project.nodes.find(n => n.id === 'coin1')).toBeUndefined();
+    expect(JSON.parse(text('studio-render.json')).post).toBe(true);
+    expect(revertAgentRun(message.id).ok).toBe(true);
+    expect(text('manifest.json')).toBe(original);
+    expect(vfs().files.has('sdk.js')).toBe(false);
+  });
+
+  it('keeps the wizard starter editable, never sends the generated SDK, and preserves custom files', async () => {
+    setup({ gameStudio: true, containerBackend: 'typescript', collections: ['Coins'] });
+    expect(projectLogicLanguage(vfs().files)).toBe('javascript');
+    expect(buildAgentSystemPrompt('openai')).toContain('inspect_game');
+    expect(buildProjectContext('build')).toContain('starter game already runs');
+    expect(text('game.js')).toContain('/api/scores');
+    expect(JSON.parse(text('manifest.json'))).toMatchObject({ icon: 'assets/icon.svg', description: brief.description });
+    expect(vfs().files.has('assets/icon.svg')).toBe(true);
+    expect(text('scene.json')).not.toContain('backend');
+    expect(vfs().files.has('xdb/coins.xdb')).toBe(true);
+    expect((await call('read_file', { path: 'sdk.js' })).isError).toBe(true);
+    vfs().updateFile('main.js', '// Custom launcher\n' + text('main.js'));
+    const files = new Map(vfs().files);
+    expect((await call('edit_game', { speed: 1 })).isError).toBe(true);
+    expect((await call('inspect_game')).isError).toBe(false);
+    expect((await call('write_file', { path: 'scene.json', content: '{}' })).isError).toBe(true);
+    const result = await call('edit_game', { nodes: [{ id: 'player', color: '#fff100' }], background: '#123456' });
+    expect(result.isError, result.content).toBe(false);
+    expect(projectFromFiles(vfs().files).background).toBe('#123456');
+    for (const [path, value] of files) if (path !== 'scene.json') expect(vfs().files.get(path)).toBe(value);
+    expect(vfs().revertTransaction(result.transactionId!).ok).toBe(true);
+    expect(text('scene.json')).toBe(files.get('scene.json')?.content);
+  });
+
+  it('rejects stale, invalid and cancelled scene writes without partial changes', async () => {
+    setup({ gameStudio: true });
+    await call('inspect_game');
+    const first = vfs().files;
+    for (const input of [
+      { speed: 2, nodes: [{ id: 'coin1', role: 'player' }] },
+      { speed: 8, nodes: [{ id: 'x', kind: 'sphere', position: [1, 2] }] },
+      { remove: ['coin1', 'missing'] }, { nodes: [{ id: 'bad', kind: 'gltf' }] },
+      { nodes: [{ id: 'coin1', body: {} }] }, { code: 'bad' }, { backend: 'php' }, { gravity: null }, { tickRate: 40 },
+      { camera: { position: [1, 1, 1], target: [1, 1, 1] } },
+    ]) expect((await call('edit_game', input)).isError).toBe(true);
+    expect(vfs().files).toBe(first);
+    const manual = JSON.stringify({ ...JSON.parse(text('scene.json')), speed: 12 });
+    vfs().updateFile('scene.json', manual);
+    expect((await call('edit_game', { speed: 3 })).content).toContain('inspect_game');
+    await call('inspect_game');
+    const pending = call('edit_game', { speed: 3 });
+    vfs().updateFile('studio-render.json', '{}');
+    expect((await pending).isError).toBe(true);
+    await call('inspect_game');
+    ctx.isCurrent = () => false;
+    expect((await call('edit_game', { speed: 3 })).isError).toBe(true);
+    expect(text('scene.json')).toBe(manual);
+  });
+
+  it('builds a camera and rigid bodies, and keeps previous body properties during a second edit', async () => {
+    setup({ gameStudio: true });
+    await call('inspect_game');
+    const camera = { position: [3, 7, 12], target: [0, 1, 0], fov: 38 };
+    const result = await call('edit_game', {
+      camera, gravity: 12, tickRate: 60,
+      nodes: [{ id: 'ball', kind: 'sphere', position: [1, 3, 0], body: { type: 'dynamic', shape: 'sphere', restitution: 0.8 } }],
+    });
+    expect(result.isError, result.content).toBe(false);
+    expect((await call('edit_game', { nodes: [{ id: 'ball', body: { type: 'dynamic', mass: 5 } }] })).changed).toBe(true);
+    const scene = projectFromBundle(buildBundle(vfs().files));
+    expect(scene.camera).toEqual(camera);
+    expect(scene.physics).toEqual({ gravity: 12, tickRate: 60 });
+    expect(scene.nodes.find(n => n.id === 'ball')?.body).toEqual({ type: 'dynamic', shape: 'sphere', restitution: 0.8, mass: 5 });
+  });
+
+  it('adds the XDB API with a manifest read, preserves script, supports TS and catches malformed scenes', async () => {
+    setup({ gameStudio: true, logicLanguage: 'typescript' });
+    const script = text('game.ts');
+    await call('inspect_game');
+    expect((await call('edit_game', { backend: 'js' })).content).toContain('manifest.json');
+    await call('read_file', { path: 'manifest.json' });
+    const result = await call('edit_game', { backend: 'js' });
+    expect(result.isError, result.content).toBe(false);
+    expect(text('game.ts')).toBe(script);
+    expect(text('backend/schema.sql')).toContain('CREATE TABLE');
+    expect(JSON.parse(text('manifest.json')).databases[0].engine).toBe('sqlite');
+    expect(projectFromBundle(buildBundle(vfs().files)).backend?.language).toBe('js');
+    vfs().updateFile('scene.json', '{}');
+    const checked = await browserEnvironment.checkApp(vfs().files, { blueprint: null });
+    expect(checked.ok).toBe(false);
+    expect(checked.errors.join('\n')).toContain('Game Studio');
+  });
+
+  it('protects a starter from replacement without prior reads or after user edits', async () => {
+    setup();
+    expect((await call('create_game')).content).toContain('read_file');
+    vfs().updateFile('index.html', '<h1>Keep me</h1>');
+    for (const path of ['manifest.json', 'main.js', 'index.html']) await call('read_file', { path });
+    expect((await call('create_game')).content).toContain('untouched');
+    expect(text('index.html')).toBe('<h1>Keep me</h1>');
+  });
+
+  it('opens an editable .game.json with a linked level as a v2 project, then edits and reopens its .softn', async () => {
+    const scene = createGrove();
+    const level = bundleGame(createGrove());
+    scene.levels = [embeddedLevel('next', level)];
+    scene.language = 'ts';
+    scene.backend = createGameBackend('js');
+    scene.code = 'export function start(game) { game.speed = 2; }';
+    const entries = await readGameProject(new TextEncoder().encode(JSON.stringify(scene)));
+    openImportedInStores('My scene.game.json', entries);
+    expect(useWorkspaceStore.getState().brief).toMatchObject({ appFormat: 'container', gameStudio: true, logicLanguage: 'typescript' });
+    expect(text('game.ts')).toBe(scene.code);
+    expect((await call('inspect_game')).isError).toBe(false);
+    const edit = await call('edit_game', { nodes: [{ id: 'fox', name: 'Kit' }] });
+    expect(edit.isError, edit.content).toBe(false);
+    const archive = buildBundle(vfs().files);
+    const restored = projectFromBundle(archive);
+    expect(restored.nodes.find(node => node.id === 'fox')?.name).toBe('Kit');
+    expect(restored.levels?.[0].bundle === scene.levels[0].bundle).toBe(true);
+    openImportedInStores('My scene.softn', readProjectArchive(archive));
+    expect(projectFromFiles(vfs().files).backend).toEqual(scene.backend);
+    const snapshot = vfs().files;
+    await expect(readGameProject(new TextEncoder().encode('{broken'))).rejects.toThrow('JSON');
+    await expect(readGameProject(new TextEncoder().encode('{}'))).rejects.toThrow('Game Studio');
+    expect(vfs().files).toBe(snapshot);
+  });
+});

@@ -1,15 +1,15 @@
 /**
- * Studio's first visit.
+ * Agent's first visit.
  *
  * With no AI provider configured and the setup not skipped — a fresh
- * browser, which is what every Playwright context is — Studio opens on its
+ * browser, which is what every Playwright context is — Agent opens on its
  * onboarding step with working web starters, optional provider setup and
  * a way to browse the rest of the workspace.
  */
 import { expect, test } from '@playwright/test';
 import { watchConsole } from '../helpers/console';
 
-test('a first visit to Studio offers web starters, AI setup and examples', async ({
+test('a first visit to Agent offers web starters, AI setup and examples', async ({
   page,
 }, testInfo) => {
   const log = watchConsole(page, testInfo);

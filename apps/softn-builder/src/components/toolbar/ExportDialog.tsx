@@ -134,6 +134,7 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     alignItems: 'center',
     gap: 12,
+    flexWrap: 'wrap',
   },
   iconBox: {
     width: 48,
@@ -181,6 +182,7 @@ const styles: Record<string, React.CSSProperties> = {
   success: {
     textAlign: 'center' as const,
     padding: '24px 16px',
+    overflowWrap: 'anywhere',
     color: 'var(--paper)',
   },
   successMark: {
@@ -221,7 +223,7 @@ interface ExportDialogProps {
   /** Publish directly inside Builder without leaving the editor. */
   onDirectPublish?: () => void;
   /** Optional immediate action when opened (e.g. handoff to `/publish` from the direct-publish dialog). */
-  initialAction?: 'publish' | null;
+  initialAction?: 'publish' | 'run' | null;
   /** Called once `initialAction` has been triggered. */
   onInitialActionHandled?: () => void;
 }
@@ -361,7 +363,7 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
   // The pre-flight: build the bundle as it would be exported and read it back.
   // Re-run as the fields change, a moment after the last keystroke.
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || busy || ready || initialAction) return;
     setInspection(null);
     setReferences([]);
     setPages([]);
@@ -395,7 +397,7 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [isOpen, name, version, description, icon, permissions, pythonPackages, collections.error]);
+  }, [isOpen, name, version, description, icon, permissions, pythonPackages, collections.error, busy, ready, initialAction]);
 
   // The dialog stays mounted while it is closed, so a run that finishes after
   // a close would speak to the dialog opened next: a link to a bundle staged
@@ -462,6 +464,13 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
 
         const bytes = await buildProjectBundle();
         if (!current()) return;
+        // The toolbar can stage a run before the debounced field check.
+        // Check the exact bytes being handed over, including after a quick edit.
+        const checked = inspectBundle(bytes);
+        if (checked.problem) {
+          setError(checked.problem);
+          return;
+        }
 
         // The runtime and the directory are pages of this origin; the bundle
         // is staged under an id addressed to the one chosen, and the dialog
@@ -490,9 +499,9 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
   );
 
   useEffect(() => {
-    if (!isOpen || initialAction !== 'publish') return;
+    if (!isOpen || !initialAction) return;
     onInitialActionHandled?.();
-    void run('publish');
+    void run(initialAction);
   }, [isOpen, initialAction, onInitialActionHandled, run]);
 
   if (!isOpen) return null;
@@ -611,7 +620,7 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
                       e.target.value = '';
                     }}
                   />
-                  <span style={styles.capSummary}>PNG, JPEG, WebP or SVG, up to 512 KB. Without one the card shows an initial.</span>
+                  <span style={{ ...styles.capSummary, flex: '1 1 12rem' }}>PNG, JPEG, WebP or SVG, up to 512 KB. Without one the card shows an initial.</span>
                 </div>
               </div>
 

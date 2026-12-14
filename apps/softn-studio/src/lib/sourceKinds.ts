@@ -42,6 +42,11 @@ export function pageScriptToEdit(page: string, html: string, files: ReadonlyMap<
     const path = resolveBundlePath(page, sources[0]);
     const entry = files.get(path)?.content;
     if (typeof entry !== 'string') return null;
+    // main.js launches the game. Its game module holds the editable gameplay hooks.
+    if (path === 'main.js' && hasGameFiles(files)) {
+      const script = ['game.js', 'game.ts'].find(name => typeof files.get(name)?.content === 'string');
+      if (script) return script;
+    }
     // A Vue entry often just mounts its root component. Offer that source directly.
     if (/\.m?js$/i.test(path)) {
       const imports = entry.matchAll(/^\s*import\s+[\w$]+\s+from\s+['"](\.{1,2}\/[^'"]+\.(?:jsx|vue))['"]/gm);
@@ -81,6 +86,11 @@ export function projectContainerMode(
   if (brief?.appFormat) return brief.appFormat === 'container' ? 'web' : 'legacy-ui';
   if (files.size === 0) return brief?.logicLanguage === 'typescript' ? 'web' : 'legacy-ui';
   return zeroConfigEntry(files.keys()) ? 'web' : 'legacy-ui';
+}
+
+/** Fast presence check only. The full importer validates game contents on demand. */
+export function hasGameFiles(files: ReadonlyMap<string, unknown>): boolean {
+  return files.has('scene.json') && files.has('sdk.js') && (files.has('game.js') || files.has('game.ts'));
 }
 
 /**

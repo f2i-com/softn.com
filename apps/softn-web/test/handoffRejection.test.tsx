@@ -15,7 +15,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
-vi.mock('@softn/core/web-host', async (importOriginal) => ({
+vi.mock('@softn/bundle-format/handoff', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   takeBundleHandoff: vi.fn(() => Promise.reject(new Error('IndexedDB is unavailable'))),
 }));
@@ -42,11 +42,14 @@ let container: HTMLElement;
 let root: Root;
 
 async function settle(): Promise<void> {
-  for (let i = 0; i < 3; i++) {
+  // The handoff reader is imported on demand. Wait for its result, including
+  // the first import on a cold test run, instead of assuming a few ticks.
+  await vi.waitFor(async () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-  }
+    expect(container.querySelector('.softn-shell-error')).not.toBeNull();
+  }, { timeout: 5000 });
 }
 
 beforeEach(() => {
@@ -76,7 +79,9 @@ afterEach(() => {
 
 describe('a hand-off whose read rejects', () => {
   it('shows the failure instead of failing silently', async () => {
+    expect(container.querySelector('.softn-shell-loading')?.textContent).toContain('Opening your app');
     await settle();
+    expect(container.querySelector('.softn-shell-loading')).toBeNull();
     const card = container.querySelector('.softn-shell-error');
     expect(card).not.toBeNull();
     expect(card?.textContent).toContain('IndexedDB is unavailable');

@@ -13,7 +13,7 @@ it('links only to guides and sections that exist', () => {
   const links: Array<[string, string]> = Object.entries(guides as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === 'string');
   expect(links.length).toBeGreaterThanOrEqual(6);
   for (const [name, href] of links) {
-    const match = /^\/docs\/([a-z0-9-]+)\/(?:#([a-z0-9-]+))?$/.exec(href);
+    const match = /^\/docs\/([a-z0-9-]+)\/(?:#section-([a-z0-9-]+))?$/.exec(href);
     expect(match, `${name}: ${href} is a guide's address`).not.toBeNull();
     const page = pages.find((p) => p.slug === match![1]);
     expect(page, `${name}: no guide called ${match![1]}`).toBeDefined();

@@ -1,0 +1,18 @@
+.motion-fold { background:var(--field); border-radius:7px; min-width:0; padding:0 9px }
+.motion-fold > summary { color:inherit; display:flex; align-items:center; gap:6px; min-height:31px; padding:0; font-size:12px; cursor:pointer }
+.motion-fold > summary small { margin-left:auto; font:11px var(--mono); color:var(--accent) }
+.motion-fold > summary svg:first-child { color:var(--accent) }
+.motion-layer-body { display:grid; grid-template-columns:minmax(0,1fr); gap:7px; padding:4px 0 9px }
+.motion-layer-body select,.motion-layer-body input[type=text] { flex:1; min-width:0; max-width:100%; background:#171b22; border:1px solid var(--track); color:inherit; border-radius:5px; padding:5px }
+.motion-layer-body small { font-size:11px; color:var(--muted); line-height:1.4; overflow-wrap:anywhere }
+.motion-layer-body [role=alert] { color:#ffaa83 }
+.motion-layer-body .field button.motion-bin { flex:0 0 25px; padding:0 }
+.constraints .actions button[aria-label="Remove motion key"] { flex:0 0 30px; padding:0 }
+.motion-mask-grid,.motion-bones { display:grid; gap:4px; font-size:11px; accent-color:var(--accent) }
+.motion-mask-grid { grid-template-columns:1fr 1fr; text-transform:capitalize }
+.motion-mask-grid label,.motion-bones label { display:flex; align-items:center; gap:5px; overflow-wrap:anywhere }
+.motion-bones { margin-top:6px; max-height:160px; overflow:auto }
+.event-strip { background:#171b22; height:26px; position:relative; margin:1px 8px; border-radius:4px }
+.event-strip i { position:absolute; height:100%; width:1px; background:var(--accent) }
+.event-strip button { position:absolute; padding:0; height:20px; top:3px; width:16px; transform:translateX(-50%) }
+.event-strip button[aria-pressed=true] { background:var(--tint); color:var(--accent); z-index:1 }

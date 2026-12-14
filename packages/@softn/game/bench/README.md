@@ -1,0 +1,175 @@
+# Frame time in SoftN Game Studio
+
+## Check a game
+
+Press **F3** while playing to see frame time, update, physics, render submission and drawing scale. Repeat with **Scene settings → Environment → Play resolution** set to Full and then 50%. The editor viewport is independent. **Play effects** can also lock shadow and sampling quality. F3 includes the current effects setting and reports how often ZIPP reused an existing frame.
+
+For a scripted check, run the commands below from the repository root with the editor running on port 1425 and Playwright Chromium installed. Set `SOFTN_GAME_URL` to use another local Studio build. Run one benchmark at a time with other tests stopped.
+
+```sh
+node packages/@softn/game/bench/browser.mjs "Cloud Post"
+node packages/@softn/game/bench/browser.mjs "Cloud Post" --resident --no-lod --no-culling
+node packages/@softn/game/bench/browser.mjs "Snowcap Sprint"
+node packages/@softn/game/bench/browser.mjs "Snowcap Sprint" --no-instancing --sweep
+node packages/@softn/game/bench/browser.mjs "Snowcap Sprint" --no-instancing --tree
+node packages/@softn/game/bench/browser.mjs "Snowcap Sprint" --sweep
+node packages/@softn/game/bench/browser.mjs "Stunt Lab"
+node packages/@softn/game/bench/browser.mjs "Stunt Lab" --full
+node packages/@softn/game/bench/browser.mjs "Stunt Lab" --full --performance
+node packages/@softn/game/bench/browser.mjs
+```
+
+Use `--full` for full resolution and full effects. Adding `--performance` keeps that resolution while reducing effects. The script opens Studio in a fresh browser context per example, warms up the game and reads six consecutive F3 reports. It releases the harness in Stunt Lab and launches the board in Snowcap Sprint. Use `--no-instancing` to disable automatic batches and `--tree` or `--sweep` to select a collision broad phase. It runs the other examples in their initial state. Update includes physics. Submit measures CPU time spent issuing draw calls. The difference between frame time and these CPU timings also includes scheduling, presentation and any wait for the GPU.
+
+To compare renderers, run the same game in full Chromium on the same device. The script reports elapsed time from the Play click to observing the first submitted frame and checks the renderer throughout the samples. Browser startup, adapter discovery, shader compilation and cache state can differ across runs. Repeat with warm caches before drawing conclusions. Use `--software-webgpu` for a separate SwiftShader compatibility check.
+
+```sh
+node packages/@softn/game/bench/browser.mjs "Stunt Lab" --webgpu --headed
+node packages/@softn/game/bench/browser.mjs "Stunt Lab" --webgl2 --headed
+node packages/@softn/game/bench/browser.mjs "Stunt Lab" --webgpu --hz=60
+node packages/@softn/game/bench/browser.mjs "Stunt Lab" --webgpu --hz=120
+node packages/@softn/game/bench/browser.mjs "Silk Sky" --webgpu
+node packages/@softn/game/bench/browser.mjs "Silk Sky" --webgpu --cpu-cloth
+node packages/@softn/game/bench/browser.mjs "Silk Sky" --webgpu --hz=120
+node packages/@softn/game/bench/browser.mjs "Silk Sky" --webgpu --hz=120 --cpu-cloth
+```
+
+For Silk Sky, the first run checks for two active GPU cloth meshes. The second turns off the cloth option on both banners while keeping WebGPU rendering. Compare several runs with the same resolution. The Physics figure measures the CPU simulation. GPU compute work also affects total frame time. The balloon, rope and two-way bell contacts stay on the CPU in both runs.
+
+The sample uses 60 Hz for world physics and maintains 120 Hz for GPU cloth. The last pair of commands reproduces the earlier 120 Hz world configuration. Each row below uses the median of twelve F3 samples across two Chromium runs with WebGPU rendering, the local NVIDIA adapter, 1024 × 640 and Automatic resolution on 14 December 2026.
+
+| World tick rate | Banner simulation | CPU physics per frame | FPS |
+| --- | --- | ---: | ---: |
+| 120 Hz | CPU | 78.2 ms | 9.5 |
+| 120 Hz | GPU | 38.8 ms | 15.2 |
+| 60 Hz | CPU | 24.8 ms | 18.7 |
+| 60 Hz | GPU | 14.8 ms | 22.2 |
+
+Compare rows at the same tick rate to isolate the cloth change. A faster frame also reduces the number of physics steps due on the next update. These timings include that interaction and depend on the device and scene.
+
+### Stunt Lab on WebGPU
+
+On 14 December 2026, five alternating runs in full Chromium at 1024 × 640 used the local NVIDIA Blackwell adapter, Automatic resolution and three joint passes. All five landed on the mat. Across the last three F3 reports of each run, median post-landing performance was about 56 FPS with 60 Hz physics and 28 FPS with 120 Hz physics. Both groups used WebGPU. Each slow frame has more simulation time to catch up, which amplifies the cost of extra ticks. These are local measurements of this scene. Repeat on the target device and test impacts before changing the tick rate of another scene.
+
+For the physics workload alone, use the following commands. The default holds the original nine joint passes and static bells constant for comparisons. `--examples` uses the current example settings.
+
+```sh
+npx esbuild packages/@softn/game/bench/physics.ts --bundle --platform=node --outfile=.cache/physics.cjs
+node .cache/physics.cjs
+node .cache/physics.cjs --examples --contacts
+node .cache/physics.cjs --examples --spatial --tree
+node .cache/physics.cjs --examples --spatial --sweep
+node .cache/physics.cjs --spatial --snowcap
+npx esbuild packages/@softn/game/bench/occlusion.ts --bundle --platform=node --alias:@softn/game=./packages/@softn/game/src/index.ts --outfile=.cache/occlusion.cjs
+node .cache/occlusion.cjs
+```
+
+## Sparse movement and occlusion
+
+These local CPU measurements use Node 24, three warmups and the median of nine runs. Each physics run advances 240 fixed ticks. Each visibility run checks the 237 resident objects in Cloud Post 240 times. They exclude rendering, the ZIPP bridge and game scripts.
+
+| Workload | Before (ms) | After (ms) |
+| --- | ---: | ---: |
+| Snowcap Sprint, board travelling straight at 16 m/s | 2.70 | 0.69 |
+| Town with 512 bodies | 12.35 | 3.87 |
+| Gate crossings with 512 bodies | 21.53 | 13.87 |
+| Cloud Post at the dock | 7.49 | 3.33 |
+| Cloud Post with an 8 m camera move | 7.47 | 4.99 |
+
+The physics index can skip stationary pairs when few bodies move. The culler reuses bounds and projection work when their inputs are unchanged. Use the browser benchmark to measure the cost of the whole game on your target device.
+
+## Cloud Post and GPU collisions
+
+The two Cloud Post commands measure the starting dock without moving the camera. Use `--resident`, `--no-lod` or `--no-culling` independently to disable streaming, automatic level of detail or visibility tests. Keep GPU instancing and particle collisions unchanged for this comparison.
+
+The archived city has 497 objects. At the start, 56 resident objects and 181 objects from 12 cells were loaded. In the 1400 × 875 Studio preview, F3 reported 12 occluders and nine fully hidden objects. The LOD pass selected 37 high, 51 medium and 30 low detail objects, reducing submitted geometry by 51,700 triangles before GPU frustum culling. Camera orientation and field of view affect these counts. Streaming can split instance groups across cells, and conservative visibility checks also consume CPU time.
+
+On 14 December 2026, Chromium with software WebGL used a 1024 × 640 viewport, device pixel ratio 1 and a stable 75% render scale. Two runs per configuration each averaged six F3 reports. The run order was off, on, on, off. The comparison kept instancing and all 4,680 fountain particles active.
+
+| Starting dock | Three settings off | Streaming, LOD and culling on |
+| --- | ---: | ---: |
+| Mean frame interval | 40.35 ms | 37.91 ms |
+| Mean CPU submission | 8.21 ms | 9.59 ms |
+| Live scene objects | 497 | 237 |
+| Instanced objects / batches | 460 / 11 | 171 / 35 |
+
+The measured frame interval fell by about 6%. CPU submission took longer because the new work includes visibility checks and more batches grouped by cell and detail level. The result applies to this view and renderer. Test a full play session on target hardware before deciding which settings to use.
+
+For a moving-camera check, hold D and use Space over each of six gold docks. R returns to the start. The browser test verifies 12 of 29 cells at the start, 14 at the last dock and 12 after restart. Run `npm run e2e -- game-studio-navigation.spec.ts --grep "Cloud Post"` against a built site.
+
+For the particle tests, run `npm run e2e -- game-studio-particle-collisions.spec.ts`. The test reads the production vertex shader's results through WebGL 2 transform feedback, including tilted and thin surfaces, multiple impacts, friction, sticking, removal and gravity. The game keeps collision processing on the GPU.
+
+## Instancing, particles and spatial queries on 14 December 2026
+
+In the WebGL 2 pixel test, drawing a grid of 512 coloured boxes took 512 draw calls with instancing disabled and eight with it enabled. Recolouring, moving and hiding individual boxes produced the same image within two levels per 8-bit channel. A 131,072-point Nebula emitter used one draw, moved with time, disappeared when disabled and reproduced the original pixels on restart. Run `npm run e2e -- game-studio-gpu.spec.ts` to repeat the test on a built site. This comparison uses the SDK with a single orthographic colour pass. Real games also have shadows, reflections, UI and other objects.
+
+### Snowcap Sprint
+
+The course starts with 340 visible instanced objects in seven batches, 125 registered bodies and 8,192 GPU snowflakes. F3 counts the instances and nonempty batches submitted before culling and reports active particle counts. Pair checks cover the latest discrete physics tick. A zero count between gates is normal because the tree excludes distant bodies.
+
+The final runs used Playwright Chromium, software WebGL, 1024 × 640, pixel ratio 1 and Automatic resolution and effects. The game settled at 50% render scale. Each result is the arithmetic mean of six F3 reports after launching. The first and last combinations in the table ran twice in opposite order, with the two intermediate settings between the repeats. Units are milliseconds per frame.
+
+| Rendering | Physics | Total | Physics time | Render submission |
+| --- | --- | ---: | ---: | ---: |
+| Separate draws | Sweep | 31.5–55.1 | 6.2–16.6 | 8.1–13.9 |
+| Separate draws | Tree | 30.0 | 3.3 | 9.2 |
+| Instanced | Sweep | 38.3 | 10.5 | 8.7 |
+| Instanced | Tree | 27.9–38.4 | 2.8–5.7 | 6.4–10.0 |
+
+The repeated settings both ran slower later in the session. The combined settings were faster in both paired comparisons. The variation makes an isolated FPS gain from instancing difficult to establish on this machine. Fewer draws can still process more off-screen vertices when a batch spans the edge of the camera view. Compare the intended hardware and camera path before disabling culling or changing quality settings.
+
+### Physics in isolation
+
+The table compares the previous sweep implementation with the spatial index. Values are milliseconds per 240 fixed ticks at 120 Hz in Node 24.19.0. Each figure averages two medians from alternating runs with three warm-ups and nine timed samples. Setup, rendering and the game's JavaScript callbacks are excluded. The cases use `--examples --spatial`. The paired commands above compare the two selectable paths in the current SDK.
+
+| Scenario | Before | Spatial tree |
+| --- | ---: | ---: |
+| 128 bodies along a corridor | 13.43 | 5.61 |
+| 512 bodies along a corridor | 202.10 | 27.47 |
+| 512 bodies across a town | 26.30 | 16.92 |
+| 512 moving bodies | 69.55 | 45.41 |
+| 512 bodies with 1,792 fast gate crossings | 79.73 | 24.39 |
+| 512 bodies with ray and overlap queries | 12.58 | 5.15 |
+
+The largest gains come from pruning distant bodies. External queries still check for direct transform edits. When many bodies actually overlap, exact contact work can still grow quadratically.
+
+## Follow-up on 14 December 2026
+
+These figures compare the automatic settings shipped after the first investigation with the next round of physics and rendering changes. Both runs used exported ZIPP games in SoftN Web with no other tests running. Headless Chromium used software WebGL at 1024 × 640 and device pixel ratio 1. The figures are mean milliseconds per frame over 15 frames following six warm-up frames, including the first automatic quality adjustment. The Stunt Lab harness released on frame six. Other scenes ran without input. Ranges show the two Stunt Lab runs. Lower is better.
+
+| Example | Before | After | Physics before | Physics after |
+| --- | ---: | ---: | ---: | ---: |
+| Stunt Lab | 119.0–119.5 | 75.6–76.2 | 43.6–43.8 | 18.1–18.4 |
+| Puppet Lab | 104.0 | 77.4 | 0.3 | 0.2 |
+| Dune Rally | 85.0 | 56.1 | 7.7 | 4.7 |
+| Silk Sky | 125.7 | 81.7 | 45.9 | 33.6 |
+| Lantern Vale | 99.8 | 60.9 | 0 | 0 |
+| Prism Port | 44.5 | 40.4 | 0 | 0 |
+
+**Stunt Lab** went from about 8.4 to 13.2 FPS in this short software-rendered test. With resolution locked at 100% and effects on Automatic, frame time only fell from 235.4 to 219.1 ms. The earlier version took 86.3 ms on Automatic with shadows disabled for diagnosis and 112.2 ms with post-processing disabled instead. Shadow rendering was a significant cost. The new Performance setting keeps shadows at a lower resolution and uses fewer effect samples. Choosing which faces to draw at startup avoids a shader recompilation when Automatic first scales down. The first resize can still cause a long frame.
+
+**Physics** also benefits from faster rendering because fewer 120 Hz ticks come due on each frame. To isolate solver cost, a separate diagnostic forced two ticks per frame. Stunt Lab physics then fell from 6.41 to 4.19 ms. The shipped game still uses elapsed time and retains the same solver pass count. With the Node benchmark using `--examples --contacts`, the Stunt Lab drop took 10.40 ms before and 8.03 ms after per 240 ticks. The corresponding Silk Sky times were 11.97 and 10.32 ms. These are averages of two medians over alternating runs.
+
+**Silk Sky** now shares mesh vertices through an index buffer. Its changing mesh data fell from 41,472 to 11,376 bytes per update. Mean render submission time went from 19.8 to 8.6 ms.
+
+Short samples include scheduling noise and do not predict hardware GPU performance. Use F3 on the intended device to compare a longer play session at the desired effects and resolution settings.
+
+## First investigation on 14 December 2026
+
+Short diagnostic runs of exported games in SoftN Web used headless Chromium, software WebGL, a 1024 × 640 viewport and device pixel ratio 1. Values are mean milliseconds per frame over 15 frames following six warm-up frames. The harness released on frame six. The other scenes were idle. These runs used temporary timing probes in the guest around the update, physics step and render call. The ranges include the initial runs and a repeat with the packaged SDK after the static shader optimisation. The final run was slower across all five scenes. The small samples and varying machine load limit precision. The browser script above uses the Studio viewport and longer averaging windows, so its results will differ.
+
+| Example | Previous | Updated, automatic | Previous physics | Updated physics |
+| --- | ---: | ---: | ---: | ---: |
+| Stunt Lab | 597 | 120–211 | 359 | 45–83 |
+| Puppet Lab | 361 | 139–165 | 3.3 | 0.4–0.5 |
+| Dune Rally | 243 | 102–146 | 13.2 | 12.2–17.0 |
+| Silk Sky | 272 | 140–182 | 70.9 | 49.0–69.6 |
+| Lantern Vale | 293 | 95–134 | 0 | 0 |
+
+Stunt Lab has a connected rig with expensive joint constraints. At low frame rates a frame can advance up to 0.1 seconds, or twelve 120 Hz ticks. Skipping rendering entirely still left the previous game at about 252 ms per frame. Forcing exactly two ticks per frame in a diagnostic run reduced the previous physics work to 44 ms and the updated physics work to 8 ms. The shipped game retains elapsed-time stepping. The updated full-resolution game averaged 246 ms with normal stepping.
+
+The solver now reuses constraint workspaces, updates collider geometry less often and skips work for sleeping bodies. The Stunt Lab scene uses three joint passes after landing tests. In separate Node tests holding nine passes constant, the median cost of 240 ticks of the drop went from 44.5 ms to 21.8 ms. Those totals cover solver work only and cannot predict browser FPS.
+
+Lantern Vale is dominated by rendering. Halving both drawing dimensions with the old runtime brought its frame interval down to about 96 ms. Automatic scaling does this while the renderer is under sustained pressure, then restores detail gradually. Puppet Lab and Sky Courier also had unintended depth-of-field effects in the shipped copies. The copies were regenerated from their source projects.
+
+Software WebGL is still slow on these scenes. Measure on the target device before choosing a resolution, solver budget or target frame rate.

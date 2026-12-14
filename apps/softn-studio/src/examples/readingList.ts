@@ -108,7 +108,7 @@ export const READING_LIST: ExampleProject = {
       path: 'pages/about.html',
       content: `<Stack direction="vertical" gap="md">
   <Heading level={2}>About</Heading>
-  <Text variant="muted">This is the example project that ships with Studio. It is a complete .softn bundle: a manifest, a permission declaration, an icon, two pages, one logic file and one collection.</Text>
+  <Text variant="muted">This is the example project that ships with Agent. It is a complete .softn bundle: a manifest, a permission declaration, an icon, two pages, one logic file and one collection.</Text>
   <Card title="What to try">
     <List>
       <ListItem>Change a label on the Home page and watch the preview.</ListItem>

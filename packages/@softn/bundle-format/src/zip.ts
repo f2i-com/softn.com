@@ -636,7 +636,8 @@ export interface BundleWarmOptions {
  * taken what it needs from an entry — a host that decoded a text entry into
  * the string it will keep — can `forget()` it, which drops the bytes and
  * refunds the budget; while the archive still has the bundle, a later read
- * inflates the entry again. And once every entry has been produced at least
+ * inflates the entry again. `readTransient()` instead leaves the compressed
+ * source available for revisits. Once every entry has been retained at least
  * once, the archive drops its reference to the bundle bytes of its own accord
  * (`compact()`, also callable): nothing left to inflate means nothing that
  * needs the compressed form, and for a bundle of already-compressed media
@@ -676,7 +677,7 @@ export class BundleArchive {
    */
   private readonly failures = new Map<string, Error>();
   /**
-   * Every entry whose bytes have been produced and verified at least once,
+   * Every entry produced and verified for a retaining read at least once,
    * held now or forgotten since. With `failures` it says when the bundle
    * bytes have nothing left to give: the two are disjoint, because a memo hit
    * answers before a failure is recorded and a failure is never memoised.
@@ -792,6 +793,20 @@ export class BundleArchive {
    * reads from.
    */
   read(name: string): Uint8Array | undefined {
+    return this.readEntry(name, true);
+  }
+
+  /**
+   * Verify an entry for immediate consumption without adding it to the memo.
+   * Unlike read followed by forget, this keeps the compressed source available
+   * for a later visit. A normal read already in the memo remains there. The
+   * same size limits, CRC checks and persistent stream failure budget apply.
+   */
+  readTransient(name: string): Uint8Array | undefined {
+    return this.readEntry(name, false);
+  }
+
+  private readEntry(name: string, retain: boolean): Uint8Array | undefined {
     const entry = this.entries.get(name);
     if (!entry) return undefined;
     const cached = this.memo.get(name);
@@ -823,6 +838,10 @@ export class BundleArchive {
       this.failures.set(name, err as Error);
       this.compactIfComplete();
       throw err;
+    }
+    if (!retain) {
+      this.held -= entry.uncompressedSize;
+      return content;
     }
     this.memo.set(name, content);
     this.produced.add(name);
@@ -902,7 +921,7 @@ export class BundleArchive {
   /**
    * Drop one entry's held bytes and refund its budget: for a caller that has
    * taken what it needs from them — a host keeping the decoded string of a
-   * text entry, not the bytes it came from — and would otherwise hold the
+ * text entry, not the bytes it came from — and would otherwise hold the
    * entry twice. Nothing else changes: a later `read` inflates it again from
    * the bundle bytes while the archive has them, and the entry still counts
    * as produced, so forgetting never keeps the archive from compacting. A
@@ -915,7 +934,7 @@ export class BundleArchive {
   }
 
   /**
-   * Drop the reference to the bundle bytes if every entry has been produced
+   * Drop the reference to the bundle bytes if every entry has been retained
    * once (held, forgotten since, or failed for good), and say whether they
    * are gone. This runs by itself at the read that completes the set; it is
    * public so a host can ask, and so tests can. For a bundle of media that

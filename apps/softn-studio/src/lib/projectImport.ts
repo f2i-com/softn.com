@@ -9,6 +9,17 @@ export interface ProjectImportEntry {
   content: string | Uint8Array;
 }
 
+/** Unpack an editable Game Studio document into the same v2 project as its
+ * exported .softn. Keep the hooks as source and child archives as bytes. */
+export async function readGameProject(data: Uint8Array): Promise<ProjectImportEntry[]> {
+  const { inspectLevel, parseGameProject, playFiles } = await import('../../../shared/gameStudio');
+  const files = playFiles(parseGameProject(data));
+  return Object.entries(files).map(([path, content]) => {
+    if (content instanceof Uint8Array) inspectLevel(content);
+    return { path, content };
+  });
+}
+
 /**
  * Whether an archive entry is text, decided by core's one registry.
  *
@@ -183,10 +194,10 @@ export function explainArchiveFailure(err: unknown): Error {
   const said = err instanceof Error ? err.message : String(err);
   const plain = (message: string) => new Error(message, { cause: err });
   if (/^(?:Encrypted|ZIP64) bundles are not supported|^Unsupported compression method/.test(said)) {
-    return plain('This archive is of a kind Studio cannot open: a .softn bundle is a plain ZIP, not password-protected and not in the ZIP64 format very large archives use. Export the app again, or zip its folder without a password.');
+    return plain('Agent can only open plain ZIP archives. Password protection and ZIP64 are unsupported. Export the app again, or zip its folder without a password.');
   }
   if (/too large|too many files/i.test(said)) {
-    return plain('This bundle holds more than Studio opens: too many files, or files too large. Take out what the app does not need, such as large media, and export it again.');
+    return plain('This bundle has too many files or contains files that are too large. Take out what the app does not need, such as large media, and export it again.');
   }
   if (/Invalid ZIP|end-of-central-directory|Corrupt (?:ZIP|bundle)|not a zip/i.test(said)) {
     return plain('This file is not a readable .softn bundle or ZIP archive: it may be damaged, or only partly downloaded. Export or download it again, then import the new copy.');

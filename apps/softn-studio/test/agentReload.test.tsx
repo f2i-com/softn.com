@@ -207,7 +207,7 @@ describe('a run the page reloaded under', () => {
     act(() => root!.render(view()));
     expect(container.textContent).toContain('This run stopped because the page reloaded while the tab was in the background');
     expect(container.textContent).toContain('Its changes are kept.');
-    expect(container.textContent).not.toMatch(/interrupted when Studio closed/);
+    expect(container.textContent).not.toMatch(/interrupted when Agent closed/);
     const cont = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Continue'));
     expect(cont).toBeTruthy();
 

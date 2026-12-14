@@ -19,6 +19,7 @@ import { useProjectStore } from '../../stores/projectStore';
 import { useSchemaStore } from '../../stores/schemaStore';
 import { useFilesStore } from '../../stores/filesStore';
 import * as bundle from '../../utils/buildProjectBundle';
+import * as handoff from '../../utils/handoff';
 import type { SaveOutcome } from '../../utils/saveProject';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -60,6 +61,16 @@ afterEach(() => {
 });
 
 describe('the export dialog', () => {
+  it('validates a direct Run before staging the project for the player', async () => {
+    vi.spyOn(bundle, 'buildProjectBundle').mockResolvedValue(new Uint8Array([1, 2, 3]));
+    const stage = vi.spyOn(handoff, 'prepareHandoff').mockResolvedValue({ ok: false, message: 'Unexpected handoff' });
+    await act(async () => {
+      root.render(React.createElement(ExportDialog, { isOpen: true, onClose: () => {}, initialAction: 'run' }));
+    });
+    expect(stage).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
   it('has dialog semantics and a name', () => {
     render(true, () => {});
     const dialog = container.querySelector('[role="dialog"]')!;

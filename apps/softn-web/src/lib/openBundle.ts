@@ -57,6 +57,8 @@ import { preloadUiAppSurface } from './uiSurfaceLoader';
 export interface OpenTab {
   id: string;
   name: string;
+  /** Only this tab's Close returns to its originating site page. */
+  backTo?: string | null;
   /**
    * The app's identity: a digest of its bundle. `name` is for the user to read,
    * this is what its stored data and its permission grants belong to. Absent on
@@ -127,6 +129,8 @@ export interface OpenTab {
   shownPage?: string;
   /** Whether this tab runs inside the v2 `<softn-app>` Web Container (`@softn/container`). */
   webContainer?: boolean;
+  /** Presentation hint for Game Studio's HUD and library card. */
+  gameStudio?: boolean;
   /** Optional hosted ZIPP safe-sandbox backend URL when running a server-hosted container app. */
   backendUrl?: string;
   /** First-screen binary asset warm-up handle, aborted when the tab closes or reopens. */
@@ -173,6 +177,8 @@ export interface OpenBundleHost {
 /** One open: the bytes, and where they came from. */
 export interface OpenBundleRequest {
   data: Uint8Array;
+  /** The validated same-origin return path from an external launch. */
+  backTo?: string | null;
   /** The file's name, which stands in for the app's if the manifest has none. */
   fileName: string;
   /** The cache record this open came from, whose last-opened time is updated. */
@@ -294,6 +300,11 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
       fileName,
       binaryFiles.keys()
     );
+    // Use indexed names only. A game can arrive from Studio, an archive or
+    // the project picker. Don't inflate a large scene just to label the app.
+    const hasFile = (path: string) => textFiles.has(path) || binaryFiles.has(path);
+    const gameStudio = containerCheck.isWebContainer && (hasFile('studio-render.json') ||
+      (hasFile('scene.json') && hasFile('sdk.js') && (hasFile('game.js') || hasFile('game.ts'))));
 
     // What the person changed in this app with the runtime's editor is laid
     // over its files before anything reads them (edit/drafts.ts): the app
@@ -348,7 +359,7 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
     // The one manifest read every host shares (core's readManifest): a
     // manifest without `files` opens, as it always did in core, and what
     // cannot run is refused in the inspector's words.
-    let manifest: BundleManifest;
+    let manifest: BundleManifest & { theme?: unknown };
     if (containerCheck.inferredManifest) {
       manifest = containerCheck.inferredManifest;
     } else {
@@ -565,6 +576,7 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
     const cachedRecord = await cacheApp(data, {
       name: manifest.name, version: manifest.version, description: manifest.description,
       format: containerCheck.isWebContainer ? 'web' : 'classic',
+      ...(gameStudio && { gameStudio: true }),
     }, icon, directorySlug, requested, request.fromLink, backendUrl);
 
     if (cachedAppId) {
@@ -723,6 +735,7 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
     const newTab: OpenTab = {
       id: tabId,
       name: appName,
+      backTo: request.backTo,
       appId: appOrigin,
       bundleData: data,
       version: typeof manifest.version === 'string' ? manifest.version : undefined,
@@ -744,13 +757,14 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
       parseProblem,
       live,
       execution: manifest.config?.execution,
-      themeMode: manifest.config?.theme?.mode,
+      themeMode: manifest.config?.theme?.mode ?? (containerCheck.isWebContainer ? manifest.theme : undefined),
       ...server,
       directorySlug,
       ...(resolvedBackendUrl ? { backendUrl: resolvedBackendUrl } : {}),
       mine,
       edited,
       webContainer: containerCheck.isWebContainer || undefined,
+      gameStudio: gameStudio || undefined,
       ...(addressName !== undefined ? { addressName } : {}),
     };
     host.setOpenTabs((prev) => {

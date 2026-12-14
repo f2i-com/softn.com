@@ -1,0 +1,18 @@
+.blend-plane {
+  width: 100%;
+  touch-action: none;
+  cursor: crosshair;
+  border: 1px solid #394959;
+  background: #192029;
+  border-radius: 7px;
+  user-select: none;
+}
+.blend-plane text { font: 10px var(--mono); fill: #c3ccdd; text-anchor: middle; dominant-baseline: central }
+.blend-plane g text { font-weight: 600; fill: white }
+.blend-plane g[data-point]:hover > circle:first-of-type { stroke: #ffd582; stroke-width: 2 }
+.blend-values button { width: 100%; padding: 0; height: 23px; font-size: 12px }
+.blend-values span { flex: 1; overflow: hidden; text-overflow: ellipsis; text-align: left }
+.blend-values b { min-width: 36px; text-align: right; font: 12px var(--mono); color: var(--accent) }
+.blend-values meter { flex: none; width: 30% }
+.blend-values meter::-webkit-meter-bar { background: var(--field); border: none }
+.blend-values meter::-webkit-meter-optimum-value { background: var(--accent) }

@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { localExamplesPlugin } from '../../scripts/build/game-starters.mjs';
 import react from '@vitejs/plugin-react';
 import { softnPwa } from '../../scripts/build/pwa.mjs';
 import { starterVendorsPlugin } from '../../scripts/build/starter-vendors.mjs';
@@ -22,6 +23,7 @@ const base = isTauri ? './' : env.VITE_BASE || '/';
 
 export default defineConfig({
   plugins: [
+    localExamplesPlugin(),
     starterVendorsPlugin(),
     retireServiceWorkersPlugin(),
     exampleBundlesPlugin(),

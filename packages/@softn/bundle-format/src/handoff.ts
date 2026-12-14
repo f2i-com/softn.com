@@ -1,7 +1,7 @@
 /**
  * Handing a bundle from one page of the site to another.
  *
- * Builder and Studio make bundles; the runtime runs them and the directory
+ * Builder and Agent make bundles; the runtime runs them and the directory
  * publishes them. All four are pages of one origin, and a page cannot give
  * another a file — so a bundle to pass along is staged in this origin's
  * IndexedDB and the page that opens next takes it.
@@ -40,13 +40,13 @@ export const HANDOFF_TTL_MS = 10 * 60 * 1000;
 /** The query parameter carrying the hand-off id. */
 export const HANDOFF_PARAM = 'handoff';
 
-export type HandoffDestination = 'publish' | 'runtime';
-export type HandoffSource = 'builder' | 'studio' | 'runtime';
+export type HandoffDestination = 'publish' | 'runtime' | 'studio' | 'builder';
+export type HandoffSource = 'builder' | 'studio' | 'runtime' | 'site' | 'game';
 
 export interface BundleHandoff {
   id: string;
   bytes: Uint8Array;
-  /** The bundle's name, for the file name the receiver gives it. */
+  /** The site's local file name (including extension), or the editor's project title. */
   name: string;
   /** Where it came from, for the receiver's wording. */
   from: HandoffSource;
@@ -107,11 +107,11 @@ function committed(tx: IDBTransaction): Promise<void> {
 }
 
 function isDestination(value: unknown): value is HandoffDestination {
-  return value === 'publish' || value === 'runtime';
+  return value === 'publish' || value === 'runtime' || value === 'studio' || value === 'builder';
 }
 
 function isSource(value: unknown): value is HandoffSource {
-  return value === 'builder' || value === 'studio' || value === 'runtime';
+  return value === 'builder' || value === 'studio' || value === 'runtime' || value === 'site' || value === 'game';
 }
 
 /**
@@ -300,17 +300,25 @@ export function sameOriginTarget(target: string, origin: string = typeof locatio
 
 /** What to tell the person at the receiving page. */
 export function describeHandoffFailure(reason: HandoffFailure, to: HandoffDestination): string {
+  if (to === 'studio' || to === 'builder') {
+    const why = reason === 'expired' ? 'This game link expired after ten minutes.'
+      : reason === 'storage' ? 'This browser could not read the game from local storage.'
+      : reason === 'wrong-destination' ? 'This game link belongs to another app.'
+      : reason === 'corrupt' ? 'The game copy failed its integrity check.'
+      : 'This game link has already been used or is unavailable.';
+    return why + ' Open the game from Game Studio again or import its .softn file.';
+  }
   const page = to === 'publish' ? 'the publish page' : 'the runtime';
   switch (reason) {
     case 'no-id':
     case 'unknown':
-      return `Nothing was handed to ${page}: the hand-off was already taken, or was never staged here. Open it from Builder or Studio again, or choose the bundle file.`;
+      return `Nothing was handed to ${page}: the hand-off was already taken, or was never staged here. Open it from Builder or Agent again, or choose the bundle file.`;
     case 'expired':
-      return `The hand-off to ${page} was staged more than ten minutes ago and has been discarded. Open it from Builder or Studio again, or choose the bundle file.`;
+      return `The hand-off to ${page} was staged more than ten minutes ago and has been discarded. Open it from Builder or Agent again, or choose the bundle file.`;
     case 'wrong-destination':
-      return `That hand-off was made for another page, and has been left for it. Open it from Builder or Studio again for ${page}, or choose the bundle file.`;
+      return `That hand-off was made for another page, and has been left for it. Open it from Builder or Agent again for ${page}, or choose the bundle file.`;
     case 'corrupt':
-      return `The handed-over bundle did not match what was staged and has been refused. Open it from Builder or Studio again, or choose the bundle file.`;
+      return `The handed-over bundle did not match what was staged and has been refused. Open it from Builder or Agent again, or choose the bundle file.`;
     case 'storage':
       return `This browser could not read the hand-off from its storage. Export the bundle and choose the file instead.`;
   }

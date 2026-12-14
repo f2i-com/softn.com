@@ -262,12 +262,12 @@ describe('Open in Builder', () => {
     site.builder = 'http://localhost:1422';
     expect(builderOffered()).toBe(false);
     const visit = await prepareBuilderVisit({ save: saved });
-    expect(!visit.ok && !visit.stayed && visit.message).toMatch(/not beside this Studio.*Export bundle/);
+    expect(!visit.ok && !visit.stayed && visit.message).toMatch(/not available alongside Agent.*Export bundle/);
     expect(staged()).toEqual([]);
   });
 });
 
-describe('Back to Studio', () => {
+describe('Back to Agent', () => {
   const HOME = READING_LIST.files.find((file) => file.path === 'pages/home.html')!.content;
   const ABOUT = READING_LIST.files.find((file) => file.path === 'pages/about.html')!.content;
   const EDITED = HOME.replace('>Home<', '>Welcome back<');
@@ -345,11 +345,11 @@ describe('Back to Studio', () => {
     const asked: string[] = [];
     const keep = await takeBuilderReturn({ projectId, id: await give() }, { openProject, save: saved, confirm: (question) => { asked.push(question); return false; } });
     expect(asked).toEqual([changedMeanwhileQuestion(['pages/home.html'])]);
-    expect(asked[0]).toMatch(/^pages\/home\.html was changed in Studio while this project was open in the Builder\.\n\nUse the Builder’s version\? Undo last in History puts Studio’s back\. Press Cancel to keep Studio’s version/);
+    expect(asked[0]).toMatch(/^pages\/home\.html was changed in Agent while this project was open in the Builder\.\n\nUse the Builder’s version\? Undo last in History puts Agent’s back\. Press Cancel to keep Agent’s version/);
     expect(keep).toMatchObject({ kind: 'applied', step: 'Edited in the Builder: 1 file changed', kept: ['pages/home.html'] });
     expect(text('pages/home.html')).toContain('>Shelf<');
     expect(text('pages/about.html')).toContain('About us');
-    expect(describeReturn(keep)).toBe('Back from the Builder: 1 file changed. It is one step in History, and Undo last takes the whole visit back. pages/home.html was left as Studio has it.');
+    expect(describeReturn(keep)).toBe('Back from the Builder: 1 file changed. It is one step in History, and Undo last takes the whole visit back. pages/home.html was left as Agent has it.');
 
     // Said yes: the Builder's version, in the same one step, which Undo puts back.
     useVFSStore.getState().hydrateFiles(READING_LIST.files.map((file) => (file.path === 'pages/home.html' ? { ...file, content: HOME.replace('>Home<', '>Shelf<') } : file)));
@@ -419,7 +419,7 @@ describe('Back to Studio', () => {
     const projectId = openExampleInStores(READING_LIST);
     const outcome = await takeBuilderReturn({ projectId, id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' }, { openProject, save: saved });
     expect(outcome.kind).toBe('failed');
-    expect(describeReturn(outcome)).toMatch(/Nothing from the Builder is waiting here.*Open the Builder again and choose Back to Studio: your changes are still there\./);
+    expect(describeReturn(outcome)).toMatch(/Nothing from the Builder is waiting here.*Open the Builder again and choose Back to Agent: your changes are still there\./);
     expect(returnStepName(1)).toBe('Edited in the Builder: 1 file changed');
   });
 });

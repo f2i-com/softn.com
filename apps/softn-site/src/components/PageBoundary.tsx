@@ -17,7 +17,7 @@ export class PageBoundary extends React.Component<{ children: React.ReactNode },
   render(): React.ReactNode {
     if (!this.state.failed) return this.props.children;
     return (
-      <main className="publish">
+      <main id="main" className="publish">
         <div className="wrap wrap-narrow">
           <div className="empty" role="alert">
             <p className="eyebrow">Not loaded</p>

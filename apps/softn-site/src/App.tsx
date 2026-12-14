@@ -253,7 +253,7 @@ export default function App(): React.ReactElement {
       <SkipLink />
       <Nav />
       <PageBoundary key={selected.kind}>
-        {selected.kind === 'home' ? <main>{page}</main> : <Suspense fallback={null}>{page}</Suspense>}
+        {selected.kind === 'home' ? <main id="main">{page}</main> : <Suspense fallback={null}>{page}</Suspense>}
       </PageBoundary>
       <Footer />
       <DropAnywhere onPublishPage={selected.kind === 'publish'} />

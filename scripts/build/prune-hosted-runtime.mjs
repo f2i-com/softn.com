@@ -704,10 +704,10 @@ export function shouldPruneWebrootAsset(relPath, needs) {
     ) {
       return true;
     }
-    if (/^assets\/container-runtime\/[^/]+\/vendor\/(?:three|gltf-loader|scene3d-engine)\.js(?:\.(?:br|gz))?$/.test(norm)) {
+    if (/^assets\/container-runtime\/[^/]+\/vendor\/(?:three|three-webgpu|gltf-loader|scene3d-engine)\.js(?:\.(?:br|gz))?$/.test(norm)) {
       return true;
     }
-    if (/^assets\/container-runtime\/[^/]+\/worker-chunks\/(?:three-worker-host|guest-three-native)-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm)) {
+    if (/^assets\/container-runtime\/[^/]+\/worker-chunks\/(?:three-worker-host|guest-three-native|studio-webgpu)-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm)) {
       return true;
     }
   }

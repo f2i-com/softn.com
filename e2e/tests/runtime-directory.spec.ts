@@ -15,6 +15,36 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   }
 }
 
+test('a pinned release survives a player reload and both editor links keep its revision', async ({ page, request }) => {
+  const slug = DEMO.name.toLowerCase();
+  const { app } = await (await request.get('/api/apps/' + slug)).json();
+  const bundle = app.versions[0].bundle;
+  expect(bundle).toMatch(/\?v=\d+&sha256=[a-f0-9]{64}/);
+  const fetched: string[] = [];
+  page.on('request', req => {
+    const url = new URL(req.url());
+    if (url.pathname === '/api/apps/' + slug + '/bundle.softn') fetched.push(url.pathname + url.search);
+  });
+  await page.goto('/web/?open=' + encodeURIComponent(bundle));
+  await expect(page.locator('.softn-frame-name-label')).toHaveText(DEMO.name);
+  await expect.poll(() => new URL(page.url()).searchParams.get('from')).toBe(bundle);
+  await page.reload();
+  await expect(page.locator('.softn-frame-name-label')).toHaveText(DEMO.name);
+  expect(fetched).toEqual([bundle, bundle]);
+  await page.locator('.softn-frame-menu-btn').click();
+  for (const name of ['Edit in Agent', 'Edit in Builder']) {
+    const href = await page.getByRole('menuitem', { name, exact: true }).getAttribute('href');
+    expect(new URL(href!, page.url()).searchParams.get('open')).toBe(bundle);
+  }
+  // Without a network response the player must still open the cached bytes
+  // of this exact release, retaining the same edit address.
+  await page.route('**/api/apps/' + slug + '/bundle.softn*', route => route.abort('internetdisconnected'));
+  await page.reload();
+  await expect(page.locator('.softn-frame-name-label')).toHaveText(DEMO.name);
+  await expect.poll(() => new URL(page.url()).searchParams.get('from')).toBe(bundle);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
 test('directory apps open alongside the current app and stay in the runtime library', async ({ page }, testInfo) => {
   const log = watchConsole(page, testInfo);
   const bundleRequests: string[] = [];

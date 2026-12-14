@@ -6,9 +6,9 @@ import { test } from '../helpers/offlineSite';
 import { clickIn, keepShadowRoots, openBundle, textIn } from '../helpers/container';
 import { cachedWasm, liteEngine } from '../helpers/engines';
 
-async function exportFiles(page: Page, info: TestInfo, editor: 'Studio' | 'Builder') {
+async function exportFiles(page: Page, info: TestInfo, editor: 'Agent' | 'Builder') {
   if (editor === 'Builder') await page.getByRole('button', { name: 'Export', exact: true }).click();
-  const button = editor === 'Studio' ? page.getByRole('button', { name: 'Export bundle', exact: true })
+  const button = editor === 'Agent' ? page.getByRole('button', { name: 'Export bundle', exact: true })
     : page.getByRole('dialog', { name: BUILDER_EXPORT_DIALOG }).getByRole('button', { name: 'Export .softn', exact: true });
   const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
   const path = info.outputPath(editor + '.softn');
@@ -18,7 +18,7 @@ async function exportFiles(page: Page, info: TestInfo, editor: 'Studio' | 'Build
 }
 
 for (const theme of ['dark', 'light'] as const) {
-  test(`Studio database designer keeps a solid surface and visible actions in ${theme} mode`, async ({ page }) => {
+  test(`Agent database designer keeps a solid surface and visible actions in ${theme} mode`, async ({ page }) => {
     await page.setViewportSize(theme === 'light' ? { width: 390, height: 580 } : { width: 1280, height: 720 });
     await page.addInitScript((choice) => localStorage.setItem('softn.site.theme', choice), theme);
     await page.goto('/studio/');
@@ -47,7 +47,7 @@ for (const theme of ['dark', 'light'] as const) {
   });
 }
 
-test('design local and shared data in Studio, then edit the same private API in Builder', async ({ page }, info) => {
+test('design local and shared data in Agent, then edit the same private API in Builder', async ({ page }, info) => {
   await page.goto('/studio/');
   await page.getByRole('button', { name: 'Create Vanilla JS starter', exact: true }).click();
   const filesPanel = page.getByRole('button', { name: 'Files', exact: true });
@@ -73,7 +73,7 @@ test('design local and shared data in Studio, then edit the same private API in 
   const handler = (await source.inputValue()).replace('status: 501, body: { error: "Handler not implemented" }', 'status: 200, body: { notes: softn.sql.query("SELECT id, title FROM notes", []) }');
   await source.fill(handler);
   await api.getByRole('button', { name: 'Save backend' }).click();
-  const studio = await exportFiles(page, info, 'Studio');
+  const studio = await exportFiles(page, info, 'Agent');
   expect(studio.manifest.files.xdb).toContain('xdb/notes.xdb');
   expect(JSON.parse(studio.read('xdb/notes.xdb')).schema.fields[0]).toMatchObject({ name: 'title', required: true });
   const migration = studio.manifest.server.database.migrations[0];
@@ -116,7 +116,7 @@ function saveCounter(value) {
 }
 ${client}`);
     await page.getByRole('button', { name: 'Save & preview', exact: true }).click();
-    const owner = await exportFiles(page, info, 'Studio');
+    const owner = await exportFiles(page, info, 'Agent');
     const recipient = await browser.newContext({ baseURL: offlineSite.origin });
     try {
       const runtime = await recipient.newPage();

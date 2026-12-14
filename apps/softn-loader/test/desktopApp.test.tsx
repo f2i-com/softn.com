@@ -2,6 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 
 // `open` stands for the person's choice in the native picker, which the
 // `pick_softn_bundle` command returns.
@@ -432,6 +433,27 @@ it('picks and reads a bundle on Android through the native side, which the page 
   expect(bridge.invoke.mock.calls).toContainEqual(['bind_data_identity', { bundleId: 'bundle-test', dataId: 'bundle-test', name: 'Fieldnotes', version: '', start: true }]);
   expect(bridge.open).not.toHaveBeenCalled();
   expect(host.textContent).toContain('Running the selected app');
+});
+
+it('hands the Game Studio package and its own digest and theme to the container player', async () => {
+  bridge.files.clear();
+  const bytes = new Uint8Array([1]);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  bridge.id.value = 'bundle-' + digest;
+  bridge.files.set('manifest.json', JSON.stringify({
+    name: 'Woods', version: '1.0.0', engine: 2, main: 'index.html', theme: 'dark',
+    backend: { runtime: 'javascript', entry: 'backend/index.js', mode: 'api', routes: ['/api/'] },
+    databases: [{ name: 'game', file: 'game.db', engine: 'sqlite', persist: true }],
+  }));
+  bridge.files.set('index.html', '<canvas id="view"></canvas>');
+  bridge.files.set('scene.json', '{}');
+  bridge.files.set('backend/index.js', 'function handleRequest() {}');
+  await mount();
+  await click('Open app');
+  expect(bridge.container.mock.lastCall?.[0]).toMatchObject({
+    source: bytes, precomputedDigest: digest, theme: 'dark', grantedCapabilities: [],
+  });
+  expect(bridge.runner).not.toHaveBeenCalled();
 });
 
 it('mounts full-stack v2 web container bundles through WebContainerView with consent gating', async () => {

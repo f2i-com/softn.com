@@ -1,0 +1,34 @@
+.particle-fields small {
+  background: var(--field); border-radius: 4px; padding: 2px 6px; color: var(--muted);
+  font: 11px var(--mono);
+}
+.particle-fields .particle-count input[type=number] { width: 66px }
+.particle-fields .particle-seed, .particle-fields .particle-end-size { gap: 6px }
+.particle-fields .particle-seed input, .particle-fields .particle-end-size input { flex: 1; min-width: 0 }
+.particle-fields .field.particle-seed button, .particle-fields .field.particle-end-size button,
+.particle-fields .particle-ramp button {
+  flex: 0 0 26px; padding: 0; height: 26px; background: var(--field)
+}
+.particle-fields button:hover:not(:disabled) { background: var(--track) }
+.particle-fields button svg, .particle-extra summary svg { width: 14px; height: 14px }
+.particle-fields code { color: var(--accent); overflow-wrap: anywhere }
+.particle-ramp { display: flex; align-items: center; gap: 6px }
+.particle-ramp label {
+  display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; cursor: pointer;
+}
+.particle-ramp label:nth-child(3) { flex-direction: row-reverse }
+.particle-ramp div { flex: 1; height: 8px; border-radius: 3px }
+.particle-ramp input[type=color] { width: 26px; height: 26px; background: var(--field); padding: 3px; border-radius: 5px }
+.particle-ramp input::-webkit-color-swatch-wrapper { padding: 0 }
+.particle-ramp input::-webkit-color-swatch { border: 0; border-radius: 3px }
+.particle-extra { border-top: 1px solid var(--border) }
+.particle-extra summary { height: 31px; padding: 0; font-size: 12px }
+.particle-extra[open] > :not(summary) { margin-top: 8px }
+.particle-contact {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 9px;
+  border: 1px solid var(--border); border-radius: 7px; background: #0002;
+}
+.particle-contact > .actions:first-child > svg { color: var(--accent) }
+.particle-contact > .actions:first-child button { margin-left: auto; flex: 0 0 24px; height: 24px; padding: 0 }
+.particle-contact .actions strong { font-size: 12px; font-weight: 500 }
+.particle-contact .actions button, .particle-add button { flex: 1; min-width: 0 }

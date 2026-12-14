@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_URLS } from '@softn/brand';
 import { currentBuildId, groupByApp, hasContainerIndexedDbData, hasStoredData, holdsNothingOfItsOwn, isOfflineReady, storedKeys, type CachedApp } from '../lib/appCache';
 import { DirectoryShelf } from './DirectoryShelf';
+import { LOCAL_APP_ACCEPT } from '../lib/localBundle';
 
 /*
  * The runtime's home: open a file, or come back to an app you had open. The
@@ -11,11 +11,16 @@ import { DirectoryShelf } from './DirectoryShelf';
  */
 import './Launcher.css';
 
+// Keep the examples off the startup path of a running project. A missing
+// chunk must not prevent local apps or the directory from opening.
+const StarterShelf = React.lazy(() => import('./StarterShelf').catch(() => ({ default: () => null })));
+
 /** An app open in this runtime right now, behind the home screen. */
 export interface RunningApp {
   id: string;
   name: string;
   icon?: string;
+  gameStudio?: boolean;
 }
 
 interface LauncherProps {
@@ -55,6 +60,14 @@ function formatDate(ts: number): string {
   if (diffHrs < 24) return `${diffHrs}h ago`;
   if (diffDays < 7) return `${diffDays}d ago`;
   return d.toLocaleDateString();
+}
+
+function GamepadIcon() {
+  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M6.7 5.5h10.6c2.5 0 3.8 1.9 4.2 4.7l.9 6.1c.4 3.1-2.5 4.3-4.6 2.2l-2.4-2.6H8.6l-2.4 2.6c-2.1 2.1-5 .9-4.6-2.2l.9-6.1c.4-2.8 1.7-4.7 4.2-4.7Z" />
+    <path d="M5.4 10.8h4.4m-2.2-2.2V13m7.1-1h.1m2.9-2.5h.1" />
+  </svg>;
 }
 
 function installedEngines(features: readonly string[]): string[] {
@@ -140,8 +153,6 @@ export function Launcher({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const canChooseFolder = typeof HTMLInputElement !== 'undefined' && 'webkitdirectory' in HTMLInputElement.prototype;
-  // The same place the product bar's "Apps" goes, so the two agree.
-  const directoryHref = DEFAULT_URLS.apps;
   const handleFileSelect = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
@@ -190,8 +201,18 @@ export function Launcher({
   const holdsNothing = (origin: string | undefined): boolean =>
     !(origin && idbOrigins.has(origin)) && holdsNothingOfItsOwn(origin, keys);
   const [search, setSearch] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [gamesOnly, setGamesOnly] = useState(false);
+  const mixedLibrary = groups.some(g => g.current.gameStudio) && groups.some(g => !g.current.gameStudio);
+  const showGames = mixedLibrary && gamesOnly;
   const query = groups.length > 1 ? search.trim().toLowerCase() : '';
-  const visibleGroups = query ? groups.filter(({ name }) => name.toLowerCase().includes(query)) : groups;
+  const filtered = showGames || !!query;
+  const visibleGroups = filtered ? groups.filter(({ name, current }) =>
+    (!showGames || current.gameStudio) && name.toLowerCase().includes(query)) : groups;
+  useEffect(() => {
+    if (!mixedLibrary && gamesOnly) setGamesOnly(false);
+    if (groups.length <= 1 && search) setSearch('');
+  }, [mixedLibrary, gamesOnly, groups.length, search]);
 
   // One hidden picker for every card's "Import data…": the card it was
   // pressed on is remembered until the file arrives.
@@ -226,9 +247,9 @@ export function Launcher({
                   rather than on <body> (see App's focus effect). */}
               <h1 className="softn-launcher-title" id="softn-workspace" tabIndex={-1}>Your app workspace</h1>
               <p className="softn-launcher-sub">
-                <span id="softn-open-file-hint">Open or drop a <code>.softn</code> or <code>.zip</code> file.</span>
+                <span id="softn-open-file-hint">Open or drop a <code>.softn</code>, <code>.zip</code> or <code>.game.json</code> file.</span>
                 {canChooseFolder && (
-                  <span id="softn-open-folder-hint"> For a web starter, choose the folder with <code>index.html</code>. If your project uses a build step, choose its output folder (usually <code>dist</code>).</span>
+                  <span id="softn-open-folder-hint"> For a website, choose the folder containing <code>index.html</code>.</span>
                 )}
               </p>
             </div>
@@ -236,11 +257,14 @@ export function Launcher({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".softn,.zip"
+                accept={LOCAL_APP_ACCEPT}
                 onChange={handleFileSelect}
                 hidden
               />
               <button className="softn-launcher-open" type="button" aria-describedby="softn-open-file-hint" onClick={() => fileInputRef.current?.click()}>
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 15V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+                </svg>
                 Open file
               </button>
               {canChooseFolder && (
@@ -261,8 +285,12 @@ export function Launcher({
                     className="softn-launcher-open softn-launcher-folder"
                     type="button"
                     aria-describedby="softn-open-folder-hint"
+                    title="Choose the folder containing index.html. If your project uses a build step, choose the output folder (usually dist)."
                     onClick={() => folderInputRef.current?.click()}
                   >
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M2 7a2 2 0 0 1 2-2h5l2.5 2.5H20a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z" />
+                    </svg>
                     Open folder
                   </button>
                 </>
@@ -275,7 +303,7 @@ export function Launcher({
               yet, the directory's apps take the width. One column on a
               phone, yours first. (Launcher.css) */}
           <div className="softn-launcher-body" data-library={running.length > 0 || groups.length > 0 ? 'some' : 'none'}>
-          <div className="softn-launcher-mine">
+          {(running.length > 0 || groups.length > 0) && <div className="softn-launcher-mine">
           {running.length > 0 && (
             // Apps take the whole screen while they run, so this is the way back
             // to one that is still going — and the way to stop it without
@@ -300,16 +328,17 @@ export function Launcher({
               </div>
               <div className="softn-launcher-running">
                 {running.map((tab) => (
-                  <div key={tab.id} className="softn-launcher-run">
+                  <div key={tab.id} className="softn-launcher-run" data-game={tab.gameStudio}>
                     <button
                       type="button"
                       className="softn-launcher-run-open"
                       onClick={() => onResume?.(tab.id)}
                       title={`Back to ${tab.name}`}
                     >
-                      <span className="softn-launcher-run-dot" aria-hidden="true" />
+                      {tab.gameStudio && !tab.icon ? <GamepadIcon /> : <span className="softn-launcher-run-dot" aria-hidden="true" />}
                       {tab.icon ? <img src={tab.icon} alt="" className="softn-launcher-run-icon" /> : null}
                       <span className="softn-launcher-run-name">{tab.name}</span>
+                      {tab.gameStudio && <span className="softn-run-resume">Resume</span>}
                     </button>
                     <button
                       type="button"
@@ -326,33 +355,49 @@ export function Launcher({
             </section>
           )}
 
-          {groups.length > 0 ? (
+          {groups.length > 0 && (
             <section className="softn-launcher-section" style={{ marginTop: running.length > 0 ? undefined : 0 }}>
-              <div className="softn-launcher-section-head">
+              <div className="softn-launcher-section-head softn-library-head">
                 <div className="softn-launcher-section-heading">
                   <h2 className="softn-launcher-section-title">Your apps</h2>
                   <span className="softn-launcher-section-count" role="status">
-                    {query ? `${visibleGroups.length} of ${groups.length}` : groups.length}
+                    {filtered ? `${visibleGroups.length} of ${groups.length}` : groups.length}
                   </span>
                 </div>
                 <div className="softn-launcher-section-controls">
+                  {mixedLibrary && (
+                    <button type="button" className="softn-launcher-section-action softn-library-games"
+                      aria-pressed={showGames} onClick={() => setGamesOnly(!showGames)}>
+                      <GamepadIcon />Games
+                    </button>
+                  )}
                   {groups.length > 1 && (
-                    <input className="softn-library-search" type="search" aria-label="Find a saved app"
-                      placeholder="Find a saved app…" value={search} onChange={(event) => setSearch(event.target.value)} />
+                    <input ref={searchRef} className="softn-library-search" type="search" aria-label="Find a saved app"
+                      placeholder={showGames ? 'Find a game…' : 'Find a saved app…'} value={search} onChange={(event) => setSearch(event.target.value)} />
                   )}
                   {onRemoveAll && (
                     <button
                       type="button"
                       className="softn-launcher-section-action softn-launcher-section-action--danger"
                       onClick={onRemoveAll}
-                      title="Close running apps and remove all saved apps from this browser"
+                      disabled={filtered}
+                      title={filtered ? 'Clear the filters to see everything before removing all apps' : 'Close running apps and remove all saved apps from this browser'}
                     >
                       Remove all
                     </button>
                   )}
                 </div>
               </div>
-              {visibleGroups.length === 0 && <p className="softn-launcher-sub">No saved apps match “{search.trim()}”.</p>}
+              {visibleGroups.length === 0 && (
+                <div className="softn-launcher-no-results">
+                  <p>No saved {showGames ? 'games' : 'apps'} match “{search.trim()}”.</p>
+                  <button type="button" className="softn-launcher-section-action" onClick={() => {
+                    setGamesOnly(false);
+                    setSearch('');
+                    searchRef.current?.focus();
+                  }}>Show all</button>
+                </div>
+              )}
               <div className="softn-launcher-grid">
                 {visibleGroups.map((group) => {
                   // One card per app. Every build the browser still holds sits
@@ -383,7 +428,7 @@ export function Launcher({
                     // other controls are its siblings. The button's ::after
                     // covers the card (Launcher.css), so a press anywhere on it
                     // still opens the app, as it did.
-                    <div key={app.id} className="softn-launcher-card">
+                    <div key={app.id} className="softn-launcher-card" data-game={app.gameStudio}>
                       <button
                         type="button"
                         className="softn-launcher-card-open"
@@ -394,15 +439,21 @@ export function Launcher({
                         {/* Phrasing content only, as a button may hold. */}
                         <span className="softn-launcher-card-row">
                           <span className="softn-launcher-icon">
-                            {app.icon ? <img src={app.icon} alt="" /> : <span>{app.name.charAt(0).toUpperCase()}</span>}
+                            {app.icon ? <img src={app.icon} alt="" /> : app.gameStudio ? <GamepadIcon/> : <span>{app.name.charAt(0).toUpperCase()}</span>}
                           </span>
                           <span style={{ minWidth: 0 }}>
                             <span className="softn-launcher-card-name">{app.name}</span>
                             <span id={`${describedBy}-meta`} className="softn-launcher-card-meta">
-                              v{app.version}{app.format === 'web' && ' · Web app'}{app.format === 'classic' && ' · Classic SoftN'}
+                              v{app.version}{app.gameStudio ? ' · Game' : app.format === 'web' ? ' · Web app' : app.format === 'classic' && ' · Classic SoftN'}
                               {engines.length > 0 && ` · ${engines.join(' + ')}`}
                             </span>
                           </span>
+                          {app.gameStudio && (
+                            <span className="softn-launcher-game-action" aria-hidden="true">
+                              <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M2 1 11 6 2 11Z"/></svg>
+                              Open
+                            </span>
+                          )}
                         </span>
                         <span id={describedBy} className="softn-launcher-card-text">
                           {/* The manifest's own words, cached as they came: one written
@@ -549,30 +600,17 @@ export function Launcher({
                   <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
                 </svg>
                 <span>
-                  <strong>Drop a .softn or .zip file anywhere</strong> — or click here to open another app from disk.
+                  <strong>Open another app or game</strong> by dropping a file here or choosing one from your device.
                 </span>
               </button>
             </section>
-          ) : (
-            <div className="softn-launcher-empty">
-              <div className="softn-launcher-empty-copy">
-                <strong>Your library starts here.</strong>
-                <p>
-                  Drop a <code>.softn</code> or <code>.zip</code> file anywhere on this window, explore{' '}
-                  <a href={`${directoryHref}?category=business`}>Business Apps</a>, or choose any app from{' '}
-                  <a href={directoryHref}>the directory</a>. Apps you open stay saved in this browser for instant offline return.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="softn-launcher-open softn-launcher-folder"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                Choose a bundle
-              </button>
-            </div>
           )}
-          </div>
+          </div>}
+          {!running.length && !groups.length && onOpenUrl && (
+            <React.Suspense fallback={null}>
+              <StarterShelf onOpen={onOpenUrl} />
+            </React.Suspense>
+          )}
           {onOpenUrl && <DirectoryShelf onOpen={onOpenUrl} />}
           </div>
         </div>

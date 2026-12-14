@@ -14,7 +14,7 @@ export function NotFoundPage({ path }: { path: string }): React.ReactElement {
     document.title = 'Page not found — SoftN';
   }, []);
   return (
-    <main className="publish">
+    <main id="main" className="publish">
       <div className="wrap wrap-narrow">
         <div className="empty">
           <p className="eyebrow">Not found</p>

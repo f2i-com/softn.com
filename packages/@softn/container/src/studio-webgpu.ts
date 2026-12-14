@@ -1,0 +1,138 @@
+import type { Camera, Scene, WebGLRenderer } from 'three';
+import type { WebGPURenderer } from 'three/webgpu';
+import { StudioSky } from './studio-sky';
+import { WebGPUMaterials } from './webgpu-materials';
+import { WebGPUPost } from './webgpu-post';
+import { WebGPUViews } from './webgpu-reflections';
+import { WebGPUPhysics } from './webgpu-physics';
+
+type WebGPU = typeof import('three/webgpu');
+export type Reserve = (slot:string, bytes:number)=>boolean;
+
+/** Only the trusted worker owns a GPU device. The app still submits bounded
+ * scene deltas through the normal Three host. No adapter or device enters ZIPP. */
+export async function prepareStudioGPU(url:string,post:boolean):Promise<StudioGPU> {
+  const adapter=await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
+  if(!adapter)throw new Error('No WebGPU adapter');
+  const kit=await import(/* @vite-ignore */ url) as WebGPU;
+  const canvas=new OffscreenCanvas(1,1);
+  const context=canvas.getContext('webgpu');
+  if(!context)throw new Error('WebGPU canvas unavailable');
+  const device=await adapter.requestDevice({
+    requiredFeatures:(['float32-filterable','bgra8unorm-storage','texture-compression-bc'] as GPUFeatureName[])
+      .filter(feature=>adapter.features.has(feature)),
+  });
+  let renderer:WebGPURenderer|undefined;
+  try {
+    renderer=new kit.WebGPURenderer({canvas:canvas as unknown as HTMLCanvasElement,context,device,
+      alpha:true,antialias:!post,trackTimestamp:false});
+    await renderer.init();
+    if(!(renderer.backend as {isWebGPUBackend?:boolean}).isWebGPUBackend)throw new Error('WebGPU backend unavailable');
+    const info=adapter.info as {isFallbackAdapter?:boolean}|undefined;
+    return new StudioGPU(kit,renderer,canvas,device,context,info?.isFallbackAdapter===true);
+  } catch(error) {
+    try{renderer?.dispose();}catch{/* backend failed to initialize */}
+    device.destroy();
+    throw error;
+  }
+}
+
+export class StudioGPU {
+  private readonly materials:WebGPUMaterials;
+  private readonly views:WebGPUViews;
+  private readonly physics:WebGPUPhysics;
+  private readonly sky:StudioSky;
+  private post?:WebGPUPost;
+  private stopped=false;
+  private failed=false;
+  private reserve?:Reserve;
+  onFailure?:(reason:string)=>void;
+  get healthy(){return !this.stopped && !this.failed;}
+  // Three's node library identifies lights by constructor. Both vendor builds
+  // have their own classes, so use the WebGPU module for lights as well.
+  get lights(){return this.kit;}
+
+  constructor(private kit:WebGPU,readonly renderer:WebGPURenderer,readonly canvas:OffscreenCanvas,
+    private device:GPUDevice,private context:GPUCanvasContext,readonly software:boolean) {
+    this.materials=new WebGPUMaterials(kit);
+    this.views=new WebGPUViews(kit);
+    this.physics=new WebGPUPhysics(kit,renderer,device);
+    this.sky=new StudioSky(kit as unknown as typeof import('three'),bytes=>this.reserve?.('studio-sky',bytes)??true);
+    renderer.onDeviceLost=()=>this.fail('WebGPU device lost');
+    device.addEventListener('uncapturederror',this.error);
+  }
+
+  private readonly error=(event:GPUUncapturedErrorEvent)=>{
+    if(this.stopped || this.failed)return;
+    console.warn('SoftN WebGPU',event.error.message);
+    this.fail('WebGPU validation error');
+  };
+  private fail(reason:string) {
+    if(!this.healthy)return;
+    this.failed=true;
+    this.onFailure?.(reason);
+  }
+
+  // The mirror uses only the size, colour, shadow and clear interfaces here.
+  // The WebGL scene pass and GL context calls stay on the WebGL branch.
+  get controls(){return this.renderer as unknown as WebGLRenderer;}
+
+  render(scene:Scene,camera:Camera,reserve:Reserve):string|undefined {
+    if(!this.healthy)return 'WebGPU device unavailable';
+    this.reserve=reserve;
+    const lens=scene.userData.softnLens;
+    const hooks=this.views.prepare(this.renderer,scene,camera,reserve);
+    if(!this.materials.begin(scene,hooks))return 'A material requires WebGL 2';
+    const environment=scene.environment,background=scene.background;
+    const intensity=scene.environmentIntensity,angle=scene.environmentRotation.y;
+    const bgIntensity=scene.backgroundIntensity,bgAngle=scene.backgroundRotation.y;
+    try {
+      const issue=this.physics.begin(scene,reserve);
+      if(issue)return issue;
+      const sky=this.sky.prepare(scene);
+      if(sky) {
+        const env=scene.userData.softnEnvironment;
+        scene.environment=sky;
+        scene.environmentIntensity=env.intensity;
+        scene.environmentRotation.y=env.rotation*Math.PI/180;
+        if(env.background){
+          scene.background=sky;
+          scene.backgroundIntensity=env.intensity;
+          scene.backgroundRotation.y=scene.environmentRotation.y;
+        }
+      }
+      this.views.capture(this.renderer,scene,camera);
+      if(lens || scene.userData.softnBloom || scene.userData.softnOcclusion) {
+        this.post??=new WebGPUPost(this.kit,this.device,this.context);
+        this.post.render(this.renderer,scene,camera,reserve);
+      } else this.renderer.render(scene,camera);
+    } finally {
+      this.physics.end();
+      this.materials.end();
+      scene.environment=environment;
+      scene.background=background;
+      scene.environmentIntensity=intensity;
+      scene.environmentRotation.y=angle;
+      scene.backgroundIntensity=bgIntensity;
+      scene.backgroundRotation.y=bgAngle;
+    }
+  }
+
+  dispose(){
+    if(this.stopped)return;
+    this.stopped=true;
+    this.onFailure=undefined;
+    this.device.removeEventListener('uncapturederror',this.error);
+    try {
+      this.post?.dispose();
+      this.views.dispose();
+      this.physics.dispose();
+      this.sky.dispose();
+      this.materials.dispose();
+      this.renderer.dispose();
+    } finally {
+      this.context.unconfigure();
+      this.device.destroy();
+    }
+  }
+}

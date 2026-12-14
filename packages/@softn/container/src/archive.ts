@@ -27,6 +27,13 @@ import type {
 
 export const VIRTUAL_ORIGIN = 'https://app.softn.local';
 
+/** Assets used only by the host when changing levels. In particular the
+ * TypeScript launcher template must not select a VM tier for a JS page. */
+export function studioHostFile(name: string): boolean {
+  return name === 'level-game.js' || name === 'level-game.ts' ||
+    /^levels\/[a-z][a-z0-9_-]{0,39}\.softn$/.test(name);
+}
+
 /** The address of a blob the app's script made (`URL.createObjectURL`), and the id in it. */
 export const RUNTIME_BLOB_URL = /^blob:https:\/\/app\.softn\.local\/([\w-]{1,64})$/;
 
@@ -788,6 +795,27 @@ export class ContainerArchive {
     return inflated;
   }
 
+  /** Bounded host read for a selected sub-archive. Check the declared size
+   * before allocating and keep the compressed entry available for revisits.
+   * File-map mounts already hold the bytes, so those are returned in place. */
+  readFrontendBytesOnce(path: string, maxBytes: number): Uint8Array | null {
+    if (this.disposed || !Number.isSafeInteger(maxBytes) || maxBytes < 0) return null;
+    const resolved = this.nameOf(path);
+    if (!resolved || !this.isFrontendPath(resolved)) return null;
+    const held = this.binaryCache.get(resolved);
+    if (held) return held.byteLength <= maxBytes ? held : null;
+    const text = this.textCache.get(resolved);
+    if (text !== undefined) {
+      if (text.length > maxBytes) return null;
+      const bytes = ARCHIVE_ENCODER.encode(text);
+      return bytes.byteLength <= maxBytes ? bytes : null;
+    }
+    const zip = this.zipArchive;
+    const rawName = this.rawPrefix + resolved;
+    if (!zip || (zip.declaredSize(rawName) ?? Infinity) > maxBytes) return null;
+    return zip.readTransient(rawName) ?? null;
+  }
+
   /**
    * An address the page can load a file of the app's from: a `blob:` URL, minted once.
    *
@@ -955,7 +983,13 @@ export class ContainerArchive {
    * makes the text when a script asks for a file.
    */
   exportWorkerVfs(): { textFiles: Record<string, string>; binaryFiles: Record<string, Uint8Array> } {
-    return this.exportFrontendVfs();
+    return this.collectFrontendFiles(this.isStudioCampaign);
+  }
+
+  get isStudioCampaign(): boolean {
+    return this.manifest.mode === 'web' && this.manifest.main === 'index.html' && !this.manifest.frontendRoot &&
+      this.textCache.has('studio-levels.json') && this.has('scene.json') && this.has('sdk.js') &&
+      (this.has('level-game.js') || this.has('level-game.ts'));
   }
 
   /**
@@ -970,6 +1004,10 @@ export class ContainerArchive {
    * mounted at the frontend virtual root (`"index.html"`, `"assets/..."`).
    */
   exportFrontendVfs(): { textFiles: Record<string, string>; binaryFiles: Record<string, Uint8Array> } {
+    return this.collectFrontendFiles(false);
+  }
+
+  private collectFrontendFiles(skipLevels: boolean) {
     const textFiles: Record<string, string> = Object.create(null);
     const binaryFiles: Record<string, Uint8Array> = Object.create(null);
     const feRoot = this.manifest.frontendRoot
@@ -981,6 +1019,9 @@ export class ContainerArchive {
       : '';
 
     for (const name of this.normalizedNames) {
+      // Filter before readBytes: unpacking then deleting the file would
+      // still inflate it on the main thread and retain it in the archive.
+      if (skipLevels && studioHostFile(name)) continue;
       if (isBackendPrivatePath(name, hasBackend, backendRoot) || this.isManifestPrivatePath(name)) continue;
       if (feRoot) {
         if (!name.startsWith(feRoot)) continue;

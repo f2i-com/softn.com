@@ -12,6 +12,7 @@ import { useProjectActions } from '../common/ProjectActions';
 import { StudioPublishDialog } from '../common/StudioPublishDialog';
 import { AIStatusPill } from '../ai/AIStatusPill';
 import { useBuilderReturnNotice } from '../../lib/builderFlip';
+import { GameEditorButton } from './GameEditor';
 
 interface TopBarProps {
   onBackToDashboard?: () => void;
@@ -47,7 +48,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onBackToDashboard }) => {
         <div className="st-project">
           {/* The product bar above already says Studio; only a hosted editor,
               which has no product bar, needs to say whose editor this is. */}
-          {hosted && <span className="st-project-eyebrow">AI Studio</span>}
+          {hosted && <span className="st-project-eyebrow">Agent</span>}
           <ProjectNameControl name={projectName} fallback="Untitled app" hosted={hosted} textClassName="st-project-name" />
         </div>
       </div>
@@ -60,6 +61,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onBackToDashboard }) => {
             It stays on screen in every state, and carries Export bundle when
             a save has failed. */}
         <SaveStatusIndicator />
+        {!hosted && <GameEditorButton />}
         {/* The way across to the visual editor, with the project: this tab goes there, and Back to
             Studio there brings the changes into this project as one step. Only where there is a
             Builder beside this Studio (lib/builderFlip.ts). */}
@@ -70,7 +72,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onBackToDashboard }) => {
           aria-busy={actions.openingBuilder}
           className="st-btn st-btn-sm st-topbar-across"
           data-action="open-in-builder"
-          title={hasFiles ? 'Open in Builder: change this project by hand in the visual editor, and bring the changes back with Back to Studio' : 'No files to open in the Builder'}
+          title={hasFiles ? 'Open in Builder: change this project by hand in the visual editor, and bring the changes back with Back to Agent' : 'No files to open in the Builder'}
         >
           <Icon name="layout" size={15} />
           <span>{actions.openingBuilder ? 'Opening…' : 'Open in Builder'}</span>

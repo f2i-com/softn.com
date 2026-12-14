@@ -343,6 +343,9 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       }
 
       this.isWebGLRenderer = true;
+      this.softnBackend = info.backend || 'webgl2';
+      this.softnSoftware = !!info.software;
+      this.softnFallback = info.fallback || '';
       this._rid = info.rendererId;
       this._canvasIdSent = this.domElement.__softnNode || 0;
       this._w = w;
@@ -599,6 +602,12 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         if (gone === undefined) return;
         ids.delete(res);
         states.delete(res);
+        if (kind === 'obj') {
+          // Unloaded world cells will never draw these instances again.
+          // Do not retain their geometry references until a periodic sweep.
+          delete self._objById[gone];
+          if (res._snThreeRid === self._rid) { res._snThreeRid = 0; res._snThreeId = 0; }
+        }
         if (!self._disposed) self._pendingDeletes.push(['del', kind, gone]);
       });
     };
@@ -808,20 +817,22 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
           defSig += dKeys[dki] + '=' + mat.defines[dKeys[dki]] + ';';
         }
       }
-      var sig = (mat.version | 0) + '|' +
-        (c ? c.r.toFixed(4) + ',' + c.g.toFixed(4) + ',' + c.b.toFixed(4) : '') + '|' +
-        (em ? em.r.toFixed(4) + ',' + em.g.toFixed(4) + ',' + em.b.toFixed(4) : '') + '|' +
-        mat.emissiveIntensity + '|' + mat.roughness + '|' + mat.metalness + '|' +
-        mat.opacity + '|' + (mat.transparent ? 1 : 0) + '|' + mat.side + '|' +
-        (mat.vertexColors ? 1 : 0) + '|' + (mat.wireframe ? 1 : 0) + '|' +
-        (mat.depthWrite ? 1 : 0) + '|' + (mat.depthTest ? 1 : 0) + '|' +
-        (mat.toneMapped ? 1 : 0) + '|' + mat.blending + '|' + (mat.fog ? 1 : 0) + '|' +
-        (mat.visible ? 1 : 0) + '|' + mat.size + '|' + mat.linewidth + '|' +
-        (mat.polygonOffset ? 1 : 0) + ',' + (mat.polygonOffsetFactor || 0) + ',' + (mat.polygonOffsetUnits || 0) + '|' +
-        (mat.alphaTest || 0) + '|' + (mat.flatShading ? 1 : 0) + '|' +
-        mapId + '|' + alphaMapId + '|' + emissiveMapId + '|' + defSig;
-
-      if (id && st && st.sig === sig) {
+      // This runs once per material per frame inside ZIPP. Compare numeric
+      // fields directly instead of formatting six channels and building a
+      // long string even when a material did not change.
+      var flags = (mat.transparent ? 1 : 0) | (mat.vertexColors ? 2 : 0) |
+        (mat.wireframe ? 4 : 0) | (mat.depthWrite ? 8 : 0) | (mat.depthTest ? 16 : 0) |
+        (mat.toneMapped ? 32 : 0) | (mat.fog ? 64 : 0) | (mat.visible ? 128 : 0) |
+        (mat.polygonOffset ? 256 : 0) | (mat.flatShading ? 512 : 0) | (mat.sizeAttenuation ? 1024 : 0);
+      if (id && st && st.flags === flags && st.version === mat.version && st.defSig === defSig &&
+          st.mapId === mapId && st.alphaMapId === alphaMapId && st.emissiveMapId === emissiveMapId &&
+          st.r === (c && c.r) && st.g === (c && c.g) && st.b === (c && c.b) &&
+          st.er === (em && em.r) && st.eg === (em && em.g) && st.eb === (em && em.b) &&
+          st.emissiveIntensity === mat.emissiveIntensity && st.roughness === mat.roughness &&
+          st.metalness === mat.metalness && st.opacity === mat.opacity && st.side === mat.side &&
+          st.blending === mat.blending && st.size === mat.size && st.linewidth === mat.linewidth &&
+          st.offsetFactor === mat.polygonOffsetFactor && st.offsetUnits === mat.polygonOffsetUnits &&
+          st.alphaTest === mat.alphaTest && st.dash === mat.dashSize && st.gap === mat.gapSize && st.scale === mat.scale) {
         if (isShader && mat.uniforms) {
           // Check only shader uniforms for incremental updates
           var uKeys = Object.keys(mat.uniforms);
@@ -906,7 +917,15 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       }
 
       this._ops.push(['mat', id, spec]);
-      this._matState.set(mat, { sig: sig, uSigs: uSigs, seq: this._renderSeq });
+      this._matState.set(mat, {
+        flags:flags, version:mat.version, defSig:defSig, uSigs:uSigs, seq:this._renderSeq,
+        mapId:mapId, alphaMapId:alphaMapId, emissiveMapId:emissiveMapId,
+        r:c && c.r, g:c && c.g, b:c && c.b, er:em && em.r, eg:em && em.g, eb:em && em.b,
+        emissiveIntensity:mat.emissiveIntensity, roughness:mat.roughness, metalness:mat.metalness,
+        opacity:mat.opacity, side:mat.side, blending:mat.blending, size:mat.size, linewidth:mat.linewidth,
+        offsetFactor:mat.polygonOffsetFactor, offsetUnits:mat.polygonOffsetUnits, alphaTest:mat.alphaTest,
+        dash:mat.dashSize, gap:mat.gapSize, scale:mat.scale,
+      });
       return id;
     };
 
@@ -928,9 +947,12 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         id = this._nextObjId++;
         this._objIds.set(obj, id);
         this._objById[id] = obj;
+        if (obj.isInstancedMesh || (obj.userData && obj.userData.softnStreamed === true)) {
+          this._hookDispose(obj, 'obj', this._objIds, this._objState);
+        }
         obj._snThreeRid = this._rid;
         obj._snThreeId = id;
-        st = { kind: kind, xf: null, ch: null, metaSig: '', camSig: '', sceneSig: '', imSig: '' };
+        st = { kind: kind, xf: null, ch: null, metaSig: '', camSig: '', sceneSig: '' };
         this._objState.set(obj, st);
       }
       st.seen = this._renderSeq;
@@ -1016,18 +1038,68 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         st.metaSig = metaSig;
       }
 
+      // One initial cloth topology followed by bounded pin/collider controls.
+      if (this.softnBackend === 'webgpu') {
+        var cloth = obj.userData && obj.userData.softnCloth;
+        if (cloth && cloth.frame && st.clothFrame !== cloth.frame) {
+          this._ops.push(['cloth',id,st.clothTopology === cloth.topology ? null : cloth.topology,cloth.frame]);
+          st.clothTopology = cloth.topology;
+          st.clothFrame = cloth.frame;
+        } else if (!cloth && st.clothTopology) {
+          this._ops.push(['cloth',id,null,null]);
+          st.clothTopology = st.clothFrame = null;
+        }
+      }
+      // The glTF hierarchy and GPU skin live in the native renderer. A guest
+      // can drive its clip clock, or provide local joint transforms, without
+      // mirroring a skinned vertex buffer across the VM every frame.
+      if (kind === 'GLTF' && obj.userData && obj.userData.playback) {
+        var playback = obj.userData.playback;
+        var pose = playback.pose;
+        var skinDetail = obj.userData.skinDetail || 0;
+        if (skinDetail !== (st.skinDetail || 0)) {
+          this._ops.push(['gd', id, skinDetail]);
+          st.skinDetail = skinDetail;
+        }
+        if (playback.time !== st.time || playback.clip !== st.clip || pose !== st.pose) {
+          // An authored pose has no worker-side clock. A held pose needs
+          // no traffic. Sparse edits can update only the affected joints.
+          var changedPose = null;
+          if (playback.clip === -1 && st.clip === -1 && Array.isArray(pose) && st.pose &&
+              pose.length === st.pose.length && pose.length <= 256) {
+            changedPose = [];
+            for (var qi=0; qi<pose.length; qi++) {
+              var qNew = pose[qi], qOld = st.pose[qi];
+              if (!qNew || !qOld || qNew[0] !== qOld[0]) { changedPose=null; break; }
+              if (qNew===qOld) continue;
+              var samePose = qNew.length===qOld.length;
+              for (var qk=1; samePose && qk<qNew.length; qk++) samePose=qNew[qk]===qOld[qk];
+              if (!samePose) {
+                if (changedPose.length+1>pose.length*.6) { changedPose=null; break; }
+                changedPose.push([qi,qNew]);
+              }
+            }
+          }
+          if (!changedPose) this._ops.push(['ga', id, playback.clip, playback.time, pose]);
+          else if (changedPose.length) this._ops.push(['gp', id, playback.time, changedPose]);
+          st.time = playback.time;
+          st.clip = playback.clip;
+          st.pose = pose;
+        }
+      }
+
       // Transform delta (packed directly into Float32Array staging buffer)
       var vis = obj.visible !== false ? 1 : 0;
       if (obj.matrixAutoUpdate !== false) {
         var p = obj.position, q = obj.quaternion, s = obj.scale;
         var prev = st.xf;
-        if (isFinite(p.x) && isFinite(p.y) && isFinite(p.z) &&
-            isFinite(q.x) && isFinite(q.y) && isFinite(q.z) && isFinite(q.w) &&
-            isFinite(s.x) && isFinite(s.y) && isFinite(s.z) &&
-            (!prev || prev.length !== 11 ||
+        if ((!prev || prev.length !== 11 ||
             prev[0] !== p.x || prev[1] !== p.y || prev[2] !== p.z ||
             prev[3] !== q.x || prev[4] !== q.y || prev[5] !== q.z || prev[6] !== q.w ||
-            prev[7] !== s.x || prev[8] !== s.y || prev[9] !== s.z || prev[10] !== vis)) {
+            prev[7] !== s.x || prev[8] !== s.y || prev[9] !== s.z || prev[10] !== vis) &&
+            isFinite(p.x) && isFinite(p.y) && isFinite(p.z) &&
+            isFinite(q.x) && isFinite(q.y) && isFinite(q.z) && isFinite(q.w) &&
+            isFinite(s.x) && isFinite(s.y) && isFinite(s.z)) {
           var off = this._allocF32(10);
           var f = this._f32;
           f[off] = p.x; f[off + 1] = p.y; f[off + 2] = p.z;
@@ -1086,9 +1158,29 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         var fgSig = !fg ? 'n' : fg.isFogExp2
           ? 'e:' + fg.color.r + ',' + fg.color.g + ',' + fg.color.b + ',' + fg.density
           : 'l:' + fg.color.r + ',' + fg.color.g + ',' + fg.color.b + ',' + fg.near + ',' + fg.far;
-        var scSig = bgSig + '|' + fgSig;
-        if (st.sceneSig !== scSig) {
-          var scSpec = {};
+        var bloom = obj.userData && Number.isFinite(obj.userData.softnBloom) ? Math.min(2, Math.max(0, obj.userData.softnBloom)) : 0;
+        var ao = obj.userData && Number.isFinite(obj.userData.softnOcclusion) ? Math.min(2, Math.max(0, obj.userData.softnOcclusion)) : 0;
+        var sky = obj.userData && obj.userData.softnEnvironment;
+        var mirrors = obj.userData && Number.isInteger(obj.userData.softnReflectionPlanes) ? obj.userData.softnReflectionPlanes : 4;
+        var lens = obj.userData && obj.userData.softnLens;
+        var optics = lens ? { exposure:lens.exposure, saturation:lens.saturation, contrast:lens.contrast,
+          warmth:lens.warmth, vignette:lens.vignette, filmic:lens.filmic, antialias:lens.antialias,
+          aperture:lens.aperture, focusDistance:lens.focusDistance, focusRange:lens.focusRange,
+          reflections:lens.reflections, reflectionDistance:lens.reflectionDistance, reflectionHeight:lens.reflectionHeight,
+          occlusionRadius:lens.occlusionRadius, mist:lens.mist, mistColor:lens.mistColor, mistHeight:lens.mistHeight,
+          mistFalloff:lens.mistFalloff, mistDistance:lens.mistDistance, scattering:lens.scattering } : null;
+        var skySig = sky ? '|' + sky.preset + '|' + sky.intensity + '|' + sky.rotation + '|' + sky.background : '';
+        var fast = !!(obj.userData && obj.userData.softnFast === true);
+        var scSig = bgSig + '|' + fgSig + '|' + bloom + '|' + ao + '|' + mirrors + '|' + fast + skySig;
+        if (optics) scSig += '|' + JSON.stringify(optics);
+        if (st.sceneSig !== scSig || st.skyData !== (sky && sky.rgbe)) {
+          var scSpec = { bloom: bloom, ao:ao, mirrors:mirrors, lens:optics, fast:fast };
+          // Animated focus must not reload a 512 x 256 HDR panorama each frame.
+          if (st.skySig !== skySig || st.skyData !== (sky && sky.rgbe)) {
+            st.skyData = sky && sky.rgbe;
+            st.skySig = skySig;
+            scSpec.sky = sky || null;
+          }
           if (!bg) scSpec.bg = null;
           else if (bg.isColor) scSpec.bg = { t: 'c', v: [bg.r, bg.g, bg.b] };
           else if (bgTexId) scSpec.bg = { t: 'tex', v: bgTexId };
@@ -1102,31 +1194,63 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
 
       // InstancedMesh matrices / colors delta
       if (obj.isInstancedMesh) {
-        var imVer = (obj.count | 0) + '|' + (obj.instanceMatrix ? obj.instanceMatrix.version : 0) + '|' +
-          (obj.instanceColor ? obj.instanceColor.version : -1);
-        if (st.imSig !== imVer) {
-          var matB64 = obj.instanceMatrix && obj.instanceMatrix.array ? encodeTypedArray(obj.instanceMatrix.array).b64 : '';
-          var colB64 = obj.instanceColor && obj.instanceColor.array ? encodeTypedArray(obj.instanceColor.array).b64 : '';
-          this._ops.push(['im', id, obj.count | 0, matB64, colB64]);
-          st.imSig = imVer;
+        // The worker retains both buffers. A colour animation, transform
+        // update or change in visible count only needs its own delta.
+        var matrixChanged = st.imMatrix !== obj.instanceMatrix || (obj.instanceMatrix && st.imVer !== obj.instanceMatrix.version);
+        var colorChanged = st.imColor !== obj.instanceColor || (obj.instanceColor && st.icVer !== obj.instanceColor.version);
+        if (st.imCount !== obj.count || matrixChanged || colorChanged) {
+          var matrices = '';
+          if (matrixChanged && obj.instanceMatrix) {
+            var attribute = obj.instanceMatrix, ranges = attribute.updateRanges;
+            // Send a short list of changed spans in the existing transform
+            // stream. Always bootstrap a new or replaced buffer in full.
+            if (ranges && ranges.length && ranges.length <= 64 && st.imMatrix === attribute &&
+                st.imVer + 1 === attribute.version && attribute.itemSize === 16) {
+              var floats = 0;
+              for (var ri = 0; ri < ranges.length; ri++) {
+                var span = ranges[ri];
+                if (!Number.isInteger(span.start) || !Number.isInteger(span.count) ||
+                    span.start < 0 || span.count <= 0 || span.start + span.count > attribute.array.length) {
+                  floats = Infinity;
+                  break;
+                }
+                floats += span.count;
+              }
+              if (floats < attribute.array.length && floats <= 65536) {
+                var write = this._allocF32(floats);
+                matrices = [write];
+                for (var si = 0; si < ranges.length; si++) {
+                  var range = ranges[si];
+                  matrices.push(range.start, range.count);
+                  this._f32.set(attribute.array.subarray(range.start, range.start + range.count), write);
+                  write += range.count;
+                }
+              }
+            }
+            if (!matrices) matrices = encodeTypedArray(attribute.array).b64;
+            if (ranges && ranges.length) ranges.length = 0;
+          }
+          var colB64 = colorChanged && obj.instanceColor ? encodeTypedArray(obj.instanceColor.array).b64 : '';
+          this._ops.push(['im', id, obj.count | 0, matrices, colB64]);
+          st.imCount = obj.count;
+          st.imMatrix = obj.instanceMatrix;
+          st.imVer = obj.instanceMatrix && obj.instanceMatrix.version;
+          st.imColor = obj.instanceColor;
+          st.icVer = obj.instanceColor && obj.instanceColor.version;
         }
       }
 
       // Children hierarchy delta
       var children = obj.children;
       if (children && children.length > 0) {
-        var cids = new Array(children.length);
-        for (var ci = 0; ci < children.length; ci++) {
-          cids[ci] = this._syncObject(children[ci]);
-        }
         var prevCh = st.ch;
-        var chDiff = !prevCh || prevCh.length !== cids.length;
-        if (!chDiff) {
-          for (var ck = 0; ck < cids.length; ck++) {
-            if (prevCh[ck] !== cids[ck]) { chDiff = true; break; }
-          }
+        var cids = !prevCh || prevCh.length !== children.length ? new Array(children.length) : null;
+        for (var ci = 0; ci < children.length; ci++) {
+          var child = this._syncObject(children[ci]);
+          if (!cids && prevCh[ci] !== child) cids = prevCh.slice();
+          if (cids) cids[ci] = child;
         }
-        if (chDiff) {
+        if (cids) {
           this._ops.push(['ch', id, cids]);
           st.ch = cids;
         }
@@ -1173,6 +1297,19 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
 
       var sceneId = this._syncObject(scene);
       var cameraId = this._syncObject(camera);
+      // Device errors may arrive between frames, even while presenting a still image.
+      if (this.softnBackend === 'webgpu' && this._renderSeq % 30 === 0) this._checkBackend();
+      // A mounted game owns its whole canvas. With no deltas the last
+      // transferred bitmap is still on the page. Keep ticking scripts, but
+      // avoid drawing, transferring and presenting that identical frame.
+      // Other Three apps can rely on repeated renders for custom effects.
+      this.softnFrameReused = !!(scene.userData && scene.userData.softnRetainFrame === true &&
+        this.autoClear && this._presentedScene === sceneId && this._presentedCamera === cameraId &&
+        !this._ops.length && !this._pendingDeletes.length && this._renderSeq % SWEEP_EVERY !== 0);
+      if (this.softnFrameReused) {
+        this.info.render.frame++;
+        return;
+      }
       this._ops.push(['render', sceneId, cameraId]);
       if (this._pendingDeletes.length > 0) {
         for (var di = 0; di < this._pendingDeletes.length; di++) this._ops.push(this._pendingDeletes[di]);
@@ -1189,14 +1326,31 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       try {
         ran = host.callSync('three', 'frame', String(this._rid), JSON.stringify(this._ops), f32B64) === true;
       } catch (e) {}
+      this._presentedScene = ran ? sceneId : 0;
+      if (!this._reportedBackend) this._checkBackend();
+      this._presentedCamera = ran ? cameraId : 0;
       // Run: the canvases' drawing that came with it is on the Worker's copies now.
       for (var dk = 0; dk < this._drawnOps.length; dk++) if (ran) this._drawnOps[dk][5] = 'mirrored';
       this._drawnOps.length = 0;
       this.info.render.frame++;
     };
 
-    // The objects no render has reached for SWEEP_AGE renders, let go of here and in the Worker.
-    // (Not of the scene the app draws, nor anything in it: each render reaches all of that.)
+    // Report the first drawn frame and any later change of renderer.
+    NativeWebGLRenderer.prototype._checkBackend = function () {
+      try {
+        var info = host.callSync('three', 'rendererInfo', String(this._rid));
+        if (info && info.backend) {
+          this.softnBackend = info.backend;
+          this.softnFallback = info.fallback || '';
+        }
+        if (this.domElement && this.domElement.setAttribute && this._reportedBackend !== this.softnBackend) {
+          this.domElement.setAttribute('data-game-renderer', this.softnBackend);
+          this.domElement.setAttribute('data-render-fallback', this.softnFallback);
+        }
+        this._reportedBackend = this.softnBackend;
+      } catch (e) {}
+    };
+    // Release objects unreachable for SWEEP_AGE renders here and in the worker.
     NativeWebGLRenderer.prototype._sweepObjects = function () {
       var ids = Object.keys(this._objById);
       for (var si = 0; si < ids.length; si++) {
@@ -1300,7 +1454,11 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
             };
             if (typeof h.fi === 'number') item.faceIndex = h.fi;
             if (Array.isArray(h.uv)) item.uv = makeVec2(h.uv[0], h.uv[1], vec2Ctor);
-            if (typeof h.ii === 'number') item.instanceId = h.ii;
+            if (typeof h.ii === 'number') {
+              var sources = guestObj.userData && guestObj.userData.softnInstanceSources;
+              if (sources && sources[h.ii]) item.object = sources[h.ii];
+              else item.instanceId = h.ii;
+            }
             out.push(item);
           }
         }

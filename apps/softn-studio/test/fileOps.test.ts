@@ -91,7 +91,7 @@ describe('a new file', () => {
 
   it('is refused as a picture, and among Studio’s notes', () => {
     expect(createFile('assets', 'photo.png')).toMatchObject({ ok: false, reason: expect.stringMatching(/cannot start empty/) });
-    expect(createFile('builder', 'mine.md')).toMatchObject({ ok: false, reason: expect.stringMatching(/Studio keeps its own notes/) });
+    expect(createFile('builder', 'mine.md')).toMatchObject({ ok: false, reason: expect.stringMatching(/Agent keeps its own notes/) });
   });
 });
 
@@ -222,7 +222,7 @@ describe('files from the computer', () => {
   it('are refused among Studio’s notes', async () => {
     const result = await addFiles([{ file: picked('photo.png') }], 'builder');
     expect(result.added).toEqual([]);
-    expect(result.refused[0]).toMatch(/Studio keeps its own notes/);
+    expect(result.refused[0]).toMatch(/Agent keeps its own notes/);
   });
 });
 
@@ -306,7 +306,7 @@ describe('a rename', () => {
     vfs().updateFile('index.html', '<!-- assets/logo.png --><img src=assets/logo.png>');
     const result = renameEntry('assets/logo.png', false, 'brand.png');
     expect(result.ok && result.caution).toBe(true);
-    expect(result.ok && result.notes.join(' ')).toMatch(/index\.html still names assets\/logo\.png, in a way Studio does not rewrite\./);
+    expect(result.ok && result.notes.join(' ')).toMatch(/index\.html still names assets\/logo\.png, in a way Agent does not rewrite\./);
   });
 
   it('is refused for the manifest and the permissions, which are found by their names', () => {

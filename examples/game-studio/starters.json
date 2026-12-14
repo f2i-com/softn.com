@@ -1,0 +1,23 @@
+[
+  {
+    "id": "maple-shrine",
+    "file": "Maple-Shrine",
+    "name": "Maple Shrine",
+    "topic": "Movement and pickups",
+    "description": "Guide a fox through the shrine and collect five coins. Move the trees, change the lighting or script a new reward."
+  },
+  {
+    "id": "amber-run",
+    "file": "Amber-Run",
+    "name": "Amber Run",
+    "topic": "Game scores and SQLite",
+    "description": "Race the clock, then check your high score. The game saves scores through a TypeScript API and an XDB SQLite database."
+  },
+  {
+    "id": "manta-school",
+    "file": "Manta-School",
+    "name": "Manta School",
+    "topic": "Animation and lighting",
+    "description": "Swim with a school of rays and collect sun pearls. Explore the animated rigs and how the game adjusts detail as they move."
+  }
+]

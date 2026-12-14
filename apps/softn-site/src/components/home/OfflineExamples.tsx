@@ -1,29 +1,26 @@
-import { useState } from 'react';
 import examples from '../../../../../examples/offline-web-apps/catalog.json';
 import { exampleLinks } from '../../lib/examples';
+import { replaceQueryValue, useRoute } from '../../lib/router';
 import { Arrow, PlayGlyph } from '../glyphs';
 
 export function OfflineExamples() {
-  const [example, setExample] = useState(() => {
-    if (typeof window === 'undefined') return examples[0];
-    const starter = new URLSearchParams(window.location.search).get('starter');
-    return examples.find(item => item.id === starter) ?? examples[0];
-  });
+  const starter = useRoute().query.get('starter');
+  const example = examples.find(item => item.id === starter) ?? examples[0];
   const bundle = `/examples/${example.file}.softn`;
   const links = exampleLinks(bundle, `/?starter=${example.id}#offline-examples`);
 
   return (
-    <section className="band band-split starter-band" id="create" aria-labelledby="starter-heading">
+    <section className="band band-split starter-band" aria-labelledby="starter-heading">
       <div className="wrap" id="offline-examples">
         <div className="band-head">
           <p className="eyebrow">Editable starters</p>
-          <h2 className="band-title" id="starter-heading">Create an app</h2>
-          <p className="band-sub">Choose a working React, Vue, or Vanilla JS starter, edit its source live in Studio or Builder, and pair it with a sandboxed PHP, JS/TS, Rust, or Python + SQLite backend whenever you need one.</p>
+          <h2 className="band-title" id="starter-heading">Try a web starter</h2>
+          <p className="band-sub">Choose a working example and change its code in Agent or Builder. You can add a backend and SQLite as your app grows.</p>
           <fieldset className="starter-choices">
             <legend>Choose a framework</legend>
             {examples.map(item => (
               <label className="starter-choice" key={item.id}>
-                <input type="radio" name="starter-framework" checked={item === example} onChange={() => setExample(item)} />
+                <input type="radio" name="starter-framework" checked={item === example} onChange={() => replaceQueryValue('starter', item.id)} />
                 <span>{item.framework}</span>
               </label>
             ))}
@@ -32,11 +29,11 @@ export function OfflineExamples() {
         <div className="starter-picker">
           <article className="starter-detail" aria-labelledby="starter-name">
             <div className="starter-overview">
-              <h3 id="starter-name">{example.name}</h3>
+              <h3 id="starter-name" aria-live="polite">{example.name}</h3>
               <p>{example.description}</p>
               <code className="starter-source">{example.source}</code>
               <div className="starter-actions">
-                <a className="cta cta-primary" href={links.studio} aria-label={`Open ${example.name} in Studio`}>Open in Studio <Arrow /></a>
+                <a className="cta cta-primary" href={links.studio} aria-label={`Open ${example.name} in Agent`}>Open in Agent <Arrow /></a>
                 <a className="cta" href={links.builder} aria-label={`Open ${example.name} in Builder`}>Open in Builder <Arrow /></a>
               </div>
               <a className="starter-link" href={bundle} download aria-label={`Download ${example.name}`}>Download app</a>

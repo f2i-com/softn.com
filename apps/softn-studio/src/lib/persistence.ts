@@ -250,6 +250,8 @@ function isPersistedBrief(value: unknown): boolean {
     // loads as JavaScript rather than failing the whole project record.
     (value.logicLanguage === undefined || LOGIC_LANGUAGES.has(String(value.logicLanguage))) &&
     (value.appFormat === undefined || APP_FORMATS.has(String(value.appFormat))) &&
+    (value.gameStudio === undefined || typeof value.gameStudio === 'boolean') &&
+    (value.gameTemplate === undefined || value.gameTemplate === 'arena' || value.gameTemplate === 'grove') &&
     // Optional too, and for the same reason: a brief from before torch.
     (value.pythonPackages === undefined || isStringArray(value.pythonPackages))
   );
@@ -516,7 +518,7 @@ function describeStorageFailure(error: unknown): { reason: SaveFailureReason; me
   if (name === 'SecurityError' || /blocked|denied|not allowed/i.test(name + ' ' + text)) {
     return {
       reason: 'blocked',
-      message: 'This browser is not letting Studio use its storage. Export the bundle to keep your work.',
+      message: 'This browser is not letting SoftN Agent use its storage. Export the bundle to keep your work.',
     };
   }
   return { reason: 'error', message: `The save did not complete: ${text || name || 'unknown error'}.` };
@@ -525,13 +527,13 @@ function describeStorageFailure(error: unknown): { reason: SaveFailureReason; me
 const NO_STORAGE: SaveResult = {
   ok: false,
   reason: 'unavailable',
-  message: 'This browser has no storage for Studio here. Export the bundle to keep your work.',
+  message: 'This browser has no storage for SoftN Agent here. Export the bundle to keep your work.',
 };
 
 const BLOCKED_STORAGE: SaveResult = {
   ok: false,
   reason: 'blocked',
-  message: 'This browser is not letting Studio use its storage. Export the bundle to keep your work.',
+  message: 'This browser is not letting SoftN Agent use its storage. Export the bundle to keep your work.',
 };
 
 /**

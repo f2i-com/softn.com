@@ -175,7 +175,7 @@ function App(): React.ReactElement {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
   const [mainSource, setMainSource] = useState<string>('');
-  const [containerBundle, setContainerBundle] = useState<Uint8Array | null>(null);
+  const [containerBundle, setContainerBundle] = useState<{ bytes: Uint8Array; digest?: string } | null>(null);
   const [containerDeclaredPermissions, setContainerDeclaredPermissions] = useState<PermissionConfig | null>(null);
   const [containerGrantedCapabilities, setContainerGrantedCapabilities] = useState<string[]>([]);
   const [_manifest, setManifest] = useState<BundleManifest | null>(null);
@@ -618,7 +618,9 @@ function App(): React.ReactElement {
           setServerConfig(resolvedServerConfig);
           setRuntimeAppId(dataId);
           setMainSource('');
-          setContainerBundle(data);
+          // An upgrade may retain an older installation's data ID. Only the
+          // hash of the bytes just read is the digest of this package.
+          setContainerBundle({ bytes: data, digest: /^bundle-([a-f0-9]{64})$/.exec(resolvedAppId)?.[1] });
           setLoading(false);
           return;
         }
@@ -776,6 +778,7 @@ function App(): React.ReactElement {
   }, [_manifest]);
 
   const running = Boolean(bundlePath) && !loading && !error;
+  const containerTheme = _manifest?.config?.theme?.mode ?? (_manifest as { theme?: unknown } | null)?.theme;
   // Runtime chrome, above the app and outside its theme, so the bundle cannot
   // paint it as its own UI.
   const consentBar = running && consent
@@ -793,16 +796,13 @@ function App(): React.ReactElement {
       : containerBundle ? (
         <WebContainerView
           key={runtimeAppId ?? undefined}
-          source={containerBundle}
+          source={containerBundle.bytes}
+          precomputedDigest={containerBundle.digest}
           appId={runtimeAppId ?? 'desktop-app'}
           declaredPermissions={containerDeclaredPermissions ?? undefined}
           grantedCapabilities={containerGrantedCapabilities}
           netFetchHandler={containerNetFetchHandler}
-          theme={
-            _manifest?.config?.theme?.mode === 'light' || _manifest?.config?.theme?.mode === 'dark'
-              ? _manifest.config.theme.mode
-              : 'auto'
-          }
+          theme={containerTheme === 'light' || containerTheme === 'dark' ? containerTheme : 'auto'}
           onReady={handleAppLoaded}
           onTitleChange={(title) => {
             if (isTauri && !isMobile && title) {

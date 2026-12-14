@@ -1,11 +1,11 @@
 /**
- * Studio → Run → the runtime, and Studio → Publish → the publish page, on
+ * Agent → Run → the runtime, and Agent → Publish → the publish page, on
  * the built deployment. SHR-01, SHR-02 and QA-01 in the audit.
  *
- * What went wrong before: Studio opened the receiver with
+ * What went wrong before: Agent opened the receiver with
  * `window.open(url, '_blank', 'noopener')`, read the null that a noopener
  * open returns on success as "popup blocked", and navigated the editor to
- * the same address — two receiver pages and no Studio. And the publish
+ * the same address — two receiver pages and no Agent. And the publish
  * hand-off was addressed to the site's root, which the site's router shows
  * as the home page, so the bundle never reached the publish form.
  *
@@ -33,8 +33,8 @@ import { BUILDER_EXPORT_DIALOG, BUILDER_EXPORT_TITLE } from '../helpers/editors'
 const HANDOFF_ID = /[A-Za-z0-9-]{16,64}/;
 
 /**
- * Open the demo in Studio through `?open=` and wait until the editor is
- * up with Run enabled. Studio strips `open` from the address once it has
+ * Open the demo in Agent through `?open=` and wait until the editor is
+ * up with Run enabled. Agent strips `open` from the address once it has
  * acted on it, so the settled URL is the bare editor URL — recorded here as
  * the baseline every navigation check compares against.
  */
@@ -56,7 +56,7 @@ function countMainFrameNavigations(page: Page): () => string[] {
   return () => seen;
 }
 
-test.describe('Studio hands a bundle to the runtime and to the publish page', () => {
+test.describe('Agent hands a bundle to the runtime and to the publish page', () => {
   test('Fieldnotes keeps its CSS through preview refresh, theme changes and saved-project restoration', async ({ page }, testInfo) => {
     const log = watchConsole(page, testInfo);
     await page.goto('/studio/?open=/examples/Fieldnotes.softn');
@@ -70,7 +70,7 @@ test.describe('Studio hands a bundle to the runtime and to the publish page', ()
       await expect(preview.locator('.fn-columns')).toHaveCSS('display', 'grid');
     };
     await assertStyles();
-    await preview.locator('#fn-title').fill('A task created in Studio preview');
+    await preview.locator('#fn-title').fill('A task created in Agent preview');
     await preview.getByRole('button', { name: /Add task/ }).click();
     await expect(preview.locator('[aria-label="Total tasks"]')).toHaveText('6');
     await preview.locator('#fn-title').fill('Unsubmitted text');
@@ -93,7 +93,7 @@ test.describe('Studio hands a bundle to the runtime and to the publish page', ()
     expect(log.uncaught).toEqual([]);
   });
 
-  test('one app keeps its helper logic, assets, seed records and diagram through Studio, Builder and runtime', async ({ page, context }, testInfo) => {
+  test('one app keeps its helper logic, assets, seed records and diagram through Agent, Builder and runtime', async ({ page, context }, testInfo) => {
     const schema = {
       version: 1,
       collections: [{ name: 'tasks', position: { x: 180, y: 150 } }],
@@ -250,7 +250,7 @@ test.describe('Studio hands a bundle to the runtime and to the publish page', ()
 
     await log.attach('studio');
     await popupLog.attach('runtime');
-    expect(log.uncaught, 'no uncaught exception in Studio').toEqual([]);
+    expect(log.uncaught, 'no uncaught exception in Agent').toEqual([]);
     expect(popupLog.uncaught, 'no uncaught exception in the runtime').toEqual([]);
   });
 

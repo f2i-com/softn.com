@@ -503,6 +503,12 @@ copyFirstExisting(
   VENDOR_DIR,
   'three.js'
 );
+// Imported only after a worker has obtained a WebGPU adapter. Never evaluated in ZIPP.
+copyFirstExisting(
+  [path.join(REPO_ROOT, 'node_modules', 'three', 'build', 'three.webgpu.min.js')],
+  VENDOR_DIR,
+  'three-webgpu.js'
+);
 
 // Stage SoftN's Rust/WASM Container Kernel (`crates/softn-wasm`) into `/runtime/pkg/`
 // so zero-React legacy v1 `.ui` compilation and Rust kernel APIs load lazily on demand.

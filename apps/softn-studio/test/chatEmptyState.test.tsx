@@ -18,7 +18,7 @@ import { buildFromBrief } from '../src/lib/agent/buildFromBrief';
 import { sessionUse } from '../src/lib/agent/sessionUse';
 import { runAgentTurn } from '../src/lib/agentOrchestrator';
 import { generateBlueprintFromBrief, inferBlueprintFromFiles } from '../src/lib/studioProject';
-import { useAIStore, useWorkspaceStore } from '../src/stores';
+import { useAIStore, useVFSStore, useWorkspaceStore } from '../src/stores';
 import type { ProjectBrief } from '../src/types/studio';
 
 vi.mock('../src/lib/agentOrchestrator', () => ({ runAgentTurn: vi.fn(), abortAgentTurn: vi.fn() }));
@@ -145,6 +145,25 @@ describe('the chat of a project laid out from a brief, before anything is said',
     // A small limit: close means the last run.
     expect(sessionUse({ iterationsUsed: 1, maxIterations: 3, tokensUsed: 10, tokenBudget: 1000 })).toEqual({ text: '1 of 3 runs · 10 tokens', level: 'quiet' });
     expect(sessionUse({ iterationsUsed: 2, maxIterations: 3, tokensUsed: 10, tokenBudget: 1000 })).toEqual({ text: '1 run left of 3', level: 'near' });
+  });
+
+  it('sends the saved game build request as a brief after a provider is connected', () => {
+    useVFSStore.getState().hydrateFiles(['scene.json', 'sdk.js', 'game.ts', 'backend/schema.sql'].map(path => ({ path, content: '' })));
+    try {
+      act(() => root.render(<AIChat />));
+      const build = [...container.querySelectorAll('button')].find(b => b.textContent === 'Build game from brief');
+      expect(container.textContent).toContain('TypeScript');
+      expect(container.textContent).toContain('XDB SQLite');
+      act(() => build!.click());
+      expect(useAIStore.getState().draftMessage).toBe('Build Counter Club as the brief describes');
+      act(() => useAIStore.setState({ ...READY, setupDialog: null }));
+      act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click());
+      expect(buildFromBrief).toHaveBeenCalledOnce();
+      expect(runAgentTurn).not.toHaveBeenCalled();
+      expect(useAIStore.getState().draftMessage).toBe('');
+    } finally {
+      act(() => useVFSStore.getState().reset());
+    }
   });
 
   it('clears the offer from the box, where an earlier press without a provider left it, once it starts the build', () => {

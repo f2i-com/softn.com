@@ -13,7 +13,7 @@ export interface ToolSpec {
   /** A JSON schema object. */
   inputSchema: {
     type: 'object';
-    properties: Record<string, { type: string; description: string; items?: unknown; enum?: string[] }>;
+    properties: Record<string, { type: string; description: string; items?: unknown; enum?: string[]; properties?: Record<string, unknown>; required?: string[]; minLength?: number; maxLength?: number }>;
     required: string[];
   };
 }
@@ -21,8 +21,59 @@ export interface ToolSpec {
 const str = (description: string) => ({ type: 'string', description });
 const int = (description: string) => ({ type: 'integer', description });
 const bool = (description: string) => ({ type: 'boolean', description });
+const vec3 = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 };
+const gameBackend = { type: 'string', enum: ['js', 'ts'], description: 'Add a ZIPP JavaScript or TypeScript API with persistent XDB SQLite scores, only when requested.' };
 
 export const AGENT_TOOLS: ToolSpec[] = [
+  {
+    name: 'create_game',
+    description: 'Create a playable 3D Game Studio project in an empty Web Container or untouched web starter. Read any starter files being replaced first. For an existing game use inspect_game then edit_game.',
+    inputSchema: { type: 'object', properties: {
+      name: { ...str('Game title, up to 64 characters. Defaults to the brief name.'), minLength: 1, maxLength: 64 },
+      language: { type: 'string', enum: ['js', 'ts'], description: 'Game hook language. Defaults to the brief language.' },
+      template: { type: 'string', enum: ['arena', 'grove'], description: 'Minimal arena with player and three pickups, or a detailed shrine with a fox and five coins.' },
+      backend: gameBackend,
+    }, required: [] },
+  },
+  {
+    name: 'inspect_game',
+    description: 'Inspect the current Game Studio scene, its settings, player, score pickups, live game script path, backend and up to 32 objects. Call before edit_game and after manual changes.',
+    inputSchema: { type: 'object', properties: { offset: int('First object index, starting at 0.') }, required: [] },
+  },
+  {
+    name: 'edit_game',
+    description: 'Edit 3D objects and world settings by id in one validated Game Studio step. Omitted fields are preserved. For game logic read and edit game.js or game.ts separately.',
+    inputSchema: { type: 'object', properties: {
+      nodes: {
+        type: 'array', description: 'Add or update objects [{id,kind?,name?,position?,rotation?,scale?,role?,color?,roughness?,metalness?,hidden?,body?}]. New objects need a kind. XYZ, Y up, degrees, #rrggbb. Optional body {type:"static"|"dynamic"|"kinematic",shape?:"box"|"sphere"|"capsule",mass?,friction?,restitution?,velocity?}.',
+        items: { type: 'object', required: ['id'], additionalProperties: false, properties: {
+          id: str('Letters, digits, underscore or hyphen.'),
+          kind: { type: 'string', enum: ['box', 'sphere', 'cylinder', 'cone', 'island', 'fox', 'maple', 'gate', 'coin', 'lantern', 'terrain'] },
+          role: { type: 'string', enum: ['scenery', 'player', 'pickup', 'solid'] },
+          name: { type: 'string' }, color: { type: 'string' }, hidden: { type: 'boolean' },
+          position: vec3, rotation: vec3, scale: vec3, roughness: { type: 'number' }, metalness: { type: 'number' },
+          body: { type: 'object', additionalProperties: false, required: ['type'], properties: {
+            type: { type: 'string', enum: ['static', 'dynamic', 'kinematic'] },
+            shape: { type: 'string', enum: ['box', 'sphere', 'capsule'] },
+            mass: { type: 'number' }, friction: { type: 'number' }, restitution: { type: 'number' }, velocity: vec3,
+          } },
+        } },
+      },
+      remove: { type: 'array', items: { type: 'string' }, description: 'Object ids to delete from the scene.' },
+      background: str('Background colour #rrggbb.'),
+      speed: { type: 'number', description: 'Player movement speed, 0 to 30.' },
+      radius: { type: 'number', description: 'Playable radius, 0.1 to 500.' },
+      sun: { type: 'number', description: 'Sun intensity, 0 to 8.' },
+      bloom: { type: 'number', description: 'Glow intensity, 0 to 2.' },
+      camera: {
+        type: 'object', description: 'Set {position:[x,y,z], target:[x,y,z], fov?:degrees} for a custom camera.',
+        required: ['position', 'target'], properties: { position: vec3, target: vec3, fov: { type: 'number' } },
+      },
+      gravity: { type: 'number', description: 'Enable world physics and set downward acceleration from 0 to 100.' },
+      tickRate: int('Enable world physics at 60 or 120 ticks per second.'),
+      backend: gameBackend,
+    }, required: [] },
+  },
   {
     name: 'design_database',
     description: 'Create a local XDB collection or a FormLogic private SQLite table with typed fields. Read manifest.json first. Creates editable source and updates the manifest together. FormLogic tables get an integer primary key called id automatically and a new migration. Edit handlers separately to expose rows to an authorized caller.',
@@ -143,7 +194,7 @@ export const AGENT_TOOLS: ToolSpec[] = [
   {
     name: 'check_app',
     description:
-      'Check the app the way the runtime will run it: the bundle inspector and composer, then a real render of the main page (or the page given). Reports parse errors, composer refusals, script and Python load errors, runtime exceptions and console errors, and every name the markup uses that nothing defines — a handler calling a function the logic lacks, :bind to a name that is not state, a read of a name that is not state, a function, a computed value, a <data> alias or a loop variable — each with its file and line. Studio also runs it automatically after each step that changes files.',
+      'Check the app the way the runtime will run it: the bundle inspector and composer, then a real render of the main page (or the page given). Reports parse errors, composer refusals, script and Python load errors, runtime exceptions and console errors, and every name the markup uses that nothing defines — a handler calling a function the logic lacks, :bind to a name that is not state, a read of a name that is not state, a function, a computed value, a <data> alias or a loop variable — each with its file and line. The workspace also runs it automatically after each step that changes files.',
     inputSchema: { type: 'object', properties: { page: str('A page (e.g. "pages/home.html") to render instead of the manifest\'s main; a page the app imports is rendered with the app\'s logic and <data> around it, as it runs. Optional.') }, required: [] },
   },
   {
@@ -224,13 +275,14 @@ export type AgentAppMode = 'web' | 'legacy-ui';
 export const TOOL_NAMES = new Set(AGENT_TOOLS.map((t) => t.name));
 
 /** The tools that change files. */
-export const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'delete_file', 'rename_file', 'design_database', 'sqlite_execute']);
+export const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'delete_file', 'rename_file', 'design_database', 'sqlite_execute', 'create_game', 'edit_game']);
 
 const LEGACY_UI_ONLY_TOOLS = new Set(['lookup_components', 'run_app_function']);
+const GAME_TOOLS = new Set(['create_game', 'inspect_game', 'edit_game']);
 
 export function agentToolsForMode(mode: AgentAppMode = 'legacy-ui'): ToolSpec[] {
-  if (mode !== 'web') return AGENT_TOOLS;
-  return AGENT_TOOLS.filter((t) => !LEGACY_UI_ONLY_TOOLS.has(t.name)).map((t) => {
+  if (mode !== 'web') return AGENT_TOOLS.filter((t) => !GAME_TOOLS.has(t.name));
+  return AGENT_TOOLS.filter((t) => !LEGACY_UI_ONLY_TOOLS.has(t.name)).map((t): ToolSpec => {
     if (t.name === 'rename_file') {
       return {
         ...t,
@@ -241,11 +293,22 @@ export function agentToolsForMode(mode: AgentAppMode = 'legacy-ui'): ToolSpec[] 
       return {
         ...t,
         description:
-          'Validate manifest.json, permission.json, HTML/CSS/module references, and boot the Web App Container headlessly inside the ZIPP WASM sandbox. Reports syntax/module errors, missing files, runtime exceptions, console errors, and visible rendered text. Studio also runs it automatically after each step that changes files.',
+          'Validate manifest.json, permission.json, HTML/CSS/module references, and boot the Web App Container headlessly inside the ZIPP WASM sandbox. Reports syntax/module errors, missing files, runtime exceptions, console errors, and visible rendered text. The workspace also runs it automatically after each step that changes files.',
         inputSchema: {
           type: 'object',
           properties: { page: str('An HTML page (e.g. "index.html") to render instead of the manifest\'s main. Optional.') },
           required: [],
+        },
+      };
+    }
+    if (t.name === 'finish') {
+      return {
+        ...t,
+        inputSchema: {
+          ...t.inputSchema, properties: {
+            ...t.inputSchema.properties,
+            preparePlayer: bool('If asked to run a Game Studio game, set true to prepare the saved game for the universal player. The person opens the link in chat.'),
+          },
         },
       };
     }
@@ -254,7 +317,11 @@ export function agentToolsForMode(mode: AgentAppMode = 'legacy-ui'): ToolSpec[] 
         ...t,
         inputSchema: {
           type: 'object',
-          properties: { page: str('An HTML page (e.g. "index.html"); default the manifest\'s main.') },
+          properties: {
+            page: str('An HTML page (e.g. "index.html"); default the manifest\'s main.'),
+            holdKey: { type: 'string', enum: ['w', 'a', 's', 'd', 'space'], description: 'Game Studio only. Test one control in a fresh isolated game and read the score and message before and after.' },
+            holdMs: int('How long to hold holdKey, 100 to 5000 milliseconds. Default 2500.'),
+          },
           required: [],
         },
       };

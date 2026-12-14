@@ -86,6 +86,10 @@ export function projectLogicLanguage(
   files: ReadonlyMap<string, unknown>,
   brief?: Pick<ProjectBrief, 'logicLanguage'> | null,
 ): LogicLanguage {
+  if (files.has('scene.json') && files.has('sdk.js')) {
+    if (files.has('game.ts')) return 'typescript';
+    if (files.has('game.js')) return 'javascript';
+  }
   let python = false;
   let typescript = false;
   let javascript = false;
@@ -145,7 +149,7 @@ function buildPages(brief: ProjectBrief): BlueprintPage[] {
   // and Workspace or Data): two pages nobody asked for, which the build was then told to make
   // and which stayed in the bundle as placeholders when it did not. The first page lists the
   // collections, so a brief with data needs no page of its own for them either.
-  const requestedPages = brief.pages.length > 0 ? brief.pages : ['Home'];
+  const requestedPages = brief.pages.length > 0 ? brief.pages : [brief.gameStudio ? 'Play' : 'Home'];
 
   return requestedPages.map((name, index) => {
     const slug = slugify(name);
@@ -154,7 +158,7 @@ function buildPages(brief: ProjectBrief): BlueprintPage[] {
       name: titleCase(name),
       route: index === 0 ? '/' : `/${slug}`,
       layout: brief.target === 'desktop' ? 'stack' : 'responsive-shell',
-      components: index === 0
+      components: brief.gameStudio ? ['game-canvas', 'score', 'controls'] : index === 0
         ? ['hero', 'summary', 'primary-action']
         : ['section-header', 'content-grid'],
     };
@@ -208,7 +212,13 @@ export function generateBlueprintFromBrief(brief: ProjectBrief): Blueprint {
     ],
     // What is true of every plan made here. The second line used to say "API providers should
     // be configured per role before advanced generation", of a plan that knows nothing of either.
-    assumptions: [
+    assumptions: brief.gameStudio ? [
+      brief.gameTemplate === 'grove'
+        ? 'Start at Maple Shrine with a fox and five coins. The agent can change the scene and gameplay.'
+        : 'Start in the coin arena with a fox and three coins. The agent can change the scene and gameplay.',
+      ...(brief.containerBackend === 'javascript' || brief.containerBackend === 'typescript'
+        ? ['The starter score API saves the best score for each name in XDB SQLite.'] : []),
+    ] : [
       'The scaffold is a starting layout: the AI builds each page’s real content from your description.',
       'Pages and collections can be added, renamed or removed afterwards by asking in the chat.',
     ],
@@ -249,11 +259,13 @@ export function withRevisionNotesOf(next: Blueprint, previous: Pick<Blueprint, '
 
 export function generateTaskGraph(
   blueprint: Blueprint,
-  brief?: Pick<ProjectBrief, 'appFormat' | 'logicLanguage'> | null,
+  brief?: Pick<ProjectBrief, 'appFormat' | 'logicLanguage' | 'gameStudio'> | null,
 ): AgentTask[] {
   const isContainer = brief?.appFormat === 'container' || brief?.logicLanguage === 'typescript';
   const containerEntry = brief?.logicLanguage === 'python' ? 'main.py' : brief?.logicLanguage === 'typescript' ? 'app.ts' : 'main.js';
-  const scaffoldedFiles = isContainer
+  const scaffoldedFiles = brief?.gameStudio
+    ? ['index.html', 'scene.json', 'main.js', 'sdk.js', brief.logicLanguage === 'typescript' ? 'game.ts' : 'game.js']
+    : isContainer
     ? [MAIN_PAGE_PATH, 'styles.css', containerEntry]
     : [MAIN_PAGE_PATH, ...pageSlugs(blueprint.pages).map((slug) => pageFileCandidates(slug)[0])];
   return [
@@ -268,8 +280,8 @@ export function generateTaskGraph(
     },
     {
       id: 'task-pages',
-      title: isContainer ? 'Scaffold web container' : 'Scaffold pages',
-      description: isContainer ? 'Create the HTML, CSS, and module entry shell.' : 'Create the initial page shells and navigation.',
+      title: brief?.gameStudio ? 'Create the game' : isContainer ? 'Scaffold web container' : 'Scaffold pages',
+      description: brief?.gameStudio ? 'Create a playable Game Studio scene and gameplay hooks.' : isContainer ? 'Create the HTML, CSS, and module entry shell.' : 'Create the initial page shells and navigation.',
       status: 'complete',
       dependencies: ['task-blueprint'],
       retries: 0,

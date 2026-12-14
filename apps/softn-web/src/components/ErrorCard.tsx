@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef } from 'react';
-import { DEFAULT_URLS } from '@softn/brand';
+import { productUrls } from '../lib/siteUrls';
 import { describeFailure } from '@softn/runtime-shell/failure';
 import { failureActions } from '../lib/failureActions';
 
@@ -160,7 +160,7 @@ export function ErrorCard({
             </button>
           )}
           {offer.browse && (
-            <a className={btn('browse')} href={DEFAULT_URLS.apps}>
+            <a className={btn('browse')} href={productUrls.apps}>
               Browse apps
             </a>
           )}

@@ -77,7 +77,9 @@ export const BlueprintReview: React.FC<BlueprintReviewProps> = ({ onApprove, onR
 
   const isContainer = brief.appFormat === 'container' || brief.logicLanguage === 'typescript';
   const containerEntry = brief.logicLanguage === 'python' ? 'main.py' : brief.logicLanguage === 'typescript' ? 'app.ts' : 'main.js';
-  const pageFiles = isContainer
+  const pageFiles = brief.gameStudio
+    ? blueprint.pages.map(() => 'scene.json + game.' + (brief.logicLanguage === 'typescript' ? 'ts' : 'js'))
+    : isContainer
     ? blueprint.pages.map(() => `index.html + ${containerEntry}`)
     : pageSlugs(blueprint.pages).map((slug) => pageFileCandidates(slug)[0]);
 
@@ -92,7 +94,7 @@ export const BlueprintReview: React.FC<BlueprintReviewProps> = ({ onApprove, onR
     // notes, which change with each note): anything else is the person's or the AI's work.
     const scaffold = scaffoldProjectFiles(brief, blueprint).filter((file) => !file.path.startsWith('builder/'));
     const current = [...vfs.files.keys()].filter((path) => !path.startsWith('builder/'));
-    const pristine = scaffold.length === current.length && scaffold.every((file) => vfs.readFile(file.path) === file.content);
+    const pristine = !brief.gameStudio && scaffold.length === current.length && scaffold.every((file) => vfs.readFile(file.path) === file.content);
     setBrief(nextBrief);
     setBlueprint(next);
     setTaskGraph(generateTaskGraph(next, nextBrief));
@@ -227,7 +229,11 @@ export const BlueprintReview: React.FC<BlueprintReviewProps> = ({ onApprove, onR
             {/* Whose plan it is. It was "the AI plan", of pages Studio lays out from the brief
                 before any AI has run. */}
             <p style={styles.subtitle}>
-              Studio laid out from your brief what the app will hold. {aiReady ? 'Approve it and the AI builds it' : 'Approve it to open the editor'}, or change it first.
+              {brief.gameStudio
+                ? aiReady
+                  ? 'Approve the plan to let the agent build your game from the starter scene. You can play the result or edit it in Game Studio.'
+                  : 'Approve the plan to play the starter scene and edit it in Game Studio. Connect a provider to have the agent build from your brief.'
+                : <>This plan was laid out from your brief. {aiReady ? 'Approve it and the AI builds it' : 'Approve it to open the editor'}, or change it first.</>}
             </p>
           </div>
         </div>
@@ -249,10 +255,10 @@ export const BlueprintReview: React.FC<BlueprintReviewProps> = ({ onApprove, onR
                   {/* The file the page is written to and how it is laid out. This read "/ / responsive-shell":
                       the first page's route, then the layout's identifier, with a slash between that looked
                       like a third path. */}
-                  <div style={styles.rowSub}>{pageFiles[index]} · {page.layout.replace(/[-_]+/g, ' ')} layout</div>
+                  <div style={styles.rowSub}>{pageFiles[index]}{!brief.gameStudio && ` · ${page.layout.replace(/[-_]+/g, ' ')} layout`}</div>
                 </div>
                 <span style={styles.rowBadge}>
-                  {isContainer ? 'HTML + DOM' : `${page.components.length} component${page.components.length === 1 ? '' : 's'}`}
+                  {brief.gameStudio ? 'Game Studio' : isContainer ? 'HTML + DOM' : `${page.components.length} component${page.components.length === 1 ? '' : 's'}`}
                 </span>
               </div>
             ))}
@@ -440,6 +446,7 @@ const styles: Record<string, React.CSSProperties> = {
     // (Its padding is in styles/studio.css, .st-plan-body.)
   },
   header: {
+    overflowWrap: 'anywhere',
     display: 'flex',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
@@ -508,6 +515,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderBottom: '1px solid var(--studio-border-subtle)',
   },
   rowTitle: {
+    overflowWrap: 'anywhere',
     color: 'var(--studio-text)',
     fontSize: 14,
     fontWeight: 600,
