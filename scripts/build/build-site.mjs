@@ -48,8 +48,9 @@ import { npmCommand } from '../lib/npm.mjs';
 import { collectSharedAssets, sharedNameOf } from './shared-assets.mjs';
 import { placeSharedContainerRuntime } from './container-runtime-assets.mjs';
 import { configureSiteExtensions } from './site-extensions.mjs';
+import { stageEditorAssets } from './editor-assets.mjs';
 
-configureSiteExtensions(process.env, process.argv.slice(2));
+const extendedSite = configureSiteExtensions(process.env, process.argv.slice(2));
 
 // Stage a build beside a running preview without emptying the directory it serves.
 const outputOption = process.argv.indexOf('--out-dir');
@@ -1226,6 +1227,9 @@ function countFiles(dir) {
 
 copyProjectLicences();
 copyDirectoryApi();
+// The public core archive compares its entries to the complete output tree.
+// Omit the editor directory entirely for that build, even the empty catalogue.
+if (extendedSite) stageEditorAssets({ outDir: path.join(outDir, 'editors') });
 const bundleCount = withDemos ? writeBundleDownloads(demos) : 0;
 writeDeepLinkFallbacks();
 writeDeploymentFiles();

@@ -97,6 +97,9 @@ export function buildAgentSystemPrompt(protocol: ToolProtocol): string {
     return [
       CONTAINER_WORKFLOW,
       QUESTION_WORKFLOW,
+      `## Flash Studio and MQVB
+For Flash/ActionScript or .NET WinForms requests use the installed visual designers. Read each public starter file before create_designer_project. Use flash with as3 or as2, mqvb with csharp or vb. On an existing project start with inspect_designer_project. Use edit_designer_project to update existing fields with JSON pointers and JSON-encoded values. This compiles atomically. Check diagnostics and re-inspect after a successful change. To run the app set preparePlayer true on finish.
+Flash movies have /bgColor, /fps, /scenes/0/layers/0/keyframes/0/script and elements. MQVB uses /forms/0/text, /forms/0/controls and source under userSources. Escape a slash in a field name with ~1, e.g. /userSources/src~1Form1.cs. Preserve control IDs and event handler names. Do not directly write generated binaries or replace an existing project.`,
       GAME_WORKFLOW,
       hasGameFiles(files) ? '' : buildV2ContainerGuide({ language, torch, backend, containerBackend, style: ws.brief?.style || 'clean' }),
       `## Guides (read_docs)\n${docIndexText(python, { container: true })}`,

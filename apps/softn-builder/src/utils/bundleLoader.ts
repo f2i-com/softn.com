@@ -17,6 +17,7 @@
  */
 
 import { isGeneratedSourceModule } from '@softn/bundle-format/source-modules';
+import { editableProject, retainedFiles, type Snapshot } from '@softn/editor-shared/authoring';
 import { debug } from './debug';
 import { manifestRunsInContainer } from '@softn/bundle-format/engine';
 import { MAX_ZIP_INPUT_BYTES, classifyAsset, pageLogicSources, resolveBundlePath } from '@softn/core/authoring';
@@ -40,6 +41,13 @@ import type {
   SchemaField,
   RelationshipDef,
 } from '../types/builder';
+
+/** Divert editable compiled projects before decoding binary entries as pages. */
+export class OpenDesigner extends Error {
+  constructor(readonly project: Snapshot, readonly retained: Map<string, Uint8Array>) {
+    super('Open this project in the visual designer.');
+  }
+}
 
 export interface LoadedBundle {
   /** A dialog-granted native file, retained only until this workspace closes. */
@@ -121,6 +129,11 @@ export function loadBundleContents({ manifest, manifestBytes, files, dropped, sy
       ? (rawManifest.applicationRuntime as { id?: unknown })
       : null;
   if (rawAppRt) {
+    const project = editableProject(rawManifest, path => files.get(path));
+    if (project) {
+      if (dropped.length) throw new Error('Cannot safely reopen an app with unsafe file paths.');
+      throw new OpenDesigner(project, retainedFiles(project, files));
+    }
     const rtId = typeof rawAppRt.id === 'string' && rawAppRt.id ? rawAppRt.id : 'extension';
     throw new Error(
       `This bundle runs a compiled binary under ZIPP runtime extension "${rtId}" and cannot be decoded into SoftN Builder's text editor without corrupting the binary. Open it directly in SoftN Web or Desktop instead.`
@@ -660,6 +673,7 @@ export async function openBundleFile(): Promise<LoadedBundle | null> {
     if (selected) bundle.sourceHandle = selected.handle;
     return bundle;
   } catch (e) {
+    if (e instanceof OpenDesigner) throw e;
     console.error('Failed to load bundle:', e);
     throw new Error(`Failed to load bundle: ${e instanceof Error ? e.message : 'Unknown error'}`);
   }

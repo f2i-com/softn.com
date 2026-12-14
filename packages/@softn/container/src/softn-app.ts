@@ -1200,14 +1200,14 @@ export async function mountSoftNContainer(
         extBootAbort.abort();
       }
     };
-    // Adapters start active. Only Flash and iOS implement lifecycle input in
+    // Adapters start active. Flash, Android and iOS implement lifecycle input in
     // adapter API v1. WinForms treats arbitrary inputs as control events.
     let requestedActive = true;
     let appliedActive = true;
     const setExtensionActive = (active: boolean): void => {
       requestedActive = active;
       if (!activeSession || extDisposed || active === appliedActive) return;
-      if (activeSession.runtimeId !== 'zipp-flash' && activeSession.runtimeId !== 'zipp-ios') return;
+      if (!['zipp-flash', 'zipp-android', 'zipp-ios'].includes(activeSession.runtimeId)) return;
       appliedActive = active;
       void activeSession.dispatch({ type: active ? 'resume' : 'pause' }).catch(() => undefined);
     };

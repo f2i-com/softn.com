@@ -4,6 +4,7 @@ import { PRODUCT_URLS } from './lib/siteUrls';
 import { useWorkspaceStore, useVFSStore, useAIStore } from './stores';
 import { TopBar } from './components/toolbar/TopBar';
 import { GameEditorHost } from './components/toolbar/GameEditor';
+import { DesignerHost } from './components/toolbar/Designer';
 import { LeftRail } from './components/layout/LeftRail';
 import { VisualCanvas, writeCanvasViewMode } from './components/canvas/VisualCanvas';
 import { createWebStarter, type WebStarter } from '@softn/editor-shared/webStarters';
@@ -697,6 +698,7 @@ const App: React.FC = () => {
         <SkipToMain />
         {openNotice}
         <GameEditorHost />
+        <DesignerHost key="designer" />
         {/* A phone's editor is the work and its own controls. The site's bar is not drawn over
             it: on a phone that bar is two rows, 90 pixels of a screen the preview needs, and it
             leads away from a project that is open. It is one press away, on the home page the
@@ -813,6 +815,7 @@ const App: React.FC = () => {
     <div style={styles.root}>
       <SkipToMain />
       <GameEditorHost />
+      <DesignerHost key="designer" />
       {bar}
       <TopBar onBackToDashboard={handleBackToDashboard} />
       <div style={styles.main}>

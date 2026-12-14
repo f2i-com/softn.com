@@ -6,6 +6,9 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./authoring": "./src/authoring/index.ts",
+    "./authoring/sdk": "./src/authoring/sdk.js",
+    "./AuthoringWorkspace": "./src/authoring/AuthoringWorkspace.tsx",
     ".": "./src/index.ts",
     "./handoff": "./src/handoff.ts",
     "./remoteOpen": "./src/remoteOpen.ts",
@@ -34,6 +37,7 @@
     "@softn/bundle-format": "*",
     "@softn/container": "*",
     "@vue/compiler-sfc": "^3.5.45",
+    "fflate": "^0.8.2",
     "sucrase": "^3.35.1"
   },
   "peerDependencies": {

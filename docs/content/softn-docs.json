@@ -2322,6 +2322,14 @@
               "text": "Alongside its Apache-2.0 core engines, `@softn/container` supports six optional, Ed25519-signed sibling WebAssembly runtime extensions distributed from `https://github.com/f2i-com/zipp-extensions` and pinned in `extensions.lock.json`. The combined website stages these packs by default and loads them on demand. Use `npm run dev -- --core-only` or `npm run build:site -- --core-only` to leave them out. Core library builds exclude them by default."
             },
             {
+              "type": "paragraph",
+              "text": "When the editor packs are installed, go to Builder → New → Visual designers or start on the Agent dashboard. Flash Studio supports ActionScript 3 and 2. MQVB builds single-executable WinForms apps in C# or VB.NET. Changes save as local browser drafts. Choose Run to compile and open a copy in the universal player, or Send to Agent to continue editing there. Apply changes updates source and executable together as one undo step."
+            },
+            {
+              "type": "paragraph",
+              "text": "Leave Include source in export selected to reopen a .softn file in its designer. Clear it to export a playable copy without the designer project. A compiled file alone cannot restore the original design. Agent can create a designer app from a fresh Web Container, inspect and edit an existing design, rebuild it and prepare a player link. Playback loads the corresponding signed runtime separately."
+            },
+            {
               "type": "table",
               "caption": "Optional ZIPP Runtime Extensions supported by @softn/container.",
               "columns": [

@@ -22,7 +22,8 @@ import { FileNavigator, FileTabs } from './components/files';
 import { useCanvasStore } from './stores/canvasStore';
 import { useProjectStore } from './stores/projectStore';
 import { useFilesStore } from './stores/filesStore';
-import { openBundleFile, loadBundle } from './utils/bundleLoader';
+import { openBundleFile, loadBundle, OpenDesigner } from './utils/bundleLoader';
+import { AuthoringWorkspace, type EditorLaunch } from '@softn/editor-shared/AuthoringWorkspace';
 import {
   clearBuilderWorkspace,
   clearStoredSession,
@@ -284,6 +285,7 @@ function App() {
   const [showPublishDialog, setShowPublishDialog] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showNewProjectDialog, setShowNewProjectDialog] = useState(false);
+  const [designer, setDesigner] = useState<EditorLaunch>();
 
   const fileHandleRef = useRef<BundleFileHandle | null>(null);
   /**
@@ -371,6 +373,10 @@ function App() {
       fileHandleRef.current = bundle.sourceHandle ?? null;
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return;
+      if (e instanceof OpenDesigner && !isHostedEditor()) {
+        setDesigner({ project: e.project, retained: e.retained });
+        return;
+      }
       console.error('[App] Failed to open file:', e);
       toast.error(`Failed to open file: ${e instanceof Error ? e.message : 'Unknown error'}`);
     }
@@ -410,6 +416,7 @@ function App() {
       // not to be written over: said as it is for a session that is being offered back.
       if (readLocalStorage(SESSION_STORAGE_KEY) !== null) noteRestoreOffered();
       void startFromStudio(action, { apply: (snapshot) => applySnapshotRef.current(snapshot) }).then((arrival) => {
+        if (arrival.kind === 'designer') setDesigner({ project: arrival.project, retained: arrival.retained });
         if (arrival.kind !== 'none' && arrival.kind !== 'failed') return;
         // Nothing of Studio's to open after all (the line over the toolbar says why, when there
         // is a why): the start any other page makes, with its own word about the stored session.
@@ -469,6 +476,10 @@ function App() {
         toast.success(`Opened: ${outcome.snapshot.label}`);
       } else if (outcome.kind === 'failed') {
         const e = outcome.error;
+        if (e instanceof OpenDesigner && !controller.signal.aborted && !isHostedEditor()) {
+          setDesigner({ project: e.project, retained: e.retained });
+          return;
+        }
         toast.error(`Could not open ${'handoffId' in url ? 'the game' : url.pathname}: ${e instanceof Error ? e.message : String(e)}`);
       }
       // superseded: quiet — the workspace moved on; declined: the person said no.
@@ -542,7 +553,7 @@ function App() {
     setView(next);
   }, []);
   const confirmOpen = useConfirmStore((state) => state.queue.length > 0);
-  const modalOpen = showExportDialog || showPublishDialog || showNewProjectDialog || showShortcuts || confirmOpen;
+  const modalOpen = !!designer || showExportDialog || showPublishDialog || showNewProjectDialog || showShortcuts || confirmOpen;
 
   const handleExport = useCallback(() => {
     setShowExportDialog(true);
@@ -1005,7 +1016,9 @@ function App() {
         }}
       />
       <ShortcutsDialog isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
+      {designer && <AuthoringWorkspace {...designer} app="builder" close={() => setDesigner(undefined)} />}
       <NewProjectDialog
+        onDesigner={launch => { setShowNewProjectDialog(false); setDesigner(launch); }}
         isOpen={showNewProjectDialog}
         onClose={() => setShowNewProjectDialog(false)}
         onCreate={handleCreateNewProject}

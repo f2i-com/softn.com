@@ -3,7 +3,7 @@
  * Package `dist/` — the complete static release that `build:site` writes — as
  * one archive ready to upload to a web host, and prove the archive is right.
  *
- *   node scripts/release/package-site.mjs --tag v0.0.1 [--out release] [--allow-dirty] [--development]
+ *   node scripts/release/package-site.mjs --tag v0.0.1 [--out release] [--allow-dirty] [--development] [--with-editors]
  *
  * The archive is `softn-website-<tag>-zipp-<engine release>.zip`, the engine
  * release taken from BUILD-INFO.json so the name says what is inside. Every
@@ -122,6 +122,7 @@ function walk(dir, prefix = '') {
 // Only the rules that keep the directory unserved travel.
 const DATA_KEEP = new Set(['data/.htaccess', 'data/README.txt']);
 const explicitSiteExtensions = process.argv.includes('--with-extensions');
+const includeEditors = args.includes('--with-editors');
 const allowSiteExtensions =
   explicitSiteExtensions ||
   process.env.SOFTN_WITH_EXTENSIONS === '1' ||
@@ -129,6 +130,7 @@ const allowSiteExtensions =
 const EXT_RUNTIME_PATH_RE = /(?:^|\/)container-runtime\/[0-9a-f]{12}\/extensions(?:\/|$)/;
 const files = walk(distDir)
   .filter((name) => {
+    if (!includeEditors && name.startsWith('editors/')) return false;
     if (name === 'data' || name.startsWith('data/')) return DATA_KEEP.has(name);
     if (name === '.softn-docs-build.json' || name.startsWith('.softn-docs-build.json.')) return false;
     if (name.startsWith('.vite/') || name.includes('/.vite/')) return false;
@@ -136,6 +138,9 @@ const files = walk(distDir)
     return true;
   })
   .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+if (includeEditors && (!files.includes('editors/catalogue.json') || !files.includes('editors/sdk.js'))) {
+  fail('--with-editors requires a build with staged SoftN editors.');
+}
 if (allowSiteExtensions) {
   const stagedExtDirs = new Set();
   for (const name of files) {

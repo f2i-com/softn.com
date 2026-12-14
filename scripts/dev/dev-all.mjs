@@ -17,6 +17,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { repoRoot as root } from '../lib/paths.mjs';
 import { configureSiteExtensions } from '../build/site-extensions.mjs';
+import { stageEditorAssets } from '../build/editor-assets.mjs';
 
 const RESET = '\x1b[0m';
 const DIM = '\x1b[2m';
@@ -141,6 +142,19 @@ async function claimPort(preferred, taken) {
   throw new Error(`No free port in ${preferred}-${preferred + 39}. Is another \`npm run dev\` still running? ${holder}.`);
 }
 
+// Each dev server serves only its own build. A second process must not
+// replace the frames used by an editor already open in the first one.
+const cache = path.join(root, '.cache');
+fs.mkdirSync(cache, { recursive: true });
+const editorBuild = fs.mkdtempSync(path.join(cache, 'dev-editors-'));
+process.on('exit', () => {
+  if (path.dirname(editorBuild) === cache && path.basename(editorBuild).startsWith('dev-editors-')) {
+    fs.rmSync(editorBuild, { recursive: true, force: true });
+  }
+});
+const editorDir = path.join(editorBuild, 'editors');
+stageEditorAssets({ outDir: editorDir });
+
 const taken = new Set();
 const resolved = [];
 for (const app of APPS) {
@@ -204,6 +218,7 @@ for (const app of resolved) {
         env: {
           ...process.env,
           VITE_PORT: String(app.port),
+          SOFTN_DEV_EDITORS_DIR: app.label === 'site' ? editorDir : undefined,
           VITE_BASE: app.base,
           VITE_WEB_URL: '/web',
           VITE_BUILDER_URL: '/builder',

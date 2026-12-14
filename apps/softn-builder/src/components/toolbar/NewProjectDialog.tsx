@@ -3,6 +3,7 @@ import { hostedWebContainersEnabled, isHostedEditor } from '@softn/editor-shared
 import { useModalFocus } from '@softn/editor-shared/useModalFocus';
 import { COMPONENT_STARTERS, WEB_STARTERS, createWebStarter, type StarterFile } from '@softn/editor-shared/webStarters';
 import type { LogicLanguage } from '../../utils/logicFiles';
+import { DesignerChoices, type EditorLaunch } from '@softn/editor-shared/AuthoringWorkspace';
 
 export type StarterTemplate = 'blank' | 'landing' | 'dashboard';
 export type NewProjectFormat = 'ui' | 'web';
@@ -22,6 +23,7 @@ export interface NewProjectConfig {
 }
 
 interface NewProjectDialogProps {
+  onDesigner?: (launch: EditorLaunch) => void;
   isOpen: boolean;
   onClose: () => void;
   onCreate: (config: NewProjectConfig, starterFiles?: StarterFile[]) => void;
@@ -101,7 +103,7 @@ export function NewProjectDialog({ isOpen, ...props }: NewProjectDialogProps) {
   return isOpen ? <NewProjectForm {...props} /> : null;
 }
 
-function NewProjectForm({ onClose, onCreate }: Omit<NewProjectDialogProps, 'isOpen'>) {
+function NewProjectForm({ onClose, onCreate, onDesigner }: Omit<NewProjectDialogProps, 'isOpen'>) {
   const supportsWeb = !isHostedEditor() || hostedWebContainersEnabled();
   const fieldId = useId();
   const [projectType, setProjectType] = useState<ProjectType>(supportsWeb ? 'starter' : 'ui');
@@ -194,6 +196,7 @@ function NewProjectForm({ onClose, onCreate }: Omit<NewProjectDialogProps, 'isOp
               </fieldset>
             )}
 
+            {starter && !isHostedEditor() && onDesigner && <DesignerChoices name={name ?? undefined} start={onDesigner} />}
             {starter ? (
               <fieldset>
                 <legend className="bl-create-label">Framework</legend>

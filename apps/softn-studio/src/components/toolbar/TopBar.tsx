@@ -13,6 +13,7 @@ import { StudioPublishDialog } from '../common/StudioPublishDialog';
 import { AIStatusPill } from '../ai/AIStatusPill';
 import { useBuilderReturnNotice } from '../../lib/builderFlip';
 import { GameEditorButton } from './GameEditor';
+import { DesignerButton } from './Designer';
 
 interface TopBarProps {
   onBackToDashboard?: () => void;
@@ -62,6 +63,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onBackToDashboard }) => {
             a save has failed. */}
         <SaveStatusIndicator />
         {!hosted && <GameEditorButton />}
+        {!hosted && <DesignerButton />}
         {/* The way across to the visual editor, with the project: this tab goes there, and Back to
             Studio there brings the changes into this project as one step. Only where there is a
             Builder beside this Studio (lib/builderFlip.ts). */}

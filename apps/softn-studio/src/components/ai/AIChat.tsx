@@ -15,7 +15,7 @@ import { AIStatusPill, openSetupFor, useAIReadiness } from './AIStatusPill';
 import { isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { randomUUID } from '@softn/bundle-format/crypto';
 
-function GamePlayerLink({ runId, files }: { runId: string; files: PendingPlayerFiles }) {
+function PlayerLink({ runId, files }: { runId: string; files: PendingPlayerFiles }) {
   const name = useWorkspaceStore(s => s.projectName);
   const offer = playerOffer(runId, files, name);
   const [closed, setClosed] = useState(false);
@@ -441,8 +441,8 @@ export const AIChat: React.FC<{
           </div>
         ))}
 
-        {isGame && agentState === 'idle' && lastRun?.status === 'finished' && !lastRun.reverted && (
-          <GamePlayerLink key={lastRun.id} runId={lastRun.id} files={files} />
+        {agentState === 'idle' && lastRun?.status === 'finished' && !lastRun.reverted && (
+          <PlayerLink key={lastRun.id} runId={lastRun.id} files={files} />
         )}
         {isGame && messages.length === 1 && messages[0].role === 'assistant' && !messages[0].run && (
           <div style={styles.suggestions}>

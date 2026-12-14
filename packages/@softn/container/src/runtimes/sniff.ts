@@ -301,13 +301,13 @@ export function inspectGuestBinaryFormat(rawBytes: Uint8Array, fileName = ''): B
     };
   }
 
-  // 2. ZBC1 (ZIPP bytecode container)
-  if (b0 === 0x5a && b1 === 0x42 && b2 === 0x43 && b3 === 0x31) {
+  // 2. ZBC1 standalone bytecode or a ZBC2 compiled movie.
+  if (b0 === 0x5a && b1 === 0x42 && b2 === 0x43 && (b3 === 0x31 || b3 === 0x32)) {
     return {
       detected: true,
       runtimeId: 'zipp-flash',
       format: 'zbc',
-      summary: 'ZIPP ZBC1 portable bytecode container.',
+      summary: b3 === 0x32 ? 'ZIPP ZBC2 compiled Flash movie.' : 'ZIPP ZBC1 portable bytecode container.',
       warnings,
     };
   }

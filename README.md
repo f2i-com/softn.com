@@ -172,6 +172,14 @@ SoftN containers can optionally mount signed compiled WebAssembly runtime extens
 
 ---
 
+### Flash Studio and MQVB in Builder and Agent
+
+Choose **Builder → New → Visual designers** or start from the Agent dashboard.
+Flash Studio supports ActionScript 2 and 3. MQVB supports C# and VB.NET WinForms.
+Choose **Run** to open the compiled app in the universal player. Keep **Include source in export**
+selected to reopen the project later. The combined site builds available editors from the adjacent
+`zipp-flash` and `mqvb.com` repositories. See the [editor SDK and build guide](docs/engineering/ZIPP_AUTHORING.md).
+
 ## Quick Start
 
 Requires **Node.js 24.19+** (`.nvmrc`) and npm. The first build or test automatically downloads and verifies the pinned ZIPP WASM release (`npm run fetch:zipp`) — Rust is only needed for native hosts or kernel crates.

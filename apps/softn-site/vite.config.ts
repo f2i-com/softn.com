@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from 'vite';
 import { gameStartersPlugin, localExamplesPlugin } from '../../scripts/build/game-starters.mjs';
+import { editorAssetsPlugin } from '../../scripts/build/editor-assets.mjs';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { retireServiceWorkersPlugin } from '../../scripts/dev/dev-service-worker.mjs';
@@ -98,7 +99,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     // scriptPolicyPlugin: what runs as script is this deployment's files only (scripts/build/script-policy.mjs).
-    plugins: [canonicalAppSlashesPlugin, localExamplesPlugin(), gameStartersPlugin(), retireServiceWorkersPlugin(), docsDevPlugin(), containerRuntimeAssetPlugin(), woff2OnlyFontsPlugin(), react(), preloadPrimaryFontsPlugin, scriptPolicyPlugin()],
+    plugins: [canonicalAppSlashesPlugin, editorAssetsPlugin(), localExamplesPlugin(), gameStartersPlugin(), retireServiceWorkersPlugin(), docsDevPlugin(), containerRuntimeAssetPlugin(), woff2OnlyFontsPlugin(), react(), preloadPrimaryFontsPlugin, scriptPolicyPlugin()],
     server: {
       port: env.VITE_PORT ? Number(env.VITE_PORT) : 1421,
       strictPort: true,

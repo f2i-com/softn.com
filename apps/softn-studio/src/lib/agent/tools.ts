@@ -26,6 +26,31 @@ const gameBackend = { type: 'string', enum: ['js', 'ts'], description: 'Add a ZI
 
 export const AGENT_TOOLS: ToolSpec[] = [
   {
+    name: 'create_designer_project',
+    description: 'Create and compile an editable Flash Studio movie or MQVB WinForms app using the installed editor. Start in an empty or untouched Web Container and read starter files first.',
+    inputSchema: { type: 'object', properties: {
+      editor: {type:'string',enum:['flash','mqvb'],description:'Visual designer.'},
+      language: {type:'string',enum:['as2','as3','csharp','vb'],description:'Flash uses as2/as3 and MQVB uses csharp/vb.'},
+      name: str('Project name, up to 64 characters.'),
+    }, required:['editor'] },
+  },
+  {
+    name: 'inspect_designer_project',
+    description: 'Read editable designer JSON and the current project revision before editing or rebuilding. Continue with nextOffset.',
+    inputSchema: { type:'object', properties:{ offset:int('Character offset into source, default 0.') }, required:[] },
+  },
+  {
+    name: 'edit_designer_project',
+    description: 'Replace existing fields in designer source, compile the new revision and save source and executable together. Failed builds preserve the old project. Inspect before editing.',
+    inputSchema: { type:'object', properties:{changes:{type:'array',description:'1–80 JSON pointer changes. A string must include its JSON quotes.',
+      items:{ type:'object',properties:{path:str('Existing JSON pointer, e.g. /forms/0/text or /scenes/0/layers/0/keyframes/0/script'),valueJson:str('Replacement encoded as JSON.')},required:['path','valueJson'] }}}, required:['changes'] },
+  },
+  {
+    name: 'build_designer_project',
+    description: 'Compile the inspected Flash Studio or MQVB project and update its executable. Returns diagnostics on failure.',
+    inputSchema:{type:'object',properties:{},required:[]},
+  },
+  {
     name: 'create_game',
     description: 'Create a playable 3D Game Studio project in an empty Web Container or untouched web starter. Read any starter files being replaced first. For an existing game use inspect_game then edit_game.',
     inputSchema: { type: 'object', properties: {
@@ -275,13 +300,13 @@ export type AgentAppMode = 'web' | 'legacy-ui';
 export const TOOL_NAMES = new Set(AGENT_TOOLS.map((t) => t.name));
 
 /** The tools that change files. */
-export const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'delete_file', 'rename_file', 'design_database', 'sqlite_execute', 'create_game', 'edit_game']);
+export const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'delete_file', 'rename_file', 'design_database', 'sqlite_execute', 'create_game', 'edit_game', 'create_designer_project', 'edit_designer_project', 'build_designer_project']);
 
 const LEGACY_UI_ONLY_TOOLS = new Set(['lookup_components', 'run_app_function']);
-const GAME_TOOLS = new Set(['create_game', 'inspect_game', 'edit_game']);
+const CONTAINER_TOOLS = new Set(['create_game', 'inspect_game', 'edit_game', 'create_designer_project', 'inspect_designer_project', 'edit_designer_project', 'build_designer_project']);
 
 export function agentToolsForMode(mode: AgentAppMode = 'legacy-ui'): ToolSpec[] {
-  if (mode !== 'web') return AGENT_TOOLS.filter((t) => !GAME_TOOLS.has(t.name));
+  if (mode !== 'web') return AGENT_TOOLS.filter((t) => !CONTAINER_TOOLS.has(t.name));
   return AGENT_TOOLS.filter((t) => !LEGACY_UI_ONLY_TOOLS.has(t.name)).map((t): ToolSpec => {
     if (t.name === 'rename_file') {
       return {
@@ -307,7 +332,7 @@ export function agentToolsForMode(mode: AgentAppMode = 'legacy-ui'): ToolSpec[] 
         inputSchema: {
           ...t.inputSchema, properties: {
             ...t.inputSchema.properties,
-            preparePlayer: bool('If asked to run a Game Studio game, set true to prepare the saved game for the universal player. The person opens the link in chat.'),
+            preparePlayer: bool('If asked to run a game, Flash Studio or MQVB app, set true to prepare it for the universal player. The person opens the link in chat.'),
           },
         },
       };

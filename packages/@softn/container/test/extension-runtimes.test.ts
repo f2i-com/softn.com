@@ -252,6 +252,9 @@ describe('ZIPP Runtime Extensions — signature sniffing & bundle format', () =>
     expect(swf.runtimeId).toBe('zipp-flash');
     expect(swf.format).toBe('swf');
 
+    expect(inspectGuestBinaryFormat(new TextEncoder().encode('ZBC2test'), 'movie.zbc'))
+      .toMatchObject({ detected: true, format: 'zbc', runtimeId: 'zipp-flash' });
+    expect(inspectGuestBinaryFormat(new TextEncoder().encode('ZBC9test'), 'movie.zbc').detected).toBe(false);
     const dex = inspectGuestBinaryFormat(new Uint8Array([0x64, 0x65, 0x78, 0x0a, 0x30, 0x33, 0x35, 0x00]), 'classes.dex');
     expect(dex.detected).toBe(true);
     expect(dex.runtimeId).toBe('zipp-android');

@@ -45,7 +45,7 @@ import { isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { randomUUID } from '@softn/bundle-format/crypto';
 import { useProjectStore } from '../stores/projectStore';
 import type { AssetFile } from '../types/builder';
-import { loadBundle } from './bundleLoader';
+import { loadBundle, OpenDesigner } from './bundleLoader';
 import { buildProjectBundle } from './buildProjectBundle';
 import { askConfirm } from './confirm';
 import { isDesktop } from './desktop';
@@ -88,6 +88,7 @@ export interface VisitDeps {
 }
 
 export type Arrival =
+  | { kind: 'designer'; project: OpenDesigner['project']; retained: OpenDesigner['retained'] }
   /** Studio's project is open, as it came. */
   | { kind: 'opened'; name: string }
   /** The visit's own work, as it was left, is open again. */
@@ -312,6 +313,11 @@ async function arriveFromStudio(id: string, tab: TabVisit | null, deps: VisitDep
     snapshot = prepareProjectSnapshot(await loadBundle(record.bytes));
   } catch (e) {
     await removeFlip(id);
+    if (e instanceof OpenDesigner) {
+      if (moved()) return SUPERSEDED;
+      tidyAddress();
+      return { kind: 'designer', project: e.project, retained: e.retained };
+    }
     return failed(`${record.name} could not be opened in the Builder: ${e instanceof Error ? e.message : String(e)} It is as it was in Agent.`);
   }
   if (moved()) return SUPERSEDED;

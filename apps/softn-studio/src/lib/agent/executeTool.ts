@@ -127,6 +127,9 @@ function resolveWritable(raw: string | undefined, files: Map<string, VFSFile>, t
   const verdict = resolveProjectPath(fromRoot(raw));
   if (!verdict.ok) return { ok: false, reason: `${raw} is not a project path: ${verdict.reason}.` };
   if (verdict.private) return { ok: false, reason: `${verdict.path} is private editor state (builder/), which you do not write.` };
+  if (/^app\/source\/(movie\.zfla|project\.mqvb)$/i.test(verdict.path)) {
+    return { ok: false, reason: 'Use inspect_designer_project and edit_designer_project to keep source and compiled output together.' };
+  }
   const alias = findAlias(verdict.path, files.keys());
   if (alias !== null) return { ok: false, reason: `${raw} is the same file as the project's ${alias} on a case-insensitive disk. Use ${alias}.` };
   // A file the project has may keep its name; a new one is not given a name no bundle can hold.
@@ -348,6 +351,25 @@ export async function executeTool(call: AgentToolCall, ctx: ToolContext): Promis
   const files = useVFSStore.getState().files;
 
   switch (call.name) {
+    case 'create_designer_project':
+    case 'inspect_designer_project':
+    case 'edit_designer_project':
+    case 'build_designer_project': {
+      const subject = 'Visual designer';
+      if (projectContainerMode(files, useWorkspaceStore.getState().brief) !== 'web') return fail(subject, 'Use a Web Container for this project.');
+      try {
+        const designer = await import('./designerTools');
+        if (files !== useVFSStore.getState().files || ctx.isCurrent?.() === false) return fail(subject, 'The project changed or the run stopped.');
+        if (call.name === 'inspect_designer_project') {
+          return {subject, content:designer.inspectDesigner(files,ctx,Number(input.offset ?? 0)),isError:false};
+        }
+        const {records, name, file, size} = await designer.compileDesigner(call, files, ctx);
+        if (files !== useVFSStore.getState().files) return fail(subject, 'The project changed during compilation. Inspect it again.');
+        const transactionId = commit(records,ctx,[],files);
+        return {subject:name,transactionId,changed:true,isError:false,
+          content:'Compiled ' + file + ' (' + size + ' bytes) and saved the editable source. Call inspect_designer_project before editing.'};
+      } catch (e) { return fail(subject, e instanceof Error ? e.message : String(e)); }
+    }
     case 'create_game':
     case 'inspect_game':
     case 'edit_game':
@@ -715,7 +737,7 @@ export async function executeTool(call: AgentToolCall, ctx: ToolContext): Promis
     case 'finish': {
       const summary = str(input, 'summary')?.trim() || 'Done.';
       if (input.preparePlayer === true || input.preparePlayer === 'true') {
-        if (!hasGameFiles(files)) return fail('Game Studio', 'preparePlayer requires a Game Studio game.');
+        if (!hasGameFiles(files) && !(await import('../designerProject')).designerProject(files)) return fail('Game Studio', 'preparePlayer requires a Game Studio game or editable designer app.');
         return { content: 'Finished.', isError: false, subject: '', control: { kind: 'finish', summary, preparePlayer: true } };
       }
       return { content: 'Finished.', isError: false, subject: '', control: { kind: 'finish', summary } };

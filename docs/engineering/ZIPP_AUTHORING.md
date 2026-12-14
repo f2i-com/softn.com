@@ -1,131 +1,77 @@
-# ZIPP runtime review and Builder integration
+# Flash Studio and MQVB in SoftN
 
-Reviewed 14 December 2026 against the local sibling checkouts and the signed
-`zipp-extensions` registry at sequence 18. The runtime versions below are
-the pinned releases. Later local work in the Flash and iOS trees is separate.
+## Create and run an app
 
-## What works today
+1. Choose **Builder → New → Visual designers**, or choose a designer on the **Agent** dashboard. Only installed editors appear.
+2. Select ActionScript 3 or 2 for Flash Studio, or C# or VB.NET for MQVB. Edit the timeline or WinForms design. Changes save to **Designer drafts** in this browser on this site. Export a file for a portable backup.
+3. Choose **Run**, then **Open in universal player**. This opens a one-use local transfer in another tab. If browser storage is unavailable, export and open the file directly.
+4. Choose **Send to Agent** in Builder to open an editable copy. From an open project in Agent use **Open Flash Studio** or **Open MQVB**, then **Apply changes**. The source, manifest and executable change in a single undo step. A failed compile leaves the last working app in place.
+5. **Export .softn** includes source by default. Clear **Include source in export** for a playable copy without the designer document. This choice applies to the download. The transfer to Agent stays editable. A binary alone cannot restore the original source.
 
-| Pack | Tested in the universal player | Limit to keep visible |
-| --- | --- | --- |
-| zipp-dotnet 0.0.3 | VB.NET Order Calc opened a WinForms UI. Budget Studio opened in the desktop and mobile hub. | Use compatible managed assemblies. Unsupported APIs and native dependencies can prevent launch. |
-| zipp-flash 0.0.4 | Brick Breaker rendered in a worker-backed canvas. | Use SWF for output from the authoring editor. |
-| zipp-android 0.0.3 | Notes & SQLite rendered and responded to taps. | Text entry and saved state need work. Raw DEX and JAR files are inspection-only in this adapter. |
-| zipp-ios 0.0.3 | UIKit Counter and the hub's Focus Pulse launched after confirmation. | Experimental subset for authorised, unencrypted ARM64 apps. |
+| Designer | Editable file | Compiled output | Player |
+| --- | --- | --- | --- |
+| Flash Studio | `app/source/movie.zfla` | SWF | `zipp-flash` |
+| MQVB | `app/source/project.mqvb` | Managed PE executable | `zipp-dotnet` |
 
-The combined website stages the verified packs by default. In the browser
-each standalone example requested its own pack. Fieldnotes requested none.
-The public core archive and the library build still exclude proprietary packs
-by default. See [installation and profiles](ZIPP_EXTENSIONS.md).
+MQVB's SoftN target currently accepts one managed executable. Projects that require a ZIP of resources or multiple assemblies must use MQVB's standalone export. Runtime APIs are limited to those implemented by the corresponding pack. Neither the compiler nor the ZIPP runtime is copied into the app.
 
-## Remaining defects
+## Agent tools
 
-### Prioritise data integrity and accurate exports
+Start with a new Web Container brief or import an editable bundle. An example request is “Make a VB.NET WinForms counter in MQVB. Rename the button to Increase total and prepare it for the universal player.”
 
-1. **Android state and input.** In `AndroidNotes.softn`, check another task,
-   reload, and observe the completed count return from two to one. Type a
-   task and press Add. The placeholder remains. The adapter implements
-   `dispatch({type: "text", ...})` and snapshot methods, but its canvas binds
-   pointer and wheel input only. SoftN's session API exposes snapshots without
-   automatically checkpointing them. Use the focused EditText and snapshot
-   handling in `zipp-android/web/app.js` as a reference. Wire text composition,
-   save after changes while the worker is alive, and restore before starting.
-   Scope checkpoints to the host's app identity and storage namespace. Honour
-   disabled persistence, clearing app data and quota failures. Test a second
-   app with the same display name for isolation.
-2. **MQVB export freshness.** In `mqvb.com/src/app/App.tsx`, Run checks the
-   project revision, but Export can reuse an older `builtArtifact`. Tie every
-   build to both the project and revision. Edit after a build and check that
-   the exported counter reflects the edit. In `src/storage/archive.ts`, a
-   missing worker or vendor manifest can still produce an archive. A simulated
-   404 produced an app missing the worker with no bundle validation errors.
-   Fail a standalone export if a required asset is missing. Guard storage
-   access in `src/integrations/hostAdapter.ts` for restricted browser contexts.
-3. **Flash state.** In `zipp-flash/web/adapters/softn-adapter.js`, importing
-   a snapshot before `load` can store it under the wrong key. The first frame
-   then sees empty data. The import also writes to local storage when
-   `storage.persist` is false. Keep pending state in memory until the movie
-   path is known. Test both transient sessions and two distinct movies.
+- `create_designer_project` takes `editor` (`flash` or `mqvb`), `language` (`as3`, `as2`, `csharp`, `vb`) and a name. Only empty or unchanged starter projects are eligible. Read each public starter file first.
+- `inspect_designer_project` returns the source, language and next offset for longer projects. Reinspect after changes.
+- `edit_designer_project` takes `changes` with existing JSON Pointer paths and JSON-encoded `valueJson` strings. For example, set a Flash script at `/scenes/0/layers/0/keyframes/0/script`. Replace a controls array to add a control. The tool compiles before committing.
+- `build_designer_project` recompiles the inspected source. Both build paths use the same local compiler as the visible editor. Compiler errors go to Agent. Changed, closed or cancelled workspaces reject stale results.
+- `finish` with `preparePlayer: true` offers the user a single-use link. The link stays out of saved chat and model input.
 
-### Fix adapter compatibility in the next signed packs
+## Build profiles
 
-- **Flash formats and frame timing.** Compiling a movie with
-  `compileSwfToZbc` produces ZBC2. The engine loads that movie via `loadSwf`,
-  but the adapter and SoftN's `runtimes/sniff.ts` recognise ZBC1 only.
-  Update signature recognition and the adapter together. Keep standalone VM
-  bytecode separate. With a delayed worker reply the frame loop advances
-  `lastTs` even when it skips dispatch, losing elapsed time. Advance the
-  timestamp on dispatch and retain the existing delta cap.
-- **Android scheduling and status.** The adapter checks `needsTick` while the
-  Android runtime emits `hasActiveThreads`. Pump bounded ticks while visible
-  and active, then stop on pause or dispose. DEX and JAR inspection currently
-  reports a running session without executing an entry method. Report an
-  inspection result until explicit entry methods are supported.
-- **.NET diagnostics.** Unsupported P/Invoke and API fixtures were correctly
-  blocked. Per-item findings disappeared because the adapter reads
-  `nativeImports` and `unsupportedApis` while
-  `zipp-dotnet/crates/dotnet-wasm/src/json_ser.rs` emits `pinvokes`,
-  `denied_apis` and `unsupported_apis`. Align the schema and assert that the
-  blocked result includes the offending library or method.
-- **Catalogue metadata.** The sequence 18 registry header still describes
-  licence 1.0. The selected pack records and their manifest data use 1.1.
-  Use the individual signed records. Reconcile the header in the next
-  signed catalogue update.
+The combined site runs `scripts/build/editor-assets.mjs` on development startup and during `npm run build:site`. Its input repositories sit beside `softn.com`. Build their prerequisites before starting the site.
 
-Make adapter changes in the source repositories, publish new signed releases
-through `zipp-extensions`, and refresh SoftN's lock after verification. Editing
-a staged adapter would invalidate its digest.
+- `../zipp-flash` needs the IDE dependencies and the Flash and decompiler WASM builds under `web/pkg` and `web/pkg-decompiler`.
+- `../mqvb.com` needs the app dependencies, generated runtime profile and vendored .NET runtime and Roslyn compiler under `public/vendor`.
+- Leave `SOFTN_EDITOR_PACKS` unset for automatic discovery. Set it to `flash,mqvb`, `flash` or `mqvb` to require specific editors. The build identifies missing prerequisites. Use `none` for playback only. Restart the dev server after changing an editor.
+- `npm run dev -- --core-only` and `npm run build:site -- --core-only` omit both designers and proprietary runtimes. Library builds do not depend on the sibling repositories.
+- For a site archive containing the editors and signed runtime packs, explicitly pass `--with-editors --with-extensions` to `scripts/release/package-site.mjs`. Review distribution terms for all included assets. Keep the whole `/editors/` directory on the same origin and serve WASM as `application/wasm`.
 
-## Proposed Builder workflow
+## Shared editor SDK
 
-1. **Choose a project.** Add optional MQVB and Flash Studio entries to
-   Builder's New Project menu. Keep the runtime catalogue for playback and a
-   separate, versioned catalogue for authorised editor and compiler packages.
-   Only fetch an editor when selected. Keep MQVB's Roslyn compiler and the
-   VZFD compiler, designer and decompiler out of the player.
-2. **Open an isolated editor.** Follow the embedded Game Studio pattern.
-   The host creates a session and sends the project over a dedicated
-   MessageChannel after checking the frame, origin and protocol version.
-   Limit file sizes and validate paths. Include a project ID, revision and
-   request ID on each operation. Keep autosaves in Builder's project store.
-   Disable VZFD's global `vzfd_project_v2` draft key in embedded mode.
-3. **Build the selected revision.** MQVB produces a managed PE and declared
-   dependencies. VZFD compiles a `.zfla` to SWF. Return diagnostics and files
-   to Builder. Discard late results after an edit or project switch. Preserve a
-   recoverable draft if compilation fails. Support a single managed executable
-   first. A ZIP of assemblies needs a separately validated entry and file map.
-4. **Preview, run and share.** Use `exportExtensionSoftnBundle` from
-   `@softn/container/runtimes` to generate the `applicationRuntime` manifest.
-   Feed the same bytes to Preview and the universal player. Editable projects
-   retain source under `app/source/`. Offer an explicit source inclusion
-   choice when exporting a playable copy. Keep the runtime binaries out of
-   user bundles. Reopen editable copies in the matching editor. A binary-only
-   bundle can still run without the authoring tools.
-5. **Agent integration.** Expose the same project operations to Agent for
-   editing, building, reading diagnostics and playtesting. Apply accepted
-   changes as one undo step. Start with Flash's working SWF compiler, then
-   MQVB once its build freshness and designer round trip are covered.
+The host imports `@softn/editor-shared/authoring` and the React surface from `@softn/editor-shared/AuthoringWorkspace`. The catalogue at `/editors/catalogue.json` lists installed IDs. Only fixed, trusted same-origin frame URLs are supported. A bundle cannot supply an editor URL. These frames are trusted site code and share the site's origin. They are unsuitable for third-party plugins.
 
-## Reproduce the checks
+An embedded editor loads `connectEditor(id, adapter)` from `/editors/sdk.js`. The adapter implements four methods.
 
-From the SoftN root with adjacent `mqvb.com` and `zipp-flash` checkouts,
-the built `zipp-flash/web/pkg-decompiler` and a built container, run
+| Method | Contract |
+| --- | --- |
+| `open(source, { name, language })` | Load and validate JSON, or create a project for null source. Disable standalone autosaves. |
+| `snapshot()` | Return `{ source, name, language }` with the current JSON document. |
+| `subscribe(onChange)` | Notify on edits and return an unsubscribe function. |
+| `build()` | Compile the current document and return `{ bytes: Uint8Array, fileName }`. Throw a diagnostic on failure. |
+
+The `softn-editor/1` handshake checks the sender window, origin, editor and protocol before transferring a MessagePort. Subsequent requests carry a session ID, request ID and revision. An edit invalidates a pending build. The host enforces an 8 MiB source limit and a 64 MiB compiler response limit, followed by the normal archive limits. `exportExtensionSoftnBundle` checks the executable signature and builds the manifest. Reopening a bundle in Builder retains extra files and metadata outside the editor frame.
+
+## Adapter fixes and release boundary
+
+The source fixes and published packs have separate lifecycles. The tested signed registry at sequence 18 has .NET 0.0.3, Flash 0.0.4, Android 0.0.3 and experimental iOS 0.0.3. See [installation and profiles](ZIPP_EXTENSIONS.md).
+
+- Android now forwards text and composition, checkpoints and restores app-scoped state when persistence is enabled, schedules active-thread ticks and reports raw DEX/JAR as inspection only.
+- Flash distinguishes ZBC2 movie containers from ZBC1 VM code, accounts for skipped worker frames and scopes pre-load snapshots to the selected movie. Transient sessions stay in memory.
+- .NET surfaces individual blocked native calls and unsupported API details from the WASM audit. MQVB invalidates stale builds and refuses incomplete standalone archives.
+- iOS remains experimental for authorised, unencrypted ARM64 applications. The player still asks for confirmation.
+- The next catalogue update derives its licence header from `LICENSE-RUNTIMES.txt`. Existing signed records are immutable. Publish new signed runtime versions through `zipp-extensions`, then refresh and verify SoftN's lock. Do not overwrite adapter bytes in staged signed packs.
+
+## Verify locally
+
+Run from the SoftN root. Set `SOFTN_E2E_URL` to the combined site, `SOFTN_E2E_EDITORS=1` and `SOFTN_E2E_EXTENSIONS=1` for browser checks.
 
 ```sh
-npm run sync:extensions
 npm run sync:extensions:check
+node --test scripts/build/editor-assets.test.mjs
+npm test -w @softn/editor-shared
+npm test -w @softn/studio -- agentDesigner designerUI
 node scripts/checks/zipp-authoring-smoke.mjs
+npx playwright test --config e2e/playwright.config.ts --project=chromium --workers=1 visual-designers runtime-extensions
+node scripts/checks/zipp-adapters-browser.mjs
 ```
 
-The smoke test repackages MQVB's precompiled C# and VB.NET counters with
-their source requests. Each executes a click from 0 to 1. It also compiles
-fresh AS2 and AS3 projects, reopens both exported SWFs and checks their
-traces. It compares source bytes in all four archives. The test does not
-exercise Roslyn compilation, MQVB designer serialization or embedded editor UI.
-
-For the browser checks, point `SOFTN_E2E_URL` at a running combined site,
-set `SOFTN_E2E_EXTENSIONS=1`, and run
-
-```sh
-npx playwright test --config e2e/playwright.config.ts --project=chromium runtime-extensions
-```
+The visual tests use real editors, compilers and player packs. Only the model responses are scripted. The separate adapter check substitutes local working-tree adapters in its own browser session to test pending fixes without modifying signed files.

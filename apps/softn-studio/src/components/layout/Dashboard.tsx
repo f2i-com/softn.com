@@ -5,6 +5,7 @@ import { EXAMPLES, type ExampleProject } from '../../examples';
 import { ProviderSetup } from '../ai/ProviderSetup';
 import { AIStatusPill, useAIReadiness } from '../ai/AIStatusPill';
 import { COMPONENT_STARTERS, WEB_STARTERS, type WebStarter, type WebStarterId } from '@softn/editor-shared/webStarters';
+import { AuthoringWorkspace, DesignerChoices, type EditorLaunch } from '@softn/editor-shared/AuthoringWorkspace';
 
 /** A recent-list entry with what the dashboard knows about its copy. */
 export interface RecentEntry {
@@ -187,6 +188,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [importing, setImporting] = useState(false);
   const [creatingStarter, setCreatingStarter] = useState<WebStarterId | null>(null);
   const [starterError, setStarterError] = useState('');
+  const [designer, setDesigner] = useState<EditorLaunch>();
+  const [draftRevision, setDraftRevision] = useState(0);
+  const designerTrigger = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!designer) {
+      designerTrigger.current?.focus();
+      designerTrigger.current = null;
+    }
+  }, [designer]);
 
   useEffect(() => () => { importRequest.current++; }, []);
 
@@ -397,6 +407,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
     </section>
   );
 
+  // New designer projects go through the same validation and workspace
+  // checkpoint as a dropped bundle. Leave the dialog open on import failure.
+  const designers = onCreateStarter && onImportProject && <>
+    <DesignerChoices refresh={draftRevision} start={launch => {
+      designerTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setDesigner(launch);
+    }} />
+    {designer && <AuthoringWorkspace app="studio" {...designer}
+      close={() => {
+        setDesigner(undefined);
+        setDraftRevision(revision => revision + 1);
+      }}
+      apply={async bytes => {
+        const file = new File([new Uint8Array(bytes)], designer.project.name + '.softn', { type: 'application/zip' });
+        const result = await onImportProject(file);
+        if (!result.ok) throw new Error(result.message);
+        setDesigner(undefined);
+      }} />}
+  </>;
+
   const onboarding = gated && (
     <section className="st-onboard" data-starters={onCreateStarter ? true : undefined} aria-labelledby="studio-onboard-title">
       <div className="st-onboard-intro">
@@ -412,6 +442,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           a screen and more down, so a newcomer with no key met a form and no way round it. */}
       <div className="st-onboard-skip">
         {starters}
+        {designers}
         <div className="st-onboard-actions">
           {importAction}
           <button type="button" className="st-btn" onClick={() => { exploring.current = true; ai!.onSkip(); }}>
@@ -518,6 +549,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           {importFeedback}
         </header>
         {starters}
+        {designers}
 
         {/* The work: the person's own projects first and at the left, where the eye starts, and
             the examples beside them. The page used to open on a headline that filled the screen,
