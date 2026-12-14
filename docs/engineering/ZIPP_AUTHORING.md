@@ -52,13 +52,13 @@ The `softn-editor/1` handshake checks the sender window, origin, editor and prot
 
 ## Adapter fixes and release boundary
 
-The source fixes and published packs have separate lifecycles. The tested signed registry at sequence 18 has .NET 0.0.3, Flash 0.0.4, Android 0.0.3 and experimental iOS 0.0.3. See [installation and profiles](ZIPP_EXTENSIONS.md).
+SoftN pins signed registry sequence 21 with [.NET 0.0.4](https://github.com/f2i-com/zipp-extensions/releases/tag/dotnet-v0.0.4), [Flash 0.0.5](https://github.com/f2i-com/zipp-extensions/releases/tag/flash-v0.0.5), [Android 0.0.4](https://github.com/f2i-com/zipp-extensions/releases/tag/android-v0.0.4) and experimental iOS 0.0.3. See [installation and profiles](ZIPP_EXTENSIONS.md).
 
 - Android now forwards text and composition, checkpoints and restores app-scoped state when persistence is enabled, schedules active-thread ticks and reports raw DEX/JAR as inspection only.
 - Flash distinguishes ZBC2 movie containers from ZBC1 VM code, accounts for skipped worker frames and scopes pre-load snapshots to the selected movie. Transient sessions stay in memory.
 - .NET surfaces individual blocked native calls and unsupported API details from the WASM audit. MQVB invalidates stale builds and refuses incomplete standalone archives.
 - iOS remains experimental for authorised, unencrypted ARM64 applications. The player still asks for confirmation.
-- The next catalogue update derives its licence header from `LICENSE-RUNTIMES.txt`. Existing signed records are immutable. Publish new signed runtime versions through `zipp-extensions`, then refresh and verify SoftN's lock. Do not overwrite adapter bytes in staged signed packs.
+- The catalogue derives its licence header from `LICENSE-RUNTIMES.txt`. Existing signed records are immutable. Publish new signed runtime versions through `zipp-extensions`, then refresh and verify SoftN's lock. Do not overwrite adapter bytes in staged signed packs.
 
 ## Verify locally
 

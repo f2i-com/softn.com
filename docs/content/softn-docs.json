@@ -2341,21 +2341,21 @@
               "rows": [
                 [
                   "`zipp-dotnet`",
-                  "`dotnet-v0.0.3`",
+                  "`dotnet-v0.0.4`",
                   "`dedicated-worker`",
                   "Managed .NET WinForms / CIL (`.exe`, `.dll`) plus lazy Classic VB6 submodule (`optionalModules: [\"vb6\"]`). Native non-CLR Windows executables are rejected."
                 ],
                 [
                   "`zipp-flash`",
-                  "`flash-v0.0.4`",
+                  "`flash-v0.0.5`",
                   "`worker-with-canvas-host`",
-                  "Plays supported AVM1 and AVM2 SWFs. Export SWF from Flash Studio because the current adapter cannot load ZBC2 movies. The editor and decompiler are separate."
+                  "Plays supported AVM1 and AVM2 SWFs, ZBC1 bytecode and ZBC2 movies. Flash Studio exports SWF and can include editable project source."
                 ],
                 [
                   "`zipp-android`",
-                  "`android-v0.0.3`",
+                  "`android-v0.0.4`",
                   "`worker-with-canvas-host`",
-                  "Runs supported APKs in a worker. DEX and JAR support is limited to inspection."
+                  "Runs supported APKs in a worker with text input and per-app saved state when persistence is enabled. DEX and JAR support is limited to inspection."
                 ],
                 [
                   "`zipp-ios`",
@@ -2376,6 +2376,10 @@
                   "Clean-room analytics runtime for PBIP/PBIR/TMDL (`pbip-zip`) and FormLogic native dashboards (`bi-native`) with DAX, Power Query M, and XSS-safe SVG visuals (`.pbix`/`.pbit` inspect-only)."
                 ]
               ]
+            },
+            {
+              "type": "paragraph",
+              "text": "Extended website builds include an optional PHP CLI updater. From the deployed site root, run `php api/update-zipp.php --check` to see available releases. Run `php api/update-zipp.php --apply` manually or from cron to verify and activate compatible signed packs. Reload the player to use the new versions. See DEPLOY.md for PHP requirements and file permissions. To update the source repository separately, use `npm run update:extensions -- --apply` with a current sibling zipp-extensions checkout."
             },
             {
               "type": "code",
