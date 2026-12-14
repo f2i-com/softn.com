@@ -2,7 +2,7 @@
 
 ## Check a game
 
-Press **F3** while playing to see frame time, update, physics, render submission and drawing scale. Repeat with **Scene settings → Environment → Play resolution** set to Full and then 50%. The editor viewport is independent. **Play effects** can also lock shadow and sampling quality. F3 includes the current effects setting and reports how often ZIPP reused an existing frame.
+Press **F3** while playing to see average, p95 and peak frame times, update, physics, render submission and drawing scale. Repeat with **Scene settings → Environment → Play resolution** set to Full and then 50%. The editor viewport is independent. **Play effects** can also lock shadow and sampling quality. F3 includes the current effects setting and reports how often ZIPP reused an existing frame.
 
 For a scripted check, run the commands below from the repository root with the editor running on port 1425 and Playwright Chromium installed. Set `SOFTN_GAME_URL` to use another local Studio build. Run one benchmark at a time with other tests stopped.
 
@@ -19,9 +19,12 @@ node packages/@softn/game/bench/browser.mjs "Snowcap Sprint" --no-instancing --t
 node packages/@softn/game/bench/browser.mjs "Snowcap Sprint" --sweep
 node packages/@softn/game/bench/browser.mjs "Stunt Lab"
 node packages/@softn/game/bench/browser.mjs "Stunt Lab" --full
+node packages/@softn/game/bench/browser.mjs "Silk Sky" --webgpu --restart
 node packages/@softn/game/bench/browser.mjs "Stunt Lab" --full --performance
 node packages/@softn/game/bench/browser.mjs
 ```
+
+Use `--restart` to compare the initial physics setup with a restart in the same worker. The benchmark sends R, skips the F3 report that can span the restart and labels the following reports **After restart**. Compare the setup slice count and maximum slice duration. Frame intervals exclude setup time. The p95 and peak values belong to individual reporting windows.
 
 Use `--fixed-budget` to disable adaptive scene scheduling and `--sync-physics` to measure synchronous physics startup. Compare Cloud Post with and without `--immediate-unload` to see how many batches can be reused. F3 reports the most recent physics setup slice count and longest slice separately from running physics.
 

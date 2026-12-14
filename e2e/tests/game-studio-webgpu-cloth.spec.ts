@@ -61,7 +61,7 @@ test('GPU cloth writes wind, pins, collisions and restart into resident Three ve
           const values=Array.from(new Float32Array(dest.getMappedRange()));
           dest.unmap();dest.destroy();
           const vertex=(i,k)=>values[topology.slots.indexOf(i)*3+k];
-          return {values,pin:vertex(0,1),bend:vertex(39,2),contact:vertex(35,2),floor:vertex(39,1)};
+          return {buf,values,pin:vertex(0,1),bend:vertex(39,2),contact:vertex(35,2),floor:vertex(39,1)};
         };
         const start=await draw();
         game.physics.step(1/120);
@@ -71,13 +71,13 @@ test('GPU cloth writes wind, pins, collisions and restart into resident Three ve
         game.restart();
         const reset=await draw();
         physics.dispose();game.dispose();renderer.dispose();device.destroy();
-        return {problems,reserved,pin:end.pin,bend:end.bend,contact:impact.contact,floor:impact.floor,
+        return {problems,reserved,reused:reset.buf===start.buf,pin:end.pin,bend:end.bend,contact:impact.contact,floor:impact.floor,
           replay:reset.values.every((x,i)=>x===start.values[i])};
       }
     `}});
   await page.addScriptTag({content:script.outputFiles[0].text});
   const result=await page.evaluate(()=>(window as unknown as {clothProbe:{run():Promise<{
-    problems:string[];reserved:number;pin:number;bend:number;contact:number;floor:number;replay:boolean;
+    problems:string[];reserved:number;pin:number;bend:number;contact:number;floor:number;replay:boolean;reused:boolean;
   }>}}).clothProbe.run());
   expect(result.problems).toEqual([]);
   expect(result.reserved).toBe(0);
@@ -86,4 +86,5 @@ test('GPU cloth writes wind, pins, collisions and restart into resident Three ve
   expect(result.contact).toBeLessThan(-.1);
   expect(result.floor).toBeGreaterThanOrEqual(-.976);
   expect(result.replay).toBe(true);
+  expect(result.reused).toBe(true);
 });

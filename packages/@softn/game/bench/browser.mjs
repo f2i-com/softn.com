@@ -1,6 +1,6 @@
 // With Game Studio running, e.g. node packages/@softn/game/bench/browser.mjs "Stunt Lab" --full
 // Observe the same F3 meter players see. No script replacement or script access
-// to host state. Each sample is an average over at least half a second.
+// to host state. Each sample covers at least half a second.
 import { chromium } from 'playwright';
 
 const options=process.argv.slice(2);
@@ -15,6 +15,7 @@ const rate=options.find(t=>t.startsWith('--hz='))?.slice(5);
 if(rate!==undefined && rate!=='60' && rate!=='120')throw new Error('Choose --hz=60 or --hz=120.');
 const instancing=!options.includes('--no-instancing');
 const route=options.includes('--route');
+const restart=options.includes('--restart');
 const worldFlags=[['--no-lod','Automatic LOD'],['--no-culling','Occlusion culling'],['--no-cache','Predictive cache'],
   ['--fixed-budget','Adaptive frame budget'],
   ['--immediate-unload','Incremental unloading'],['--no-gpu-culling','GPU visibility culling'],
@@ -34,6 +35,9 @@ const browser=await chromium.launch({
 try {
   for(const name of samples) {
     const page=await browser.newPage({viewport:{width:1024,height:640},deviceScaleFactor:1});
+    page.on('console',line=>{
+      if(/SoftN WebGPU|GPUValidationError|Error while parsing WGSL/.test(line.text()))console.warn(line.text());
+    });
     // A dev-server refresh would discard the current measurement window.
     await page.routeWebSocket('**/*',()=>{});
     await page.addInitScript(()=>{
@@ -104,7 +108,8 @@ try {
     });
     await page.waitForFunction(()=>window.frameSamples.length>=2);
     if(name==='Stunt Lab'||name==='Snowcap Sprint')await page.keyboard.press('Space');
-    if(route && name==='Cloud Post'){
+    const flight=route && name==='Cloud Post';
+    if(flight){
       const message=text=>page.waitForFunction(text=>window.findHUD('#message').textContent.includes(text),text);
       await page.keyboard.down('d');
       try{
@@ -115,12 +120,19 @@ try {
         }
         await message('Perfect delivery!');
       }finally{await page.keyboard.up('d');}
-      const count=await page.evaluate(()=>window.frameSamples.length);
-      await page.keyboard.press('r');
-      await message('Dock 1');
-      await page.waitForFunction(count=>window.frameSamples.length>=count+2,count);
     }else await page.waitForFunction(()=>window.frameSamples.length>=8);
     const measurements=await page.evaluate(()=>window.frameSamples.slice(2));
+    const beforeReset=measurements.length;
+    if(flight || restart){
+      await page.keyboard.press('r');
+      if(flight)await page.waitForFunction(()=>window.findHUD('#message').textContent.includes('Dock 1'));
+      // The first F3 window can include frames from both runs. Skip it for
+      // restart comparisons, then take three complete windows.
+      const count=await page.evaluate(()=>window.frameSamples.length);
+      await page.waitForFunction(n=>window.frameSamples.length>=n,count+(restart?4:2));
+      const from=restart ? count+1 : beforeReset+2;
+      measurements.push(...await page.evaluate(i=>window.frameSamples.slice(i),from));
+    }
     const actual=await page.evaluate(()=>window.findHUD('canvas[data-game-renderer]').dataset);
     const requested=gpu?'webgpu':gl?'webgl2':undefined;
     if(name==='Silk Sky' && actual.gameRenderer==='webgpu' &&
@@ -133,7 +145,9 @@ try {
       (instancing?'automatic':'no')+' instancing, '+broad+' broad phase'+(rate?', '+rate+' Hz physics':'')+
       (syncPhysics?', synchronous physics setup':'')+
       (name==='Silk Sky' && cpuCloth?', CPU cloth':'')+
-      worldFlags.map(([,label])=>', '+label+' off').join('')+')\n'+measurements.map(s=>s.replaceAll('\n','  ·  ')).join('\n')+'\n');
+      worldFlags.map(([,label])=>', '+label+' off').join('')+')\n'+measurements.map((sample,i)=>
+        (restart && i===beforeReset?'After restart\n':'')+sample.replaceAll('\n','  ·  ')
+      ).join('\n')+'\n');
     await page.close();
   }
 } finally {

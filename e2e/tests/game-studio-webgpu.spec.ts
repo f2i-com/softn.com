@@ -36,6 +36,7 @@ test('display the active backend and keep lighting after adaptive resolution and
   await expect.poll(()=>textIn(page,'#message'),{timeout:45000}).toContain('WASD');
   await page.keyboard.press('F3');
   await stats(page).toContain(name);
+  await stats(page).toMatch(/p95 [\d.]+ ms.+peak [\d.]+ ms/);
   await expect(page.locator('.engine b')).toHaveText(name);
   await page.setViewportSize({width:900,height:598});
   await page.keyboard.down('d');
@@ -57,6 +58,42 @@ test('display the active backend and keep lighting after adaptive resolution and
   },png.toString('base64'));
   expect(lit).toBeGreaterThan(2000);
   expect(warnings).toEqual([]);
+});
+
+test('keep a scripted camera across resize and resume without advancing paused time',async({page})=>{
+  const project={...createProject('Camera on resume'),nodes:[makeNode('box','centre')],code:`
+    let zeroFrames=0;
+    export function start(game) {
+      game.camera.position.set(3,2,6);
+      game.camera.lookAt(0,0,0);
+      game.camera.fov=51;
+      game.camera.updateProjectionMatrix();
+    }
+    export function update(game,dt) {
+      if(dt===0)zeroFrames++;
+      const c=game.camera;
+      document.getElementById('message').textContent=[c.position.x,c.fov,c.aspect.toFixed(2),zeroFrames].join(' ');
+    }
+  `};
+  await click(page,'Project menu');
+  const chooser=page.waitForEvent('filechooser');
+  await click(page,'Open project');
+  await (await chooser).setFiles({name:'camera.game.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
+  await expect(page.getByRole('button',{name:'Project menu'})).toContainText(project.name);
+  await click(page,'Play');
+  const message=()=>textIn(page,'#message');
+  await expect.poll(message,{timeout:30000}).toMatch(/^3 51 [\d.]+ 1$/);
+  const before=await message();
+  await page.setViewportSize({width:840,height:790});
+  await expect.poll(message).not.toEqual(before);
+  await expect.poll(message).toMatch(/^3 51 [\d.]+ 1$/);
+  await click(page,'Pause game');
+  await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeVisible();
+  await page.waitForTimeout(250);
+  await click(page,'Resume');
+  await expect.poll(message).toMatch(/^3 51 [\d.]+ 2$/);
+  await page.keyboard.press('r');
+  await expect.poll(message).toMatch(/^3 51 [\d.]+ 3$/);
 });
 
 test('reuse a persistent glTF after restarting the ZIPP player',async({page})=>{
@@ -351,7 +388,12 @@ test('simulate the two Silk Sky banners on WebGPU while scoring on the CPU',asyn
   finally {await page.keyboard.up('a');}
   await page.keyboard.press('r');
   await expect.poll(()=>textIn(page,'#score')).toContain('0 / 3');
+  // The old meter still describes the previous run until the next sample.
+  await page.keyboard.press('F3');
+  await stats(page).toBe('');
+  await page.keyboard.press('F3');
   await stats(page).toMatch(/WebGPU[\s\S]*2 cloth meshes/);
+  await expect(page.locator('.engine b')).toHaveText('WebGPU');
 });
 
 test('WebGPU draws streamed terrain, custom materials and weather in a linked game',async({page})=>{
@@ -489,6 +531,74 @@ test('WebGPU reuses both instance vertex buffers between distant streamed cells'
     expect((await read())?.slice(0,2)).toEqual(initial);
   }
   await stats(page).toMatch(/background budget[\s\S]*2 batches reused/);
+});
+
+test('ZIPP can remove and restore the tint of a live instance buffer',async({page})=>{
+  const project={...createProject('Changing tint'),background:'#101010',renderer:force?'auto':'webgl2',
+    camera:{position:[0,0,6],target:[0,0,0],orthoHeight:4},nodes:[],
+    code:`
+      import * as THREE from 'three';
+      let mesh;
+      export function start(game){
+        mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial(),1);
+        mesh.setColorAt(0,new THREE.Color(0xff0000));
+        game.scene.add(mesh);
+      }
+      export function update(game){
+        if(game.keys.has('s'))mesh.instanceColor=null;
+        // Drop the attribute without drawing the untinted material, then
+        // replace it with a new allocation of exactly the previous size.
+        if(game.keys.has('x')){mesh.visible=false;mesh.instanceColor=null;}
+        if(game.keys.has('a') && !mesh.visible){
+          mesh.setColorAt(0,new THREE.Color(0x00ff00));
+          mesh.visible=true;
+        }
+        if(game.keys.has('d') && !mesh.instanceColor)mesh.setColorAt(0,new THREE.Color(0x0000ff));
+        if(game.keys.has('q') && !mesh.userData.swapped){
+          const old=mesh.geometry;
+          mesh.geometry=new THREE.BoxGeometry().translate(1,0,0);
+          old.dispose();
+          mesh.userData.swapped=true;
+        }
+        if(game.keys.has('e'))mesh.position.x=-1;
+      }
+    `};
+  await click(page,'Project menu');
+  const chooser=page.waitForEvent('filechooser');
+  await click(page,'Open project');
+  await (await chooser).setFiles({name:'tint.game.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
+  await expect(page.getByRole('button',{name:'Project menu'})).toContainText(project.name);
+  await click(page,'Play');
+  const backend=force?'WebGPU':'WebGL 2';
+  await expect(page.locator('.engine b')).toHaveText(backend,{timeout:45000});
+  const {x,y}=await centreOf(page,'#view');
+  const tint=()=>expect.poll(async()=>{
+    const png=await page.screenshot({clip:{x:Math.floor(x),y:Math.floor(y),width:2,height:2},scale:'css'});
+    return page.evaluate(async bytes=>{
+      const image=new Image();
+      image.src='data:image/png;base64,'+bytes;
+      await image.decode();
+      const ctx=new OffscreenCanvas(2,2).getContext('2d')!;
+      ctx.drawImage(image,0,0);
+      const [r,g,b]=ctx.getImageData(0,0,1,1).data;
+      return [r>160,g>160,b>160];
+    },png.toString('base64'));
+  },{timeout:10000});
+  await tint().toEqual([true,false,false]);
+  await page.keyboard.press('s');
+  await tint().toEqual([true,true,true]);
+  await page.keyboard.press('d');
+  await tint().toEqual([false,false,true]);
+  await page.keyboard.press('x');
+  await tint().toEqual([false,false,false]);
+  await page.keyboard.press('a');
+  await tint().toEqual([false,true,false]);
+  // Replacing geometry on the same mesh must release its cached draw.
+  await page.keyboard.press('q');
+  await tint().toEqual([false,false,false]);
+  await page.keyboard.press('e');
+  await tint().toEqual([false,true,false]);
+  await expect(page.locator('.engine b')).toHaveText(backend);
 });
 
 test('ZIPP keeps instance colours and transforms across a WebGPU visibility boundary',async({page})=>{

@@ -543,11 +543,46 @@ copyFirstExisting(
   ]);
   const staged = patchClass(instances, 'class RenderObject {', [
     ['if ( object.count > 1 )', 'if ( object.isInstancedMesh || object.count > 1 )'],
+    // r170 bakes the instance streams into its node builder. Changing a
+    // material version alone won't rebuild them if the cache key matches.
+    // Track allocation changes, never ordinary matrix or tint writes.
+    // A mesh can lose and regain its tint while offscreen. A layout of
+    // the same length can still refer to a different allocation.
+    ['class RenderObject {', `const softnStreamIds = new WeakMap();
+  let softnNextStreamId = 1;
+  function softnStreamId( attribute ) {
+    if ( ! attribute ) return 0;
+    if ( ! softnStreamIds.has( attribute ) ) softnStreamIds.set( attribute, softnNextStreamId ++ );
+    return softnStreamIds.get( attribute );
+  }
+  class RenderObject {`],
+    ['this.initialNodesCacheKey = this.getDynamicCacheKey();', `if ( object.isInstancedMesh ) {
+      this.softnMatrix = object.instanceMatrix;
+      this.softnColor = object.instanceColor;
+    }
+    this.initialNodesCacheKey = this.getDynamicCacheKey();`],
+    ['get needsUpdate() {', `get needsUpdate() {
+    if ( this.object.isInstancedMesh && ( this.softnMatrix !== this.object.instanceMatrix ||
+      this.softnColor !== this.object.instanceColor ) ) return true;`],
+    ["cacheKey += object.uuid + ',';", `cacheKey += object.uuid + ',';
+      if ( object.isInstancedMesh ) {
+        cacheKey += softnStreamId( object.instanceMatrix ) + ',' + softnStreamId( object.instanceColor ) + ',';
+      }`],
+  ]);
+  // r170 indexes a draw by mesh and material but retains its first geometry.
+  // A cloth restart or mesh swap can destroy those vertex buffers before
+  // the next draw. Release the cached draw and bind the replacement.
+  const draws = patchClass(staged, 'class RenderObjects {', [
+    ['if ( renderObject === undefined ) {', `if ( renderObject && renderObject.geometry !== object.geometry ) {
+      renderObject.dispose();
+      renderObject = undefined;
+    }
+    if ( renderObject === undefined ) {`],
   ]);
   // Give equivalent per-instance uniform buffers the same WGSL source across
   // cells. The uniform name is scoped to one program. RenderObject still keys
   // the bindings by mesh UUID, so transforms and colours remain independent.
-  const wgsl = patchClass(staged, 'class WGSLNodeBuilder extends NodeBuilder {', [
+  const wgsl = patchClass(draws, 'class WGSLNodeBuilder extends NodeBuilder {', [
     ['NodeBuffer_${ node.id }.${name}', 'NodeBuffer_${ name }.${name}'],
     ["'NodeBuffer_' + bufferNode.id", "'NodeBuffer_' + uniform.name"],
   ]);

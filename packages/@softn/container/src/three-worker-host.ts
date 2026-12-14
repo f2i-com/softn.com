@@ -946,24 +946,29 @@ export class ThreeWorkerHost {
               const maxAllowed = Math.min(MAX_INSTANCED_MESH_CAP, inst.instanceMatrix.count);
               inst.count = Math.max(0, Math.min(maxAllowed, Math.floor(op[2])));
             }
-            if (typeof op[4] === 'string' && op[4].length > 0) {
+            const hadColor = Boolean(inst.instanceColor);
+            if (op[4] === null && hadColor) {
+              // Release the old GPU bindings while the attribute is attached.
+              inst.dispose();
+              inst.instanceColor = null;
+              this.releaseResourceBytes(entry, `im-col:${id}`);
+            } else if (typeof op[4] === 'string' && op[4].length > 0) {
               const estBytes = estimateBase64Bytes(op[4]);
               if (estBytes > MAX_UPLOAD_BYTES || !this.trackResourceBytes(entry, `im-col:${id}`, estBytes)) break;
               const colArr = decodeTypedArray('f32', op[4]) as Float32Array;
               if (!this.trackResourceBytes(entry, `im-col:${id}`, colArr.byteLength)) break;
-              const hadColor = Boolean(inst.instanceColor);
               if (!inst.instanceColor || inst.instanceColor.array.length !== colArr.length) {
                 inst.instanceColor = new THREE.InstancedBufferAttribute(colArr, 3);
               } else {
                 (inst.instanceColor.array as Float32Array).set(colArr);
                 inst.instanceColor.needsUpdate = true;
               }
-              if (!hadColor && inst.material) {
-                if (Array.isArray(inst.material)) {
-                  for (const m of inst.material) m.needsUpdate = true;
-                } else {
-                  inst.material.needsUpdate = true;
-                }
+            }
+            if (hadColor !== Boolean(inst.instanceColor) && inst.material) {
+              if (Array.isArray(inst.material)) {
+                for (const m of inst.material) m.needsUpdate = true;
+              } else {
+                inst.material.needsUpdate = true;
               }
             }
             try {

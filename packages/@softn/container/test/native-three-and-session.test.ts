@@ -490,6 +490,16 @@ describe('ThreeWorkerHost safety, depth precision, bounding spheres & material i
       ['im', 20, 1, '', colB64],
     ], '');
     expect(mat1.needsUpdate).toBe(true);
+    const tinted = entry.objects.get(20) as { instanceColor: unknown };
+    const bytes = (entry as typeof entry & {resourceBytes:Map<string,number>}).resourceBytes;
+    mat1.needsUpdate = false;
+    host.frame(1, [['im', 20, 1, '', '']], '');
+    expect(tinted.instanceColor).not.toBeNull();
+    expect(bytes.get('im-col:20')).toBe(colF32.byteLength);
+    host.frame(1, [['im', 20, 1, '', null]], '');
+    expect(tinted.instanceColor).toBeNull();
+    expect(bytes.has('im-col:20')).toBe(false);
+    expect(mat1.needsUpdate).toBe(true);
 
     // Sparse updates leave the retained colour, untouched matrices and
     // capacity intact. Reject the entire update if even one range is bad.
@@ -608,7 +618,10 @@ describe('Bundled/inlined Three.js automatic Native V8 offloading', () => {
       expect([hits[0].uv?.x, hits[0].uv?.y]).toEqual([0.25, 0.75]);
       const instanceMatrix = { array:new Float32Array(48), count:3, itemSize:16, version:0, updateRanges:[] as {start:number;count:number}[] };
       const instanceColor = { array:new Float32Array(9), version:0 };
-      const batch = {...fakeScene, isScene:false, isInstancedMesh:true, count:3, instanceMatrix, instanceColor};
+      const listeners: (()=>void)[] = [];
+      const batch = {...fakeScene, isScene:false, isInstancedMesh:true, count:3, instanceMatrix,
+        instanceColor:instanceColor as typeof instanceColor|null,
+        addEventListener(name:string,listener:()=>void){if(name==='dispose')listeners.push(listener);}};
       const draw = () => {
         (r.render as (s: unknown, c: unknown) => void)(batch, fakeCam);
         const ops=JSON.parse(String(calls.at(-1)!.args[2])) as unknown[][];
@@ -624,6 +637,23 @@ describe('Bundled/inlined Three.js automatic Native V8 offloading', () => {
       expect(draw()).toEqual([3,'',expect.stringMatching(/.+/)]);
       batch.count--;
       expect(draw()).toEqual([2,'','']);
+      batch.instanceColor=null;
+      expect(draw()).toEqual([2,'',null]);
+      expect(draw()).toBeUndefined();
+      batch.instanceColor=instanceColor;
+      expect(draw()).toEqual([2,'',expect.stringMatching(/.+/)]);
+      (r.dispose as () => void)();
+      expect(Object.keys(r._objById as object)).toEqual([]);
+      expect(batch).toMatchObject({_snThreeRid:0,_snThreeId:0});
+      // Reopening the preview with the same asset must not accumulate
+      // listeners retaining old renderers. Only the live mirror is deleted.
+      const reopened = new mod.WebGLRenderer();
+      (reopened.render as (s:unknown,c:unknown)=>void)(batch,fakeCam);
+      expect(listeners).toHaveLength(1);
+      listeners[0]();
+      expect(r._pendingDeletes).toEqual([]);
+      expect(reopened._pendingDeletes).toEqual([['del','obj',expect.any(Number)]]);
+      (reopened.dispose as () => void)();
     } finally {
       (globalThis as Record<string, unknown>).__softnTryNativeWebGLRenderer = prevTry;
       (globalThis as Record<string, unknown>).__softnPatchBundledRaycaster = prevPatchRay;

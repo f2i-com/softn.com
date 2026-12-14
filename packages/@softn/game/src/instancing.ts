@@ -209,8 +209,12 @@ class Batch {
       object.updateWorldMatrix(false, false);
       this.mesh.setMatrixAt(i, object.matrix);
       if (typeof __SOFTN_GAME_GUEST__ !== 'undefined' && __SOFTN_GAME_GUEST__) {
-        if (!this.moved) this.mesh.instanceMatrix.clearUpdateRanges();
-        this.mesh.instanceMatrix.addUpdateRange(i * 16, 16);
+        const matrix = this.mesh.instanceMatrix;
+        if (!this.moved) matrix.clearUpdateRanges();
+        // Slots arrive in draw order. Pack adjacent moves as one ZIPP span.
+        const tail = matrix.updateRanges[matrix.updateRanges.length - 1];
+        if (tail && tail.start + tail.count === i * 16) tail.count += 16;
+        else matrix.addUpdateRange(i * 16, 16);
       }
       this.moved = true;
     }

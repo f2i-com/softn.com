@@ -302,6 +302,28 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
   }
 
   var __activeRenderers = Object.create(null);
+  // A shared resource may outlive many previews. Its listener must not
+  // retain any one renderer or its scene and instance buffers.
+  var __hookedResources = new WeakMap();
+  function hookDispose(res, kind) {
+    if (typeof res.addEventListener !== 'function' || __hookedResources.has(res)) return;
+    __hookedResources.set(res, true);
+    res.addEventListener('dispose', function () {
+      for (var rid in __activeRenderers) {
+        var renderer = __activeRenderers[rid];
+        var ids = renderer['_' + kind + 'Ids'];
+        var gone = ids.get(res);
+        if (gone === undefined) continue;
+        ids.delete(res);
+        renderer['_' + kind + 'State'].delete(res);
+        if (kind === 'obj') {
+          delete renderer._objById[gone];
+          if (res._snThreeRid === renderer._rid) { res._snThreeRid = 0; res._snThreeId = 0; }
+        }
+        renderer._pendingDeletes.push(['del', kind, gone]);
+      }
+    });
+  }
   // An object no render reached for this many renders is one the app let go of (looked for
   // every SWEEP_EVERY renders): both sides let go of it, and one the app draws again is sent
   // again as new. Object3Ds are never disposed; each one drawn was kept for good.
@@ -372,7 +394,6 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       this._matState = new WeakMap();
       this._texIds = new WeakMap();
       this._texState = new WeakMap();
-      this._hooked = new WeakMap();
       this._f32 = new Float32Array(2048);
       this._f32Pos = 0;
       this._ops = [];
@@ -592,29 +613,6 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       return '';
     };
 
-    // A geometry, material or texture the app disposes: let go of in the Worker, and forgotten
-    // here, so one the app goes on drawing (three.js uploads it again) is sent again as new,
-    // with a new id. (Under its old id, what the app changed after was the Worker's new object,
-    // which no mesh or material drew with.) Heard once for each.
-    NativeWebGLRenderer.prototype._hookDispose = function (res, kind, ids, states) {
-      if (typeof res.addEventListener !== 'function' || this._hooked.get(res)) return;
-      this._hooked.set(res, true);
-      var self = this;
-      res.addEventListener('dispose', function () {
-        var gone = ids.get(res);
-        if (gone === undefined) return;
-        ids.delete(res);
-        states.delete(res);
-        if (kind === 'obj') {
-          // Unloaded world cells will never draw these instances again.
-          // Do not retain their geometry references until a periodic sweep.
-          delete self._objById[gone];
-          if (res._snThreeRid === self._rid) { res._snThreeRid = 0; res._snThreeId = 0; }
-        }
-        if (!self._disposed) self._pendingDeletes.push(['del', kind, gone]);
-      });
-    };
-
     NativeWebGLRenderer.prototype._syncTexture = function (tex) {
       if (!tex) return 0;
       var id = this._texIds.get(tex);
@@ -633,7 +631,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       if (!id) {
         id = this._nextTexId++;
         this._texIds.set(tex, id);
-        this._hookDispose(tex, 'tex', this._texIds, this._texState);
+        hookDispose(tex, 'tex');
       }
 
       var spec = {
@@ -722,7 +720,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       if (!id) {
         id = this._nextGeoId++;
         this._geoIds.set(geo, id);
-        this._hookDispose(geo, 'geo', this._geoIds, this._geoState);
+        hookDispose(geo, 'geo');
       }
 
       var prevVers = st ? st.attrVers : Object.create(null);
@@ -865,7 +863,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       if (!id) {
         id = this._nextMatId++;
         this._matIds.set(mat, id);
-        this._hookDispose(mat, 'mat', this._matIds, this._matState);
+        hookDispose(mat, 'mat');
       }
 
       var spec = {
@@ -956,7 +954,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         this._objIds.set(obj, id);
         this._objById[id] = obj;
         if (obj.isInstancedMesh || (obj.userData && obj.userData.softnStreamed === true)) {
-          this._hookDispose(obj, 'obj', this._objIds, this._objState);
+          hookDispose(obj, 'obj');
         }
         obj._snThreeRid = this._rid;
         obj._snThreeId = id;
@@ -1240,7 +1238,9 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
             if (!matrices) matrices = encodeTypedArray(attribute.array).b64;
             if (ranges && ranges.length) ranges.length = 0;
           }
-          var colB64 = colorChanged && obj.instanceColor ? encodeTypedArray(obj.instanceColor.array).b64 : '';
+          // Empty means unchanged, null explicitly drops a previous tint.
+          var colB64 = colorChanged && obj.instanceColor ? encodeTypedArray(obj.instanceColor.array).b64 :
+            (colorChanged && st.imColor ? null : '');
           this._ops.push(['im', id, obj.count | 0, matrices, colB64]);
           st.imCount = obj.count;
           st.imMatrix = obj.instanceMatrix;
@@ -1411,6 +1411,14 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         this._animRafId = 0;
       }
       delete __activeRenderers[this._rid];
+      for (var oid in this._objById) {
+        var obj = this._objById[oid];
+        if (obj._snThreeRid === this._rid) { obj._snThreeRid = 0; obj._snThreeId = 0; }
+      }
+      this._objById = Object.create(null);
+      this._animCb = null;
+      this._f32 = new Float32Array(0);
+      this._f32Pos = this._ops.length = this._drawnOps.length = this._pendingDeletes.length = 0;
       try { host.callSync('three', 'dispose', String(this._rid), 'renderer'); } catch (e) {}
     };
 

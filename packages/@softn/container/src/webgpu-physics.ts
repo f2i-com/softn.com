@@ -10,12 +10,16 @@ type NativeAttributes={
   get(attribute:BufferAttribute):{buffer:GPUBuffer};
 };
 
-function pack(data:ClothTopology) {
+function initialState(points:number[]) {
+  const state=new Float32Array(points.length/3*8);
+  for(let i=0;i<points.length/3;i++)state.set([points[3*i],points[3*i+1],points[3*i+2],1],8*i);
+  return state;
+}
+
+function packTable(data:ClothTopology) {
   const {points,links,triangles,slots}=data;
   const count=points.length/3;
   const rows=Array.from({length:count},()=>({edges:[] as number[],faces:[] as number[]}));
-  const state=new Float32Array(count*8);
-  for(let i=0;i<count;i++)state.set([points[3*i],points[3*i+1],points[3*i+2],1],8*i);
   for(let i=0;i<links.length;i+=4) {
     const a=links[i],b=links[i+1],rest=links[i+2],strength=links[i+3];
     rows[a].edges.push(b,rest,strength,0);
@@ -35,7 +39,7 @@ function pack(data:ClothTopology) {
     table.set(edges,k); k+=edges.length;
     table.set(faces,k); k+=faces.length;
   });
-  return {state,table};
+  return table;
 }
 
 class Kernels {
@@ -65,10 +69,10 @@ class Cloth {
   private readonly outputs:GPUBuffer[];
   private readonly group:GPUBindGroup;
   private tick=-1;
-  constructor(readonly object:Mesh,readonly topology:ClothTopology,private device:GPUDevice,
+  constructor(readonly object:Mesh,private topology:ClothTopology,private device:GPUDevice,
     backend:NativeAttributes,private kernels:Kernels) {
     this.source=object.geometry;
-    const {state,table}=pack(topology);
+    const state=initialState(topology.points),table=packTable(topology);
     this.controls=new Float32Array(160+state.length);
     const buffer=(data:Float32Array,usage=GPUBufferUsage.STORAGE)=>{
       const b=device.createBuffer({size:data.byteLength,usage:usage|GPUBufferUsage.COPY_DST});
@@ -87,6 +91,22 @@ class Cloth {
     });
     this.group=device.createBindGroup({layout:kernels.layout,
       entries:this.storage.concat(this.outputs).map((buffer,binding)=>({binding,resource:{buffer}}))});
+  }
+
+  /** A fresh topology packet signals a reset, even at the same tick.
+   * Keep the output geometry and bindings if the storage layout still fits. */
+  reset(next:ClothTopology) {
+    const old=this.topology;
+    if(next===old)return true;
+    if(next.points.length!==old.points.length || next.links.length!==old.links.length ||
+       next.slots.length!==old.slots.length || next.triangles.length!==old.triangles.length)return false;
+    this.device.queue.writeBuffer(this.storage[0],0,initialState(next.points).buffer);
+    const same=(a:number[],b:number[])=>a.every((v,i)=>v===b[i]);
+    if(!same(next.links,old.links) || !same(next.slots,old.slots) || !same(next.triangles,old.triangles))
+      this.device.queue.writeBuffer(this.storage[1],0,packTable(next).buffer);
+    this.topology=next;
+    this.tick=-1;
+    return true;
   }
 
   encode(encoder:GPUCommandEncoder,f:ClothFrame) {
@@ -166,7 +186,7 @@ export class WebGPUPhysics {
     }
     if(particles>2048 || !reserve('gpu-cloth',bytes))return 'Cloth memory limit';
     for(const [obj,c] of this.entries) {
-      if(!requested.includes(obj) || c.source!==obj.geometry || c.topology!==obj.userData.softnCloth.topology) {
+      if(!requested.includes(obj) || c.source!==obj.geometry || !c.reset(obj.userData.softnCloth.topology)) {
         c.dispose();
         this.entries.delete(obj);
       }

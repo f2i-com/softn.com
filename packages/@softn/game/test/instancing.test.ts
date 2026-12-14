@@ -18,6 +18,20 @@ function draw(game:GameScene,softnBackend?:string) {
 }
 
 describe('automatic GPU instancing',()=>{
+  it('coalesces consecutive guest matrix uploads without sending unchanged slots',()=>{
+    vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
+    const game=new Game(level());
+    try {
+      const [batch]=draw(game,'webgpu') as THREE.InstancedMesh[];
+      for(const i of [1,2,3,5])game.objects.get('b'+i)!.position.y++;
+      draw(game,'webgpu');
+      expect(batch.instanceMatrix.updateRanges).toEqual([{start:16,count:48},{start:80,count:16}]);
+    } finally {
+      game.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('shares private geometry across guest cells while retaining independent matrices, colours and bounds',()=>{
     vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
     const project=level(10);
