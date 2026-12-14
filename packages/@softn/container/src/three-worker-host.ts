@@ -728,7 +728,8 @@ export class ThreeWorkerHost {
                 if (!bg) sc.background = null;
                 else if (bg.t === 'c' && Array.isArray(bg.v)) {
                   const v = bg.v as number[];
-                  sc.background = new THREE.Color().setRGB(v[0] || 0, v[1] || 0, v[2] || 0);
+                  const color = sc.background instanceof THREE.Color ? sc.background : new THREE.Color();
+                  sc.background = color.setRGB(v[0] || 0, v[1] || 0, v[2] || 0);
                 } else if (bg.t === 'tex') {
                   sc.background = entry.textures.get(Number(bg.v)) ?? null;
                 }
@@ -736,12 +737,19 @@ export class ThreeWorkerHost {
               if ('fog' in spec) {
                 const f = spec.fog as Record<string, unknown> | null;
                 if (!f) sc.fog = null;
-                else if (f.t === 'exp2') {
-                  const col = Array.isArray(f.c) ? new THREE.Color().setRGB(f.c[0], f.c[1], f.c[2]) : new THREE.Color(0x000000);
-                  sc.fog = new THREE.FogExp2(col, Number(f.d) || 0.00025);
-                } else if (f.t === 'linear') {
-                  const col = Array.isArray(f.c) ? new THREE.Color().setRGB(f.c[0], f.c[1], f.c[2]) : new THREE.Color(0x000000);
-                  sc.fog = new THREE.Fog(col, Number(f.near) || 1, Number(f.far) || 1000);
+                else if (f.t === 'exp2' || f.t === 'linear') {
+                  // WebGPU keys its fog node by object identity. Keep weather tweens
+                  // on the uniform update path unless the fog model actually changes.
+                  if (f.t === 'exp2') {
+                    if (!(sc.fog instanceof THREE.FogExp2)) sc.fog = new THREE.FogExp2(0);
+                    sc.fog.density = typeof f.d === 'number' && Number.isFinite(f.d) ? f.d : 0.00025;
+                  } else {
+                    if (!(sc.fog instanceof THREE.Fog)) sc.fog = new THREE.Fog(0);
+                    sc.fog.near = typeof f.near === 'number' && Number.isFinite(f.near) ? f.near : 1;
+                    sc.fog.far = typeof f.far === 'number' && Number.isFinite(f.far) ? f.far : 1000;
+                  }
+                  const c = Array.isArray(f.c) ? f.c : [0, 0, 0];
+                  sc.fog.color.setRGB(c[0], c[1], c[2]);
                 }
               }
             }

@@ -61,7 +61,10 @@ function journey(alpine:boolean) {
       for(let j=0;j<4;j++){
         const dx=x+side*(.6+.47*j),dz=z+.61*Math.cos(j*2.46);
         const size=.44+.19*(j%3);
-        put('sphere','Boulder-'+id+'-'+j,j%2?rock:ink,[dx,ground(dx,dz),dz],[size,size*1.3,size*.88]);
+        // Keep the largest rocks at the first lanterns in the near batch.
+        // WebGPU then prepares the detailed sphere and shadow passes at spawn.
+        put('sphere','Boulder-'+id+'-'+j,j%2?rock:ink,[dx,ground(dx,dz),dz],[size,size*1.3,size*.88],
+          i===0 && j===2 ? {fixedDetail:true} : undefined);
       }
     }
     if(!alpine){

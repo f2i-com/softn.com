@@ -92,77 +92,29 @@ class Tile {
     }
   }
 
-  move(x:number,z:number,field:LandscapeField,palette:Palette) {
-    this.x=x;
-    this.z=z;
-    const {size,resolution:n}=this.settings;
-    const geometry=this.ground.geometry, attr=geometry.attributes;
-    const normals=attr.normal, colors=attr.color, positions=attr.position;
-    const mid=n/2, step=field.step;
-    for(let j=0,k=0;j<=n;j++) for(let i=0;i<=n;i++,k++) {
-      const u=x*n+i-mid, v=z*n+j-mid;
-      const h=field.vertex(u,v);
-      // Global neighbors give identical vertex normals AND colors to the
-      // two tiles on either side of a boundary, even after a teleport.
-      const sx=(field.vertex(u-1,v)-field.vertex(u+1,v))/(2*step);
-      const sz=(field.vertex(u,v-1)-field.vertex(u,v+1))/(2*step);
-      const length=Math.sqrt(1+sx*sx+sz*sz);
-      const color=palette.at(h,Math.sqrt(sx*sx+sz*sz),u,v);
-      positions.setXYZ(k,(i-mid)*step,h,(j-mid)*step);
-      normals.setXYZ(k,sx/length,1/length,sz/length);
-      colors.setXYZ(k,color.r,color.g,color.b);
+  move(data:TileData) {
+    this.x=data.x;
+    this.z=data.z;
+    const attr=this.ground.geometry.attributes;
+    for(const key of ['position','normal','color'] as const) {
+      attr[key].array.set(data[key].array);
+      attr[key].needsUpdate=true;
     }
-    positions.needsUpdate=normals.needsUpdate=colors.needsUpdate=true;
-    if(this.grass) this.plant(this.grass,field,false);
-    if(this.trees) this.plant(this.trees,field,true);
+    const size=this.settings.size;
     for(const mesh of [this.ground,this.grass,this.trees]) if(mesh) {
-      mesh.position.set(x*size,0,z*size);
+      mesh.position.set(this.x*size,0,this.z*size);
       if(!mesh.parent) this.scene.add(mesh);
     }
+    if(this.grass) this.upload(this.grass,data.grass,data.grassCount);
+    if(this.trees) this.upload(this.trees,data.trees,data.treeCount);
   }
 
-  private plant(mesh:THREE.InstancedMesh,field:LandscapeField,tree:boolean) {
-    const l=this.settings;
-    const seed=(hash(l.seed+(tree ? 753 : 987),this.x,this.z)*4294967296)>>>0;
-    const n=tree ? l.trees : l.grass;
-    const normal=new THREE.Vector3(), matrix=new THREE.Matrix4();
-    let count=0;
-    // Independent streams keep tree placement stable while editing grass.
-    // A jittered lattice spreads candidates without pairwise distance tests.
-    const cols=Math.max(1,Math.floor(Math.sqrt(n))), rows=Math.ceil(n/cols);
-    for(let i=0;i<n;i++) {
-      const x=((i%cols+.1+.8*hash(seed,i,1))/cols-.5)*l.size;
-      const z=((Math.floor(i/cols)+.1+.8*hash(seed,i,2))/rows-.5)*l.size;
-      const wx=this.x*l.size+x, wz=this.z*l.size+z, distance=wx*wx+wz*wz;
-      if(l.trailWidth && Math.abs(wx)<l.trailWidth*.5+(tree ? 1.5 : 0)) continue;
-      if(distance<(tree ? (l.clearing+1.5)**2 : Math.min(l.clearing,2.5)**2)) continue;
-      const y=field.height(wx,wz,normal);
-      if(normal.y<(tree ? .85 : .76) || (l.biome==='alpine' && y>l.level+.43*l.amplitude)) continue;
-      const size=tree ? .7+.8*hash(seed,i,3) : .58+.84*hash(seed,i,3);
-      if(tree) this.shade(x,z,size);
-      const angle=hash(seed,i,4)*Math.PI*2, s=size*Math.sin(angle), c=size*Math.cos(angle);
-      matrix.set(c,0,s,x, 0,size,0,y, -s,0,c,z, 0,0,0,1);
-      mesh.setMatrixAt(count++,matrix);
-    }
+  private upload(mesh:THREE.InstancedMesh,matrices:Float32Array,count:number) {
     mesh.count=count;
     mesh.visible=count!==0;
+    mesh.instanceMatrix.array.set(matrices.subarray(0,count*16));
     mesh.instanceMatrix.needsUpdate=true;
     mesh.boundingBox=mesh.boundingSphere=null;
-  }
-
-  // Soft contact shade stays beneath trunks even beyond the moving sun's
-  // shadow map. Leave edge samples unchanged so a tile is self-contained.
-  private shade(x:number,z:number,size:number) {
-    const l=this.settings,n=l.resolution,s=n/l.size;
-    const a=n*.5+x*s,b=n*.5+z*s,r=Math.max(1.3,1.82*s*size);
-    const color=this.ground.geometry.attributes.color;
-    for(let j=Math.max(1,Math.ceil(b-r));j<n && j<b+r;j++) {
-      for(let i=Math.max(1,Math.ceil(a-r));i<n && i<a+r;i++) {
-        const t=Math.max(0,1-((i-a)**2+(j-b)**2)/(r*r)),k=j*(n+1)+i;
-        const shade=1-.44*t*t;
-        color.setXYZ(k,color.getX(k)*shade,color.getY(k)*shade,color.getZ(k)*shade);
-      }
-    }
   }
 
   dispose() {
@@ -176,15 +128,111 @@ class Tile {
   }
 }
 
+// CPU-only scratch buffers. Fill in bounded slices without changing a
+// visible tile or triggering any GPU uploads until the crossing.
+class TileData {
+  x=Infinity;
+  z=Infinity;
+  readonly position:THREE.BufferAttribute;
+  readonly normal:THREE.BufferAttribute;
+  readonly color:THREE.BufferAttribute;
+  readonly grass:Float32Array;
+  readonly trees:Float32Array;
+  grassCount=0;
+  treeCount=0;
+
+  constructor(private readonly settings:LandscapeSettings) {
+    const attribute=()=>new THREE.BufferAttribute(new Float32Array(3*(settings.resolution+1)**2),3);
+    this.position=attribute();
+    this.normal=attribute();
+    this.color=attribute();
+    this.grass=new Float32Array(settings.grass*16);
+    this.trees=new Float32Array(settings.trees*16);
+  }
+
+  *generate(x:number,z:number,field:LandscapeField,palette:Palette) {
+    this.x=x;
+    this.z=z;
+    const n=this.settings.resolution;
+    const mid=n/2, step=field.step;
+    for(let j=0,k=0;j<=n;j++) for(let i=0;i<=n;i++,k++) {
+      if(k && k%72===0) yield;
+      const u=x*n+i-mid, v=z*n+j-mid;
+      const h=field.vertex(u,v);
+      // Global neighbors give identical vertex normals AND colors to the
+      // two tiles on either side of a boundary, even after a teleport.
+      const sx=(field.vertex(u-1,v)-field.vertex(u+1,v))/(2*step);
+      const sz=(field.vertex(u,v-1)-field.vertex(u,v+1))/(2*step);
+      const length=Math.sqrt(1+sx*sx+sz*sz);
+      const color=palette.at(h,Math.sqrt(sx*sx+sz*sz),u,v);
+      this.position.setXYZ(k,(i-mid)*step,h,(j-mid)*step);
+      this.normal.setXYZ(k,sx/length,1/length,sz/length);
+      this.color.setXYZ(k,color.r,color.g,color.b);
+    }
+    if(this.settings.grass) this.grassCount=yield* this.plant(this.grass,field,false);
+    if(this.settings.trees) this.treeCount=yield* this.plant(this.trees,field,true);
+  }
+
+  private *plant(matrices:Float32Array,field:LandscapeField,tree:boolean) {
+    const l=this.settings;
+    const seed=(hash(l.seed+(tree ? 753 : 987),this.x,this.z)*4294967296)>>>0;
+    const n=tree ? l.trees : l.grass;
+    const normal=new THREE.Vector3(), matrix=new THREE.Matrix4();
+    let count=0;
+    // Independent streams keep tree placement stable while editing grass.
+    // A jittered lattice spreads candidates without pairwise distance tests.
+    const cols=Math.max(1,Math.floor(Math.sqrt(n))), rows=Math.ceil(n/cols);
+    for(let i=0;i<n;i++) {
+      if(i%128===0) yield;
+      const x=((i%cols+.1+.8*hash(seed,i,1))/cols-.5)*l.size;
+      const z=((Math.floor(i/cols)+.1+.8*hash(seed,i,2))/rows-.5)*l.size;
+      const wx=this.x*l.size+x, wz=this.z*l.size+z, distance=wx*wx+wz*wz;
+      if(l.trailWidth && Math.abs(wx)<l.trailWidth*.5+(tree ? 1.5 : 0)) continue;
+      if(distance<(tree ? (l.clearing+1.5)**2 : Math.min(l.clearing,2.5)**2)) continue;
+      const y=field.height(wx,wz,normal);
+      if(normal.y<(tree ? .85 : .76) || (l.biome==='alpine' && y>l.level+.43*l.amplitude)) continue;
+      const size=tree ? .7+.8*hash(seed,i,3) : .58+.84*hash(seed,i,3);
+      if(tree) this.shade(x,z,size);
+      const angle=hash(seed,i,4)*Math.PI*2, s=size*Math.sin(angle), c=size*Math.cos(angle);
+      matrix.set(c,0,s,x, 0,size,0,y, -s,0,c,z, 0,0,0,1);
+      matrix.toArray(matrices,count++*16);
+    }
+    return count;
+  }
+
+  // Soft contact shade stays beneath trunks even beyond the moving sun's
+  // shadow map. Leave edge samples unchanged so a tile is self-contained.
+  private shade(x:number,z:number,size:number) {
+    const l=this.settings,n=l.resolution,s=n/l.size;
+    const a=n*.5+x*s,b=n*.5+z*s,r=Math.max(1.3,1.82*s*size);
+    const color=this.color;
+    for(let j=Math.max(1,Math.ceil(b-r));j<n && j<b+r;j++) {
+      for(let i=Math.max(1,Math.ceil(a-r));i<n && i<a+r;i++) {
+        const t=Math.max(0,1-((i-a)**2+(j-b)**2)/(r*r)),k=j*(n+1)+i;
+        const shade=1-.44*t*t;
+        color.setXYZ(k,color.getX(k)*shade,color.getY(k)*shade,color.getZ(k)*shade);
+      }
+    }
+  }
+
+}
+
+function finish(work:Generator) {
+  while(!work.next().done) { /* Finish any remaining slices before display. */ }
+}
+
 /** A fixed pool follows the player or camera. A one-cell crossing updates
- * a single strip. A teleport reuses the entire pool. No object is created
- * per blade, and steady-state motion changes only shared uniforms. */
+ * a single strip. A teleport reuses the entire pool. */
 export class TerrainStream {
   private signature?:string;
   private settings?:LandscapeSettings;
   private field?:LandscapeField;
   private focus?:THREE.Object3D;
   private readonly tiles:Tile[]=[];
+  private readonly scratch:TileData[]=[];
+  private pending?:{x:number;z:number;work?:Generator};
+  private lastX=0;
+  private lastZ=0;
   private foliage?:THREE.ShaderMaterial;
   private surface?:THREE.MeshStandardMaterial;
   private grass?:THREE.BufferGeometry;
@@ -213,6 +261,7 @@ export class TerrainStream {
     this.settings={...settings};
     this.field=landscapeField(settings);
     this.palette=new Palette(settings);
+    this.scratch.push(new TileData(this.settings));
     this.surface=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.96});
     this.foliage=foliageMaterial();
     this.grass=settings.grass ? grassGeometry(settings.biome) : undefined;
@@ -226,14 +275,29 @@ export class TerrainStream {
     return !!this.settings?.wind && !!(this.grass || this.trees);
   }
 
+  // Keep at most one incoming strip, and never allocate extra scene meshes.
+  private *prepare(dx:number,dz:number) {
+    const l=this.settings!, r=l.radius;
+    for(let i=-r;i<=r;i++) {
+      if(i!==-r) yield;
+      const tile=this.scratch[i+r] ??= new TileData(l);
+      const x=this.x+(dx ? dx*(r+1) : i), z=this.z+(dz ? dz*(r+1) : i);
+      yield* tile.generate(x,z,this.field!,this.palette!);
+    }
+  }
+
   update(camera:THREE.Camera,seconds:number,wind?:Vec3) {
     const l=this.settings;
     if(!l) return;
     const p=this.focus?.visible ? this.focus.position : camera.position;
-    const x=Math.floor(p.x/l.size+.5), z=Math.floor(p.z/l.size+.5);
+    const u=p.x/l.size, v=p.z/l.size;
+    const x=Math.floor(u+.5), z=Math.floor(v+.5);
     if(!Number.isSafeInteger(x) || !Number.isSafeInteger(z) || Math.abs(x)>1e8 || Math.abs(z)>1e8) return;
     // Keep the loops bounded even if a script assigns huge transforms.
     if(this.x!==x || this.z!==z) {
+      const prepared=this.pending?.x===x && this.pending.z===z;
+      if(prepared && this.pending?.work) finish(this.pending.work);
+      this.pending=undefined;
       const recycle:Tile[]=[], retained=new Set<string>();
       const r=l.radius;
       for(const tile of this.tiles) {
@@ -242,7 +306,11 @@ export class TerrainStream {
       }
       for(let j=-r;j<=r;j++) for(let i=-r;i<=r;i++) {
         if(retained.has((x+i)+','+(z+j))) continue;
-        recycle.pop()!.move(x+i,z+j,this.field!,this.palette!);
+        // A teleport, diagonal crossing or abrupt turn can miss the
+        // prediction. Reuse the first scratch tile for synchronous fills.
+        const data=prepared ? this.scratch.find(t=>t.x===x+i && t.z===z+j)! : this.scratch[0];
+        if(!prepared) finish(data.generate(x+i,z+j,this.field!,this.palette!));
+        recycle.pop()!.move(data);
         this.stats.generated++;
       }
       this.x=x;
@@ -253,11 +321,26 @@ export class TerrainStream {
         this.stats.grass+=tile.grass?.count ?? 0;
         this.stats.trees+=tile.trees?.count ?? 0;
       }
+    } else {
+      // Only start work when approaching an edge, not immediately after
+      // arriving on the far side of one. Advance one slice per update.
+      const dx=u-x, dz=v-z;
+      const ax=Math.abs(dx), az=Math.abs(dz);
+      const sx=ax>=az && ax>.18 && dx*(u-this.lastX)>0 ? Math.sign(dx) : 0;
+      const sz=az>ax && az>.18 && dz*(v-this.lastZ)>0 ? Math.sign(dz) : 0;
+      if((sx || sz) && (this.pending?.x!==x+sx || this.pending.z!==z+sz)) {
+        this.pending={x:x+sx,z:z+sz,work:this.prepare(sx,sz)};
+      }
+      if(this.pending?.work?.next().done) this.pending.work=undefined;
     }
+    this.lastX=u;
+    this.lastZ=v;
     if(this.grass || this.trees) lightFoliage(this.foliage!,this.scene,seconds,l.wind,wind);
   }
 
   dispose() {
+    this.pending=undefined;
+    this.scratch.length=0;
     for(const tile of this.tiles) tile.dispose();
     this.tiles.length=0;
     this.grass?.dispose();

@@ -214,6 +214,9 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
   }
 
   function bytesToB64(u8) {
+    // ZIPP can encode the exact view directly. Avoid a large intermediate
+    // string and per-byte guest work when streaming terrain and instances.
+    if (typeof u8.toBase64 === 'function') return u8.toBase64();
     var s = '';
     for (var i = 0; i < u8.length; i += 4096) {
       s += String.fromCharCode.apply(null, u8.subarray(i, i + 4096));

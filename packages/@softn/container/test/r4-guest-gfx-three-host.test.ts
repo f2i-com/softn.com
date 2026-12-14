@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import vm from 'node:vm';
+import { Fog, FogExp2 } from 'three';
 import { ThreeWorkerHost } from '../src/three-worker-host';
 import { GUEST_THREE_NATIVE_SOURCE } from '../src/guest-three-native';
 
@@ -146,6 +147,37 @@ function hostWithRenderer() {
   (host as unknown as { renderers: Map<number, unknown> }).renderers.set(1, entry);
   return { host, entry, THREE };
 }
+
+describe('ThreeWorkerHost weather', () => {
+  it('keeps WebGPU fog references stable until the scene changes fog model or clears it', () => {
+    const { host, entry, THREE } = hostWithRenderer();
+    Object.assign(THREE, { Fog, FogExp2 });
+    host.frame(1, [['obj', 1, 'Scene', {}]], '');
+    const scene = entry.objects.get(1) as { fog: Fog | FogExp2 | null; background: unknown };
+    const weather = (fog: unknown, v = [1, 1, 1]) =>
+      host.frame(1, [['scene', 1, { fog, bg: { t: 'c', v } }]], '');
+
+    weather({ t: 'exp2', c: [1, 1, 1], d: .044 });
+    const mist = scene.fog as FogExp2;
+    const sky = scene.background;
+    weather({ t: 'exp2', c: [.7, .6, .5], d: 0 }, [.3, .4, .5]);
+    expect(scene.fog).toBe(mist);
+    expect(mist.density).toBe(0);
+    expect(mist.color.toArray()).toEqual([.7, .6, .5]);
+    expect(scene.background).toBe(sky);
+    expect(sky).toMatchObject({ r: .3, g: .4, b: .5 });
+
+    weather({ t: 'linear', c: [1, 1, 1], near: 3, far: 150 });
+    const range = scene.fog as Fog;
+    expect(range).toBeInstanceOf(Fog);
+    weather({ t: 'linear', c: [.2, .3, .4], near: 0, far: 75 });
+    expect(scene.fog).toBe(range);
+    expect(range).toMatchObject({ near: 0, far: 75 });
+    expect(range.color.toArray()).toEqual([.2, .3, .4]);
+    weather(null);
+    expect(scene.fog).toBeNull();
+  });
+});
 
 describe('ThreeWorkerHost textures', () => {
   it('binds a material to a texture whose picture was not decoded yet when both were first sent', () => {
@@ -319,6 +351,29 @@ describe('the objects a native renderer lets go of', () => {
 });
 
 describe('what ThreeWorkerHost counts of a geometry', () => {
+  it.each([true, false])('encodes just the changed attribute view with native base64 available = %s', native => {
+    const { guest, restore } = guestWithHost();
+    try {
+      const calls: number[] = [];
+      guest.encode = (bytes: Uint8Array) => {
+        calls.push(bytes.byteLength);
+        return b64(bytes);
+      };
+      guest.native = native;
+      const encoded = vm.runInContext(`
+        Uint8Array.prototype.toBase64 = native ? function () { return encode(this); } : undefined;
+        var r = __softnTryNativeWebGLRenderer({ canvas: { __softnNode: 9, width: 8, height: 8, style: {} } });
+        var view = new Float32Array([99, 1.25, -2.5, 99]).subarray(1, 3);
+        r._syncGeometry({ attributes: { uv: { array: view, itemSize: 2, count: 1, version: 0 } } });
+        r._ops.find(function (op) { return op[0] === 'geo'; })[2].attrs.uv.b64;
+      `, guest);
+      expect(encoded).toBe(b64(new Uint8Array(new Float32Array([1.25, -2.5]).buffer)));
+      expect(calls).toEqual(native ? [8] : []);
+    } finally {
+      restore();
+    }
+  });
+
   it('aligns packed tree normals only on WebGPU and accounts for their decoded size',()=>{
     for(const gpu of [false,true]) {
       const {host,entry}=hostWithRenderer();

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { Game, GameScene, TerrainStream, createLandscape, createProject, createRope, landscapeHeight,
   makeNode, validateLandscape, validateProject, type GameNode, type LandscapeSettings, type Vec3 } from '../src';
+import { landscapeField } from '../src/terrain-field';
 
 function setup(patch:Partial<LandscapeSettings>={},nodes:GameNode[]=[]) {
   const landscape={...createLandscape(),grass:20,trees:4,...patch};
@@ -112,6 +113,61 @@ describe('procedural landscape',()=>{
     expect(dispose).toHaveBeenCalledTimes(1);
     expect(game.landscapeStats.chunks).toBe(0);
     expect(surfaces()).toHaveLength(0);
+  });
+
+  it('prepares a strip in slices and leaves the live meshes untouched until the crossing',()=>{
+    const landscape={...createLandscape('autumn'),size:36,resolution:24,grass:540,trees:21};
+    const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera();
+    const stream=new TerrainStream(scene);
+    stream.sync({...createProject(),landscape},new Map());
+    stream.update(camera,0);
+    const live=()=>scene.children.map(m=>m instanceof THREE.InstancedMesh
+      ? [m.uuid,m.instanceMatrix.version,m.count]
+      : [m.uuid,((m as THREE.Mesh).geometry.attributes.position as THREE.BufferAttribute).version]);
+    const initial=live(), stats={...stream.stats};
+    const sample=vi.spyOn(landscapeField(landscape),'vertex');
+    let active=0;
+    for(let i=1;i<=150;i++) {
+      camera.position.z=-i*6.55/60;
+      stream.update(camera,i/60);
+      if(sample.mock.calls.length) active++;
+      expect(sample.mock.calls.length).toBeLessThan(1000);
+      sample.mockClear();
+    }
+    expect(active).toBeGreaterThan(3);
+    expect(live()).toEqual(initial);
+    expect(stream.stats).toEqual(stats);
+    camera.position.z=-18.1;
+    stream.update(camera,3);
+    expect(sample).not.toHaveBeenCalled();
+    expect(stream.stats).toMatchObject({generated:12,chunks:9});
+    expect(scene.children).toHaveLength(initial.length);
+    sample.mockRestore();
+    stream.dispose();
+  });
+
+  it('matches synchronous generation after partial preparation, turns and teleports',()=>{
+    const landscape={...createLandscape('alpine'),radius:2 as const,resolution:8,grass:32};
+    const project={...createProject(),landscape};
+    const scene=new THREE.Scene(), reference=new THREE.Scene(), camera=new THREE.PerspectiveCamera();
+    const stream=new TerrainStream(scene), direct=new TerrainStream(reference);
+    const buffers=(s:THREE.Scene)=>s.children.map(m=>[m.position.toArray(),m instanceof THREE.InstancedMesh
+      ? m.instanceMatrix.array.subarray(0,m.count*16)
+      : Object.values((m as THREE.Mesh).geometry.attributes).map(a=>a.array)]);
+    for(const t of [stream,direct]) {
+      t.sync(project,new Map());
+      t.update(camera,0);
+    }
+    for(const [approachX,approachZ,x,z] of [[8,0,13,0],[24,8,24,-13],[32,-24,240,-240]]) {
+      camera.position.set(approachX,0,approachZ);
+      stream.update(camera,1);
+      camera.position.set(x,0,z);
+      for(const t of [stream,direct]) t.update(camera,2);
+      expect(stream.stats).toEqual(direct.stats);
+      expect(buffers(scene)).toEqual(buffers(reference));
+    }
+    stream.dispose();
+    direct.dispose();
   });
 
   it('follows the visible player, uses preview cameras and releases old distributions on edits',()=>{
