@@ -5,7 +5,7 @@
 **Full-stack sandboxed web apps — frontend, backend, and SQLite database — running right inside your browser.**
 
 [![Core License: Apache-2.0](https://img.shields.io/badge/Core_License-Apache_2.0-35e0c0?style=flat-square)](LICENSE)
-[![ZIPP Engine](https://img.shields.io/badge/ZIPP-v0.0.48-ff8a4c?style=flat-square)](https://github.com/f2i-com/zipp.org)
+[![ZIPP Engine](https://img.shields.io/badge/ZIPP-v0.0.49-ff8a4c?style=flat-square)](https://github.com/f2i-com/zipp.org)
 [![XDB SQLite WASM](https://img.shields.io/badge/XDB_SQLite_3-v0.1.4-4c9aff?style=flat-square)](crates/softn-xdb)
 [![Node](https://img.shields.io/badge/Node-%3E%3D24.19-8b94a2?style=flat-square)](package.json)
 
@@ -17,7 +17,7 @@
 
 SoftN packages an entire web application — **any frontend** (HTML/JS, React, Vue, or visual `.ui`), an optional **sandboxed backend** (PHP 8, JavaScript/TypeScript, Rust, or Python), a **SQLite 3** or local **XDB** database, and explicit capability permissions — into **one portable `.softn` file**.
 
-Open a `.softn` bundle in the browser and the whole stack runs **completely locally inside WebAssembly Workers** powered by [ZIPP](https://github.com/f2i-com/zipp.org) (`v0.0.48`) and **XDB SQLite 3 WASM** (`v0.1.4`) — no server, no Docker, no install. When you are ready to share it with a team, deploy the **exact same `.softn` file** multi-user on **[FormLogic](https://formlogic.com)**, `softn-server`, or PHP hosting inside ZIPP `safe-sandbox` with **zero app code changes**.
+Open a `.softn` bundle in the browser and the whole stack runs **completely locally inside WebAssembly Workers** powered by [ZIPP](https://github.com/f2i-com/zipp.org) (`v0.0.49`) and **XDB SQLite 3 WASM** (`v0.1.4`) — no server, no Docker, no install. When you are ready to share it with a team, deploy the **exact same `.softn` file** multi-user on **[FormLogic](https://formlogic.com)**, `softn-server`, or PHP hosting inside ZIPP `safe-sandbox` with **zero app code changes**.
 
 > **Try it live:** [softn.com](https://softn.com/) · [App Directory](https://softn.com/apps) · [Web Runtime](https://softn.com/web/) · [Agent](https://softn.com/studio/) · [Game Studio](https://softn.com/game/) · [Visual Builder](https://softn.com/builder/) · [Documentation](https://softn.com/docs/)
 
@@ -74,7 +74,7 @@ The shared **Data** tab in **Agent** and **Builder** provides a built-in **mini-
 | **Full-Stack Web Containers (v2)** | Package standard HTML5, CSS, ES modules (`.js` / `.ts` / `.py`) — or a zipped Vite React/Vue `dist/` build — with an optional sandboxed HTTP backend (**PHP 8 / Slim 4**, **JS/TS**, **Rust/Axum**, or **Python**) and **SQLite 3** in one `.softn` file. |
 | **Any Frontend × Any Backend** | Pair **React**, **Vue**, **HTML/JS**, or classic **`.ui`** pages with **Local XDB collections**, **FormLogic hosted tables & API**, or a **sandboxed PHP/JS/TS/Rust/Python + SQLite** backend. |
 | **Sandboxed Local & Multi-User** | Run completely offline in browser ZIPP WASM Workers with IndexedDB SQLite, or scale multi-user on **FormLogic**, `softn-server`, or `softn-host-php` strictly inside **ZIPP `safe-sandbox`** (never native OS PHP/Python/shell). |
-| **Pay-as-you-go WASM Engines** | Boots on `zipp-javascript-lite.wasm` (~781 KB Brotli) and lazily loads `javascript`, `typescript`, `python-base`, `php`, `rust` (`ZIPP v0.0.48`), and `xdb-wasm` (`v0.1.4`) only when an app needs them. |
+| **Pay-as-you-go WASM Engines** | Boots on `zipp-javascript-lite.wasm` (~768 KiB Brotli) and lazily loads `javascript`, `typescript`, `python-base`, `php`, `rust` (`ZIPP v0.0.49`), and `xdb-wasm` (`v0.1.4`) only when an app needs them. |
 | **Optional Runtime Extensions** | Embed Flash (`.swf`), .NET / VB6, Office (VBA, Access, Excel), BI (PBIP/DAX/Power Query), Android (`.apk`), and experimental iOS runtimes inside isolated signed Workers via [`f2i-com/zipp-extensions`](https://github.com/f2i-com/zipp-extensions) — opt-in, never bundled in core builds. |
 | **Native V8 Three.js & Widgets** | Import `'three'` directly (including `THREE.loadGLTF` + `MeshoptDecoder`) to offload WebGL2 onto host GPU without bundling Three.js, plus zero-bundle `'preact'`, `'htm'`, `'marked'`, `<softn-chart>`, and `<softn-datagrid>`. |
 | **Agent, Builder & AI Tools** | Hybrid visual + code editors for v2 containers and v1 `.ui` apps, with the shared SQLite 3 Explorer, automatic session restore, and Agent support for OpenAI, Anthropic, Ollama, LM Studio, or custom endpoints. |
@@ -371,8 +371,8 @@ Supports two-way `:bind={value}`, event modifiers (`.prevent`, `.stop`, `.self`,
 
 ## Scripting Engine (ZIPP) & XDB
 
-- **Engine pinning:** The compiled ZIPP WASM modules live outside git and are installed into `packages/@softn/core/wasm-zipp/` from the release tagged in `apps/softn-host-rust/Cargo.toml` (`ZIPP v0.0.48`), verified against `SHA256SUMS` (`npm run fetch:zipp` / `npm run fetch:zipp -- --check`).
-- **Tiers:** Lite JS (~781 KB Brotli), full JS + Python (`javascript-python-base`, ~1.86 MB Brotli), JS-only variant for FormLogic (`wasm-zipp-web/`), and optional on-demand Torch package (`wasm-zipp-torch/`).
+- **Engine pinning:** The compiled ZIPP WASM modules live outside git and are installed into `packages/@softn/core/wasm-zipp/` from the release tagged in `apps/softn-host-rust/Cargo.toml` (`ZIPP v0.0.49`), verified against `SHA256SUMS` (`npm run fetch:zipp` / `npm run fetch:zipp -- --check`).
+- **Tiers:** Lite JS (~768 KiB Brotli), full JS + Python (`javascript-python-base`, ~1.82 MB Brotli), JS-only variant for FormLogic (`wasm-zipp-web/`), and optional on-demand Torch package (`wasm-zipp-torch/`).
 - **XDB:** Synchronous local-first reactive collections (`db.create`, `db.query`, `db.update`, `db.delete`, `db.startSync`) backed by IndexedDB in the browser and `crates/softn-xdb` (SQLite + CRDT sync) on native hosts.
 - **Media, Games & `accel`:** Includes bundle audio (`softn.audio.*`), capability-gated 16-bit WAV `<Microphone>` / `softn.mic.*`, `<Loop frame>`, `<Controls>`, `<DPad>`, `<PixelCanvas>`, gapless `<AudioStream>`, `<Scene3D>`, and closed-arithmetic host acceleration (`accel.*`) for emulators such as SoftDOS.
 
@@ -418,7 +418,7 @@ Downloadable demo bundles are pinned in `apps/softn-web/public/demos/index.json`
 
 | Layer | Protection |
 | :--- | :--- |
-| **VM Sandboxing** | ZIPP (`v0.0.48`) WASM / Rust `safe-sandbox` VM — no `eval()`, no `new Function()`, no native OS PHP/Python/shell execution, no ambient host access. |
+| **VM Sandboxing** | ZIPP (`v0.0.49`) WASM / Rust `safe-sandbox` VM — no `eval()`, no `new Function()`, no native OS PHP/Python/shell execution, no ambient host access. |
 | **Backend Sandboxing** | Both local Worker backends (`LocalBackendTransport`) and multi-user server backends (`softn-api`, `softn-server`, `softn-host-php`) execute strictly inside ZIPP `safe-sandbox` against scoped SQLite. |
 | **Bridge & DOM Isolation** | Controlled `window`/`navigator` bridges; v2 containers mount UI inside a closed `ShadowRoot`; optional extension runtimes run in separate Workers with explicit capability gates. |
 | **Storage & Archive Safety** | Per-app storage prefixes and IndexedDB databases; ZIP extraction rejects traversal (`../`), absolute paths, null bytes, duplicate entries, and parser differentials. |

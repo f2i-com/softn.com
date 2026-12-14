@@ -1,11 +1,55 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import initWasm, { zippInstanceUsage, zippProfile } from '../wasm-zipp/zipp_wasm.js';
+import initWasm, { Engine, zippInstanceUsage, zippProfile } from '../wasm-zipp/zipp_wasm.js';
 import { ZippWasmAdapter } from '../src/runtime/zipp-wasm-adapter';
 
 // Uses the shipped binary via setup-wasm.ts, not a mocked Engine. Memory-page
 // capacity and process RSS are high-water measurements, not live allocations.
 describe('shipped ZIPP lifecycle through the Softn adapter', () => {
+  it('retains long strings without keeping every intermediate fragment alive', () => {
+    const engine = new Engine();
+    try {
+      engine.initScript(`
+        var retained = [];
+        function build(n) {
+          var a = '', b = '';
+          for (var i = 0; i < n; i++) {
+            a += 'x';
+            b = 'y' + b;
+          }
+          retained.push(a, b);
+        }
+        function read() { return retained.join(''); }
+      `);
+      const before = engine.resourceUsage().heapBytes;
+      // Reading the strings can flatten them. Measure the guest heap first.
+      for (let i = 0; i < 60; i++) engine.callFunction('build', [10_000]);
+      const growth = engine.resourceUsage().heapBytes - before;
+      // Allow collection timing to vary. v0.0.48 used over 80 MiB here.
+      expect(growth).toBeLessThan(48 * 1024 * 1024);
+      const pair = 'x'.repeat(10_000) + 'y'.repeat(10_000);
+      expect(engine.callFunction('read', [])).toBe(pair.repeat(60));
+    } finally {
+      engine.dispose();
+      engine.free();
+    }
+  });
+
+  it('leaves a single Symbol intact when sorting in app logic', async () => {
+    const adapter = await ZippWasmAdapter.create();
+    try {
+      await adapter.initializeScript(`
+        function single() {
+          const value = Symbol('only');
+          return [value].sort()[0] === value && [value].toSorted()[0] === value;
+        }
+      `);
+      expect(adapter.callFunction('single', [])).toBe(true);
+    } finally {
+      adapter.dispose();
+    }
+  });
+
   it('accounts for an initialized engine disposal exactly once', async () => {
     const before = zippInstanceUsage();
     const adapter = await ZippWasmAdapter.create();
