@@ -335,6 +335,143 @@ describe('ZIPP Runtime Extensions — signature sniffing & bundle format', () =>
   });
 });
 
+describe('Signed website runtime updates', () => {
+  const origin = 'https://softn.test';
+  const runtimeUrl = '/shared/container-runtime/012345abcdef/';
+  const key = makeEd25519KeyPair('site-release');
+  const pin = { ...makeStagedEntry('zipp-flash'), licenseVersion: '1.1', licenseSha256: 'a'.repeat(64) };
+  const dotnet = { ...makeStagedEntry('zipp-dotnet'), licenseVersion: pin.licenseVersion, licenseSha256: pin.licenseSha256 };
+  const adapter = 'export function createRuntimeAdapter() {}';
+  const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
+  const manifest = JSON.stringify({
+    manifestSchemaVersion: 1, runtimeId: 'zipp-flash', runtimeVersion: '0.1.1',
+    adapterApiVersion: 1, entry: pin.entry,
+    files: [{ path: pin.entry, bytes: adapter.length, sha256: hash(adapter) }],
+  });
+  const pinned = {
+    catalogueSchemaVersion: 1, repository: 'https://github.com/f2i-com/zipp-extensions', license: pin.license,
+    updatePolicy: { minSequence: 5, trustedKeys: [key.publicKey], revokedKeyIds: [] },
+    runtimes: { 'zipp-flash': pin, 'zipp-dotnet': dotnet },
+  };
+  function signed(sequence = 6, revokedReleases: unknown[] = []) {
+    const update = { ...pin, version: '0.1.1', basePath: 'zipp-flash/0.1.1/', tag: 'flash-v0.1.1',
+      manifestSha256: hash(manifest), archiveSha256: 'd'.repeat(64) };
+    const registryPayload = JSON.stringify({
+      schemaVersion: 1, sequence, repository: pinned.repository, license: pinned.license, revokedReleases,
+      runtimes: {
+        'zipp-flash': { ...update, signatureKeyId: key.publicKey.keyId },
+        'zipp-dotnet': { ...dotnet, signatureKeyId: key.publicKey.keyId },
+      },
+    });
+    const bytes = Buffer.from(registryPayload);
+    const registrySha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+    return {
+      catalogueSchemaVersion: 1, repository: pinned.repository, license: pinned.license, registrySequence: sequence,
+      registryPayload, registrySha256, runtimes: { 'zipp-flash': update },
+      registrySignature: {
+        formatVersion: 1, algorithm: 'Ed25519', encoding: 'base64url-nopad', keyId: key.publicKey.keyId,
+        signature: crypto.sign(null, bytes, key.privateKey).toString('base64url'), payloadSha256: registrySha256,
+      },
+    };
+  }
+  function host(updates: unknown, baseline: unknown = pinned, assets: Partial<Record<'manifest' | 'adapter', string | null>> = {}) {
+    const requests: string[] = [];
+    const registry = new ExtensionRuntimeRegistry({
+      runtimeUrl, allowedOrigin: origin, fetch: async (input, init) => {
+        requests.push(String(input));
+        if (String(input).startsWith(origin + '/zipp-updates/zipp-flash/0.1.1/')) {
+          if (init?.cache !== 'force-cache' || init.redirect !== 'error' || !init.signal) throw new Error('Expected bounded check.');
+          const path = String(input).endsWith('/runtime-manifest.json') ? 'manifest' : 'adapter';
+          const value = { manifest, adapter, ...assets }[path];
+          return value === null ? new Response(null, { status: 404 }) : new Response(value);
+        }
+        const installed = String(input) === origin + '/zipp-updates/catalogue.json';
+        if (installed && init?.cache !== 'no-store') throw new Error('Cached update index');
+        return new Response(JSON.stringify(installed ? updates : baseline));
+      },
+    });
+    return { registry, requests };
+  }
+
+  it('resolves a signed update alongside shipped exact versions without changing host privileges', async () => {
+    const overlay = signed();
+    overlay.runtimes['zipp-flash'].capabilities = { supported: ['camera'], defaultGranted: [] };
+    const { registry, requests } = host(overlay);
+    await registry.listInstalled();
+    expect(requests.length).toBe(2);
+    const [latest, exact] = await Promise.all([registry.resolve('zipp-flash'), registry.resolve('zipp-flash', '0.1.1')]);
+    expect(exact.baseUrl).toEqual(latest.baseUrl);
+    expect(latest.baseUrl).toBe(origin + '/zipp-updates/zipp-flash/0.1.1/');
+    expect(latest.entry.capabilities.supported).toEqual(['storage', 'net']);
+    expect((await registry.resolve('zipp-flash', '0.1.0')).baseUrl).toBe(origin + runtimeUrl + 'extensions/' + pin.basePath);
+    expect((await registry.resolve('zipp-dotnet')).baseUrl).toBe(origin + runtimeUrl + 'extensions/zipp-dotnet/0.1.0/');
+    expect(requests).toEqual([origin + runtimeUrl + 'extensions/catalogue.json', origin + '/zipp-updates/catalogue.json',
+      latest.baseUrl + 'runtime-manifest.json', latest.baseUrl + pin.entry]);
+    registry.invalidateCatalogue();
+    await registry.listInstalled();
+    expect(requests.length).toBe(6);
+  });
+
+  it('keeps signed revocations when an unrelated overlay is stale, incomplete or malformed', async () => {
+    const revoked = signed(6, [{ runtimeId: 'zipp-dotnet', version: dotnet.version }]);
+    for (const invalid of [
+      { ...revoked, runtimes: null }, { ...revoked, registrySequence: 5 },
+      { ...revoked, runtimes: { ...revoked.runtimes, 'zipp-unknown': null } },
+      { ...revoked, runtimes: { 'zipp-flash': { ...pin, version: '0.0.9' } } },
+    ]) {
+      const { registry } = host(invalid);
+      expect((await registry.resolve('zipp-flash')).entry.version).toBe(pin.version);
+      await expect(registry.resolve('zipp-dotnet', dotnet.version)).rejects.toMatchObject({ code: 'not-installed' });
+      expect((await registry.listInstalled()).map(r => r.runtimeId)).toEqual(['zipp-flash']);
+    }
+    const unsigned = host({ ...revoked, registrySignature: null });
+    expect((await unsigned.registry.resolve('zipp-dotnet')).entry.version).toBe(dotnet.version);
+  });
+
+  it('keeps unrelated updates when a new deployment already ships an identical release', async () => {
+    const overlay = signed();
+    const combined = { ...overlay, runtimes: { ...overlay.runtimes, 'zipp-dotnet': dotnet } };
+    const { registry } = host(combined);
+    expect((await registry.resolve('zipp-flash')).entry.version).toBe('0.1.1');
+    expect((await registry.resolve('zipp-dotnet')).baseUrl).toBe(origin + runtimeUrl + 'extensions/' + dotnet.basePath);
+    const conflict = host(combined, { ...pinned, runtimes: { ...pinned.runtimes,
+      'zipp-dotnet': { ...dotnet, archiveSha256: '8'.repeat(64) } } });
+    expect((await conflict.registry.resolve('zipp-flash')).entry.version).toBe(pin.version);
+  });
+
+  it('preflights the selected manifest and adapter and only falls back for unpinned, unrevoked apps', async () => {
+    for (const assets of [{ manifest: null }, { manifest: manifest + ' ' }, { adapter: null },
+      { adapter: adapter.replace('function', 'FUNCTION') }, { adapter: adapter + ' ' }]) {
+      const { registry, requests } = host(signed(), pinned, assets);
+      expect((await registry.resolve('zipp-flash', pin.version)).entry.version).toBe(pin.version);
+      expect(requests.length).toBe(2);
+      expect((await registry.resolve('zipp-flash')).entry.version).toBe(pin.version);
+      await expect(registry.resolve('zipp-flash', '0.1.1')).rejects.toMatchObject({ code: 'integrity' });
+      await expect(registry.resolve('zipp-flash', '0.1.9')).rejects.toMatchObject({ code: 'version-mismatch' });
+      expect(requests.length).toBe('manifest' in assets ? 3 : 4);
+      const revoked = host(signed(6, [{ runtimeId: 'zipp-flash', version: pin.version }]), pinned, assets);
+      await expect(revoked.registry.resolve('zipp-flash')).rejects.toMatchObject({ code: 'integrity' });
+    }
+  });
+
+  it('falls back on missing or tampered overlays without accepting new paths, stale versions or revoked releases', async () => {
+    const good = signed();
+    const changed = (changes: object) => ({ ...good, runtimes: { 'zipp-flash': { ...good.runtimes['zipp-flash'], ...changes } } });
+    for (const invalid of [
+      null, {}, signed(4), signed(5), signed(6, [{ runtimeId: 'zipp-flash', version: '0.1.1' }]),
+      { ...good, registryPayload: good.registryPayload + ' ' }, { ...good, registrySha256: '0'.repeat(64) },
+      { ...good, registrySignature: { ...good.registrySignature, signature: 'AAAA' } },
+      changed({ manifestSha256: 'f'.repeat(64) }), changed({ archiveSha256: 'e'.repeat(64) }),
+      changed({ basePath: 'elsewhere/' }), changed({ entry: 'alternate.js' }), changed({ signed: false }),
+    ]) {
+      expect((await host(invalid).registry.resolve('zipp-flash')).entry.version).toBe(pin.version);
+    }
+    const { registry, requests } = host(good, { ...pinned, updatePolicy: undefined });
+    expect((await registry.resolve('zipp-flash')).entry.version).toBe(pin.version);
+    expect(requests.length).toBe(1);
+  });
+});
+
 describe('ZIPP Runtime Extensions — licensing, Ed25519 signatures & entitlements', () => {
   it('verifies detached Ed25519 signature over exact raw UTF-8 bytes and rejects altered/revoked', async () => {
     const { publicKey, privateKey } = makeEd25519KeyPair('rel-2026');

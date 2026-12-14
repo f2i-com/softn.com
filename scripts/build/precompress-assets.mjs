@@ -25,7 +25,7 @@ function collect(root) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         // PHP is executed, not served; data/ is the API's own; .vite/ is build metadata.
-        if ((dir === root && (entry.name === 'api' || entry.name === 'data')) || entry.name === '.vite') continue;
+        if ((dir === root && ['api', 'data', 'zipp-updates'].includes(entry.name)) || entry.name === '.vite') continue;
         visit(full);
         continue;
       }

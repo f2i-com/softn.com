@@ -98,6 +98,15 @@ if ($real !== false && $rootReal !== false && (str_starts_with("$real/", "$rootR
 if ($real !== false && $rootReal !== false && ($real === $rootReal || str_starts_with($real, "$rootReal/"))) {
     if (is_file($real)) {
         $ext = strtolower(pathinfo($real, PATHINFO_EXTENSION));
+        // Match the static-only update folder used by Apache and nginx.
+        if (str_starts_with($real, "$rootReal/zipp-updates/")) {
+            if (preg_match('#(?:/config\.json|\.(?:php[0-9]*|phtml|phar|cgi|pl|shtml)(?:[./]|$))#i', $real)) {
+                http_response_code(404);
+                echo 'Not found';
+                return true;
+            }
+            if ($real === "$rootReal/zipp-updates/catalogue.json") header('Cache-Control: no-store');
+        }
         // Every static type the site ships is served from here rather than by
         // the built-in server's own handler, for two reasons: that handler
         // guesses text/plain for types it does not know, and it sends none of

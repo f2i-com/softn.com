@@ -104,7 +104,7 @@ describe('Game Studio startup',()=>{
     const invalid=pack({...base,'game.js':'bad','scene.json':'{}'});
     const root=await ContainerArchive.open({...campaign,'levels/lake.softn':invalid});
     const release=vi.spyOn(BundleArchive.prototype,'release');
-    await expect(openStudioLevel(root,'lake','{}',options)).rejects.toThrow(/Unsupported Studio/);
+    await expect(openStudioLevel(root,'lake','{}',options)).rejects.toThrow('Unsupported Game Studio scene.');
     expect(release).toHaveBeenCalledTimes(1);
     const {archive}=await openStudioLevel(root,'ridge','{}',options);
     expect(release).toHaveBeenCalledTimes(2);

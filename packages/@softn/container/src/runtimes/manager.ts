@@ -474,7 +474,7 @@ export async function mountExtensionRuntimeSession(
       percent: 15,
       detail: runtimeId,
     });
-    const resolved = await registry.resolve(runtimeId);
+    const resolved = await registry.resolve(runtimeId, params.config.runtimeVersion);
     entry = resolved.entry;
     baseUrl = resolved.baseUrl;
     assertOwned('extension resolve');

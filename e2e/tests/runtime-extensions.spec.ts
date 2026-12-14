@@ -8,7 +8,7 @@ test.skip(process.env.SOFTN_E2E_EXTENSIONS !== '1', 'Requires a combined site wi
 function watchPacks(page: Page) {
   const loaded = new Set<string>();
   page.on('request', request => {
-    const runtime = new URL(request.url()).pathname.match(/\/extensions\/(zipp-[a-z]+)\//)?.[1];
+    const runtime = new URL(request.url()).pathname.match(/\/(?:extensions|zipp-updates)\/(zipp-[a-z]+)\//)?.[1];
     if (runtime) loaded.add(runtime);
   });
   return loaded;

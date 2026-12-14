@@ -181,6 +181,19 @@ test('the site is not packaged with a source map or a file that names a path on 
  * is only packaged from a dist built from HEAD: it was named for HEAD,
  * whatever dist/docs/ had been built from.
  */
+test('an alternate build can be packaged without writing to an active deployment',t=>{
+  const {dist,root,packSite}=siteCheckout(t);
+  const candidate=path.join(root,'candidate');
+  fs.cpSync(dist,candidate,{recursive:true});
+  fs.writeFileSync(path.join(dist,'README.md'),'live site');
+  const built=packSite('--dist',candidate);
+  assert.equal(built.status,0,built.stderr);
+  assert.equal(fs.readFileSync(path.join(dist,'README.md'),'utf8'),'live site');
+  assert.ok(fs.existsSync(path.join(candidate,'README.md')));
+  assert.notEqual(packSite('--dist').status,0);
+  assert.notEqual(packSite('--dist',root).status,0);
+});
+
 test('the documentation is packaged only from a dist built from HEAD, and named for it',t=>{
   const site=siteCheckout(t,{'docs/index.html':Buffer.from('<!doctype html><title>Docs</title>')});
   const packed=site.packDocs();
@@ -353,6 +366,8 @@ test("the API directory's own files are never served by either host", () => {
   const api = new RegExp(rules[at].split(' ')[1]);
   for (const path of PRIVATE_PATHS) assert.ok(api.test(path), `Apache hands "${path}" to the API script`);
   assert.ok(apache.includes('RewriteRule ^data(?:/|$) - [R=404,L]'));
+  assert.ok(apache.includes('Header set Cache-Control "no-store" "expr=%{REQUEST_URI} == \'/zipp-updates/catalogue.json\'"'));
+  assert.ok(apache.includes('RewriteRule ^zipp-updates/.*\\.(?:php'));
   // The directory on its own: lib/ is forbidden, .md refused, data/ denied.
   // All but the docs: a per-directory rewrite runs after a refusal, so one that
   // took in README.md made the API's own route a 403 on Apache.
@@ -369,6 +384,8 @@ test("the API directory's own files are never served by either host", () => {
   assert.ok(location[1].includes('fastcgi_param SCRIPT_FILENAME $document_root/api/index.php;'));
   assert.ok(!/try_files|alias|root /.test(location[1]), 'the /api location serves no file');
   const nginxApi = /^\/api(\/|$)/;
+  assert.ok(nginx.includes('location ~* ^/zipp-updates/.*\\.(?:php'));
+  assert.match(nginx, /zipp-updates\/catalogue\\\.json\$\s+"no-store"/);
   for (const path of PRIVATE_PATHS) assert.ok(nginxApi.test(`/${path}`), `nginx hands "/${path}" to the API script`);
   // ^~ is the refusal. nginx prefers a regular expression to a plain prefix, so
   // without it the rule for ordinary files served /data/config.json. server-rules
@@ -382,7 +399,7 @@ test("the API directory's own files are never served by either host", () => {
   assert.ok(nginx.indexOf('location ~ ^/api(/|$)') < dotRule, 'the API before the refusals');
   assert.ok(dotRule < nginx.indexOf('location ~ ^/play/'), 'dot files before the first rule that serves one');
   // The CLI helpers refuse HTTP themselves.
-  for (const helper of ['backup.php', 'seed-folder.php']) {
+  for (const helper of ['backup.php', 'seed-folder.php', 'update-zipp.php']) {
     const source = fs.readFileSync(new URL(`../../apps/softn-api/${helper}`, import.meta.url), 'utf8');
     assert.match(source, /PHP_SAPI !== 'cli'/, `${helper} refuses to run over HTTP`);
   }

@@ -247,6 +247,12 @@ export interface StagedRuntimeEntry {
 
 export interface ExtensionCatalogue {
   catalogueSchemaVersion: 1;
+  /** Only a signed, site-staged catalogue opts in to operator-installed updates. */
+  updatePolicy?: {
+    minSequence: number;
+    trustedKeys: TrustedEd25519Key[];
+    revokedKeyIds: string[];
+  };
   generatedAt: string;
   repository: string;
   license: ExtensionLicenseIdentifier;
@@ -455,7 +461,7 @@ export interface ExtensionHostOptions {
   rejectBlocked?: boolean;
   /** Optional custom registry instance (useful for FormLogic/OAIY shared registries and tests). */
   registry?: {
-    resolve(id: ExtensionRuntimeId): Promise<{ entry: StagedRuntimeEntry; baseUrl: string }>;
+    resolve(id: ExtensionRuntimeId, requestedVersion?: string): Promise<{ entry: StagedRuntimeEntry; baseUrl: string }>;
     loadAdapter(id: ExtensionRuntimeId): Promise<{ adapter: RuntimeAdapter; entry: StagedRuntimeEntry; baseUrl: string }>;
     loadAdapterFromResolved?(resolved: { entry: StagedRuntimeEntry; baseUrl: string }): Promise<{ adapter: RuntimeAdapter; entry: StagedRuntimeEntry; baseUrl: string }>;
   };

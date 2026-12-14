@@ -172,6 +172,13 @@ SoftN containers can optionally mount signed compiled WebAssembly runtime extens
 
 ---
 
+### Updating a deployed website
+
+Extended sites include an optional [PHP updater for signed ZIPP packs](docs/engineering/ZIPP_UPDATER.md).
+From the deployed site root, run `php api/update-zipp.php --check` to see available versions.
+Run `php api/update-zipp.php --apply` to verify and install them. You can schedule this command with cron.
+For reproducible builds, [refresh the repository's extension pins](docs/engineering/ZIPP_EXTENSIONS.md#refreshing-the-source-repository) separately.
+
 ### Flash Studio and MQVB in Builder and Agent
 
 Choose **Builder → New → Visual designers** or start from the Agent dashboard.

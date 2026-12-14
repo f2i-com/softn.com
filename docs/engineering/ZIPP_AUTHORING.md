@@ -74,4 +74,4 @@ npx playwright test --config e2e/playwright.config.ts --project=chromium --worke
 node scripts/checks/zipp-adapters-browser.mjs
 ```
 
-The visual tests use real editors, compilers and player packs. Only the model responses are scripted. The separate adapter check substitutes local working-tree adapters in its own browser session to test pending fixes without modifying signed files.
+The visual tests use real editors, compilers and player packs. Only the model responses are scripted. The separate adapter check verifies the deployed versions against SoftN's pins. Pass `--working-tree` to test pending adapter changes from sibling repositories in an isolated browser session.

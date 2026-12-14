@@ -1475,8 +1475,8 @@ export async function mountSoftNContainer(
     return sharedExtRegistryPromise;
   };
   const lazySharedExtensionRegistry: NonNullable<ExtensionHostOptions['registry']> = {
-    async resolve(id) {
-      return (await getSharedExtensionRegistry()).resolve(id);
+    async resolve(id, requestedVersion) {
+      return (await getSharedExtensionRegistry()).resolve(id, requestedVersion);
     },
     async loadAdapter(id) {
       return (await getSharedExtensionRegistry()).loadAdapter(id);

@@ -27,7 +27,42 @@ The combined site stages signed packs for `npm run dev` and `npm run build:site`
 
 The player asks before running an experimental iOS app, including one inside another app. The host supplies `onRequestExperimental(runtimeId, signal)`. Only an explicit approval applies to that mount. A host setting of `allowExperimental: false` always denies the request.
 
-See [the runtime review and proposed editor interface](ZIPP_AUTHORING.md) for current limitations and the local authoring smoke test.
+See [Flash Studio and MQVB](ZIPP_AUTHORING.md) for the shared editor SDK and authoring smoke tests.
+
+## Keeping a deployment current
+
+The extended website includes an optional [PHP updater](ZIPP_UPDATER.md). Run
+`php api/update-zipp.php --check` from the deployed website root to check GitHub.
+Use `--apply` manually or from a scheduled task to activate verified versions.
+No public request runs the updater. The deployment keeps the original packs for
+bundles that explicitly request those versions. Offline clients may only have
+access to previously cached assets. Keep a current build for offline installs.
+
+## Refreshing the source repository
+
+Start with a current checkout of `f2i-com/zipp-extensions` beside SoftN. From
+the SoftN repository run
+
+```sh
+npm run update:extensions
+npm run update:extensions -- --apply
+npm run sync:extensions
+npm run sync:extensions:check
+```
+
+The first command verifies the registry using the keys already pinned in
+`extensions.lock.json` and shows proposed changes. Supply `--from <directory>`
+to select a different distribution checkout. The apply step verifies every
+pack in a temporary build before replacing the lock. Pass `--offline` to
+use only cached archives. Review and commit the resulting lock and any
+version-specific guides. Run `npm run build:site` for a new deployment.
+Changing a licence, supported format, module, experimental status or adapter
+API requires manual review. Do not edit signed packs or reuse published tags.
+
+If a web root is in service, build in a fresh folder with
+`npm run build:site -- --out-dir .cache/new-site`. Package that build with
+`npm run package:site -- --dist .cache/new-site --tag <release-tag> --with-extensions`.
+Include `--with-editors` if deploying the installed visual editors too.
 
 ## Staging Verified Packs Locally
 

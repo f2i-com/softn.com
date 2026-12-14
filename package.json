@@ -56,6 +56,7 @@
     "fetch:demos": "node scripts/demos/fetch-demos.mjs",
     "install:demos": "node scripts/demos/manage-data.mjs install-demos",
     "fetch:zipp": "node packages/@softn/core/scripts/fetch-zipp-release.mjs",
+    "update:extensions": "node scripts/release/update-extension-pins.mjs",
     "sync:extensions": "node packages/@softn/container/scripts/sync-extension-assets.mjs --profile extended --all --require-signature",
     "sync:extensions:check": "node packages/@softn/container/scripts/sync-extension-assets.mjs --check",
     "sync:extensions:clean": "node packages/@softn/container/scripts/sync-extension-assets.mjs --clean",

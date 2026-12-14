@@ -3,7 +3,7 @@
  * Package `dist/` — the complete static release that `build:site` writes — as
  * one archive ready to upload to a web host, and prove the archive is right.
  *
- *   node scripts/release/package-site.mjs --tag v0.0.1 [--out release] [--allow-dirty] [--development] [--with-editors]
+ *   node scripts/release/package-site.mjs --tag v0.0.1 [--dist dist] [--out release] [--allow-dirty] [--development] [--with-extensions] [--with-editors]
  *
  * The archive is `softn-website-<tag>-zipp-<engine release>.zip`, the engine
  * release taken from BUILD-INFO.json so the name says what is inside. Every
@@ -38,8 +38,6 @@ import { buildMachinePaths } from '../lib/build-paths.mjs';
 import { pathToFileURL } from 'node:url';
 import { repoRoot as root } from '../lib/paths.mjs';
 
-const distDir = path.join(root, 'dist');
-
 // ---------------------------------------------------------------------------
 // Arguments
 // ---------------------------------------------------------------------------
@@ -51,6 +49,12 @@ const opt = (name) => {
 const allowDirty = args.includes('--allow-dirty');
 const development = args.includes('--development');
 const outDir = path.resolve(root, opt('--out') ?? 'release');
+// Build and package a fresh directory while dist/ is serving installed updates.
+if (args.includes('--dist') && (!opt('--dist') || opt('--dist').startsWith('--'))) fail('Expected a build directory after --dist.');
+const distDir = path.resolve(root, opt('--dist') ?? 'dist');
+if (distDir === root || outDir === distDir || outDir.startsWith(distDir + path.sep)) {
+  fail('Choose a site build directory other than the repository root and put the archive outside that build.');
+}
 let tag = opt('--tag');
 if (!tag) {
   // Without --tag, the archive is named for the tag on HEAD, and only that.
@@ -77,6 +81,10 @@ function fail(message) {
 // What is being packaged
 // ---------------------------------------------------------------------------
 const infoPath = path.join(distDir, 'BUILD-INFO.json');
+if (fs.lstatSync(distDir, { throwIfNoEntry: false })?.isSymbolicLink()) fail('Choose the actual site build directory.');
+if (fs.lstatSync(path.join(distDir, FRONT_DOOR), { throwIfNoEntry: false })?.isSymbolicLink()) {
+  fail('Refusing to replace a linked site README.');
+}
 if (!fs.existsSync(path.join(distDir, 'index.html')) || !fs.existsSync(infoPath)) {
   fail('dist/ is missing or incomplete. Run `npm run build:site` first.');
 }
@@ -131,6 +139,9 @@ const EXT_RUNTIME_PATH_RE = /(?:^|\/)container-runtime\/[0-9a-f]{12}\/extensions
 const files = walk(distDir)
   .filter((name) => {
     if (!includeEditors && name.startsWith('editors/')) return false;
+    // Never bundle operator-installed releases or private updater state.
+    if (name.startsWith('zipp-updates/')) return allowSiteExtensions && ['zipp-updates/config.json', 'zipp-updates/catalogue.json'].includes(name);
+    if (name === 'api/update-zipp.php' && !allowSiteExtensions) return false;
     if (name === 'data' || name.startsWith('data/')) return DATA_KEEP.has(name);
     if (name === '.softn-docs-build.json' || name.startsWith('.softn-docs-build.json.')) return false;
     if (name.startsWith('.vite/') || name.includes('/.vite/')) return false;
@@ -166,6 +177,17 @@ if (allowSiteExtensions) {
         });
         if (!res.ok) {
           fail(`Staged extension verification failed for ${relExtDir}:\n- ${res.errors.join('\n- ')}`);
+        }
+        const catalogue = JSON.parse(fs.readFileSync(path.join(distDir, relExtDir, 'catalogue.json'), 'utf8'));
+        if (catalogue.updatePolicy) {
+          const { deploymentUpdateFiles } = await import('../build/site-extensions.mjs');
+          const expected = deploymentUpdateFiles(JSON.parse(fs.readFileSync(lockPath, 'utf8')), catalogue);
+          for (const [name, data] of Object.entries(expected)) {
+            const file = path.join(distDir, 'zipp-updates', name);
+            if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== JSON.stringify(data, null, 2) + '\n') {
+              fail('Rebuild the site before packaging. zipp-updates/' + name + ' is missing or has changed.');
+            }
+          }
         }
       }
     }

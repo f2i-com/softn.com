@@ -8,7 +8,9 @@
  * explicit host-registered adapter factories) are accepted.
  */
 
+import { sha256Hex } from '@softn/bundle-format';
 import { isAllowlistedExtensionRuntime } from './licensing';
+import { verifiedSiteUpdates } from './site-updates';
 import { startModuleWorker } from '../worker-start';
 import {
   ExtensionRuntimeError,
@@ -317,77 +319,135 @@ export class ExtensionRuntimeRegistry {
     return cat;
   }
 
+  private async fetchBytes(url: URL, limit: number, cache: RequestCache, signal?: AbortSignal) {
+    assertSameOrigin(url, this.allowedOrigin);
+    const fetchFn = this.fetchImpl;
+    if (typeof fetchFn !== 'function') return undefined;
+    const resp = await fetchFn(url.href, {
+      credentials: 'same-origin',
+      cache,
+      signal,
+      redirect: 'error',
+    });
+    if (resp.url) {
+      assertSameOrigin(new URL(resp.url), this.allowedOrigin);
+    }
+    if (resp.status === 404) return undefined;
+    if (!resp.ok) {
+      throw new ExtensionRuntimeError(
+        'not-installed',
+        `Failed to fetch extension asset (${resp.status}) at ${url.href}.`
+      );
+    }
+    const contentLen = Number(resp.headers?.get?.('content-length') ?? '0');
+    if (Number.isFinite(contentLen) && contentLen > limit) {
+      throw new ExtensionRuntimeError(
+        'integrity',
+        `${url.pathname} exceeds ${limit} byte safety cap.`
+      );
+    }
+    if (resp.body && typeof resp.body.getReader === 'function') {
+      const reader = resp.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        for (let next = await reader.read(); !next.done; next = await reader.read()) {
+          const value = next.value;
+          if (value) {
+            total += value.byteLength;
+            if (total > limit) {
+              await reader.cancel().catch(() => undefined);
+              throw new ExtensionRuntimeError(
+                'integrity',
+                `${url.pathname} exceeds ${limit} byte safety cap.`
+              );
+            }
+            chunks.push(value);
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      const combined = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) {
+        combined.set(c, off);
+        off += c.byteLength;
+      }
+      return combined;
+    }
+    const bytes = typeof resp.arrayBuffer === 'function'
+      ? new Uint8Array(await resp.arrayBuffer()) : new TextEncoder().encode(await resp.text());
+    if (bytes.byteLength > limit) {
+      throw new ExtensionRuntimeError('integrity', `${url.pathname} exceeds ${limit} byte safety cap.`);
+    }
+    return bytes;
+  }
+
+  private async fetchCatalogue(url: URL, limit: number, signal?: AbortSignal): Promise<unknown> {
+    const bytes = await this.fetchBytes(url, limit, signal ? 'no-store' : 'no-cache', signal);
+    return bytes && JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  }
+
+  // Pair each catalogue with its own baseline. A session being resolved during
+  // invalidateCatalogue() must not mix an old version with the next release.
+  private readonly shipped = new WeakMap<ExtensionCatalogue, ExtensionCatalogue['runtimes']>();
+  private readonly checked = new WeakMap<StagedRuntimeEntry, Promise<boolean>>();
+
+  // Only preflight the selected update. A partial deployment can leave a valid
+  // catalogue pointing to missing files. Check raw bytes before importing JS.
+  private async verifyInstalledUpdate(entry: StagedRuntimeEntry, base: URL): Promise<boolean> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const raw = await this.fetchBytes(new URL('runtime-manifest.json', base), 1024 * 1024, 'force-cache', controller.signal);
+      if (!raw || await sha256Hex(raw) !== entry.manifestSha256) return false;
+      const manifest = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
+      if (manifest?.manifestSchemaVersion !== 1 || manifest.runtimeId !== entry.runtimeId ||
+          manifest.runtimeVersion !== entry.version || manifest.adapterApiVersion !== 1 ||
+          manifest.entry !== entry.entry || !Array.isArray(manifest.files)) return false;
+      const adapters = manifest.files.filter((file: { path: string }) => file?.path === entry.entry);
+      if (adapters.length !== 1) return false;
+      const { bytes, sha256 } = adapters[0];
+      if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > 4 * 1024 * 1024 || !HEX64_RE.test(sha256)) return false;
+      const source = await this.fetchBytes(new URL(entry.entry, base), bytes, 'force-cache', controller.signal);
+      return !!source && source.byteLength === bytes && await sha256Hex(source) === sha256;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async applySiteUpdates(pinned: ExtensionCatalogue, url: URL): Promise<ExtensionCatalogue> {
+    if (!pinned.updatePolicy || !/^https?:$/.test(url.protocol) ||
+        !/^\/shared\/container-runtime\/[a-f0-9]{12}\/extensions\/catalogue\.json$/.test(url.pathname)) return pinned;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    let overlay: unknown;
+    try {
+      overlay = await this.fetchCatalogue(new URL('/zipp-updates/catalogue.json', url), 4 * MAX_CATALOGUE_BYTES, controller.signal);
+    } catch {
+      // Offline, no PHP installation or unreadable update catalogue.
+      return pinned;
+    } finally {
+      clearTimeout(timer);
+    }
+    // The verified fallback can exclude revoked versions, including when the
+    // mutable installation index contains an invalid or out-of-date entry.
+    const updates = await verifiedSiteUpdates(pinned, overlay);
+    if (!updates) return pinned;
+    this.shipped.set(updates.catalogue, updates.fallback);
+    return updates.catalogue;
+  }
+
   /** Lazily fetch and validate the same-origin `extensions/catalogue.json`. Returns `null` on core-only hosts (404). */
   async loadCatalogue(): Promise<ExtensionCatalogue | null> {
     if (!this.cataloguePromise) {
       const pending = (async () => {
         const url = new URL(this.catalogueUrl);
-        assertSameOrigin(url, this.allowedOrigin);
-        const fetchFn = this.fetchImpl;
-        if (typeof fetchFn !== 'function') return null;
-        const resp = await fetchFn(url.href, {
-          credentials: 'same-origin',
-          cache: 'no-cache',
-          redirect: 'error',
-        });
-        if (resp.url) {
-          assertSameOrigin(new URL(resp.url), this.allowedOrigin);
-        }
-        if (resp.status === 404) return null;
-        if (!resp.ok) {
-          throw new ExtensionRuntimeError(
-            'not-installed',
-            `Failed to fetch extensions catalogue (${resp.status}) at ${url.href}.`
-          );
-        }
-        const contentLen = Number(resp.headers?.get?.('content-length') ?? '0');
-        if (Number.isFinite(contentLen) && contentLen > MAX_CATALOGUE_BYTES) {
-          throw new ExtensionRuntimeError(
-            'integrity',
-            `extensions/catalogue.json exceeds ${MAX_CATALOGUE_BYTES} byte safety cap.`
-          );
-        }
-        let rawText: string;
-        if (resp.body && typeof resp.body.getReader === 'function') {
-          const reader = resp.body.getReader();
-          const chunks: Uint8Array[] = [];
-          let total = 0;
-          try {
-            for (let next = await reader.read(); !next.done; next = await reader.read()) {
-              const value = next.value;
-              if (value) {
-                total += value.byteLength;
-                if (total > MAX_CATALOGUE_BYTES) {
-                  await reader.cancel().catch(() => undefined);
-                  throw new ExtensionRuntimeError(
-                    'integrity',
-                    `extensions/catalogue.json exceeds ${MAX_CATALOGUE_BYTES} byte safety cap.`
-                  );
-                }
-                chunks.push(value);
-              }
-            }
-          } finally {
-            reader.releaseLock();
-          }
-          const combined = new Uint8Array(total);
-          let off = 0;
-          for (const c of chunks) {
-            combined.set(c, off);
-            off += c.byteLength;
-          }
-          rawText = new TextDecoder('utf-8', { fatal: true }).decode(combined);
-        } else {
-          rawText = await resp.text();
-          if (new TextEncoder().encode(rawText).byteLength > MAX_CATALOGUE_BYTES) {
-            throw new ExtensionRuntimeError(
-              'integrity',
-              `extensions/catalogue.json exceeds ${MAX_CATALOGUE_BYTES} byte safety cap.`
-            );
-          }
-        }
-        const json = JSON.parse(rawText) as unknown;
-        return this.validateCatalogue(json);
+        const raw = await this.fetchCatalogue(url, MAX_CATALOGUE_BYTES);
+        return raw === undefined ? null : this.applySiteUpdates(this.validateCatalogue(raw), url);
       })().catch((err) => {
         if (this.cataloguePromise === pending) {
           this.cataloguePromise = null;
@@ -415,7 +475,7 @@ export class ExtensionRuntimeRegistry {
   }
 
   /** Resolve a single allowlisted runtime entry and its verified same-origin base URL. */
-  async resolve(id: ExtensionRuntimeId): Promise<{ entry: StagedRuntimeEntry; baseUrl: string }> {
+  async resolve(id: ExtensionRuntimeId, requestedVersion?: string): Promise<{ entry: StagedRuntimeEntry; baseUrl: string }> {
     if (!isAllowlistedExtensionRuntime(id)) {
       throw new ExtensionRuntimeError(
         'unsupported-format',
@@ -426,7 +486,9 @@ export class ExtensionRuntimeRegistry {
     if (local) return local;
 
     const cat = await this.loadCatalogue();
-    const entry = cat?.runtimes?.[id];
+    const shipped = cat && this.shipped.get(cat);
+    const original = shipped?.[id];
+    let entry = original && original.version === requestedVersion ? original : cat?.runtimes?.[id];
     if (!entry) {
       throw new ExtensionRuntimeError(
         'not-installed',
@@ -434,8 +496,21 @@ export class ExtensionRuntimeRegistry {
         { runtimeId: id }
       );
     }
-    const catRoot = new URL('./', this.catalogueUrl).href;
-    const baseUrl = new URL(entry.basePath, catRoot);
+    if (requestedVersion && requestedVersion !== entry.version) {
+      throw new ExtensionRuntimeError('version-mismatch', `Requested ${id} version "${requestedVersion}" is unavailable.`, { runtimeId: id });
+    }
+    if (shipped && original !== entry) {
+      const base = new URL(entry.basePath, new URL('/zipp-updates/', this.catalogueUrl));
+      assertSameOrigin(base, this.allowedOrigin);
+      const check = this.checked.get(entry) ?? this.verifyInstalledUpdate(entry, base);
+      this.checked.set(entry, check);
+      if (await check) return { entry, baseUrl: base.href };
+      if (!original || requestedVersion) {
+        throw new ExtensionRuntimeError('integrity', `Could not verify the installed ${id} version "${entry.version}".`, { runtimeId: id });
+      }
+      entry = original;
+    }
+    const baseUrl = new URL(entry.basePath, this.catalogueUrl);
     assertSameOrigin(baseUrl, this.allowedOrigin);
     return { entry, baseUrl: baseUrl.href };
   }

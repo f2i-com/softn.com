@@ -182,6 +182,13 @@ test('syncExtensions stages signed offline pack atomically, detects tamper, and 
     });
     assert.equal(res.staged.length, 1);
     assert.equal(res.staged[0].signed, true);
+    assert.equal(res.catalogue.updatePolicy, undefined);
+    const pinned = { runtimeId: 'zipp-dotnet', archiveBytes: zip, sumsBytes: sums, signatureEnvelope: sig,
+      trustedKeys: lock.trustedKeys, lockEntry: { ...lock.runtimes['zipp-dotnet'], signatureKeyId: 'test-k1' } };
+    assert.throws(() => verifyAndUnpackLockedPack({
+      ...pinned, lockEntry: { ...pinned.lockEntry, signatureKeyId: 'test-other' },
+    }), /signatureKeyId/);
+    assert.throws(() => verifyAndUnpackLockedPack({ ...pinned, signatureEnvelope: null }), /required but missing/);
     assert.equal(fs.existsSync(path.join(outDir, 'catalogue.json')), true);
     assert.equal(fs.existsSync(path.join(outDir, 'LICENSE-RUNTIMES.txt')), true);
     assert.equal(checkStagedExtensions(outDir, lockPath).ok, true);
@@ -477,6 +484,10 @@ test('syncExtensions stages signed zipp-office & zipp-bi packs (v1.1 licence), r
     });
     assert.equal(res.staged.length, 2);
     assert.equal(checkStagedExtensions(outDir, lockPath).ok, true);
+    assert.throws(() => verifyAndUnpackLockedPack({
+      runtimeId: 'zipp-office', lockEntry: { ...lock.runtimes['zipp-office'], licenseVersion: '9.9' },
+      archiveBytes: officePack.zip, sumsBytes: officeSums, signatureEnvelope: officePack.sig, trustedKeys: lock.trustedKeys,
+    }), /licenseVersion/);
 
     // Forbidden Office/BI sample files inside packs are rejected
     for (const badName of ['sample.xlsx', 'sample.accdb', 'cache.abf', 'report.pbix']) {

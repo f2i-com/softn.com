@@ -47,7 +47,7 @@ import { repoRoot as root } from '../lib/paths.mjs';
 import { npmCommand } from '../lib/npm.mjs';
 import { collectSharedAssets, sharedNameOf } from './shared-assets.mjs';
 import { placeSharedContainerRuntime } from './container-runtime-assets.mjs';
-import { configureSiteExtensions } from './site-extensions.mjs';
+import { configureSiteExtensions, stageSiteUpdates } from './site-extensions.mjs';
 import { stageEditorAssets } from './editor-assets.mjs';
 
 const extendedSite = configureSiteExtensions(process.env, process.argv.slice(2));
@@ -173,6 +173,7 @@ ErrorDocument 404 /index.html
   <FilesMatch "\.(?:html?|json|webmanifest|softn)(?:\.(?:br|gz))?$">
     Header set Cache-Control "no-cache, max-age=0, must-revalidate"
   </FilesMatch>
+  Header set Cache-Control "no-store" "expr=%{REQUEST_URI} == '/zipp-updates/catalogue.json'"
   <FilesMatch "^(?:registerSW|sw|service-worker|coi)\.js(?:\.(?:br|gz))?$">
     Header set Cache-Control "no-cache, max-age=0, must-revalidate"
   </FilesMatch>
@@ -203,6 +204,10 @@ ErrorDocument 404 /index.html
   # The directory's state — its database, every uploaded bundle, the config
   # with the admin key — is never served. The data/.htaccess says so too.
   RewriteRule ^data(?:/|$) - [R=404,L]
+
+  # The operator updates this folder from the CLI. Only static pack files
+  # and the public catalogue may be served from it.
+  RewriteRule ^zipp-updates/.*\.(?:php[0-9]*|phtml|phar|cgi|pl|shtml)(?:[./]|$) - [R=404,L,NC]
 
   # A dot file or a dot folder is nobody's page, and "real files win" below
   # would serve it: .git/config, .env. /.well-known/ stays, for a certificate's
@@ -334,6 +339,7 @@ map $uri $softn_site_page {
 
 map "$sent_http_content_type|$uri" $softn_cache_control {
     default                                                        "public, max-age=3600";
+    ~\|/zipp-updates/catalogue\.json$                              "no-store";
     # Dynamic PHP-FPM routes set their own Cache-Control; empty value suppresses Nginx add_header duplication.
     # Match HTML documents on /play/<slug> rather than static JS/WASM assets under /play/.
     ~\|/(?:api(?:/|$)|apps/?$|publish/?$|app/[^/]+/?$|sitemap-apps\.xml$) "";
@@ -381,6 +387,7 @@ server {
     # for ordinary files below answered /data/config.json, admin key and all.
     location = /data { return 404; }
     location ^~ /data/ { return 404; }
+    location ~* ^/zipp-updates/.*\.(?:php[0-9]*|phtml|phar|cgi|pl|shtml)(?:[./]|$) { return 404; }
 
     # The directory API is PHP: hand /api/ to PHP-FPM. An address there is a
     # route, which serves no file, so it goes ahead of the refusals below.
@@ -926,7 +933,8 @@ async function writeDocumentation() {
 function writeDeploymentFiles() {
   fs.writeFileSync(path.join(outDir, '.htaccess'), APACHE_CONFIG);
   fs.writeFileSync(path.join(outDir, 'nginx.conf.example'), NGINX_CONFIG);
-  fs.writeFileSync(path.join(outDir, 'DEPLOY.md'), DEPLOY_GUIDE);
+  const updates = extendedSite ? '\n\n' + fs.readFileSync(path.join(root, 'docs/engineering/ZIPP_UPDATER.md'), 'utf8') : '';
+  fs.writeFileSync(path.join(outDir, 'DEPLOY.md'), DEPLOY_GUIDE + updates);
 }
 
 function writeBuildInfo() {
@@ -975,7 +983,7 @@ if (withDemos && demosDirArg === null) run(['run', 'fetch:demos']);
 // to exist before any app build starts.
 run(['run', 'build:core']);
 run(['run', 'build:components']);
-run(['run', 'build', '-w', '@softn/container']);
+run(['run', 'build', '-w', '@softn/container'], { SOFTN_SITE_EXTENSION_UPDATES: extendedSite ? '1' : '0' });
 
 // Each build refers to what it emits (its scripts, stylesheets and fonts, the
 // engine, core's workers beside their chunk) in the one folder they are
@@ -1017,6 +1025,10 @@ if (!outputArg) {
   if (fs.existsSync(state) && fs.readdirSync(state).some((name) => !['.htaccess', 'README.txt'].includes(name))) {
     throw new Error('dist/data contains local app data. Build with --out-dir <new-directory> to keep the running site intact.');
   }
+  const installedUpdates = path.join(outDir, 'zipp-updates');
+  if (fs.existsSync(installedUpdates) && fs.readdirSync(installedUpdates).some(name => !['catalogue.json', 'config.json'].includes(name))) {
+    throw new Error('dist/zipp-updates contains installed releases. Build with --out-dir <new-directory> to preserve the running site.');
+  }
   fs.rmSync(outDir, { recursive: true, force: true });
 }
 
@@ -1047,6 +1059,7 @@ for (const app of APPS) {
   // ask. First, while each app's scripts are still its own to read: an app
   // built to keep a folder of its own is refused here.
   const runtime = placeSharedContainerRuntime(outDir, ['', ...[...APPS, PLAY].map((app) => app.into)], SHARED_CONTAINER_RUNTIME);
+  if (extendedSite) stageSiteUpdates(root, outDir, runtime.url);
   // '' is the site's own build, at the root.
   const kept = collectSharedAssets(outDir, ['', ...[...APPS, PLAY].map((app) => app.into)], SHARED_ASSETS);
   if (!kept.names.some((name) => name.startsWith('zipp_wasm_bg-'))) throw new Error('No app shipped the ZIPP engine to share');
@@ -1112,6 +1125,7 @@ function copyDirectoryApi() {
   for (const entry of fs.readdirSync(apiSrc, { withFileTypes: true })) {
     // bench/ holds development benchmarks and their results, not the API.
     if (['test', 'node_modules', 'package.json', 'data', 'bench'].includes(entry.name)) continue;
+    if (!extendedSite && entry.name === 'update-zipp.php') continue;
     const src = path.join(apiSrc, entry.name);
     const dest = path.join(apiDest, entry.name);
     if (entry.isDirectory()) copyDir(src, dest);

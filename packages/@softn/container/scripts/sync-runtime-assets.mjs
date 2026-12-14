@@ -503,12 +503,24 @@ copyFirstExisting(
   VENDOR_DIR,
   'three.js'
 );
-// Imported only after a worker has obtained a WebGPU adapter. Never evaluated in ZIPP.
-copyFirstExisting(
-  [path.join(REPO_ROOT, 'node_modules', 'three', 'build', 'three.webgpu.min.js')],
-  VENDOR_DIR,
-  'three-webgpu.js'
-);
+// The WebGPU host uses Three's shader graph, but never its ScriptableNode
+// JavaScript interpreter. Exclude that compiler from the distributed worker
+// even on a host that permits dynamic code. Keep upstream sources untouched.
+{
+  const source = fs.readFileSync(path.join(REPO_ROOT, 'node_modules', 'three', 'build', 'three.webgpu.js'), 'utf8');
+  const safe = source.replace(
+    'this._method = new Function( ...parametersProps, code );',
+    'throw new Error("ScriptableNode JavaScript is unavailable in the SoftN WebGPU worker.");'
+  );
+  if (/\b(?:new\s+Function|eval)\s*\(/.test(safe)) {
+    throw new Error('Review the Three.js WebGPU build before staging. It still contains a dynamic JavaScript compiler.');
+  }
+  const { code } = esbuildTransformSync(safe, {
+    loader: 'js', format: 'esm', minify: true, target: 'es2022', legalComments: 'inline',
+  });
+  fs.mkdirSync(VENDOR_DIR, { recursive: true });
+  fs.writeFileSync(path.join(VENDOR_DIR, 'three-webgpu.js'), code);
+}
 
 // Stage SoftN's Rust/WASM Container Kernel (`crates/softn-wasm`) into `/runtime/pkg/`
 // so zero-React legacy v1 `.ui` compilation and Rust kernel APIs load lazily on demand.
@@ -617,6 +629,7 @@ if (process.env.SOFTN_WITH_EXTENSIONS === '1' || process.env.SOFTN_EXTENSIONS_PR
     cacheDirs,
     offlineOnly: Boolean(cacheArg),
     requireSignature: process.env.SOFTN_EXTENSIONS_REQUIRE_SIG !== '0',
+    siteUpdates: process.env.SOFTN_SITE_EXTENSION_UPDATES === '1',
   });
   console.log(
     `[container] Staged ${res.staged.length} verified proprietary extension pack(s): ${res.staged

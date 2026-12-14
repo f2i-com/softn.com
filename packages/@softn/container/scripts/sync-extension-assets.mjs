@@ -452,9 +452,12 @@ export function verifyAndUnpackLockedPack({
   }
 
   if (signatureEnvelope) {
+    if (lockEntry.signatureKeyId !== undefined && signatureEnvelope.keyId !== lockEntry.signatureKeyId) {
+      throw new Error(`${runtimeId}: runtime-manifest.sig signing key does not match lock signatureKeyId`);
+    }
     const sigRes = verifyDetachedEd25519(manifestBytes, signatureEnvelope, trustedKeys, revokedKeyIds);
     if (!sigRes.valid) throw new Error(`${runtimeId}: runtime-manifest.sig invalid: ${sigRes.reason}`);
-  } else if (requireSignature) {
+  } else if (requireSignature || lockEntry.signatureKeyId !== undefined) {
     throw new Error(`${runtimeId}: runtime-manifest.sig required but missing`);
   }
 
@@ -463,6 +466,9 @@ export function verifyAndUnpackLockedPack({
   if (manifest.runtimeId !== runtimeId) throw new Error(`${runtimeId}: manifest runtimeId mismatch (${manifest.runtimeId})`);
   if (manifest.runtimeVersion !== lockEntry.version) {
     throw new Error(`${runtimeId}: manifest version ${manifest.runtimeVersion} != lock ${lockEntry.version}`);
+  }
+  if (lockEntry.licenseVersion !== undefined && manifest.licenseVersion !== lockEntry.licenseVersion) {
+    throw new Error(`${runtimeId}: signed manifest licenseVersion does not match lock licenseVersion`);
   }
   if (manifest.adapterApiVersion !== lockEntry.adapterApiVersion || manifest.adapterApiVersion !== 1) {
     throw new Error(`${runtimeId}: adapterApiVersion mismatch (${manifest.adapterApiVersion})`);
@@ -550,6 +556,14 @@ function stageAtomically(destDir, files) {
   }
 }
 
+function siteUpdatePolicy(lock) {
+  return {
+    minSequence: lock.registry.minSequence,
+    trustedKeys: lock.trustedKeys.filter(key => key.purpose === 'release-signing' && key.algorithm === 'Ed25519'),
+    revokedKeyIds: lock.revokedKeyIds ?? [],
+  };
+}
+
 export async function syncExtensions({
   lockPath = DEFAULT_LOCK_PATH,
   outDir = DEFAULT_OUT_DIR,
@@ -559,6 +573,7 @@ export async function syncExtensions({
   runtimeFilter = null,
   includeAll = false,
   requireSignature = false,
+  siteUpdates = false,
   offlineOnly = false,
 } = {}) {
   if (profile === 'core') {
@@ -710,6 +725,7 @@ export async function syncExtensions({
   }
   const catalogue = {
     catalogueSchemaVersion: 1,
+    ...(siteUpdates && enforceSig ? { updatePolicy: siteUpdatePolicy(lock) } : {}),
     generatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
     repository,
     license: PROPRIETARY_LICENSE,
@@ -750,6 +766,9 @@ export function checkStagedExtensions(
   const errors = [];
   const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
   const cat = JSON.parse(fs.readFileSync(catPath, 'utf8'));
+  if (cat.updatePolicy !== undefined && JSON.stringify(cat.updatePolicy) !== JSON.stringify(siteUpdatePolicy(lock))) {
+    errors.push('catalogue update policy does not match the locked registry and release keys');
+  }
   if (cat.license !== PROPRIETARY_LICENSE) {
     errors.push(`catalogue.json license must be ${PROPRIETARY_LICENSE}`);
   }

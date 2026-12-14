@@ -125,10 +125,14 @@ test('project offscreen objects into separate water levels and clip behind a Web
     bundle:true,write:false,platform:'browser',format:'iife',globalName:'wgProbe',
   });
   await page.route('**/reflection-probe.js',route=>route.fulfill({
-    path:fileURLToPath(new URL('../../node_modules/three/build/three.webgpu.min.js',import.meta.url)),
+    path:fileURLToPath(new URL('../../packages/@softn/container/dist/runtime/vendor/three-webgpu.js',import.meta.url)),
     contentType:'text/javascript',
   }));
-  await page.addScriptTag({content:script.outputFiles[0].text});
+  // Exercise the production script policy without an inline script exception.
+  await page.route('**/reflection-test.js',route=>route.fulfill({
+    body:script.outputFiles[0].text,contentType:'text/javascript',
+  }));
+  await page.addScriptTag({url:'/reflection-test.js'});
   const results=await page.evaluate(()=> (window as unknown as {
     wgProbe:typeof import('../helpers/webgpu-reflection-probe')
   }).wgProbe.reflectionPixels(location.origin+'/reflection-probe.js'));

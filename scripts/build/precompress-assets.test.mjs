@@ -74,6 +74,7 @@ test('retains size/type/private-directory exclusions and reuses rejected compres
     // A source map is read by a developer's devtools, never by a visitor's page.
     write('web/assets/index.js.map', source),
     write('api/config.json', source),
+    write('zipp-updates/catalogue.json', source),
     write('data/state.json', source),
   ];
   const accepted = write('exact-minimum.JS', source);

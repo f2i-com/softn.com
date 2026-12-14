@@ -1,9 +1,9 @@
 /**
- * Opt-in development test with sibling zipp-dotnet, zipp-flash and zipp-android
- * checkouts. Run a combined website with signed packs on loopback, then run
+ * Run a combined website with signed packs on loopback, then run
  *   SOFTN_E2E_URL=http://127.0.0.1:1503 node scripts/checks/zipp-adapters-browser.mjs
  *
- * In a fresh Chromium context only, replace each adapter's JS response with
+ * By default test the installed signed releases. With --working-tree and
+ * sibling repositories, in a fresh Chromium context replace adapter JS with
  * its working tree source. All other files (including WASM and workers) come
  * from the site. Nothing is written to the staged packs or the user's profile.
  * Run runtime-extensions.spec.ts separately to check published adapters.
@@ -17,7 +17,10 @@ import { repoRoot } from '../lib/paths.mjs';
 const site = new URL(process.env.SOFTN_E2E_URL || 'http://127.0.0.1:1503');
 assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(site.hostname) && ['http:', 'https:'].includes(site.protocol),
   'Use a local SoftN site for working tree adapter checks');
-const adapterUrl = /\/extensions\/(zipp-(?:android|dotnet|flash))\/[^/]+\/adapters\/softn-adapter\.js$/;
+const adapterUrl = /\/(?:extensions|zipp-updates)\/(zipp-(?:android|dotnet|flash))\/([^/]+)\/adapters\/softn-adapter\.js$/;
+const workingTree = process.argv.includes('--working-tree');
+const lock = JSON.parse(fs.readFileSync(path.join(repoRoot, 'extensions.lock.json'), 'utf8'));
+console.log(workingTree ? 'Using local adapter overrides' : 'Checking deployed adapters against the release pins');
 const browser = await chromium.launch();
 
 try {
@@ -26,12 +29,23 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
-  await page.route(url => url.origin === site.origin && adapterUrl.test(url.pathname), async route => {
-    const id = adapterUrl.exec(new URL(route.request().url()).pathname)[1];
-    const file = path.resolve(repoRoot, '..', id, 'web/adapters/softn-adapter.js');
+  page.on('response', response => {
+    const url = new URL(response.url());
+    const match = adapterUrl.exec(url.pathname);
+    if (!match || url.origin !== site.origin) return;
+    const [, id, version] = match;
+    if (!response.ok() || (!workingTree && version !== lock.runtimes[id].version)) {
+      errors.push('Unexpected adapter response ' + response.status() + ' ' + url.pathname);
+    }
     seen.add(id);
-    await route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(file) });
   });
+  if (workingTree) {
+    await page.route(url => url.origin === site.origin && adapterUrl.test(url.pathname), async route => {
+      const id = adapterUrl.exec(new URL(route.request().url()).pathname)[1];
+      const file = path.resolve(repoRoot, '..', id, 'web/adapters/softn-adapter.js');
+      await route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(file) });
+    });
+  }
 
   // The container uses closed shadow roots. Keep references to the mounted
   // controls and inspect what the Android canvas actually drew after reload.
