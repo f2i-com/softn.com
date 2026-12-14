@@ -78,7 +78,150 @@ function world():GameProject {
   ]};
 }
 
+function skyline(count:number,rows=[0]) {
+  const nodes=rows.flatMap(z=>Array.from({length:count},(_,i)=>
+    makeNode('box','roof-'+z+'-'+i,{position:[21,0,z*10+1]})));
+  return archiveScene({...createProject(),camera,streaming:{cellSize:10,radius:1},nodes});
+}
+
 describe('world cells',()=>{
+  it('spreads reads, object construction and complete cell publication across play frames',async()=>{
+    const {scene,assets}=skyline(40,[-1,0,1]);
+    const read=vi.fn(async(path:string)=>JSON.parse(assets[path]));
+    const game=new Game(scene,{loadWorldCell:read});
+    game.camera.position.x=10;
+    for(let i=0;i<30;i++) {
+      const before=game.worldStats.loaded, reads=read.mock.calls.length;
+      game.step(1/60);
+      await Promise.resolve();
+      const {loaded,objects,pending}=game.worldStats;
+      expect(loaded-before).toBeLessThanOrEqual(1);
+      expect(read.mock.calls.length-reads).toBeLessThanOrEqual(1);
+      expect(objects).toBe(loaded*40);
+      expect(game.objects.size).toBe(objects);
+      expect(loaded+pending).toBe(3);
+      if(i<4)expect(loaded).toBe(0);
+    }
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(game.worldStats).toMatchObject({loaded:3,objects:120,pending:0});
+    game.dispose();
+  });
+  it('reads an oversized cell ahead, caps speculative memory and accelerates cheap objects on demand',async()=>{
+    const {scene,assets}=skyline(512);
+    const read=vi.fn(async(path:string)=>JSON.parse(assets[path]));
+    const game=new Game(scene,{loadWorldCell:read});
+    const clock=vi.spyOn(performance,'now').mockReturnValue(0);
+    try {
+      game.camera.position.x=6;
+      for(let i=0;i<24;i++) {
+        game.step(1/60);
+        await Promise.resolve();
+      }
+      expect(read).toHaveBeenCalledOnce();
+      expect(game.worldStats.loaded).toBe(0);
+      game.camera.position.x=10;
+      for(let i=0;i<12;i++)game.step(1/60);
+      // 128 prepared objects plus 12 slices of 32. Publication gets its
+      // own update even when construction costs less than the time budget.
+      expect(game.worldStats.loaded).toBe(0);
+      game.step(1/60);
+      expect(game.worldStats).toMatchObject({loaded:1,pending:0,objects:512});
+      expect(read).toHaveBeenCalledOnce();
+    } finally {
+      clock.mockRestore();
+      game.dispose();
+    }
+  });
+  it('prefetches a bounded leading edge without exposing it or blocking readiness',async()=>{
+    const {scene,assets}=skyline(64,[-1,0,1]);
+    const read=vi.fn(async(path:string)=>JSON.parse(assets[path]));
+    const game=new Game(scene,{loadWorldCell:read});
+    expect(read).not.toHaveBeenCalled();
+    game.camera.position.x=6;
+    for(let i=0;i<60;i++) {
+      game.updateWorld();
+      await Promise.resolve();
+    }
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls[0][0]).toBe('world/2_0.json');
+    expect(game.worldStats).toMatchObject({loaded:0,pending:0});
+    expect(game.objects.size).toBe(0);
+    game.camera.position.x=10;
+    game.updateWorld();
+    // The first cell is already built. The remaining row can load even
+    // without another update, as needed during startup and manual travel.
+    expect(game.worldStats).toMatchObject({loaded:1,pending:2,objects:64});
+    await game.worldReady();
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(game.worldStats).toMatchObject({loaded:3,pending:0,objects:192});
+    game.dispose();
+  });
+  it('releases partially prepared scenery on a reversal and on disposal',async()=>{
+    const {scene,assets}=skyline(11);
+    const game=new Game(scene,{loadWorldCell:async path=>JSON.parse(assets[path])});
+    const disposed=vi.spyOn(THREE.MeshStandardMaterial.prototype,'dispose');
+    let now=0;
+    const clock=vi.spyOn(performance,'now').mockImplementation(()=>now+=.5);
+    try {
+      for(const x of [6,7]) {
+        game.camera.position.x=x;
+        game.updateWorld();
+        await Promise.resolve();
+        game.updateWorld(); // validate
+        game.updateWorld(); // first construction slice
+        expect(game.objects.size).toBe(0);
+        if(x===6) {
+          game.camera.position.x=2;
+          game.updateWorld();
+        } else game.dispose();
+        expect(disposed).toHaveBeenCalledTimes(4);
+        disposed.mockClear();
+      }
+    } finally {
+      clock.mockRestore();
+      disposed.mockRestore();
+      game.dispose();
+    }
+  });
+  it('cancels a speculative request and ignores its late failure after reentry',async()=>{
+    const {scene,assets}=skyline(3);
+    let reject!:(error:Error)=>void, signal:AbortSignal|undefined;
+    const game=new Game(scene,{loadWorldCell:async(path,_cell,request)=>{
+      if(signal)return JSON.parse(assets[path]);
+      signal=request;
+      return new Promise((_,fail)=>{reject=fail;});
+    }});
+    game.camera.position.x=6;
+    game.updateWorld();
+    await game.worldReady();
+    expect(signal?.aborted).toBe(false);
+    game.camera.position.x=-50;
+    game.updateWorld();
+    expect(signal?.aborted).toBe(true);
+    game.camera.position.x=10;
+    game.updateWorld();
+    reject(new Error('stale'));
+    await game.worldReady();
+    expect(game.worldStats).toMatchObject({loaded:1,pending:0,objects:3,errors:0});
+    game.dispose();
+  });
+  it('validates read-ahead cells and retries a corrupt speculative result on demand',async()=>{
+    const {scene,assets}=skyline(1);
+    const read=vi.fn(async(path:string)=>JSON.parse(assets[path])).mockResolvedValueOnce([sphere('wrong',0)]);
+    const game=new Game(scene,{loadWorldCell:read});
+    game.camera.position.x=6;
+    game.updateWorld();
+    await Promise.resolve();
+    game.updateWorld();
+    expect(game.worldStats.errors).toBe(0);
+    game.camera.position.x=12;
+    game.updateWorld();
+    await game.worldReady();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(game.objects.has('wrong')).toBe(false);
+    expect(game.objects.has('roof-0-0')).toBe(true);
+    game.dispose();
+  });
   it('keeps pinned objects, effects, colliders and pickups active, and releases distant cells after the retention margin',()=>{
     const p=world(), game=new Game(p);
     const first=game.objects.get('origin') as THREE.Mesh;
@@ -95,6 +238,24 @@ describe('world cells',()=>{
     game.camera.position.z=0;
     game.restart();
     expect(game.objects.get('origin')).not.toBe(first);
+    game.dispose();
+  });
+  it('restores the starting cells on a scripted restart without requiring play frames',async()=>{
+    const {scene,assets}=archiveScene(world());
+    const game=new Game(scene,{
+      loadWorldCell:async path=>JSON.parse(assets[path]),
+      start:g=>{g.camera.position.z=0;},
+    });
+    await game.worldReady();
+    game.camera.position.z=95;
+    game.updateWorld();
+    await game.worldReady();
+    expect(game.objects.has('origin')).toBe(false);
+    game.restart();
+    // The debugger can keep the frame loop paused during a restart.
+    await vi.waitFor(()=>expect(game.worldStats).toMatchObject({loaded:2,pending:0}));
+    expect(game.objects.has('origin')).toBe(true);
+    expect(game.objects.has('distant')).toBe(false);
     game.dispose();
   });
   it('loads signed cell paths and ignores stale reads after teleport and disposal',async()=>{

@@ -159,7 +159,12 @@ export class Game extends GameScene {
     this.recordRagdolls();
     this.hooks.start?.(this);
     if (!this.disposed) this.graph.start?.(this);
-    if (!this.disposed) this.updateWorld();
+    if (!this.disposed) {
+      this.updateWorld();
+      // A reset can jump back many cells. Drain the required starting area
+      // for keyboard, touch and scripted restarts, even with a paused debugger.
+      if(this.project.streaming && this.worldStats.pending)void this.worldReady();
+    }
   }
 
   /** Blend a skin between animation (0) and physical bodies (1). Fades use simulation seconds. */

@@ -93,7 +93,7 @@ fn visibility(uv:vec2f)->f32 {
 }`;
 
 export class WebGPUPost {
-  private readonly target:RenderTarget;
+  readonly target:RenderTarget;
   private readonly sampler:GPUSampler;
   private readonly params:GPUBuffer;
   private readonly settings;

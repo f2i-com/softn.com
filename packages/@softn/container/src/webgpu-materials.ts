@@ -180,7 +180,7 @@ export class WebGPUMaterials {
   private entries=new Map<Draw,Adapted>();
   private active:Active[]=[];
   constructor(private g:GPU) {}
-  begin(scene:Three.Scene,hooks?:WebGPUMaterialHooks) {
+  begin(scene:Three.Object3D,hooks?:WebGPUMaterialHooks) {
     let ok=true;
     try {
       // A streamed cell can leave the scene while the other cells still

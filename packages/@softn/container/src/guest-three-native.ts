@@ -1174,10 +1174,11 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
           mistFalloff:lens.mistFalloff, mistDistance:lens.mistDistance, scattering:lens.scattering } : null;
         var skySig = sky ? '|' + sky.preset + '|' + sky.intensity + '|' + sky.rotation + '|' + sky.background : '';
         var fast = !!(obj.userData && obj.userData.softnFast === true);
-        var scSig = bgSig + '|' + fgSig + '|' + bloom + '|' + ao + '|' + mirrors + '|' + fast + skySig;
+        var prepare = !!(obj.userData && obj.userData.softnRetainFrame === true);
+        var scSig = bgSig + '|' + fgSig + '|' + bloom + '|' + ao + '|' + mirrors + '|' + fast + '|' + prepare + skySig;
         if (optics) scSig += '|' + JSON.stringify(optics);
         if (st.sceneSig !== scSig || st.skyData !== (sky && sky.rgbe)) {
-          var scSpec = { bloom: bloom, ao:ao, mirrors:mirrors, lens:optics, fast:fast };
+          var scSpec = { bloom: bloom, ao:ao, mirrors:mirrors, lens:optics, fast:fast, prepare:prepare };
           // Animated focus must not reload a 512 x 256 HDR panorama each frame.
           if (st.skySig !== skySig || st.skyData !== (sky && sky.rgbe)) {
             st.skyData = sky && sky.rgbe;

@@ -2071,6 +2071,10 @@
             },
             {
               "type": "paragraph",
+              "text": "In Cloud Post, hold D to fly towards a dock and press Space over the gold seal. The F3 overlay shows the number of loaded cells. Enable World streaming in Scene settings to load nearby scenery and prepare the next cells as you travel. Mark objects that scripts need throughout the game as Always loaded. WebGPU prepares hidden particle bursts and scenery batches in the background. Re-export older games to include the streaming changes."
+            },
+            {
+              "type": "paragraph",
               "text": "To import an existing scene, choose Import Blender or Import Godot from the project menu. Check the conversion report and compare the animation, materials and gameplay in Play before relying on the export."
             }
           ]

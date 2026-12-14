@@ -656,9 +656,15 @@ If physics dominates, inspect the number of moving bodies and constraint iterati
 
 ### Streaming a world
 
-In **Scene settings → Environment**, enable **World streaming** and choose a cell width from 4 to 512 world units. The world is divided along X and Z. The radius is a count of neighbours in each direction. With a radius of two, the game requests up to a 5 × 5 square of nonempty cells, nearest first, in four concurrent reads. A one-cell retention margin avoids repeatedly loading the same area at a boundary. Set **Stream around** to Camera or Player. If there is no player, the camera supplies the location.
+In **Scene settings → Environment**, enable **World streaming** and choose a cell width from 4 to 512 world units. The world is divided along X and Z. The radius is a count of neighbours in each direction. With a radius of two, the game requests up to a 5 × 5 square of nonempty cells, nearest first, with up to four concurrent reads. A one-cell retention margin avoids repeatedly loading the same area at a boundary. Set **Stream around** to Camera or Player. If there is no player, the camera supplies the location.
 
-The editable document and editor retain the complete layout. In Play and exported games, `scene.json` contains resident nodes and the cell index. The game reads `world/<x>_<z>.json` from its own archive as needed. The first cells load before the first visible frame. Later reads run during play. The archive still contains the full game and downloads as a unit. Splitting cells reduces the live scene, geometry and guest parsing work. The default SDK path for an ordinary in-memory project keeps the source data and creates and releases render objects on demand.
+The editable document and editor retain the complete layout. In Play and exported games, `scene.json` contains resident nodes and the cell index. The game reads `world/<x>_<z>.json` from its own archive as needed. The archive downloads as a unit. Splitting cells reduces the live scene, geometry and guest parsing work. An in-memory SDK project without a cell index keeps synchronous access to its editable nodes.
+
+At startup, the player waits for required cells before drawing. During play the SDK looks one cell beyond the active radius in the direction of travel once the focus crosses the halfway mark. It can read a large cell in advance and prepares up to 128 objects across the approaching edge. These objects stay outside the live scene. Reversing direction or leaving the scene cancels obsolete work. Failed speculative reads can be retried when the cell becomes necessary.
+
+Each ordinary update can start a read, validate a cell, construct a slice of objects or publish a complete cell. Construction yields after 32 objects or about 2 ms, whichever comes first. This is a scheduling target. Parsing, validating, creating an individual mesh and attaching the final cell can take longer. Keep high-detail scenery distributed across cells and allow extra radius for fast travel.
+
+On ZIPP with WebGPU, the renderer also prepares hidden particle bursts and unseen instanced scenery in the background, one draw at a time. Batches with equivalent buffer layouts can reuse compiled shaders. A draw that arrives early can compile on demand. The WebGL 2 fallback continues to work without WebGPU preparation. Re-export existing games to include the new SDK streaming code.
 
 Static scenery can stream, including standard primitives, polygon meshes and static glTFs. Physics bodies, gameplay roles, terrain, navigation nodes, shaders, emitters, animation and collision targets stay loaded. Use **Gameplay → Always loaded** or `node.resident = true` on objects accessed by scripts, especially at startup, or on a large surface that spans many cells. Streaming uses the object's origin. Set the radius to cover the visible distance and likely camera motion. A streamed object's runtime changes disappear when its cell unloads. Look it up again by ID after returning.
 
@@ -671,11 +677,15 @@ project.occlusionCulling = true
 const { game } = mountGame(canvas, project)
 game.camera.position.x = 144
 game.updateWorld()       // automatic inside a normal game step
-await game.worldReady()  // waits for outstanding cell reads
+await game.worldReady()  // waits for required cells to finish loading and attaching
 if (game.worldStats.errors) game.retryWorld()
 ```
 
-When loading a runtime scene in a JavaScript or React host, supply `hooks.loadWorldCell(path, cell)` to read and return an array of game nodes from your asset store. The SDK validates IDs and positions against the index, ignores outdated responses after teleports and ignores responses after disposal. Keep the editable project as the source for further exports. Scripts should use `game.objects` to query live objects because `game.project.nodes` in an exported game contains only the resident definitions.
+For an indexed runtime scene in a JavaScript or React host, supply `hooks.loadWorldCell(path, cell, signal)` to return a promise of game nodes from your asset store. Pass the optional `signal` to `fetch` to cancel obsolete transfers where supported. Two-argument loaders continue to work. The SDK checks IDs and positions against the index and ignores stale results, including after disposal.
+
+`game.worldStats.pending` counts required cells through publication. Neither this count nor `worldReady()` includes speculative work. Use `worldReady()` for explicit loading points such as a teleport. It completes required work without waiting for further game steps, so calling it every frame bypasses the play budget. Check `game.worldStats.errors` after it resolves and call `game.retryWorld()` to retry failed cells.
+
+Keep the editable project as the source for further exports. Scripts should use `game.objects` to query live objects because `game.project.nodes` in an exported game contains only the resident definitions.
 
 ### Automatic level of detail
 

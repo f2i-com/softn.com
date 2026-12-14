@@ -19,6 +19,8 @@ const maxBatch = 64;
 
 class Batch {
   readonly mesh: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  readonly streamed: boolean;
+  private readonly capacity: number;
   private readonly previous: number[];
   private readonly sources: Primitive[] = [];
   private count = 0;
@@ -26,18 +28,26 @@ class Batch {
   private tinted = false;
   private readonly variants:Batch[]=[];
 
-  constructor(source: Primitive, private capacity: number, private live:Set<Batch>) {
+  constructor(source: Primitive, size: number, private live:Set<Batch>) {
+    const guest = typeof __SOFTN_GAME_GUEST__ !== 'undefined' && __SOFTN_GAME_GUEST__;
+    this.streamed = guest && source.userData.softnStreamed === true;
+    // The WebGPU shader declares a matrix array sized for the allocation.
+    // Reuse a small set of sizes while drawing only the occupied slots.
+    this.capacity = this.streamed ? 2 ** Math.ceil(Math.log2(size)) : size;
     // A private copy avoids mutating every instance when a script deforms
     // the first primitive. The editable objects keep their own materials.
     const material = new THREE.MeshStandardMaterial({
       roughness: source.material.roughness, metalness: source.material.metalness, side: THREE.DoubleSide,
     });
-    this.mesh = new THREE.InstancedMesh(source.geometry.clone(), material, capacity);
+    // Cloning a sphere runs its procedural constructor before overwriting
+    // the buffers. The guest only sends attributes, indices and draw state.
+    const geometry = guest ? new THREE.BufferGeometry().copy(source.geometry) : source.geometry.clone();
+    this.mesh = new THREE.InstancedMesh(geometry, material, this.capacity);
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     // Guest-only lookup for native raycast hits. Never serialised to the GPU.
     this.mesh.userData.softnInstanceSources = this.sources;
     this.mesh.matrixAutoUpdate = false;
-    this.previous = new Array<number>(capacity * 13).fill(NaN);
+    this.previous = new Array<number>(this.capacity * 13).fill(NaN);
     live.add(this);
   }
 
@@ -49,6 +59,16 @@ class Batch {
       this.variants[level]=variant;
     }
     return this.variants[level];
+  }
+
+  prepare() {
+    // Only a completely unseen group is eligible. If a lower LOD has
+    // already drawn, avoid uploading its unused full-resolution geometry.
+    if (!this.streamed || this.variants.length || this.mesh.instanceColor) return false;
+    // Bootstrap a full colour buffer while count stays zero. The first
+    // visible pass writes the real colours and matrices into these slots.
+    this.mesh.setColorAt(0, this.mesh.material.color);
+    return true;
   }
 
   add(object: Primitive) {
@@ -203,7 +223,7 @@ export class InstanceBatches {
     }
   }
 
-  begin(scene: THREE.Scene, detail?:DetailLevels) {
+  begin(scene: THREE.Scene, detail?:DetailLevels, prepareStreamed = false) {
     const children = scene.children, list = this.drawList;
     list.length = 0;
     this.stats.instances = this.stats.batches = 0;
@@ -220,7 +240,13 @@ export class InstanceBatches {
         // A player can swim out of a detail band for long enough that the
         // worker would retire its mesh. Keep already uploaded LOD batches
         // attached but invisible until their owning group or cell is disposed.
-        if (!detail || !mesh.instanceColor || typeof __SOFTN_GAME_GUEST__ === 'undefined' || !__SOFTN_GAME_GUEST__) continue;
+        if (typeof __SOFTN_GAME_GUEST__ === 'undefined' || !__SOFTN_GAME_GUEST__ || (!detail && !batch.streamed)) continue;
+        if (!mesh.instanceColor) {
+          // Budget at most one new hidden upload per frame. Once attached
+          // the guest mirror sends deltas only, including with LOD disabled.
+          if (!prepareStreamed || !batch.prepare()) continue;
+          prepareStreamed = false;
+        }
         mesh.visible = false;
       }
       mesh.parent = scene;

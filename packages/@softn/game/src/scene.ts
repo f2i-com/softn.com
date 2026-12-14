@@ -15,7 +15,7 @@ import { ParticleSystem } from './particles';
 import { InstanceBatches } from './instancing';
 import { DetailLevels, type DetailStats } from './detail';
 import { OcclusionCuller, type OcclusionStats } from './occlusion';
-import { splitWorld, WorldStream, type StreamingStats, type WorldLoader } from './streaming';
+import { splitWorld, WorldStream, type CellStage, type StreamingStats, type WorldLoader } from './streaming';
 import { createProject, validateProject } from './project';
 export interface WorldStats extends StreamingStats, DetailStats, OcclusionStats {}
 export type { InstanceStats } from './instancing';
@@ -129,7 +129,7 @@ export function renderGameFrame(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     else if(culler)culler.stats.occluders=culler.stats.occluded=0;
     unbatched=scene.children;
     detail?.begin(scene,camera);
-    batches?.begin(scene,detail);
+    batches?.begin(scene,detail,(renderer as {softnBackend?:string}).softnBackend==='webgpu');
     draw(renderer,scene,camera);
   } finally {
     batches?.end(scene,unbatched);
@@ -306,7 +306,7 @@ export class GameScene {
     if(plan) {
       const player=project.nodes.find(n=>n.role==='player' && !n.hidden);
       this.anchor=project.streaming!.focus==='player' && player ? this.objects.get(player.id) : undefined;
-      this.stream=new WorldStream(plan,nodes=>this.attachCell(nodes),nodes=>this.detachCell(nodes),
+      this.stream=new WorldStream(plan,nodes=>this.prepareCell(nodes),nodes=>this.detachCell(nodes),
         nodes=>{validateProject({...createProject(),nodes});},this.loadWorldCell);
     }
     for (const node of project.nodes) {
@@ -327,16 +327,38 @@ export class GameScene {
     this.updateEffects(0);
   }
 
-  private attachCell(nodes:GameNode[]) {
+  private prepareCell(nodes:GameNode[]):CellStage {
+    const parts:THREE.Object3D[]=[];
+    return {
+      build:limit=>{
+        // Cheap shared primitives can be built in larger runs. Return to
+        // play after roughly 2 ms even when individual meshes are expensive.
+        const end=Math.min(nodes.length,limit);
+        const deadline=limit===Infinity ? Infinity : performance.now()+2;
+        while(parts.length<end) {
+          const object=instantiate(nodes[parts.length],this.onChange,this.primitives);
+          parts.push(object);
+          if(typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__)
+            object.traverse(part=>{part.userData.softnStreamed=true;});
+          if(deadline!==Infinity && performance.now()>=deadline)break;
+        }
+        return parts.length;
+      },
+      discard:()=>{for(const part of parts)releaseObject(part,this.primitives);},
+      attach:()=>this.attachCell(nodes,parts),
+    };
+  }
+
+  private attachCell(nodes:GameNode[],parts:THREE.Object3D[]) {
+    for(let i=0;i<nodes.length;i++) {
+      this.objects.set(nodes[i].id,parts[i]);
+      this.definitions.set(nodes[i].id,nodes[i]);
+    }
+    // Ownership passes to the scene. Rollback must also remove any batch,
+    // detail and occlusion registrations made before a later failure.
+    parts.length=0;
     try {
-      for(const node of nodes) {
-        const object=instantiate(node,this.onChange,this.primitives);
-        if(typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__)
-          object.traverse(part=>{part.userData.softnStreamed=true;});
-        this.objects.set(node.id,object);
-        this.definitions.set(node.id,node);
-        this.scene.add(object);
-      }
+      for(const node of nodes)this.scene.add(this.objects.get(node.id)!);
       if(this.cullPrimitives)this.applySides(nodes,true);
       instanceBatches.get(this.scene)?.add(nodes,this.objects);
       levels.get(this.scene)?.add(nodes,this.objects);

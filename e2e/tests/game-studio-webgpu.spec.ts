@@ -168,6 +168,76 @@ test('WebGPU keeps the transforms and colours of coral moving between detail bat
   expect(rows).toEqual([[4,0,0,0,1],[2,4,2,4,1],[4,0,0,0,1],[2,4,0,0,1]]);
 });
 
+test('WebGPU draws prepared batches even if an async pipeline is late or rejected',async({page})=>{
+  test.skip(!force,'Requires a WebGPU adapter.');
+  await page.route('**/preparation-probe.js',route=>route.fulfill({
+    path:fileURLToPath(new URL('../../packages/@softn/container/dist/runtime/vendor/three-webgpu.js',import.meta.url)),
+    contentType:'text/javascript',
+  }));
+  const runs=await page.evaluate(async url=>{
+    const g=await import(url) as typeof import('three/webgpu');
+    const canvas=new OffscreenCanvas(64,64);
+    const image=new OffscreenCanvas(64,64).getContext('2d',{willReadFrequently:true})!;
+    const renderer=new g.WebGPURenderer({canvas:canvas as unknown as HTMLCanvasElement});
+    await renderer.init();
+    const scene=new g.Scene(),camera=new g.OrthographicCamera(-1,1,1,-1,.1,10);
+    camera.position.z=3;
+    const geo=new g.BoxGeometry(),mat=new g.MeshStandardMaterial();
+    scene.add(new g.AmbientLight(0xffffff,3));
+    const device=(renderer.backend as unknown as {device:GPUDevice}).device;
+    const sync=device.createRenderPipeline.bind(device);
+    const asyncPipeline=device.createRenderPipelineAsync.bind(device);
+    const result=[];
+    try {
+      renderer.render(scene,camera);
+      for(const [index,mode] of ['ready','late','rejected'].entries()){
+        const mesh=new g.InstancedMesh(geo,mat,4<<index);
+        mesh.visible=false;
+        mesh.count=0;
+        mesh.setColorAt(0,new g.Color('red'));
+        scene.add(mesh);
+        let requests=0,drawCompiles=0,release!:()=>void;
+        const gate=new Promise<void>(done=>{release=done;});
+        device.createRenderPipelineAsync=async desc=>{
+          requests++;
+          if(mode==='rejected')throw new Error('No asynchronous pipeline');
+          if(mode==='late')await gate;
+          return asyncPipeline(desc);
+        };
+        device.createRenderPipeline=desc=>{drawCompiles++;return sync(desc);};
+        const staged=renderer as typeof renderer & {
+          softnPrepareObject(obj:typeof mesh,sc:typeof scene,cam:typeof camera):Promise<void>
+        };
+        const prepared=staged.softnPrepareObject(mesh,scene,camera).then(()=>true,()=>false);
+        if(mode!=='late')await prepared;
+        mesh.visible=true;
+        mesh.count=1;
+        mesh.setColorAt(0,new g.Color('lime'));
+        mesh.instanceColor!.needsUpdate=true;
+        const draw=()=>{
+          renderer.render(scene,camera);
+          const frame=canvas.transferToImageBitmap();
+          image.drawImage(frame,0,0);
+          frame.close();
+          const [r,green,b]=image.getImageData(32,32,1,1).data;
+          return green>140 && r<10 && b<10;
+        };
+        const first=draw();
+        release();
+        result.push([requests,await prepared,first,draw(),drawCompiles]);
+        scene.remove(mesh);
+        mesh.dispose();
+      }
+      return result;
+    } finally {
+      device.createRenderPipeline=sync;
+      device.createRenderPipelineAsync=asyncPipeline;
+      geo.dispose();mat.dispose();renderer.dispose();
+    }
+  },new URL('/preparation-probe.js',page.url()).href);
+  expect(runs).toEqual([[1,true,true,true,0],[1,true,true,true,1],[1,false,true,true,1]]);
+});
+
 test('project offscreen objects into separate water levels and clip behind a WebGPU mirror',async({page})=>{
   test.skip(!force,'Requires a WebGPU adapter.');
   const script=await build({

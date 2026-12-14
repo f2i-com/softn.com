@@ -2,6 +2,7 @@ import type { Camera, Scene, WebGLRenderer } from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
 import { StudioSky } from './studio-sky';
 import { WebGPUMaterials } from './webgpu-materials';
+import { WebGPUPreparation } from './webgpu-preparation';
 import { WebGPUPost } from './webgpu-post';
 import { WebGPUViews } from './webgpu-reflections';
 import { WebGPUPhysics } from './webgpu-physics';
@@ -40,6 +41,7 @@ export async function prepareStudioGPU(url:string,post:boolean):Promise<StudioGP
 export class StudioGPU {
   private readonly materials:WebGPUMaterials;
   private readonly views:WebGPUViews;
+  private readonly preparation:WebGPUPreparation;
   private readonly physics:WebGPUPhysics;
   private readonly sky:StudioSky;
   private post?:WebGPUPost;
@@ -56,6 +58,7 @@ export class StudioGPU {
     private device:GPUDevice,private context:GPUCanvasContext,readonly software:boolean) {
     this.materials=new WebGPUMaterials(kit);
     this.views=new WebGPUViews(kit);
+    this.preparation=new WebGPUPreparation(renderer,this.materials);
     this.physics=new WebGPUPhysics(kit,renderer,device);
     this.sky=new StudioSky(kit as unknown as typeof import('three'),bytes=>this.reserve?.('studio-sky',bytes)??true);
     renderer.onDeviceLost=()=>this.fail('WebGPU device lost');
@@ -102,10 +105,12 @@ export class StudioGPU {
         }
       }
       this.views.capture(this.renderer,scene,camera);
-      if(lens || scene.userData.softnBloom || scene.userData.softnOcclusion) {
+      const composite=lens || scene.userData.softnBloom || scene.userData.softnOcclusion;
+      if(composite) {
         this.post??=new WebGPUPost(this.kit,this.device,this.context);
         this.post.render(this.renderer,scene,camera,reserve);
       } else this.renderer.render(scene,camera);
+      this.preparation.schedule(scene,camera,composite ? this.post?.target : undefined);
     } finally {
       this.physics.end();
       this.materials.end();
@@ -124,6 +129,7 @@ export class StudioGPU {
     this.onFailure=undefined;
     this.device.removeEventListener('uncapturederror',this.error);
     try {
+      this.preparation.dispose();
       this.post?.dispose();
       this.views.dispose();
       this.physics.dispose();

@@ -527,7 +527,7 @@ copyFirstExisting(
     let body = text.slice(start, end);
     for (const [from, to] of changes) {
       if (start < 0 || end < 0 || !body.includes(from) || body.indexOf(from) !== body.lastIndexOf(from)) {
-        throw new Error('Review the Three.js WebGPU instancing workaround before staging: ' + signature + ' ' + from);
+        throw new Error('Review the Three.js WebGPU renderer workaround before staging: ' + signature + ' ' + from);
       }
       body = body.replace(from, to);
     }
@@ -542,7 +542,74 @@ copyFirstExisting(
   const staged = patchClass(instances, 'class RenderObject {', [
     ['if ( object.count > 1 )', 'if ( object.isInstancedMesh || object.count > 1 )'],
   ]);
-  const { code } = esbuildTransformSync(staged, {
+  // Give equivalent per-instance uniform buffers the same WGSL source across
+  // cells. The uniform name is scoped to one program. RenderObject still keys
+  // the bindings by mesh UUID, so transforms and colours remain independent.
+  const wgsl = patchClass(staged, 'class WGSLNodeBuilder extends NodeBuilder {', [
+    ['NodeBuffer_${ node.id }.${name}', 'NodeBuffer_${ name }.${name}'],
+    ["'NodeBuffer_' + bufferNode.id", "'NodeBuffer_' + uniform.name"],
+  ]);
+  // r170 compileAsync walks an entire scene and changes the active render
+  // list. Reuse its single-object path with the last real pass's lights and
+  // framebuffer. Never render a hidden object just to compile its shaders.
+  const prepare = patchClass(wgsl, 'class Renderer {', [
+    ['_createObjectPipeline( object, material, scene, camera, lightsNode, passId ) {', `
+  async softnPrepareObject( object, scene, camera, target ) {
+    if ( ! this._initialized || this._isDeviceLost ) return;
+    const previous = this._currentRenderContext;
+    const pending = this._compilationPromises;
+    const output = this.getRenderTarget();
+    const promises = [];
+    try {
+      this.setRenderTarget( target || this._getFrameBufferTarget() );
+      const context = this._renderContexts.get( scene, camera, this._renderTarget );
+      if ( ! context.clippingContext ) return;
+      this._currentRenderContext = context;
+      this._compilationPromises = promises;
+      const lights = this._renderLists.get( scene, camera ).lightsNode;
+      this._createObjectPipeline( object, object.material, scene, camera, lights, null );
+    } finally {
+      this._currentRenderContext = previous;
+      this._compilationPromises = pending;
+      this.setRenderTarget( output );
+    }
+    await Promise.all( promises );
+  }
+
+  _createObjectPipeline( object, material, scene, camera, lightsNode, passId ) {`],
+  ]);
+  // The stock async pipeline path assumes no render until compileAsync
+  // resolves. Gameplay continues here. If a draw wins the race or the driver
+  // rejects async compilation, use the normal synchronous path on first use.
+  const pipelines = patchClass(prepare, 'class WebGPUPipelineUtils {', [
+    [`const p = new Promise( ( resolve /*, reject*/ ) => {
+
+				device.createRenderPipelineAsync( pipelineDescriptor ).then( pipeline => {
+
+					pipelineData.pipeline = pipeline;
+					resolve();
+
+				} );
+
+			} );`, `pipelineData.pendingDescriptor = pipelineDescriptor;
+      const p = device.createRenderPipelineAsync( pipelineDescriptor ).then( pipeline => {
+        if ( pipelineData.pendingDescriptor === pipelineDescriptor ) {
+          pipelineData.pipeline = pipeline;
+          pipelineData.pendingDescriptor = null;
+        }
+      } );`],
+  ]);
+  const ready = patchClass(pipelines, 'class WebGPUBackend extends Backend {', [
+    [`const pipelineGPU = this.get( pipeline ).pipeline;
+		const currentSets = renderContextData.currentSets;`, `const data = this.get( pipeline );
+    if ( data.pendingDescriptor ) {
+      data.pipeline = this.device.createRenderPipeline( data.pendingDescriptor );
+      data.pendingDescriptor = null;
+    }
+    const pipelineGPU = data.pipeline;
+    const currentSets = renderContextData.currentSets;`],
+  ]);
+  const { code } = esbuildTransformSync(ready, {
     loader: 'js', format: 'esm', minify: true, target: 'es2022', legalComments: 'inline',
   });
   fs.mkdirSync(VENDOR_DIR, { recursive: true });

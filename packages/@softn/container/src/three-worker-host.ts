@@ -707,6 +707,7 @@ export class ThreeWorkerHost {
             const spec = (op[2] ?? {}) as Record<string, unknown>;
             if (sc && sc.isScene) {
               sc.userData.softnFast=spec.fast===true;
+              sc.userData.softnPrepare=spec.prepare===true;
               if (typeof spec.ao === 'number' && Number.isFinite(spec.ao)) sc.userData.softnOcclusion=Math.min(2,Math.max(0,spec.ao));
               if (Number.isInteger(spec.mirrors)) sc.userData.softnReflectionPlanes=spec.mirrors;
               if ('sky' in spec) {

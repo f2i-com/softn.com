@@ -10,14 +10,65 @@ const level = (count=6) => ({
   })),
 });
 
-function draw(game:GameScene) {
+function draw(game:GameScene,softnBackend?:string) {
   let children:THREE.Object3D[]=[];
-  const renderer={render(scene:THREE.Scene){ children=scene.children.slice(); }} as unknown as THREE.WebGLRenderer;
+  const renderer={softnBackend, render(scene:THREE.Scene){ children=scene.children.slice(); }} as unknown as THREE.WebGLRenderer;
   renderGameFrame(renderer,game.scene,game.camera);
   return children.filter((o):o is THREE.Mesh=>o instanceof THREE.Mesh);
 }
 
 describe('automatic GPU instancing',()=>{
+  it('prepares one culled cell batch per guest draw and reuses its buffers at the real count',()=>{
+    vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
+    const project=level(12);
+    project.nodes.forEach((node,i)=>{node.position=[i<5 ? 12+i : 19+i,0,-9];});
+    const game=new Game({...project,sun:0,autoLOD:false,streaming:{cellSize:12,radius:2},
+      camera:{position:[0,0,0],target:[0,0,-1],fov:48}});
+    const pass=()=>draw(game,'webgpu') as THREE.InstancedMesh[];
+    try {
+      expect(draw(game,'webgl')).toHaveLength(0);
+      const [warm,...others]=pass();
+      expect(others).toHaveLength(0);
+      expect(warm.visible).toBe(false);
+      expect(warm.count).toBe(0);
+      expect(warm.userData.softnInstanceSources).toHaveLength(0);
+      const matrix=warm.instanceMatrix, colour=warm.instanceColor!;
+      expect(matrix.count).toBe(8);
+      expect(colour.count).toBe(8);
+      const versions=[matrix.version,colour.version];
+      const [,next]=pass();
+      expect(next.instanceMatrix.count).toBe(8);
+      expect(next.visible).toBe(false);
+      expect(pass()).toEqual([warm,next]);
+      expect([matrix.version,colour.version]).toEqual(versions);
+      expect(game.instanceStats).toEqual({instances:0,batches:0});
+
+      const source=project.nodes.slice(0,5).map(n=>game.objects.get(n.id)!);
+      game.camera.position.x=14;
+      expect(pass()).toEqual([warm,next]);
+      expect(game.instanceStats).toEqual({instances:5,batches:1});
+      expect(warm.instanceMatrix).toBe(matrix);
+      expect(warm.instanceColor).toBe(colour);
+      expect(warm.visible).toBe(true);
+      expect(warm.count).toBe(5);
+      expect(warm.userData.softnInstanceSources).toEqual(source);
+      expect(warm.geometry.getAttribute('position').array).not.toBe((source[0] as THREE.Mesh).geometry.attributes.position.array);
+      const rgb=new THREE.Color(), pose=new THREE.Matrix4();
+      warm.getColorAt(1,rgb);
+      warm.getMatrixAt(4,pose);
+      expect(rgb.getHexString()).toBe('f67832');
+      expect(pose.elements[12]).toBe(16);
+      const dispose=vi.spyOn(next,'dispose');
+      game.camera.position.x=-24;
+      game.updateWorld();
+      expect(dispose).toHaveBeenCalledOnce();
+      expect(pass()).toEqual([warm]);
+    } finally {
+      game.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('retains uploaded detail batches without drawing them until a guest returns to that band',()=>{
     vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
     const project=level();
@@ -28,6 +79,7 @@ describe('automatic GPU instancing',()=>{
       game.camera.lookAt(0,0,0);
       const [near]=draw(game) as THREE.InstancedMesh[];
       expect(near.count).toBe(6);
+      expect(near.instanceMatrix.count).toBe(6);
       const dispose=vi.spyOn(near,'dispose');
       game.camera.position.z=200;
       const away=draw(game);
