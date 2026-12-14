@@ -47,6 +47,9 @@ import { repoRoot as root } from '../lib/paths.mjs';
 import { npmCommand } from '../lib/npm.mjs';
 import { collectSharedAssets, sharedNameOf } from './shared-assets.mjs';
 import { placeSharedContainerRuntime } from './container-runtime-assets.mjs';
+import { configureSiteExtensions } from './site-extensions.mjs';
+
+configureSiteExtensions(process.env, process.argv.slice(2));
 
 // Stage a build beside a running preview without emptying the directory it serves.
 const outputOption = process.argv.indexOf('--out-dir');

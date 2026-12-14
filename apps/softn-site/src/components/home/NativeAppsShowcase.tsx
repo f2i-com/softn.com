@@ -38,7 +38,7 @@ interface PlatformTabDef {
 const PLATFORMS: readonly PlatformTabDef[] = [
   { id: 'dotnet', label: '.NET & VB6', tag: 'ZIPP-.NET', accent: 'mint' },
   { id: 'android', label: 'Android', tag: 'ZIPP-Android', accent: 'mint' },
-  { id: 'ios', label: 'iOS', tag: 'Exp. · v0.0.2', accent: 'coral' },
+  { id: 'ios', label: 'iOS', tag: 'Experimental', accent: 'coral' },
 ] as const;
 
 const ITEMS = (nativeCatalog as NativeAppExampleItem[]).filter(
@@ -407,12 +407,7 @@ export function NativeAppsShowcase({ autoPlay }: { autoPlay?: boolean } = {}): R
     setPlaying(false);
   };
 
-  const runtimeChipLabel =
-    selected.runtimeId === 'zipp-dotnet'
-      ? 'zipp-dotnet · v0.0.2'
-      : selected.runtimeId === 'zipp-android'
-        ? 'zipp-android · v0.0.2'
-        : 'zipp-ios · v0.0.2 (exp.)';
+  const runtimeChipLabel = selected.runtimeId + (selected.experimental ? ' · Experimental' : '');
 
   const statusOverlay = (
     <>

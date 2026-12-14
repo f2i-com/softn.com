@@ -1200,15 +1200,20 @@ export async function mountSoftNContainer(
         extBootAbort.abort();
       }
     };
-    let pendingActive: boolean | null = null;
+    // Adapters start active. Only Flash and iOS implement lifecycle input in
+    // adapter API v1. WinForms treats arbitrary inputs as control events.
+    let requestedActive = true;
+    let appliedActive = true;
+    const setExtensionActive = (active: boolean): void => {
+      requestedActive = active;
+      if (!activeSession || extDisposed || active === appliedActive) return;
+      if (activeSession.runtimeId !== 'zipp-flash' && activeSession.runtimeId !== 'zipp-ios') return;
+      appliedActive = active;
+      void activeSession.dispatch({ type: active ? 'resume' : 'pause' }).catch(() => undefined);
+    };
     nested?.attach({
       setGrantedCapabilities: updateExtensionCaps,
-      setActive: (active) => {
-        pendingActive = active;
-        if (activeSession && !extDisposed) {
-          void activeSession.dispatch({ type: active ? 'resume' : 'pause' }).catch(() => undefined);
-        }
-      },
+      setActive: setExtensionActive,
       dispose: disposeExtension,
     });
 
@@ -1260,9 +1265,7 @@ export async function mountSoftNContainer(
     activeSession = session;
     mountCompleted = true;
     externalMountSignal?.removeEventListener('abort', onExternalMountAbort);
-    if (pendingActive === false) {
-      void session.dispatch({ type: 'pause' }).catch(() => undefined);
-    }
+    setExtensionActive(requestedActive);
 
     options.onStatus?.({
       phase: 'ready',
@@ -1292,11 +1295,7 @@ export async function mountSoftNContainer(
       getDatabaseStatus: () => ({}),
       setGrantedCapabilities: updateExtensionCaps,
       setTheme: () => undefined,
-      setActive: (active) => {
-        if (!extDisposed) {
-          void session.dispatch({ type: active ? 'resume' : 'pause' }).catch(() => undefined);
-        }
-      },
+      setActive: setExtensionActive,
       dispose() {
         void disposeExtension();
       },
@@ -3345,7 +3344,8 @@ export async function mountSoftNContainer(
                     allowedOrigin: baseExtOpts.allowedOrigin,
                     offline: baseExtOpts.offline,
                     // Experimental opt-in is ONLY inherited from the trusted embedding host, never from the guest page.
-                    allowExperimental: baseExtOpts.allowExperimental === true,
+                    allowExperimental: baseExtOpts.allowExperimental,
+                    onRequestExperimental: baseExtOpts.onRequestExperimental,
                     tenantId: baseExtOpts.tenantId,
                     userId: baseExtOpts.userId,
                     hostAllowedCapabilities: baseExtOpts.hostAllowedCapabilities,

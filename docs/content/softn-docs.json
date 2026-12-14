@@ -2319,7 +2319,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Alongside its Apache-2.0 core engines, `@softn/container` supports six optional, Ed25519-signed sibling WebAssembly runtime extensions distributed from `https://github.com/f2i-com/zipp-extensions` and pinned in `extensions.lock.json`. Default core builds stage zero proprietary binaries and make zero extension network requests when running ordinary web or `.ui` apps."
+              "text": "Alongside its Apache-2.0 core engines, `@softn/container` supports six optional, Ed25519-signed sibling WebAssembly runtime extensions distributed from `https://github.com/f2i-com/zipp-extensions` and pinned in `extensions.lock.json`. The combined website stages these packs by default and loads them on demand. Use `npm run dev -- --core-only` or `npm run build:site -- --core-only` to leave them out. Core library builds exclude them by default."
             },
             {
               "type": "table",
@@ -2333,27 +2333,27 @@
               "rows": [
                 [
                   "`zipp-dotnet`",
-                  "`dotnet-v0.0.2`",
+                  "`dotnet-v0.0.3`",
                   "`dedicated-worker`",
                   "Managed .NET WinForms / CIL (`.exe`, `.dll`) plus lazy Classic VB6 submodule (`optionalModules: [\"vb6\"]`). Native non-CLR Windows executables are rejected."
                 ],
                 [
                   "`zipp-flash`",
-                  "`flash-v0.0.3`",
+                  "`flash-v0.0.4`",
                   "`worker-with-canvas-host`",
-                  "Player-only Adobe Flash AVM1/AVM2 `.swf` and `.zbc` runtime transferring binary DrawLists to a zero-WASM Canvas 2D host. Authoring IDE & decompiler excluded."
+                  "Plays supported AVM1 and AVM2 SWFs. Export SWF from Flash Studio because the current adapter cannot load ZBC2 movies. The editor and decompiler are separate."
                 ],
                 [
                   "`zipp-android`",
-                  "`android-v0.0.2`",
+                  "`android-v0.0.3`",
                   "`worker-with-canvas-host`",
-                  "Dedicated-Worker `.apk`, `.dex`, and `.jar` runtime (internal `zipp-vm` `v0.0.48`)."
+                  "Runs supported APKs in a worker. DEX and JAR support is limited to inspection."
                 ],
                 [
                   "`zipp-ios`",
-                  "`ios-v0.0.2` (experimental)",
+                  "`ios-v0.0.3` (experimental)",
                   "`dedicated-worker`",
-                  "Research runtime for authorised, unencrypted ARM64 `.ipa` and Mach-O binaries only. Requires host `allowExperimental: true`; encrypted App Store IPAs are refused."
+                  "Research runtime for authorised, unencrypted ARM64 `.ipa` and Mach-O binaries only. The universal player asks for approval each time. Encrypted App Store IPAs are refused."
                 ],
                 [
                   "`zipp-office`",

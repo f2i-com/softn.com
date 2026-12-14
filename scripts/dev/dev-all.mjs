@@ -16,6 +16,7 @@ import net from 'node:net';
 import path from 'node:path';
 import process from 'node:process';
 import { repoRoot as root } from '../lib/paths.mjs';
+import { configureSiteExtensions } from '../build/site-extensions.mjs';
 
 const RESET = '\x1b[0m';
 const DIM = '\x1b[2m';
@@ -42,6 +43,20 @@ if (missingBuilds.length > 0) {
   console.error(`  engine, so it needs network access), then ${YELLOW}npm run dev${RESET} again. Run it again`);
   console.error(`  after changing packages/@softn/core or packages/@softn/components.\n`);
   process.exit(1);
+}
+
+// build:packages is deliberately core-only. Re-verify cached packs against
+// the lock before Vite computes the hosted runtime's content hash.
+if (configureSiteExtensions(process.env, process.argv.slice(2))) {
+  const sync = spawnSync(process.execPath, [
+    path.join(root, 'packages/@softn/container/scripts/sync-extension-assets.mjs'),
+    '--profile', 'extended', '--require-signature',
+    ...(process.env.SOFTN_EXTENSIONS_RUNTIMES ? [] : ['--all']),
+  ], { cwd: root, stdio: 'inherit' });
+  if (sync.status !== 0) {
+    console.error('Could not stage signed runtime packs. Run npm run dev -- --core-only to work without extensions.');
+    process.exit(1);
+  }
 }
 
 // The demo bundles come from the softn-Examples release they are pinned to;

@@ -499,6 +499,10 @@ describe('ZIPP Runtime Extensions — container mount lifecycle & isolation', ()
     // Scoped storage namespace isolated per tenant/user
     expect(stub.getContext()?.storage.namespace).toContain('tenant-a:user-1');
 
+    // Host visibility is not a WinForms control event.
+    handle.setActive(true);
+    handle.setActive(false);
+    handle.setActive(true);
     // Dispatch & state export
     await handle.extensionSession!.dispatch({ type: 'click', controlId: 1 });
     const snap = await handle.extensionSession!.exportState();
@@ -544,12 +548,36 @@ describe('ZIPP Runtime Extensions — container mount lifecycle & isolation', ()
     };
 
     const hostEl = document.createElement('div');
+    const ask = vi.fn(async () => true);
     await expect(
       mountSoftNContainer(hostEl, {
         source: iosSource,
-        extensionRuntime: { registry, allowExperimental: false },
+        extensionRuntime: { registry, allowExperimental: false, onRequestExperimental: ask },
       })
     ).rejects.toMatchObject({ code: 'experimental-required' });
+    expect(ask).not.toHaveBeenCalled();
+    await expect(mountSoftNContainer(hostEl, {
+      source: iosSource,
+      extensionRuntime: { registry, onRequestExperimental: async () => false },
+    })).rejects.toMatchObject({ code: 'experimental-required' });
+    expect(iosStub.events).toEqual([]);
+    const ios = await mountSoftNContainer(hostEl, {
+      source: iosSource,
+      extensionRuntime: { registry, onRequestExperimental: ask },
+    });
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(iosStub.getContext()?.allowExperimental).toBe(true);
+    ios.setActive(true);
+    ios.setActive(false);
+    ios.setActive(false);
+    ios.setActive(true);
+    expect(iosStub.events.filter(event => event.startsWith('dispatch:'))).toEqual(['dispatch:pause', 'dispatch:resume']);
+    await ios.extensionSession!.dispose();
+    ios.dispose();
+    await expect(mountSoftNContainer(hostEl, {
+      source: iosSource,
+      extensionRuntime: { registry },
+    })).rejects.toMatchObject({ code: 'experimental-required' });
 
     // Blocked audit verdict fails before load/start and cleans up worker/session count
     const blockedStub = makeStubAdapter('zipp-dotnet', 'blocked');

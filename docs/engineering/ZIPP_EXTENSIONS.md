@@ -2,24 +2,32 @@
 
 SoftN supports optional proprietary sibling runtime extensions distributed as verified WebAssembly release archives from **`https://github.com/f2i-com/zipp-extensions`**:
 
-- `zipp-dotnet` — `.NET` WinForms / CIL + lazy-loaded Classic `VB6` submodule (`dotnet-v0.0.2`, `dedicated-worker`)
-- `zipp-flash` — Player-only Flash `.swf` (AVM1/AVM2) & `.zbc` runtime (`flash-v0.0.3`, `worker-with-canvas-host` dedicated Web Worker transferring binary DrawLists to a zero-WASM Canvas 2D host; authoring IDE & decompiler excluded)
-- `zipp-android` — Dedicated-Worker `.apk` / `.dex` / `.jar` runtime (`android-v0.0.2`, `worker-with-canvas-host`, internal `zipp-vm` `v0.0.48`)
-- `zipp-ios` — **Experimental** ARM64 runtime for authorised, unencrypted binaries only (`ios-v0.0.2`, `dedicated-worker`, requires explicit host `allowExperimental: true`)
+- `zipp-dotnet` — `.NET` WinForms / CIL + lazy-loaded Classic `VB6` submodule (`dotnet-v0.0.3`, `dedicated-worker`)
+- `zipp-flash` — Player-only Flash `.swf` (AVM1/AVM2) & `.zbc` runtime (`flash-v0.0.4`, `worker-with-canvas-host` dedicated Web Worker transferring binary DrawLists to a zero-WASM Canvas 2D host; authoring IDE & decompiler excluded)
+- `zipp-android` — Dedicated-worker APK runtime with DEX and JAR inspection (`android-v0.0.3`, `worker-with-canvas-host`, internal `zipp-vm` `v0.0.48`)
+- `zipp-ios` — **Experimental** ARM64 runtime for authorised, unencrypted binaries only (`ios-v0.0.3`, `dedicated-worker`, requires explicit host permission)
 - `zipp-office` — Clean-room VBA (`vba-source`, `vba-project`, `vba-project-bin`), lazy Access (`access-bundle`, `.mdb`, `.accdb` backed by XDB SQLite), and lazy Excel (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`) runtimes (`office-v0.0.1`, `dedicated-worker`; password-encrypted Office files refused)
 - `zipp-bi` — Clean-room PBIP/PBIR/TMDL (`pbip-zip`) and FormLogic native (`bi-native`) analytics dashboard runtime with DAX, Power Query M, and XSS-safe SVG visuals (`bi-v0.0.1`, `dedicated-worker`; `.pbix`/`.pbit` inspect-only)
 
 ## Licensing Separation
 
 - **SoftN Core & ZIPP Core** remain **Apache-2.0** and free for both commercial and non-commercial use.
-- **Core-only builds** (the default) stage **zero** proprietary runtime extension artifacts.
-- **Compiled runtime extension packs** are proprietary to **Website Live Pty Ltd** (ABN `71 656 677 280`, ACN `656 677 280`; official website `https://f2i.com`) under `LicenseRef-ZIPP-Runtime-Proprietary`, **Version 1.0**, effective `2026-12-09`, governed by NSW, Australia law subject to mandatory protections including the Australian Consumer Law and *Copyright Act 1968* (Cth) s.47H. Public availability of compiled `.wasm` files does **not** make them open source. Source repositories remain private.
+- **Core-only builds** (the library default) stage **zero** proprietary runtime extension artifacts.
+- **Compiled runtime extension packs** are proprietary to **Website Live Pty Ltd** (ABN `71 656 677 280`, ACN `656 677 280`; official website `https://f2i.com`) under `LicenseRef-ZIPP-Runtime-Proprietary`, **Version 1.1**, effective `2026-12-09`, governed by NSW, Australia law subject to mandatory protections including the Australian Consumer Law and *Copyright Act 1968* (Cth) s.47H. Public availability of compiled `.wasm` files does **not** make them open source. Source repositories remain private.
   - Personal, educational, and non-commercial **local** development, caching, local serving, and testing in SoftN & OAIY: **Free**
   - Limited internal, non-production commercial technical evaluation in SoftN & OAIY: **Free for up to 30 calendar days** (single non-restarting period per organisation; extensions in writing only)
   - Ongoing commercial development outside the scope or duration of permitted evaluation (even during the first 30 days), **any public or production hosting (commercial or non-commercial — including hosted Flash arcades)**, FormLogic hosted plans (which cover authorised end users accessing deployed apps under Section 6.1), commercial self-hosting (annual licence), OEM embedding, or redistribution: **Appropriate licence required** (`https://formlogic.com`)
   - User-created applications and data retain their own ownership and licences and may be licensed or sold independently without royalties, provided no unauthorised commercial use, embedding, or redistribution of the proprietary runtime occurs.
   - New releases stamp `licenseVersion` and `licenseSha256` inside their signed `runtime-manifest.json` (verified against `LICENSE.txt` by `sync-extension-assets.mjs`). Earlier `0.0.1` releases remain immutable and unmodified.
   - Interactive hosts can enable `extensionRuntime.requireLicenseAcceptance: true` to show the pure-DOM installation/acceptance dialog (or supply `onRequestLicenseAcceptance`) and persist `{ runtimeId, runtimeVersion, license, licenseVersion, licenseSha256, acceptedAt, commercialRequested }` via `createLocalStorageLicenseAcceptanceStore()` (automatically re-prompting whenever `licenseVersion` or `licenseSha256` changes).
+
+## Website defaults
+
+The combined site stages signed packs for `npm run dev` and `npm run build:site`. Use `-- --core-only` with either command for a core-only site. An explicit `SOFTN_WITH_EXTENSIONS=0` or `SOFTN_EXTENSIONS_PROFILE=core` also disables the packs. Set `SOFTN_EXTENSIONS_RUNTIMES` to a comma-separated selection to stage a subset. The library and release archive keep their own core defaults. An extended site archive still needs `npm run package:site -- --with-extensions` and the usual packaging prerequisites.
+
+The player asks before running an experimental iOS app, including one inside another app. The host supplies `onRequestExperimental(runtimeId, signal)`. Only an explicit approval applies to that mount. A host setting of `allowExperimental: false` always denies the request.
+
+See [the runtime review and proposed editor interface](ZIPP_AUTHORING.md) for current limitations and the local authoring smoke test.
 
 ## Staging Verified Packs Locally
 
@@ -84,7 +92,7 @@ A SoftN v2 web app (for example, a retro Flash arcade or a multi-tool portal) ca
 ```
 
 - Only archive-local frontend paths are accepted (never remote URLs, `data:`, `blob:`, `private/`, or backend files), and direct binaries are verified by magic bytes (`inspectGuestBinaryFormat`) before booting.
-- Licence v1.0 acceptance modals are hoisted into the outer container's trusted frame and single-flight coalesced per runtime ID (accepting `zipp-flash` once unlocks every `.swf` in the arcade without clipping or clickjacking).
+- Licence acceptance modals are hoisted into the outer container's trusted frame and single-flight coalesced per runtime ID (accepting `zipp-flash` once unlocks every `.swf` in the arcade without clipping or clickjacking).
 - Direct binary embeds receive strict default-deny capabilities (`{}`) and ephemeral storage (`persistStorage: false`). Composed keyboard/pointer events inside nested `<softn-app>` containers are isolated from the outer page.
 - Experimental `zipp-ios` opt-in (`allowExperimental: true`) can only be granted by the embedding host, never by guest HTML.
 - Concurrency caps in `resourceDefaults.maxConcurrentSessions` are enforced **per runtime** (e.g. running `.NET` + `Flash` + `Android` + `iOS` concurrently is allowed under the global host budget of 8).

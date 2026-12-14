@@ -419,6 +419,8 @@ export interface ExtensionHostOptions {
   offline?: boolean;
   /** Explicit opt-in required to mount experimental runtimes such as `zipp-ios`. */
   allowExperimental?: boolean;
+  /** Trusted host prompt for one mount. An explicit allowExperimental setting takes precedence. */
+  onRequestExperimental?: (runtimeId: ExtensionRuntimeId, signal: AbortSignal) => Promise<boolean>;
   /** Tenant scope for namespaced storage isolation. */
   tenantId?: string;
   /** User scope for namespaced storage isolation. */

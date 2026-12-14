@@ -506,11 +506,23 @@ export async function mountExtensionRuntimeSession(
     runtimeSlotReserved = true;
 
     // 2. Experimental runtime guard (`zipp-ios` requires explicit opt-in)
-    if (entry.experimental && opts.allowExperimental !== true) {
+    let experimentalAllowed = opts.allowExperimental === true;
+    if (entry.experimental && opts.allowExperimental === undefined && opts.onRequestExperimental) {
+      assertOwned('experimental runtime confirmation');
+      const answer = await raceWithAbort(
+        opts.onRequestExperimental(runtimeId, abortController.signal),
+        abortController.signal, runtimeId, 'experimental runtime confirmation'
+      );
+      assertOwned('experimental runtime confirmation');
+      experimentalAllowed = answer === true;
+    }
+    if (entry.experimental && !experimentalAllowed) {
       throw new ExtensionRuntimeError(
         'experimental-required',
-        entry.experimentalNotice ||
-          `Runtime "${runtimeId}" is experimental and requires explicit allowExperimental: true opt-in.`,
+        opts.onRequestExperimental && opts.allowExperimental === undefined
+          ? 'The experimental runtime was declined. Reopen the app to choose again.'
+          : entry.experimentalNotice ||
+            `Runtime "${runtimeId}" is experimental and requires explicit allowExperimental: true opt-in.`,
         { runtimeId }
       );
     }
@@ -749,7 +761,7 @@ export async function mountExtensionRuntimeSession(
       tenantId: opts.tenantId,
       userId: opts.userId,
       signal: abortController.signal,
-      allowExperimental: opts.allowExperimental === true,
+      allowExperimental: experimentalAllowed,
       display: params.config.display,
       limitOverrides: opts.resourceLimits,
       onLog: (level, message) => {

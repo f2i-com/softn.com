@@ -501,7 +501,7 @@ jobs:
         run: |
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct HEAD)"
           echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >> "$GITHUB_ENV"
-          npm run build:site
+          npm run build:site -- --core-only
           test -f dist/index.html && test -f dist/.htaccess && test -f dist/BUILD-INFO.json
           if [[ "$(node -p "require('./dist/BUILD-INFO.json').softn.dirty")" != "false" ]]; then
             echo "BUILD-INFO.json reports a dirty tree; the build did not come from the tag alone" >&2

@@ -1,10 +1,10 @@
 {
-  "$comment": "Pinned ZIPP Runtime Extension binary packs from https://github.com/f2i-com/zipp-extensions. Core SoftN builds (--profile core, default) stage ZERO proprietary extensions and stay 100% Apache-2.0. Set enabled=true or pass --profile extended --all (or --runtime <id>) to sync-extension-assets.mjs to verify and stage selected packs into packages/@softn/container/dist/runtime/extensions/. Compiled runtime binaries are proprietary to Website Live Pty Ltd (ABN 71 656 677 280, ACN 656 677 280, https://f2i.com) under LicenseRef-ZIPP-Runtime-Proprietary v1.0; public binary availability does NOT make them open source.",
+  "$comment": "Pinned ZIPP Runtime Extension binary packs from https://github.com/f2i-com/zipp-extensions. Core SoftN builds (--profile core, default) stage ZERO proprietary extensions and stay 100% Apache-2.0. Set enabled=true or pass --profile extended --all (or --runtime <id>) to sync-extension-assets.mjs to verify and stage selected packs into packages/@softn/container/dist/runtime/extensions/. Compiled runtime binaries are proprietary to Website Live Pty Ltd (ABN 71 656 677 280, ACN 656 677 280, https://f2i.com) under LicenseRef-ZIPP-Runtime-Proprietary v1.1; public binary availability does NOT make them open source.",
   "lockVersion": 1,
   "registry": {
     "repository": "https://github.com/f2i-com/zipp-extensions",
-    "minSequence": 14,
-    "registrySha256": null
+    "minSequence": 18,
+    "registrySha256": "b37aeda73c0e49e4916c2c43fd9a946a8f90b8b5b29f601c0626406590b557f2"
   },
   "license": "LicenseRef-ZIPP-Runtime-Proprietary",
   "licenseVersion": "1.1",
@@ -32,15 +32,15 @@
   "runtimes": {
     "zipp-dotnet": {
       "enabled": false,
-      "version": "0.0.2",
+      "version": "0.0.3",
       "adapterApiVersion": 1,
-      "tag": "dotnet-v0.0.2",
+      "tag": "dotnet-v0.0.3",
       "source": "github-release",
-      "archiveFile": "zipp-dotnet-0.0.2.zip",
-      "archiveBytes": 2632608,
-      "archiveSha256": "0fade898d2b5376c2b3b0e2835471d193020e23213fcbae11a7b860d91f3a765",
-      "manifestSha256": "6e8f25b04164163362f181d9a5591d96f5282f625498d65bb3016e5cf29c7f1a",
-      "sumsSha256": "77df9283bd24c8b214b195fb34704af114efbcb32447af8552e003a53ff523ae",
+      "archiveFile": "zipp-dotnet-0.0.3.zip",
+      "archiveBytes": 2633315,
+      "archiveSha256": "a05ec8d4eed661cf4d742638c7df8fcf5362ffcb1b5a2f23bfc0e1567c7d2dd8",
+      "manifestSha256": "a5223089bf6de1571fb3c816fe5e7a7dd94659de0c30211260352a07c64e04c6",
+      "sumsSha256": "c809c22259d08bfca4675d1b945272bed242a88d9fdda3f57d4cafa2251aee3e",
       "signatureKeyId": "zipp-ext-release-2026-1",
       "optionalModules": [
         "vb6"
@@ -50,8 +50,8 @@
         "vb6"
       ],
       "license": "LicenseRef-ZIPP-Runtime-Proprietary",
-      "licenseVersion": "1.0",
-      "licenseSha256": "48c84031bcb07bd0036dbc414f8446841a30ebad7028036e807969899ced43f6",
+      "licenseVersion": "1.1",
+      "licenseSha256": "ea2f3a011efb858b90249ef89ada6b54c50c9ab99549ce786df8b4e9af98beec",
       "licensing": {
         "licensor": "Website Live Pty Ltd",
         "nonCommercialDevelopment": true,
@@ -70,27 +70,27 @@
         "userCodeUnencumbered": true
       },
       "experimental": false,
-      "notes": "Signed CI release dotnet-v0.0.2 (Licence v1.0). Includes lazy Classic VB6 submodule; Roslyn compiler and ZBC sidecar excluded by default."
+      "notes": "Signed CI release dotnet-v0.0.3 (Licence v1.1). Includes lazy Classic VB6 submodule; Roslyn compiler and ZBC sidecar excluded by default."
     },
     "zipp-flash": {
       "enabled": false,
-      "version": "0.0.3",
+      "version": "0.0.4",
       "adapterApiVersion": 1,
-      "tag": "flash-v0.0.3",
+      "tag": "flash-v0.0.4",
       "source": "github-release",
-      "archiveFile": "zipp-flash-0.0.3.zip",
-      "archiveBytes": 2425834,
-      "archiveSha256": "73f6f75e11ca03f3b5c621b24c93a1b95f82752598890dbcc43c0812292d001c",
-      "manifestSha256": "06ae666ad3a61cc14f7f64f88c3d61bf934bc59233fd3bbaab5a9384e447ab47",
-      "sumsSha256": "f895587ea5e20513515a90045ad3d47011f8fe0c8ff2c6f088a199996170c307",
+      "archiveFile": "zipp-flash-0.0.4.zip",
+      "archiveBytes": 2426720,
+      "archiveSha256": "4024bb71209bb7eb5cb8180ee60509032c31eeb2392fadb0b6dfbb702a79015a",
+      "manifestSha256": "de2a8de6c0532f82d57b9a507fc43e0dfe8666fc4a6951c81e6a9b01e4d28ae7",
+      "sumsSha256": "23ae9c5965552a4e66cd960a6428e08305be4d0e51c47b5d6631ec614232685f",
       "signatureKeyId": "zipp-ext-release-2026-1",
       "formats": [
         "swf",
         "zbc"
       ],
       "license": "LicenseRef-ZIPP-Runtime-Proprietary",
-      "licenseVersion": "1.0",
-      "licenseSha256": "48c84031bcb07bd0036dbc414f8446841a30ebad7028036e807969899ced43f6",
+      "licenseVersion": "1.1",
+      "licenseSha256": "ea2f3a011efb858b90249ef89ada6b54c50c9ab99549ce786df8b4e9af98beec",
       "licensing": {
         "licensor": "Website Live Pty Ltd",
         "nonCommercialDevelopment": true,
@@ -109,19 +109,19 @@
         "userCodeUnencumbered": true
       },
       "experimental": false,
-      "notes": "Signed CI release flash-v0.0.3 (Licence v1.0). Dedicated Web Worker player (worker-with-canvas-host, AVM1/AVM2 SWF + ZBC). VZFD authoring IDE and decompiler WASM excluded."
+      "notes": "Signed CI release flash-v0.0.4 (Licence v1.1). Dedicated Web Worker player (worker-with-canvas-host, AVM1/AVM2 SWF + ZBC). VZFD authoring IDE and decompiler WASM excluded."
     },
     "zipp-android": {
       "enabled": false,
-      "version": "0.0.2",
+      "version": "0.0.3",
       "adapterApiVersion": 1,
-      "tag": "android-v0.0.2",
+      "tag": "android-v0.0.3",
       "source": "github-release",
-      "archiveFile": "zipp-android-0.0.2.zip",
-      "archiveBytes": 4425889,
-      "archiveSha256": "63ab0f43be4b2a373716825c84c4fd50aca9f6d7d0d17817384ef519689a632c",
-      "manifestSha256": "0943987944291bb0f42e7bc982c09a452cb292f2e5576e0c87a35ddc73caaebd",
-      "sumsSha256": "20853fef5d9320d3931d7ee441503051a60e670cf1f282a17835653eac12fa54",
+      "archiveFile": "zipp-android-0.0.3.zip",
+      "archiveBytes": 4426543,
+      "archiveSha256": "ab3a606031cec95b7bf43429c0628f44b91f530aac58d7792dbf79f79adad1c0",
+      "manifestSha256": "3ce411b6f4d8021e33c249a4242c3dc6ecb6a2f913b53838b55ed29250fd98af",
+      "sumsSha256": "680d9133957fa0fb35d8f8da4a891e1a0c880bb2ccb409fa34827c64bd6ecd88",
       "signatureKeyId": "zipp-ext-release-2026-1",
       "formats": [
         "apk",
@@ -129,8 +129,8 @@
         "jar"
       ],
       "license": "LicenseRef-ZIPP-Runtime-Proprietary",
-      "licenseVersion": "1.0",
-      "licenseSha256": "48c84031bcb07bd0036dbc414f8446841a30ebad7028036e807969899ced43f6",
+      "licenseVersion": "1.1",
+      "licenseSha256": "ea2f3a011efb858b90249ef89ada6b54c50c9ab99549ce786df8b4e9af98beec",
       "licensing": {
         "licensor": "Website Live Pty Ltd",
         "nonCommercialDevelopment": true,
@@ -149,19 +149,19 @@
         "userCodeUnencumbered": true
       },
       "experimental": false,
-      "notes": "Signed CI release android-v0.0.2 (Licence v1.0). Dedicated Worker APK/DEX/JAR runtime with standalone embeddable adapter; internal zipp-vm pinned independently (v0.0.48)."
+      "notes": "Signed CI release android-v0.0.3 (Licence v1.1). Dedicated Worker APK/DEX/JAR runtime with standalone embeddable adapter; internal zipp-vm pinned independently (v0.0.48)."
     },
     "zipp-ios": {
       "enabled": false,
-      "version": "0.0.2",
+      "version": "0.0.3",
       "adapterApiVersion": 1,
-      "tag": "ios-v0.0.2",
+      "tag": "ios-v0.0.3",
       "source": "github-release",
-      "archiveFile": "zipp-ios-0.0.2.zip",
-      "archiveBytes": 1372454,
-      "archiveSha256": "6305f2cb2f20fb084865dff87c98e5bc75d00aac950faa71c7ec62dd62983f8e",
-      "manifestSha256": "faefeeeafa8551bbee8211a0b02a3491da70810bd2434d9c2ccbac556a000816",
-      "sumsSha256": "d876ced3036de9e1d4278569f7045d89dc3a926dc7804f95d01b15dc6b3bad23",
+      "archiveFile": "zipp-ios-0.0.3.zip",
+      "archiveBytes": 1373094,
+      "archiveSha256": "9fb938528dc3226597d8be8936deac5df7815b2004e38691a985cbed794718b4",
+      "manifestSha256": "4101b703c2abf68f40e271afa31594b0814f291c464a8d87e6ba8df8835b0e88",
+      "sumsSha256": "52a0d174efe73fc8db28a1ba20b918174621a35b2e90f14a728cb47ad15f1f6f",
       "signatureKeyId": "zipp-ext-release-2026-1",
       "formats": [
         "ipa",
@@ -186,7 +186,7 @@
         "userCodeUnencumbered": true
       },
       "experimental": true,
-      "notes": "Signed CI prerelease ios-v0.0.2 (Licence v1.1). EXPERIMENTAL research runtime for authorised, unencrypted ARM64 binaries only (with built-in Swift/Obj-C compiler & optimiser updates). No Apple SDK binaries or DRM decryption.",
+      "notes": "Signed CI prerelease ios-v0.0.3 (Licence v1.1). EXPERIMENTAL research runtime for authorised, unencrypted ARM64 binaries only (with built-in Swift/Obj-C compiler & optimiser updates). No Apple SDK binaries or DRM decryption.",
       "licenseVersion": "1.1",
       "licenseSha256": "ea2f3a011efb858b90249ef89ada6b54c50c9ab99549ce786df8b4e9af98beec"
     },

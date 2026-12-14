@@ -164,10 +164,10 @@ SoftN containers can optionally mount signed compiled WebAssembly runtime extens
 | **`zipp-dotnet`** | .NET & VB6 (`.exe`, `.dll`, lazy `vb6`) | Sandboxed WASM runtime for WinForms / console / Classic VB6 apps inside `<softn-app>`. |
 | **`zipp-office`** | VBA, Access & Excel (`.xlsx`/`.xlsm`/`.xlsb`/`.xls`, `.mdb`/`.accdb`, `access-bundle`, `.bas`/`.cls`) | Clean-room dedicated-Worker runtime with base VBA plus lazy `access` (XDB SQLite) and `excel` submodules; password-encrypted documents refused. |
 | **`zipp-bi`** | PBIP/PBIR/TMDL (`pbip-zip`) & FormLogic native (`bi-native`) | Clean-room dedicated-Worker analytics runtime with DAX, Power Query M, and XSS-safe SVG dashboards (`.pbix`/`.pbit` inspect-only). |
-| **`zipp-android`** | Android packages (`.apk`, `.dex`, `.jar`) | Dedicated-Worker browser WASM runtime for Android apps. |
-| **`zipp-ios`** | iOS bundles (`.ipa`, ARM64 Mach-O) | Experimental alpha browser WASM runtime (requires explicit `allowExperimental: true`). |
+| **`zipp-android`** | Android packages (`.apk`, `.dex`, `.jar`) | Runs supported APKs in a worker. DEX and JAR support is limited to inspection. |
+| **`zipp-ios`** | iOS bundles (`.ipa`, ARM64 Mach-O) | The universal player asks before starting an experimental iOS session. |
 
-- **Clean Apache 2.0 core:** Default builds (`npm run build:site`) include **zero** proprietary binaries. Opt in locally with `npm run sync:extensions` or `SOFTN_WITH_EXTENSIONS=1 npm run dev`.
+- **Website and core builds**. The combined website (`npm run dev` and `npm run build:site`) stages signed ZIPP packs by default. The browser loads a pack when an app requests it. Use `-- --core-only` with either command to leave packs out. Library builds and the public release archive stay core-only by default.
 - **Transparent licensing:** Extensions are distributed under `LicenseRef-ZIPP-Runtime-Proprietary` (**Website Live Pty Ltd**) — free for personal, educational, and non-commercial development & testing plus a 30-day organisation-wide non-production evaluation; commercial use and public/production hosting require a commercial licence via [formlogic.com](https://formlogic.com). User apps remain owned by their authors. See [docs/engineering/ZIPP_EXTENSIONS.md](docs/engineering/ZIPP_EXTENSIONS.md).
 
 ---
@@ -421,7 +421,7 @@ Downloadable demo bundles are pinned in `apps/softn-web/public/demos/index.json`
 npm ci                                        # install dependencies (Node >= 24.19)
 npm run build                                 # build packages in order, then all web apps
 npm run dev                                   # unified dev stack on http://localhost:1420
-SOFTN_WITH_EXTENSIONS=1 npm run dev           # unified dev stack with signed ZIPP extensions enabled
+npm run dev -- --core-only                    # skip proprietary packs in the combined site
 npm run sync:extensions                       # fetch & verify signed extension packs from extensions.lock.json
 npm run clean                                 # remove build artifacts & Vite caches (-- --deps for node_modules)
 ```
@@ -462,7 +462,7 @@ cargo test --locked --manifest-path apps/softn-host-rust/Cargo.toml
 ## License
 
 - **Core (Open Source — Apache-2.0):** SoftN Core, ZIPP Core, `@softn/container`, and all integration code in this repository are licensed under the **Apache License, Version 2.0** ([LICENSE](LICENSE) · [NOTICE](NOTICE)). Default core builds include zero proprietary binaries.
-- **Optional Runtime Extensions (Proprietary):** Compiled WebAssembly runtime packs (`zipp-dotnet` + VB6, `zipp-flash`, `zipp-android`, `zipp-office`, `zipp-bi`, and experimental `zipp-ios`, distributed at [`f2i-com/zipp-extensions`](https://github.com/f2i-com/zipp-extensions) and pinned in [`extensions.lock.json`](extensions.lock.json)) are separately licensed by **Website Live Pty Ltd** (ABN `71 656 677 280`, ACN `656 677 280`, [f2i.com](https://f2i.com)) under **`LicenseRef-ZIPP-Runtime-Proprietary` v1.0** — free for personal, educational, and non-commercial development/testing in official SoftN and OAIY distributions plus a single 30-day organisation-wide non-production evaluation; commercial use and all public/production hosting require a commercial licence via [formlogic.com](https://formlogic.com). User-created applications remain owned by their authors under whatever licence they choose. See [docs/engineering/ZIPP_EXTENSIONS.md](docs/engineering/ZIPP_EXTENSIONS.md).
+- **Optional Runtime Extensions (Proprietary):** Compiled WebAssembly runtime packs (`zipp-dotnet` + VB6, `zipp-flash`, `zipp-android`, `zipp-office`, `zipp-bi`, and experimental `zipp-ios`, distributed at [`f2i-com/zipp-extensions`](https://github.com/f2i-com/zipp-extensions) and pinned in [`extensions.lock.json`](extensions.lock.json)) are separately licensed by **Website Live Pty Ltd** (ABN `71 656 677 280`, ACN `656 677 280`, [f2i.com](https://f2i.com)) under **`LicenseRef-ZIPP-Runtime-Proprietary` v1.1** — free for personal, educational, and non-commercial development/testing in official SoftN and OAIY distributions plus a single 30-day organisation-wide non-production evaluation; commercial use and all public/production hosting require a commercial licence via [formlogic.com](https://formlogic.com). User-created applications remain owned by their authors under whatever licence they choose. See [docs/engineering/ZIPP_EXTENSIONS.md](docs/engineering/ZIPP_EXTENSIONS.md).
 
 ---
 

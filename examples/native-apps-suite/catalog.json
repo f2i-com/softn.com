@@ -158,7 +158,7 @@
     "highlights": [
       "UINavigationController screen stack",
       "UIScrollView + UIGestureRecognizers",
-      "Experimental ARM64 subset (ios-v0.0.2)"
+      "Experimental ARM64 subset"
     ],
     "entry": "app/PackingApp.ipa",
     "sizeLabel": "16 KB",
