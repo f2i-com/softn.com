@@ -64,7 +64,10 @@ export function useProject(initial?: GameProject, example?: string) {
       if (!pending) return;
       pending = false;
       try {
-        localStorage.setItem(storageKey, JSON.stringify(project.backend ? current : project));
+        // Keep the model cache scoped to this draft across reloads. Opening
+        // another file still generates a fresh identity, even for a copy.
+        const scoped=project.backend || project.nodes.some(node=>node.model);
+        localStorage.setItem(storageKey, JSON.stringify(scoped ? current : project));
         setSaved(true);
       } catch { setSaved(false); }
     }

@@ -856,6 +856,13 @@ export interface SoftNContainerOptions {
    * app's pages, and nothing of it is written to the page's storage.
    */
   persistStorage?: boolean;
+  /**
+   * Persist prepared Game Studio model buffers in the renderer's bounded
+   * browser cache. Defaults to the app's storage scope when persistStorage
+   * is enabled. A host can opt out with false, or provide a stable preview
+   * scope without enabling game storage. Nested apps always bypass it.
+   */
+  modelCacheScope?: string | false;
   /** Resource limits. */
   limits?: ContainerLimits;
   /**
@@ -904,6 +911,8 @@ export type HostToWorkerMsg =
   | {
       type: 'init';
       appId: string;
+      /** Host-selected identity for the renderer, never supplied by the archive. */
+      modelCacheScope?: string;
       manifest: ContainerManifest;
       seed: ShellSeed;
       scripts: ExtractedScript[];

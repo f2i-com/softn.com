@@ -1,6 +1,7 @@
 import type { Camera, InstancedMesh, Material, Object3D, Points, RenderTarget, Scene, ShaderMaterial } from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
 import type { WebGPUMaterials } from './webgpu-materials';
+import type { WebGPUUploads } from './webgpu-uploads';
 
 // The staged Three r170 worker exposes just the single-object portion of
 // compileAsync. Older cached vendors can keep using normal on-demand draws.
@@ -30,7 +31,7 @@ export class WebGPUPreparation {
   private camera?:Camera;
   private target?:RenderTarget;
 
-  constructor(private renderer:Renderer,private materials:WebGPUMaterials) {}
+  constructor(private renderer:Renderer,private materials:WebGPUMaterials,private uploads?:Pick<WebGPUUploads,'stage'>) {}
 
   schedule(scene:Scene,camera:Camera,target?:RenderTarget) {
     this.scene=scene;
@@ -55,22 +56,31 @@ export class WebGPUPreparation {
     }
   }
 
-  private async run(scene:Scene,camera:Camera,target:RenderTarget|undefined,obj:Object3D,material:Material){
+  private async run(scene:Scene,camera:Camera,target:RenderTarget|undefined,obj:Object3D,material:Material,uploaded=false):Promise<void>{
     if(this.stopped || this.scene!==scene || this.camera!==camera || this.target!==target ||
         obj.parent!==scene || !scene.userData.softnPrepare || candidate(obj)!==material)return;
-    this.seen.set(obj,{material,version:material.version});
     try {
-      let pipeline:Promise<void>;
+      let pipeline:Promise<void>|undefined, upload:Promise<void>|undefined;
       // The particle adapter traverses visible children. Restore the canonical
       // mirrored object before yielding, even if a device request is pending.
       obj.visible=true;
       try {
         if(!this.materials.begin(obj))return;
         obj.visible=false;
-        pipeline=this.renderer.softnPrepareObject!(obj,scene,camera,target);
+        // The adapted geometry can be a dedicated WebGPU particle quad.
+        // Stage it before shader preparation tries to allocate all buffers.
+        if(!uploaded)upload=this.uploads?.stage((obj as Points).geometry);
+        if(!upload) {
+          this.seen.set(obj,{material,version:material.version});
+          pipeline=this.renderer.softnPrepareObject!(obj,scene,camera,target);
+        }
       } finally {
         this.materials.end();
         obj.visible=false;
+      }
+      if(upload) {
+        await upload;
+        return this.run(scene,camera,target,obj,material,true);
       }
       await pipeline;
     } catch {

@@ -1250,7 +1250,7 @@ export class ContainerWorkerSession {
       // Both renderers see complete maps before any material is submitted.
       const prepareThree=async(host:ThreeWorkerHost)=>{
         const [loaded]=await Promise.all([
-          host.ensureLoaded(this.runtimeUrl,studioRenderer),
+          host.ensureLoaded(this.runtimeUrl,studioRenderer,msg.modelCacheScope),
           studioRenderer && !this.disposed && (this.textFiles['textures/0.rgba']!==undefined ||
             this.binaryFiles['textures/0.rgba']!==undefined)
             ? host.prepareStudioTextures(path=>this.binaryFiles[path] ?? this.textFiles[path]) : undefined,

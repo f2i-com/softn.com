@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Mesh, MeshStandardMaterial } from 'three';
 import { Game, mountGame } from '../src/game';
+import { LogicDebugger } from '../src/graph';
 import { createGrove } from '../src/grove';
 import { primitiveMesh } from '../src/modeling';
-import { createProject, makeNode, maxNodes, validateProject, type GameNode } from '../src/project';
+import { archiveScene, createProject, makeNode, maxNodes, validateProject, type GameNode } from '../src/project';
 import { createRenderer, GameScene } from '../src/scene';
 
 // Keep the real Three.js objects, cameras and cleanup logic. Only WebGL needs a GPU.
@@ -178,6 +179,109 @@ describe('scene and canvas lifecycle', () => {
     vi.stubGlobal('cancelAnimationFrame', cancel);
     return { canvas, renderer, disconnect, observe, request, cancel };
   }
+
+  function town() {
+    const nodes = Array.from({length:9}, (_,i) => makeNode('box','house'+i,{
+      position:[10*(i%3-1)+1,0,10*(Math.floor(i/3)-1)+1]
+    }));
+    return archiveScene({...level(...nodes), streaming:{cellSize:10,radius:1,focus:'player'}});
+  }
+
+  it('presents complete nearby cells first and spreads a fully cached restart over frames', async () => {
+    const {canvas, request, renderer} = browser();
+    const {scene, assets} = town();
+    const read = vi.fn(async (path:string)=>new Response(assets[path.slice(2)]));
+    vi.stubGlobal('fetch',read);
+    const {game,dispose}=mountGame(canvas,scene);
+    const tick=()=>request.mock.calls.at(-1)![0](performance.now());
+    const activate=async()=>{
+      let previous=game.worldStats.loaded;
+      for(let i=0;game.activating && i<50;i++) {
+        await new Promise(done=>setTimeout(done,0));
+        tick();
+        const {loaded,pending,objects}=game.worldStats;
+        expect(loaded+pending).toBe(9);
+        expect(loaded-previous).toBeLessThanOrEqual(2);
+        expect(objects).toBe(loaded);
+        if(loaded)expect(game.objects.has('house4')).toBe(true);
+        previous=loaded;
+      }
+      expect(game.worldStats).toMatchObject({loaded:9,pending:0});
+      expect(game.activating).toBe(false);
+    };
+    try {
+      expect(game.activating).toBe(true);
+      expect(request).toHaveBeenCalledOnce();
+      await activate();
+      expect(renderer.render.mock.calls.length).toBeGreaterThan(1);
+      game.player!.position.x=120;
+      for(let i=0;i<30;i++)game.updateWorld();
+      expect(game.worldStats.cachedObjects).toBe(9);
+      const calls=read.mock.calls.length;
+      game.restart();
+      expect(game.activating).toBe(true);
+      expect(game.worldStats.loaded).toBeLessThan(9);
+      await activate();
+      expect(read).toHaveBeenCalledTimes(calls);
+      expect(game.worldStats.cacheHits).toBe(9);
+    } finally { dispose(); }
+  });
+
+  it('holds input and the first render until a cell arrives, then streams while debugging', async () => {
+    const {canvas,request,renderer}=browser();
+    const {scene,assets}=town();
+    let release!:()=>void;
+    const gate=new Promise<void>(done=>{release=done;});
+    const logic=new LogicDebugger();
+    const {game,dispose}=mountGame(canvas,scene,{debugger:logic,loadWorldCell:async path=>{
+      await gate;
+      return JSON.parse(assets[path]);
+    }});
+    const tick=async()=>{
+      await new Promise(done=>setTimeout(done,0));
+      request.mock.calls.at(-1)![0](performance.now());
+    };
+    game.setKey('a',true);
+    await tick();
+    expect(game.keys.has('a')).toBe(true);
+    expect(game.time).toBe(0);
+    expect(renderer.render).not.toHaveBeenCalled();
+    logic.pause();
+    release();
+    for(let i=0;game.activating && i<30;i++)await tick();
+    expect(game.worldStats.loaded).toBe(9);
+    expect(renderer.render).toHaveBeenCalled();
+    expect(game.time).toBe(0);
+    dispose();
+  });
+
+  it('allows a complete opening view and cancels the first draw on disposal', async () => {
+    const {canvas, request} = browser();
+    const {scene,assets} = town();
+    scene.streaming!.incremental=false;
+    const {game,dispose}=mountGame(canvas,scene,{loadWorldCell:async path=>JSON.parse(assets[path])});
+    expect(request).not.toHaveBeenCalled();
+    expect(game.activating).toBe(false);
+    await game.worldReady();
+    expect(game.worldStats.loaded).toBe(9);
+    expect(request).toHaveBeenCalledOnce();
+    dispose();
+    const session=mountGame(canvas,scene,{loadWorldCell:async path=>JSON.parse(assets[path])});
+    session.dispose();
+    await new Promise(done=>setTimeout(done,0));
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it('keeps explicit worldReady usable mid-activation and drains even when a manual clock is paused', async () => {
+    const {canvas} = browser();
+    const {scene,assets}=town();
+    const {game,dispose}=mountGame(canvas,scene,{loadWorldCell:async path=>JSON.parse(assets[path])});
+    expect(game.activating).toBe(true);
+    await game.worldReady();
+    expect(game.activating).toBe(false);
+    expect(game.worldStats).toMatchObject({loaded:9,pending:0});
+    dispose();
+  });
 
   it('reuses objects on transform changes and disposes geometry and materials on replacement', () => {
     const project = level();

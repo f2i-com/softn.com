@@ -6,13 +6,13 @@ import { makeNode } from '../../game/src/project';
 import { WebGPUMaterials } from '../src/webgpu-materials';
 import { WebGPUPreparation } from '../src/webgpu-preparation';
 
-function fixture() {
+function fixture(uploads?:{stage:(geometry:T.BufferGeometry)=>Promise<void>}) {
   const scene=new T.Scene(),camera=new T.PerspectiveCamera();
   scene.userData.softnPrepare=true;
   const materials=new WebGPUMaterials(G);
   const compile=vi.fn(async (_obj:T.Object3D)=>{});
   const renderer={softnPrepareObject:compile} as unknown as G.WebGPURenderer;
-  const prep=new WebGPUPreparation(renderer,materials);
+  const prep=new WebGPUPreparation(renderer,materials,uploads);
   const batch=()=>{
     const mesh=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshStandardMaterial(),8);
     mesh.setColorAt(0,new T.Color());
@@ -27,6 +27,31 @@ function fixture() {
 describe('background WebGPU preparation',()=>{
   beforeEach(()=>{vi.useFakeTimers();});
   afterEach(()=>{vi.useRealTimers();});
+
+  it('gives a real draw priority while its geometry is uploading and rechecks visibility before compilation',async()=>{
+    let finish!:()=>void;
+    const stage=vi.fn((_geometry:T.BufferGeometry)=>new Promise<void>(done=>{finish=done;}));
+    const {scene,camera,compile,prep,batch}=fixture({stage});
+    const obj=batch();
+    prep.schedule(scene,camera);
+    await vi.runAllTimersAsync();
+    expect(stage).toHaveBeenCalledWith(obj.geometry);
+    expect(obj.visible).toBe(false);
+    expect(compile).not.toHaveBeenCalled();
+    obj.visible=true;
+    finish();
+    await vi.runAllTimersAsync();
+    expect(compile).not.toHaveBeenCalled();
+    expect(obj.visible).toBe(true);
+    obj.visible=false;
+    prep.schedule(scene,camera);
+    await vi.runAllTimersAsync();
+    expect(stage).toHaveBeenCalledTimes(2);
+    finish();
+    await vi.runAllTimersAsync();
+    expect(compile).toHaveBeenCalledOnce();
+    prep.dispose();
+  });
 
   it('warms a dormant burst on the real HDR target and restores its mesh before the promise settles',async()=>{
     const {scene,camera,materials,compile,prep,batch}=fixture();

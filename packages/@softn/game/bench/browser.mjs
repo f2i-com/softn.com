@@ -14,7 +14,8 @@ const rate=options.find(t=>t.startsWith('--hz='))?.slice(5);
 if(rate!==undefined && rate!=='60' && rate!=='120')throw new Error('Choose --hz=60 or --hz=120.');
 const instancing=!options.includes('--no-instancing');
 const route=options.includes('--route');
-const worldFlags=[['--no-lod','Automatic LOD'],['--no-culling','Occlusion culling'],['--no-cache','Predictive cache'],['--resident','World streaming']]
+const worldFlags=[['--no-lod','Automatic LOD'],['--no-culling','Occlusion culling'],['--no-cache','Predictive cache'],
+  ['--complete-start','Incremental activation'],['--resident','World streaming']]
   .filter(([option])=>options.includes(option));
 const broad=options.includes('--tree')?'tree':options.includes('--sweep')?'sweep':'auto';
 const effects=options.includes('--performance')?'performance':full?'full':'';

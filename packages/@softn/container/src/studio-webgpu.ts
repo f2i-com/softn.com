@@ -1,8 +1,9 @@
-import type { Camera, Scene, WebGLRenderer } from 'three';
+import type { BufferGeometry, Camera, Scene, WebGLRenderer } from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
 import { StudioSky } from './studio-sky';
 import { WebGPUMaterials } from './webgpu-materials';
 import { WebGPUPreparation } from './webgpu-preparation';
+import { WebGPUUploads } from './webgpu-uploads';
 import { WebGPUPost } from './webgpu-post';
 import { WebGPUViews } from './webgpu-reflections';
 import { WebGPUPhysics } from './webgpu-physics';
@@ -42,6 +43,7 @@ export class StudioGPU {
   private readonly materials:WebGPUMaterials;
   private readonly views:WebGPUViews;
   private readonly preparation:WebGPUPreparation;
+  private readonly uploads:WebGPUUploads;
   private readonly physics:WebGPUPhysics;
   private readonly sky:StudioSky;
   private post?:WebGPUPost;
@@ -58,7 +60,8 @@ export class StudioGPU {
     private device:GPUDevice,private context:GPUCanvasContext,readonly software:boolean) {
     this.materials=new WebGPUMaterials(kit);
     this.views=new WebGPUViews(kit);
-    this.preparation=new WebGPUPreparation(renderer,this.materials);
+    this.uploads=new WebGPUUploads(renderer,device,(key,bytes)=>this.reserve?.(key,bytes)??false);
+    this.preparation=new WebGPUPreparation(renderer,this.materials,this.uploads);
     this.physics=new WebGPUPhysics(kit,renderer,device);
     this.sky=new StudioSky(kit as unknown as typeof import('three'),bytes=>this.reserve?.('studio-sky',bytes)??true);
     renderer.onDeviceLost=()=>this.fail('WebGPU device lost');
@@ -79,6 +82,10 @@ export class StudioGPU {
   // The mirror uses only the size, colour, shadow and clear interfaces here.
   // The WebGL scene pass and GL context calls stay on the WebGL branch.
   get controls(){return this.renderer as unknown as WebGLRenderer;}
+
+  stageGeometry(geometry:BufferGeometry) {
+    if(this.healthy)void this.uploads.stage(geometry);
+  }
 
   render(scene:Scene,camera:Camera,reserve:Reserve):string|undefined {
     if(!this.healthy)return 'WebGPU device unavailable';
@@ -130,6 +137,7 @@ export class StudioGPU {
     this.device.removeEventListener('uncapturederror',this.error);
     try {
       this.preparation.dispose();
+      this.uploads.dispose();
       this.post?.dispose();
       this.views.dispose();
       this.physics.dispose();

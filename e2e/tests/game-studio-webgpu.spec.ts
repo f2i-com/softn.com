@@ -1,7 +1,9 @@
 import { expect,test,type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { keepShadowRoots,textIn } from '../helpers/container';
+import { butterflySource } from '../../apps/softn-game/src/butterfly';
+import { createProject,makeNode } from '../../packages/@softn/game/src/project';
+import { centreOf,keepShadowRoots,textIn } from '../helpers/container';
 
 // Use full Chromium on software CI. The default headless shell may expose the
 // GPU entry point without an adapter. That run checks the WebGL path as well.
@@ -55,6 +57,65 @@ test('display the active backend and keep lighting after adaptive resolution and
   },png.toString('base64'));
   expect(lit).toBeGreaterThan(2000);
   expect(warnings).toEqual([]);
+});
+
+test('reuse a persistent glTF after restarting the ZIPP player',async({page})=>{
+  // Isolate Flutter Meadow's textured butterfly. A loading placeholder or
+  // an untextured mesh cannot produce cyan patches on both sides of the body.
+  const project={...createProject('Butterfly wings'),camera:{position:[0,3,.05],target:[0,0,0],orthoHeight:1.5},
+    nodes:[makeNode('gltf','butterfly',{model:{source:butterflySource(),bones:[],clips:[],size:[1.42,.16,.8]}})]};
+  await click(page,'Project menu');
+  const chooser=page.waitForEvent('filechooser');
+  await click(page,'Open project');
+  await (await chooser).setFiles({name:'wings.game.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
+  async function play() {
+    await expect(page.getByRole('button',{name:'Project menu'})).toContainText(project.name);
+    await click(page,'Play');
+    await expect(page.locator('.engine b')).toHaveText(force?'WebGPU':/WebGPU|WebGL 2/,{timeout:45000});
+    const {x,y}=await centreOf(page,'#view');
+    await expect.poll(async()=>{
+      const clip={x:Math.floor(x)-140,y:Math.floor(y)-80,width:280,height:160};
+      const png=await page.screenshot({clip,scale:'css'});
+      return page.evaluate(async bytes=>{
+        const image=new Image();
+        image.src='data:image/png;base64,'+bytes;
+        await image.decode();
+        const ctx=new OffscreenCanvas(280,160).getContext('2d')!;
+        ctx.drawImage(image,0,0);
+        const pixels=ctx.getImageData(0,0,280,160).data;
+        const counts=[0,0];
+        for(let i=0;i<pixels.length;i+=4)if(pixels[i+2]>145 && pixels[i+1]>95 && pixels[i+2]>pixels[i]*1.6)
+          counts[(i/4)%280<140?0:1]++;
+        return Math.min(...counts);
+      },png.toString('base64'));
+    },{timeout:20000}).toBeGreaterThan(250);
+  }
+  // Rendering succeeds on cache misses too. Check the persisted GLB and
+  // hit count independently after a reload discards the entire worker.
+  const entries=()=>page.evaluate(async()=>{
+    const name='softn-studio-models';
+    if(!(await indexedDB.databases()).some(db=>db.name===name))return [];
+    type Entry={key:string;data:Blob;hits:number};
+    const rows=await new Promise<Entry[]>((resolve,reject)=>{
+      const open=indexedDB.open(name);
+      open.onerror=()=>reject(open.error);
+      open.onsuccess=()=>{
+        const db=open.result;
+        const read=db.transaction('models').objectStore('models').getAll();
+        read.onsuccess=()=>resolve(read.result);
+        read.onerror=()=>reject(read.error);
+        db.close();
+      };
+    });
+    return Promise.all(rows.map(async({key,data,hits})=>({key,hits,magic:await data.slice(0,4).text()})));
+  });
+  await play();
+  await expect.poll(entries).toEqual([{key:expect.any(String),hits:0,magic:'glTF'}]);
+  const [{key}]=await entries();
+  await click(page,'Stop');
+  await page.reload();
+  await play();
+  await expect.poll(entries).toEqual([{key,hits:1,magic:'glTF'}]);
 });
 
 test('keep a selected WebGL renderer without fetching the WebGPU vendor',async({page})=>{
@@ -300,4 +361,65 @@ test('WebGPU draws streamed terrain, custom materials and weather in a linked ga
   try {await expect.poll(()=>textIn(page,'#score'),{timeout:35000}).toContain('1 light');}
   finally {await page.keyboard.up('w');}
   await stats(page).toContain('WebGPU');
+});
+
+test('ZIPP uploads a detached cell mesh before WebGPU binds it to a visible draw',async({page})=>{
+  test.skip(!force,'Requires a WebGPU adapter.');
+  // Step from the origin into the second half of a cell. Stay there until
+  // the predicted panel has uploaded, then move into its active radius.
+  const project={...createProject('Ahead'),streaming:{cellSize:10,radius:1},autoLOD:false,
+    camera:{position:[0,0,6],target:[0,0,1],orthoHeight:4},background:'#112233',
+    nodes:[makeNode('mesh','panel',{position:[21,0,1],color:'#ff2000',mesh:{
+      vertices:[[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0]],faces:[[0,1,2,3]],
+    }})],
+    code:`export function update(game){
+      if(game.keys.has('d'))game.camera.position.x=6;
+      if(game.keys.has('w'))game.camera.position.x=21;
+      document.getElementById('message').textContent = game.objects.has('panel')?'Showing panel':
+        game.camera.position.x===6?'Approaching':'At origin';
+    }`};
+  await click(page,'Project menu');
+  const chooser=page.waitForEvent('filechooser');
+  await click(page,'Open project');
+  await (await chooser).setFiles({name:'ahead.game.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
+  await expect(page.getByRole('button',{name:'Project menu'})).toContainText(project.name);
+  await click(page,'Play');
+  const message=()=>expect.poll(()=>textIn(page,'#message'),{timeout:30000});
+  await message().toBe('At origin');
+  await expect(page.locator('.engine b')).toHaveText('WebGPU');
+
+  // Observe the same physical buffer on the write and bind paths. A
+  // re-upload on arrival or a placeholder draw cannot satisfy both checks.
+  const traces=await Promise.all(page.workers().map(worker=>worker.evaluateHandle(()=>{
+    const trace={written:0,bound:0};
+    if(typeof GPUQueue==='undefined')return trace;
+    const staged=new WeakSet<GPUBuffer>();
+    const write=GPUQueue.prototype.writeBuffer;
+    GPUQueue.prototype.writeBuffer=function(...args){
+      const buffer=args[0];
+      if(buffer.label==='SoftN upload position' && buffer.size===72) {
+        staged.add(buffer);
+        trace.written++;
+      }
+      return write.apply(this,args);
+    };
+    const bind=GPURenderPassEncoder.prototype.setVertexBuffer;
+    GPURenderPassEncoder.prototype.setVertexBuffer=function(...args){
+      const buffer=args[1];
+      if(buffer && staged.has(buffer))trace.bound++;
+      return bind.apply(this,args);
+    };
+    return trace;
+  }).catch(()=>undefined)));
+  const total=async(key:'written'|'bound')=>(await Promise.all(traces.map(async t=>
+    t ? t.evaluate((trace,key)=>trace[key],key).catch(()=>0) : 0))).reduce((n,value)=>n+value,0);
+  await page.keyboard.press('d');
+  await message().toBe('Approaching');
+  await expect.poll(()=>total('written')).toBe(1);
+  expect(await total('bound')).toBe(0);
+  await page.keyboard.press('w');
+  await message().toBe('Showing panel');
+  await expect.poll(()=>total('bound')).toBeGreaterThan(0);
+  expect(await total('written')).toBe(1);
+  await expect(page.locator('.engine b')).toHaveText('WebGPU');
 });

@@ -8,6 +8,8 @@ export interface StreamingSettings {
   focus?: 'camera'|'player';
   /** Reuse recently visited archive cells, including the starting area. */
   cache?: boolean;
+  /** Mounted games can begin play while outer scenery cells are still arriving. */
+  incremental?: boolean;
 }
 
 export interface WorldCell { x:number; z:number; ids:string[] }
@@ -21,6 +23,7 @@ export function validateWorld(project: GameProject) {
       (project.occlusionCulling!==undefined && typeof project.occlusionCulling!=='boolean') ||
       (s!==undefined && (!s || !Number.isFinite(s.cellSize) || s.cellSize<4 || s.cellSize>512 ||
         !Number.isInteger(s.radius) || s.radius<1 || s.radius>8 || (s.cache!==undefined && typeof s.cache!=='boolean') ||
+        (s.incremental!==undefined && typeof s.incremental!=='boolean') ||
         (s.focus!==undefined && s.focus!=='camera' && s.focus!=='player')))) throw new Error('Invalid world settings.');
   if (cells===undefined) return;
   if (!s || !Array.isArray(cells) || cells.length>1024) throw new Error('Invalid world index.');
@@ -103,6 +106,8 @@ export interface CellStage {
   build(limit:number):number;
   /** Vertex and index storage for the detached meshes. */
   geometryBytes():number;
+  /** One detached mesh for the next WebGPU upload, if any. */
+  nextGeometry?():import('three').BufferGeometry|undefined;
   attach():void;
   discard():void;
 }
@@ -248,6 +253,7 @@ export class WorldStream {
   private dx=0;
   private dz=0;
   private stopped=false;
+  private starting=false;
   private waiting:Array<()=>void>=[];
   constructor(private plan:ReturnType<typeof splitWorld>,
     private prepare:(nodes:GameNode[])=>CellStage, private leave:(nodes:GameNode[])=>void,
@@ -255,6 +261,11 @@ export class WorldStream {
     this.stats={cells:plan.cells.size,loaded:0,objects:0,pending:0,errors:0,cacheHits:0,cachedCells:0,cachedObjects:0};
     if(!loader && plan.core.worldCells && plan.core.streaming?.cache!==false)this.cache=new CellCache(this.stats);
   }
+
+  beginActivation() {
+    if(!this.stopped && this.plan.core.worldCells)this.starting=true;
+  }
+  get activating() { return this.starting && this.wanted.size>0; }
 
   update(px:number,pz:number) {
     const {cellSize,radius}=this.plan.core.streaming!;
@@ -309,6 +320,7 @@ export class WorldStream {
       this.lookAhead(radius);
       this.cancelStale();
     }
+    if(!this.wanted.size)this.starting=false;
     if(this.wanted.size || this.ahead.size || this.waiting.length)this.pump(initial);
     else this.cache?.warm(this.prepareReturn);
   }
@@ -371,11 +383,16 @@ export class WorldStream {
 
   // Archive fetch can cross the ZIPP bridge synchronously. A promise on its
   // own doesn't keep several reads, parses and mesh builds out of one frame.
-  // During play start only one job per update. A caller explicitly waiting
-  // for the world (including startup) must make progress without a frame loop.
+  // During normal play start one job per update. At spawn or restart use
+  // spare time to run several small jobs, limiting both CPU and the number
+  // of fresh draws. Explicit ready() callers can still run without frames.
   private pump(initial=false) {
     const drain=this.waiting.length>0;
     const jobs=(this.wanted.size || drain) ? this.wanted : this.ahead;
+    const activating=!drain && this.activating;
+    const deadline=activating ? performance.now()+2 : 0;
+    const before=this.stats.objects, loaded=this.active.size;
+    let steps=0;
     for(const key of jobs) {
       if(this.busy.has(key))continue;
       let item=this.staged.get(key);
@@ -396,9 +413,13 @@ export class WorldStream {
         this.busy.set(key,read);
         void this.load(key,read).then(()=>{if(this.waiting.length)this.pump();});
       }
-      if(!initial && !drain){this.stats.pending=this.wanted.size;return;}
+      if(activating) {
+        if(++steps>=4 || this.active.size-loaded>=2 || this.stats.objects-before>=sliceLimit ||
+           performance.now()>=deadline)break;
+      } else if(!initial && !drain){this.stats.pending=this.wanted.size;return;}
     }
     this.stats.pending=this.wanted.size;
+    if(!this.stats.pending)this.starting=false;
     if(!this.stats.pending)for(const done of this.waiting.splice(0))done();
     if(!drain && jobs===this.ahead)this.cache?.warm(this.prepareReturn);
   }
@@ -412,6 +433,15 @@ export class WorldStream {
   }
 
   private readonly prepareReturn=(key:string,item:PendingCell)=>this.advance(key,item,false);
+
+  // Called at draw time so a superseded cell can never issue a stale upload.
+  // Only visit staged cells, even for very large indexed worlds.
+  upcomingGeometry() {
+    for(const item of this.staged.values()) {
+      const geometry=item.stage?.nextGeometry?.();
+      if(geometry)return geometry;
+    }
+  }
 
   /** At most one archive hint per update. Direction changes drop stale work
    * with its staged cell. Required cells take priority over speculation. */

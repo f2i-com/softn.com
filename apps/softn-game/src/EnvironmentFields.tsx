@@ -62,6 +62,9 @@ export function EnvironmentFields({project,change,fail}:{
         change={cellSize=>change({streaming:{...project.streaming!,cellSize}},'cellSize')}/>
       <Slider label="Cell radius" min={1} max={8} step={1} value={project.streaming.radius}
         change={radius=>change({streaming:{...project.streaming!,radius}},'cellRadius')}/>
+      <label className="field"><span>Incremental activation</span><input type="checkbox" checked={project.streaming.incremental!==false}
+        onChange={e=>change({streaming:{...project.streaming!,incremental:e.target.checked}})}/></label>
+      <p>Start playing as nearby scenery appears. Turn this off to wait for the entire starting area.</p>
       <label className="field"><span>Predictive cache</span><input type="checkbox" checked={project.streaming.cache!==false}
         onChange={e=>change({streaming:{...project.streaming!,cache:e.target.checked}})}/></label>
       <p>Prepare nearby models and keep recent scenery ready for return trips. Press F3 in Play to see cache hits.</p>

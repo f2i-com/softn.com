@@ -18,11 +18,14 @@ test('Cloud Post streams a canal route while LOD, visibility and fountain collis
   await page.locator('summary').filter({hasText:/^Collisions/}).click();
   await expect(page.getByLabel('Collider 1',{exact:true})).toHaveValue('Bowl-0');
   await click('Scene settings');
-  for(const name of ['World streaming','Predictive cache','Automatic LOD','Occlusion culling'])await expect(page.getByLabel(name)).toBeChecked();
+  for(const name of ['World streaming','Incremental activation','Predictive cache','Automatic LOD','Occlusion culling'])await expect(page.getByLabel(name)).toBeChecked();
+  await page.getByLabel('Incremental activation').uncheck();
+  await page.getByLabel('Incremental activation').check();
   const pending=page.waitForEvent('download');
   await page.getByRole('button',{name:/Export/}).first().click();
   const files=unzipSync(Uint8Array.from(await readFile(await (await pending).path())));
   const scene=JSON.parse(strFromU8(files['scene.json']));
+  expect(scene.streaming.incremental).toBe(true);
   expect(scene.worldCells).toHaveLength(29);
   expect(Object.keys(files).filter(name=>name.startsWith('world/'))).toHaveLength(29);
   expect(scene.nodes).toHaveLength(56);

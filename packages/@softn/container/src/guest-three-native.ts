@@ -1306,6 +1306,14 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
 
       var sceneId = this._syncObject(scene);
       var cameraId = this._syncObject(camera);
+      if (this.softnBackend === 'webgpu' && scene.userData && typeof scene.userData.softnUpcomingGeometry === 'function') {
+        // Only send a detached geometry once. Its normal disposal hook also
+        // covers changes of direction before the first visible draw.
+        var upcoming = scene.userData.softnUpcomingGeometry();
+        if (upcoming && upcoming.isBufferGeometry && !this._geoIds.has(upcoming)) {
+          this._ops.push(['stageGeo', this._syncGeometry(upcoming)]);
+        }
+      }
       if (scene.userData && typeof scene.userData.softnUpcomingModel === 'string') {
         this._ops.push(['preload', scene.userData.softnUpcomingModel]);
         scene.userData.softnUpcomingModel = undefined;

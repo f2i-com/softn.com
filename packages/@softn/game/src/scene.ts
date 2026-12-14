@@ -308,6 +308,8 @@ export class GameScene {
       this.anchor=project.streaming!.focus==='player' && player ? this.objects.get(player.id) : undefined;
       this.stream=new WorldStream(plan,nodes=>this.prepareCell(nodes),nodes=>this.detachCell(nodes),
         nodes=>{validateProject({...createProject(),nodes});},this.loadWorldCell);
+      if(typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__ && project.worldCells)
+        this.scene.userData.softnUpcomingGeometry=()=>this.stream?.upcomingGeometry();
     }
     for (const node of project.nodes) {
       if (node.ragdoll) this.ragdolls.set(node.id,new SkinDriver(node,next,this.objects));
@@ -329,7 +331,7 @@ export class GameScene {
 
   private prepareCell(nodes:GameNode[]):CellStage {
     const parts:THREE.Object3D[]=[];
-    let counted=0,bytes=0;
+    let counted=0,bytes=0,queued=0;
     return {
       build:limit=>{
         // Cheap shared primitives can be built in larger runs. Return to
@@ -344,6 +346,14 @@ export class GameScene {
           if(deadline!==Infinity && performance.now()>=deadline)break;
         }
         return parts.length;
+      },
+      nextGeometry:()=>{
+        // Primitive batches use a separate pool. Stage authored polygon
+        // buffers whose identities survive the transition to a live cell.
+        while(queued<parts.length) {
+          const i=queued++;
+          if(nodes[i].kind==='mesh' && parts[i].visible)return (parts[i] as THREE.Mesh).geometry;
+        }
       },
       geometryBytes:()=>{
         // Only the speculative cache requests this. Shared primitive buffers
@@ -403,6 +413,8 @@ export class GameScene {
       this.scene.userData.softnUpcomingModel=this.stream.upcomingModel();
   }
 
+  protected beginWorldActivation() { this.stream?.beginActivation(); }
+  get activating() { return this.stream?.activating ?? false; }
   worldReady() { return this.stream?.ready() ?? Promise.resolve(); }
   retryWorld() { this.stream?.retry(); this.updateWorld(); }
 
@@ -648,6 +660,7 @@ export class GameScene {
     this.stream?.dispose();
     this.stream=undefined;
     delete this.scene.userData.softnUpcomingModel;
+    delete this.scene.userData.softnUpcomingGeometry;
     this.anchor=undefined;
     levels.get(this.scene)?.dispose();
     levels.delete(this.scene);

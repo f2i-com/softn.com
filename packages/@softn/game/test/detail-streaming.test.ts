@@ -330,6 +330,33 @@ describe('world cells',()=>{
     expect(game.worldStats).toMatchObject({loaded:3,pending:0,objects:192});
     game.dispose();
   });
+  it('discards detached upload hints when the camera turns away',async()=>{
+    const mesh:PolygonMesh={vertices:[[0,0,0],[1,0,0],[0,1,0]],faces:[[0,1,2]]};
+    const nodes=['far','near'].map(id=>makeNode('mesh',id,{mesh,position:[21,0,1]}));
+    const {scene,assets}=archiveScene({...createProject(),camera,streaming:{cellSize:10,radius:1},nodes});
+    vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
+    const game=new Game(scene,{loadWorldCell:async path=>JSON.parse(assets[path])});
+    const hint=game.scene.userData.softnUpcomingGeometry;
+    try{
+      game.camera.position.x=6;
+      for(let i=0;i<6;i++){
+        game.updateWorld();
+        await Promise.resolve();
+      }
+      const first=hint() as THREE.BufferGeometry;
+      expect(first.isBufferGeometry).toBe(true);
+      const dispose=vi.spyOn(first,'dispose');
+      game.camera.position.x=2;
+      game.updateWorld();
+      expect(dispose).toHaveBeenCalledOnce();
+      expect(hint()).toBeUndefined();
+      expect(game.objects.size).toBe(0);
+    }finally{
+      game.dispose();
+      vi.unstubAllGlobals();
+    }
+    expect(game.scene.userData.softnUpcomingGeometry).toBeUndefined();
+  });
   it('releases partially prepared scenery on a reversal and on disposal',async()=>{
     const {scene,assets}=skyline(11);
     const game=new Game(scene,{loadWorldCell:async path=>JSON.parse(assets[path])});
@@ -454,7 +481,8 @@ describe('world cells',()=>{
   });
   it('rejects invalid indexes, corrupt cells and bad settings and allows explicit retries',async()=>{
     const {scene,assets}=archiveScene(world());
-    for(const bad of [{autoLOD:1},{lodBias:0},{streaming:{cellSize:0,radius:1}},{streaming:{cellSize:10,radius:1,cache:1}},{occlusionCulling:0},
+    for(const bad of [{autoLOD:1},{lodBias:0},{streaming:{cellSize:0,radius:1}},{streaming:{cellSize:10,radius:1,cache:1}},
+      {streaming:{cellSize:10,radius:1,incremental:1}},{occlusionCulling:0},
       {worldCells:[{x:0,z:1,ids:['rain']}]},{worldCells:[{x:0,z:1,ids:['../outside']}]}])
       expect(()=>validateProject({...scene,...bad})).toThrow();
     const error=vi.spyOn(console,'error').mockImplementation(()=>{});

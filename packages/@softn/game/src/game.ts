@@ -108,7 +108,8 @@ export class Game extends GameScene {
   private jumpHeight = 0;
   private ended = false;
 
-  constructor(readonly project: GameProject, readonly hooks: GameHooks = {}) {
+  constructor(readonly project: GameProject, readonly hooks: GameHooks = {},
+    private readonly incremental = project.streaming?.incremental === true) {
     super(validateProject(project), undefined, true, hooks.loadWorldCell);
     const nodes = project.nodes.filter(n => !n.hidden);
     this.playerNode = nodes.find(n => n.role === 'player');
@@ -160,10 +161,11 @@ export class Game extends GameScene {
     this.hooks.start?.(this);
     if (!this.disposed) this.graph.start?.(this);
     if (!this.disposed) {
+      if(this.incremental)this.beginWorldActivation();
       this.updateWorld();
-      // A reset can jump back many cells. Drain the required starting area
-      // for keyboard, touch and scripted restarts, even with a paused debugger.
-      if(this.project.streaming && this.worldStats.pending)void this.worldReady();
+      // Manually stepped SDK games may have no future ticks to finish a
+      // restart. Mounted games continue activation in the display loop.
+      if(!this.incremental && this.project.streaming && this.worldStats.pending)void this.worldReady();
     }
   }
 
@@ -186,7 +188,11 @@ export class Game extends GameScene {
   }
 
   step(seconds: number) {
-    if (this.disposed || this.traveling || this.hooks.debugger?.blocked) return;
+    if (this.disposed || this.traveling) return;
+    if (this.hooks.debugger?.blocked) {
+      if(this.activating)this.updateWorld();
+      return;
+    }
     this.unsampled.clear();
     if(!this.tapReleases.size)return this.advance(seconds);
     for(const key of this.tapReleases)this.keys.add(key);
@@ -300,7 +306,7 @@ export class Game extends GameScene {
 
 /** Start a keyboard-controlled game on an existing canvas. Call dispose on unmount. */
 export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks: GameHooks = {}) {
-  const game = new Game(project, hooks);
+  const game = new Game(project, hooks, !!project.worldCells && project.streaming?.incremental!==false);
   let renderer: ReturnType<typeof createRenderer>;
   let observer: ResizeObserver | undefined;
   let disposed = false;
@@ -341,6 +347,15 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
   function tick(now: number) {
     if (disposed) return;
     try {
+      // Keep the loading view (or previous frame on a cold restart) until
+      // there is at least one complete scenery cell. Do not consume input
+      // or advance the clock while the first usable view is being built.
+      if(game.activating && !game.worldStats.loaded && !game.disposed) {
+        game.updateWorld();
+        last=undefined;
+        if(!disposed)frame=requestAnimationFrame(tick);
+        return;
+      }
       // Resolution changes must never reset a script-driven camera.
       if(last!==undefined && resolution.update(now-last))applyResolution();
       const trace=hooks.frameTiming;
@@ -392,9 +407,9 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
     window.addEventListener('blur', clear);
-    // The initial archive reads finish before the first visible frame.
-    // Subsequent cell loads run alongside play without stalling input.
-    if (project.streaming && game.worldStats.pending) {
+    // Incremental sessions make progress on animation frames. An explicit
+    // request for a complete opening view keeps the blocking startup path.
+    if (!game.activating && project.streaming && game.worldStats.pending) {
       void game.worldReady().then(()=>{if(!disposed)frame=requestAnimationFrame(tick);});
     } else frame = requestAnimationFrame(tick);
   } catch (error) {

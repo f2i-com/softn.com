@@ -14,6 +14,7 @@
 import { base64ToBytes, bytesToBase64, canvasSide } from './worker-gpu-utils';
 import type { WebGLExecResolvers, WebGLFramePayload } from './webgl-worker-host';
 import { GltfPlayback } from './gltf-playback';
+import { StudioModelCache } from './studio-model-cache';
 import { SceneColorPass } from './scene-color';
 import { validEnvironment } from './studio-sky';
 import { validLens } from './lens';
@@ -292,6 +293,7 @@ export class ThreeWorkerHost {
   private gltfModulePromise: Promise<GltfLoaderModule | null> | null = null;
   private readonly gltfTemplateCache = new Map<string, Promise<import('three').Object3D | null>>();
   private readonly upcomingModels = new Set<string>();
+  private modelCache?: StudioModelCache;
   private readonly playback = new WeakMap<import('three').Object3D, GltfPlayback>();
   private readonly renderers = new Map<number, NativeThreeRendererEntry>();
   private nextRendererId = 1;
@@ -347,12 +349,13 @@ export class ThreeWorkerHost {
     return this.renderers.size > 0;
   }
 
-  async ensureLoaded(runtimeUrl: string,studioConfig?:string): Promise<boolean> {
+  async ensureLoaded(runtimeUrl: string,studioConfig?:string,modelCacheScope?:string): Promise<boolean> {
     if (this.THREE) return true;
     if (typeof OffscreenCanvas !== 'function') return false;
     if (!this.loadPromise) {
       const base = (runtimeUrl || '/runtime/').replace(/\/?$/, '/');
       this.runtimeBase = base;
+      if (studioConfig && modelCacheScope) this.modelCache = new StudioModelCache(modelCacheScope);
       const url = `${base}vendor/three.js`;
       this.loadPromise = Promise.all([
         import(/* @vite-ignore */ url) as Promise<ThreeNamespace>,
@@ -430,11 +433,8 @@ export class ThreeWorkerHost {
         if (mod.MeshoptDecoder && typeof loader.setMeshoptDecoder === 'function') {
           loader.setMeshoptDecoder(mod.MeshoptDecoder);
         }
-        return await new Promise<import('three').Object3D | null>((resolve) => {
+        const parse = (payload:string | ArrayBuffer) => new Promise<import('three').Object3D | null>((resolve) => {
           try {
-            const payload = isGlb
-              ? copy.buffer.slice(copy.byteOffset, copy.byteOffset + copy.byteLength)
-              : new TextDecoder().decode(copy);
             loader.parse(
               payload,
               baseDir,
@@ -452,6 +452,9 @@ export class ThreeWorkerHost {
             resolve(null);
           }
         });
+        if (!isGlb && this.modelCache && /^models\/[\w-]{1,80}\.gltf$/.test(cleanSrc))
+          return this.modelCache.load(copy, parse);
+        return parse(isGlb ? copy.buffer : new TextDecoder().decode(copy));
       });
       if (this.gltfTemplateCache.size >= MAX_GLTF_TEMPLATES) {
         const oldestKey = this.upcomingModels.values().next().value ?? this.gltfTemplateCache.keys().next().value;
@@ -701,6 +704,11 @@ export class ThreeWorkerHost {
           }
           case 'geo': {
             this.applyGeometryOp(THREE, entry, Number(op[1]), (op[2] ?? {}) as Record<string, unknown>);
+            break;
+          }
+          case 'stageGeo': {
+            const geometry=entry.geometries.get(Number(op[1]));
+            if (entry.gpu && geometry) entry.gpu.stageGeometry(geometry);
             break;
           }
           case 'mat': {
@@ -1783,6 +1791,8 @@ export class ThreeWorkerHost {
 
   disposeAll(): void {
     this.generation++;
+    this.modelCache?.dispose();
+    this.modelCache = undefined;
     this.studioMaps=[];
     this.prepared?.dispose();
     this.prepared=undefined;

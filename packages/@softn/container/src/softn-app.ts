@@ -5296,6 +5296,9 @@ export async function mountSoftNContainer(
         const initMsg: HostToWorkerMsg = {
           type: 'init',
           appId,
+          modelCacheScope: nested || options.modelCacheScope === false ? undefined
+            : options.modelCacheScope ? 'preview:' + options.modelCacheScope
+            : persistStorage ? 'app:' + storageBase : undefined,
           manifest: archive.manifest,
           seed: prepared.seed,
           scripts: prepared.scripts,
