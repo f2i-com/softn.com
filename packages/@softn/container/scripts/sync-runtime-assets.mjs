@@ -515,7 +515,34 @@ copyFirstExisting(
   if (/\b(?:new\s+Function|eval)\s*\(/.test(safe)) {
     throw new Error('Review the Three.js WebGPU build before staging. It still contains a dynamic JavaScript compiler.');
   }
-  const { code } = esbuildTransformSync(safe, {
+  // Three r170 compiles the matrix array for the first *visible* count.
+  // Moving between LOD bands later grows that count, dropping the new
+  // instances. Size the binding for the allocation and keep the actual
+  // draw count dynamic. Single-instance batches also need distinct bindings.
+  // Update colour and interleaved matrix versions BEFORE geometry uploads
+  // so a compacted slot never flashes the previous occupant's colour.
+  const patchClass = (text, signature, changes) => {
+    const start = text.indexOf(signature);
+    const end = text.indexOf('\n}', start);
+    let body = text.slice(start, end);
+    for (const [from, to] of changes) {
+      if (start < 0 || end < 0 || !body.includes(from) || body.indexOf(from) !== body.lastIndexOf(from)) {
+        throw new Error('Review the Three.js WebGPU instancing workaround before staging: ' + signature + ' ' + from);
+      }
+      body = body.replace(from, to);
+    }
+    return text.slice(0, start) + body + text.slice(end);
+  };
+  const instances = patchClass(safe, 'class InstanceNode extends Node {', [
+    ['instanceMesh.count <= 1000', 'instanceAttribute.count <= 1000'],
+    ['Math.max( instanceMesh.count, 1 )', 'Math.max( instanceAttribute.count, 1 )'],
+    ['this.updateType = NodeUpdateType.FRAME;', 'this.updateBeforeType = NodeUpdateType.RENDER;'],
+    ['update( /*frame*/ ) {', 'updateBefore( /*frame*/ ) {'],
+  ]);
+  const staged = patchClass(instances, 'class RenderObject {', [
+    ['if ( object.count > 1 )', 'if ( object.isInstancedMesh || object.count > 1 )'],
+  ]);
+  const { code } = esbuildTransformSync(staged, {
     loader: 'js', format: 'esm', minify: true, target: 'es2022', legalComments: 'inline',
   });
   fs.mkdirSync(VENDOR_DIR, { recursive: true });

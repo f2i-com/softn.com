@@ -28,6 +28,7 @@ it('shares a single uploaded skin, renders fewer distant triangles, collects the
     game.camera.aspect=16/9;
     game.camera.updateProjectionMatrix();
     game.restart();
+    expect(hud.message.textContent).toContain('Space to boost');
     const travel=(key:string,distance:number)=>{
       game.keys.add(key);
       for(let i=0;i<Math.round(distance*60/7);i++)game.step(1/60);
@@ -46,4 +47,34 @@ it('shares a single uploaded skin, renders fewer distant triangles, collects the
     // Let the asynchronous browser model loader finish before removing its test globals.
     await vi.waitFor(()=>expect(game.objects.get('ray29')!.children.length).toBe(1));
   } finally { game.dispose(); }
+});
+
+it('boosts on touch, gives the guide room and clears boost on replay', async()=>{
+  const project=mantaSchool();
+  vi.stubGlobal('ProgressEvent',class {});
+  vi.stubGlobal('matchMedia',(query:string)=>({matches:query==='(pointer: coarse)'}));
+  const hud={score:{textContent:''},message:{textContent:''},jump:{textContent:'Jump'}};
+  vi.stubGlobal('document',{getElementById:(id:keyof typeof hud)=>hud[id]});
+  const url='data:text/javascript;charset=utf-8,'+encodeURIComponent(project.code!)+'#touch';
+  const game=new Game(project,await import(/* @vite-ignore */ url));
+  try {
+    game.restart();
+    expect(hud.jump.textContent).toBe('Boost');
+    expect(hud.message.textContent).toContain('Hold arrows');
+    const guide=game.objects.get('ray0')!;
+    game.setKey(' ',true);
+    game.setKey('w',true);
+    for(let i=0;i<60;i++)game.step(1/60);
+    expect(guide.position.z).toBeLessThan(-10);
+    expect(hud.score.textContent).toBe('1 / 3');
+    game.restart();
+    game.setKey('w',true);
+    game.step(1/60);
+    expect(guide.position.z).toBeCloseTo(-7/60);
+    const neighbour=game.objects.get('ray1')!;
+    guide.position.copy(neighbour.position);
+    game.step(1/60);
+    expect(neighbour.position.x-guide.position.x).toBeGreaterThan(4);
+    await vi.waitFor(()=>expect(game.objects.get('ray29')!.children.length).toBe(1));
+  } finally {game.dispose();}
 });

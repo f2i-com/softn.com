@@ -104,15 +104,22 @@ export function mantaSchool() {
       +cos(255.*p.z+1.4*sin(112.*p.x-time)))),4.)))`;
   project.nodes.push(makeNode('box','shelf',{name:'Lagoon shelf',position:[0,-5,-28],scale:[95,1,100],
     color:project.background,shader:caustics}));
+  const fans=[
+    ['#f96e59','#ffb56c'],['#179498','#52d4bb'],['#7867b3','#cb91dc'],
+    ['#197c92','#32c8d6'],['#e45c76','#ff8b69'],['#158d86','#52d4bb'],
+  ];
   for(let i=0;i<68;i++) {
     const side=i%2?1:-1,x=side*(5.4+(i*29%11)+1.6*Math.cos(9*i)),z=6-i*.92;
     const h=1+(i*47%17)*.23;
     project.nodes.push(makeNode('sphere','stone'+i,{name:'Basalt',position:[x,-4,z],
       scale:[2.1+1.1*Math.sin(i),h,3.6],rotation:[0,i*5,14*side],color:i%3?'#203e61':'#286e80'}));
+    // Each fan shares a foot in the basalt, with a paler central blade.
+    const fan=fans[(i*5+Math.floor(i/6))%fans.length];
     for(let j=-1;j<=1;j++) {
-      const long=1.2+.51*(i%4)+.5*Math.sin(i*42+j*4);
+      const long=1.75+.35*(i%4)+.34*Math.sin(i*42+j*4)+(j===0 ? .48 : 0);
       project.nodes.push(makeNode('sphere','frond'+i+'_'+(j+1),{name:'Fan coral',position:[x+j*.45,-4+h*.5,z],
-        scale:[.44,long,.24],rotation:[13*j+12*Math.sin(i),0,-26*j+16*Math.cos(i)],color:i%4?'#399e9f':'#eb7447'}));
+        scale:[.37+.08*Math.sin(i),long,.22],rotation:[13*j+12*Math.sin(i),16*Math.cos(i*4),-27*j+12*Math.cos(i)],
+        color:fan[j===0?1:0]}));
     }
   }
   const pearls:Vec3[]=[[0,.7,-8],[-4,.7,-21],[4,.7,-34]];
@@ -120,20 +127,28 @@ export function mantaSchool() {
     project.nodes.push(makeNode('sphere','pearl'+i,{name:'Sun pearl '+(i+1),position,color:'#ffe27d',roughness:.2,
       particles:{...createParticles('Fireflies'),count:52,size:.15,spread:.94,speed:.15,color:'#ffc444'}}));
   });
-  project.code=`let collected, guide, school;
+  project.code=`let collected, guide, school, boost;
+const touch=typeof matchMedia==='function' && matchMedia('(pointer: coarse)').matches;
 export function start(game) {
   collected=0;
+  boost=0;
   guide=game.objects.get('ray0');
   school=game.project.nodes.slice(1,30);
   document.getElementById('score').textContent='0 / 3';
-  document.getElementById('message').textContent='Swim to the sun pearls   ·   WASD or arrows   ·   F3 detail';
+  const button=document.getElementById('jump');
+  if(button)button.textContent='Boost';
+  document.getElementById('message').textContent=touch
+    ?'Hold arrows to swim to the sun pearls'
+    :'Swim to the sun pearls   ·   WASD or arrows   ·   Hold Space to boost';
 }
 export function update(game,dt) {
   const {objects,keys,time,camera}=game;
   const held=(a,b)=>Number(keys.has(a)||keys.has(b));
   const x=held('arrowright','d')-held('arrowleft','a');
   const z=held('arrowdown','s')-held('arrowup','w');
-  const distance=dt*7/Math.max(1,Math.hypot(x,z));
+  const pushing=keys.has(' ') && (x || z);
+  boost+=((pushing?1:0)-boost)*Math.min(1,dt*6);
+  const distance=dt*(7+5*boost)/Math.max(1,Math.hypot(x,z));
   const p=guide.position;
   p.x=Math.max(-10,Math.min(10,p.x+x*distance));
   p.z=Math.max(-50,Math.min(2,p.z+z*distance));
@@ -142,7 +157,12 @@ export function update(game,dt) {
   guide.rotation.y+=(-.51*x-guide.rotation.y)*Math.min(1,dt*4);
   for(const n of school){
     const [sx,sy,sz]=n.position;
-    objects.get(n.id).position.set(sx+1.4*Math.cos(time*.55+sz),sy+.44*Math.sin(time*1.5+sx),sz+2*Math.sin(time*.35+sy));
+    const rx=sx+1.4*Math.cos(time*.55+sz), rz=sz+2*Math.sin(time*.35+sy);
+    // Nearby rays fan out before crossing the guide's wings.
+    const side=Math.sign(sx);
+    const space=Math.max(0,4.6-(rx-p.x)*side);
+    const turn=Math.max(0,1-((rz-p.z)/7)**2);
+    objects.get(n.id).position.set(rx+side*space*turn*turn,sy+.44*Math.sin(time*1.5+sx),rz);
   }
   camera.position.set(p.x,6.6,p.z+8.8);
   camera.lookAt(p.x,.2,p.z-3.4);
@@ -151,7 +171,9 @@ export function update(game,dt) {
     if(!pearl.visible || pearl.position.distanceTo(p)>1.5)continue;
     pearl.visible=false;
     document.getElementById('score').textContent=++collected+' / 3';
-    if(collected===3)document.getElementById('message').textContent='Sun pearls recovered!   ·   R to replay';
+    if(collected===3)document.getElementById('message').textContent=touch
+      ?'Sun pearls recovered! Tap Restart to replay'
+      :'Sun pearls recovered!   ·   R to replay';
   }
 }`;
   return validateProject(project);

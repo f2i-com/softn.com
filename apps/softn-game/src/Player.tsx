@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
+import { Play } from 'lucide-react';
 import { hostedContainerOptions } from '@softn/runtime-shell/containerHost';
 import type { GameProject, LogicSnapshot } from '@softn/game';
 import { playFiles } from './bundle';
@@ -10,16 +11,37 @@ export interface LogicPreview {
   send?: (command: string) => void;
 }
 
-export function Player({ project, debug, onRenderer }: { project: GameProject; debug?: LogicPreview; onRenderer?:(name:string)=>void }) {
+interface PlayerProps {
+  project: GameProject;
+  debug?: LogicPreview;
+  onRenderer?: (name: string) => void;
+  temporary?: boolean;
+  paused?: boolean;
+  resume?: () => void;
+}
+
+export function Player({ project, debug, onRenderer, temporary, paused = false, resume }: PlayerProps) {
   const target = useRef<HTMLDivElement>(null);
   const previewId = useContext(PreviewId);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [phase,setPhase]=useState('Starting ZIPP…');
+  const setActive = useRef<(active: boolean) => void>();
+  const pausedRef = useRef(paused);
+  useEffect(() => {
+    // Keep the same worker and scene on resume. Changing the active state
+    // during boot must also take effect when the container finishes mounting.
+    pausedRef.current = paused;
+    const update = () => setActive.current?.(!paused && !document.hidden);
+    update();
+    document.addEventListener('visibilitychange', update);
+    // Keep keyboard and touch input out of the suspended worker.
+    target.current?.toggleAttribute('inert', paused);
+    if (!paused) target.current?.focus({ preventScroll: true });
+    return () => document.removeEventListener('visibilitychange', update);
+  }, [paused]);
   useEffect(() => {
     const node = target.current!;
-    // Move focus off the Play button so SoftN forwards keys to this preview.
-    node.focus();
     const controller = new AbortController();
     const signal = controller.signal;
     let dispose: (() => void) | undefined;
@@ -32,7 +54,7 @@ export function Player({ project, debug, onRenderer }: { project: GameProject; d
       const handle = await mountSoftNContainer(node, {
         ...hostedContainerOptions(), source: playFiles(project, debug?.breakpoints), isolation: 'worker',
         permissionMode: project.levels?.some(link=>link.url) ? 'prompt' : 'deny', frames: 'deny',
-        ...(project.backend ? previewStorage(previewId) : { persistStorage: false }),
+        ...(project.backend && !temporary ? previewStorage(previewId) : { persistStorage: false }),
         nestedApps: 'deny', downloads: 'deny', signal,
         onError: fail,
         onStatus(status){if(!signal.aborted && status.message)setPhase(status.message);},
@@ -42,6 +64,13 @@ export function Player({ project, debug, onRenderer }: { project: GameProject; d
       });
       if (signal.aborted) handle.dispose();
       else {
+        setActive.current = active => {
+          // A key or touch released on the pause overlay never reaches the
+          // canvas. Clear those inputs before the worker goes to sleep.
+          if (!active) handle.shadowRoot.getElementById('view')?.dispatchEvent(new Event('softn:pause', { bubbles: true }));
+          handle.setActive(active);
+        };
+        if (pausedRef.current || document.hidden) setActive.current(false);
         let timer: number | undefined;
         if (debug) {
           const root = handle.shadowRoot;
@@ -87,11 +116,14 @@ export function Player({ project, debug, onRenderer }: { project: GameProject; d
       }
     }
     start().catch(fail);
-    return () => { controller.abort(); dispose?.(); };
-  }, [project, debug, onRenderer, previewId]);
+    return () => { controller.abort(); setActive.current = undefined; dispose?.(); };
+  }, [project, debug, onRenderer, previewId, temporary]);
 
   return <div className="player">
     <div ref={target} className="game-host" tabIndex={-1} />
     {error ? <pre role="alert">{error}</pre> : loading && <span className="loading">{phase}</span>}
+    {paused && !error && <div className="game-paused">
+      <button className="play" onClick={resume}><Play fill="currentColor"/>Resume</button>
+    </div>}
   </div>;
 }

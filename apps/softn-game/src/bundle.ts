@@ -51,7 +51,10 @@ const html = `<!doctype html>
     #pad button:active{background:#297663}
     #pad #jump{margin-left:auto;width:68px;font-size:14px}
     #pad div{display:grid;gap:4px}
-    #message{bottom:120px}
+    #message{bottom:120px;max-width:calc(100% - 48px);white-space:pre-wrap;width:max-content;overflow-wrap:anywhere;pointer-events:none}
+  }
+  @media(pointer:coarse) and (max-height:480px) and (min-width:480px) {
+    #message{bottom:16px;left:calc(50% + 36px);max-width:calc(100% - 290px);font-size:12px;padding:7px 10px}
   }
   @media(max-width:500px){#message{font-size:11px}}
 </style></head><body>

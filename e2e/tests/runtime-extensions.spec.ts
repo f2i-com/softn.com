@@ -60,3 +60,59 @@ test('a player can decline iOS, then allow one launch, including in a nested hub
   await expect.poll(async () => (await seeIn(page, 'zipp-ios'))?.width ?? 0).toBeGreaterThan(0);
   await expect.poll(async () => (await seeIn(page, 'canvas'))?.width ?? 0).toBeGreaterThan(0);
 });
+
+test('homepage starts only visible demos, remembers Stop and switches Flash games', async ({ page }) => {
+  await keepShadowRoots(page);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const packs = watchPacks(page);
+  const bundles: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith('.softn')) bundles.push(path);
+  });
+  await page.goto('/');
+  const flash = page.locator('#flash-showcase');
+  await expect(flash.getByRole('tab', { name: /Brick Breaker/ })).toHaveAttribute('aria-selected', 'true');
+  expect(packs.size).toBe(0);
+  expect(bundles).toEqual([]);
+  const stage = flash.locator('.flash-viewport');
+  await stage.scrollIntoViewIfNeeded();
+  await expect.poll(() => packs.has('zipp-flash'), { timeout: 30000 }).toBe(true);
+  await expect(flash.locator('.flash-status-dot.is-live')).toBeVisible();
+  expect(bundles).toContain('/examples/BrickBreaker.softn');
+  await flash.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.locator('#office-bi-showcase .flash-viewport').scrollIntoViewIfNeeded();
+  await expect.poll(() => bundles).toContain('/examples/OfficeBiWorkspace.softn');
+  await page.locator('#native-apps-showcase .native-desktop-viewport').scrollIntoViewIfNeeded();
+  await expect.poll(() => bundles).toContain('/examples/DotnetBudgetStudio.softn');
+  await stage.scrollIntoViewIfNeeded();
+  await expect(flash.locator('.flash-idle')).toBeVisible();
+  await flash.getByRole('tab', { name: /Starfield Shooter/ }).click();
+  await expect.poll(() => bundles).toContain('/examples/StarfieldShooter.softn');
+  await expect(flash.locator('.flash-status-dot.is-live')).toBeVisible();
+  expect(bundles.filter(path => path.endsWith('/BrickBreaker.softn'))).toHaveLength(1);
+});
+
+test('single and dual Flash cabinets fit a phone after rotation', async ({ page }) => {
+  await keepShadowRoots(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?flash=flash-arcade#flash-showcase');
+  const stage = page.locator('#flash-showcase .flash-viewport');
+  await stage.scrollIntoViewIfNeeded();
+  const layout = () => page.evaluate(() => {
+    const roots = (window as unknown as { __softnRoots: ShadowRoot[] }).__softnRoots;
+    const canvases = roots.flatMap(root => Array.from(root.querySelectorAll('canvas')))
+      .filter(c => c.isConnected && c.clientWidth > 0);
+    const visible = canvases.filter(c => {
+      const rect = c.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= window.innerWidth;
+    });
+    return [canvases.length, visible.length];
+  });
+  await expect.poll(layout, { timeout: 30000 }).toEqual([1, 1]);
+  await page.setViewportSize({ width: 320, height: 680 });
+  await clickIn(page, '#mode-dual');
+  await expect.poll(layout, { timeout: 30000 }).toEqual([2, 2]);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect.poll(layout).toEqual([2, 2]);
+});

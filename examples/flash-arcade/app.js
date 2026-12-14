@@ -5,9 +5,10 @@ const GAMES = [
     file: 'games/starfield_shooter.swf',
     category: 'arcade',
     tag: 'Arcade · AVM1',
-    size: '1.4 KB',
-    desc: 'Vector space shooter with waves of asteroids and live keyboard/mouse fire.',
-    controls: 'Arrow keys or mouse to steer · Space or click to fire',
+    cover: 'starfield-shooter',
+    size: '10.4 KB',
+    desc: 'Intercept meteors. Build an 8× combo.',
+    controls: 'Click or press Space to join. Drag or use ← → to line up your shots. Your ship fires automatically.',
   },
   {
     id: 'brick',
@@ -15,9 +16,10 @@ const GAMES = [
     file: 'games/brick_breaker.swf',
     category: 'arcade',
     tag: 'Arcade · AVM1',
-    size: '1.9 KB',
-    desc: 'Classic breakout paddle, ball collisions, score tracker, and lives counter.',
-    controls: 'Move mouse or arrow keys to control the paddle',
+    cover: 'brick-breaker',
+    size: '8.6 KB',
+    desc: 'Break crystal walls at sunset.',
+    controls: 'Click or press Space to join. Drag or use ← → to aim the paddle. Chain hits for bonus points.',
   },
   {
     id: 'clock',
@@ -25,19 +27,21 @@ const GAMES = [
     file: 'games/vector_clock.swf',
     category: 'interactive',
     tag: 'Vector · SWF',
-    size: '1.2 KB',
-    desc: 'Interactive analog clock rendered with DefineShape3 vectors and DefineButton2.',
-    controls: 'Click TOGGLE TURBO inside the SWF canvas',
+    cover: 'vector-clock',
+    size: '8.4 KB',
+    desc: 'Watch the alpine sky speed up.',
+    controls: 'Tap Toggle Turbo or press Space to switch between live UTC and 24× speed.',
   },
   {
     id: 'particles',
-    title: 'AS3 Particles',
+    title: 'Starweave',
     file: 'games/as3_particles.swf',
     category: 'interactive',
     tag: 'AVM2 · AS3',
-    size: '1.0 KB',
-    desc: 'Procedural ActionScript 3 particle emitter running inside ZIPP-Flash.',
-    controls: 'Move or click inside the canvas to stir particles',
+    cover: 'as3-particles',
+    size: '15.0 KB',
+    desc: 'Draw a spiral of stars.',
+    controls: 'Click or tap for a burst. Drag to guide the stars.',
   },
 ];
 
@@ -77,7 +81,7 @@ let query = '';
 let activeId = 'starfield';
 let embedStyle = 'embed'; // matches initial static <embed>; toggles between 'embed' (<embed src>) and 'object' (<object><param name="movie">)
 let dualA = 'starfield';
-let dualB = 'clock';
+let dualB = 'brick';
 
 const gameListEl = document.getElementById('game-list');
 const emptyMsgEl = document.getElementById('empty-msg');
@@ -122,23 +126,22 @@ function updateStats() {
   playsStatEl.textContent = n === 1 ? '1 launch' : n + ' launches';
 }
 
-function mountSwfInto(container, game, tagKind, heightPx) {
+function mountSwfInto(container, game, tagKind) {
   container.textContent = '';
-  const h = String(heightPx || 360);
   if (tagKind === 'embed') {
     const emb = document.createElement('embed');
     emb.setAttribute('src', game.file);
     emb.setAttribute('type', 'application/x-shockwave-flash');
-    emb.setAttribute('width', '640');
-    emb.setAttribute('height', h);
+    emb.setAttribute('width', '100%');
+    emb.setAttribute('height', '100%');
     emb.style.cssText = 'width:100%;height:100%;display:block;';
     container.appendChild(emb);
     return;
   }
   const obj = document.createElement('object');
   obj.setAttribute('type', 'application/x-shockwave-flash');
-  obj.setAttribute('width', '640');
-  obj.setAttribute('height', h);
+  obj.setAttribute('width', '100%');
+  obj.setAttribute('height', '100%');
   obj.style.cssText = 'width:100%;height:100%;display:block;';
   const param = document.createElement('param');
   param.setAttribute('name', 'movie');
@@ -209,17 +212,23 @@ function renderList() {
     right.textContent = plays > 0 ? plays + '×' : 'ready';
     meta.append(left, right);
 
-    btn.append(top, desc, meta);
+    const cover = document.createElement('img');
+    cover.alt = '';
+    cover.src = 'art/' + g.cover + '.svg';
+    cover.className = 'game-cover';
+    btn.setAttribute('aria-pressed', String(mode === 'dual' ? dualA === g.id : activeId === g.id));
+    btn.append(cover, top, desc, meta);
     btn.addEventListener('click', () => {
       if (mode === 'dual') {
+        if (g.id === dualA) return;
         dualA = g.id;
         selectAEl.value = dualA;
-        mountSwfInto(dualSlotAEl, g, 'embed', 320);
+        mountSwfInto(dualSlotAEl, g, 'embed');
         recordLaunch(g.id);
         renderList();
         return;
       }
-      selectSingleGame(g.id);
+      if (g.id !== activeId) selectSingleGame(g.id);
     });
     gameListEl.appendChild(btn);
   }
@@ -229,7 +238,7 @@ function selectSingleGame(id) {
   activeId = id;
   const game = gameById(id);
   updateSingleHeader();
-  mountSwfInto(singleSlotEl, game, embedStyle, 360);
+  mountSwfInto(singleSlotEl, game, embedStyle);
   recordLaunch(id);
   renderList();
 }
@@ -251,14 +260,14 @@ function setMode(nextMode) {
     singleSlotEl.textContent = '';
     selectAEl.value = dualA;
     selectBEl.value = dualB;
-    mountSwfInto(dualSlotAEl, gameById(dualA), 'embed', 320);
-    mountSwfInto(dualSlotBEl, gameById(dualB), 'object', 320);
+    mountSwfInto(dualSlotAEl, gameById(dualA), 'embed');
+    mountSwfInto(dualSlotBEl, gameById(dualB), 'object');
     recordLaunch(dualA);
     recordLaunch(dualB);
   } else {
     dualSlotAEl.textContent = '';
     dualSlotBEl.textContent = '';
-    mountSwfInto(singleSlotEl, gameById(activeId), embedStyle, 360);
+    mountSwfInto(singleSlotEl, gameById(activeId), embedStyle);
     updateSingleHeader();
   }
   renderList();
@@ -284,14 +293,14 @@ populateSelect(selectBEl, dualB);
 
 selectAEl.addEventListener('change', () => {
   dualA = selectAEl.value;
-  mountSwfInto(dualSlotAEl, gameById(dualA), 'embed', 320);
+  mountSwfInto(dualSlotAEl, gameById(dualA), 'embed');
   recordLaunch(dualA);
   renderList();
 });
 
 selectBEl.addEventListener('change', () => {
   dualB = selectBEl.value;
-  mountSwfInto(dualSlotBEl, gameById(dualB), 'object', 320);
+  mountSwfInto(dualSlotBEl, gameById(dualB), 'object');
   recordLaunch(dualB);
   renderList();
 });
@@ -302,7 +311,7 @@ modeDualBtn.addEventListener('click', () => setMode('dual'));
 btnEmbedStyle.addEventListener('click', () => {
   embedStyle = embedStyle === 'object' ? 'embed' : 'object';
   updateSingleHeader();
-  mountSwfInto(singleSlotEl, gameById(activeId), embedStyle, 360);
+  mountSwfInto(singleSlotEl, gameById(activeId), embedStyle);
 });
 
 btnFav.addEventListener('click', () => {
@@ -315,7 +324,7 @@ btnFav.addEventListener('click', () => {
 });
 
 btnReload.addEventListener('click', () => {
-  mountSwfInto(singleSlotEl, gameById(activeId), embedStyle, 360);
+  mountSwfInto(singleSlotEl, gameById(activeId), embedStyle);
   recordLaunch(activeId);
   renderList();
 });

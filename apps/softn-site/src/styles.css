@@ -786,24 +786,24 @@ main:focus-visible {
   text-underline-offset: 4px;
 }
 .starter-link:hover { color: var(--paper); }
-.starter-preview { position: relative; display: block; min-width: 0; border: 1px solid var(--line); border-radius: .625rem; }
-.starter-preview img { display: block; width: 100%; height: auto; border-radius: inherit; }
-.starter-preview span {
-  position: absolute;
-  bottom: .625rem;
-  right: .625rem;
-  display: inline-flex;
-  align-items: center;
-  gap: .375rem;
-  padding: .375rem .75rem;
-  border: 1px solid var(--line-strong);
-  border-radius: 2rem;
-  background: var(--ink);
-  color: var(--paper);
-  font-size: .8125rem;
-  font-weight: 600;
+.starter-link { gap: .375rem; margin-right: 1rem; }
+.starter-link svg { width: .9rem; height: .9rem; }
+.starter-preview {
+  position: relative; display: block; min-width: 0; height: clamp(20rem, 48dvh, 27rem);
+  border: 1px solid var(--line); border-radius: .75rem; overflow: hidden; background: var(--ink-2);
 }
-.starter-preview:is(:hover, :focus-visible) span { background: var(--paper); color: var(--ink); }
+.starter-preview img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center top; }
+.starter-live { position: absolute; inset: 0; visibility: hidden; }
+.starter-preview[data-status="ready"] .starter-live { visibility: visible; }
+.starter-preview[data-status="ready"] img { visibility: hidden; }
+.starter-preview > :is(button,p) {
+  position: absolute; bottom: .625rem; right: .625rem; background: var(--ink); color: var(--paper);
+  padding: .5rem .75rem; border-radius: .625rem; border: 1px solid var(--line); font-size: .82rem;
+}
+.starter-picker { container: starter / inline-size; }
+@container starter (max-width: 40rem) {
+  .starter-detail { grid-template-columns: minmax(0, 1fr); }
+}
 .starter-offline { margin-top: 1.125rem; padding-top: .875rem; border-top: 1px solid var(--line); color: var(--dim); font-size: .8125rem; }
 .starter-offline strong { color: var(--paper); font-weight: 500; }
 .starter-alternatives > .wrap { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 2rem; }
@@ -811,7 +811,6 @@ main:focus-visible {
 @media (max-width: 620px) {
   .starter-detail { grid-template-columns: minmax(0, 1fr); }
   .starter-preview { width: 100%; }
-  .starter-preview img { max-height: 12rem; object-fit: cover; object-position: center 25%; }
   .starter-actions .cta { padding-inline: .75rem; }
   .starter-alternatives > .wrap { grid-template-columns: minmax(0,1fr); gap: 1.25rem; }
   .starter-alternatives article + article { border: 0; border-top: 1px solid var(--line); padding: 1.25rem 0 0; }

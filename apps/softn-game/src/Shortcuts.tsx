@@ -4,7 +4,7 @@ const groups = [
   ['Project', ['Save project file', 'Ctrl S'], ['Undo', 'Ctrl Z'], ['Redo', 'Ctrl Shift Z'], ['Browse examples', 'Ctrl K'], ['Keyboard shortcuts', '?']],
   ['Scene', ['Select', 'Q'], ['Move', 'W'], ['Rotate', 'E'], ['Scale', 'R'], ['Duplicate selection', 'Ctrl D'], ['Delete selection', 'Delete']],
   ['View', ['Frame selection', 'F'], ['Toggle grid', 'G'], ['Orbit', 'Drag'], ['Pan', 'Right drag'], ['Zoom', 'Scroll'], ['Exit tool or restore panels', 'Esc']],
-  ['Play', ['Start or stop', 'Ctrl Enter'], ['Performance overlay', 'F3'], ['Restart game', 'R'], ['Stop game', 'Esc']],
+  ['Play', ['Start or stop', 'Ctrl Enter'], ['Pause or resume', 'Pause'], ['Performance overlay', 'F3'], ['Restart game', 'R'], ['Stop game', 'Esc']],
 ] as const;
 
 export function Shortcuts({ cancel }: { cancel: () => void }) {

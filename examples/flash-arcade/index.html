@@ -13,14 +13,14 @@
         <span class="brand-mark" aria-hidden="true"></span>
         <div>
           <h1>Flash Arcade</h1>
-          <p class="subtitle">4 embedded SWF games inside 1 <code>.softn</code> app · shared <code>zipp-flash</code> runtime</p>
+          <p class="subtitle">Four cabinets · Powered by ZIPP-Flash</p>
         </div>
       </div>
       <div class="topbar-controls">
         <div class="stat-pill" id="plays-stat" title="Total game launches saved in local sandbox storage">0 launches</div>
         <div class="mode-switch" role="group" aria-label="Cabinet layout">
           <button type="button" id="mode-single" class="mode-btn is-active" aria-pressed="true">Single</button>
-          <button type="button" id="mode-dual" class="mode-btn" aria-pressed="false">Dual (2 SWFs)</button>
+          <button type="button" id="mode-dual" class="mode-btn" aria-pressed="false">Dual</button>
         </div>
       </div>
     </header>
@@ -56,10 +56,10 @@
             </div>
           </div>
           <div id="single-slot" class="swf-slot">
-            <embed id="initial-swf" src="games/starfield_shooter.swf" type="application/x-shockwave-flash" width="640" height="360">
+            <embed id="initial-swf" src="games/starfield_shooter.swf" type="application/x-shockwave-flash" width="100%" height="100%">
           </div>
           <div class="cabinet-foot">
-            <span id="active-controls">Arrow keys or mouse to steer · Space or click to fire</span>
+            <span id="active-controls">Click or press Space to join. Drag or use ← → to steer.</span>
             <span class="foot-right" id="active-worker">Dedicated Worker · isolated from host app</span>
           </div>
         </section>
@@ -84,8 +84,8 @@
     </div>
 
     <footer class="footbar">
-      <span>Outer shell: plain HTML + JS in ZIPP-Lite Worker</span>
-      <span>Embedded SWFs reuse one verified <code>zipp-flash</code> pack · each slot runs in its own Worker</span>
+      <span>Made with SoftN</span>
+      <span>One shared ZIPP-Flash runtime · Each cabinet runs in its own worker</span>
     </footer>
   </div>
   <script src="app.js"></script>

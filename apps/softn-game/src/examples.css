@@ -38,18 +38,31 @@
   flex: 1; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); grid-auto-rows: max-content; gap: 16px;
   align-content: start; padding: 20px; overflow: auto; overscroll-behavior: contain; min-height: 0
 }
-.example-choices > button {
+.sample-card { position: relative; min-width: 0 }
+.sample-card .sample-open {
   display: flex; flex-direction: column; justify-content: flex-start; border: 1px solid #343b49;
-  background: #21262f; border-radius: 11px; min-width: 0; height: auto; padding: 0 0 14px;
+  background: #21262f; border-radius: 11px; width: 100%; height: 100%; padding: 0 0 14px;
   text-align: left; align-items: stretch; overflow: hidden; white-space: normal; gap: 5px
 }
-.example-choices > button:hover:not(:disabled), .example-choices > button:focus-visible {
+.sample-open:hover:not(:disabled), .sample-open:focus-visible {
   background: #27343b; border-color: var(--accent);
+}
+.sample-card .sample-play {
+  position: absolute; top: 9px; right: 9px; height: 38px; width: 38px; padding: 0;
+  border-radius: 50%; color: #fff; background: #0e1722df; border: 1px solid #ffffff60;
+  box-shadow: 0 2px 6px #07121f44
+}
+.sample-play svg { margin-left: 2px; width: 15px; height: 15px }
+.sample-play:hover:not(:disabled), .sample-play:focus-visible {
+  background: var(--accent); color: #102620; border-color: var(--accent); outline-offset: 2px
+}
+@media(pointer:coarse) {
+  .sample-card .sample-play { width: 44px; height: 44px; top: 6px; right: 6px }
 }
 .example-choices img { width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: #252b36; margin-bottom: 6px }
 .example-choices strong { font-size: 15px; font-weight: 600; color: var(--text); display: flex; align-items: center; padding-inline: 14px }
 .example-choices strong svg { color: var(--muted); margin-left: auto }
-.example-choices > button:is(:hover,:focus-visible) svg { color: var(--accent) }
+.sample-open:is(:hover,:focus-visible) svg { color: var(--accent) }
 .example-choices span { padding-inline: 14px; color: var(--muted); font-size: 12px; font-weight: 400 }
 .example-note { display: flex; gap: 12px; padding: 12px 20px; color: var(--muted); border-top: 1px solid var(--border); font-size: 12px }
 .example-note [role=status] { color: var(--accent); margin-right: auto; flex: none }
@@ -94,10 +107,11 @@
   .example-filters .search { min-width: 124px }
   .example-filters [role=group] { flex-shrink: 0 }
   .example-choices { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; padding: 10px 12px }
-  .example-choices > button {
+  .sample-card .sample-open {
     display: grid; grid-template-columns: 32% minmax(0,1fr); grid-template-rows: 1fr 1fr;
     align-items: center; column-gap: 10px; row-gap: 3px; padding: 0 9px 0 0; min-height: 76px
   }
+  .sample-card .sample-play { top: 50%; left: min(16%,60px); transform: translate(-50%,-50%) }
   .example-choices img { grid-row: 1/-1; margin: 0; height: 100%; width: 100%; min-height: 0; aspect-ratio: auto }
   .example-choices strong { align-self: end; padding: 5px 0 0; font-size: 13px }
   .example-choices span { align-self: start; padding: 0 0 5px; line-height: 1.25 }
@@ -111,5 +125,5 @@
   .example-filters [role=group] { display: flex; flex-wrap: nowrap; overflow-x: auto }
   .example-filters button { flex: 1 0 auto }
   .example-choices { grid-template-columns: minmax(0,1fr) }
-  .example-choices > button { grid-template-columns: min(32%,120px) minmax(0,1fr) }
+  .sample-card .sample-open { grid-template-columns: min(32%,120px) minmax(0,1fr) }
 }

@@ -10,12 +10,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { zipSync } from 'fflate';
 
+if (process.argv.includes('--compile-games')) {
+  await import('./games/build-games.mjs');
+  await import('./games/particles.mjs');
+}
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
 const distDir = path.join(here, 'dist');
 const publishDir = path.join(repoRoot, 'apps/softn-site/public/examples');
 const catalog = JSON.parse(await readFile(path.join(here, 'catalog.json'), 'utf8'));
-const mtime = new Date(Date.UTC(2000, 0, 1));
+// fflate writes local calendar fields into the ZIP. Use a fixed local wall time.
+const mtime = new Date(2000, 0, 1);
 const publish = process.argv.includes('--publish');
 
 const lf = (buf) => Buffer.from(buf.toString('utf8').replace(/\r\n/g, '\n'), 'utf8');
@@ -42,20 +48,21 @@ async function emitArchive(fileName, entries) {
 const arcadeMeta = catalog.find((item) => item.kind === 'multi');
 if (!arcadeMeta) throw new Error('Missing multi-game entry in catalog.json');
 
+const covers = catalog.filter(item => item.kind === 'standalone').map(item => 'art/' + item.id + '.svg');
 const arcadeEntries = {
   'manifest.json': Buffer.from(
     JSON.stringify(
       {
         engine: 2,
         name: arcadeMeta.name,
-        version: '1.0.0',
+        version: '1.1.0',
         description: arcadeMeta.tagline,
         main: 'index.html',
         icon: 'icon.svg',
         files: {
           ui: ['index.html'],
           logic: ['app.js'],
-          assets: ['styles.css', 'icon.svg', ...arcadeMeta.games.map((g) => `games/${g}`)],
+          assets: ['styles.css', 'icon.svg', ...covers, ...arcadeMeta.games.map((g) => `games/${g}`)],
         },
       },
       null,
@@ -70,6 +77,7 @@ const arcadeEntries = {
   'app.js': lf(await readFile(path.join(here, 'app.js'))),
 };
 
+for (const cover of covers) arcadeEntries[cover] = lf(await readFile(path.join(here, cover)));
 for (const swf of arcadeMeta.games) {
   arcadeEntries[`games/${swf}`] = await readFile(path.join(here, 'games', swf));
 }
@@ -86,7 +94,7 @@ for (const item of catalog.filter((entry) => entry.kind === 'standalone')) {
         {
           engine: 2,
           name: item.name,
-          version: '1.0.0',
+          version: '1.1.0',
           description: item.tagline,
           main: entryPath,
           icon: 'icon.svg',

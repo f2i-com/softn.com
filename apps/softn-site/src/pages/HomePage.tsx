@@ -295,11 +295,9 @@ export function HomePage({
       <StartWays />
       <OfflineExamples />
       <GameStarters />
-      {/* Opening or scrolling the homepage must not start optional runtimes,
-          fetch their packs or prompt for a licence before Play. */}
-      <FlashShowcase autoPlay={false} />
-      <OfficeBiShowcase autoPlay={false} />
-      <NativeAppsShowcase autoPlay={false} />
+      <FlashShowcase />
+      <OfficeBiShowcase />
+      <NativeAppsShowcase />
 
       <section className="band band-featured" id="directory">
         <div className="wrap">

@@ -1,3 +1,4 @@
+import { readDocumentTheme, resolveRuntimeBase, resolveWorkerUrl, useDemoPlayback } from './useDemoPlayback';
 import React, { useEffect, useRef, useState } from 'react';
 import nativeCatalog from '../../../../../examples/native-apps-suite/catalog.json';
 import { exampleLinks } from '../../lib/examples';
@@ -52,38 +53,6 @@ function phoneScreenTone(item: NativeAppExampleItem): 'dark-slate' | 'dark-ios' 
   if (item.id === 'android-pocket-pulse') return 'dark-slate';
   if (item.id === 'ios-focus-pulse') return 'dark-ios';
   return 'light';
-}
-
-function readDocumentTheme(): 'light' | 'dark' {
-  if (typeof document === 'undefined') return 'dark';
-  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-}
-
-function resolveRuntimeBase(): string {
-  const configured = import.meta.env.VITE_SOFTN_CONTAINER_RUNTIME;
-  const raw =
-    configured && configured.trim()
-      ? configured.endsWith('/')
-        ? configured
-        : `${configured}/`
-      : '/assets/container-runtime/';
-  if (raw.startsWith('/')) return raw;
-  const base = (import.meta.env.BASE_URL ?? '/').replace(/\/?$/, '/');
-  return `${base}${raw}`;
-}
-
-function resolveWorkerUrl(): string | undefined {
-  const workerName = import.meta.env.VITE_SOFTN_CONTAINER_WORKER;
-  if (!workerName || !workerName.trim()) return undefined;
-  const raw = workerName.startsWith('/')
-    ? workerName
-    : `${(import.meta.env.BASE_URL ?? '/').replace(/\/?$/, '/')}${workerName}`;
-  if (typeof document === 'undefined') return raw;
-  try {
-    return new URL(raw, document.baseURI).href;
-  } catch {
-    return raw;
-  }
 }
 
 function PhoneStatusIcons(): React.ReactElement {
@@ -158,13 +127,7 @@ export function NativeAppsShowcase({ autoPlay }: { autoPlay?: boolean } = {}): R
     android: 'android-pocket-pulse',
     ios: 'ios-focus-pulse',
   }));
-  const [playing, setPlaying] = useState<boolean>(() => {
-    if (autoPlay !== undefined) return autoPlay;
-    if (typeof window === 'undefined' || typeof Worker === 'undefined') return false;
-    const params = new URLSearchParams(window.location.search);
-    return Boolean(params.get('native')) || window.location.hash === '#native-apps-showcase';
-  });
-  const [userStopped, setUserStopped] = useState(false);
+  const { stageRef, playing, setPlaying, handleRef, attach } = useDemoPlayback(autoPlay);
   const [runNonce, setRunNonce] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -172,11 +135,9 @@ export function NativeAppsShowcase({ autoPlay }: { autoPlay?: boolean } = {}): R
   const [ready, setReady] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const sectionRef = useRef<HTMLElement | null>(null);
   const mountHostRef = useRef<HTMLDivElement | null>(null);
   const tablistRef = useRef<HTMLDivElement | null>(null);
   const mountGenRef = useRef(0);
-  const handleRef = useRef<{ setTheme?: (t: 'light' | 'dark') => void } | null>(null);
   const prevDisposeRef = useRef<Promise<void>>(Promise.resolve());
 
   const selected = ITEMS.find((item) => item.id === selectedId) ?? DEFAULT_ITEM;
@@ -186,23 +147,6 @@ export function NativeAppsShowcase({ autoPlay }: { autoPlay?: boolean } = {}): R
   const isDesktop = activePlatform === 'dotnet';
   const bundleUrl = `/examples/${selected.file}.softn`;
   const links = exampleLinks(bundleUrl, `/?native=${selected.id}#native-apps-showcase`);
-
-  useEffect(() => {
-    if (autoPlay !== undefined || playing || userStopped || typeof Worker === 'undefined') return;
-    const el = sectionRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-    const obs = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          obs.disconnect();
-          setPlaying(true);
-        }
-      },
-      { rootMargin: '220px 0px' }
-    );
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [autoPlay, playing, userStopped]);
 
   useEffect(() => {
     if (!playing) {
@@ -294,7 +238,7 @@ export function NativeAppsShowcase({ autoPlay }: { autoPlay?: boolean } = {}): R
           await Promise.resolve(mounted.dispose()).then(() => undefined, () => undefined);
           return;
         }
-        handleRef.current = mounted;
+        attach(mounted);
         disposeMounted = () => Promise.resolve(mounted.dispose()).then(() => undefined, () => undefined);
         if (!failed) {
           setReady(true);
@@ -321,7 +265,7 @@ export function NativeAppsShowcase({ autoPlay }: { autoPlay?: boolean } = {}): R
         }
       });
     };
-  }, [playing, bundleUrl, selected.id, selected.file, selected.kind, selected.experimental, runNonce]);
+  }, [attach, playing, bundleUrl, selected.id, selected.file, selected.kind, selected.experimental, runNonce]);
 
   useEffect(() => {
     if (!playing || typeof MutationObserver === 'undefined') return;
@@ -355,14 +299,12 @@ export function NativeAppsShowcase({ autoPlay }: { autoPlay?: boolean } = {}): R
       setSelectedId(target.id);
       setErrorMsg(null);
       if (resumeIfStopped && !playing) {
-        setUserStopped(false);
         setPlaying(true);
       }
       return;
     }
     if (resumeIfStopped && !playing) {
       setErrorMsg(null);
-      setUserStopped(false);
       setPlaying(true);
     } else if (playing && errorMsg) {
       setErrorMsg(null);
@@ -397,13 +339,11 @@ export function NativeAppsShowcase({ autoPlay }: { autoPlay?: boolean } = {}): R
 
   const launchLive = () => {
     setErrorMsg(null);
-    setUserStopped(false);
     setPlaying(true);
   };
 
   const stopLive = () => {
     setExpanded(false);
-    setUserStopped(true);
     setPlaying(false);
   };
 
@@ -472,7 +412,6 @@ export function NativeAppsShowcase({ autoPlay }: { autoPlay?: boolean } = {}): R
 
   return (
     <section
-      ref={sectionRef}
       className="band native-band"
       id="native-apps-showcase"
       aria-labelledby="native-apps-showcase-heading"
@@ -589,7 +528,7 @@ export function NativeAppsShowcase({ autoPlay }: { autoPlay?: boolean } = {}): R
               </div>
             </div>
 
-            <div className="native-desktop-viewport">
+            <div ref={stageRef} className="native-desktop-viewport">
               {playing ? (
                 <>
                   <div ref={mountHostRef} className="native-runtime-host native-desktop-host" />
@@ -679,7 +618,7 @@ export function NativeAppsShowcase({ autoPlay }: { autoPlay?: boolean } = {}): R
                 <span className="device-hw-btn device-hw-btn--vol-down" aria-hidden="true" />
                 <span className="device-hw-btn device-hw-btn--power" aria-hidden="true" />
 
-                <div className="device-phone-glass" data-screen-tone={phoneScreenTone(selected)}>
+                <div ref={stageRef} className="device-phone-glass" data-screen-tone={phoneScreenTone(selected)}>
                   <div className="device-statusbar" aria-hidden="true">
                     <span className="device-status-time">9:41</span>
                     {activePlatform === 'ios' ? (

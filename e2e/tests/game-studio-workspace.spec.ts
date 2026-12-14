@@ -146,3 +146,27 @@ test('rotate a logic graph and undo while debugging on a phone', async ({ page }
   await expect(button('Debug')).toBeVisible();
   await expect(nodes).toHaveCount(4);
 });
+
+test('try Manta School without replacing the open draft, then edit and undo', async ({ page }) => {
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Project menu').click();
+  await button('Browse examples').click();
+  const search = page.getByRole('dialog', { name: 'Game examples' }).getByRole('searchbox');
+  await search.fill('reef');
+  const play = button('Play Manta School');
+  await play.click();
+  await expect(page.locator('.now-playing')).toHaveText('Manta School');
+  await expect(page.locator('.player .loading')).toHaveCount(0, { timeout: 30000 });
+  await button('Pause game').click();
+  await expect(button('Resume')).toBeVisible();
+  await button('Resume').click();
+  await expect(button('Pause game')).toBeVisible();
+  await button('Stop').click();
+  await expect(search).toHaveValue('reef');
+  await expect(button('Project menu')).toContainText('Maple Shrine');
+  await play.click();
+  await button('Edit example').click();
+  await expect(button('Project menu')).toContainText('Manta School');
+  await button('Undo (Ctrl+Z)').click();
+  await expect(button('Project menu')).toContainText('Maple Shrine');
+});

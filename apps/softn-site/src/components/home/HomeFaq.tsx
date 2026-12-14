@@ -171,7 +171,7 @@ const FAQ: Answer[] = [
         <code>zipp-flash</code>, <code>zipp-android</code>, <code>zipp-office</code>, <code>zipp-bi</code>, and
         experimental <code>zipp-ios</code>) are distributed
         separately by Website Live Pty Ltd (ABN 71 656 677 280, ACN 656 677 280) under{' '}
-        <code>LicenseRef-ZIPP-Runtime-Proprietary</code> v1.0: free for personal, educational, and non-commercial
+        <code>LicenseRef-ZIPP-Runtime-Proprietary</code>, free for personal, educational, and non-commercial
         development in SoftN and OAIY, plus a single 30-day organisation-wide non-production evaluation; commercial use
         and all public or production hosting require a licence via{' '}
         <a href="https://formlogic.com" target="_blank" rel="noreferrer">

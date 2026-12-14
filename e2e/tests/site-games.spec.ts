@@ -2,13 +2,14 @@ import { test, expect } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import { keepShadowRoots, textIn } from '../helpers/container';
 
-test('the landing page offers three complete games without starting workers or downloading demos', async ({ page, request }) => {
+test('the landing page loops silent game footage without starting three games', async ({ page, request }) => {
   const fetched: string[] = [];
   page.on('request', req => {
     const path = new URL(req.url()).pathname;
     if (/\.softn$|\/extensions\/catalogue\.json$|\/(?:container|backend)-worker[^/]*\.js$/.test(path)) fetched.push(path);
   });
   await page.goto('/');
+  expect(fetched).toEqual([]);
   await page.locator('#top').getByRole('link', { name: /3D games/ }).click();
   await expect(page.locator('#games')).toBeInViewport();
   const cards = page.locator('#games article');
@@ -29,11 +30,32 @@ test('the landing page offers three complete games without starting workers or d
       expect(url.searchParams.get('open')).toBe(bundle);
     }
   }
+  const clips = cards.locator('video');
+  await expect(clips).toHaveCount(3);
+  await expect.poll(() => clips.evaluateAll(items => items.every(el => {
+    const video = el as HTMLVideoElement;
+    return video.muted && video.loop && !video.paused && video.currentTime > 0;
+  }))).toBe(true);
+  await page.getByRole('button', { name: 'Pause previews' }).click();
+  await expect.poll(() => clips.evaluateAll(items => items.every(el => (el as HTMLVideoElement).paused))).toBe(true);
+  await page.getByRole('button', { name: 'Resume previews' }).click();
+  await expect.poll(() => clips.first().evaluate(el => (el as HTMLVideoElement).paused)).toBe(false);
+  expect(fetched.filter(path => /Maple-Shrine|Amber-Run|Manta-School/.test(path))).toEqual([]);
+});
+
+test('reduced motion leaves demos idle until requested', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const bundles: string[] = [];
+  page.on('request', request => {
+    if (request.url().endsWith('.softn')) bundles.push(request.url());
+  });
+  await page.goto('/#games');
   for (const id of ['flash-showcase', 'office-bi-showcase', 'native-apps-showcase']) {
     await page.locator('#' + id).scrollIntoViewIfNeeded();
     await expect(page.locator('#' + id + ' .flash-idle-cta').first()).toBeVisible();
   }
-  expect(fetched).toEqual([]);
+  await expect(page.locator('#games video[src]')).toHaveCount(0);
+  expect(bundles).toEqual([]);
 });
 
 test('a game starter reopens its own edits and leaves the main workspace intact', async ({ page }) => {

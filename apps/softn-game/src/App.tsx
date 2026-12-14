@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Mark } from '@softn/brand';
 import { BookOpen, Box, CheckCheck, ChevronDown, Code2, Database, Download, FilePlus2, Focus, FolderOpen, Gamepad2, House, RotateCcw,
-  Grid2x2, Keyboard, Magnet, Maximize, Minimize, MousePointer2, Move, Orbit, Play, Plus,
+  Grid2x2, Keyboard, Magnet, Maximize, Minimize, MousePointer2, Move, Orbit, Pause, Pencil, Play, Plus,
   Redo2, Rotate3d, PanelLeft, PanelRight, Folder, Save, Scaling, Square, Undo2, Workflow, X } from 'lucide-react';
 import { createAnimation, createProject, inspectModel, makeNode, parseOBJ, primitives, validateProject, removeMotionNode,
   unpackPrefab, type GameNode, type GameProject, type Primitive, type TerrainBrush } from '@softn/game';
@@ -91,7 +91,10 @@ export function App({ initial, connection, example }: {
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState<ImportChoice>();
   const [prefabs, showPrefabs] = useState(false);
-  const [playing, play] = useState(false);
+  // A gallery preview is a temporary play session, outside the undo stack,
+  // autosave and any Builder/Agent connection until the user chooses Edit.
+  const [session, setSession] = useState<{ sample?: GameProject; paused: boolean }>();
+  const playing = !!session;
   const [backend,setBackend]=useState('');
   const [expanded, expand] = useState(false);
   const [faceId, setFace] = useState<number | null>(null);
@@ -297,11 +300,24 @@ export function App({ initial, connection, example }: {
     try { download(project.name + '.softn', bundleGame(project)); }
     catch (e) { setError(String(e)); }
   }
-  function togglePlay() {
+  function startPlay(sample?: GameProject) {
     setBackend('');
     setDrawer('');
     setAngle('Perspective');
-    play(!playing);
+    setSession({ sample, paused: false });
+  }
+  function togglePlay() {
+    if (session) setSession(undefined);
+    else startPlay();
+  }
+  function togglePause() {
+    setSession(current => current && { ...current, paused: !current.paused });
+  }
+  function editSample() {
+    if (session?.sample && commit(session.sample, undefined, true)) {
+      setSession(undefined);
+      setExampleQuery(undefined);
+    }
   }
   useEffect(() => {
     const keyDown = (e: KeyboardEvent) => {
@@ -312,7 +328,8 @@ export function App({ initial, connection, example }: {
         return;
       }
       if (playing) {
-        if (e.key === 'Escape') play(false);
+        if (e.key === 'Escape') setSession(undefined);
+        if (e.key === 'Pause' && !e.repeat) togglePause();
         return;
       }
       const key = e.key.toLowerCase();
@@ -374,12 +391,20 @@ export function App({ initial, connection, example }: {
         <button aria-pressed={tab === 'Logic'} onClick={() => switchTab('Logic')}><Workflow/>Logic</button>
         <button aria-pressed={tab === 'Script'} onClick={() => switchTab('Script')}><Code2/>Script</button>
         <button aria-label="Backend" title="Backend" aria-pressed={tab === 'Backend'} onClick={() => switchTab('Backend')}><Database/><span>Backend</span></button>
-      </nav> : <span className="now-playing"><Gamepad2/>{project.name}</span>}
+      </nav> : <span className="now-playing"><Gamepad2/>{session.sample?.name ?? project.name}</span>}
       <div className="commands">
         {!playing && <div className="tools">
           <button className="icon" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Undo2/></button>
           <button className="icon" title="Redo (Ctrl+Y)" disabled={!canRedo} onClick={redo}><Redo2/></button>
         </div>}
+        {session?.sample && <button className="edit-example" onClick={editSample} aria-label="Edit example" title="Open this example in the editor">
+          <Pencil/>Edit
+        </button>}
+        {session && <button className="pause-game" onClick={togglePause} aria-label={session.paused ? 'Resume game' : 'Pause game'}
+          title={session.paused ? 'Resume game' : 'Pause game'}>
+          {session.paused ? <Play fill="currentColor"/> : <Pause fill="currentColor"/>}
+          <span>{session.paused ? 'Resume' : 'Pause'}</span>
+        </button>}
         <button className={playing ? 'stop' : 'play'} onClick={togglePlay} title={playing ? 'Stop (Esc)' : 'Play game'}>
           {playing ? <><Square fill="currentColor"/>Stop</> : <><Play fill="currentColor"/>Play</>}
         </button>
@@ -387,7 +412,8 @@ export function App({ initial, connection, example }: {
         {!playing && !connection && <OpenIn project={project} exportGame={exportGame}/>}
       </div>
     </header>
-    {playing ? <Player project={project} onRenderer={setBackend}/> : tab === 'Backend' ?
+    {session ? <Player project={session.sample ?? project} temporary={!!session.sample} onRenderer={setBackend}
+      paused={session.paused} resume={togglePause}/> : tab === 'Backend' ?
       <BackendEditor key={previewId} project={project} change={commit} showScript={() => setTab('Script')}/> : <>
       <div className="mobile">
         <button aria-label="Scene tree" aria-expanded={drawer === 'tree'} onClick={() => setDrawer(drawer === 'tree' ? '' : 'tree')}><PanelLeft/>Scene tree</button>
@@ -443,13 +469,14 @@ export function App({ initial, connection, example }: {
         bone={activeBone} selectBone={selectBone} brush={brush} setBrush={setBrush} face={face} setFace={setFace} focus={focus} fail={setError}/>
     </>}
     <footer>
-      <div className="save-state">{connection ? 'Apply changes to save in ' + connection.host : saved === undefined ? 'Saving…' :
+      <div className="save-state">{session?.sample ? 'Example preview' : connection ? 'Apply changes to save in ' + connection.host : saved === undefined ? 'Saving…' :
         saved ? <><CheckCheck/>{example ? 'Example draft saved' : 'Saved locally'}</> : <button onClick={save}><Download/>Save a copy to keep edits</button>}</div>
       {playing ? <span>F3 for performance · Esc to stop</span> : tab === 'Backend' ? <span>Web Container</span> : tab !== 'Scene' ? <span>{selected ? 'Selected ID    ' + selected.id : 'Choose an object to see its ID'}</span> :
         <button className="hints" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setShortcuts(true)}><Keyboard/><span>Drag <b>Orbit</b></span><span>Right drag <b>Pan</b></span><span>Scroll <b>Zoom</b></span><span>F <b>Focus</b></span></button>}
-      <span className="engine"><i/>{playing ? 'Running in ZIPP' : 'ZIPP'}<b>{playing ? backend || 'Starting…' : tab === 'Backend' ? 'XDB SQLite' : 'WebGL 2'}</b></span>
+      <span className="engine"><i/>{session?.paused ? 'Paused' : playing ? 'Running in ZIPP' : 'ZIPP'}<b>{playing ? backend || 'Starting…' : tab === 'Backend' ? 'XDB SQLite' : 'WebGL 2'}</b></span>
     </footer>
-    {exampleQuery !== undefined && <ExamplesPanel initialSearch={exampleQuery} load={openExample} cancel={() => setExampleQuery(undefined)}/>}
+    {exampleQuery !== undefined && <ExamplesPanel initialSearch={exampleQuery} load={openExample} preview={startPlay}
+      playing={playing} cancel={() => setExampleQuery(undefined)}/>}
     {shortcuts && <Shortcuts cancel={() => setShortcuts(false)}/>}
     {prefabs && <PrefabLibrary project={project} selected={selected} change={commit}
       choose={id=>{choose(id);setTab('Scene');}} cancel={()=>showPrefabs(false)}/>}

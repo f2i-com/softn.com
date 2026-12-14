@@ -154,7 +154,7 @@ describe('the front page', () => {
   it('keeps framework links and previews aligned across reloads and browser history without moving focus', () => {
     window.history.replaceState({}, '', '/?starter=vue&ref=demo#create');
     act(() => root.render(<OfflineExamples />));
-    const card = () => container.querySelector('.starter-preview')?.getAttribute('aria-label');
+    const card = () => container.querySelector('.starter-overview a[aria-label^=Run]')?.getAttribute('aria-label');
     expect(card()).toBe('Run Swatchbook');
     const react = container.querySelectorAll<HTMLInputElement>('[name="starter-framework"]')[1];
     react.focus();
@@ -166,6 +166,7 @@ describe('the front page', () => {
     act(() => root.render(null));
     act(() => root.render(<OfflineExamples />));
     expect(card()).toBe('Run Ratio Bar');
+    expect(container.querySelector('.starter-preview img')?.getAttribute('src')).toBe('/examples/RatioBar.webp');
     act(() => {
       window.history.replaceState({}, '', '/?starter=vanilla#create');
       window.dispatchEvent(new PopStateEvent('popstate'));

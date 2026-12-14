@@ -33,7 +33,7 @@ describe('FlashShowcase & published Flash .softn bundles', () => {
     }
   });
 
-  it('auto-plays when Worker/autoPlay is enabled, supports Stop & resuming on tab click without corrupting React DOM, and discloses Website Live Pty Ltd Licence v1.0', async () => {
+  it('auto-plays when Worker/autoPlay is enabled, supports Stop & resuming on tab click without corrupting React DOM, and discloses Website Live Pty Ltd Licence', async () => {
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);

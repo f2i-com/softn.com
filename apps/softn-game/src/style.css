@@ -259,6 +259,22 @@ code { font: 12px var(--mono); color: var(--accent) }
 main.playing { grid-template-columns: minmax(0, 1fr) }
 .game-host, .player { height: 100%; width: 100%; min-height: 0; position: relative }
 .game-host { outline: none }
+.game-paused { position: absolute; inset: 0; display: grid; place-items: center; background: #080e1a6b }
+.game-paused button { height: 44px; padding-inline: 22px; font-weight: 600; font-size: 15px; border-radius: 10px }
+.playing header { grid-template-columns: auto minmax(0,1fr) auto }
+.playing .now-playing { max-width: 100%; margin-inline: auto }
+.commands .pause-game { background: var(--field) }
+.commands .edit-example { color: var(--accent); background: var(--tint) }
+@media(max-width:750px) {
+  .playing .commands { gap: 5px }
+  .playing .pause-game { width: 40px; padding: 0 }
+  .playing .pause-game span { display: none }
+  .playing .commands > button { min-height: 40px }
+}
+@media(max-width:450px) {
+  .playing .edit-example svg, .playing .stop svg { display: none }
+  .playing .commands > button { padding-inline: 8px }
+}
 .toast, [role=alert], .loading {
   position: absolute; z-index: 8; left: 50%; top: 12%; transform: translateX(-50%); background: #181b21;
   border: 1px solid #ef9080; color: #ffc1b7; padding: 12px 16px; border-radius: 7px; white-space: pre-wrap;

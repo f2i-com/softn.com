@@ -47,6 +47,7 @@ export function play(project: GameProject, script: GameHooks, breakpoints?: stri
     motionEvent: script.motionEvent,
   };
   const session=mountGame(canvas,project,hooks);
+  canvas.addEventListener('softn:pause', () => session.game.clearInput());
   if(links?.failed)document.getElementById('level-error')!.textContent='Level startup failed. Returned home.';
   if(links && links.menu!==false) {
     const toggle=document.getElementById('levels')!;

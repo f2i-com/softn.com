@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronRight, Gamepad2, LayoutGrid, Search, SearchX } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Gamepad2, LayoutGrid, Play, Search, SearchX } from 'lucide-react';
+import { validateProject, type GameProject } from '@softn/game';
 import { examples, findExamples, type GameExample } from './examples';
 import { StudioDialog } from './StudioDialog';
 
@@ -41,16 +42,52 @@ export function QuickExamples({ load, browse }: ExampleProps & { browse: (query:
   </div>;
 }
 
-export function ExamplesPanel({ initialSearch, load, cancel }: ExampleProps & { initialSearch: string; cancel: () => void }) {
+interface GalleryProps extends ExampleProps {
+  initialSearch: string;
+  cancel: () => void;
+  playing: boolean;
+  preview: (sample: GameProject) => void;
+}
+
+export function ExamplesPanel({ initialSearch, load, cancel, preview, playing }: GalleryProps) {
   const [search, setSearch] = useState(initialSearch);
   const input = useRef<HTMLInputElement>(null);
   const choices = useRef<HTMLDivElement>(null);
-  // Wait for showModal() before focusing. Leave the on-screen keyboard closed on touch devices.
+  const [starting, setStarting] = useState('');
+  const [error, setError] = useState('');
+  const previous = useRef<{ name: string; scroll: number }>();
+  // Restore the same gallery page after play, even in a long filtered list.
   useLayoutEffect(() => {
-    if (window.matchMedia('(pointer: fine)').matches) input.current?.focus();
-  }, []);
+    if (playing || !choices.current) return;
+    const last = previous.current;
+    if (last) {
+      choices.current.scrollTop = last.scroll;
+      const button = Array.from(choices.current.querySelectorAll<HTMLButtonElement>('.sample-play'))
+        .find(el => el.dataset.name === last.name);
+      button?.focus({ preventScroll: true });
+      button?.scrollIntoView({ block: 'nearest' });
+    } else if (window.matchMedia('(pointer: fine)').matches) input.current?.focus();
+  }, [playing]);
   const [category, setCategory] = useState('All');
   const matches = findExamples(search, category);
+  async function playExample(item: GameExample) {
+    const gallery = choices.current;
+    if (!gallery || starting) return;
+    setStarting(item.name);
+    setError('');
+    try {
+      const project = validateProject(await item.load());
+      // Closing the dialog or changing a filter cancels a pending preview.
+      if (choices.current !== gallery) return;
+      previous.current = { name: item.name, scroll: gallery.scrollTop };
+      preview(project);
+    } catch {
+      if (choices.current === gallery) setError('Could not load ' + item.name + '. Try again.');
+    } finally {
+      setStarting('');
+    }
+  }
+  if (playing) return null;
   return <StudioDialog title="Game examples" className="example-browser" cancel={cancel}>
     <div className="example-filters">
       <label className="search">
@@ -71,17 +108,23 @@ export function ExamplesPanel({ initialSearch, load, cancel }: ExampleProps & { 
       </div>
     </div>
     <div ref={choices} key={category + ':' + search} className="example-choices">
-      {matches.map(item => <button key={item.name} aria-label={'Open ' + item.name} onClick={() => load(item)}>
-        <img src={item.preview} loading="lazy" width="512" height="288" alt=""/>
-        <strong>{item.name}<ArrowUpRight/></strong>
-        <span>{item.description}</span>
-      </button>)}
+      {matches.map(item => <div key={item.name} className="sample-card">
+        <button className="sample-open" aria-label={'Open ' + item.name} title="Open in the editor" onClick={() => load(item)}>
+          <img src={item.preview} loading="lazy" width="512" height="288" alt=""/>
+          <strong>{item.name}<ArrowUpRight/></strong>
+          <span>{item.description}</span>
+        </button>
+        <button className="sample-play" data-name={item.name} aria-label={'Play ' + item.name} title="Play without changing your project"
+          disabled={!!starting} onClick={() => void playExample(item)}><Play fill="currentColor"/></button>
+      </div>)}
       {!matches.length && <div className="example-empty">
         <SearchX/><strong>No examples found</strong>
         <button onClick={() => { setCategory('All'); setSearch(''); input.current?.focus(); }}>Clear filters</button>
       </div>}
     </div>
-    <div className="example-note"><span role="status">{matches.length} of {examples.length} scenes</span>
-      <span>Open a scene to edit or play. Undo brings your current project back.</span></div>
+    <div className="example-note">
+      <span role="status">{error || (starting ? 'Starting ' + starting + '…' : matches.length + ' of ' + examples.length + ' scenes')}</span>
+      <span>Play to try a scene. Open it to edit. Undo restores your project.</span>
+    </div>
   </StudioDialog>;
 }

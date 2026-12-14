@@ -188,7 +188,7 @@ const LINKS: Array<{ href: string; label: string; detail: string; external?: boo
   { href: HTML_GUIDE_HREF, label: 'See HTML differences', detail: 'What carries across from an HTML, React, or Vue app — and what SoftN adds.' },
   { href: PUBLISHING_GUIDE_HREF, label: 'Publish with one request', detail: 'The directory’s API, for scripts and agents.' },
   { href: REPO_URL, label: 'Source on GitHub', detail: 'SoftN Core & ZIPP Core: Apache License 2.0.', external: true },
-  { href: ZIPP_EXTENSIONS_URL, label: 'Runtime packs on GitHub', detail: 'Signed binary releases (Proprietary Licence v1.0).', external: true },
+  { href: ZIPP_EXTENSIONS_URL, label: 'Runtime packs on GitHub', detail: 'Signed binary releases under a proprietary licence.', external: true },
 ];
 
 type DevTab = 'react' | 'vue' | 'html' | 'php' | 'embed' | 'manifest' | 'ui';

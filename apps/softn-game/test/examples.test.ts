@@ -6,6 +6,9 @@ it('finds editable scenes by category, partial title and gameplay feature', () =
   expect(findExamples(' xDb ').map(item => item.name)).toEqual(['Amber Run']);
   expect(findExamples('cloth', 'Physics').map(item => item.name)).toEqual(['Silk Sky']);
   expect(findExamples('water REFLECTIONS', 'Rendering').map(item => item.name)).toContain('Mirror Lake');
+  expect(findExamples('swimming pearls', 'Animation').map(item => item.name)).toEqual(['Manta School']);
+  expect(findExamples('mantra reef').map(item => item.name)).toEqual(['Manta School']);
+  expect(findExamples('animated characters distance').map(item => item.name)).toEqual(['Manta School']);
   expect(findExamples('physics', 'Animation')).toEqual([]);
   expect(findExamples('')).toEqual(examples);
 });

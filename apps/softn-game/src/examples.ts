@@ -30,7 +30,7 @@ export const examples = [
     async () => linkedTrail()),
   example('Wildlight Ridge', 'Worlds', 'Terrain, weather and vegetation',
     async () => (await import('../../../examples/game-studio/Wildlight-Trail')).wildlightRidge()),
-  example('Manta School', 'Animation', 'Animated characters at a distance',
+  example('Manta School', 'Animation', 'Swim with the rays and collect sun pearls',
     async () => (await import('../../../examples/game-studio/Manta-School')).mantaSchool()),
   example('Cloud Post', 'Worlds', 'Streaming and particle collisions',
     async () => (await import('../../../examples/game-studio/Cloud-Post')).cloudPost()),
@@ -76,10 +76,22 @@ export const examples = [
     async () => validateProject(JSON.parse((await import('../../../examples/game-studio/Compass-Run.game.json?raw')).default))),
 ];
 
+// Let players search by what they remember doing as well as SDK terminology.
+const topics: Record<string, string> = {
+  'Maple Shrine': 'fox coins jumping',
+  'Amber Run': 'fox coins time trial leaderboard sqlite backend',
+  'Manta School': 'mantra swimming reef ocean underwater coral animated characters distance skeletal lod',
+  'Snowcap Sprint': 'fox gates snow mountains slalom',
+  'Duckling Bay': 'ducks swimming pond',
+  'Stunt Lab': 'crash dummy harness ragdoll',
+  'Dune Rally': 'car suspension handling vehicle',
+  'Puppet Lab': 'skeleton skinned bones',
+};
+
 export function findExamples(query: string, category = 'All') {
   const words = query.trim().toLowerCase().split(/\s+/);
   return examples.filter(item => {
-    const text = [item.name, item.category, item.description].join(' ').toLowerCase();
+    const text = [item.name, item.category, item.description, topics[item.name]].join(' ').toLowerCase();
     return (category === 'All' || item.category === category) && words.every(word => text.includes(word));
   });
 }

@@ -701,7 +701,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "On the homepage, choose Jump to → Web starters for Vanilla JS, React and Vue examples. Choose 3D games to try a scene or open it in Game Studio. The examples run without a local development setup or AI provider."
+              "text": "On the homepage, choose Jump to → Web starters for Vanilla JS, React and Vue examples. Choose 3D games to try a scene or open it in Game Studio. Web starters and Flash, Office and native app demos start when they scroll into view. The 3D cards loop silent gameplay clips. Choose Open game for the full game. With reduced motion or data saving enabled, you can start a preview yourself."
             },
             {
               "type": "paragraph",
@@ -1916,7 +1916,7 @@
                 },
                 {
                   "title": "Test the change",
-                  "text": "Choose Play and use WASD, the arrow keys or the touch controls to collect five coins. Press Space to jump or R to restart. Stop takes you back to the editor."
+                  "text": "Choose Play and use WASD, the arrow keys or the touch controls to collect five coins. Press Space to jump or R to restart. Pause and Resume keep the current play session. Stop takes you back to the editor."
                 }
               ]
             },
@@ -2067,7 +2067,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "The editor needs WebGL 2. Play uses a worker with OffscreenCanvas and prefers WebGPU when available. Press F3 during play to see the renderer and frame times. If the browser uses WebGL 2, check the fallback reason in the overlay."
+              "text": "In Examples, choose Play to try a scene without replacing your draft. Stop returns to the gallery. Try Manta School and hold Space or Boost to swim faster between the sun pearls. Choose Edit to open the scene. The editor needs WebGL 2. Play uses a worker with OffscreenCanvas and prefers WebGPU when available. Press F3 during play to see the renderer and frame times. If the browser uses WebGL 2, check the fallback reason in the overlay."
             },
             {
               "type": "paragraph",

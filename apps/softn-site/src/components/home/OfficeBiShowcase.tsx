@@ -1,3 +1,4 @@
+import { readDocumentTheme, resolveRuntimeBase, resolveWorkerUrl, useDemoPlayback } from './useDemoPlayback';
 import React, { useEffect, useRef, useState } from 'react';
 import officeBiCatalog from '../../../../../examples/office-bi-suite/catalog.json';
 import { exampleLinks } from '../../lib/examples';
@@ -26,38 +27,6 @@ interface OfficeBiExampleItem {
 const ITEMS = officeBiCatalog as OfficeBiExampleItem[];
 const MULTI_ITEM = ITEMS.find((item) => item.kind === 'multi') ?? ITEMS[0];
 const STANDALONE_ITEMS = ITEMS.filter((item) => item.kind === 'standalone');
-
-function readDocumentTheme(): 'light' | 'dark' {
-  if (typeof document === 'undefined') return 'dark';
-  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-}
-
-function resolveRuntimeBase(): string {
-  const configured = import.meta.env.VITE_SOFTN_CONTAINER_RUNTIME;
-  const raw =
-    configured && configured.trim()
-      ? configured.endsWith('/')
-        ? configured
-        : `${configured}/`
-      : '/assets/container-runtime/';
-  if (raw.startsWith('/')) return raw;
-  const base = (import.meta.env.BASE_URL ?? '/').replace(/\/?$/, '/');
-  return `${base}${raw}`;
-}
-
-function resolveWorkerUrl(): string | undefined {
-  const workerName = import.meta.env.VITE_SOFTN_CONTAINER_WORKER;
-  if (!workerName || !workerName.trim()) return undefined;
-  const raw = workerName.startsWith('/')
-    ? workerName
-    : `${(import.meta.env.BASE_URL ?? '/').replace(/\/?$/, '/')}${workerName}`;
-  if (typeof document === 'undefined') return raw;
-  try {
-    return new URL(raw, document.baseURI).href;
-  } catch {
-    return raw;
-  }
-}
 
 function OfficeBiArtwork({ item }: { item: OfficeBiExampleItem }): React.ReactElement {
   if (item.runtimeId === 'zipp-bi') {
@@ -116,13 +85,7 @@ export function OfficeBiShowcase({ autoPlay }: { autoPlay?: boolean } = {}): Rea
     const param = new URLSearchParams(window.location.search).get('officebi');
     return ITEMS.find((item) => item.id === param)?.id ?? MULTI_ITEM.id;
   });
-  const [playing, setPlaying] = useState<boolean>(() => {
-    if (autoPlay !== undefined) return autoPlay;
-    if (typeof window === 'undefined' || typeof Worker === 'undefined') return false;
-    const params = new URLSearchParams(window.location.search);
-    return Boolean(params.get('officebi')) || window.location.hash === '#office-bi-showcase';
-  });
-  const [userStopped, setUserStopped] = useState(false);
+  const { stageRef, playing, setPlaying, handleRef, attach } = useDemoPlayback(autoPlay);
   const [runNonce, setRunNonce] = useState(0);
   const [compactHeight, setCompactHeight] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -130,33 +93,13 @@ export function OfficeBiShowcase({ autoPlay }: { autoPlay?: boolean } = {}): Rea
   const [awaitingLicense, setAwaitingLicense] = useState(false);
   const [ready, setReady] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const sectionRef = useRef<HTMLElement | null>(null);
   const mountHostRef = useRef<HTMLDivElement | null>(null);
   const mountGenRef = useRef(0);
-  const handleRef = useRef<{ setTheme?: (t: 'light' | 'dark') => void } | null>(null);
   const prevDisposeRef = useRef<Promise<void>>(Promise.resolve());
 
   const selected = ITEMS.find((item) => item.id === selectedId) ?? MULTI_ITEM;
   const bundleUrl = `/examples/${selected.file}.softn`;
   const links = exampleLinks(bundleUrl, `/?officebi=${selected.id}#office-bi-showcase`);
-
-  // Auto-boot once scrolled into view so initial above-the-fold paint stays fast.
-  useEffect(() => {
-    if (autoPlay !== undefined || playing || userStopped || typeof Worker === 'undefined') return;
-    const el = sectionRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-    const obs = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          obs.disconnect();
-          setPlaying(true);
-        }
-      },
-      { rootMargin: '200px 0px' }
-    );
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [autoPlay, playing, userStopped]);
 
   useEffect(() => {
     if (!playing) {
@@ -246,7 +189,7 @@ export function OfficeBiShowcase({ autoPlay }: { autoPlay?: boolean } = {}): Rea
           await Promise.resolve(mounted.dispose()).then(() => undefined, () => undefined);
           return;
         }
-        handleRef.current = mounted;
+        attach(mounted);
         disposeMounted = () => Promise.resolve(mounted.dispose()).then(() => undefined, () => undefined);
         if (!failed) {
           setReady(true);
@@ -273,7 +216,7 @@ export function OfficeBiShowcase({ autoPlay }: { autoPlay?: boolean } = {}): Rea
         }
       });
     };
-  }, [playing, bundleUrl, selected.id, selected.file, runNonce]);
+  }, [attach, playing, bundleUrl, selected.id, selected.file, runNonce]);
 
   useEffect(() => {
     if (!playing || typeof MutationObserver === 'undefined') return;
@@ -304,14 +247,12 @@ export function OfficeBiShowcase({ autoPlay }: { autoPlay?: boolean } = {}): Rea
       setSelectedId(id);
       setErrorMsg(null);
       if (resumeIfStopped && !playing) {
-        setUserStopped(false);
         setPlaying(true);
       }
       return;
     }
     if (resumeIfStopped && !playing) {
       setErrorMsg(null);
-      setUserStopped(false);
       setPlaying(true);
     } else if (playing && errorMsg) {
       setErrorMsg(null);
@@ -346,7 +287,7 @@ export function OfficeBiShowcase({ autoPlay }: { autoPlay?: boolean } = {}): Rea
         : `zipp-office (${selected.optionalModules?.join(', ') || 'vba'})`;
 
   return (
-    <section ref={sectionRef} className="band flash-band" id="office-bi-showcase" aria-labelledby="office-bi-showcase-heading">
+    <section className="band flash-band" id="office-bi-showcase" aria-labelledby="office-bi-showcase-heading">
       <div className="wrap">
         <div className="band-head flash-band-head">
           <p className="eyebrow">Runtime extensions · ZIPP-Office &amp; ZIPP-BI</p>
@@ -470,7 +411,6 @@ export function OfficeBiShowcase({ autoPlay }: { autoPlay?: boolean } = {}): Rea
                       type="button"
                       className="flash-tool-btn flash-tool-btn-stop"
                       onClick={() => {
-                        setUserStopped(true);
                         setExpanded(false);
                         setPlaying(false);
                       }}
@@ -482,7 +422,7 @@ export function OfficeBiShowcase({ autoPlay }: { autoPlay?: boolean } = {}): Rea
               </div>
             </div>
 
-            <div className={`flash-viewport${compactHeight ? ' is-compact' : ''}`}>
+            <div ref={stageRef} className={`flash-viewport${compactHeight ? ' is-compact' : ''}`}>
               {!playing ? (
                 <div key="office-bi-idle" className="flash-idle">
                   <OfficeBiArtwork item={selected} />
@@ -491,7 +431,6 @@ export function OfficeBiShowcase({ autoPlay }: { autoPlay?: boolean } = {}): Rea
                       type="button"
                       className="cta cta-primary cta-large"
                       onClick={() => {
-                        setUserStopped(false);
                         setPlaying(true);
                       }}
                       aria-label={`Launch ${selected.name} right here`}
@@ -538,7 +477,6 @@ export function OfficeBiShowcase({ autoPlay }: { autoPlay?: boolean } = {}): Rea
                           type="button"
                           className="cta cta-small"
                           onClick={() => {
-                            setUserStopped(true);
                             setPlaying(false);
                           }}
                         >

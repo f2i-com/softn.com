@@ -38,6 +38,17 @@
   position: relative; display: block; border-radius: 15px 15px 0 0; overflow: hidden; background: #252a35;
 }
 .game-poster img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; }
+.game-poster video {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; pointer-events: none;
+}
+.game-poster video[data-ready="true"] { opacity: 1; }
+.game-motion {
+  display: inline-flex; align-items: center; justify-content: center; gap: .45rem; color: var(--paper);
+  background: var(--ink-2); border: 1px solid var(--line); font: 550 .86rem/1.3 var(--body);
+  border-radius: .6rem; min-height: 44px; padding: .5rem .75rem; cursor: pointer;
+}
+.game-motion:hover { border-color: var(--mint); }
+.game-poster span svg { width: 14px; height: 14px; }
 .game-poster span {
   display: flex; align-items: center; gap: .45rem; position: absolute; bottom: .9rem; left: 1rem;
   background: #101317e8; color: white; font-weight: 600; font-size: .9rem; padding: .45rem .9rem;
@@ -70,6 +81,7 @@
   .game-poster img { height: auto; }
 }
 @media (max-width: 450px) {
-  .game-start-actions { width: 100%; flex-direction: column; gap: 0; }
+  .game-start-actions { width: 100%; justify-content: space-between; gap: .625rem .25rem; }
   .game-start-actions .cta { width: 100%; }
+  .game-start-actions .game-guide-link, .game-motion { font-size: .8rem; }
 }

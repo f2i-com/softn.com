@@ -1,8 +1,13 @@
+import { readDocumentTheme, resolveRuntimeBase, resolveWorkerUrl, useDemoPlayback } from './useDemoPlayback';
 import React, { useEffect, useRef, useState } from 'react';
 import flashCatalog from '../../../../../examples/flash-arcade/catalog.json';
 import { exampleLinks } from '../../lib/examples';
 import { RUNTIME_EXTENSIONS_GUIDE_HREF } from '../../lib/guides';
 import { Arrow, PlayGlyph } from '../glyphs';
+import './FlashShowcase.css';
+
+const artwork = import.meta.glob<string>('../../../../../examples/flash-arcade/art/*.svg',
+  { eager: true, import: 'default', query: '?url' });
 
 interface FlashExampleItem {
   id: string;
@@ -14,6 +19,7 @@ interface FlashExampleItem {
   swf?: string;
   tagline: string;
   controls: string;
+  short: string;
   entry: string;
   swfCount: number;
   games?: string[];
@@ -22,40 +28,7 @@ interface FlashExampleItem {
 }
 
 const ITEMS = flashCatalog as FlashExampleItem[];
-const MULTI_ITEM = ITEMS.find((item) => item.kind === 'multi') ?? ITEMS[0];
-const STANDALONE_ITEMS = ITEMS.filter((item) => item.kind === 'standalone');
-
-function readDocumentTheme(): 'light' | 'dark' {
-  if (typeof document === 'undefined') return 'dark';
-  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-}
-
-function resolveRuntimeBase(): string {
-  const configured = import.meta.env.VITE_SOFTN_CONTAINER_RUNTIME;
-  const raw =
-    configured && configured.trim()
-      ? configured.endsWith('/')
-        ? configured
-        : `${configured}/`
-      : '/assets/container-runtime/';
-  if (raw.startsWith('/')) return raw;
-  const base = (import.meta.env.BASE_URL ?? '/').replace(/\/?$/, '/');
-  return `${base}${raw}`;
-}
-
-function resolveWorkerUrl(): string | undefined {
-  const workerName = import.meta.env.VITE_SOFTN_CONTAINER_WORKER;
-  if (!workerName || !workerName.trim()) return undefined;
-  const raw = workerName.startsWith('/')
-    ? workerName
-    : `${(import.meta.env.BASE_URL ?? '/').replace(/\/?$/, '/')}${workerName}`;
-  if (typeof document === 'undefined') return raw;
-  try {
-    return new URL(raw, document.baseURI).href;
-  } catch {
-    return raw;
-  }
-}
+const DEFAULT_ITEM = ITEMS[0];
 
 function StageArtwork({ item }: { item: FlashExampleItem }): React.ReactElement {
   if (item.id === 'flash-arcade') {
@@ -176,22 +149,20 @@ function StageArtwork({ item }: { item: FlashExampleItem }): React.ReactElement 
 /**
  * Interactive ZIPP-Flash showcase band on the landing page.
  *
- * The homepage waits for Play before lazy-importing
+ * The homepage waits until the stage is in view before lazy-importing
  * `@softn/container/mount` and booting the selected app inside
  * an isolated Web Worker container in free non-commercial demo mode
  * (`personal-noncommercial`, compact inline `LicenseRef-ZIPP-Runtime-Proprietary`
- * v1.0 disclosure bar, no modal popup). Visitors can switch games, restart, or
+ * disclosure bar, no modal popup). Visitors can switch games, restart, or
  * stop the container at any time.
  */
 export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.ReactElement {
   const [selectedId, setSelectedId] = useState<string>(() => {
-    if (typeof window === 'undefined') return MULTI_ITEM.id;
+    if (typeof window === 'undefined') return DEFAULT_ITEM.id;
     const param = new URLSearchParams(window.location.search).get('flash');
-    return ITEMS.find((item) => item.id === param)?.id ?? MULTI_ITEM.id;
+    return ITEMS.find((item) => item.id === param)?.id ?? DEFAULT_ITEM.id;
   });
-  const [playing, setPlaying] = useState<boolean>(() =>
-    autoPlay !== undefined ? autoPlay : typeof Worker !== 'undefined'
-  );
+  const { stageRef, playing, setPlaying, handleRef, attach } = useDemoPlayback(autoPlay);
   const [runNonce, setRunNonce] = useState(0);
   const [compactHeight, setCompactHeight] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -201,10 +172,9 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const mountHostRef = useRef<HTMLDivElement | null>(null);
   const mountGenRef = useRef(0);
-  const handleRef = useRef<{ setTheme?: (t: 'light' | 'dark') => void } | null>(null);
   const prevDisposeRef = useRef<Promise<void>>(Promise.resolve());
 
-  const selected = ITEMS.find((item) => item.id === selectedId) ?? MULTI_ITEM;
+  const selected = ITEMS.find((item) => item.id === selectedId) ?? DEFAULT_ITEM;
   const bundleUrl = `/examples/${selected.file}.softn`;
   const links = exampleLinks(bundleUrl, `/?flash=${selected.id}#flash-showcase`);
 
@@ -296,7 +266,7 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
           await Promise.resolve(mounted.dispose()).then(() => undefined, () => undefined);
           return;
         }
-        handleRef.current = mounted;
+        attach(mounted);
         disposeMounted = () => Promise.resolve(mounted.dispose()).then(() => undefined, () => undefined);
         if (!failed) {
           setReady(true);
@@ -323,7 +293,7 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
         }
       });
     };
-  }, [playing, bundleUrl, selected.id, selected.file, runNonce]);
+  }, [attach, playing, bundleUrl, selected.id, selected.file, runNonce]);
 
   useEffect(() => {
     if (!playing || typeof MutationObserver === 'undefined') return;
@@ -390,90 +360,44 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
     <section className="band flash-band" id="flash-showcase" aria-labelledby="flash-showcase-heading">
       <div className="wrap">
         <div className="band-head flash-band-head">
-          <p className="eyebrow">Runtime extensions · ZIPP-Flash</p>
-          <h2 className="band-title" id="flash-showcase-heading">
-            Run Flash apps standalone — or embedded inside a bigger SoftN app.
-          </h2>
+          <p className="eyebrow">ZIPP-Flash</p>
+          <h2 className="band-title" id="flash-showcase-heading">Flash Arcade</h2>
           <p className="band-sub">
-            Running live in an isolated Web Worker — no setup needed. Explore our multi-game <strong>Flash Arcade</strong>{' '}
-            (four <code>.swf</code> games bundled inside one <code>.softn</code> web app, including side-by-side dual cabinets
-            sharing one signed <code>zipp-flash</code> pack) or switch to any standalone Flash example on the left.
+            Watch a round, then take the controls. Open Flash Arcade to play two games side by side.
           </p>
         </div>
 
         <div className="flash-layout">
           <div className="flash-rail">
             <div ref={railRef} className="flash-rail-tabs" role="tablist" aria-label="Flash examples" onKeyDown={onRailKeyDown}>
-              <button
-                type="button"
-                id={`flash-tab-${MULTI_ITEM.id}`}
-                role="tab"
-                aria-selected={selected.id === MULTI_ITEM.id}
-                aria-controls="flash-showcase-panel"
-                tabIndex={selected.id === MULTI_ITEM.id ? 0 : -1}
-                className={`flash-pick flash-pick-featured${selected.id === MULTI_ITEM.id ? ' is-selected' : ''}`}
-                onClick={() => chooseItem(MULTI_ITEM.id, true)}
-              >
-                <span className="flash-pick-top">
-                  <span className="flash-pill flash-pill-mint">{MULTI_ITEM.badge}</span>
-                  <span className="flash-size">{MULTI_ITEM.sizeLabel}</span>
-                </span>
-                <strong className="flash-pick-name">{MULTI_ITEM.name}</strong>
-                <span className="flash-pick-desc">
-                  Full HTML/JS arcade portal nesting all 4 SWFs with live switching &amp; Dual Cabinet mode.
-                </span>
-                <span className="flash-swf-chips" aria-hidden="true">
-                  {MULTI_ITEM.games?.map((swf) => (
-                    <code key={swf}>{swf.replace('.swf', '')}</code>
-                  ))}
-                </span>
-              </button>
-
-              <p className="flash-rail-label" role="presentation">Standalone SWF bundles · zero JS VM</p>
-
-              <div className="flash-pick-grid" role="presentation">
-                {STANDALONE_ITEMS.map((item) => {
-                  const isSelected = selected.id === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      id={`flash-tab-${item.id}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={isSelected}
-                      aria-controls="flash-showcase-panel"
-                      tabIndex={isSelected ? 0 : -1}
-                      className={`flash-pick${isSelected ? ' is-selected' : ''}`}
-                      onClick={() => chooseItem(item.id, true)}
-                    >
-                      <span className="flash-pick-top">
-                        <span className={`flash-pill ${item.accent === 'coral' ? 'flash-pill-coral' : 'flash-pill-mint'}`}>
-                          {item.category}
-                        </span>
-                        <span className="flash-size">{item.sizeLabel}</span>
-                      </span>
-                      <strong className="flash-pick-name">{item.name}</strong>
-                      <code className="flash-pick-file">{item.swf}</code>
-                    </button>
-                  );
-                })}
-              </div>
+              {ITEMS.map(item => {
+                const current = selected.id === item.id;
+                return (
+                  <button key={item.id} type="button" role="tab" id={'flash-tab-' + item.id}
+                    aria-selected={current} aria-controls="flash-showcase-panel" tabIndex={current ? 0 : -1}
+                    className="arcade-tab" onClick={() => chooseItem(item.id, true)}>
+                    <img width="72" height="54" alt="" src={artwork['../../../../../examples/flash-arcade/art/' + item.id + '.svg']} />
+                    <span><strong>{item.name}</strong><small>{item.short}</small></span>
+                    {current && <Arrow />}
+                  </button>
+                );
+              })}
             </div>
 
             <p className="flash-license-note">
-              Proprietary runtime extension (<code>LicenseRef-ZIPP-Runtime-Proprietary</code> v1.0 ·{' '}
-              <strong>Website Live Pty Ltd</strong>). Free for personal &amp; educational dev/test inside SoftN; SoftN
-              Core &amp; ZIPP Core stay Apache-2.0. <a href={RUNTIME_EXTENSIONS_GUIDE_HREF}>Licensing &amp; extensions</a>
+              <strong>Website Live Pty Ltd</strong> · Free for personal and educational testing.
+              {' '}<a href={RUNTIME_EXTENSIONS_GUIDE_HREF}>Licensing &amp; extensions</a>
+              <code>LicenseRef-ZIPP-Runtime-Proprietary</code>
             </p>
           </div>
 
-          <div className={`flash-stage${expanded ? ' is-expanded' : ''}`} id="flash-showcase-panel" role="tabpanel" aria-labelledby={`flash-tab-${selected.id}`}>
+          <div className={`flash-stage${expanded ? ' is-expanded' : ''}`} id="flash-showcase-panel" data-kind={selected.kind} role="tabpanel" aria-labelledby={`flash-tab-${selected.id}`}>
             <div className="flash-stage-bar">
               <div className="flash-stage-id">
                 <span className={`flash-status-dot${playing && ready ? ' is-live' : ''}`} aria-hidden="true" />
                 <code>{selected.file}.softn</code>
                 <span className="flash-stage-runtime">
-                  {selected.kind === 'multi' ? 'ZIPP-Lite + shared zipp-flash' : 'zipp-flash (direct SWF)'}
+                  {selected.sizeLabel}
                 </span>
               </div>
               <div className="flash-stage-tools">
@@ -519,7 +443,7 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
               </div>
             </div>
 
-            <div className={`flash-viewport${compactHeight ? ' is-compact' : ''}`}>
+            <div ref={stageRef} className={`flash-viewport${compactHeight ? ' is-compact' : ''}`}>
               {!playing ? (
                 <div key="flash-idle" className="flash-idle">
                   <StageArtwork item={selected} />
@@ -531,7 +455,7 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
                       aria-label={`Play ${selected.name} right here`}
                     >
                       <PlayGlyph size={14} />
-                      Play {selected.name} right here
+                      Start {selected.name}
                     </button>
                     <span className="flash-idle-hint">
                       Free non-commercial demo · runs in a sandboxed Worker
@@ -543,7 +467,7 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
                   <div ref={mountHostRef} className="flash-container-host" />
                   {!ready && !awaitingLicense && !errorMsg && (
                     <div className="flash-overlay-msg" role="status">
-                      <span>{statusMsg || 'Starting sandboxed container…'}</span>
+                      <span>{statusMsg || 'Opening ' + selected.name + '…'}</span>
                     </div>
                   )}
                   {errorMsg && (
@@ -583,7 +507,7 @@ export function FlashShowcase({ autoPlay }: { autoPlay?: boolean } = {}): React.
                 <h3>{selected.name}</h3>
                 <p>{selected.tagline}</p>
                 <p className="flash-controls-line">
-                  <span>Controls:</span> {selected.controls}
+                  {selected.controls}
                 </p>
               </div>
               <div className="flash-stage-links">

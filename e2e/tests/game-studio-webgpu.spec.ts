@@ -118,6 +118,56 @@ test('keep a live lens on WebGPU and retain state on an unsupported GLSL effect'
   await expect.poll(()=>textIn(page,'#message')).toBe('8 gems');
 });
 
+test('WebGPU keeps the transforms and colours of coral moving between detail batches',async({page})=>{
+  test.skip(!force,'Requires a WebGPU adapter.');
+  await page.route('**/instance-probe.js',route=>route.fulfill({
+    path:fileURLToPath(new URL('../../packages/@softn/container/dist/runtime/vendor/three-webgpu.js',import.meta.url)),
+    contentType:'text/javascript',
+  }));
+  const rows=await page.evaluate(async url=>{
+    const g=await import(url) as typeof import('three/webgpu');
+    const canvas=new OffscreenCanvas(300,60);
+    const renderer=new g.WebGPURenderer({canvas:canvas as unknown as HTMLCanvasElement});
+    await renderer.init();
+    const image=new OffscreenCanvas(300,60).getContext('2d',{willReadFrequently:true})!;
+    image.globalCompositeOperation='copy';
+    const scene=new g.Scene(),camera=new g.OrthographicCamera(0,5,1,0,.1,10);
+    camera.position.z=3;
+    const geo=new g.BoxGeometry(.8,.8,.8),mat=new g.MeshBasicMaterial();
+    const coral=new g.InstancedMesh(geo,mat,4),rock=new g.InstancedMesh(geo,mat,4);
+    scene.add(coral,rock);
+    // Just one member per batch when the shader first compiles. The next
+    // draw expands the near batch and reassigns its first slot as well.
+    rock.count=1;
+    rock.setMatrixAt(0,new g.Matrix4().makeTranslation(4.5,.5,0));
+    rock.setColorAt(0,new g.Color('blue'));
+    const draw=(colors:string[])=>{
+      coral.count=colors.length;
+      colors.forEach((color,i)=>{
+        coral.setMatrixAt(i,new g.Matrix4().makeTranslation(i+.5,.5,0));
+        coral.setColorAt(i,new g.Color(color));
+      });
+      coral.instanceMatrix.needsUpdate=true;
+      coral.instanceColor!.needsUpdate=true;
+      coral.computeBoundingSphere();
+      renderer.render(scene,camera);
+      const frame=canvas.transferToImageBitmap();
+      image.drawImage(frame,0,0);
+      frame.close();
+      return [30,90,150,210,270].map(x=>{
+        const [r,g,b]=image.getImageData(x,30,1,1).data;
+        return (r>100?4:0)+(g>100?2:0)+(b>100?1:0);
+      });
+    };
+    try {
+      return [draw(['red']),draw(['lime','red','lime','red']),draw(['red']),draw(['lime','red'])];
+    } finally {
+      coral.dispose();rock.dispose();geo.dispose();mat.dispose();renderer.dispose();
+    }
+  },new URL('/instance-probe.js',page.url()).href);
+  expect(rows).toEqual([[4,0,0,0,1],[2,4,2,4,1],[4,0,0,0,1],[2,4,0,0,1]]);
+});
+
 test('project offscreen objects into separate water levels and clip behind a WebGPU mirror',async({page})=>{
   test.skip(!force,'Requires a WebGPU adapter.');
   const script=await build({
