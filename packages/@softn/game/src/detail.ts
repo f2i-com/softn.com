@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import type { GameNode } from './project';
+import { MeshCluster } from './mesh-cluster';
+
+declare const __SOFTN_GAME_GUEST__: boolean;
 
 export interface DetailStats { near:number; medium:number; far:number; trianglesSaved:number }
 type Level=0|1|2;
@@ -13,59 +16,33 @@ function roundPrimitive(kind:string,level:Level) {
   return new THREE.CylinderGeometry(.5,.5,1,radial);
 }
 
-// Cluster vertices on an object-local grid. Each surviving vertex uses an
-// original point, keeping the result inside the authored bounds. Only used
-// on the untextured, flat-shaded triangle soup created by meshGeometry().
-function cluster(source:THREE.BufferGeometry,level:Level) {
-  const pos=source.attributes.position, box=source.boundingBox!;
-  const span=box.getSize(new THREE.Vector3());
-  const cells=level===1?20:9;
-  const factor=cells/Math.max(span.x,span.y,span.z);
-  if(!Number.isFinite(factor))return source;
-  const slots=new Map<number,number>();
-  const lookup=new Int32Array(pos.count);
-  for(let i=0;i<pos.count;i++){
-    const x=Math.round((pos.getX(i)-box.min.x)*factor);
-    const y=Math.round((pos.getY(i)-box.min.y)*factor);
-    const z=Math.round((pos.getZ(i)-box.min.z)*factor);
-    const key=x+y*32+z*1024;
-    let index=slots.get(key);
-    if(index===undefined)slots.set(key,index=i);
-    lookup[i]=index;
-  }
-  const vertices:number[]=[];
-  const faces=new Set<string>();
-  for(let i=0;i<pos.count;i+=3){
-    const a=lookup[i],b=lookup[i+1],c=lookup[i+2];
-    if(a===b||a===c||b===c)continue;
-    const lo=Math.min(a,b,c),hi=Math.max(a,b,c);
-    const key=lo+','+(a+b+c-lo-hi)+','+hi;
-    if(faces.has(key))continue;
-    faces.add(key);
-    for(const v of [a,b,c])vertices.push(pos.getX(v),pos.getY(v),pos.getZ(v));
-  }
-  if(vertices.length<36 || vertices.length>=pos.count*2.7)return source;
-  const result=new THREE.BufferGeometry();
-  result.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
-  result.computeVertexNormals();
-  return result;
-}
-
 class Detail {
   readonly source:THREE.BufferGeometry;
   readonly diameter:number;
   readonly center=new THREE.Vector3();
   readonly variants:THREE.BufferGeometry[]=[];
+  private readonly position:THREE.BufferAttribute;
+  private readonly array:THREE.BufferAttribute['array'];
   level:Level=0;
   constructor(readonly mesh:Mesh,readonly kind:string) {
     this.source=mesh.geometry;
+    this.position=this.source.attributes.position as THREE.BufferAttribute;
+    this.array=this.position.array;
     if(kind==='mesh') {
       this.source.computeBoundingBox();
       this.source.boundingBox!.getCenter(this.center);
       this.diameter=this.source.boundingBox!.getSize(new THREE.Vector3()).length();
     } else this.diameter=1;
   }
+
+  unchanged() {
+    return this.mesh.geometry===this.source && this.source.attributes.position===this.position &&
+      this.position.array===this.array && this.position.version===0 && !this.source.index &&
+      this.source.drawRange.start===0 && this.source.drawRange.count===Infinity;
+  }
 }
+
+type Job={level:1|2;frame:number;cluster?:MeshCluster};
 
 export class DetailLevels {
   readonly stats:DetailStats={near:0,medium:0,far:0,trianglesSaved:0};
@@ -73,14 +50,26 @@ export class DetailLevels {
   private shared=new Map<string,THREE.BufferGeometry>();
   private changed:Detail[]=[];
   private offset=new THREE.Vector3();
+  private readonly background=typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__ &&
+    typeof globalThis.setTimeout==='function' && typeof globalThis.clearTimeout==='function';
+  private readonly queue=new Map<Detail,Job>();
+  private timer?:ReturnType<typeof setTimeout>;
+  private frame=0;
   constructor(private bias:number) {}
+
+  get pending(){return this.queue.size;}
 
   add(nodes:GameNode[],objects:Map<string,THREE.Object3D>) {
     for(const node of nodes) {
       if(node.shader || node.softBody || node.fixedDetail ||
          !['sphere','cylinder','cone','mesh'].includes(node.kind))continue;
       const mesh=objects.get(node.id) as Mesh;
-      if(!mesh?.isMesh || (node.kind==='mesh' && (mesh.geometry.index || triangles(mesh.geometry)<128)))continue;
+      if(!mesh?.isMesh || !mesh.geometry.attributes.position)continue;
+      if(node.kind==='mesh'){
+        const pos=mesh.geometry.attributes.position;
+        if(mesh.geometry.index || triangles(mesh.geometry)<128 || !('isBufferAttribute' in pos) || pos.itemSize!==3 || pos.normalized ||
+           !(pos.array instanceof Float32Array) || pos.count%3)continue;
+      }
       this.members.set(mesh,new Detail(mesh,node.kind));
     }
   }
@@ -101,7 +90,60 @@ export class DetailLevels {
     return item && item.source===source && item.variants[item.level]===mesh.geometry ? item.level : 0;
   }
 
+  private request(item:Detail,level:1|2) {
+    // Manually rendered SDK scenes may have no event loop or future frames.
+    if(!this.background)return new MeshCluster(item.source,level).step(Infinity)!;
+    const job=this.queue.get(item);
+    if(job?.level===level) job.frame=this.frame;
+    else if(job || this.queue.size<32)this.queue.set(item,{level,frame:this.frame});
+    this.schedule();
+  }
+
+  private schedule() {
+    if(this.queue.size && this.timer===undefined)this.timer=globalThis.setTimeout(this.run,0);
+  }
+
+  private cancel(item:Detail) {
+    if(this.queue.delete(item) && !this.queue.size && this.timer!==undefined) {
+      globalThis.clearTimeout(this.timer);
+      this.timer=undefined;
+    }
+  }
+
+  // ZIPP's pausable timers yield to the renderer and input between slices.
+  // Only the first job owns scratch buffers, even in a crowded scene.
+  private readonly run=()=>{
+    this.timer=undefined;
+    const next=this.queue.entries().next().value;
+    if(!next)return;
+    const [item,job]=next;
+    if(job.frame!==this.frame || !item.unchanged() || !item.mesh.visible || item.level!==job.level) {
+      this.queue.delete(item);
+    } else {
+      try {
+        const deadline=performance.now()+2;
+        const cluster=job.cluster??=new MeshCluster(item.source,job.level);
+        // A second limit keeps the slice bounded on coarse clocks.
+        for(let i=0;i<32;i++) {
+          const result=cluster.step(64);
+          if(result) {
+            item.variants[job.level]=result;
+            this.queue.delete(item);
+            break;
+          }
+          if(performance.now()>=deadline)break;
+        }
+      } catch {
+        // Background work is optional. Keep the authored geometry if it fails.
+        item.variants[job.level]=item.source;
+        this.queue.delete(item);
+      }
+    }
+    this.schedule();
+  };
+
   begin(scene:THREE.Scene,camera:THREE.Camera) {
+    this.frame++;
     const stats=this.stats;
     stats.near=stats.medium=stats.far=stats.trianglesSaved=0;
     if(!(camera instanceof THREE.OrthographicCamera || camera instanceof THREE.PerspectiveCamera)) return;
@@ -113,6 +155,7 @@ export class DetailLevels {
       const item=this.members.get(child);
       if(!item || !child.visible)continue;
       const {mesh,source,kind}=item;
+      if(kind==='mesh' && !item.unchanged())continue;
       const mat=mesh.material;
       if(!mat.isMeshStandardMaterial || !mat.visible || mat.transparent || mat.wireframe || mat.map ||
          mat.normalMap || mat.displacementMap || mat.emissiveMap || mat.vertexColors || mat.alphaMap ||
@@ -127,8 +170,11 @@ export class DetailLevels {
       if(level===0){stats.near++; continue;}
       let geometry=item.variants[level];
       if(!geometry){
-        if(kind==='mesh')geometry=cluster(source,level);
-        else {
+        if(kind==='mesh') {
+          const reduced=this.request(item,level);
+          if(!reduced){stats.near++;continue;}
+          geometry=reduced;
+        } else {
           const key=kind+level;
           geometry=this.shared.get(key) ?? roundPrimitive(kind,level);
           this.shared.set(key,geometry);
@@ -141,6 +187,7 @@ export class DetailLevels {
       mesh.geometry=geometry;
       this.changed.push(item);
     }
+    if(this.queue.size)for(const [item,job] of this.queue)if(job.frame!==this.frame)this.cancel(item);
   }
 
   end() {
@@ -149,6 +196,7 @@ export class DetailLevels {
   }
 
   private release(item:Detail) {
+    this.cancel(item);
     if(item.kind==='mesh')for(const geometry of item.variants)if(geometry && geometry!==item.source)geometry.dispose();
   }
   dispose() {

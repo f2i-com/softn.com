@@ -220,11 +220,32 @@ describe('scene and canvas lifecycle', () => {
       const calls=read.mock.calls.length;
       game.restart();
       expect(game.activating).toBe(true);
-      expect(game.worldStats.loaded).toBeLessThan(9);
+      expect(game.worldStats.loaded).toBe(1);
+      tick();
+      expect(game.worldStats.loaded).toBe(2);
       await activate();
       expect(read).toHaveBeenCalledTimes(calls);
       expect(game.worldStats.cacheHits).toBe(9);
     } finally { dispose(); }
+  });
+
+  it('spends no activation work on a spawn replaced by the start hook',async()=>{
+    const {canvas}=browser();
+    const {scene,assets}=town();
+    vi.stubGlobal('fetch',async (path:string)=>new Response(assets[path.slice(2)]));
+    let relocate=false;
+    const {game,dispose}=mountGame(canvas,scene,{start:g=>{
+      if(relocate)g.player!.position.x=120;
+    }});
+    try {
+      await game.worldReady();
+      relocate=true;
+      game.player!.position.x=120;
+      for(let i=0;i<30;i++)game.updateWorld();
+      expect(game.worldStats.cachedObjects).toBe(9);
+      game.restart();
+      expect(game.worldStats).toMatchObject({loaded:0,pending:0,cachedObjects:9,cacheHits:0});
+    } finally {dispose();}
   });
 
   it('holds input and the first render until a cell arrives, then streams while debugging', async () => {

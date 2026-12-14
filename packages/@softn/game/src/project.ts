@@ -135,6 +135,8 @@ export interface GameProject {
   sharePrimitives?: boolean;
   /** Batch compatible primitives when playing. Omit to enable automatic batching. */
   instancing?: boolean;
+  /** Use GPU visibility tests for eligible WebGPU instance batches. */
+  gpuCulling?: boolean;
   landscape?: LandscapeSettings;
   weather?: WeatherSettings;
   animationLOD?: boolean;
@@ -195,6 +197,7 @@ export function validateProject(value: unknown): GameProject {
       !Array.isArray(p.nodes) || p.nodes.length > maxNodes ||
       (p.sharePrimitives !== undefined && typeof p.sharePrimitives !== 'boolean') ||
       (p.instancing !== undefined && typeof p.instancing !== 'boolean') ||
+      (p.gpuCulling !== undefined && typeof p.gpuCulling !== 'boolean') ||
       (p.code !== undefined && (typeof p.code !== 'string' || p.code.length > 100000)) ||
       (p.language !== undefined && p.language !== 'js' && p.language !== 'ts')) {
     throw new Error('Invalid Game Studio project or unsupported version.');

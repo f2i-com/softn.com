@@ -42,6 +42,9 @@ export function EnvironmentFields({project,change,fail}:{
     <label className="field"><span>GPU instancing</span><input type="checkbox" checked={project.instancing!==false}
       onChange={e=>change({instancing:e.target.checked})}/></label>
     <p>Draw matching shapes together in Play. You can still move, recolour or hide each object separately.</p>
+    <label className="field"><span>GPU visibility culling</span><input type="checkbox" checked={project.gpuCulling!==false}
+      onChange={e=>change({gpuCulling:e.target.checked})}/></label>
+    <p>Let WebGPU skip instances outside the camera view in dense batches.</p>
     <label className="field"><span>Automatic LOD</span><input type="checkbox" checked={project.autoLOD ?? !!project.streaming}
       onChange={e=>change({autoLOD:e.target.checked})}/></label>
     {(project.autoLOD ?? !!project.streaming) && <>
@@ -65,6 +68,9 @@ export function EnvironmentFields({project,change,fail}:{
       <label className="field"><span>Incremental activation</span><input type="checkbox" checked={project.streaming.incremental!==false}
         onChange={e=>change({streaming:{...project.streaming!,incremental:e.target.checked}})}/></label>
       <p>Start playing as nearby scenery appears. Turn this off to wait for the entire starting area.</p>
+      <label className="field"><span>Incremental unloading</span><input type="checkbox" checked={project.streaming.incrementalUnload!==false}
+        onChange={e=>change({streaming:{...project.streaming!,incrementalUnload:e.target.checked}})}/></label>
+      <p>Remove distant scenery immediately and free its buffers over several frames.</p>
       <label className="field"><span>Predictive cache</span><input type="checkbox" checked={project.streaming.cache!==false}
         onChange={e=>change({streaming:{...project.streaming!,cache:e.target.checked}})}/></label>
       <p>Prepare nearby models and keep recent scenery ready for return trips. Press F3 in Play to see cache hits.</p>

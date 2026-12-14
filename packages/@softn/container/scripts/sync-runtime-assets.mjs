@@ -534,7 +534,9 @@ copyFirstExisting(
     return text.slice(0, start) + body + text.slice(end);
   };
   const instances = patchClass(safe, 'class InstanceNode extends Node {', [
-    ['instanceMesh.count <= 1000', 'instanceAttribute.count <= 1000'],
+    // Dense standard batches need an instance-rate vertex stream. Their
+    // ordinary direct draws (including shadows) keep the original stream.
+    ['instanceMesh.count <= 1000', 'instanceAttribute.count <= 1000 && !( instanceAttribute.count >= 32 && instanceMesh.material.isMeshStandardMaterial )'],
     ['Math.max( instanceMesh.count, 1 )', 'Math.max( instanceAttribute.count, 1 )'],
     ['this.updateType = NodeUpdateType.FRAME;', 'this.updateBeforeType = NodeUpdateType.RENDER;'],
     ['update( /*frame*/ ) {', 'updateBefore( /*frame*/ ) {'],
@@ -600,6 +602,19 @@ copyFirstExisting(
       } );`],
   ]);
   const ready = patchClass(pipelines, 'class WebGPUBackend extends Backend {', [
+    // Indirect draws can use per-pass compacted instance streams. Encode the
+    // visibility pass after Three has updated its buffers and submit it just
+    // before the associated render commands. Older workers have no hook.
+    ['get coordinateSystem() {', 'get softnIndirect() { return true; }\n\n  get coordinateSystem() {'],
+    ['if ( object.isBatchedMesh === true ) {', `if ( object.isInstancedMesh && this.softnVisibility?.draw( renderObject, drawParams, vertexBuffers, hasIndex, renderContextData ) ) {
+      info.update( object, drawParams.vertexCount, drawParams.instanceCount );
+      return;
+    }
+
+    if ( object.isBatchedMesh === true ) {`],
+    ['this.device.queue.submit( [ renderContextData.encoder.finish() ] );', `const visibility = this.softnVisibility?.finish( renderContext );
+    const draw = renderContextData.encoder.finish();
+    this.device.queue.submit( visibility ? [ visibility, draw ] : [ draw ] );`],
     [`const pipelineGPU = this.get( pipeline ).pipeline;
 		const currentSets = renderContextData.currentSets;`, `const data = this.get( pipeline );
     if ( data.pendingDescriptor ) {

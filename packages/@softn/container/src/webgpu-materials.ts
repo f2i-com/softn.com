@@ -226,7 +226,10 @@ export class WebGPUMaterials {
           const value=m.uniforms[name].value;
           node.value=index===undefined?value:value[index];
         }
-        if(entry.instance)entry.instance.version=(obj as Three.InstancedMesh).instanceMatrix.version;
+        if(entry.instance) {
+          entry.instance.version=(obj as Three.InstancedMesh).instanceMatrix.version;
+          entry.material.userData.softnFoliageBreeze=m.uniforms.breeze.value;
+        }
         entry.refresh?.();
         this.active.push({obj,source:m,geometry:entry.quad?obj.geometry:undefined});
         entry.material.visible=m.visible;

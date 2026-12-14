@@ -130,18 +130,21 @@ function debugPanel(game: Game, debug: LogicDebugger) {
 }
 
 function frameMeter(output:HTMLElement) {
-  let elapsed=0,count=0,update=0,physics=0,submit=0,reused=0;
+  let elapsed=0,count=0,update=0,physics=0,submit=0,reused=0,unloading=0,simplifying=0;
   return (frame:FrameTiming)=>{
     elapsed+=frame.interval;
     update+=frame.update;
     physics+=frame.physics;
     submit+=frame.submit;
+    unloading=Math.max(unloading,frame.world.unloading);
+    simplifying=Math.max(simplifying,frame.world.simplifying);
     if(frame.reused)reused++;
     count++;
     if(elapsed<500)return;
     const average=(ms:number)=>(ms/count).toFixed(1)+' ms';
     const gpu:string[]=[];
     if(frame.instances) gpu.push(frame.instances+' instances in '+frame.batches+(frame.batches===1?' batch':' batches'));
+    if(frame.visibility?.instances)gpu.push(frame.visibility.instances+' tested for visibility');
     if(frame.particles) gpu.push(frame.particles+' particles');
     if(frame.gpuCloth) gpu.push(frame.gpuCloth+' cloth '+(frame.gpuCloth===1?'mesh':'meshes'));
     const {bodies,mode,pairChecks}=frame.spatial;
@@ -152,12 +155,13 @@ function frameMeter(output:HTMLElement) {
       (gpu.length?'\nGPU  ·  '+gpu.join('  ·  '):'')+
       (bodies?'\n'+(mode==='tree'?'Spatial tree':'Sweep')+'  ·  '+bodies+' bodies  ·  '+pairChecks+' pair checks':'')+
       (w.near+w.medium+w.far?'\nLOD  ·  '+w.near+' high  ·  '+w.medium+' medium  ·  '+w.far+' low  ·  '+w.trianglesSaved+' triangles saved':'')+
+      (unloading || simplifying?'\nPeak queue  ·  '+unloading+' meshes unloading  ·  '+simplifying+' simplifying':'')+
       (w.occluders?'\nVisibility  ·  '+w.occluders+' occluders  ·  '+w.occluded+' hidden':'')+
       (l.chunks?'\nTerrain  ·  '+l.chunks+' tiles  ·  '+l.grass+' grass clumps  ·  '+l.trees+' trees':'')+
       (a.sampled+a.skipped?'\nCharacters  ·  '+a.full+' full  ·  '+a.medium+' medium  ·  '+a.far+' far  ·  '+a.offscreen+' offscreen  ·  '+a.skipped+' poses skipped':'')+
       (w.cells?'\nWorld  ·  '+w.loaded+'/'+w.cells+' cells  ·  '+w.objects+' streamed  ·  '+w.pending+' loading'+
         (w.errors?'  ·  '+w.errors+' failed':''):'')+
       (w.cachedCells || w.cacheHits?'\nCache  ·  '+w.cachedCells+' cells  ·  '+w.cachedObjects+' ready objects  ·  '+w.cacheHits+' hits':'');
-    elapsed=count=update=physics=submit=reused=0;
+    elapsed=count=update=physics=submit=reused=unloading=simplifying=0;
   };
 }

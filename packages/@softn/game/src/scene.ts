@@ -13,11 +13,16 @@ import { sampleSkinClip } from './clip-skin';
 import { MotionPlayer, MotionStack, type MotionEvent, type MotionRequest } from './motion';
 import { ParticleSystem } from './particles';
 import { InstanceBatches } from './instancing';
+import { bufferBytes, MeshDisposals } from './unloading';
 import { DetailLevels, type DetailStats } from './detail';
 import { OcclusionCuller, type OcclusionStats } from './occlusion';
 import { splitWorld, WorldStream, type CellStage, type StreamingStats, type WorldLoader } from './streaming';
 import { createProject, validateProject } from './project';
-export interface WorldStats extends StreamingStats, DetailStats, OcclusionStats {}
+export interface WorldStats extends StreamingStats, DetailStats, OcclusionStats {
+  /** Detached meshes awaiting disposal, and polygon LOD jobs in progress. */
+  unloading:number;
+  simplifying:number;
+}
 export type { InstanceStats } from './instancing';
 import { shaderMaterial, shaderSamplers } from './shader';
 import type { PoseConstraint } from './pose';
@@ -81,6 +86,11 @@ export function disposeObject(root: THREE.Object3D) {
   releaseObject(root);
 }
 
+function sharedGeometry(pool:PrimitivePool|undefined,geometry:THREE.BufferGeometry) {
+  if(pool)for(const shared of pool.values())if(shared===geometry)return true;
+  return false;
+}
+
 function releaseObject(root: THREE.Object3D, pool?: PrimitivePool) {
   root.traverse(part => {
     if (part.userData.softnStreamed) {
@@ -88,7 +98,7 @@ function releaseObject(root: THREE.Object3D, pool?: PrimitivePool) {
     }
     releaseModel(part);
     if (part instanceof THREE.Mesh || part instanceof THREE.Line || part instanceof THREE.Points) {
-      if (!pool || !Array.from(pool.values()).includes(part.geometry)) part.geometry.dispose();
+      if (!sharedGeometry(pool,part.geometry)) part.geometry.dispose();
       for (const material of Array.isArray(part.material) ? part.material : [part.material]) {
         if (material.uniforms) for (const name of shaderSamplers) material.uniforms[name]?.value?.dispose?.();
         material.dispose();
@@ -225,6 +235,7 @@ export class GameScene {
   private markerTime=-1;
   private primitives?: PrimitivePool;
   private stream?: WorldStream;
+  private retired?: MeshDisposals;
   private anchor?: THREE.Object3D;
 
   constructor(project: GameProject, private readonly onChange?: () => void, private readonly playMode = false,
@@ -265,6 +276,7 @@ export class GameScene {
     this.scene.userData.softnLens=project.lens && {...project.lens};
     this.scene.userData.softnOcclusion = project.occlusion ?? 0;
     this.scene.userData.softnReflectionPlanes = project.reflectionPlanes;
+    this.scene.userData.softnGPUCulling = project.gpuCulling!==false;
     this.scene.userData.softnEnvironment = project.environment;
     this.scene.background = new THREE.Color(project.background);
     this.climate.sync(project);
@@ -304,6 +316,7 @@ export class GameScene {
       cullers.set(this.scene,new OcclusionCuller(project,this.objects));
     }
     if(plan) {
+      if(project.worldCells && project.streaming!.incrementalUnload!==false)this.retired=new MeshDisposals();
       const player=project.nodes.find(n=>n.role==='player' && !n.hidden);
       this.anchor=project.streaming!.focus==='player' && player ? this.objects.get(player.id) : undefined;
       this.stream=new WorldStream(plan,nodes=>this.prepareCell(nodes),nodes=>this.detachCell(nodes),
@@ -360,9 +373,8 @@ export class GameScene {
         // belong to the scene and remain allocated even without a return copy.
         while(counted<parts.length){
           const geometry=(parts[counted++] as THREE.Mesh).geometry;
-          if(!geometry || (this.primitives && Array.from(this.primitives.values()).includes(geometry)))continue;
-          bytes+=geometry.index?.array.byteLength ?? 0;
-          for(const attribute of Object.values(geometry.attributes))bytes+=attribute.array.byteLength;
+          if(!geometry || sharedGeometry(this.primitives,geometry))continue;
+          bytes+=bufferBytes(geometry);
         }
         return bytes;
       },
@@ -392,14 +404,17 @@ export class GameScene {
   }
 
   private detachCell(nodes:GameNode[]) {
-    instanceBatches.get(this.scene)?.remove(nodes,this.objects);
+    instanceBatches.get(this.scene)?.remove(nodes,this.objects,this.retired);
     levels.get(this.scene)?.remove(nodes,this.objects);
     cullers.get(this.scene)?.remove(nodes);
     for(const node of nodes) {
       const object=this.objects.get(node.id);
-      if(object)releaseObject(object,this.primitives);
       this.objects.delete(node.id);
       this.definitions.delete(node.id);
+      if(!object)continue;
+      if(this.retired && object instanceof THREE.Mesh &&
+          this.retired.defer(object,sharedGeometry(this.primitives,object.geometry)))continue;
+      releaseObject(object,this.primitives);
     }
   }
 
@@ -407,6 +422,7 @@ export class GameScene {
   updateWorld(previewCamera?:THREE.Camera) {
     this.landscape.update(previewCamera ?? this.camera,this.effectTime,this.climate.wind);
     if(!this.stream)return;
+    this.retired?.drain();
     const focus=this.anchor ?? this.camera;
     this.stream.update(focus.position.x,focus.position.z);
     if(typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__)
@@ -415,6 +431,7 @@ export class GameScene {
 
   protected beginWorldActivation() { this.stream?.beginActivation(); }
   get activating() { return this.stream?.activating ?? false; }
+  protected drainUnloadedMeshes() { this.retired?.drain(); }
   worldReady() { return this.stream?.ready() ?? Promise.resolve(); }
   retryWorld() { this.stream?.retry(); this.updateWorld(); }
 
@@ -423,6 +440,7 @@ export class GameScene {
     return {
       cells:s?.cells ?? 0, loaded:s?.loaded ?? 0, objects:s?.objects ?? 0, pending:s?.pending ?? 0, errors:s?.errors ?? 0,
       cacheHits:s?.cacheHits ?? 0, cachedCells:s?.cachedCells ?? 0, cachedObjects:s?.cachedObjects ?? 0,
+      unloading:this.retired?.pending ?? 0,simplifying:levels.get(this.scene)?.pending ?? 0,
       near:detail?.near ?? 0,medium:detail?.medium ?? 0,far:detail?.far ?? 0,trianglesSaved:detail?.trianglesSaved ?? 0,
       occluders:cull?.occluders ?? 0,occluded:cull?.occluded ?? 0,
     };
@@ -597,7 +615,7 @@ export class GameScene {
     for(const [id,node] of this.definitions)applyTransform(this.objects.get(id)!,node);
   }
 
-  protected resetEffects() {
+  protected resetEffects(deferWorld=false) {
     this.climate.reset();
     this.animationLOD.reset();
     this.scene.userData.softnLens=this.initialLens && {...this.initialLens};
@@ -609,7 +627,7 @@ export class GameScene {
     for (const [id,motion] of this.motions) {
       this.motions.set(id,new MotionPlayer(motion.graph,[...this.definitions.values()],this.objects,stack,id));
     }
-    this.updateEffects(0);
+    this.advanceEffects(0,undefined,!deferWorld);
   }
 
   /** Preview or animate a lens without changing the editable project. Pass null to bypass. */
@@ -629,10 +647,14 @@ export class GameScene {
   }
 
   updateEffects(seconds: number,previewCamera?:THREE.Camera) {
+    this.advanceEffects(seconds,previewCamera,true);
+  }
+
+  private advanceEffects(seconds:number,previewCamera:THREE.Camera|undefined,updateWorld:boolean) {
     this.effectTime = seconds;
     this.updateMotion(seconds);
     this.climate.update(seconds,this.camera);
-    this.updateWorld(previewCamera);
+    if(updateWorld)this.updateWorld(previewCamera);
     this.animationLOD.begin(this.camera,seconds);
     this.particles.update(seconds,this.objects);
     for (const node of this.effectNodes) {
@@ -657,6 +679,10 @@ export class GameScene {
   }
 
   private releaseInstances() {
+    // Final teardown has no next frame. Flush before the scene's primitive
+    // pool is released, then dispose the remaining live cells immediately.
+    this.retired?.drain(true);
+    this.retired=undefined;
     this.stream?.dispose();
     this.stream=undefined;
     delete this.scene.userData.softnUpcomingModel;

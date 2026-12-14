@@ -15,6 +15,7 @@ if(rate!==undefined && rate!=='60' && rate!=='120')throw new Error('Choose --hz=
 const instancing=!options.includes('--no-instancing');
 const route=options.includes('--route');
 const worldFlags=[['--no-lod','Automatic LOD'],['--no-culling','Occlusion culling'],['--no-cache','Predictive cache'],
+  ['--immediate-unload','Incremental unloading'],['--no-gpu-culling','GPU visibility culling'],
   ['--complete-start','Incremental activation'],['--resident','World streaming']]
   .filter(([option])=>options.includes(option));
 const broad=options.includes('--tree')?'tree':options.includes('--sweep')?'sweep':'auto';

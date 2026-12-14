@@ -1,0 +1,160 @@
+import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
+import * as T from 'three';
+import type { WebGPURenderer } from 'three/webgpu';
+import { WebGPUVisibility } from '../src/webgpu-visibility';
+
+function setup(){
+  const scene=new T.Scene();
+  const camera=new T.PerspectiveCamera();
+  camera.coordinateSystem=T.WebGPUCoordinateSystem;
+  camera.updateProjectionMatrix();
+  const material=new T.MeshStandardMaterial();
+  const mesh=new T.InstancedMesh(new T.SphereGeometry(),material,64);
+  mesh.geometry.computeBoundingSphere();
+  mesh.setColorAt(0,new T.Color());
+  scene.add(mesh);
+  const draw={object:mesh,material,camera,scene,context:{},getIndirect:()=>null};
+  const params={instanceCount:64,vertexCount:180,firstVertex:8};
+  const matrix=new T.InstancedInterleavedBuffer(mesh.instanceMatrix.array,16,1);
+  const tint=mesh.instanceColor!;
+  const streams=[matrix,tint];
+  const backend={softnIndirect:true,softnVisibility:undefined as WebGPUVisibility|undefined,
+    get:(stream:T.BufferAttribute)=>({buffer:{size:stream.array.byteLength,usage:GPUBufferUsage.COPY_SRC}})};
+  const reserve=vi.fn((_key:string,_bytes:number)=>true);
+  const createBuffer=vi.fn(({size,label}:{size:number;label:string})=>({size,label,destroy:vi.fn()}));
+  const compute={setPipeline:vi.fn(),setBindGroup:vi.fn(),dispatchWorkgroups:vi.fn(),end:vi.fn()};
+  const encoder={copyBufferToBuffer:vi.fn(),beginComputePass:()=>compute,finish:vi.fn(()=>({}))};
+  const pipeline={getBindGroupLayout:vi.fn()};
+  const device={createCommandEncoder:vi.fn(()=>encoder),createShaderModule:vi.fn(),createBuffer,
+    createComputePipelineAsync:vi.fn(async()=>pipeline),createBindGroup:vi.fn(()=>({})),
+    queue:{writeBuffer:vi.fn()}};
+  const pass={setVertexBuffer:vi.fn(),drawIndirect:vi.fn(),drawIndexedIndirect:vi.fn()};
+  const attributes:Record<number,unknown>={0:matrix,1:tint};
+  const state={currentPass:pass as unknown as GPURenderPassEncoder,currentSets:{attributes}};
+  const visibility=new WebGPUVisibility(T as unknown as typeof import('three/webgpu'),
+    {backend} as unknown as WebGPURenderer,device as unknown as GPUDevice);
+  const begin=()=>visibility.begin(scene,camera,reserve);
+  const issue=(indexed=true)=>visibility.draw(draw,params,streams,indexed,state);
+  return {visibility,begin,issue,draw,params,mesh,material,scene,camera,streams,backend,
+    reserve,device,compute,encoder,pass,attributes};
+}
+describe('GPU visibility pass',()=>{
+  beforeEach(()=>vi.stubGlobal('GPUBufferUsage',{COPY_SRC:4,COPY_DST:8,VERTEX:32,UNIFORM:64,STORAGE:128,INDIRECT:256}));
+  afterEach(()=>vi.unstubAllGlobals());
+
+  it('keeps direct draws until ready, then compacts indexed and plain batches in one dispatch',async()=>{
+    const {visibility,begin,issue,draw,params,device,compute,encoder,pass,attributes,reserve,backend}=setup();
+    begin();
+    expect(backend.softnVisibility).toBe(visibility);
+    expect(issue()).toBe(false);
+    expect(device.createBuffer).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(issue()).toBe(true);
+    params.instanceCount=32;
+    params.firstVertex=3;
+    expect(issue(false)).toBe(true);
+    expect(visibility.stats).toEqual({batches:2,instances:96});
+    expect(attributes).toEqual({0:null,1:null});
+    expect(encoder.copyBufferToBuffer.mock.calls.map(call=>call.slice(3)))
+      .toEqual([[0,4096],[0,768],[4096,2048],[768,384]]);
+    expect(pass.drawIndexedIndirect).toHaveBeenCalledWith(expect.objectContaining({label:'SoftN visibility draws'}),0);
+    expect(pass.drawIndirect).toHaveBeenCalledWith(expect.anything(),20);
+    expect(visibility.finish({})).toBeUndefined();
+    expect(compute.dispatchWorkgroups).not.toHaveBeenCalled();
+    expect(visibility.finish(draw.context)).toBeDefined();
+    expect(compute.dispatchWorkgroups).toHaveBeenCalledWith(1,2);
+    expect(Array.from(device.queue.writeBuffer.mock.calls.at(-1)![2].slice(0,10))).toEqual([180,0,8,0,0,180,0,3,0,0]);
+    visibility.end();
+    expect(backend.softnVisibility).toBeUndefined();
+    begin();
+    expect(visibility.stats).toEqual({batches:0,instances:0});
+    expect(issue()).toBe(true);
+    expect(reserve).toHaveBeenCalledTimes(1);
+    visibility.dispose();
+    for(const result of device.createBuffer.mock.results)expect(result.value.destroy).toHaveBeenCalledOnce();
+    expect(reserve).toHaveBeenLastCalledWith('studio-visibility',0);
+  });
+
+  it('preserves full batches for shadows, other cameras, transparent draws and unsupported streams',async()=>{
+    const {visibility,begin,issue,draw,camera,streams,params,material,mesh,device}=setup();
+    begin();
+    issue();
+    await Promise.resolve();
+    draw.camera=new T.PerspectiveCamera();
+    expect(issue()).toBe(false);
+    draw.camera=camera;
+    draw.material=new T.MeshStandardMaterial();
+    expect(issue()).toBe(false);
+    draw.material=material;
+    params.instanceCount=31;
+    expect(issue()).toBe(false);
+    params.instanceCount=64;
+    material.transparent=true;
+    expect(issue()).toBe(false);
+    material.transparent=false;
+    mesh.frustumCulled=false;
+    expect(issue()).toBe(false);
+    mesh.frustumCulled=true;
+    streams.pop();
+    expect(issue()).toBe(false);
+    expect(device.createBuffer).not.toHaveBeenCalled();
+    visibility.dispose();
+  });
+
+  it('honours opt-out, unsupported vendors, memory limits and queue bounds',async()=>{
+    const {visibility,begin,issue,device,scene,reserve,backend}=setup();
+    scene.userData.softnGPUCulling=false;
+    begin();
+    expect(backend.softnVisibility).toBeUndefined();
+    scene.userData.softnGPUCulling=true;
+    backend.softnIndirect=false;
+    begin();
+    expect(backend.softnVisibility).toBeUndefined();
+    backend.softnIndirect=true;
+    begin();
+    issue();
+    await Promise.resolve();
+    reserve.mockReturnValueOnce(false);
+    expect(issue()).toBe(false);
+    expect(device.createBuffer).not.toHaveBeenCalled();
+    for(let i=0;i<128;i++)expect(issue()).toBe(true);
+    expect(issue()).toBe(false);
+    expect(visibility.stats).toEqual({batches:128,instances:8192});
+    visibility.dispose();
+  });
+
+  it('bounds wind and collapsed petals without enabling unknown vertex shaders',async()=>{
+    const {visibility,begin,issue,material,mesh,streams,draw,device,encoder}=setup();
+    begin();
+    Object.assign(material,{isNodeMaterial:true});
+    mesh.instanceColor=null;
+    streams.pop();
+    expect(issue()).toBe(false);
+    material.userData.softnFoliageBreeze={x:1,y:2};
+    expect(issue()).toBe(false);
+    expect(device.createComputePipelineAsync).not.toHaveBeenCalled();
+    material.userData.softnFoliageBreeze=new T.Vector2(.3,.4);
+    mesh.geometry.boundingSphere=new T.Sphere(new T.Vector3(0,3,0),1);
+    issue();
+    await Promise.resolve();
+    expect(issue(false)).toBe(true);
+    expect(encoder.copyBufferToBuffer).toHaveBeenCalledOnce();
+    visibility.finish(draw.context);
+    const batch=device.queue.writeBuffer.mock.calls[1][2];
+    expect(batch[19]).toBe(3);
+    expect(batch[23]).toBe(2);
+    visibility.dispose();
+  });
+
+  it('stays on the direct path when the async kernel fails to compile',async()=>{
+    const {visibility,begin,issue,device}=setup();
+    device.createComputePipelineAsync.mockRejectedValueOnce(new Error('No compute'));
+    begin();
+    expect(issue()).toBe(false);
+    await Promise.resolve();
+    expect(issue()).toBe(false);
+    expect(device.createComputePipelineAsync).toHaveBeenCalledOnce();
+    expect(device.createBuffer).not.toHaveBeenCalled();
+    visibility.dispose();
+  });
+});

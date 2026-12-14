@@ -18,7 +18,7 @@ test('Cloud Post streams a canal route while LOD, visibility and fountain collis
   await page.locator('summary').filter({hasText:/^Collisions/}).click();
   await expect(page.getByLabel('Collider 1',{exact:true})).toHaveValue('Bowl-0');
   await click('Scene settings');
-  for(const name of ['World streaming','Incremental activation','Predictive cache','Automatic LOD','Occlusion culling'])await expect(page.getByLabel(name)).toBeChecked();
+  for(const name of ['World streaming','Incremental activation','Incremental unloading','GPU visibility culling','Predictive cache','Automatic LOD','Occlusion culling'])await expect(page.getByLabel(name)).toBeChecked();
   await page.getByLabel('Incremental activation').uncheck();
   await page.getByLabel('Incremental activation').check();
   const pending=page.waitForEvent('download');

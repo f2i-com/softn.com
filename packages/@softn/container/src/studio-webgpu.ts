@@ -4,6 +4,7 @@ import { StudioSky } from './studio-sky';
 import { WebGPUMaterials } from './webgpu-materials';
 import { WebGPUPreparation } from './webgpu-preparation';
 import { WebGPUUploads } from './webgpu-uploads';
+import { WebGPUVisibility } from './webgpu-visibility';
 import { WebGPUPost } from './webgpu-post';
 import { WebGPUViews } from './webgpu-reflections';
 import { WebGPUPhysics } from './webgpu-physics';
@@ -44,6 +45,8 @@ export class StudioGPU {
   private readonly views:WebGPUViews;
   private readonly preparation:WebGPUPreparation;
   private readonly uploads:WebGPUUploads;
+  private readonly culling:WebGPUVisibility;
+  get visibility(){return this.culling.stats;}
   private readonly physics:WebGPUPhysics;
   private readonly sky:StudioSky;
   private post?:WebGPUPost;
@@ -61,6 +64,7 @@ export class StudioGPU {
     this.materials=new WebGPUMaterials(kit);
     this.views=new WebGPUViews(kit);
     this.uploads=new WebGPUUploads(renderer,device,(key,bytes)=>this.reserve?.(key,bytes)??false);
+    this.culling=new WebGPUVisibility(kit,renderer,device);
     this.preparation=new WebGPUPreparation(renderer,this.materials,this.uploads);
     this.physics=new WebGPUPhysics(kit,renderer,device);
     this.sky=new StudioSky(kit as unknown as typeof import('three'),bytes=>this.reserve?.('studio-sky',bytes)??true);
@@ -112,6 +116,7 @@ export class StudioGPU {
         }
       }
       this.views.capture(this.renderer,scene,camera);
+      this.culling.begin(scene,camera,reserve);
       const composite=lens || scene.userData.softnBloom || scene.userData.softnOcclusion;
       if(composite) {
         this.post??=new WebGPUPost(this.kit,this.device,this.context);
@@ -119,6 +124,7 @@ export class StudioGPU {
       } else this.renderer.render(scene,camera);
       this.preparation.schedule(scene,camera,composite ? this.post?.target : undefined);
     } finally {
+      this.culling.end();
       this.physics.end();
       this.materials.end();
       scene.environment=environment;
@@ -138,6 +144,7 @@ export class StudioGPU {
     try {
       this.preparation.dispose();
       this.uploads.dispose();
+      this.culling.dispose();
       this.post?.dispose();
       this.views.dispose();
       this.physics.dispose();

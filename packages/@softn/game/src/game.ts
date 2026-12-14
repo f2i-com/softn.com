@@ -13,6 +13,8 @@ import type { MotionEvent } from './motion';
 export interface FrameTiming extends InstanceStats {
   renderer:'webgpu'|'webgl2';
   fallback?:string;
+  /** Most recent WebGPU visibility sample. Counts inputs, without GPU readback. */
+  visibility?:{instances:number;batches:number};
   world:WorldStats;
   landscape:GameScene['landscapeStats'];
   animation:GameScene['animationStats'];
@@ -156,7 +158,9 @@ export class Game extends GameScene {
     for (const driver of this.ragdolls.values()) driver.reset();
     this.physics.reset();
     this.navigation.reset();
-    this.resetEffects();
+    // The start hooks can relocate the player or camera. In an incremental
+    // world, spend the first activation budget only at the final spawn.
+    this.resetEffects(this.incremental && !!this.project.worldCells);
     this.recordRagdolls();
     this.hooks.start?.(this);
     if (!this.disposed) this.graph.start?.(this);
@@ -191,6 +195,7 @@ export class Game extends GameScene {
     if (this.disposed || this.traveling) return;
     if (this.hooks.debugger?.blocked) {
       if(this.activating)this.updateWorld();
+      else this.drainUnloadedMeshes();
       return;
     }
     this.unsampled.clear();
@@ -368,9 +373,9 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
       last = now;
       const updated=trace ? performance.now() : 0;
       renderGameFrame(renderer, game.scene, game.camera);
-      const host=renderer as {softnBackend?:'webgpu'|'webgl2';softnFallback?:string};
+      const host=renderer as {softnBackend?:'webgpu'|'webgl2';softnFallback?:string;softnVisibility?:FrameTiming['visibility']};
       if(trace && interval>0)trace({interval,update:updated-begin,physics:game.physicsMs,
-        renderer:host.softnBackend ?? 'webgl2',fallback:host.softnFallback,
+        renderer:host.softnBackend ?? 'webgl2',fallback:host.softnFallback,visibility:host.softnVisibility,
         submit:performance.now()-updated,scale:resolution.scale,quality:quality(),
         landscape:game.landscapeStats, animation:game.animationStats,
         ...game.instanceStats, particles:game.particleCount, gpuCloth:game.physics.gpuClothCount,

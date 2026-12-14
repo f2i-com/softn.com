@@ -423,3 +423,134 @@ test('ZIPP uploads a detached cell mesh before WebGPU binds it to a visible draw
   expect(await total('written')).toBe(1);
   await expect(page.locator('.engine b')).toHaveText('WebGPU');
 });
+
+test('ZIPP keeps instance colours and transforms across a WebGPU visibility boundary',async({page})=>{
+  // One dense batch always straddles the view. The two pairs occupy distant
+  // slots in it, so drawing the first two instances cannot satisfy this check.
+  const ball=(index:number,x:number,color:string)=>makeNode('sphere','ball-'+index,{position:[x,0,0],color});
+  const project={...createProject('Two stations'),background:'#101010',sun:0,fill:1.5,
+    renderer:force?'auto':'webgl2',sharePrimitives:true,autoLOD:false,occlusionCulling:false,
+    camera:{position:[0,0,6],target:[0,0,0],orthoHeight:4},
+    nodes:[ball(0,-.6,'#ff0000'),ball(1,.6,'#00ff00'),
+      ...Array.from({length:60},(_,i)=>ball(i+2,i+30,'#cccccc')),
+      ball(62,11.4,'#0000ff'),ball(63,12.6,'#ff0000')],
+    code:`export function update(game){
+      if(game.keys.has('d'))game.camera.position.x=12;
+      if(game.keys.has('w')){
+        game.objects.get('ball-62').position.x=12.6;
+        game.objects.get('ball-63').position.x=11.4;
+        // The centre is above the top plane at y=2. The lower edge of the
+        // scaled sphere still enters the view, so it must survive culling.
+        const edge=game.objects.get('ball-2');
+        edge.position.set(12,2.75,0);
+        edge.scale.y=2;
+      }
+      if(game.keys.has('a'))game.camera.position.x=0;
+    }`};
+  const warnings:string[]=[];
+  page.on('console',line=>{if(/SoftN WebGPU|GPUValidationError|Error while parsing WGSL/.test(line.text()))warnings.push(line.text());});
+  await click(page,'Project menu');
+  const chooser=page.waitForEvent('filechooser');
+  await click(page,'Open project');
+  await (await chooser).setFiles({name:'stations.game.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
+  await expect(page.getByRole('button',{name:'Project menu'})).toContainText(project.name);
+  await click(page,'Play');
+  const backend=force?'WebGPU':'WebGL 2';
+  await expect(page.locator('.engine b')).toHaveText(backend,{timeout:45000});
+  const {x,y}=await centreOf(page,'#view');
+  const colours=()=>expect.poll(async()=>{
+    const png=await page.screenshot({clip:{x:Math.floor(x)-120,y:Math.floor(y)-4,width:240,height:8},scale:'css'});
+    return page.evaluate(async bytes=>{
+      const image=new Image();
+      image.src='data:image/png;base64,'+bytes;
+      await image.decode();
+      const ctx=new OffscreenCanvas(240,8).getContext('2d')!;
+      ctx.drawImage(image,0,0);
+      return [0,120].map(left=>{
+        const pixels=ctx.getImageData(left,0,120,8).data;
+        const counts=[0,0,0];
+        for(let i=0;i<pixels.length;i+=4)for(let c=0;c<3;c++){
+          if(pixels[i+c]>100 && pixels[i+c]>2*Math.max(pixels[i+(c+1)%3],pixels[i+(c+2)%3]))counts[c]++;
+        }
+        return 'RGB'[counts.findIndex(n=>n>100)] ?? '-';
+      }).join('');
+    },png.toString('base64'));
+  });
+  await colours().toBe('RG');
+  // On this test scene a single indexed batch covers both stations. Read
+  // its indirect instance count only in the test, after the pixels arrived.
+  // This distinguishes actual GPU compaction from drawing all 64 instances.
+  const probes=force ? await Promise.all(page.workers().map(worker=>worker.evaluateHandle(()=>{
+    if(typeof GPUDevice==='undefined')return;
+    let device:GPUDevice,buffer:GPUBuffer,offset:number;
+    const encoder=GPUDevice.prototype.createCommandEncoder;
+    GPUDevice.prototype.createCommandEncoder=function(...args){
+      device=this;
+      return encoder.apply(this,args);
+    };
+    const draw=GPURenderPassEncoder.prototype.drawIndexedIndirect;
+    GPURenderPassEncoder.prototype.drawIndexedIndirect=function(args,start){
+      if(args.label==='SoftN visibility draws'){buffer=args;offset=start;}
+      return draw.call(this,args,start);
+    };
+    return async()=>{
+      if(!device || !buffer)return;
+      const copy=device.createBuffer({size:4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+      try{
+        const command=device.createCommandEncoder();
+        command.copyBufferToBuffer(buffer,offset+4,copy,0,4);
+        device.queue.submit([command.finish()]);
+        await copy.mapAsync(GPUMapMode.READ);
+        return new Uint32Array(copy.getMappedRange())[0];
+      }finally{copy.destroy();}
+    };
+  }).catch(()=>undefined))) : [];
+  const counts=()=>expect.poll(()=>Promise.all(probes.map(probe=>probe?.evaluate(read=>read?.()))));
+  await page.keyboard.press('d');
+  await colours().toBe('BR');
+  if(force)await counts().toContain(2);
+  await page.keyboard.press('w');
+  await colours().toBe('RB');
+  if(force)await counts().toContain(3);
+  await page.keyboard.press('a');
+  await colours().toBe('RG');
+  if(force){
+    await counts().toContain(2);
+    await page.keyboard.press('F3');
+    await stats(page).toContain('64 tested for visibility');
+  }
+  await expect(page.locator('.engine b')).toHaveText(backend);
+  expect(warnings).toEqual([]);
+});
+
+test('ZIPP displays the original mesh while simplifying and restores its full detail up close',async({page})=>{
+  const vertices:[number,number,number][]=[],faces:number[][]=[];
+  for(let i=0;i<=30;i++)for(let j=0;j<=30;j++){
+    const k=vertices.push([i/30,j/30,0])-1;
+    if(i && j)faces.push([k-32,k-1,k,k-31]);
+  }
+  const project={...createProject('Mesh LOD'),camera:{position:[0,0,0],target:[0,0,-1],fov:90},autoLOD:true,
+    nodes:[makeNode('mesh','grid',{position:[-.5,-.5,-32],mesh:{vertices,faces}})],
+    code:`let first='';
+    export function update(game){
+      const w=game.worldStats;
+      if(!first && (w.near || w.far))first=w.near?'original':'reduced';
+      if(game.keys.has('w'))game.camera.position.z=-30;
+      if(game.keys.has('s'))game.camera.position.z=0;
+      const source=game.objects.get('grid').geometry.attributes.position.count/3;
+      document.getElementById('message').textContent=first+' / '+source+' / '+w.near+' / '+w.trianglesSaved;
+    }`};
+  await click(page,'Project menu');
+  const chooser=page.waitForEvent('filechooser');
+  await click(page,'Open project');
+  await (await chooser).setFiles({name:'grid.game.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
+  await expect(page.getByRole('button',{name:'Project menu'})).toContainText(project.name);
+  await click(page,'Play');
+  const message=()=>expect.poll(()=>textIn(page,'#message'),{timeout:30000});
+  await message().toBe('original / 1800 / 0 / 1638');
+  await page.keyboard.press('w');
+  await message().toBe('original / 1800 / 1 / 0');
+  await page.keyboard.press('s');
+  await message().toBe('original / 1800 / 0 / 1638');
+  await expect(page.locator('.engine b')).toHaveText(force?'WebGPU':/WebGPU|WebGL 2/);
+});

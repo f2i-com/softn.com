@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { MeshDisposals } from './unloading';
 import type { GameNode, GameProject } from './project';
 import type { DetailLevels } from './detail';
 
@@ -169,10 +170,11 @@ class Batch {
     return mesh;
   }
 
-  dispose() {
+  dispose(retired?:MeshDisposals) {
     this.live.delete(this);
-    for(const variant of this.variants)variant?.dispose();
+    for(const variant of this.variants)variant?.dispose(retired);
     this.sources.length = 0;
+    if(retired?.defer(this.mesh,!!this.buffers))return;
     this.mesh.dispose();
     if (!this.buffers) this.mesh.geometry.dispose();
     this.mesh.material.dispose();
@@ -258,11 +260,11 @@ export class InstanceBatches {
   }
 
   // A group never spans cells. Remove a complete registration at once.
-  remove(nodes:GameNode[],objects:Map<string,THREE.Object3D>) {
+  remove(nodes:GameNode[],objects:Map<string,THREE.Object3D>,retired?:MeshDisposals) {
     for(const node of nodes) {
       const object=objects.get(node.id)!;
       const member=this.members.get(object);
-      if(member && this.batches.has(member.batch))member.batch.dispose();
+      if(member && this.batches.has(member.batch))member.batch.dispose(retired);
       this.members.delete(object);
     }
   }

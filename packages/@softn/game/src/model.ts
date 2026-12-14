@@ -241,7 +241,13 @@ export function modelObject(node: GameNode, onChange?: () => void) {
     controllers.set(root, {
       sample(clip, time, pose) { holder.userData.playback = { clip, time, pose }; },
       detail(level) { holder.userData.skinDetail=level; },
-      dispose() { root.clear(); },
+      dispose() {
+        // Clearing the group removes the native holder before the usual
+        // disposal traversal can visit it. Cancel its worker load as well.
+        if(holder.userData.softnStreamed)
+          (holder as unknown as THREE.EventDispatcher<{dispose:object}>).dispatchEvent({type:'dispose'});
+        root.clear();
+      },
     });
     return root;
   }

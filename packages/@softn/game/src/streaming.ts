@@ -10,6 +10,8 @@ export interface StreamingSettings {
   cache?: boolean;
   /** Mounted games can begin play while outer scenery cells are still arriving. */
   incremental?: boolean;
+  /** Spread cleanup of detached meshes over later updates. */
+  incrementalUnload?: boolean;
 }
 
 export interface WorldCell { x:number; z:number; ids:string[] }
@@ -24,6 +26,7 @@ export function validateWorld(project: GameProject) {
       (s!==undefined && (!s || !Number.isFinite(s.cellSize) || s.cellSize<4 || s.cellSize>512 ||
         !Number.isInteger(s.radius) || s.radius<1 || s.radius>8 || (s.cache!==undefined && typeof s.cache!=='boolean') ||
         (s.incremental!==undefined && typeof s.incremental!=='boolean') ||
+        (s.incrementalUnload!==undefined && typeof s.incrementalUnload!=='boolean') ||
         (s.focus!==undefined && s.focus!=='camera' && s.focus!=='player')))) throw new Error('Invalid world settings.');
   if (cells===undefined) return;
   if (!s || !Array.isArray(cells) || cells.length>1024) throw new Error('Invalid world index.');
@@ -414,7 +417,11 @@ export class WorldStream {
         void this.load(key,read).then(()=>{if(this.waiting.length)this.pump();});
       }
       if(activating) {
-        if(++steps>=4 || this.active.size-loaded>=2 || this.stats.objects-before>=sliceLimit ||
+        // Cached cells can attach almost instantly on the CPU, but they
+        // still need fresh draw buffers. Yield after restoring one, even
+        // when the CPU deadline would allow another complete cell.
+        if((item?.reused && this.active.size>loaded) || ++steps>=4 ||
+           this.active.size-loaded>=2 || this.stats.objects-before>=sliceLimit ||
            performance.now()>=deadline)break;
       } else if(!initial && !drain){this.stats.pending=this.wanted.size;return;}
     }
