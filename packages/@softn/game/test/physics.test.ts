@@ -15,6 +15,25 @@ const run = (game: Game, frames: number, dt = 1 / 60) => {
 const space = { gravity: 0, floor: null };
 
 describe('fixed physics tick rate', () => {
+  it('holds the current pose without queuing catch-up ticks and resumes on reset', () => {
+    const game=new Game(level([ball('ball',[0,2,0],{velocity:[6,0,0]})],{...space,tickRate:60}));
+    const {physics}=game;
+    try {
+      const p=game.objects.get('ball')!.position;
+      physics.step(.1,0,0,()=>{ physics.paused=true; });
+      expect(p.x).toBeCloseTo(.1);
+      run(game,30);
+      expect(p.x).toBeCloseTo(.1);
+      expect(game.time).toBeCloseTo(.5);
+      physics.paused=false;
+      game.step(1/60);
+      expect(p.x).toBeCloseTo(.2);
+      physics.paused=true;
+      game.restart();
+      expect(physics.paused).toBe(false);
+    } finally {game.dispose();}
+  });
+
   it.each([30,60,144])('keeps Stunt Lab steering and the unassisted landing at %i display updates per second', fps => {
     const project=validateProject(stunt);
     expect(project.physics?.tickRate).toBe(60);

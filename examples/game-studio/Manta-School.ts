@@ -111,7 +111,10 @@ export function mantaSchool() {
   for(let i=0;i<68;i++) {
     const side=i%2?1:-1,x=side*(5.4+(i*29%11)+1.6*Math.cos(9*i)),z=6-i*.92;
     const h=1+(i*47%17)*.23;
+    // The four distant reef clusters would otherwise allocate their first
+    // detailed sphere batches during a boost. Prime each with one basalt rock.
     project.nodes.push(makeNode('sphere','stone'+i,{name:'Basalt',position:[x,-4,z],
+      fixedDetail:i===34 || i===35 || i===51 || i===52 || undefined,
       scale:[2.1+1.1*Math.sin(i),h,3.6],rotation:[0,i*5,14*side],color:i%3?'#203e61':'#286e80'}));
     // Each fan shares a foot in the basalt, with a paler central blade.
     const fan=fans[(i*5+Math.floor(i/6))%fans.length];

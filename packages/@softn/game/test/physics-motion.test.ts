@@ -128,6 +128,31 @@ describe('moving supports', () => {
   });
 });
 
+describe('platform contacts', () => {
+  it.each(['capsule','box'] as const)('keeps the same %s impact on a level face and a rotated square', shape => {
+    const land = (yaw: number, side: number) => {
+      const pad = box('pad', [0, 0, 0], { type: 'static' }, [8, 1, 8]);
+      pad.rotation[1] = yaw;
+      const limb = box('limb', [0, side * (shape === 'capsule' ? 1.86 : 1.17), 0],
+        { type: 'dynamic', shape, velocity: [0, -side, 0] }, [1, shape === 'capsule' ? 3 : 1, 1]);
+      limb.rotation[2] = 30;
+      const game = new Game(scene([limb, pad]));
+      try {
+        game.step(1 / 120);
+        return game.physics.contactsFor('limb')[0];
+      } finally { game.dispose(); }
+    };
+    for (const side of [-1, 1]) {
+      const hit = land(0, side);
+      const reference = land(90, side);
+      expect(hit.normal[1]).toBeCloseTo(side);
+      expect(hit.pointCount).toEqual(reference.pointCount);
+      expect(hit.normalImpulse).toBeCloseTo(reference.normalImpulse!, 7);
+      hit.point!.forEach((v, i) => expect(v).toBeCloseTo(reference.point![i], 7));
+    }
+  });
+});
+
 describe('capsule colliders', () => {
   const pole = box('pole', [0, 0, 0], { type: 'static', shape: 'capsule', capsuleRadius: .5 }, [1, 4, 1]);
 

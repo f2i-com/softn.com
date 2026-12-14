@@ -29,6 +29,18 @@ function segments(a: Collider, b: Collider, d: Vector3) {
 // quadratic. Its active faces change only at the six box planes.
 function segmentBox(a: Collider, b: Collider, d: Vector3) {
   const u = a.axes[1], h = a.capsule;
+  // When the whole segment projects inside a horizontal face and stays
+  // outside the solid, only its nearest endpoint can touch. A parallel
+  // segment uses its midpoint, just like the general distance solve.
+  if (b.unrotated && Math.abs(d.y) - h * Math.abs(u.y) > b.half.y + 1e-8 &&
+      Math.abs(d.x) + h * Math.abs(u.x) <= b.half.x && Math.abs(d.z) + h * Math.abs(u.z) <= b.half.z) {
+    const side = Math.sign(d.y);
+    const s = -side * Math.sign(u.y) * h;
+    const normal = new Vector3(0, d.y + u.y * s - side * b.half.y, 0);
+    const depth = a.radius - normal.length();
+    normal.normalize();
+    return { normal, depth, point: a.center.clone().addScaledVector(u, s).addScaledVector(normal, -a.radius) };
+  }
   const cuts = [-h, h];
   const axes = b.axes.map((n, i) => {
     const p = d.dot(n), v = u.dot(n), r = b.half.getComponent(i);

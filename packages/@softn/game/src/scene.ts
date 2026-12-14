@@ -340,7 +340,7 @@ export class GameScene {
       if(this.cullPrimitives)this.applySides(nodes,true);
       instanceBatches.get(this.scene)?.add(nodes,this.objects);
       levels.get(this.scene)?.add(nodes,this.objects);
-      cullers.get(this.scene)?.add(nodes,this.objects);
+      cullers.get(this.scene)?.add(nodes,this.objects,true);
     } catch(error) {
       this.detachCell(nodes);
       throw error;

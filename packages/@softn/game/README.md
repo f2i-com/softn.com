@@ -620,6 +620,8 @@ const cart = makeNode('box', 'cart', {
 });
 ```
 
+Set `game.physics.paused = true` to hold a result pose while the camera, scripts and input keep running. Set it to `false` to resume from that pose. Physics skips the paused time and resumes automatically on restart. This controls the whole physics world, including vehicles and soft bodies.
+
 In a game hook, `game.physics.setForce('cart', [4, 0, 0])` sets a sustained force in newtons. An optional third argument applies it at a world point. `game.physics.setTorque('cart', [0, 1, 0])` sets sustained torque in N·m. Set either vector to zero to stop that input. Restart clears the inputs. Body gravity scale defaults to 1 and can be negative.
 
 ## Parcel Express and moving surfaces

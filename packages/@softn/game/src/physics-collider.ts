@@ -36,6 +36,8 @@ export function colliderCenter(parts: readonly ColliderSettings[]): Vec3 {
 
 export class Collider {
   readonly axes = [new Vector3(), new Vector3(), new Vector3()];
+  /** Identity basis, including during an interpolated sweep. */
+  unrotated = true;
   readonly extent = new Vector3();
   readonly half: Vector3;
   readonly radius: number;
@@ -68,12 +70,13 @@ export class Collider {
 
   orient(rotation: Quaternion, basis?: Vector3[]) {
     if (this.offset.x || this.offset.y || this.offset.z) this.worldOffset.copy(this.offset).applyQuaternion(rotation);
+    const q = this.rotation ? this.orientation.copy(rotation).multiply(this.rotation) : rotation;
+    this.unrotated = q.x === 0 && q.y === 0 && q.z === 0;
     if (basis && !this.rotation) {
       this.axes[0].copy(basis[0]);
       this.axes[1].copy(basis[1]);
       this.axes[2].copy(basis[2]);
     } else {
-      const q = this.rotation ? this.orientation.copy(rotation).multiply(this.rotation) : rotation;
       this.axes[0].set(1,0,0).applyQuaternion(q);
       this.axes[1].set(0,1,0).applyQuaternion(q);
       this.axes[2].set(0,0,1).applyQuaternion(q);
@@ -92,6 +95,7 @@ export class Collider {
 
   span(n: Vector3) {
     if (this.radius) return this.radius + this.capsule * Math.abs(this.axes[1].dot(n));
+    if (this.unrotated) return Math.abs(n.x) * this.half.x + Math.abs(n.y) * this.half.y + Math.abs(n.z) * this.half.z;
     return Math.abs(this.axes[0].dot(n)) * this.half.x +
       Math.abs(this.axes[1].dot(n)) * this.half.y + Math.abs(this.axes[2].dot(n)) * this.half.z;
   }

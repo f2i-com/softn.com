@@ -300,7 +300,7 @@ function collide(a: Collider, b: Collider): Hit | undefined {
       Math.abs(ac.y - bc.y) > a.extent.y + b.extent.y + skin ||
       Math.abs(ac.z - bc.z) > a.extent.z + b.extent.z + skin) return;
   if (a.capsule || b.capsule) {
-    const hit = capsuleContact(a, b, a.center.clone().sub(b.center));
+    const hit = capsuleContact(a, b, ac.clone().sub(bc));
     return hit.depth >= -skin ? hit : undefined;
   }
   if (a.radius) return sphereHit(a, b);
@@ -310,7 +310,7 @@ function collide(a: Collider, b: Collider): Hit | undefined {
     return hit;
   }
   // Separating axes for oriented boxes: six face normals and nine edge pairs.
-  const delta = a.center.clone().sub(b.center);
+  const delta = ac.clone().sub(bc);
   const normal = new Vector3();
   let depth = Infinity;
   function separated(n: Vector3, edge: boolean) {
@@ -326,9 +326,18 @@ function collide(a: Collider, b: Collider): Hit | undefined {
     }
     return false;
   }
-  if (separatedBoxes(a, b, separated)) return;
-  const min = a.center.clone().sub(a.extent).max(b.center.clone().sub(b.extent));
-  const max = a.center.clone().add(a.extent).min(b.center.clone().add(b.extent));
+  // For a box over a level platform, if even the shortest escape through
+  // the top or bottom leaves the entire footprint inside the platform's
+  // sides, no edge axis can separate sooner. Keep the original face order
+  // for nearly parallel ties so the resting manifold stays identical.
+  const vertical = a.extent.y + b.extent.y - Math.abs(delta.y);
+  if (b.unrotated && b.extent.x - Math.abs(delta.x) - a.extent.x > vertical + skin &&
+      b.extent.z - Math.abs(delta.z) - a.extent.z > vertical + skin) {
+    for (const axis of a.axes) if (separated(axis, false)) return;
+    if (separated(up, false)) return;
+  } else if (separatedBoxes(a, b, separated)) return;
+  const min = ac.clone().sub(a.extent).max(bc.clone().sub(b.extent));
+  const max = ac.clone().add(a.extent).min(bc.clone().add(b.extent));
   const anchor = min.lerp(max, 0.5);
   const point = a.support(normal.clone().negate(), anchor).lerp(b.support(normal, anchor), 0.5);
   return { normal, depth, point };
@@ -382,6 +391,9 @@ function resolve(a: Body, b: Body | undefined, { normal }: Hit, { pair, closing,
 /** Small fixed-step world shared by the browser SDK and ZIPP guest. */
 export class PhysicsWorld {
   readonly active: boolean;
+  /** Hold the current simulation pose without accumulating missed ticks.
+   * Scene scripts, input and rendering keep running. Reset resumes physics. */
+  paused = false;
   private tree?: SpatialTree;
   private spatial = spatialCounters('sweep',0);
   private readonly bodies = new Map<string, Body>();
@@ -432,6 +444,7 @@ export class PhysicsWorld {
   }
 
   reset() {
+    this.paused = false;
     this.elapsed = 0;
     this.unchanged = undefined;
     this.contacts.clear();
@@ -1005,9 +1018,16 @@ export class PhysicsWorld {
 
   step(seconds: number, vx = 0, vz = 0, afterStep?: () => void) {
     if (!this.active) return;
+    if (this.paused) {
+      const stats = this.spatial;
+      stats.pairChecks=stats.pairs=stats.sweepChecks=stats.queryChecks=stats.refits=0;
+      return;
+    }
     const stepTime = this.project.physics?.tickRate === 60 ? 1/60 : 1/120;
     this.elapsed += Math.min(0.1, Math.max(0, seconds)) || 0;
     while (this.elapsed + 1e-10 >= stepTime) {
+      // A contact callback can pause during the first tick of a long frame.
+      if (this.paused) { this.elapsed = 0; break; }
       this.elapsed -= stepTime;
       const bodies:Body[]=[];
       for (const b of this.bodies.values()) if (b.object.visible) bodies.push(b);

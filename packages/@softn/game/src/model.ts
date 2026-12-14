@@ -82,27 +82,42 @@ export function animationTime(model: ModelAsset, settings: AnimationSettings, se
   return settings.loop ? t % duration : Math.min(t, duration);
 }
 
-function rotation([x, y, z]: Vec3) {
+// Only the numeric pose packet escapes the sampler. Reuse the interpolation
+// temporaries across bones, including when a crowd shares one authored rig.
+const angles = new THREE.Euler();
+const fromRotation = new THREE.Quaternion();
+const toRotation = new THREE.Quaternion();
+
+function rotation(v: Vec3, out: THREE.Quaternion) {
   const rad = Math.PI / 180;
-  return new THREE.Quaternion().setFromEuler(new THREE.Euler(x * rad, y * rad, z * rad));
+  return out.setFromEuler(angles.set(v[0] * rad, v[1] * rad, v[2] * rad));
 }
+
+interface PoseRange { bone: number; before?: PoseKey; after?: PoseKey }
 
 /** Rotation-only tracks keep the original [index,qx,qy,qz,qw] packet.
  * Extended samples append the XYZ translation and scale relative to bind. */
 export function samplePose(keys: PoseKey[], time: number): number[][] {
-  const tracks = new Map<number, { before?: PoseKey; after?: PoseKey }>();
-  for (const key of keys) {
-    const track = tracks.get(key.bone) ?? {};
-    if (key.time <= time && (!track.before || track.before.time <= key.time)) track.before = key;
-    if (key.time > time && (!track.after || track.after.time > key.time)) track.after = key;
-    tracks.set(key.bone, track);
+  // Bone indices are bounded by the rig. Preserve first-seen track order and
+  // read the live keys each time so in-place timeline edits take effect.
+  const byBone: PoseRange[] = [], tracks: PoseRange[] = [];
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    let track = byBone[key.bone];
+    if (!track) {
+      track = byBone[key.bone] = { bone: key.bone };
+      tracks.push(track);
+    }
+    if (key.time <= time) {
+      if (!track.before || track.before.time <= key.time) track.before = key;
+    } else if (!track.after || track.after.time > key.time) track.after = key;
   }
   const pose: number[][] = [];
-  for (const [bone, { before, after }] of tracks) {
+  for (const { bone, before, after } of tracks) {
     const a = (before ?? after)!, b = after ?? a;
     const t = b.time === a.time ? 0 : (time - a.time) / (b.time - a.time);
-    const q = rotation(a.rotation);
-    if (t) q.slerp(rotation(b.rotation), t);
+    const q = rotation(a.rotation, fromRotation);
+    if (t) q.slerp(rotation(b.rotation, toRotation), t);
     const sample = [bone, q.x, q.y, q.z, q.w];
     if (a.translation || b.translation || a.scale || b.scale) {
       for (const channel of ['translation', 'scale'] as const) {

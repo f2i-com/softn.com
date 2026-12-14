@@ -122,7 +122,7 @@ class Member {
   radius=0;
   score=0;
 
-  constructor(readonly object:Mesh,readonly box:boolean) {
+  constructor(readonly object:Mesh,readonly box:boolean,readonly streamed:boolean) {
     const g=this.geometry=object.geometry;
     this.position=g.attributes.position as THREE.BufferAttribute;
     this.index=g.index;
@@ -212,7 +212,7 @@ export class OcclusionCuller {
     this.add(project.nodes,objects);
   }
 
-  add(nodes:GameNode[],objects:Map<string,THREE.Object3D>) {
+  add(nodes:GameNode[],objects:Map<string,THREE.Object3D>,streamed=false) {
     this.remove(nodes);
     for(const node of nodes) {
       if(node.shader || node.softBody || !['box','sphere','cylinder','cone','mesh'].includes(node.kind)) continue;
@@ -222,7 +222,7 @@ export class OcclusionCuller {
       const box=node.kind==='box' && o.geometry instanceof THREE.BoxGeometry &&
         o.geometry.index?.count===36 && o.geometry.attributes.position.count===24;
       if(box) this.boxes++;
-      this.members.set(o,new Member(o,box));
+      this.members.set(o,new Member(o,box,streamed));
       this.registered.set(node.id,o);
     }
   }
@@ -366,8 +366,20 @@ export class OcclusionCuller {
       const d=-m.view.z;
       if(d+m.radius<=camera.near || d-m.radius>=camera.far) continue;
       const w=parallel ? 1 : d, r=m.radius;
-      if(Math.abs(m.view.x*proj[0]+(parallel ? proj[12] : -proj[8]*d))>w+r*(Math.abs(proj[0])+1) ||
-         Math.abs(m.view.y*proj[5]+(parallel ? proj[13] : -proj[9]*d))>w+r*(Math.abs(proj[5])+1)) continue;
+      const px=Math.abs(m.view.x*proj[0]+(parallel ? proj[12] : -proj[8]*d));
+      const py=Math.abs(m.view.y*proj[5]+(parallel ? proj[13] : -proj[9]*d));
+      if(px>w+r*(Math.abs(proj[0])+1) || py>w+r*(Math.abs(proj[5])+1)) {
+        // A streaming ring extends well past the viewport. Omit fully
+        // offscreen scenery before LOD and instancing, but keep a margin
+        // for approaching objects and any potential shadow or mirror draws.
+        if(m.streamed && !proj[1] && !proj[3] && !proj[4] && !proj[7] && d>camera.near+r) {
+          const padded=r+.01+.00001*(m.world.length()+eye+r);
+          if((px>1.1*w+padded*(Math.abs(proj[0])+1+Math.abs(proj[8])) ||
+              py>1.1*w+padded*(Math.abs(proj[5])+1+Math.abs(proj[9]))) &&
+             m.opaque() && this.canDrop(m)) culled.add(child);
+        }
+        continue;
+      }
       if(m.box && d>camera.near) {
         // Favor large nearby screens, while limiting the costly exact
         // silhouette tests even in a level made entirely from boxes.
@@ -385,9 +397,9 @@ export class OcclusionCuller {
       }
       eligible.push(m);
     }
+    const offscreen=culled.size;
     this.projectWalls(camera,parallel,eye);
-    if(!this.stats.occluders) return children;
-    for(const m of eligible) {
+    if(this.stats.occluders) for(const m of eligible) {
       // Only sphere containment is cached. A changed material, new child,
       // custom callback or moving shadow camera still vetoes the omission.
       if(m.proofVersion===this.version && m.proofRadius===m.radius && m.proofCenter.equals(m.world)) {
@@ -413,7 +425,7 @@ export class OcclusionCuller {
       }
     }
     if(culled.size) {
-      this.stats.occluded=culled.size;
+      this.stats.occluded=culled.size-offscreen;
       for(const o of children) if(!culled.has(o)) this.list.push(o);
       scene.children=this.list;
       culled.clear();

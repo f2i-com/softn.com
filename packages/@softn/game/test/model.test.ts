@@ -96,6 +96,28 @@ describe('skeletal animation', () => {
     expect(keys).toEqual(original);
   });
 
+  it('preserves first-seen bone order and tied keyframes across live timeline edits', () => {
+    const keys: PoseKey[] = [
+      { bone: 7, time: 1, rotation: [0, 0, 90] },
+      { bone: 1, time: 0, rotation: [0, 0, 0] },
+      { bone: 7, time: 0, rotation: [0, 0, 0] },
+      { bone: 7, time: 1, rotation: [0, 0, 180] },
+    ];
+    const midway = samplePose(keys, .5);
+    expect(midway.map(sample => sample[0])).toEqual([7, 1]);
+    // Interpolate towards the first key at a time, but use the last at the exact instant.
+    expect(midway[0][3]).toBeCloseTo(Math.sin(Math.PI / 8));
+    expect(samplePose(keys, 1)[0][3]).toBeCloseTo(1);
+    keys[0].rotation[2] = 60;
+    keys[0].time = .5;
+    keys[1].bone = 4;
+    const edited = samplePose(keys, .5);
+    expect(edited.map(sample => sample[0])).toEqual([7, 4]);
+    expect(edited[0][3]).toBeCloseTo(.5);
+    expect(edited[1]).toEqual([4, 0, 0, 0, 1]);
+    expect(midway[0][3]).toBeCloseTo(Math.sin(Math.PI / 8));
+  });
+
   it('validates metadata, clip references, timeline limits and keyframes', () => {
     const settings = createAnimation(model);
     expect(() => validateModel(model, settings)).not.toThrow();

@@ -25,6 +25,31 @@ function setup(nodes:GameNode[]=[wall(),cube()],ortho=false) {
 }
 
 describe('conservative camera occlusion',()=>{
+  it.each([false,true])('omits offscreen streamed scenery before batching and restores it on re-entry (ortho %s)',ortho=>{
+    const {game,culler,scene,objects,draw,get}=setup([wall(),cube()],ortho);
+    const far=get('cube');
+    get('wall').visible=false;
+    far.position.x=80;
+    expect(draw(false)).toContain('cube');
+    culler.add([cube()],objects,true);
+    expect(draw(false)).not.toContain('cube');
+    expect(culler.stats.occluded).toBe(0);
+    expect(scene.children).toContain(far);
+    far.position.x=0;
+    expect(draw(false)).toContain('cube');
+    far.position.x=80;
+    far.frustumCulled=false;
+    expect(draw(false)).toContain('cube');
+    far.frustumCulled=true;
+    const light=new THREE.SpotLight();
+    light.castShadow=true;
+    scene.add(light);
+    expect(draw()).toContain('cube');
+    light.visible=false;
+    expect(draw()).not.toContain('cube');
+    game.dispose();
+  });
+
   it('runs before play-mode instancing and restores the full logical scene on a failed render',()=>{
     const game=new GameScene({...createProject(),sun:0,occlusionCulling:true,autoLOD:true,instancing:true,
       camera:{position:[0,0,0],target:[0,0,-12]},

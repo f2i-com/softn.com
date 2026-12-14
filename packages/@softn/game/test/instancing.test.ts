@@ -18,6 +18,34 @@ function draw(game:GameScene) {
 }
 
 describe('automatic GPU instancing',()=>{
+  it('retains uploaded detail batches without drawing them until a guest returns to that band',()=>{
+    vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
+    const project=level();
+    const game=new Game({...project,autoLOD:true,
+      nodes:project.nodes.map(n=>({...n,kind:'sphere' as const}))});
+    try {
+      game.camera.position.set(0,0,4);
+      game.camera.lookAt(0,0,0);
+      const [near]=draw(game) as THREE.InstancedMesh[];
+      expect(near.count).toBe(6);
+      const dispose=vi.spyOn(near,'dispose');
+      game.camera.position.z=200;
+      const away=draw(game);
+      expect(away).toContain(near);
+      expect(near.visible).toBe(false);
+      expect(near.count).toBe(0);
+      expect(game.instanceStats).toEqual({instances:6,batches:1});
+      expect(near.userData.softnInstanceSources).toHaveLength(0);
+      game.camera.position.z=4;
+      expect(draw(game).filter(mesh=>mesh.visible)).toEqual([near]);
+      expect(near.count).toBe(6);
+      game.dispose();
+      expect(dispose).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps identities, materials and simulation separate and skips unchanged uploads',()=>{
     const project=level(), game=new Game(project);
     const logical=game.scene.children;

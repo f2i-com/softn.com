@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { Game,archiveScene,parseModel,disposeModel,type GameHooks } from '@softn/game';
+import { Game,renderGameFrame,archiveScene,parseModel,disposeModel,type GameHooks } from '@softn/game';
 import * as THREE from 'three';
 import { mantaSchool } from '../../../examples/game-studio/Manta-School';
 import { skinVariant } from '../../../packages/@softn/container/src/skin-detail';
@@ -76,5 +76,30 @@ it('boosts on touch, gives the guide room and clears boost on replay', async()=>
     game.step(1/60);
     expect(neighbour.position.x-guide.position.x).toBeGreaterThan(4);
     await vi.waitFor(()=>expect(game.objects.get('ray29')!.children.length).toBe(1));
+  } finally {game.dispose();}
+});
+
+it('keeps reef batches available for a boosted swim out and back',()=>{
+  vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
+  const project=mantaSchool();
+  project.nodes=project.nodes.filter(n=>n.id.startsWith('stone') || n.id.startsWith('frond'));
+  const game=new Game(project);
+  const uploaded=new Set<THREE.Object3D>();
+  const renderer={render(scene:THREE.Scene){
+    for(const child of scene.children)if(child instanceof THREE.InstancedMesh)uploaded.add(child);
+  }} as unknown as THREE.WebGLRenderer;
+  try {
+    const draw=(z:number)=>{
+      game.camera.position.z=z+8.8;
+      game.camera.lookAt(0,.2,z-3.4);
+      renderGameFrame(renderer,game.scene,game.camera);
+      expect(game.instanceStats.instances).toBe(project.nodes.length);
+    };
+    draw(0);
+    const initial=uploaded.size;
+    expect(initial).toBeGreaterThan(0);
+    for(let z=-1;z>=-50;z--)draw(z);
+    for(let z=-49;z<=0;z++)draw(z);
+    expect(uploaded.size).toBe(initial);
   } finally {game.dispose();}
 });

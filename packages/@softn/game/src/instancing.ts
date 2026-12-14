@@ -212,9 +212,17 @@ export class InstanceBatches {
     }
     for (const batch of this.batches) {
       const mesh = batch.finish();
-      if (!mesh.count) continue;
-      this.stats.instances += mesh.count;
-      this.stats.batches++;
+      if (mesh.count) {
+        mesh.visible = true;
+        this.stats.instances += mesh.count;
+        this.stats.batches++;
+      } else {
+        // A player can swim out of a detail band for long enough that the
+        // worker would retire its mesh. Keep already uploaded LOD batches
+        // attached but invisible until their owning group or cell is disposed.
+        if (!detail || !mesh.instanceColor || typeof __SOFTN_GAME_GUEST__ === 'undefined' || !__SOFTN_GAME_GUEST__) continue;
+        mesh.visible = false;
+      }
       mesh.parent = scene;
       list.push(mesh);
     }
