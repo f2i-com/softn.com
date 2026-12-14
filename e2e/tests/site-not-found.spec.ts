@@ -68,7 +68,7 @@ test.describe('the site says what happened', () => {
     const failListing = (route: Route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'injected by the e2e gate' }) });
     await page.route(isListingRequest, failListing);
 
-    const search = page.getByPlaceholder('Search apps — games, tools, anything');
+    const search = page.getByRole('searchbox', { name: 'Search apps' });
     await search.fill(SEARCH_DEMO.query);
     await search.press('Enter');
     await expect(page).toHaveURL(new RegExp(`[?&]q=${SEARCH_DEMO.query}(&|$)`));

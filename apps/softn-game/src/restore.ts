@@ -46,7 +46,7 @@ function restore(files: Reader): GameProject {
     if (!['javascript', 'typescript'].includes(runtime) || entry !== 'backend/index.' + language ||
         !manifest.databases?.some?.((db: {name: string; seedSql: string}) =>
           db.name === 'game' && db.seedSql === 'backend/schema.sql')) {
-      throw new Error('Open this custom backend in Agent’s file editor. Game Studio supports its JS/TS handler and game.db schema.');
+      throw new Error('Edit this custom backend in your project files. Game Studio supports its JS/TS handler and game.db schema.');
     }
     project.backend = { language, code: text(entry), schema: text('backend/schema.sql') };
   }

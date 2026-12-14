@@ -1,4 +1,5 @@
 import React from 'react';
+import { BUILDER_HREF } from '../../lib/appUrls';
 import { Reveal } from '../Reveal';
 import {
   AI_PUBLISHING_GUIDE_HREF,
@@ -31,7 +32,8 @@ const FAQ: Answer[] = [
         model and describe the scene, controls and win condition. Ask Agent to playtest the game and prepare a
         link, then choose <strong>Play in universal player</strong> in chat. To move objects yourself, open
         Game Studio from the toolbar, choose <strong>Apply changes</strong> and then <strong>Run</strong>.
-        You can also edit examples in Game Studio without AI.{' '}
+        To build a game yourself, choose <strong>New → Game Studio</strong> in <a href={BUILDER_HREF}>Builder</a>
+        and start with Maple Shrine or a blank scene.{' '}
         <a href={GAME_STUDIO_GUIDE_HREF}>Read the Game Studio guide</a>.
       </>
     ),

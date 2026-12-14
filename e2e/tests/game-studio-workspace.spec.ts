@@ -103,3 +103,46 @@ test('keyboard navigation and undo keep each example’s backend with its own pr
   await backend.click();
   await expect(page.getByRole('button', { name: 'Add backend' })).toBeVisible();
 });
+
+test('expand a filtered quick search into the gallery and choose a result by keyboard', async ({ page }) => {
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Project menu').click();
+  await page.getByLabel('Find an example').fill('cloth');
+  await button('Browse examples').click();
+  const search = page.getByLabel('Search examples');
+  await expect(search).toHaveValue('cloth');
+  await expect(search).toBeFocused();
+  await search.press('ArrowDown');
+  await expect(button('Open Silk Sky')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 820, height: 344 });
+  await page.keyboard.press('Control+k');
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
+  await expect(button('Open Maple Shrine')).toBeInViewport({ ratio: 1 });
+});
+
+test('rotate a logic graph and undo while debugging on a phone', async ({ page }) => {
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Logic').click();
+  await button('Try a sprint example').click();
+  await page.setViewportSize({ width: 320, height: 600 });
+  const nodes = page.locator('.logic-node');
+  await expect(nodes).toHaveCount(4);
+  for (const node of await nodes.all()) await expect(node).toBeInViewport({ ratio: 1 });
+  await button('Output · Set speed').first().press('Enter');
+  await button('Input · Key held?').press('Enter');
+  await expect(page.getByText(/wire would create a loop/)).toBeVisible();
+  await button('Debug').click();
+  await expect(button('Scene tree')).toBeHidden();
+  await expect(button('Inspector')).toBeHidden();
+  await expect(button('Frame all nodes')).toBeVisible();
+  await expect(button('End debug')).toBeInViewport({ ratio: 1 });
+  await button('Undo (Ctrl+Z)').click();
+  await expect(page.locator('.logic-lab')).toBeHidden();
+  await expect(button('Try a sprint example')).toBeVisible();
+  await expect(button('Scene tree')).toBeVisible();
+  await button('Redo (Ctrl+Y)').click();
+  await expect(button('Debug')).toBeVisible();
+  await expect(nodes).toHaveCount(4);
+});

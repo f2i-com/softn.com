@@ -321,7 +321,7 @@ body {
   margin-left: auto;
 }
 
-.st-home-actions .st-btn[data-drag='true'] {
+.st-home .st-btn[data-drag='true'] {
   border-style: dashed;
   border-color: var(--studio-text);
   background: var(--studio-accent-soft);
@@ -372,6 +372,24 @@ body {
 
 .st-home-grid[data-empty] {
   grid-template-columns: minmax(0, 1fr);
+}
+
+.st-home-launchers { min-width: 0; }
+.st-home-grid .st-home-launchers .st-web-starters { margin-top: 0; }
+
+/* On return, keep saved work above the starter choices. Examples can
+   span both rows so that even a long catalogue leaves no gap below Recent. */
+@media (min-width: 961px) {
+  .st-home-grid:not([data-empty]):has(.st-home-launchers) {
+    grid-template-rows: auto 1fr;
+  }
+  .st-home-grid:not([data-empty]) .st-home-launchers + .st-home-examples {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .st-home-grid:not([data-empty]) .st-home-launchers {
+    grid-column: 1;
+  }
 }
 
 .st-home-grid[data-empty] .st-examples {
@@ -708,6 +726,9 @@ body {
 .st-starter-name { display: grid; gap: .3rem; min-width: 0; text-align: left; line-height: 1.2; }
 .st-starter-name strong { font-weight: 600; }
 .st-starter-name > span { font-size: .8125rem; font-weight: 400; color: var(--studio-text-muted); }
+.st-home-grid .st-web-starter-actions {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+}
 .st-onboard-skip .st-web-starters { width: 100%; margin: 0; }
 .st-onboard-skip .st-web-starter-actions { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 360px) {
@@ -803,6 +824,7 @@ body {
    and what it is, without the excerpt of its code. */
 @media (max-width: 720px) {
   .st-onboard-skip .st-btn,
+  .st-home .sn-designers button,
   .st-home-actions > .st-btn {
     min-height: 44px;
   }

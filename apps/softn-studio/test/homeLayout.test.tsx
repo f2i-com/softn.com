@@ -55,6 +55,27 @@ describe('the home page', () => {
     expect([...grid.children].map((child) => child.getAttribute('aria-labelledby'))).toEqual(['studio-recent-heading', 'studio-examples-heading']);
   });
 
+  it('keeps saved projects ahead of the starter choices for returning authors', () => {
+    act(() => root.render(
+      <Dashboard onNewProject={() => {}} onCreateStarter={async () => {}} recentProjects={entries} />,
+    ));
+    const recent = container.querySelector('#studio-recent-heading')!;
+    const starter = container.querySelector('[aria-label="Create React starter"]')!;
+    expect(before(recent, starter)).toBe(true);
+  });
+
+  it('puts first-visit actions above the starters and lets the keyboard jump to provider setup', () => {
+    act(() => root.render(
+      <Dashboard onNewProject={() => {}} onCreateStarter={async () => {}} ai={{ gate: true, onSkip: () => {} }} />,
+    ));
+    const explore = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('Explore examples'))!;
+    expect(before(explore, container.querySelector('[aria-label="Create React starter"]')!)).toBe(true);
+    const provider = container.querySelector<HTMLElement>('.st-onboard-provider')!;
+    provider.scrollIntoView = () => {};
+    act(() => container.querySelector<HTMLButtonElement>('.st-provider-jump')!.click());
+    expect(document.activeElement).toBe(provider);
+  });
+
   it('is one heading and no introduction for a person who has projects', () => {
     draw(entries);
     expect([...container.querySelectorAll('h1')].map((h) => h.textContent)).toEqual(['Agent workspace']);

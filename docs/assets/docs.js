@@ -8,37 +8,79 @@
   let pendingIndex;
   const loadIndex = () => pendingIndex ??= fetch(document.documentElement.dataset.searchIndex)
     .then(response => { if (!response.ok) throw new Error('Search index unavailable'); return response.json(); });
+  // Prefer an exact guide name. Otherwise, point to the most specific
+  // section containing all the words the guide title does not cover.
+  function match(page, query, tokens) {
+    const title = page.title.toLowerCase();
+    const summary = page.summary.toLowerCase();
+    const body = page.text.toLowerCase();
+    if (!tokens.every(t => body.includes(t) || title.includes(t) || summary.includes(t))) return null;
+    const words = tokens.filter(t => !title.includes(t));
+    let score = tokens.reduce((total, word) => total + (title.includes(word) ? 10 : summary.includes(word) ? 4 : 1), 0);
+    if (!words.length) return {page, score: score + (title === query ? 60 : 30)};
+    let best;
+    let bonus = 0;
+    // Older cached indexes still work, with links to the top of each guide.
+    for (const [i, section] of (page.sections ?? []).entries()) {
+      const text = page.text.slice(section.start, page.sections[i + 1]?.start).toLowerCase();
+      if (!words.every(t => text.includes(t))) continue;
+      const heading = section.title.toLowerCase();
+      const weight = 1 + words.filter(t => heading.includes(t)).length * 6
+        + (heading === query ? 12 : text.includes(query) ? 3 : 0);
+      if (weight > bonus) { best = section; bonus = weight; }
+    }
+    return {page, section: best, score: score + bonus};
+  }
   if (search && input && results) {
     search.hidden = false;
+    const key = search.querySelector('kbd');
+    if (key && /Mac|iPhone|iPad/i.test(navigator.platform)) key.textContent = '⌘ K';
+    document.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        input.focus({preventScroll:true});
+        input.select();
+        search.scrollIntoView({block:'start'});
+      }
+    });
     input.addEventListener('focus', () => { loadIndex().catch(() => { pendingIndex = undefined; }); }, {once:true});
     let serial = 0;
     input.addEventListener('input', async () => {
       const request = ++serial;
-      const query = input.value.trim().toLocaleLowerCase();
-      results.replaceChildren(); results.hidden = !query;
+      const query = input.value.trim().toLowerCase();
+      results.replaceChildren();
+      results.hidden = true;
       if (!query) return;
       try {
         const index = await loadIndex();
         if (request !== serial) return;
-        const tokens = query.split(/\s+/).slice(0,12);
-        const ranked = index.pages.map(page => {
-          const title = page.title.toLocaleLowerCase(), summary = page.summary.toLocaleLowerCase(), body = page.text.toLocaleLowerCase();
-          if (!tokens.every(t => `${title} ${summary} ${body}`.includes(t))) return {page,score:0};
-          return {page,score:tokens.reduce((score,t) => score + (title.includes(t)?10:0) + (summary.includes(t)?4:0) + (body.includes(t)?1:0),0)};
-        }).filter(x => x.score).sort((a,b)=>b.score-a.score).slice(0,8);
-        if (!ranked.length) { results.textContent = results.dataset.empty; return; }
+        const tokens = [...new Set(query.split(/\s+/).slice(0, 12))];
+        const ranked = index.pages.map(page => match(page, query, tokens)).filter(Boolean)
+          .sort((a,b) => b.score - a.score).slice(0,8);
         const list = document.createElement('ul');
-        for (const {page} of ranked) {
+        for (const {page, section} of ranked) {
           const href = new URL(page.href,window.location.origin);
           if (href.origin !== window.location.origin || !href.pathname.startsWith(base)) continue;
-          const item = document.createElement('li'), link = document.createElement('a'), description = document.createElement('p');
-          link.href = href.pathname; link.textContent = page.title; description.textContent = page.summary;
-          item.append(link,description); list.append(item);
+          const item = document.createElement('li'), link = document.createElement('a');
+          link.href = href.pathname + (section ? '#section-' + encodeURIComponent(section.id) : '');
+          link.textContent = page.title;
+          const context = document.createElement('span');
+          context.className = section ? 'search-section' : 'search-summary';
+          context.textContent = section ? section.title : page.summary;
+          link.append(context);
+          item.append(link);
+          list.append(item);
         }
-        results.replaceChildren(list);
+        results.hidden = false;
+        if (list.childElementCount) results.replaceChildren(list);
+        else results.textContent = results.dataset.empty;
       } catch {
-        if (request === serial) results.textContent = document.querySelector('#search-hint').textContent;
-        pendingIndex = undefined;
+        if (request === serial) {
+          results.hidden = false;
+          results.textContent = document.querySelector('#search-hint').textContent;
+          pendingIndex = undefined;
+        }
       }
     });
     search.addEventListener('keydown', event => {
@@ -65,6 +107,55 @@
         (matches[next] ?? input).focus();
       }
     });
+  }
+  // Keep the current guide in view without moving the article itself.
+  const sidebar = document.querySelector('.sidebar');
+  const activeGuide = sidebar?.querySelector('[aria-current="page"]');
+  if (activeGuide) {
+    const reveal = () => {
+      if (!sidebar.clientHeight) return;
+      const top = activeGuide.getBoundingClientRect().top - sidebar.getBoundingClientRect().top;
+      if (top < 0 || top + activeGuide.offsetHeight > sidebar.clientHeight) {
+        sidebar.scrollTop += top - sidebar.clientHeight / 2;
+      }
+    };
+    reveal();
+    document.fonts?.ready.then(reveal);
+    window.addEventListener('resize', reveal);
+  }
+  const toc = document.querySelector('.toc-sidebar');
+  const headings = Array.from(document.querySelectorAll('.article-section h2[id^="section-"]'));
+  if (toc && headings.length) {
+    let current, scheduled = false;
+    const update = () => {
+      scheduled = false;
+      if (!toc.clientHeight) return;
+      const top = toc.getBoundingClientRect().top + 42;
+      let next = headings[0];
+      for (const heading of headings) {
+        if (heading.getBoundingClientRect().top > top) break;
+        next = heading;
+      }
+      if (next === current) return;
+      current = next;
+      for (const link of toc.querySelectorAll('a')) {
+        if (link.hash === '#' + next.id) {
+          link.setAttribute('aria-current', 'location');
+          const offset = link.getBoundingClientRect().top - toc.getBoundingClientRect().top;
+          if (offset < 0 || offset + link.offsetHeight > toc.clientHeight) toc.scrollTop += offset - toc.clientHeight / 2;
+        } else link.removeAttribute('aria-current');
+      }
+    };
+    const schedule = () => {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(update);
+    };
+    window.addEventListener('scroll', schedule, {passive:true});
+    window.addEventListener('resize', schedule);
+    window.addEventListener('pageshow', schedule);
+    document.fonts?.ready.then(schedule);
+    schedule();
   }
   // On a phone the product links scroll sideways (bar.css). Keep the current
   // page in view, and mark the ends that have more so docs.css can fade them.

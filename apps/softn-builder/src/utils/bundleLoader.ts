@@ -16,6 +16,7 @@
  * declared path is not moved (see bundleValidator.resolveEntry).
  */
 
+import { isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { isGeneratedSourceModule } from '@softn/bundle-format/source-modules';
 import { editableProject, retainedFiles, type Snapshot } from '@softn/editor-shared/authoring';
 import { debug } from './debug';
@@ -335,7 +336,11 @@ export function loadBundleContents({ manifest, manifestBytes, files, dropped, sy
       const bytes = files.get(path);
       if (!bytes || consumed.has(path) || otherGroups.has(path)) continue;
       consumed.add(path);
-      warnings.push(`Logic file "${path}" is linked by ${uiFile.path} but not listed in manifest.json; the export will list it.`);
+      // The v2 runtime follows module references without a files index.
+      // Keep such manifests index-free, as composeManifest does on export.
+      if (!isWebContainer || 'files' in rawManifest) {
+        warnings.push(`Logic file "${path}" is linked by ${uiFile.path} but not listed in manifest.json; the export will list it.`);
+      }
       const fileId = generateFileId();
       logicFiles.set(fileId, { id: fileId, path, content: decoder.decode(bytes), ...(startsWithByteOrderMark(bytes) ? { bom: true } : {}) });
     }
@@ -633,7 +638,7 @@ export async function selectBundleFile(): Promise<Uint8Array | null> {
   return new Promise((resolve, reject) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.softn,.zip';
+    input.accept = isHostedEditor() ? '.softn,.zip' : '.softn,.zip,.game.json';
 
     input.onchange = async () => {
       const file = input.files?.[0];
@@ -645,7 +650,13 @@ export async function selectBundleFile(): Promise<Uint8Array | null> {
       try {
         if (file.size > MAX_ZIP_INPUT_BYTES) throw new Error('This bundle is too large. The maximum file size is 200 MB.');
         const arrayBuffer = await file.arrayBuffer();
-        resolve(new Uint8Array(arrayBuffer));
+        const bytes = new Uint8Array(arrayBuffer);
+        if (!isHostedEditor() && /\.game\.json$/i.test(file.name)) {
+          const { bundleGame, parseGameProject } = await import('../../../shared/gameStudio');
+          resolve(bundleGame(parseGameProject(bytes)));
+        } else {
+          resolve(bytes);
+        }
       } catch (e) {
         // A file that cannot be read is a failure to report, not a cancel.
         reject(e instanceof Error ? e : new Error(String(e)));

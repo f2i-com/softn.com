@@ -10,7 +10,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Launcher } from '../src/components/Launcher';
-import type { CachedApp } from '../src/lib/appCache';
+import { currentBuildId, type CachedApp } from '../src/lib/appCache';
 
 vi.mock('../src/components/DirectoryShelf', () => ({ DirectoryShelf: () => null }));
 
@@ -52,6 +52,37 @@ function library(): CachedApp[] {
 }
 
 describe('Home, drawing a card for each saved app', () => {
+  it('combines offline and game filters, excluding stale and installing apps, and restores all results', () => {
+    const offline = { ready: true, build: currentBuildId(), at: Date.now(), features: ['engine:lite'] };
+    const records = library();
+    const apps = [
+      { ...records[0], offline, name: 'Notes' },
+      { ...records[3], offline: { ...offline, build: 'old-release' }, name: 'Garden', gameStudio: true },
+      { ...records[6], offline, name: 'Racer', gameStudio: true },
+      { ...records[9], name: 'Untested' },
+    ];
+    const draw = (installing = new Set<string>()) => act(() => root.render(
+      <Launcher apps={apps} installing={installing} onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onOpenCached={vi.fn()}
+        onRemove={vi.fn()} onRemoveAll={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />
+    ));
+    const names = () => [...container.querySelectorAll('.softn-launcher-card-name')].map(item => item.textContent);
+    const click = (selector: string) => act(() => container.querySelector<HTMLButtonElement>(selector)!.click());
+    draw(new Set([apps[2].id]));
+    click('.softn-library-offline');
+    expect(names()).toEqual(['Notes']);
+    expect(container.querySelector<HTMLButtonElement>('.softn-launcher-section-action--danger')!.disabled).toBe(true);
+    click('.softn-library-games');
+    expect(names()).toEqual([]);
+    expect(container.querySelector('.softn-launcher-no-results')?.textContent).toContain('No saved games are ready');
+    draw();
+    expect(names()).toEqual(['Racer']);
+    draw(new Set([apps[2].id]));
+    click('.softn-launcher-no-results button');
+    expect(names()).toHaveLength(4);
+    expect(container.querySelector('.softn-library-offline')?.getAttribute('aria-pressed')).toBe('false');
+    expect(document.activeElement).toBe(container.querySelector('.softn-library-search'));
+  });
+
   it('keeps a game and a same-titled app separate, including earlier versions and filters', () => {
     const [current, old, other] = library();
     const game = { ...old, gameStudio: true };

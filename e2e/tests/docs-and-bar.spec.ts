@@ -22,7 +22,6 @@ const PRODUCTS = [
   { label: 'Apps', href: '/apps' },
   { label: 'Runtime', href: '/web/' },
   { label: 'Agent', href: '/studio/' },
-  { label: 'Game Studio', href: '/game/' },
   { label: 'Builder', href: '/builder/' },
   { label: 'Publish', href: '/publish' },
   { label: 'Docs', href: '/docs/' },
@@ -59,7 +58,8 @@ test('Agent and Game Studio have distinct guides and workspace links', async ({ 
   await input.press('Enter');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('SoftN Agent');
   const nav = page.getByRole('navigation', { name: 'SoftN', exact: true }).first();
-  await expect(nav.getByRole('link', { name: 'Game Studio', exact: true })).toHaveAttribute('href', '/game/');
+  await expect(nav.getByRole('link', { name: 'Game Studio', exact: true })).toHaveCount(0);
+  await expect(nav.getByRole('link', { name: 'Builder', exact: true })).toHaveAttribute('href', '/builder/');
   await nav.getByRole('link', { name: 'Agent', exact: true }).click();
   await expect(page).toHaveURL(/\/studio\/$/);
   await expect(page).toHaveTitle(/SoftN Agent/);
@@ -81,6 +81,42 @@ test('find the Game Studio guide by keyboard and follow the editor link on the s
   await expect(editor).toHaveAttribute('href', '/game/');
   await editor.click();
   await expect(page.getByRole('button', { name: 'Project menu' })).toBeVisible();
+});
+
+test('guide search takes keyboard users directly to the matching Builder section', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto('/docs/');
+  const search = page.getByRole('searchbox', { name: 'Search these guides' });
+  await page.keyboard.press('Control+k');
+  await expect(search).toBeFocused();
+  await search.fill('Builder visual designers');
+  await expect(page.locator('#search-results a').first()).toHaveAttribute('href', '/docs/builder/#section-visual-designers');
+  await search.press('Enter');
+  await expect(page.locator('#section-visual-designers')).toBeInViewport();
+  await expect(page.locator('.toc-sidebar a[aria-current="location"]')).toHaveAttribute('href', '#section-visual-designers');
+});
+
+test('the mobile section menu supports keyboard dismissal and jumps to the games gallery', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto('/');
+  const menu = page.locator('.home-sections');
+  const toggle = menu.locator('summary');
+  const games = menu.getByRole('link', { name: '3D games' });
+  await toggle.click();
+  await expect(games).toBeVisible();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Escape');
+  await expect(toggle).toBeFocused();
+  await expect(games).toBeHidden();
+  await toggle.press('Enter');
+  const missing = await menu.locator('a').evaluateAll(links =>
+    links.filter(link => !document.getElementById((link as HTMLAnchorElement).hash.slice(1))).map(link => link.textContent));
+  expect(missing).toEqual([]);
+  await games.click();
+  await expect(games).toBeHidden();
+  await expect(page.locator('#games')).toBeFocused();
+  await expect(page.locator('#games')).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
 test.describe('at 390 px', () => {

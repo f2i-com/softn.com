@@ -231,12 +231,12 @@ export function DirectoryPage({
               ) : (currentSub?.description || current?.description) && !q ? (
                 currentSub?.description || current?.description
               ) : (
-                <>Each one is a single file. Run it locally inside your browser sandbox, or hosted multi-user on SoftN inside ZIPP safe-sandbox.</>
+                <>Play a game or try an app in your browser. Filter by where it runs and what it can access.</>
               )}
             </p>
           </div>
           <div className="directory-bar">
-            <SearchBox initial={q} onSearch={(value) => go({ q: value, sort: value ? 'relevance' : 'trending' })} />
+            <SearchBox initial={q} onSearch={(value) => go({ q: value, sort: value ? 'relevance' : sort })} />
           </div>
         </header>
 

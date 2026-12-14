@@ -62,6 +62,22 @@ const html = `<!doctype html>
 <button id="d">→</button><button id="jump">Jump</button></div>
 <script type="module" src="./main.js"></script></body></html>`;
 
+// The debugger already shows score and restart. Leave its shallow live pane
+// for the game, its messages and touch controls.
+const debugHtml = html.replace('</style>', `
+  @media(max-width:960px), (max-height:540px) {
+    #score,#restart{display:none}
+    #message{top:4px;bottom:auto;font-size:11px;padding:3px 6px;max-width:95%;white-space:pre-wrap;width:max-content;pointer-events:none}
+    #levels{right:4px;top:4px;padding:5px}
+    #pad{bottom:4px;left:6px;right:6px}
+    #pad button{width:36px;height:36px}
+    #pad #jump{width:58px}
+  }
+  @media(max-height:540px) {
+    #pad div{display:flex}
+  }
+</style>`).replace('</body>', '<div id="logic-debug" hidden></div></body>');
+
 export function inspectLevel(bytes:Uint8Array) {
   if(bytes.length>maxLevelBytes)throw new Error('Choose a Game Studio .softn file up to 16 MiB.');
   const zip=openBundleArchive(bytes);
@@ -125,7 +141,7 @@ export function gameFiles(project: GameProject, breakpoints?: string[]) {
     ...assets,
     ...backend.files,
     'manifest.json': JSON.stringify({ name: scene.name, version: '1.0.0', engine: 2, main: 'index.html', theme: 'dark', ...backend.manifest }),
-    'index.html': breakpoints ? html.replace('</body>', '<div id="logic-debug" hidden></div></body>') : html,
+    'index.html': breakpoints ? debugHtml : html,
     'scene.json': JSON.stringify(scene),
     'sdk.js': runtime,
     ['game.' + language]: code,

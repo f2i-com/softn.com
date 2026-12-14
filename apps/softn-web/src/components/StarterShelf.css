@@ -1,3 +1,4 @@
+.softn-starter-shelf { container: starters / inline-size; }
 .softn-starters-hint, .softn-starter-detail {
   color: var(--dim);
   font-size: .8125rem;
@@ -38,7 +39,7 @@
   border-bottom: 1px solid var(--line-soft);
 }
 .softn-starter[data-game=true] img { object-position: center; }
-@media (min-width: 761px) {
+@container starters (min-width: 761px) {
   .softn-starter[data-game=true] img { object-fit: contain; background: #262a35; }
 }
 .softn-starter strong {
@@ -76,7 +77,7 @@
 @media (pointer: coarse) {
   .softn-starter a { min-height: 44px; }
 }
-@media (max-width: 760px) {
+@container starters (max-width: 760px) {
   .softn-starters { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
   .softn-starter { position: relative; }
   .softn-starter button { grid-template-columns: minmax(0, 1fr) auto; padding: .625rem .75rem .375rem 33%; }
@@ -84,7 +85,7 @@
   .softn-starter a { padding: .45rem .75rem .45rem 0; margin-left: 33%; }
   .softn-starter-run { padding: .4rem .55rem; }
 }
-@media (max-width: 380px) {
+@container starters (max-width: 380px) {
   .softn-starter strong { font-size: .9375rem; }
   .softn-starter-run { font-size: 0; gap: 0; padding: .5rem; }
 }

@@ -1,19 +1,7 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
+import { useOnline } from './useOnline';
 import { appDetailsBase, productUrls } from '../lib/siteUrls';
 import type { AppCard } from '../../../softn-site/src/lib/api';
-
-function subscribeConnection(refresh: () => void) {
-  window.addEventListener('online', refresh);
-  window.addEventListener('offline', refresh);
-  return () => {
-    window.removeEventListener('online', refresh);
-    window.removeEventListener('offline', refresh);
-  };
-}
-const isOnline = () => navigator.onLine !== false;
-export function useOnline() {
-  return useSyncExternalStore(subscribeConnection, isOnline, () => true);
-}
 
 /** Use the site's API client so this shelf and the directory show the same apps. */
 export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void }) {

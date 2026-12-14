@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { currentBuildId, groupByApp, hasContainerIndexedDbData, hasStoredData, holdsNothingOfItsOwn, isOfflineReady, storedKeys, type CachedApp } from '../lib/appCache';
-import { DirectoryShelf } from './DirectoryShelf';
+import { useOnline } from './useOnline';
 import { LOCAL_APP_ACCEPT } from '../lib/localBundle';
 
 /*
@@ -11,9 +11,39 @@ import { LOCAL_APP_ACCEPT } from '../lib/localBundle';
  */
 import './Launcher.css';
 
-// Keep the examples off the startup path of a running project. A missing
-// chunk must not prevent local apps or the directory from opening.
-const StarterShelf = React.lazy(() => import('./StarterShelf').catch(() => ({ default: () => null })));
+// A direct launch doesn't use either shelf. Load them independently so
+// file access and the local library still work if a chunk is unavailable.
+const DirectoryShelf = React.lazy(() => import('./DirectoryShelf')
+  .then(({ DirectoryShelf }) => ({ default: DirectoryShelf }))
+  .catch(() => ({ default: () => <p role="status">The directory is unavailable. You can still open a file or use your saved apps.</p> })));
+
+const StarterShelf = React.lazy(() => import('./StarterShelf').catch(() => ({
+  default: () => <p role="status">Examples couldn’t load. Reload the page to try again.</p>,
+})));
+
+/** Keep the original examples reachable after the first install without
+ * loading their images every time someone returns to the library. */
+function LibraryExamples({ onOpen }: { onOpen: (url: string) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!useOnline()) return null;
+  return (
+    <section className="softn-launcher-section softn-library-examples softn-starter-shelf">
+      <h2 className="softn-launcher-section-title">
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          Try an example
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d="m4 6 4 4 4-4" />
+          </svg>
+        </button>
+      </h2>
+      {expanded && (
+        <React.Suspense fallback={<p role="status">Loading examples…</p>}>
+          <StarterShelf onOpen={onOpen} compact />
+        </React.Suspense>
+      )}
+    </section>
+  );
+}
 
 /** An app open in this runtime right now, behind the home screen. */
 export interface RunningApp {
@@ -67,6 +97,13 @@ function GamepadIcon() {
     strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M6.7 5.5h10.6c2.5 0 3.8 1.9 4.2 4.7l.9 6.1c.4 3.1-2.5 4.3-4.6 2.2l-2.4-2.6H8.6l-2.4 2.6c-2.1 2.1-5 .9-4.6-2.2l.9-6.1c.4-2.8 1.7-4.7 4.2-4.7Z" />
     <path d="M5.4 10.8h4.4m-2.2-2.2V13m7.1-1h.1m2.9-2.5h.1" />
+  </svg>;
+}
+
+function RemoveIcon() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7" />
   </svg>;
 }
 
@@ -203,16 +240,20 @@ export function Launcher({
   const [search, setSearch] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const [gamesOnly, setGamesOnly] = useState(false);
+  const [offlineOnly, setOfflineOnly] = useState(false);
   const mixedLibrary = groups.some(g => g.current.gameStudio) && groups.some(g => !g.current.gameStudio);
   const showGames = mixedLibrary && gamesOnly;
+  const showOffline = groups.length > 1 && offlineOnly;
   const query = groups.length > 1 ? search.trim().toLowerCase() : '';
-  const filtered = showGames || !!query;
+  const filtered = showGames || showOffline || !!query;
   const visibleGroups = filtered ? groups.filter(({ name, current }) =>
-    (!showGames || current.gameStudio) && name.toLowerCase().includes(query)) : groups;
+    (!showGames || current.gameStudio) && name.toLowerCase().includes(query)
+    && (!showOffline || offlineStatus(current, installing).state === 'ready')) : groups;
   useEffect(() => {
     if (!mixedLibrary && gamesOnly) setGamesOnly(false);
+    if (groups.length <= 1 && offlineOnly) setOfflineOnly(false);
     if (groups.length <= 1 && search) setSearch('');
-  }, [mixedLibrary, gamesOnly, groups.length, search]);
+  }, [mixedLibrary, gamesOnly, offlineOnly, groups.length, search]);
 
   // One hidden picker for every card's "Import data…": the card it was
   // pressed on is remembered until the file arrives.
@@ -366,14 +407,25 @@ export function Launcher({
                 </div>
                 <div className="softn-launcher-section-controls">
                   {mixedLibrary && (
-                    <button type="button" className="softn-launcher-section-action softn-library-games"
+                    <button type="button" className="softn-launcher-section-action softn-library-filter softn-library-games"
                       aria-pressed={showGames} onClick={() => setGamesOnly(!showGames)}>
                       <GamepadIcon />Games
                     </button>
                   )}
                   {groups.length > 1 && (
-                    <input ref={searchRef} className="softn-library-search" type="search" aria-label="Find a saved app"
-                      placeholder={showGames ? 'Find a game…' : 'Find a saved app…'} value={search} onChange={(event) => setSearch(event.target.value)} />
+                    <>
+                      <button type="button" className="softn-launcher-section-action softn-library-filter softn-library-offline"
+                        aria-pressed={showOffline} onClick={() => setOfflineOnly(!showOffline)}>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                          strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <circle cx="12" cy="12" r="9" />
+                          <path d="m8 12 3 3 5-6" />
+                        </svg>
+                        Offline ready
+                      </button>
+                      <input ref={searchRef} className="softn-library-search" type="search" aria-label="Find a saved app"
+                        placeholder={showGames ? 'Find a game…' : 'Find a saved app…'} value={search} onChange={(event) => setSearch(event.target.value)} />
+                    </>
                   )}
                   {onRemoveAll && (
                     <button
@@ -390,9 +442,12 @@ export function Launcher({
               </div>
               {visibleGroups.length === 0 && (
                 <div className="softn-launcher-no-results">
-                  <p>No saved {showGames ? 'games' : 'apps'} match “{search.trim()}”.</p>
+                  <p>{query
+                    ? `No saved ${showGames ? 'games' : 'apps'}${showOffline ? ' ready for offline use' : ''} match “${search.trim()}”.`
+                    : `No saved ${showGames ? 'games' : 'apps'} are ready for offline use. Open one online to install it.`}</p>
                   <button type="button" className="softn-launcher-section-action" onClick={() => {
                     setGamesOnly(false);
+                    setOfflineOnly(false);
                     setSearch('');
                     searchRef.current?.focus();
                   }}>Show all</button>
@@ -478,7 +533,7 @@ export function Launcher({
                         title={`Remove ${app.name} from this browser`}
                         aria-label={`Remove ${app.name}`}
                       >
-                        &times;
+                        <RemoveIcon />
                       </button>
 
                       {/* A build's records as a file: to keep, to move, to put
@@ -489,6 +544,7 @@ export function Launcher({
                           <button
                             type="button"
                             className="softn-launcher-data-btn"
+                            aria-label={`Export data for ${app.name}`}
                             onClick={() => onExportData(app)}
                             title={`Save the records of v${app.version} as a file you can keep or move to another browser`}
                           >
@@ -498,6 +554,7 @@ export function Launcher({
                         <button
                           type="button"
                           className="softn-launcher-data-btn"
+                          aria-label={`Import data for ${app.name}`}
                           onClick={() => pickImport(app)}
                           title={`Replace the records of v${app.version} with a file exported here`}
                         >
@@ -560,7 +617,7 @@ export function Launcher({
                                       : 'Remove this version'
                                   }
                                 >
-                                  &times;
+                                  <RemoveIcon />
                                 </button>
                               </span>
                             ))}
@@ -605,13 +662,18 @@ export function Launcher({
               </button>
             </section>
           )}
+          {onOpenUrl && <LibraryExamples onOpen={onOpenUrl} />}
           </div>}
           {!running.length && !groups.length && onOpenUrl && (
             <React.Suspense fallback={null}>
               <StarterShelf onOpen={onOpenUrl} />
             </React.Suspense>
           )}
-          {onOpenUrl && <DirectoryShelf onOpen={onOpenUrl} />}
+          {onOpenUrl && (
+            <React.Suspense fallback={null}>
+              <DirectoryShelf onOpen={onOpenUrl} />
+            </React.Suspense>
+          )}
           </div>
         </div>
       </div>

@@ -24,7 +24,8 @@ test('the Game Studio guide and getting started links open the local products',(
   const agent=doc.pages.find(p=>p.id==='studio');
   assert.equal(routeFor(doc,agent),'/docs/studio/');
   assert.equal(agent.title,'SoftN Agent');
-  assert.match(guide,/href="\/game\/">Game Studio<\/a>/);
+  assert.doesNotMatch(guide,/href="\/game\/">Game Studio<\/a>/);
+  assert.match(guide,/href="\/game\/"[^>]*>Open Game Studio<\/a>/);
   const start=doc.pages.find(p=>p.id==='getting-started');
   const links=start.sections[0].blocks.find(block=>block.type==='links');
   assert.deepEqual(new Set(links.items.map(item=>item.href)),new Set(['/apps','/builder/','/studio/','/game/','/web/']));

@@ -286,6 +286,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const homeRef = useRef<HTMLDivElement>(null);
   const startRef = useRef<HTMLButtonElement>(null);
   const firstExampleRef = useRef<HTMLButtonElement>(null);
+  const providerHeading = useRef<HTMLHeadingElement>(null);
   const exploring = useRef(false);
   const wasGated = useRef(gated);
   useEffect(() => {
@@ -353,7 +354,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const starters = onCreateStarter && (
     <section className="st-web-starters" aria-label="Web starters">
       <h2 className="st-section-title">Web starters</h2>
-      <p>Open an editable app or choose a 3D scene for a new game.</p>
+      <p>Open an editable app or start a 3D game.</p>
       <div className="st-web-starter-actions">
         {WEB_STARTERS.map((starter) => {
           const component = starter.id === 'vanilla' ? null : COMPONENT_STARTERS[starter.id];
@@ -427,15 +428,36 @@ export const Dashboard: React.FC<DashboardProps> = ({
       }} />}
   </>;
 
+  function jumpToProvider() {
+    providerHeading.current?.focus({ preventScroll: true });
+    providerHeading.current?.scrollIntoView({ block: 'start' });
+  }
+
+  const quickActions = ai && (
+    <>
+      <div className="st-onboard-actions">
+        {importAction}
+        <button type="button" className="st-btn" onClick={() => { exploring.current = true; ai.onSkip(); }}>
+          <span>Explore examples<span className={onCreateStarter ? 'st-visually-hidden' : undefined}> without AI</span></span>
+          <Icon name="chevron-right" size={16} />
+        </button>
+      </div>
+      {importFeedback}
+    </>
+  );
+
   const onboarding = gated && (
     <section className="st-onboard" data-starters={onCreateStarter ? true : undefined} aria-labelledby="studio-onboard-title">
       <div className="st-onboard-intro">
-        <h1 id="studio-onboard-title" className="st-onboard-title">{onCreateStarter ? 'Create your first app' : 'Connect an AI provider.'}</h1>
-        <p className="st-onboard-lede">
-          {onCreateStarter
-            ? 'Pick a starter, open an existing project, or connect a model to build with AI.'
-            : 'Choose the model you want to build apps and games with. You can change it later in Settings.'}
-        </p>
+        <div>
+          <h1 id="studio-onboard-title" className="st-onboard-title">{onCreateStarter ? 'Create your first app' : 'Connect an AI provider.'}</h1>
+          <p className="st-onboard-lede">
+            {onCreateStarter
+              ? <>Choose a starter, import a project or <button type="button" className="st-provider-jump" onClick={jumpToProvider}>connect AI</button>.</>
+              : 'Choose the model you want to build apps and games with. You can change it later in Settings.'}
+          </p>
+        </div>
+        {onCreateStarter && quickActions}
       </div>
       {/* The way in without a key comes before the setup, in the page and in the tab order. It
           came after the card: beside it on a wide screen, but on a phone under the whole form,
@@ -443,18 +465,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
       <div className="st-onboard-skip">
         {starters}
         {designers}
-        <div className="st-onboard-actions">
-          {importAction}
-          <button type="button" className="st-btn" onClick={() => { exploring.current = true; ai!.onSkip(); }}>
-            <span>Explore examples<span className={onCreateStarter ? 'st-visually-hidden' : undefined}> without AI</span></span>
-            <Icon name="chevron-right" size={16} />
-          </button>
-        </div>
-        {importFeedback}
+        {!onCreateStarter && quickActions}
         {fileInput}
       </div>
       <div className="st-onboard-card">
-        {onCreateStarter && <h2 className="st-section-title st-onboard-provider">Connect an AI provider</h2>}
+        {onCreateStarter && <h2 ref={providerHeading} tabIndex={-1} className="st-section-title st-onboard-provider">Connect an AI provider</h2>}
         <ProviderSetup />
       </div>
     </section>
@@ -516,6 +531,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
     </section>
   );
 
+  const hasRecent = recentProjects.length > 0 || storeSilent;
+  const launchers = onCreateStarter && <div className="st-home-launchers">{starters}{designers}</div>;
+
   return (
     <div className="st-home" ref={homeRef}>
       <div className="st-home-inner">
@@ -548,15 +566,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
           {importFeedback}
         </header>
-        {starters}
-        {designers}
+        {!hasRecent && launchers}
 
         {/* The work: the person's own projects first and at the left, where the eye starts, and
             the examples beside them. The page used to open on a headline that filled the screen,
             with the projects under it, below the fold on a laptop; on a phone they came after
             both examples. */}
         <div className="st-home-grid" data-empty={recentProjects.length === 0 || undefined}>
-          {(recentProjects.length > 0 || storeSilent) && <section className="st-home-recent" aria-labelledby="studio-recent-heading">
+          {hasRecent && <section className="st-home-recent" aria-labelledby="studio-recent-heading">
             <div className="st-section-head">
               <h2 id="studio-recent-heading" className="st-section-title">Recent projects</h2>
               {recentProjects.length > 0 && <span className="st-section-note">Kept in this browser</span>}
@@ -737,6 +754,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             )}
           </section>}
 
+          {hasRecent && launchers}
           {examplesSection}
         </div>
 

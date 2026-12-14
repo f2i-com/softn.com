@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { BUILDER_EXPORT_TITLE } from '../helpers/editors';
 import { keepShadowRoots, textIn } from '../helpers/container';
 
 async function sendCopy(scene: Page, tool: 'Agent' | 'Universal player' | 'Builder') {
@@ -109,4 +110,100 @@ test('Game Studio offers a keyboard-accessible file export if local transfers ar
   expect((await downloaded).suggestedFilename()).toBe('Maple Shrine.softn');
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toBeFocused();
+});
+
+test('Builder creates a game and keeps Game Studio edits across a phone layout and reopen', async ({ page }, testInfo) => {
+  test.setTimeout(120000);
+  await keepShadowRoots(page);
+  await page.goto('/builder/');
+  test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
+    Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('New').click();
+  const create = page.getByRole('dialog');
+  await create.getByRole('radio', { name: /Game Studio/ }).check();
+  await create.getByRole('button', { name: 'Create game', exact: true }).click();
+
+  const frame = page.frameLocator('iframe[title="Game Studio editor"]');
+  const script = frame.getByLabel('Game script', { exact: true });
+  const editScript = () => frame.getByRole('button', { name: 'Script', exact: true }).click();
+  await expect(frame.getByRole('button', { name: 'Project menu' })).toContainText('Maple Shrine', { timeout: 30000 });
+  await expect(frame.getByText('Apply changes to save in Builder')).toBeVisible();
+  await editScript();
+  // Collect every pickup on start, distinguishing the edited preview from the starter.
+  const code = [
+    'export function start(game) {',
+    '  for (const item of game.pickups) game.objects.get(item.id).position.copy(game.player.position);',
+    '}',
+  ].join('\n');
+  await script.fill(code);
+  await page.setViewportSize({ width: 390, height: 780 });
+  await expect(script).toHaveValue(code);
+  await expect(button('Apply changes')).toBeInViewport();
+  await button('Apply changes').click();
+  await expect(page.locator('iframe[title="Game Studio editor"]')).toHaveCount(0);
+  await score(page, 5);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await button('Open Game Studio').click();
+  await editScript();
+  await expect(script).toHaveValue(code);
+  await script.fill('// Unapplied edits should stay out of Builder');
+  page.once('dialog', dialog => dialog.accept());
+  await button('Discard').click();
+  await expect(page.locator('iframe[title="Game Studio editor"]')).toHaveCount(0);
+  await score(page, 5);
+
+  // A downloaded game should reopen in the editor with only the applied edits.
+  await page.getByTitle(BUILDER_EXPORT_TITLE).click();
+  const download = page.waitForEvent('download');
+  await button('Export .softn').click();
+  const saved = testInfo.outputPath('maple.softn');
+  await (await download).saveAs(saved);
+  const picker = page.waitForEvent('filechooser');
+  await button('Open').click();
+  await (await picker).setFiles(saved);
+  await editScript();
+  await expect(script).toHaveValue(code);
+  expect(await page.evaluate(() => localStorage.getItem('softn.game.project.v1'))).toBeNull();
+});
+
+test('Builder opens a saved .game.json without overwriting the standalone draft', async ({ page }, testInfo) => {
+  test.setTimeout(120000);
+  await keepShadowRoots(page);
+  await page.goto('/game/');
+  test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
+    Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Script').click();
+  const source = page.getByLabel('Game script', { exact: true });
+  const code = (await source.inputValue()) + '\n// Imported from a local project';
+  await source.fill(code);
+  await button('Project menu').click();
+  const [saved] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: /^Save project/ }).click(),
+  ]);
+  expect(saved.suggestedFilename()).toBe('Maple Shrine.game.json');
+  const file = testInfo.outputPath(saved.suggestedFilename());
+  await saved.saveAs(file);
+
+  // Give the standalone editor a newer revision than the file Builder is opening.
+  const draft = code + '\n// Private to the standalone workspace';
+  await source.fill(draft);
+  const readDraft = () => page.evaluate(() => localStorage.getItem('softn.game.project.v1'));
+  await expect.poll(readDraft).toContain('Private to the standalone workspace');
+  const before = await readDraft();
+  await page.goto('/builder/');
+  const [picking] = await Promise.all([page.waitForEvent('filechooser'), button('Open').click()]);
+  await picking.setFiles(file);
+  const frame = page.frameLocator('iframe[title="Game Studio editor"]');
+  await frame.getByRole('button', { name: 'Script', exact: true }).click({ timeout: 30000 });
+  const imported = frame.getByLabel('Game script', { exact: true });
+  await expect(imported).toHaveValue(code);
+  await imported.fill(code + '\n// Edited in Builder only');
+  await button('Apply changes').click();
+  await expect(page.locator('iframe[title="Game Studio editor"]')).toHaveCount(0);
+  await score(page, 0);
+  expect(await readDraft()).toBe(before);
 });

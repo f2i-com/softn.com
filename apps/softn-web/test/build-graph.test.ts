@@ -154,6 +154,14 @@ describe.skipIf(!built)('softn-web build graph', () => {
     expect(closure.size).toBeGreaterThan(0);
   });
 
+  it('loads the directory and examples independently of direct launches', () => {
+    for (const component of ['DirectoryShelf', 'StarterShelf']) {
+      const path = 'src/components/' + component + '.tsx';
+      expect(manifest[path]?.isDynamicEntry, component).toBe(true);
+      expect(closure.has(path), component).toBe(false);
+    }
+  });
+
   it('keeps Three.js, the model loaders and post-processing out of the entry closure', () => {
     const sizes = closureFiles.map((file) => `${file} (${sizeOf(file)} B)`);
     process.stdout.write(

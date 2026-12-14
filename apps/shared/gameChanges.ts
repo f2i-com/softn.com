@@ -33,11 +33,17 @@ export function gameFileChanges(files: ProjectFiles, before: GameProject, after:
   const from = playFiles(before);
   const to = playFiles(after);
   const changes: GameChange[] = [];
+  const decoder = new TextDecoder('utf-8', { fatal: true });
   for (const path of new Set([...Object.keys(from), ...Object.keys(to)])) {
     const old = from[path];
     let content: Content | undefined = to[path];
-    const current = files.get(path)?.content;
-    if (same(old, content) || same(current, content)) continue;
+    if (same(old, content)) continue;
+    // Builder reads ZIP entries as bytes. Use the generated file's type to
+    // decode only the text taking part in this edit, including removed files.
+    const raw = files.get(path)?.content;
+    const current = raw instanceof Uint8Array && typeof (old ?? content) === 'string'
+      ? decoder.decode(raw) : raw;
+    if (same(current, content)) continue;
     if (path === 'permission.json' && typeof current === 'string') {
       content = updatePermissions(current, old, content);
     } else if (path === 'manifest.json' && typeof current === 'string') {
@@ -47,7 +53,7 @@ export function gameFileChanges(files: ProjectFiles, before: GameProject, after:
       if (before.backend?.language !== after.backend?.language) {
         if (!before.backend && (next.backend || files.has('game.db') ||
             next.databases?.some((db: { name: string; file: string }) => db.name === 'game' || db.file === 'game.db'))) {
-          throw new Error('A database or handler already uses this name. Review the backend in Agent.');
+          throw new Error('A database or handler already uses this name. Review the backend in your project files.');
         }
         if (after.backend) next.backend = { ...next.backend, ...target.backend };
         else delete next.backend;
@@ -68,7 +74,7 @@ export function gameFileChanges(files: ProjectFiles, before: GameProject, after:
       const formatted = typeof current === 'string' && typeof old === 'string' && path.endsWith('.json')
         && JSON.stringify(JSON.parse(current)) === JSON.stringify(JSON.parse(old));
       if (old === undefined || (!generatedJson && !formatted)) {
-        throw new Error('Resolve the custom file ' + path + ' in Agent before applying this change.');
+        throw new Error('Resolve the custom file ' + path + ' before applying this change.');
       }
     }
     if (content === undefined) changes.push({ path, op: 'delete' });

@@ -101,7 +101,8 @@ export function validateDocument(doc, schema) {
       if (block.type === 'cards') block.pageIds.forEach(id => requirePage(id,page.id));
       if (block.type === 'table' && block.rows.some(row => row.length !== block.columns.length)) errors.push(`${page.id}: table width mismatch`);
       if (block.type === 'links') for (const {href} of block.items) {
-        if (!products.has(href)) webUrl(href,`${page.id} link`,errors);
+        // Game Studio is available inside Builder and by direct link.
+        if (href !== '/game/' && !products.has(href)) webUrl(href,`${page.id} link`,errors);
       }
     }
   }

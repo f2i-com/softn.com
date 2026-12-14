@@ -53,10 +53,14 @@ export function renderLanding(doc) {
   const l=landingData(doc);
   return `<section class="softn-learn" aria-labelledby="softn-learn-title"><p class="softn-learn-eyebrow">${e(l.eyebrow)}</p><h2 id="softn-learn-title">${e(l.title)}</h2><p class="softn-learn-intro">${e(l.description)}</p><div class="softn-learn-grid">${l.cards.map(c=>`<a class="softn-learn-card" href="${e(c.href)}"><strong>${e(c.label)}</strong><span>${e(c.description)}</span></a>`).join('')}</div><a class="softn-learn-cta" href="${e(l.cta.href)}">${e(l.cta.label)} <span aria-hidden="true">→</span></a></section>`;
 }
-export function plainText(page) {
-  const texts=[page.title,page.summary];
-  for(const section of page.sections) {
-    texts.push(section.title);
+export function searchEntry(page) {
+  let text = page.title + '\n' + page.summary;
+  const sections = [];
+  for (const section of page.sections) {
+    // Offsets let the browser link to a matching section without shipping
+    // a second copy of the guide in the search index.
+    sections.push({id: section.id, title: section.title, start: text.length + 1});
+    const texts = [section.title];
     for(const b of section.blocks) {
       if(b.text) texts.push(b.text);
       if(b.title) texts.push(b.title);
@@ -65,8 +69,12 @@ export function plainText(page) {
       if(b.columns) texts.push(...b.columns,...b.rows.flat());
       for(const item of b.items??[]) texts.push(typeof item==='string'?item:[item.title,item.text,item.term,item.label,item.description].filter(Boolean).join(' '));
     }
+    text += '\n' + texts.join('\n');
   }
-  return texts.join('\n');
+  return {text, sections};
+}
+export function plainText(page) {
+  return searchEntry(page).text;
 }
 export function renderPage(doc,page,assets) {
   const labels=doc.site.labels,route=routeFor(doc,page),canonical=doc.site.origin+route;
@@ -105,7 +113,7 @@ export function renderPage(doc,page,assets) {
 <nav class="softn-bar" data-sticky="true" aria-label="SoftN"><div class="softn-bar-inner"><a class="softn-bar-mark" href="${e(doc.site.homeHref)}">${MARK}${e(doc.site.wordmark??doc.site.name)}</a><div class="softn-bar-links">${(doc.site.products??[]).map(p=>`<a href="${e(p.href)}">${e(p.label)}</a>`).join('')}<a href="${e(doc.site.basePath)}" aria-current="${isIndex?'page':'true'}">${e(labels.docsShort??labels.docs)}</a></div><button class="softn-theme-toggle theme-toggle" type="button" hidden aria-label="Switch theme" data-to-light="Switch to light mode" data-to-dark="Switch to dark mode">${THEME_ICONS}</button><a class="softn-bar-repo" href="${e(doc.site.repositoryHref)}" target="_blank" rel="noopener noreferrer">GitHub</a></div></nav>
 <div class="page-layout"><aside class="sidebar" aria-label="${e(labels.navigation)}">${navigation(doc,page.id)}<p class="sidebar-foot">${e(doc.site.tagline)}</p></aside>
 <div class="article-column"><details class="mobile-navigation"><summary>${e(labels.menu)}</summary>${navigation(doc,page.id)}</details>
-<div class="docs-search" role="search" hidden><label for="docs-search-input">${e(labels.search)}</label><input id="docs-search-input" type="search" placeholder="${e(labels.searchPlaceholder)}" autocomplete="off" aria-controls="search-results"><p id="search-hint" class="search-hint" hidden>${e(labels.searchHint)}</p><div id="search-results" aria-live="polite" data-empty="${e(labels.noResults)}" hidden></div></div>
+<div class="docs-search" role="search" hidden><label for="docs-search-input">${e(labels.search)}</label><div class="docs-query"><input id="docs-search-input" type="search" aria-keyshortcuts="Control+k Meta+k" placeholder="${e(labels.searchPlaceholder)}" autocomplete="off" aria-controls="search-results"><kbd aria-hidden="true">Ctrl K</kbd></div><p id="search-hint" class="search-hint" hidden>${e(labels.searchHint)}</p><div id="search-results" aria-live="polite" data-empty="${e(labels.noResults)}" hidden></div></div>
 <main id="article" tabindex="-1"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="${e(doc.site.homeHref)}">${e(labels.home)}</a><span aria-hidden="true">/</span>${isIndex?`<span aria-current="page">${e(labels.docs)}</span>`:`<a href="${e(doc.site.basePath)}">${e(labels.docs)}</a><span aria-hidden="true">/</span><span aria-current="page">${e(page.title)}</span>`}</nav>
 <article aria-labelledby="article-title"><header class="article-header"><p class="eyebrow">${e(group.title)}</p><h1 id="article-title">${e(page.title)}</h1><p class="lead">${e(page.summary)}</p><p class="article-meta">${e(labels.updated)} <time datetime="${e(page.updatedAt)}">${e(page.updatedAt)}</time>${page.kind==='experimental'?' · Experimental integration':''}</p></header>
 <details class="inline-toc"><summary>${e(labels.onThisPage)}</summary>${toc}</details>

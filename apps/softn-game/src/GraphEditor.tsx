@@ -158,7 +158,8 @@ function fitView(board: HTMLElement, nodes: GraphNode[]): View {
   const t = Math.min(...nodes.map(n => n.y));
   const w = Math.max(...nodes.map(n => n.x + width)) - l;
   const h = Math.max(...nodes.map(n => n.y + height(n))) - t;
-  const zoom = Math.max(.1, Math.min(1, (board.clientWidth - 48) / w, (board.clientHeight - 48) / h));
+  const margin = Math.min(48, board.clientHeight * .16);
+  const zoom = Math.max(.1, Math.min(1, (board.clientWidth - 48) / w, (board.clientHeight - margin) / h));
   return { x: (board.clientWidth - w * zoom) / 2 - l * zoom, y: (board.clientHeight - h * zoom) / 2 - t * zoom, zoom };
 }
 
@@ -201,7 +202,24 @@ export function GraphEditor({ project, change }: Props) {
   const selectedKind = nodes.find(n => n.id === selected)?.kind;
   const liveNodes = useRef(nodes);
   liveNodes.current = nodes;
-  useLayoutEffect(() => { setView(fitView(board.current!, liveNodes.current)); }, [debug]);
+  // A history change can remove the entire graph while the debugger is open.
+  // A running guest and its traces always belong to the snapshot it started on.
+  useLayoutEffect(() => {
+    setDebug(undefined);
+    update(undefined);
+    pin(undefined);
+    setBreakpoints(ids => ids.every(id => liveNodes.current.some(n => n.id === id))
+      ? ids : ids.filter(id => liveNodes.current.some(n => n.id === id)));
+  }, [project]);
+  useLayoutEffect(() => {
+    const canvas = board.current!;
+    const fitGraph = () => setView(fitView(canvas, liveNodes.current));
+    fitGraph();
+    // Reframe on rotation or a resized panel, not while the status line wraps.
+    const observer = new ResizeObserver(fitGraph);
+    observer.observe(canvas.parentElement!);
+    return () => observer.disconnect();
+  }, [debug]);
 
   function commit(next: GraphNode[], group?: string) {
     if (debug) return false;
@@ -328,7 +346,7 @@ export function GraphEditor({ project, change }: Props) {
         <button className="icon" title="Zoom out" onClick={() => zoom(1 / 1.2)}><Minus/></button>
         <button className="logic-zoom" title="Reset zoom" onClick={() => zoom(1 / view.zoom)}>{Math.round(view.zoom * 100)}%</button>
         <button className="icon" title="Zoom in" onClick={() => zoom(1.2)}><Plus/></button>
-        <button className="icon" title="Frame all nodes" onClick={() => fit()}><Focus/></button>
+        <button className="icon logic-fit" title="Frame all nodes" onClick={() => fit()}><Focus/></button>
         {!!nodes.length && <button className={'logic-debug' + (debug ? ' stop' : '')} onClick={toggleDebug}>
           {debug ? <><Square/>End debug</> : <><Bug/>Debug</>}
         </button>}
@@ -349,6 +367,7 @@ export function GraphEditor({ project, change }: Props) {
     <div className="logic-board" tabIndex={0} ref={board}
       aria-label="Logic graph" style={{ backgroundPosition: view.x + 'px ' + view.y + 'px', backgroundSize: 22 * view.zoom + 'px ' + 22 * view.zoom + 'px' }}
       onWheel={e => {
+        if (!nodes.length) return;
         const rect = e.currentTarget.getBoundingClientRect();
         zoom(e.deltaY > 0 ? .9 : 1 / .9, e.clientX - rect.left, e.clientY - rect.top);
       }}

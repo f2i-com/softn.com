@@ -1301,6 +1301,17 @@ main:focus-visible {
 .search input::-webkit-search-cancel-button {
   -webkit-appearance: none;
 }
+.search-clear {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  color: var(--dim);
+  background: transparent;
+}
+.search-clear:is(:hover, :focus-visible) { color: var(--paper); background: var(--ink-3); }
 .search-go {
   font-family: var(--mono);
   font-size: 0.75rem;
@@ -3685,6 +3696,7 @@ main:focus-visible {
 .featured-header .featured-heading { margin: 0; flex: 1; }
 .featured-heading::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 .featured-grid {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: .5rem .875rem;
@@ -3722,6 +3734,31 @@ main:focus-visible {
   background:
     linear-gradient(90deg, rgba(6, 9, 12, .76), rgba(6, 9, 12, .5) 48%, transparent 94%),
     linear-gradient(to top, rgba(6, 9, 12, .96), rgba(6, 9, 12, .72) 45%, rgba(6, 9, 12, .19));
+}
+/* Keep the app screenshot readable alongside its description. In narrow
+   shelves the shaded image fills the whole card, including on phones. */
+@container (min-width: 34rem) {
+  .featured-lead:has(> .thumb-image) {
+    background: radial-gradient(ellipse at 95% 0%, #20564f, transparent 75%), #101b21;
+    align-items: center;
+  }
+  .featured-lead > .thumb-image {
+    inset: 12% auto auto 49%;
+    width: 70%;
+    height: 90%;
+    border: 1px solid rgb(255 255 255 / .32);
+    border-bottom: 0;
+    border-radius: .85rem 0 0 0;
+    box-shadow: 0 0 0 .38rem rgb(255 255 255 / .07), 0 12px 30px rgb(0 0 0 / .3);
+  }
+  .featured-lead > .thumb-image img { object-position: left top; }
+  .featured-lead > .thumb-image + .featured-shade { display: none; }
+  .featured-lead:has(> .thumb-image) .featured-body {
+    width: 49%;
+    overflow-wrap: anywhere;
+  }
+  .featured-lead:has(> .thumb-image) .featured-desc { -webkit-line-clamp: 3; }
+  .featured-lead:has(> .thumb-image) .featured-cat { color: #98e5d8; }
 }
 .featured-body { min-width: 0; }
 .featured-lead .featured-body {
@@ -3815,7 +3852,24 @@ main:focus-visible {
   .featured-pick > .thumb { width: 3.5rem; height: 2.5rem; }
 }
 @media (max-width: 480px) {
-  .directory-top { margin-bottom: 1.5rem; }
+  .directory-top { margin-bottom: .875rem; }
+  .directory-section-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: .125rem;
+  }
+  .directory-section-head .sort { grid-column: 2; grid-row: 1 / 3; }
+  .directory-section-head .sort-label {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .directory-section-head .sort select { min-height: 2.75rem; }
+  .directory-bar .search { gap: .25rem; }
+  .directory-bar .search-go { min-height: 2.75rem; }
+  .directory-bar .search-clear { width: 2.75rem; height: 2.75rem; }
 }
 
 /* A notice about something optional — the categories — that the page

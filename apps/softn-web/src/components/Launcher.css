@@ -58,7 +58,23 @@
   padding-top: 1.25rem;
   border-top: 1px solid var(--line-soft);
 }
-.softn-launcher-mine { min-width: 0; }
+.softn-launcher-mine { min-width: 0; container: library / inline-size; }
+.softn-library-examples h2 button {
+  display: inline-flex;
+  gap: .5rem;
+  align-items: center;
+  background: none;
+  border: 0;
+  padding: .55rem 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.softn-library-examples h2 svg { color: var(--dim); }
+.softn-library-examples h2 button[aria-expanded=true] svg { transform: rotate(180deg); }
+.softn-library-examples h2 button:hover svg { color: var(--mint); }
+.softn-library-examples h2 button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
 @media (min-width: 1000px) {
   .softn-launcher-body[data-library='some'] {
     grid-template-columns: minmax(0, 1fr) minmax(18rem, 27rem);
@@ -145,19 +161,19 @@
   outline: 2px solid var(--mint);
   outline-offset: 2px;
 }
-.softn-library-games {
+.softn-library-filter {
   display: inline-flex;
   align-items: center;
   gap: .375rem;
   min-height: 2.15rem;
 }
 .softn-library-head .softn-launcher-section-action { min-height: 2.15rem; }
-.softn-library-games[aria-pressed=true] {
+.softn-library-filter[aria-pressed=true] {
   color: var(--paper);
   border-color: var(--mint-edge);
   background: var(--mint-glow);
 }
-.softn-library-games[aria-pressed=true] svg { color: var(--mint); }
+.softn-library-filter[aria-pressed=true] svg { color: var(--mint); }
 .softn-launcher-no-results {
   display: flex;
   flex-wrap: wrap;
@@ -387,7 +403,6 @@
   background: transparent;
   border: 1px solid transparent;
   color: var(--dimmer);
-  opacity: 0.7;
   font: inherit;
   font-size: 1.05rem;
   cursor: pointer;
@@ -397,9 +412,13 @@
   justify-content: center;
   transition: opacity 160ms var(--ease), color 160ms var(--ease), background 160ms var(--ease), border-color 160ms var(--ease);
 }
-.softn-launcher-card:hover .softn-launcher-remove,
-.softn-launcher-remove:focus-visible { opacity: 1; color: var(--dim); }
-.softn-launcher-remove:hover { opacity: 1; color: var(--paper); background: var(--ink); border-color: var(--line); }
+.softn-launcher-remove:is(:hover, :focus-visible),
+.softn-launcher-chip button:last-child:is(:hover, :focus-visible) {
+  color: var(--coral);
+  background: var(--ink);
+  border-color: var(--line);
+}
+.softn-launcher-chip svg { width: 14px; height: 14px; vertical-align: middle; }
 .softn-launcher-versions {
   margin-top: 0.75rem;
   padding-top: 0.625rem;
@@ -624,13 +643,23 @@
   .softn-explore-create .softn-explore-secondary { flex: 1 0 auto; }
   .softn-launcher-actions { width: 100%; }
   .softn-launcher-actions .softn-launcher-open { flex: 1; justify-content: center; padding-inline: .5rem; }
+}
+/* The directory column can make the library as narrow as a phone on a laptop. */
+@container library (max-width: 45rem) {
   .softn-library-head { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: .5rem; }
   .softn-library-head .softn-launcher-section-heading { grid-column: 1 / 3; grid-row: 1; }
   .softn-launcher-section-controls { display: contents; }
-  .softn-launcher-section-controls .softn-launcher-section-action--danger { grid-column: 3; grid-row: 1; }
-  .softn-library-games { grid-column: 1; grid-row: 2; }
-  .softn-library-search { grid-column: 1 / -1; grid-row: 2; width: 100%; }
-  .softn-library-games + .softn-library-search { grid-column: 2 / -1; }
+  .softn-launcher-section-controls .softn-launcher-section-action--danger { grid-column: 3; grid-row: 1; justify-self: end; }
+  .softn-launcher-section-controls .softn-library-filter { grid-row: 2; justify-content: center; }
+  .softn-library-search { grid-column: 2 / -1; grid-row: 2; width: 100%; }
+  .softn-library-games ~ .softn-library-search { grid-column: 3; }
+}
+@container library (max-width: 26rem) {
+  .softn-library-head { grid-template-columns: 1fr 1fr; }
+  .softn-library-head .softn-launcher-section-heading { grid-column: 1 / -1; margin-right: 6rem; }
+  .softn-launcher-section-controls .softn-launcher-section-action--danger { grid-column: 2; }
+  .softn-library-search, .softn-library-games ~ .softn-library-search { grid-column: 1 / -1; grid-row: 3; }
+  .softn-library-offline:first-child { grid-column: 1 / -1; }
 }
 @media (max-width: 380px) {
   .softn-launcher-game-action { padding: .45rem; font-size: 0; gap: 0; }
@@ -639,6 +668,7 @@
    26px tall and Remove 26px square, a thumb's width apart from the button
    that opens the app; the chips of an app's earlier versions were 28px. */
 @media (pointer: coarse) {
+  .softn-library-examples h2 button { min-height: 44px; }
   .softn-launcher-section-head .softn-launcher-section-action, .softn-library-search { min-height: 44px; }
   .softn-library-search { font-size: 1rem; }
   .softn-launcher-card { min-height: 44px; }

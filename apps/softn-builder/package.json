@@ -24,6 +24,7 @@
     "@softn/container": "*",
     "@softn/core": "*",
     "@softn/editor-shared": "*",
+    "@softn/game": "*",
     "@softn/runtime-shell": "*",
     "@xyflow/react": "^12.10.0",
     "fflate": "^0.8.2",

@@ -11,18 +11,20 @@ import App from './App';
 
 if (import.meta.env.PROD) cacheUncontrolledZippEngine('softn-full-engine');
 
-const LazyFieldnotesPreview = React.lazy(() =>
-  import('./components/FieldnotesPreview').then((m) => ({ default: m.FieldnotesPreview }))
-);
+// Keep component declarations out of the entry module. Fast Refresh otherwise
+// imports this module again with a timestamp and the player mounts twice.
+function initialView() {
+  if (new URLSearchParams(window.location.search).get('preview') !== 'fieldnotes') return <App />;
+  const LazyFieldnotesPreview = React.lazy(() =>
+    import('./components/FieldnotesPreview').then((m) => ({ default: m.FieldnotesPreview }))
+  );
+  return (
+    <React.Suspense fallback={null}>
+      <LazyFieldnotesPreview />
+    </React.Suspense>
+  );
+}
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    {new URLSearchParams(window.location.search).get('preview') === 'fieldnotes' ? (
-      <React.Suspense fallback={null}>
-        <LazyFieldnotesPreview />
-      </React.Suspense>
-    ) : (
-      <App />
-    )}
-  </React.StrictMode>
+  <React.StrictMode>{initialView()}</React.StrictMode>
 );

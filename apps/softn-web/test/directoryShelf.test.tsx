@@ -39,6 +39,33 @@ afterEach(() => {
 });
 
 describe('runtime directory integration', () => {
+  it('keeps examples available on demand after launching an app and hides the picker offline', async () => {
+    const onOpen = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async () => reply([])));
+    const connection = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true);
+    try {
+      act(() => root.render(<Launcher apps={[]} running={[{ id: '1', name: 'Notes' }]} onOpenUrl={onOpen}
+        onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onOpenCached={vi.fn()} onRemove={vi.fn()}
+        onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />));
+      await settle();
+      const toggle = container.querySelector<HTMLButtonElement>('.softn-library-examples button')!;
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(container.querySelector('.softn-starter')).toBeNull();
+      act(() => toggle.click());
+      await settle();
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      expect(container.querySelectorAll('.softn-starter')).toHaveLength(3);
+      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Run Trail Pack"]')!.click());
+      expect(onOpen).toHaveBeenCalledWith('/examples/TrailPack.softn');
+      connection.mockReturnValue(false);
+      act(() => window.dispatchEvent(new Event('offline')));
+      expect(container.querySelector('.softn-library-examples')).toBeNull();
+      expect(container.querySelector('.softn-launcher-run-open')?.textContent).toContain('Notes');
+    } finally {
+      connection.mockRestore();
+    }
+  });
+
   it('opens starter bundles within Runtime and links to the matching projects on all three editors', async () => {
     const onOpen = vi.fn();
     vi.stubGlobal('fetch', vi.fn(async () => reply([])));

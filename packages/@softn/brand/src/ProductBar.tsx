@@ -39,7 +39,6 @@ const PRODUCTS: Array<{ id: Exclude<Product, 'home'>; label: string }> = [
   { id: 'apps', label: 'Apps' },
   { id: 'runtime', label: 'Runtime' },
   { id: 'studio', label: 'Agent' },
-  { id: 'game', label: 'Game Studio' },
   { id: 'builder', label: 'Builder' },
   { id: 'publish', label: 'Publish' },
   { id: 'docs', label: 'Docs' },

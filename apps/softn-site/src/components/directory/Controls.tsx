@@ -48,13 +48,14 @@ export function SearchBox({
   initial = '',
   autoFocus = false,
   onSearch,
-  placeholder = 'Search apps — games, tools, anything',
+  placeholder = 'Search apps',
 }: {
   initial?: string;
   autoFocus?: boolean;
   onSearch?: (q: string) => void;
   placeholder?: string;
 }): React.ReactElement {
+  const input = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState(initial);
   useEffect(() => setValue(initial), [initial]);
   return (
@@ -73,6 +74,7 @@ export function SearchBox({
         <path d="m20 20-3.6-3.6" />
       </svg>
       <input
+        ref={input}
         type="search"
         value={value}
         onChange={(e) => setValue(e.target.value)}
@@ -82,6 +84,20 @@ export function SearchBox({
         autoComplete="off"
         enterKeyHint="search"
       />
+      {(value || initial) && (
+        <button type="button" className="search-clear" aria-label="Clear search" onClick={() => {
+          setValue('');
+          if (initial) {
+            if (onSearch) onSearch('');
+            else navigate('/apps');
+          }
+          input.current?.focus();
+        }}>
+          <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+            <path d="m4 4 8 8m0-8-8 8" />
+          </svg>
+        </button>
+      )}
       <button type="submit" className="search-go">
         Search
       </button>

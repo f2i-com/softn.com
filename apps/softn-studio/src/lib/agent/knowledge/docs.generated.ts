@@ -6,27 +6,27 @@ export const DOC_PAGES: DocPage[] = [
  {
   "slug": "overview",
   "title": "SoftN documentation",
-  "summary": "Run full web apps — frontend and sandboxed backend + SQLite — right in your browser, keep their editable source, and host them multi-user inside ZIPP safe-sandbox.",
+  "summary": "Run an app, edit its source and share a .softn bundle. Find guides for Builder, Agent, Game Studio, Runtime, SQLite and hosting.",
   "sections": [
    {
     "id": "welcome",
-    "title": "A practical home for your next app",
-    "text": "SoftN brings an editable interface, application logic and local data together in one portable app. Shape an app visually in Builder, describe it to your own AI provider in Agent, or write the source yourself. Runtime opens the result so you can use it.\n\nThese guides follow the decisions you actually make: what to build, which tool to open, which language to write logic in, where records live and how to share the app. You do not need to understand a virtual machine before changing a heading.\n\nNote — New here?: Open a homepage example in Agent or Builder, change a label, then preview the app. Choose Fieldnotes to try the classic UI designer.\n\nSee: what-is-softn, getting-started, first-app"
+    "title": "Start with a working example",
+    "text": "Try an app in Runtime, then open the example in Builder or Agent to change it. For a game, use Game Studio to move an object, play the scene and export a copy. You can do all of this in the browser without an AI account.\n\nOn the SoftN homepage, open Jump to and choose Web starters, 3D games or Flash Arcade. On a narrow screen, look for the list icon labelled Jump to a section. Each section has its own link, so you can bookmark it or share it.\n\nNote — A quick first edit: Choose Trail Pack under Web starters. Open it in Builder, switch to Code and change a checklist label in `app.js`. Open Preview to check the result.\n\nSee: what-is-softn, getting-started, first-app"
    },
    {
     "id": "choose-your-route",
     "title": "Choose your route",
-    "text": "Your goal | Start here\nTry an existing app | Runtime and the app directory\nBuild by editing visually | Builder, then Build your first app\nCreate from a written brief | Agent, then review the generated source\nBuild and play a 3D game | Game Studio, then export to Runtime\nWrite the behaviour yourself | The UI language, then app logic in JavaScript or Python\nKeep records | Local app data with XDB\nTrain a small model in the browser | Python logic, then machine learning with torch\nPut one app on a website | Hosting and the single-app runtime\nUse authenticated server operations | Private backends or FormLogic\n\nSee: builder, studio, game-studio, runtime"
+    "text": "Your goal | Start here\nTry an existing app | Runtime and the app directory\nBuild by editing visually | Builder, then Build your first app\nCreate from a written brief | Agent, then review the generated source\nBuild and play a 3D game | Builder → New → Game Studio, then export to Runtime\nAnimate a scene or design a .NET form | Flash Studio or MQVB under Visual designers in Builder\nWrite the behaviour yourself | The UI language, then app logic in JavaScript or Python\nKeep records | Local app data with XDB\nTrain a small model in the browser | Python logic, then machine learning with torch\nPut one app on a website | Hosting and the single-app runtime\nUse authenticated server operations | Private backends or FormLogic\n\nSee: builder, studio, game-studio, runtime"
    },
    {
     "id": "learn-the-pieces",
     "title": "Understand the pieces as you need them",
-    "text": "A `.ui` file describes the interface. Logic, written in JavaScript (`.logic` files) or Python (`.py` files), runs in the ZIPP engine. XDB keeps app-scoped records. The host is the browser, desktop application or website that runs the app and decides which capabilities it may use.\n\nA `.softn` bundle carries the editable client. A private backend is a separate deployment. Keeping that line clear makes exports easier to understand and keeps private server material out of downloads.\n\nSee: softn-app-format, logic-zipp, permissions"
+    "text": "Web projects use HTML, CSS and scripts. A classic SoftN project uses a `.ui` file for the interface and JavaScript (`.logic`) or Python (`.py`) for behaviour. ZIPP runs the code and XDB stores app data.\n\nA `.softn` bundle can include an editable client, a sandboxed backend and starter data. Anyone with a copy can inspect its files. Keep credentials and private operations on a server you control.\n\nSee: softn-app-format, logic-zipp, permissions"
    },
    {
     "id": "using-these-docs",
     "title": "How to use these guides",
-    "text": "The guides explain the workflow and the concepts, with small examples. They are not an exhaustive reference for every component property: follow the source links at the end of each page for the underlying files, and check the host you deploy to before relying on an optional capability.\n\nThis edition was checked against the SoftN repository source on 25 September 2026 (SoftN 0.0.15, ZIPP v0.0.21). Pages changed since then show their own date, and the engine they describe is ZIPP v0.0.49, the engine SoftN ships."
+    "text": "Press Ctrl+K or ⌘K to focus Search these guides. Try “Builder SQLite” or “Game Studio debug”. When a section matches, the result includes its heading and takes you there. Use the up and down arrows to choose a result, Enter to open it and Escape to clear the search.\n\nOn a phone, open Browse guides to find a topic. On larger screens, use the On this page list to jump between sections. The source links at the end of a guide point to the files behind the examples."
    }
   ]
  },
@@ -65,12 +65,12 @@ export const DOC_PAGES: DocPage[] = [
  {
   "slug": "getting-started",
   "title": "Getting started with SoftN",
-  "summary": "Start in the browser, or run the repository locally, then make your first editable app.",
+  "summary": "Try a starter, make a change and reopen the exported app in Runtime. You can also run all the workspaces from a local checkout.",
   "sections": [
    {
     "id": "browser-first",
     "title": "Start in the browser",
-    "text": "Choose Vanilla JS, React or Vue on the homepage to try an example in Runtime or edit it in Agent or Builder. To start a fresh project, pick a starter on Agent’s welcome screen or choose New in Builder. Each starter opens in Preview and works without installing packages or connecting an AI provider. Fieldnotes is the classic SoftN example.\n\n- Explore apps: Browse the directory for an app to try.\n- Open Builder: Create a project or reopen an existing bundle.\n- Open Agent: Preview a web starter, explore an example or describe an app to your AI provider.\n- Open Game Studio: Edit a 3D scene, test it in ZIPP and export a playable game.\n- Open Runtime: Open a .zip or .softn app bundle or a .game.json project."
+    "text": "On the homepage, choose Jump to → Web starters for Vanilla JS, React and Vue examples. Choose 3D games to try a scene or open it in Game Studio. The examples run without a local development setup or AI provider.\n\nTo start from a file, choose Open file in Runtime to run it or Import a bundle in Agent to edit it. In Builder, choose New to start with a web framework, an HTML layout or a classic SoftN app.\n\n- Explore apps: Search by name and filter by runtime or permissions. Clear search keeps your other filters.\n- Open Builder: Create a project or reopen an existing bundle.\n- Open Agent: Preview a web starter, explore an example or describe an app to your AI provider.\n- Open Game Studio: Edit a 3D scene, test it in ZIPP and export a playable game.\n- Open Runtime: Open a .zip or .softn app bundle or a .game.json project."
    },
    {
     "id": "local-setup",
@@ -80,17 +80,17 @@ export const DOC_PAGES: DocPage[] = [
    {
     "id": "pick-a-workspace",
     "title": "Pick the workspace you need",
-    "text": "Path | Purpose\n/ | The homepage and the editable Fieldnotes example\n/apps | The app directory\n/web/ | Runtime: your saved library, and opening bundles\n/builder/ | Visual design, source, data and preview\n/studio/ | AI-assisted creation and the bundled examples\n/game/ | 3D scene editing, game scripts, physics and playtesting\n/docs/ | These guides, rebuilt as you edit their content\n/api/ | The directory API, when PHP is available\n\nThe launcher starts the directory API at `/api/` only when `php -v` works on your PATH; install PHP to exercise directory browsing, publishing and server storage locally. `npm run dev` also downloads the demo catalogue first, so a failed download on an offline machine is a network problem, not an app error."
+    "text": "Path | Purpose\n/ | Homepage with Jump to links for examples, workspaces and guides\n/apps | The app directory\n/web/ | Runtime, saved apps and offline availability\n/builder/ | Visual design, source, data and preview\n/studio/ | AI-assisted creation and the bundled examples\n/game/ | 3D scene editing, game scripts, physics and playtesting\n/docs/ | These guides, rebuilt as you edit their content\n/api/ | The directory API, when PHP is available\n\nThe launcher starts the directory API at `/api/` only when `php -v` works on your PATH; install PHP to exercise directory browsing, publishing and server storage locally. `npm run dev` also downloads the demo catalogue first, so a failed download on an offline machine is a network problem, not an app error."
    },
    {
     "id": "first-success",
-    "title": "Aim for a small first success",
+    "title": "Make one edit and try it offline",
     "text": "1. Open a working example: Open one of the three web examples in Agent or Builder. For a tour of a classic app, choose Fieldnotes.\n2. Change one visible thing: In a web example, edit a label in `app.js`, `main.jsx` or `App.vue` and preview the change. In Fieldnotes, select a heading in Builder’s Design view and change its Text Content.\n3. Export and reopen: Export the project and open the download in Runtime. Once its Home card says Offline ready, disconnect and reopen the app. Check that your edited label appears and the app responds.\n\nNote — Working on one app?: After `npm run build:packages`, `npm run dev:builder`, `npm run dev:studio` and `npm run dev:web` start a single workspace on its own."
    },
    {
     "id": "next",
     "title": "Then add behaviour or data",
-    "text": "Once the edit, export and reopen loop makes sense, add an input or change a small logic function. New projects let you write that logic in JavaScript or Python. Leave private integrations, permissions and deployment until the local flow is clear.\n\nSee: first-app, builder, logic-zipp"
+    "text": "Once you can edit, export and reopen the app, add an input or change how a button works. Try a local record in XDB before adding a remote service.\n\nSee: first-app, builder, logic-zipp"
    }
   ]
  },
@@ -129,7 +129,7 @@ export const DOC_PAGES: DocPage[] = [
    {
     "id": "web-examples",
     "title": "Try a web app in your editor",
-    "text": "For a web app, use the framework picker on the homepage. Trail Pack (Vanilla JS) saves a packing checklist, Ratio Bar (React) calculates water from a coffee dose, and Swatchbook (Vue) saves a color palette. Open the example in Agent or Builder to edit `app.js`, `main.jsx` or `App.vue`, or open it directly in Runtime to try it first."
+    "text": "On the homepage, choose Jump to → Web starters. Trail Pack (Vanilla JS) saves a packing checklist, Ratio Bar (React) calculates water from a coffee dose, and Swatchbook (Vue) saves a colour palette. Open an example in Agent or Builder to edit `app.js`, `main.jsx` or `App.vue`, or run it directly in Runtime."
    },
    {
     "id": "fieldnotes",
@@ -166,17 +166,27 @@ export const DOC_PAGES: DocPage[] = [
  {
   "slug": "builder",
   "title": "SoftN Builder",
-  "summary": "Design interfaces, build full-stack v2 Web Containers or v1 JavaScript/Python apps, manage XDB SQLite databases and collections, and preview live in one editable workspace.",
+  "summary": "Build an app or a game, preview it and export a portable file. Use Game Studio for 3D scenes, Flash Studio for animation and MQVB for .NET forms.",
   "sections": [
    {
     "id": "where-builder-fits",
     "title": "The editing workspace",
-    "text": "Builder is where you shape an app you can inspect and keep editing. It has four views: Design, a visual canvas with a properties panel (for v1 `.ui` apps); Data, for both XDB SQLite 3 databases and `.xdb` document collections; Preview, the running app; and Code, the source editor for HTML, CSS, JS/TS, PHP, Rust, SQL, `.ui` and `.logic`/`.py` files.\n\nStart a project with New, reopen a bundle with Open (Ctrl+O), or open Fieldnotes from the homepage. Builder automatically restores your last workspace when you return, without interrupting you with a restore prompt; press Clear in the toolbar to reset the workspace cleanly and remove the saved session so it does not come back.\n\nBuilder shows as many panels beside the canvas as the window has room for: all of them from 1660 pixels wide, Properties and one other from 1234, and one at a time below that. Under 900 pixels, on a phone or a small tablet, the canvas keeps the screen and Components, Properties, Hierarchy, Files and Logic open as sheets from a bar at the bottom: tap a component to add it, and move the selected element with Move up and Move down."
+    "text": "Builder is where you shape an app you can inspect and keep editing. It has four views: Design, a visual canvas with a properties panel (for v1 `.ui` apps); Data, for both XDB SQLite 3 databases and `.xdb` document collections; Preview, the running app; and Code, the source editor for HTML, CSS, JS/TS, PHP, Rust, SQL, `.ui` and `.logic`/`.py` files.\n\nStart with New, reopen a bundle with Open (Ctrl+O) or open Fieldnotes from the homepage. Builder restores your last workspace when you return. Export a copy before choosing Clear to remove the saved session.\n\nBuilder shows as many panels beside the canvas as the window has room for: all of them from 1660 pixels wide, Properties and one other from 1234, and one at a time below that. Under 900 pixels, on a phone or a small tablet, the canvas keeps the screen and Components, Properties, Hierarchy, Files and Logic open as sheets from a bar at the bottom: tap a component to add it, and move the selected element with Move up and Move down."
    },
    {
     "id": "new-project",
     "title": "Choose a web starter or a classic app",
-    "text": "Choose New, then Web starter. Pick Vanilla JS, React or Vue. For React you can select JSX, and for Vue you can select Vue single-file component. Choose Create app to open Preview. Switch to Code to change app.js, App.jsx or App.vue. Open Preview again to run your edits. Preview a component format once online so Builder keeps its tools for offline editing. Export preserves the original files, local framework library and runnable JavaScript.\n\nFor a classic app, choose Classic SoftN, pick a page layout and select JavaScript or Python. To start with an HTML layout in JavaScript, TypeScript or Python, choose Web layout.\n\n- JavaScript (logic/main.logic): The default. Logic in `.logic` files, in JavaScript.\n- Python (logic/main.py): Logic in `.py` modules. Adds the Machine learning (torch) option, which lets the app import torch; you can change it later in Export.\n\nA classic template links `ui/main.ui` to its JavaScript or Python logic with `<logic src>`."
+    "text": "Choose New → Web starter and pick Vanilla JS, React or Vue. On a keyboard, use the left and right arrows to move between framework choices. React also offers JSX and Vue offers a single-file component. Choose Create app to open Preview. Use Code to edit `app.js`, `App.jsx` or `App.vue`, then return to Preview. Preview a component format once online so Builder can keep its tools for offline editing.\n\nChoose Web layout to start from an HTML page with JavaScript, TypeScript or Python. Pick a page layout and a logic language. The project opens in Code. For a visual canvas, choose Classic SoftN and select JavaScript or Python. This opens Design.\n\n- JavaScript (logic/main.logic): The default. Logic in `.logic` files, in JavaScript.\n- Python (logic/main.py): Logic in `.py` modules. Adds the Machine learning (torch) option, which lets the app import torch; you can change it later in Export.\n\nA classic template links `ui/main.ui` to its JavaScript or Python logic with `<logic src>`."
+   },
+   {
+    "id": "game-studio",
+    "title": "Create a game in Game Studio",
+    "text": "1. Choose a starting scene: In the web version of Builder, choose New, then Game Studio. Maple Shrine starts with a fox and five coins. Blank scene starts with an empty world. Select JavaScript or TypeScript, enter a name and choose Create game.\n2. Edit and preview: Move an object or edit the game script. Use Play in the scene editor to test it. Choose Apply changes to update the files in Builder and open Preview. Discard keeps the last version in Builder.\n3. Return to the scene: Choose Game Studio in the project toolbar or under More project actions on a phone. The preview pauses while the editor is open. Use Code for the project files and Data for a game database. Export a `.softn` copy to run in Runtime.\n\nChoose Open in Builder to load a `.game.json` file or a `.softn` export from Game Studio. Builder leaves your standalone Game Studio draft alone. Save a copy after editing, especially for games with large models or embedded levels that may exceed browser storage.\n\nSee: game-studio, runtime"
+   },
+   {
+    "id": "visual-designers",
+    "title": "Visual designers for Flash and .NET",
+    "text": "On sites with the optional editors installed, choose New → Web starter and scroll below the project settings to Visual designers. Choose a language button to open its editor. To continue a local draft, expand Designer drafts.\n\n- Flash Studio: Choose ActionScript 3 or ActionScript 2. Edit the timeline and add a script with Actions (F9). The app includes a compiled SWF movie. Its editable project is `app/source/movie.zfla`.\n- MQVB: Choose C# or VB.NET. Arrange controls on a form and edit their event handlers. The app includes a compiled .NET executable. Its editable project is `app/source/project.mqvb`.\n\n1. Try the build: Select Run, then Open in universal player. A copy opens in a new tab. Check the animation or try a form button. The player needs the corresponding Flash or .NET runtime pack.\n2. Continue in Agent: Choose Send to Agent, then Open in Agent. In Agent, choose Open Flash Studio or Open MQVB. After editing, choose Apply changes to update the Agent project.\n3. Keep an editable copy: Leave Include source in export checked when you choose Export .softn. If you turn it off, the download contains the compiled app without its designer project. Keep your editable copy separately."
    },
    {
     "id": "logic-dock",
@@ -221,7 +231,7 @@ export const DOC_PAGES: DocPage[] = [
    {
     "id": "container-backends-in-builder",
     "title": "Web Containers and sandboxed backends in Builder",
-    "text": "When creating a Web Container (v2) project in Builder’s New App dialog, you can pick an optional Sandboxed backend (`PHP + SQLite`, `JS API + SQLite`, or `TS API + SQLite`). Builder scaffolds `index.html`, `app.ts`/`app.js`, `backend/index.*`, `backend/schema.sql`, and `manifest.backend`/`manifest.databases`, and previews the full stack live inside the browser ZIPP WASM sandbox.\n\nOpening an existing full-stack `.softn` bundle (including PHP Slim 4 apps with `vendor/` and `.htaccess` or Rust backend containers) makes `.php`, `.sql`, `.rs`, and `.htaccess` files editable in the source editor while preserving `vendor/` dependencies and all v2 manifest fields byte-for-byte on export."
+    "text": "1. Choose a layout: Select New → Web layout, then choose a page layout and logic language. Backend & database (optional) appears below the language choices. To start with a framework example, use Web starter.\n2. Pick the backend: Choose PHP + SQLite for `backend/index.php`, JS API + SQLite for `backend/server.js` or TS API + SQLite for `backend/server.ts`. Leave Local collections selected to use `.xdb` files without an API.\n3. Inspect the project: Choose Create app. In Code, open the backend entry and the initial SQL in `backend/schema.sql`. The exported `manifest.json` records the backend and database settings.\n4. Test the result: Open Preview to run the frontend and backend in ZIPP in your browser. Try the main interaction and inspect the database in Data. Keep credentials out of code you distribute.\n\nBuilder also opens existing full-stack bundles. You can edit `.php`, `.sql`, `.rs` and `.htaccess` files. Export keeps bundled dependencies such as `vendor/` and the backend and database settings."
    },
    {
     "id": "sqlite-explorer",
@@ -233,12 +243,12 @@ export const DOC_PAGES: DocPage[] = [
  {
   "slug": "studio",
   "title": "SoftN Agent",
-  "summary": "Start from a Vanilla JS, React or Vue project, or build a classic app with your AI provider. Review the files Agent changed, preview the result and keep the editable source.",
+  "summary": "Try a starter or import a project, then preview and edit it in Agent. Connect a model when you want help building or checking the app.",
   "sections": [
    {
     "id": "what-studio-does",
-    "title": "Turn a brief into an editable starting point",
-    "text": "SoftN Agent is the workspace for building apps and games with AI. Connect a provider, describe your project and approve a plan. Agent edits the files and checks the app after each change. You can inspect the changes, edit the source and try the result in Preview.\n\nFor a 3D game, choose Start a new game. Game Studio is the scene editor. You can play a starter before connecting a provider. Use Game Studio in the toolbar to edit the scene, then Apply changes to bring your edits back to Agent.\n\n- Local model: A model running on your computer through Ollama, LM Studio or another OpenAI-compatible server. Free and private; the server needs to allow requests from the page (CORS).\n- OpenAI API key: Your OpenAI account; OpenAI bills it for what the AI does.\n- Anthropic API key: Your Anthropic account; Anthropic bills it for what the AI does.\n- Other OpenAI-compatible endpoint: Any service that accepts the OpenAI chat-completions format, with its address and key.\n\nTo use AI generation, connect a provider on the welcome screen or in Settings. Agent lists the provider’s available models. Test connection can identify a wrong key or a local server that needs CORS. Agent stores the key in this browser’s local storage and sends it directly to the provider.\n\nTo work without AI, choose a web starter on the welcome screen or dashboard. Choose React JSX to work in App.jsx or Vue SFC to work in App.vue. From Preview, use Edit to open the source file, then Save & preview to try your change. Preview a component format once online to keep its tools for offline editing in Agent. Export bundle includes the original files, local dependencies and runnable JavaScript. Open the download in Runtime and wait for Offline ready on its Home card before disconnecting."
+    "title": "Start with a file, example or brief",
+    "text": "1. Open your own work: Choose Import a bundle or drop a `.softn`, `.zip`, `.game.json` or project `.json` file on that button. Review the imported source and try it in Preview.\n2. Try an example: Choose Explore examples to browse without AI, or pick a web starter on the welcome screen. When installed, Visual designers lets you start a Flash Studio or MQVB project.\n3. Connect a model: Choose connect AI on the welcome screen to move to Connect an AI provider. You can also set up a provider later in Settings. Test the connection and save it before sending a brief.\n4. Return to a project: On the dashboard, open a card under Recent projects. These projects are kept in this browser. Use the project menu to export a copy before changing browser or device.\n\nFor a game, choose Start a 3D game. Pick a starter and preview it before connecting a provider. Open Game Studio from the project toolbar and choose Apply changes to bring the edited scene back into Agent.\n\n- Local model: A model served through Ollama, LM Studio or another OpenAI-compatible server. The server must allow browser requests from the Agent site through CORS.\n- OpenAI API key: Your OpenAI account; OpenAI bills it for what the AI does.\n- Anthropic API key: Your Anthropic account; Anthropic bills it for what the AI does.\n- Other OpenAI-compatible endpoint: Any service that accepts the OpenAI chat-completions format, with its address and key.\n\nAgent lists the provider’s available models. Test connection can identify a wrong key or a local server that needs CORS. Agent stores the key in this browser’s local storage and sends it directly to the provider.\n\nFor a component starter, choose React JSX to work in `App.jsx` or Vue SFC to work in `App.vue`. From Preview, use Edit to open the source file, then Save & preview to try your change. Preview the component once online to keep the tools for offline editing. Export bundle includes the original source, local dependencies and runnable JavaScript."
    },
    {
     "id": "a-better-brief",
@@ -257,7 +267,7 @@ export const DOC_PAGES: DocPage[] = [
    },
    {
     "id": "review-the-result",
-    "title": "Review the app, not only the generated text",
+    "title": "Review and test the generated app",
     "text": "1. Read the source and permissions: Check that the result matches the brief and does not ask for capabilities the app does not need.\n2. Exercise the main interaction: Create, change and display a record. Try invalid input and the empty state.\n3. Try narrow layouts: Check labels, controls and navigation at phone size.\n4. Export and reopen: Check that the project survives the same bundle handoff as a hand-written app."
    },
    {
@@ -290,17 +300,22 @@ export const DOC_PAGES: DocPage[] = [
  {
   "slug": "game-studio",
   "title": "SoftN Game Studio",
-  "summary": "Change a 3D scene, play it in ZIPP, save a score in XDB and open the finished game in SoftN Runtime.",
+  "summary": "Edit a scene, debug visual logic on a phone or desktop, test a game in ZIPP and export it for the universal player.",
   "sections": [
    {
     "id": "first-game",
     "title": "Move your first object",
-    "text": "- Open Game Studio: The scene editor runs in the browser. No Blender or Godot installation is needed.\n\n1. Open Maple Shrine: The first visit opens this scene. If you have a draft, save a copy from the project menu first. Choose Browse examples and search for Maple Shrine. Undo restores the previous project.\n2. Move a coin: Enter `coin0` in Search objects and press Enter. Choose the Move tool and drag a coloured axis. You can also change Position under Transform in the Inspector.\n3. Test the change: Choose Play and use WASD, the arrow keys or the touch controls to collect five coins. Press Space to jump or R to restart. Stop takes you back to the editor.\n\nOn a phone, tap Scene tree to find objects and Inspector to adjust the selection. On a keyboard, press ? in the scene for shortcuts. Ctrl+K (⌘K on Mac) opens the examples."
+    "text": "- Open Game Studio: The scene editor runs in the browser. No Blender or Godot installation is needed.\n- Open Builder: Choose New, then Game Studio. Start with Maple Shrine or a blank scene.\n\n1. Open Maple Shrine: The first visit opens this scene. If you have a draft, save a copy from the project menu first. Choose Browse examples and search for Maple Shrine. Undo restores the previous project.\n2. Move a coin: Enter `coin0` in Search objects and press Enter. Choose the Move tool and drag a coloured axis. You can also change Position under Transform in the Inspector.\n3. Test the change: Choose Play and use WASD, the arrow keys or the touch controls to collect five coins. Press Space to jump or R to restart. Stop takes you back to the editor.\n\nOn a phone, tap Scene tree to find objects and Inspector to adjust the selection. With a keyboard, press ? in the scene to see the shortcuts.\n\nUse Ctrl+K or ⌘K to open a fresh example search. You can also type in Find an example in the project menu, then choose Browse examples to keep your search. Try “cloth”. In Search examples, press the down arrow to focus the first result and Enter to open it. If only one result remains, Enter opens it directly. Escape closes the gallery."
+   },
+   {
+    "id": "debug-logic",
+    "title": "Debug a logic graph on a phone or desktop",
+    "text": "1. Open the graph: Choose Logic. If the graph is empty, choose Try a sprint example. On a phone, rotate the screen to give the graph more room. Frame all nodes fits the graph back into the visible area.\n2. Follow a node: Set a breakpoint on a node and choose Debug. On a phone the Scene tree and Inspector controls move out of the way. Choose Pause, then Step to run one node at a time. Resume continues execution.\n3. Finish the session: Choose End debug to return to editing. Undo also ends debugging because it restores an earlier project state. Redo restores the edit. Choose Debug again to test that version."
    },
    {
     "id": "files",
     "title": "Keep the source and play the export",
-    "text": "- Save project: The project menu downloads a `.game.json` file. Keep it to resume editing or transfer your work to another browser.\n- Export: Download a `.softn` game. Choose Open file in Runtime to play it. Runtime can also play the original `.game.json` file.\n- Open project: In Game Studio, choose the saved project or a Game Studio export to edit the scene again.\n\n- Open Runtime: Try your download in the same player as other SoftN apps."
+    "text": "- Save project: The project menu downloads a `.game.json` file. Keep it to resume editing or transfer your work to another browser.\n- Export: Download a `.softn` game. Choose Open file in Runtime to play it. Runtime can also play the original `.game.json` file.\n- Open project: In Game Studio, choose the saved project or a Game Studio export to edit the scene again.\n\n- Open Runtime: Try your download in the same player as other SoftN apps.\n\nIn Builder or Agent, Apply changes sends the updated scene and script back to the open project. Export the updated bundle from that workspace. The standalone editor at `/game/` has its own draft."
    },
    {
     "id": "backend",
@@ -310,7 +325,7 @@ export const DOC_PAGES: DocPage[] = [
    {
     "id": "studio",
     "title": "Build a game with SoftN Agent",
-    "text": "Choose Create a game with AI on the home page or Start a new game in Agent. Pick a starter, describe the game and review the blueprint. With an AI provider connected, choose Approve and build. You can also connect a provider later and choose Build game from brief in chat.\n\nTry asking the agent to turn Coin Arena into a trail of four coins you can collect by holding W. Ask it to playtest the route and report the score. Movement follows the camera. The agent can inspect the starting directions and hold W, A, S, D or Space for up to five seconds in a fresh preview. Each test starts over.\n\nOpen Game Studio from the toolbar or mobile project menu. Choose Apply changes to bring the edited scene into Agent as one undo step. Your separate Game Studio draft stays intact.\n\nStarting in Game Studio? Choose Open in, pick Agent, Builder or the universal player, then choose Open in new tab. The new tab gets an independent copy. Changes there leave your original scene intact. The link works once in this browser and expires after ten minutes. If the tools run on different sites or ports, export a .softn file and open it in the other tool.\n\nAsk the agent to run the game in the universal player. When the game is ready, choose Play in universal player in chat. You can also choose Run and then Open in a new tab from the toolbar. Choose Export bundle to save a .softn file you can open again.\n\n- Open Agent: Start a game or import a saved project."
+    "text": "Choose Create a game with AI on the home page or Start a 3D game in Agent. Pick a starter, describe the game and review the blueprint. With an AI provider connected, choose Approve and build. You can also connect a provider later and choose Build game from brief in chat.\n\nTry asking the agent to turn Coin Arena into a trail of four coins you can collect by holding W. Ask it to playtest the route and report the score. Movement follows the camera. The agent can inspect the starting directions and hold W, A, S, D or Space for up to five seconds in a fresh preview. Each test starts over.\n\nOpen Game Studio from the toolbar or mobile project menu. Choose Apply changes to bring the edited scene into Agent as one undo step. Your separate Game Studio draft stays intact.\n\nStarting in Game Studio? Choose Open in, pick Agent, Builder or the universal player, then choose Open in new tab. The new tab gets an independent copy. Changes there leave your original scene intact. The link works once in this browser and expires after ten minutes. If the tools run on different sites or ports, export a .softn file and open it in the other tool.\n\nAsk the agent to run the game in the universal player. When the game is ready, choose Play in universal player in chat. You can also choose Run and then Open in a new tab from the toolbar. Choose Export bundle to save a .softn file you can open again.\n\n- Open Agent: Start a game or import a saved project."
    },
    {
     "id": "graphics",
@@ -322,12 +337,12 @@ export const DOC_PAGES: DocPage[] = [
  {
   "slug": "runtime",
   "title": "SoftN Runtime",
-  "summary": "Open bundles, switch between running apps and understand what the browser library does and does not keep.",
+  "summary": "Play a game or open an app, switch between running projects and find the saved apps you can reopen offline.",
   "sections": [
    {
     "id": "opening-an-app",
-    "title": "The place to use an app",
-    "text": "On Runtime Home at `/web/`, use Open file or drop a `.zip` or `.softn` app on the page. Use Open folder to try a web app with an `index.html` entry. For projects with a separate build step, open the built output folder. Home keeps a library of the apps you open in this browser. The desktop loader is available with `npm run dev:desktop` in a checkout.\n\nFor a game, open the .softn export or the original .game.json project. In a library with both apps and games, choose Games to filter the list. To edit the scene, open the file in Game Studio."
+    "title": "Open a bundle, folder or example",
+    "text": "Open Runtime at `/web/`. Choose Open file or drop a `.softn`, `.zip` or `.game.json` file onto the page. For a website, use Open folder if your browser offers it. Select the folder containing `index.html`, usually the output folder for a project with a build step.\n\nWhen you are online, Try an example opens Maple Shrine, Trail Pack or Ratio Bar. On the first visit the cards appear above Explore apps. After opening an app, expand Try an example below your library to see them again. Each card links to the matching editor and starts with the original example.\n\n- Open Runtime: Run a local file or return to your saved apps.\n- Browse apps: Explore the directory and filter by runtime or permissions."
    },
    {
     "id": "engines",
@@ -336,8 +351,8 @@ export const DOC_PAGES: DocPage[] = [
    },
    {
     "id": "workspace-lifecycle",
-    "title": "Home is not the same as Close",
-    "text": "The web workspace keeps apps running when you return to its home view, so you can browse or open another app without losing an unfinished form. Use Home to switch between apps, Close to stop the current one, or Close all on the launcher to stop every running app at once.\n\nTest this in your own app. Navigating within a running workspace, closing an app and reopening a saved bundle can involve different state and persistence."
+    "title": "Switch between running apps",
+    "text": "Home keeps an app running so you can switch away from an unfinished form. Under Running now, select its name to return. The × beside its name stops it. Close all stops every running app. These controls leave your saved copies in Your apps.\n\nAn app decides which changes to save. Before closing it, save your work and check that you can reopen it. In a local checkout, `npm run dev:desktop` starts the desktop loader."
    },
    {
     "id": "edit-while-it-runs",
@@ -346,8 +361,8 @@ export const DOC_PAGES: DocPage[] = [
    },
    {
     "id": "saved-library",
-    "title": "Understand the browser library",
-    "text": "Apps you open are kept in this browser’s library, with offline readiness shown for saved apps. Removing an app — or clicking Remove all to clear the library — takes effect immediately with no blocking confirmation dialog, and shows a floating toast with an Undo button so you can recover the last removal in one click. The browser library is local to this browser profile rather than an account-wide backup.\n\nNote — Check offline readiness before relying on it: A saved app may still use network services or remote resources. Test the real workflow without a connection, and keep a separate copy of important exports."
+    "title": "Find saved apps and check offline readiness",
+    "text": "Your apps is local to this browser profile. With two or more saved apps, use Find a saved app to search by name or select Offline ready to see the current versions installed for offline use. Games appears when you have both apps and games. Combine the filters to find a game you can play offline. If nothing matches, choose Show all to clear the filters.\n\n- Installing…: Runtime is saving the files the app needs. Wait for Offline ready before disconnecting.\n- Offline ready: The app and its required runtime files are saved in this browser. Online services and models you have never downloaded may still need a connection.\n- Needs connection: Open the app online to install it or retry a failed download. You may need to repeat this after a Runtime update.\n\nUse the bin icon to remove a saved version and its local data. Stop a running copy before removing it. Remove all closes running apps and clears the library. It is disabled while a filter is active. Choose Undo in the temporary message to restore the most recent removal. Keep separate copies of your bundles and export important records before clearing storage."
    },
    {
     "id": "permissions-and-hosts",
@@ -404,7 +419,7 @@ export const DOC_PAGES: DocPage[] = [
    {
     "id": "authoring-tools",
     "title": "Create and edit full-stack containers in Agent and Builder",
-    "text": "- In SoftN Builder (`/builder/`), choose New App -> Web Container (v2) and select a Sandboxed backend (`PHP + SQLite`, `JS API + SQLite`, or `TS API + SQLite`) to scaffold frontend HTML/CSS/TS alongside `backend/index.*` and `backend/schema.sql`, with live preview inside the ZIPP WASM sandbox.\n- Use Builder’s Data view to inspect and edit embedded XDB SQLite 3 databases in a mini-phpMyAdmin explorer (create/alter/drop tables and indexes, browse/insert/edit/delete rows, run SQL, export `.sql`/`.db`) with changes written straight back into the `.softn` bundle.\n- In SoftN Agent (`/studio/`), open the built-in Full-Stack Notes — PHP + SQLite example with zero setup, or pick a sandboxed backend in the Brief wizard so the AI agent builds and validates both frontend and backend files together.\n- Both editors open existing multi-file bundles (including PHP Slim 4 apps with `vendor/` and `.htaccess`), preserve `manifest.backend`, `manifest.databases`, `frontendRoot` and `vendor/` on round-trip export, and validate backend entries and database seed paths."
+    "text": "- In Builder, choose New → Web layout. Under Backend & database (optional), choose PHP + SQLite, JS API + SQLite or TS API + SQLite. Select Create app, then open Preview to test the frontend, backend and SQLite together in the browser.\n- Use Builder’s Data view to inspect and edit embedded XDB SQLite 3 databases in a mini-phpMyAdmin explorer (create/alter/drop tables and indexes, browse/insert/edit/delete rows, run SQL, export `.sql`/`.db`) with changes written straight back into the `.softn` bundle.\n- In SoftN Agent (`/studio/`), open the built-in Full-Stack Notes — PHP + SQLite example with zero setup, or pick a sandboxed backend in the Brief wizard so the AI agent builds and validates both frontend and backend files together.\n- Both editors open existing multi-file bundles (including PHP Slim 4 apps with `vendor/` and `.htaccess`), preserve `manifest.backend`, `manifest.databases`, `frontendRoot` and `vendor/` on round-trip export, and validate backend entries and database seed paths."
    }
   ]
  },
@@ -1061,7 +1076,7 @@ export const DOC_PAGES: DocPage[] = [
    {
     "id": "browser",
     "title": "Treat the browser library as this browser’s library",
-    "text": "The web library keeps the apps opened in this browser. It is not an account-wide library because an app has a name: another profile or host can have a different library and storage.\n\nKeep a separate exported copy of important app source. For important live records, use the backup or export facilities provided by the chosen host and confirm that you can restore them. Do not assume the project export button is a complete record backup."
+    "text": "Runtime keeps the apps you open in the current browser profile. A different browser, profile or site can have its own library and records. Keep a separate exported copy of important app source.\n\nKeep a separate exported copy of important app source. For important live records, use the backup or export facilities provided by the chosen host and confirm that you can restore them. Do not assume the project export button is a complete record backup."
    },
    {
     "id": "updates",
@@ -1071,7 +1086,7 @@ export const DOC_PAGES: DocPage[] = [
    {
     "id": "offline-check",
     "title": "A practical offline check",
-    "text": "1. Prepare the app: Open the intended bundle and check the host’s offline-readiness indication.\n2. Create a test record: Use a disposable record whose presence you can recognise.\n3. Disable the connection: Exercise the real workflow, including assets and any submit action.\n4. Close and reopen: Check which local data survives and which network operations need to wait.\n5. Restore the connection: Confirm the app handles returning online without confusing duplicate or failed actions."
+    "text": "1. Prepare the app: Open the bundle online. Return to Home and wait for its card to say Offline ready. With several saved apps, choose Offline ready under Your apps to filter the list.\n2. Create a test record: Use a disposable record whose presence you can recognise.\n3. Disable the connection: Exercise the real workflow, including assets and any submit action.\n4. Close and reopen: Check which local data survives and which network operations need to wait.\n5. Restore the connection: Confirm the app handles returning online without confusing duplicate or failed actions."
    }
   ]
  },

@@ -341,6 +341,8 @@ interface LivePreviewProps {
    * ({@link useSettled}).
    */
   beside?: boolean;
+  /** Pause the web container while Game Studio covers the preview. */
+  active?: boolean;
 }
 
 /**
@@ -351,7 +353,7 @@ interface LivePreviewProps {
  */
 const SETTLE_MS = 200;
 
-export function LivePreview({ beside = false }: LivePreviewProps) {
+export function LivePreview({ beside = false, active = true }: LivePreviewProps) {
   const { elements, rootId } = useCanvasStore();
   const { name: projectName, version: projectVersion, projectFormat, projectId, logicSource, collections: projectCollections, themeMode, permissions, pythonPackages, setPythonPackages, source: retainedSource, assets: projectAssets } = useProjectStore();
   // The preview runs under the project's own declaration, as the runtime
@@ -818,6 +820,7 @@ export function LivePreview({ beside = false }: LivePreviewProps) {
         <DeviceViewport device={device}>
           <PreviewErrorBoundary key={startKey} fallback={renderError}>
             <ContainerComponent
+              active={active}
               key={startKey}
               projectId={projectId}
               files={settledContainerFiles}

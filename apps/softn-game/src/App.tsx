@@ -12,6 +12,7 @@ import { Menu } from './Menu';
 import { OpenIn } from './OpenIn';
 import { ExamplesPanel, QuickExamples } from './ExamplesPanel';
 import type { GameExample } from './examples';
+import type { EditorHost } from './editorHost';
 import { Shortcuts } from './Shortcuts';
 import { GraphEditor } from './GraphEditor';
 import { bundleGame, starterCode } from './bundle';
@@ -62,15 +63,18 @@ function Script({ project, change }: { project: GameProject; change: (data: Part
 
 const home = import.meta.env.DEV && !import.meta.env.VITE_GAME_URL ? 'http://localhost:1421/' : '/';
 
-export function App({ initial, connection, example }: { initial?: GameProject; connection?: MessagePort; example?: string }) {
+export function App({ initial, connection, example }: {
+  initial?: GameProject; connection?: { host: EditorHost; port: MessagePort }; example?: string;
+}) {
   const { project, previewId, commit, patch, saved, undo, redo, canUndo, canRedo, error, setError } = useProject(initial, example);
   useEffect(() => {
     if (!connection) return;
-    connection.onmessage = event => {
-      if (event.data === 'collect') connection.postMessage({ type: 'snapshot', project });
+    const { port } = connection;
+    port.onmessage = event => {
+      if (event.data === 'collect') port.postMessage({ type: 'snapshot', project });
     };
-    connection.postMessage({ type: 'status', changed: project !== initial });
-    return () => { connection.onmessage = null; };
+    port.postMessage({ type: 'status', changed: project !== initial });
+    return () => { port.onmessage = null; };
   }, [connection, initial, project]);
   const [id, setId] = useState<string | undefined>(() => project.nodes.find(n => n.role === 'player')?.id ?? project.nodes[0]?.id);
   const selected = project.nodes.find(node => node.id === id);
@@ -82,7 +86,7 @@ export function App({ initial, connection, example }: { initial?: GameProject; c
   const [brush, setBrush] = useState<TerrainBrush | null>(null);
   const [bone, selectBone] = useState(0);
   const activeBone = selected?.model?.bones[bone] !== undefined ? bone : 0;
-  const [examplesOpen, setExamplesOpen] = useState(false);
+  const [exampleQuery, setExampleQuery] = useState<string>();
   const [shortcuts, setShortcuts] = useState(false);
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState<ImportChoice>();
@@ -117,7 +121,7 @@ export function App({ initial, connection, example }: { initial?: GameProject; c
     setTab(next);
   }
   function openExample(item: GameExample) {
-    setExamplesOpen(false);
+    setExampleQuery(undefined);
     void load(async () => replace(await item.load()));
   }
 
@@ -315,7 +319,7 @@ export function App({ initial, connection, example }: { initial?: GameProject; c
       const mod = e.ctrlKey || e.metaKey;
       if (mod && key === 's') { e.preventDefault(); save(); return; }
       if (e.target instanceof Element && e.target.matches('input,textarea,select')) return;
-      if (mod && key === 'k') { e.preventDefault(); setExamplesOpen(true); return; }
+      if (mod && key === 'k') { e.preventDefault(); setExampleQuery(''); return; }
       if (key === '?' && !mod) { setShortcuts(true); return; }
       if (mod && ['z','y','d'].includes(key)) {
         e.preventDefault();
@@ -361,7 +365,7 @@ export function App({ initial, connection, example }: { initial?: GameProject; c
           <a href={home + (example ? '#games' : '')}><House/>SoftN home</a>
         </>}
         </div>
-        <QuickExamples load={openExample} browse={() => setExamplesOpen(true)}/>
+        <QuickExamples load={openExample} browse={setExampleQuery}/>
       </Menu>}
       </div>
       <input type="file" hidden ref={fileInput} onChange={e => { const files = Array.from(e.target.files ?? []); void load(() => read(files)); }}/>
@@ -391,12 +395,12 @@ export function App({ initial, connection, example }: { initial?: GameProject; c
         <button aria-expanded={drawer === 'inspector'} onClick={() => setDrawer(drawer === 'inspector' ? '' : 'inspector')}><PanelRight/>Inspector</button>
       </div>
       {drawer && <button className="drawer-shade" aria-label="Close panel" onClick={() => setDrawer('')}/>}
-      <SceneTree key={previewId} browse={() => setExamplesOpen(true)} settings={sceneSettings} project={project}
+      <SceneTree key={previewId} browse={() => setExampleQuery('')} settings={sceneSettings} project={project}
         selected={selected} choose={choose} toggle={n => patch(n, { hidden: !n.hidden })} focus={focus}>
         <Menu className="add" title="Add object" label={<Plus/>}><AddList add={addKind}/></Menu>
       </SceneTree>
       <section className="stage">
-        {tab === 'Script' ? <Script project={project} change={commit}/> : tab === 'Logic' ? <GraphEditor project={project} change={commit}/> : <>
+        {tab === 'Script' ? <Script project={project} change={commit}/> : tab === 'Logic' ? <GraphEditor key={previewId} project={project} change={commit}/> : <>
           <div className="canvas-frame">
             <Viewport project={viewport} selected={editing ?? selected} tool={tool} grid={grid} snap={snap} brush={brush} onSelect={choose} onCamera={camera => commit({ camera })}
               handle={handle} moveLight={(lamp,v) => commit({lights:project.lights?.map(l => l.id === lamp.id ? {...l,[lamp.part]:v} : l)})}
@@ -439,13 +443,13 @@ export function App({ initial, connection, example }: { initial?: GameProject; c
         bone={activeBone} selectBone={selectBone} brush={brush} setBrush={setBrush} face={face} setFace={setFace} focus={focus} fail={setError}/>
     </>}
     <footer>
-      <div className="save-state">{connection ? 'Apply changes to save in Agent' : saved === undefined ? 'Saving…' :
+      <div className="save-state">{connection ? 'Apply changes to save in ' + connection.host : saved === undefined ? 'Saving…' :
         saved ? <><CheckCheck/>{example ? 'Example draft saved' : 'Saved locally'}</> : <button onClick={save}><Download/>Save a copy to keep edits</button>}</div>
       {playing ? <span>F3 for performance · Esc to stop</span> : tab === 'Backend' ? <span>Web Container</span> : tab !== 'Scene' ? <span>{selected ? 'Selected ID    ' + selected.id : 'Choose an object to see its ID'}</span> :
         <button className="hints" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setShortcuts(true)}><Keyboard/><span>Drag <b>Orbit</b></span><span>Right drag <b>Pan</b></span><span>Scroll <b>Zoom</b></span><span>F <b>Focus</b></span></button>}
       <span className="engine"><i/>{playing ? 'Running in ZIPP' : 'ZIPP'}<b>{playing ? backend || 'Starting…' : tab === 'Backend' ? 'XDB SQLite' : 'WebGL 2'}</b></span>
     </footer>
-    {examplesOpen && <ExamplesPanel load={openExample} cancel={() => setExamplesOpen(false)}/>}
+    {exampleQuery !== undefined && <ExamplesPanel initialSearch={exampleQuery} load={openExample} cancel={() => setExampleQuery(undefined)}/>}
     {shortcuts && <Shortcuts cancel={() => setShortcuts(false)}/>}
     {prefabs && <PrefabLibrary project={project} selected={selected} change={commit}
       choose={id=>{choose(id);setTab('Scene');}} cancel={()=>showPrefabs(false)}/>}

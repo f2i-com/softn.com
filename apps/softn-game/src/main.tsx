@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import '@softn/brand/fonts';
 import { App } from './App';
+import { editorHost } from './editorHost';
 import { validateProject } from '@softn/game';
 import { examples } from './examples';
 import './style.css';
@@ -8,25 +9,29 @@ import './workspace.css';
 import './examples.css';
 
 const root = createRoot(document.getElementById('root')!);
-if (window.parent !== window && new URLSearchParams(location.search).has('studio')) {
-  // Never expose the device's standalone draft to an embedded session.
-  const studio = new URL(location.origin);
-  if (import.meta.env.DEV && studio.port === '1425') studio.port = '1423';
+const url = new URL(location.href);
+const host = editorHost(url, import.meta.env.DEV);
+if (window.parent !== window && host) {
   const connect = (event: MessageEvent) => {
-    if (event.source !== parent || (event.origin !== location.origin && event.origin !== studio.origin)
+    if (event.source !== window.parent || !host.accepts(event.origin)
         || event.data?.type !== 'softn:edit-game' || !event.ports[0]) return;
     window.removeEventListener('message', connect);
-    const connection = event.ports[0];
+    const port = event.ports[0];
     try {
-      root.render(<App connection={connection} initial={validateProject(event.data.project)} />);
+      root.render(<App connection={{ host: host.name, port }} initial={validateProject(event.data.project)} />);
     } catch (error) {
-      connection.postMessage({ type: 'error', message: String(error) });
+      port.postMessage({ type: 'error', message: String(error) });
     }
   };
   window.addEventListener('message', connect);
-} else if (window.parent === window && new URLSearchParams(location.search).has('example')) {
+} else if (window.parent !== window) {
+  // Never load a standalone or example draft in an unrecognised frame.
+  root.render(<div className="starter-status">
+    <a href={location.pathname} target="_blank" rel="noreferrer">Open Game Studio in a new tab</a>
+  </div>);
+} else if (url.searchParams.has('example')) {
   // A link can name a bundled example, never an arbitrary script or URL.
-  const id = new URLSearchParams(location.search).get('example');
+  const id = url.searchParams.get('example');
   const sample = examples.find(item => item.name.toLowerCase().replaceAll(' ', '-') === id);
   const unavailable = () => root.render(<div className="starter-status" role="alert">
     This example could not be opened. <a href={location.pathname}>Open Game Studio</a>

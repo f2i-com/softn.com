@@ -41,7 +41,7 @@ test('search filters survive back and forward', async ({ page }, testInfo) => {
   await page.goto('/apps');
   await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible({ timeout: 30_000 });
 
-  const search = page.getByPlaceholder('Search apps — games, tools, anything');
+  const search = page.getByRole('searchbox', { name: 'Search apps' });
   await search.fill(SEARCH_DEMO.query);
   await search.press('Enter');
 
@@ -103,4 +103,19 @@ test('search sort and removable filters survive reloads at phone width', async (
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const searchButton = await page.getByRole('button', { name: 'Search', exact: true }).boundingBox();
   expect(searchButton!.x + searchButton!.width).toBeLessThanOrEqual(320);
+});
+
+test('clearing a directory search retains the category and returns focus to the search box', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.goto('/apps?category=games');
+  const search = page.getByRole('searchbox', { name: 'Search apps' });
+  await search.fill(SEARCH_DEMO.query);
+  await search.press('Enter');
+  await expect(page).toHaveURL(/category=games/);
+  await expect(page).toHaveURL(/q=/);
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await expect(page).toHaveURL(/\/apps\?category=games$/);
+  await expect(search).toHaveValue('');
+  await expect(search).toBeFocused();
+  await expect(page.getByRole('combobox', { name: 'Filter apps by category' })).toHaveValue('games');
 });

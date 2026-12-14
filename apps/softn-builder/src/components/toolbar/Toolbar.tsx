@@ -221,6 +221,7 @@ interface ToolbarProps {
   onViewChange: (view: 'design' | 'preview' | 'code' | 'data') => void;
   onSave: () => void;
   isSaving?: boolean;
+  onGame?: () => void;
   onNew: () => void;
   onOpen: () => void;
   onClear?: () => void;
@@ -237,6 +238,7 @@ export function Toolbar({
   onViewChange,
   onSave,
   isSaving = false,
+  onGame,
   onNew,
   onOpen,
   onClear,
@@ -320,11 +322,19 @@ export function Toolbar({
       <div style={styles.spacer} data-toolbar-spacer="" />
 
       <ProjectTools>
+        {onGame && (
+          <button className="bl-tool bl-open-game" aria-label="Open Game Studio" aria-haspopup="dialog" title="Open Game Studio" onClick={onGame}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+              <path d="m12 2 9 5v10l-9 5-9-5V7l9-5Zm-9 5 9 5 9-5m-9 5v10"/>
+            </svg>
+            <span className="bl-tool-label">Game Studio</span>
+          </button>
+        )}
         <button className="bl-tool" data-compact="2" aria-label="New" onClick={onNew} title={`New app (${withMod('N')})`}>
           <IconNew /> <span className="bl-tool-label">New</span>
         </button>
 
-        <button className="bl-tool" data-compact="2" aria-label="Open" onClick={onOpen} title={`${hosted ? 'Open a project ZIP' : 'Open a .softn file'} (${withMod('O')})`}>
+        <button className="bl-tool" data-compact="2" aria-label="Open" onClick={onOpen} title={`${hosted ? 'Open a project ZIP' : isDesktop() ? 'Open a .softn file' : 'Open a .softn, .zip or .game.json file'} (${withMod('O')})`}>
           <IconOpen /> <span className="bl-tool-label">Open</span>
         </button>
 

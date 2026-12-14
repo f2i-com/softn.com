@@ -3,7 +3,7 @@ import {resolve,join,dirname,parse,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
 import {loadDocument,validateDocument} from './validate.mjs';
-import {renderPage,renderLanding,landingData,plainText,routeFor,escapeHtml} from './render.mjs';
+import {renderPage,renderLanding,landingData,plainText,searchEntry,routeFor,escapeHtml} from './render.mjs';
 
 export const KIT_ROOT = fileURLToPath(new URL('../',import.meta.url));
 const manifestName = '.softn-docs-build.json';
@@ -58,7 +58,7 @@ export async function buildSite({doc:provided,input,outDir=join(KIT_ROOT,'dist')
     const path=routeFor(doc,page).slice(1)+'index.html';
     files.set(path,renderPage(doc,page,assets));
   }
-  const index={version:doc.contentVersion,pages:doc.pages.map(page=>({id:page.id,title:page.title,summary:page.summary,href:routeFor(doc,page),text:plainText(page)}))};
+  const index={version:doc.contentVersion,pages:doc.pages.map(page=>({id:page.id,title:page.title,summary:page.summary,href:routeFor(doc,page),...searchEntry(page)}))};
   files.set(docsRoot+'search-index.json',JSON.stringify(index)+'\n');
   files.set('sitemap-docs.xml',`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${doc.pages.map(page=>`  <url><loc>${escapeHtml(doc.site.origin+routeFor(doc,page))}</loc><lastmod>${page.updatedAt}</lastmod></url>`).join('\n')}\n</urlset>\n`);
   const manifestPath=join(outDir,manifestName);

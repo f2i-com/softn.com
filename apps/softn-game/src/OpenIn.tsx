@@ -12,7 +12,7 @@ const standalone = import.meta.env.DEV && !import.meta.env.VITE_GAME_URL;
 const tools = [
   { id: 'studio', name: 'Agent', icon: Sparkles, detail: 'Edit the game with AI',
     base: import.meta.env.VITE_STUDIO_URL || (standalone ? 'http://localhost:1423/' : '/studio/') },
-  { id: 'builder', name: 'Builder', icon: LayoutPanelLeft, detail: 'Edit the app files and interface',
+  { id: 'builder', name: 'Builder', icon: LayoutPanelLeft, detail: 'Edit the scene, project files and interface',
     base: import.meta.env.VITE_BUILDER_URL || (standalone ? 'http://localhost:1422/' : '/builder/') },
   { id: 'runtime', name: 'Universal player', icon: MonitorPlay, detail: 'Test the playable bundle',
     base: import.meta.env.VITE_WEB_URL || (standalone ? 'http://localhost:1420/' : '/web/') },

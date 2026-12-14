@@ -296,41 +296,67 @@ main:focus-visible {
   display: none;
 }
 
-#search-results {
-  margin-top: 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 0.75rem;
-  background: var(--ink-2);
-  padding: 0.5rem;
-  font-size: 0.9rem;
+.docs-query { position: relative; }
+.docs-query kbd {
+  position: absolute;
+  right: .75rem;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: .1rem .45rem;
+  font: .75rem/1.6 var(--mono);
   color: var(--dim);
+  border: 1px solid var(--line);
+  border-radius: .375rem;
+  background: var(--ink-3);
+  pointer-events: none;
 }
+.docs-query input:focus + kbd, .docs-query input:not(:placeholder-shown) + kbd { display: none; }
+@media (max-width: 55rem), (pointer: coarse) { .docs-query kbd { display: none; } }
 
-#search-results ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+#search-results {
+  margin-top: .75rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--ink-2);
+  padding: .625rem;
+  font-size: .9rem;
+  color: var(--dim);
+  max-height: min(30rem, 52dvh);
+  overflow-y: auto;
+  scroll-padding: .5rem;
+  scrollbar-width: thin;
 }
-
-#search-results li {
-  padding: 0.5rem 0.625rem;
-  border-radius: 0.5rem;
-}
-
-#search-results li:hover {
-  background: var(--inset);
-}
-
+#search-results ul { list-style: none; margin: 0; padding: 0; }
+#search-results li + li { border-top: 1px solid var(--line-soft); }
 #search-results a {
   display: block;
+  padding: .625rem;
+  border-radius: .5rem;
   font-weight: 600;
   color: var(--paper);
+  overflow-wrap: anywhere;
 }
-
-#search-results p {
-  margin: 0.15rem 0 0;
+#search-results a:is(:hover,:focus-visible) { background: var(--inset); }
+#search-results span {
+  display: block;
+  margin-top: .1rem;
+  font-size: .85rem;
+  color: var(--mint);
+}
+#search-results .search-section::before { content: '↳ '; }
+#search-results .search-summary {
+  font-weight: 400;
   color: var(--dim);
-  font-size: 0.85rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.toc-sidebar li a[aria-current='location'] {
+  color: var(--mint);
+  font-weight: 600;
+  border-left: 2px solid currentColor;
+  padding-left: calc(.75rem - 1px);
 }
 
 /* ---------------------------------------------------------------------------

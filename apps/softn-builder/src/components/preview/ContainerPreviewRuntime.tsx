@@ -24,6 +24,7 @@ function binaryId(bytes: Uint8Array): number {
 }
 
 export interface ContainerPreviewRuntimeProps {
+  active?: boolean;
   projectId: string;
   files: Record<string, string | Uint8Array>;
   themeMode: 'light' | 'dark' | 'system';
@@ -33,6 +34,7 @@ export interface ContainerPreviewRuntimeProps {
 }
 
 export function ContainerPreviewRuntime({
+  active = true,
   projectId,
   files,
   themeMode,
@@ -44,6 +46,13 @@ export function ContainerPreviewRuntime({
   const handleRef = useRef<SoftNContainerHandle | null>(null);
   const prevDisposeRef = useRef<Promise<void>>(Promise.resolve());
   const [bootStatus, setBootStatus] = useState<ContainerBootStatus | null>(null);
+  // The editor can open while the container is still mounting. Never
+  // remount just to pause or resume a running play session.
+  const activeRef = useRef(active);
+  useEffect(() => {
+    activeRef.current = active;
+    handleRef.current?.setActive(active);
+  }, [active]);
   const grantedRef = useRef(grantedCapabilities);
   grantedRef.current = grantedCapabilities;
   const themeRef = useRef(themeMode);
@@ -106,6 +115,7 @@ export function ContainerPreviewRuntime({
       }
       handleRef.current = handle;
       disposeMounted = () => Promise.resolve(handle.dispose()).then(() => undefined, () => undefined);
+      if (!activeRef.current) handle.setActive(false);
       handle.setGrantedCapabilities(grantedRef.current as Capability[]);
       handle.setTheme?.(themeRef.current === 'dark' || themeRef.current === 'light' ? themeRef.current : 'auto');
       setBootStatus(null);

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NewProjectDialog } from './NewProjectDialog';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import * as webStarters from '@softn/editor-shared/webStarters';
+import * as authoring from '@softn/editor-shared/AuthoringWorkspace';
 import * as hostedEditor from '@softn/editor-shared/hostedEditor';
 
 let root: Root;
@@ -58,6 +59,19 @@ it.each([false, true])('traps Tab and restores the opener after Escape (shortcut
   controls.at(-1)!.focus(); key('Tab'); expect(document.activeElement).toBe(controls[0]);
   key('Tab', true); expect(document.activeElement).toBe(controls.at(-1));
   key('Escape'); expect(host.querySelector('[role=dialog]')).toBeNull(); expect(document.activeElement).toBe(opener);
+});
+
+it('keeps the selected framework and project name ahead of optional visual designers', () => {
+  vi.spyOn(authoring, 'DesignerChoices').mockImplementation(() =>
+    React.createElement('section', { 'aria-label': 'Visual designers' }));
+  act(() => root.render(React.createElement(NewProjectDialog, {
+    isOpen: true, onClose: () => {}, onCreate: create, onDesigner: () => {},
+  })));
+  const designers = host.querySelector('[aria-label="Visual designers"]')!;
+  for (const control of ['button[aria-label="React"]', 'input:not([type])']) {
+    const position = host.querySelector(control)!.compareDocumentPosition(designers);
+    expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
 });
 
 function chooseReactStarter() {

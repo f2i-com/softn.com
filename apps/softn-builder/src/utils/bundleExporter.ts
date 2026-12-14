@@ -476,7 +476,9 @@ function zip(files: Record<string, Uint8Array>): Uint8Array {
   for (const [path, bytes] of Object.entries(files)) {
     entries[path] = [bytes, { level: STORED_AS_IS.test(path) ? 0 : TEXT.test(path) ? 9 : 6 }];
   }
-  return zipSync(entries);
+  // ZIP timestamps otherwise change a linked level's SHA-256 on every save.
+  // Match Game Studio's stable date for reproducible exports.
+  return zipSync(entries, { mtime: new Date(2000, 0, 1) });
 }
 
 /**

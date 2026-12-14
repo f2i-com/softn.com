@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { gameRuntimePlugin, gameSdk } from '../../scripts/build/game-runtime.mjs';
 import { localExamplesPlugin } from '../../scripts/build/game-starters.mjs';
 import react from '@vitejs/plugin-react';
 import { softnPwa } from '../../scripts/build/pwa.mjs';
@@ -22,7 +23,9 @@ const isTauri = !!env.TAURI_ENV_PLATFORM;
 const base = isTauri ? './' : env.VITE_BASE || '/';
 
 export default defineConfig({
+  resolve: { alias: { '@softn/game': gameSdk } },
   plugins: [
+    gameRuntimePlugin(),
     localExamplesPlugin(),
     starterVendorsPlugin(),
     retireServiceWorkersPlugin(),

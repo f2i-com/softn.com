@@ -43,8 +43,8 @@ interface History {
 }
 
 export function useProject(initial?: GameProject, example?: string) {
-  // Each landing-page starter is a separate draft. The Studio iframe has
-  // its own parent-managed history and must never read or write either.
+  // Each landing-page starter is a separate draft. Agent and Builder
+  // supply their own project and must never read or overwrite local drafts.
   const storageKey = example ? workspaceKey + '.' + example : workspaceKey;
   const embedded = !!initial && !example;
   const [history, setHistory] = useState<History>(() => ({

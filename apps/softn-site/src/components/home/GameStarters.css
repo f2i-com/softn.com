@@ -7,7 +7,7 @@
 .hero-tools .hero-more:hover { color: var(--paper); }
 @media (max-width: 500px) {
   .hero-apps .hero-cta { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
-  .hero-apps .hero-cta .cta { padding-inline: .4rem; font-size: .9rem; gap: .35rem; }
+  .hero-apps .hero-cta .cta { justify-content: center; padding-inline: .4rem; font-size: .9rem; gap: .35rem; }
   .hero-tools { gap: 0 1rem; margin-top: .25rem; }
   .hero-tools .hero-more { font-size: .84rem; }
 }

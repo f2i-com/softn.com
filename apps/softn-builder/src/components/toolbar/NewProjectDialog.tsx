@@ -3,6 +3,8 @@ import { hostedWebContainersEnabled, isHostedEditor } from '@softn/editor-shared
 import { useModalFocus } from '@softn/editor-shared/useModalFocus';
 import { COMPONENT_STARTERS, WEB_STARTERS, createWebStarter, type StarterFile } from '@softn/editor-shared/webStarters';
 import type { LogicLanguage } from '../../utils/logicFiles';
+import shrine from '../../../../softn-game/src/previews/Maple-Shrine.jpg';
+import type { ProjectSnapshot } from '../../utils/openProject';
 import { DesignerChoices, type EditorLaunch } from '@softn/editor-shared/AuthoringWorkspace';
 
 export type StarterTemplate = 'blank' | 'landing' | 'dashboard';
@@ -23,6 +25,7 @@ export interface NewProjectConfig {
 }
 
 interface NewProjectDialogProps {
+  onGame?: (snapshot: ProjectSnapshot) => void;
   onDesigner?: (launch: EditorLaunch) => void;
   isOpen: boolean;
   onClose: () => void;
@@ -39,6 +42,7 @@ const PROJECT_TYPES = [
   { id: 'starter', label: 'Web starter' },
   { id: 'web', label: 'Web layout' },
   { id: 'ui', label: 'Classic SoftN' },
+  { id: 'game', label: 'Game Studio' },
 ] as const;
 type ProjectType = (typeof PROJECT_TYPES)[number]['id'];
 
@@ -103,10 +107,13 @@ export function NewProjectDialog({ isOpen, ...props }: NewProjectDialogProps) {
   return isOpen ? <NewProjectForm {...props} /> : null;
 }
 
-function NewProjectForm({ onClose, onCreate, onDesigner }: Omit<NewProjectDialogProps, 'isOpen'>) {
+function NewProjectForm({ onClose, onCreate, onDesigner, onGame }: Omit<NewProjectDialogProps, 'isOpen'>) {
   const supportsWeb = !isHostedEditor() || hostedWebContainersEnabled();
   const fieldId = useId();
   const [projectType, setProjectType] = useState<ProjectType>(supportsWeb ? 'starter' : 'ui');
+  const game = projectType === 'game';
+  const [scene, setScene] = useState<'grove' | 'blank'>('grove');
+  const [gameLanguage, setGameLanguage] = useState<'js' | 'ts'>('js');
   const [framework, setFramework] = useState<(typeof WEB_STARTERS)[number]>(WEB_STARTERS[0]);
   const [useComponent, setUseComponent] = useState(false);
   const [template, setTemplate] = useState(TEMPLATES[0]);
@@ -132,7 +139,7 @@ function NewProjectForm({ onClose, onCreate, onDesigner }: Omit<NewProjectDialog
   const starter = projectType === 'starter' ? (useComponent && component ? component : framework) : null;
   const selectedLanguage = starter ? LANGUAGES[0] : language;
   const scriptFile = starter?.sourceFile ?? (classic ? selectedLanguage.classicFile : selectedLanguage.file);
-  const defaultName = starter?.name ?? 'Untitled App';
+  const defaultName = game ? (scene === 'grove' ? 'Maple Shrine' : 'Untitled game') : starter?.name ?? 'Untitled App';
   const defaultDescription = starter?.description ?? '';
 
   function chooseType(next: ProjectType) {
@@ -156,7 +163,13 @@ function NewProjectForm({ onClose, onCreate, onDesigner }: Omit<NewProjectDialog
     };
     setError('');
     try {
-      if (starter) {
+      if (game && onGame) {
+        if (config.name.length > 80) throw new Error('Choose a game name of 80 characters or fewer.');
+        cancelButton.current?.focus();
+        setCreating(true);
+        const { newGameSnapshot } = await import('../../utils/gameProject');
+        if (generation === request.current) onGame(newGameSnapshot(config.name, scene, gameLanguage));
+      } else if (starter) {
         cancelButton.current?.focus();
         setCreating(true);
         const files = await createWebStarter(starter.id, config);
@@ -175,7 +188,7 @@ function NewProjectForm({ onClose, onCreate, onDesigner }: Omit<NewProjectDialog
     <div className="bl-overlay bl-create-overlay" onClick={close}>
       <div ref={dialogRef} className="bl-dialog bl-create" role="dialog" aria-modal="true" aria-labelledby={fieldId + '-title'} tabIndex={-1} onClick={(event) => event.stopPropagation()}>
         <header className="bl-create-head">
-          <h2 id={fieldId + '-title'} className="bl-dialog-title">Create a new app</h2>
+          <h2 id={fieldId + '-title'} className="bl-dialog-title">{game ? 'Create a new game' : 'Create a new app'}</h2>
           <button type="button" className="bl-close" onClick={close} aria-label="Close">×</button>
         </header>
 
@@ -185,7 +198,7 @@ function NewProjectForm({ onClose, onCreate, onDesigner }: Omit<NewProjectDialog
               <fieldset>
                 <legend className="bl-create-label">Project type</legend>
                 <div className="bl-create-types">
-                  {PROJECT_TYPES.map(({ id, label }) => (
+                  {PROJECT_TYPES.filter(type => type.id !== 'game' || onGame).map(({ id, label }) => (
                     <label key={id} className="bl-create-type" data-selected={projectType === id}>
                       <input className="bl-create-radio" type="radio" name={fieldId + '-type'} value={id}
                         checked={projectType === id} onChange={() => chooseType(id)} />
@@ -196,8 +209,41 @@ function NewProjectForm({ onClose, onCreate, onDesigner }: Omit<NewProjectDialog
               </fieldset>
             )}
 
-            {starter && !isHostedEditor() && onDesigner && <DesignerChoices name={name ?? undefined} start={onDesigner} />}
-            {starter ? (
+            {game ? (
+              <>
+                <fieldset>
+                  <legend className="bl-create-label">Starting scene</legend>
+                  <div className="bl-game-choices">
+                    <button className="bl-choice bl-game-choice" type="button" aria-pressed={scene === 'grove'} onClick={() => setScene('grove')}>
+                      <img src={shrine} alt="" />
+                      Maple Shrine
+                    </button>
+                    <button className="bl-choice bl-game-choice" type="button" aria-pressed={scene === 'blank'} onClick={() => setScene('blank')}>
+                      <svg aria-hidden="true" viewBox="0 0 180 86" fill="none" stroke="currentColor">
+                        <path opacity=".4" d="M18 55 90 20l72 35-72 30Zm18-9 72 35M54 37l72 35M72 28l72 35M36 64l72-35M54 73l72-35M72 81l72-35"/>
+                        <path strokeWidth="2" strokeLinejoin="round" fill="var(--ink-2)" d="m90 9 22 11v24L90 55 68 44V20Zm0 46V31l22-11M68 20l22 11"/>
+                      </svg>
+                      Blank scene
+                    </button>
+                  </div>
+                  <p className="bl-choice-detail" aria-live="polite">
+                    {scene === 'grove' ? 'Move a fox, collect five coins and customise a playable game.' : 'Build a scene from scratch with objects, lights and scripts.'}
+                  </p>
+                </fieldset>
+                <fieldset>
+                  <legend className="bl-create-label">Game script</legend>
+                  <div className="bl-language-options">
+                    {(['js', 'ts'] as const).map(id => (
+                      <label key={id} className="bl-choice bl-language-option" data-checked={gameLanguage === id}>
+                        <input className="bl-create-radio" type="radio" name={fieldId + '-game-language'} value={id}
+                          checked={gameLanguage === id} onChange={() => setGameLanguage(id)} />
+                        {id === 'ts' ? 'TypeScript' : 'JavaScript'}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              </>
+            ) : starter ? (
               <fieldset>
                 <legend className="bl-create-label">Framework</legend>
                 <div className="bl-starter-options" role="toolbar" aria-label="Choose framework" onKeyDown={moveBetweenChoices}>
@@ -305,7 +351,7 @@ function NewProjectForm({ onClose, onCreate, onDesigner }: Omit<NewProjectDialog
               <input id={fieldId + '-name'} className="bl-create-field" value={name ?? defaultName}
                 onChange={(event) => setName(event.target.value)} placeholder={defaultName} onFocus={(event) => event.target.select()} />
             </div>
-            <details className="bl-project-details">
+            {!game && <details className="bl-project-details">
               <summary>Description and theme</summary>
               <div>
                 <div>
@@ -323,14 +369,18 @@ function NewProjectForm({ onClose, onCreate, onDesigner }: Omit<NewProjectDialog
                   </select>
                 </div>
               </div>
-            </details>
+            </details>}
+            {/* Optional editors load asynchronously. Keep them after the
+                setup fields so a late response cannot move the framework
+                choices out from under a tap. */}
+            {starter && !isHostedEditor() && onDesigner && <DesignerChoices name={name ?? undefined} start={onDesigner} />}
             {error && <p ref={errorMessage} tabIndex={-1} role="alert" className="bl-create-error">{error}</p>}
           </div>
 
           <footer className="bl-create-footer">
-            <span role="status">{creating ? <>Loading <strong>{framework.label}</strong> starter…</> : <>Opens in <strong>{starter ? 'Preview' : classic ? 'Design' : 'Code'}</strong></>}</span>
+            <span role="status">{game ? (creating ? 'Preparing scene…' : 'Game Studio') : creating ? <>Loading <strong>{framework.label}</strong> starter…</> : <>Opens in <strong>{starter ? 'Preview' : classic ? 'Design' : 'Code'}</strong></>}</span>
             <button ref={cancelButton} type="button" className="bl-btn" onClick={close}>Cancel</button>
-            <button type="submit" className="bl-btn bl-btn-primary" disabled={creating}>{creating ? 'Creating…' : 'Create app'}</button>
+            <button type="submit" className="bl-btn bl-btn-primary" disabled={creating}>{creating ? 'Creating…' : game ? 'Create game' : 'Create app'}</button>
           </footer>
         </form>
       </div>

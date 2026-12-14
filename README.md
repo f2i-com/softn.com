@@ -207,7 +207,7 @@ Open `http://localhost:1420` (all web apps are proxied under one origin, plus `/
 | `/apps` | Searchable app directory with category and hosting-mode filters |
 | `/builder/` | Hybrid visual + code IDE with SQLite 3 Explorer and live viewport preview |
 | `/studio/` | AI-assisted workspace (OpenAI, Anthropic, Ollama, LM Studio, or local manual editing) |
-| `/game/` | [Game Studio](packages/@softn/game/README.md) for modeling and testing 3D games in the browser |
+| `/game/` | [Game Studio](packages/@softn/game/README.md) for modeling and testing 3D games in the browser. Also available in **Builder → New → Game Studio**. Use **Apply changes** to update Builder’s preview. |
 | `/web/` | Multi-tab browser runtime, local library, offline cache, and **Open folder** picker |
 | `/docs/` | Live-rebuilding documentation generated from `docs/content/softn-docs.json` |
 | `/api/` | Directory & flexible hosting PHP API (auto-started when PHP 8.1+ is on `PATH`) |

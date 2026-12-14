@@ -8,6 +8,7 @@ import type { StarterFile } from '@softn/editor-shared/webStarters';
 import { StatusBar } from './components/StatusBar';
 import { AssetView } from './components/files/AssetView';
 import { Sheet } from './components/Sheet';
+import { GameEditorDialog } from '../../shared/GameEditorDialog';
 import { Toolbar } from './components/toolbar/Toolbar';
 import { ExportDialog } from './components/toolbar/ExportDialog';
 import { BuilderPublishDialog } from './components/toolbar/BuilderPublishDialog';
@@ -236,6 +237,11 @@ function sayOpenedWithWarnings(warnings: readonly string[]): void {
   toast.warning(`Opened with ${warnings.length} ${warnings.length === 1 ? 'warning' : 'warnings'}`, [...warnings]);
 }
 
+function hasGameFiles(files: Iterable<{ path: string }>) {
+  const paths = new Set(Array.from(files, file => file.path));
+  return paths.has('scene.json') && paths.has('sdk.js') && paths.has('game.js') !== paths.has('game.ts');
+}
+
 function App() {
   useCompilerOfflineNotice('builder', toast.success);
   useUnsavedChanges();
@@ -285,6 +291,10 @@ function App() {
   const [showPublishDialog, setShowPublishDialog] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showNewProjectDialog, setShowNewProjectDialog] = useState(false);
+  const gameEnabled = !isHostedEditor() && !isDesktop();
+  const gameName = useProjectStore(state => state.name);
+  const hasGame = useFilesStore(state => hasGameFiles(state.logicFiles.values()));
+  const [gameOpen, setGameOpen] = useState(false);
   const [designer, setDesigner] = useState<EditorLaunch>();
 
   const fileHandleRef = useRef<BundleFileHandle | null>(null);
@@ -312,6 +322,34 @@ function App() {
     setShowNewProjectDialog(false);
     toast.success(`Created ${config.name}`);
   }, []);
+
+  const createGame = (snapshot: ProjectSnapshot) => {
+    if (useProjectStore.getState().workspaceGeneration !== creatingFromGeneration.current) {
+      throw new Error('The open project changed. Close this dialog and choose New again.');
+    }
+    commitProjectSnapshot(snapshot);
+    remoteOpenRef.current?.abort();
+    fileHandleRef.current = null;
+    forgetDesktopFile();
+    clearStoredSession();
+    markUnsaved();
+    setView('design');
+    setShowNewProjectDialog(false);
+    setGameOpen(true);
+  };
+
+  const prepareGame = async () => {
+    const { workspaceGeneration } = useProjectStore.getState();
+    const { prepareGameEdit } = await import('./utils/gameProject');
+    if (workspaceGeneration !== useProjectStore.getState().workspaceGeneration) {
+      throw new Error('The open project changed. Close this dialog and reopen Game Studio.');
+    }
+    return prepareGameEdit(snapshot => {
+      commitProjectSnapshot(snapshot);
+      markUnsaved();
+      setView('preview');
+    });
+  };
 
   const handleClear = useCallback(() => {
     remoteOpenRef.current?.abort();
@@ -371,6 +409,9 @@ function App() {
       if (bundle.sourceHandle) await takeOpenedDesktopFile(bundle.sourceHandle);
       applySnapshot(snapshot);
       fileHandleRef.current = bundle.sourceHandle ?? null;
+      if (!isHostedEditor() && !isDesktop() && snapshot.project.projectFormat === 'web' && snapshot.files.kind === 'bundle') {
+        if (hasGameFiles(snapshot.files.logicFiles.values())) setGameOpen(true);
+      }
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return;
       if (e instanceof OpenDesigner && !isHostedEditor()) {
@@ -553,7 +594,7 @@ function App() {
     setView(next);
   }, []);
   const confirmOpen = useConfirmStore((state) => state.queue.length > 0);
-  const modalOpen = !!designer || showExportDialog || showPublishDialog || showNewProjectDialog || showShortcuts || confirmOpen;
+  const modalOpen = gameOpen || !!designer || showExportDialog || showPublishDialog || showNewProjectDialog || showShortcuts || confirmOpen;
 
   const handleExport = useCallback(() => {
     setShowExportDialog(true);
@@ -734,7 +775,7 @@ function App() {
             </div>
             {previewBeside && (
               <div data-panel="Preview">
-                <LivePreview beside />
+                <LivePreview beside active={!gameOpen} />
               </div>
             )}
           </div>
@@ -755,7 +796,7 @@ function App() {
             </div>
             {previewBeside && (
               <div data-panel="Preview">
-                <LivePreview beside />
+                <LivePreview beside active={!gameOpen} />
               </div>
             )}
           </div>
@@ -777,7 +818,7 @@ function App() {
           </div>
           {previewBeside && (
             <div data-panel="Preview">
-              <LivePreview beside />
+              <LivePreview beside active={!gameOpen} />
             </div>
           )}
         </div>
@@ -850,7 +891,7 @@ function App() {
         return (
           <div style={sheets ? styles.mainSheets : styles.main}>
             <div data-panel="Preview" style={{ flex: 1, height: '100%', minWidth: 0, overflow: 'hidden' }}>
-              <LivePreview />
+              <LivePreview active={!gameOpen} />
             </div>
           </div>
         );
@@ -937,6 +978,7 @@ function App() {
             onViewChange={changeView}
             onSave={handleSave}
             isSaving={isSaving}
+            onGame={gameEnabled && hasGame ? () => setGameOpen(true) : undefined}
             onNew={handleNew}
             onOpen={handleOpen}
             onClear={!isHostedEditor() ? handleClear : undefined}
@@ -1017,7 +1059,9 @@ function App() {
       />
       <ShortcutsDialog isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
       {designer && <AuthoringWorkspace {...designer} app="builder" close={() => setDesigner(undefined)} />}
+      {gameOpen && <GameEditorDialog host="builder" name={gameName} prepare={prepareGame} close={() => setGameOpen(false)} />}
       <NewProjectDialog
+        onGame={gameEnabled ? createGame : undefined}
         onDesigner={launch => { setShowNewProjectDialog(false); setDesigner(launch); }}
         isOpen={showNewProjectDialog}
         onClose={() => setShowNewProjectDialog(false)}
