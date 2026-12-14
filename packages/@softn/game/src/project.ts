@@ -116,6 +116,10 @@ export interface GameProject {
   /** Play and export use WebGPU when the adapter and materials support it. */
   renderer?:'auto'|'webgl2';
   renderScale?: number;
+  /** Adapt streaming and background work to measured frame times during Play. */
+  adaptiveBudget?: boolean;
+  /** Prepare larger physics worlds in slices during mounted startup and restart. */
+  asyncPhysics?: boolean;
   /** Play-mode effects cost. Omit to follow automatic render resolution. */
   playQuality?: 'full'|'performance';
   /** Screen-space contact shading, 0 to 2. */
@@ -216,6 +220,8 @@ export function validateProject(value: unknown): GameProject {
   if ((p.fill !== undefined && !numberIn(p.fill,0,4)) ||
       (p.bloom !== undefined && !numberIn(p.bloom,0,2)) ||
       (p.occlusion !== undefined && !numberIn(p.occlusion,0,2)) ||
+      (p.adaptiveBudget !== undefined && typeof p.adaptiveBudget!=='boolean') ||
+      (p.asyncPhysics !== undefined && typeof p.asyncPhysics!=='boolean') ||
       (p.playQuality !== undefined && p.playQuality!=='full' && p.playQuality!=='performance') ||
       (p.renderer!==undefined && p.renderer!=='auto' && p.renderer!=='webgl2') ||
       (p.renderScale !== undefined && !numberIn(p.renderScale,.5,1)) ||

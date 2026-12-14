@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import vm from 'node:vm';
-import { Fog, FogExp2 } from 'three';
+import { Fog, FogExp2, InstancedMesh, InstancedBufferAttribute } from 'three';
 import { ThreeWorkerHost } from '../src/three-worker-host';
 import { GUEST_THREE_NATIVE_SOURCE } from '../src/guest-three-native';
 
@@ -103,6 +103,10 @@ function guestWithHost() {
         const ops = JSON.parse(args[1] || '[]') as unknown[][];
         frames.push(ops);
         return host.frame(Number(args[0]), ops, args[2] || '');
+      }
+      if (sub === 'raycast') {
+        const [origin,direction,near,far,ids,recursive,camera]=JSON.parse(args[1]);
+        return host.raycast(Number(args[0]),origin,direction,near,far,ids,recursive,camera);
       }
       if (sub === 'dispose') { host.disposeRenderer(Number(args[0])); return true; }
       return null;
@@ -270,6 +274,77 @@ describe('ThreeWorkerHost raycasting', () => {
 });
 
 describe('the objects a native renderer keeps', () => {
+  it('reuses a detached WebGPU batch across sweeps while expiring unpooled mirrors', () => {
+    const {host,guest,THREE,frames,restore}=guestWithHost();
+    Object.assign(THREE,{InstancedMesh,InstancedBufferAttribute});
+    try {
+      const id=vm.runInContext(`
+        var r=__softnTryNativeWebGLRenderer({canvas:{__softnNode:9,width:8,height:8,style:{}}});
+        r.softnBackend='webgpu';
+        var batch=object3d({isInstancedMesh:true,count:4,
+          instanceMatrix:{array:new Float32Array(64),count:4,itemSize:16,version:0},
+          instanceColor:{array:new Float32Array(12),count:4,itemSize:3,version:0},
+          addEventListener:function(name,cb){ if(name==='dispose') this.retire=cb; }});
+        var scene=object3d({isScene:true,userData:{},children:[batch]});
+        var cam=object3d({isPerspectiveCamera:true,fov:50,aspect:1,near:.1,far:100,zoom:1});
+        r.render(scene,cam);
+        batch._snThreeId;
+      `,guest);
+      const entry=(host as unknown as {renderers:Map<number,{objects:Map<number,InstancedMesh>}>}).renderers.get(1)!;
+      const mesh=entry.objects.get(id)!;
+      const matrices=mesh.instanceMatrix,colours=mesh.instanceColor!;
+      THREE.Raycaster.hits=[{object:mesh,distance:2,point:new THREE.Vector3(),instanceId:1}];
+      // A regular Three batch still exposes its slot. Studio maps slots to
+      // live nodes, and clears that map before the next worker frame arrives.
+      expect(vm.runInContext(`
+        function Picker() {
+          this.ray={origin:{x:0,y:0,z:0},direction:{x:0,y:0,z:-1}};
+          this.near=0; this.far=10;
+        }
+        __softnPatchBundledRaycaster(Picker);
+        var pick=new Picker();
+        var raw=pick.intersectObject(scene)[0].instanceId;
+        batch.userData={softnInstanceSources:[{}, {name:'old'}]};
+        var before=pick.intersectObject(scene)[0].object.name;
+        batch.userData.softnInstanceSources.length=0;
+        [raw,before,pick.intersectObject(scene).length];
+      `,guest)).toEqual([1,'old',0]);
+      vm.runInContext(`
+        scene.children.length=0;
+        batch.count=0;
+        batch.visible=false;
+        scene.userData.softnIdleBatches=[batch];
+        for(var i=0;i<480;i++)r.render(scene,cam);
+      `,guest);
+      expect(mesh.parent).toBeNull();
+      expect(entry.objects.get(id)).toBe(mesh);
+      expect(frames.slice(1).flat().some(op=>op[0]==='im')).toBe(false);
+      vm.runInContext(`
+        scene.userData.softnIdleBatches.length=0;
+        scene.children.push(batch);
+        batch.count=2;
+        batch.visible=true;
+        batch.instanceMatrix.array[12]=80;
+        batch.instanceMatrix.version++;
+        batch.instanceColor.array[2]=1;
+        batch.instanceColor.version++;
+        batch.userData.softnInstanceSources=[{}, {name:'new'}];
+        r.render(scene,cam);
+      `,guest);
+      expect(vm.runInContext('pick.intersectObject(scene)[0].object.name',guest)).toBe('new');
+      expect(entry.objects.get(id)).toBe(mesh);
+      expect(mesh.count).toBe(2);
+      expect(mesh.instanceMatrix).toBe(matrices);
+      expect(mesh.instanceColor).toBe(colours);
+      expect(matrices.array[12]).toBe(80);
+      expect(colours.array[2]).toBe(1);
+      vm.runInContext('scene.children.length=0; for(var i=0;i<480;i++)r.render(scene,cam);',guest);
+      expect(entry.objects.has(id)).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
   it('retires a streamed cell on its next render, including the guest picking reference', () => {
     const { frames, guest, restore } = guestWithHost();
     try {

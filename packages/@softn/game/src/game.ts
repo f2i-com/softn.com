@@ -15,6 +15,10 @@ export interface FrameTiming extends InstanceStats {
   fallback?:string;
   /** Most recent WebGPU visibility sample. Counts inputs, without GPU readback. */
   visibility?:{instances:number;batches:number};
+  /** Adaptive scene work allowance in milliseconds. Omitted with fixed scheduling. */
+  budgetMs?:number;
+  /** Latest completed asynchronous physics setup, including restarts. */
+  physicsPreparation?:{slices:number;longestMs:number};
   world:WorldStats;
   landscape:GameScene['landscapeStats'];
   animation:GameScene['animationStats'];
@@ -41,6 +45,8 @@ export interface GameHooks {
   /** Optional loader for the indexed cells of an exported world. */
   loadWorldCell?:WorldLoader;
   frameTiming?(timing:FrameTiming):void;
+  /** Approximate progress from 0 to 1 for a deferred setup or reset. */
+  physicsProgress?(progress:number):void;
   debugger?: LogicDebugger;
   start?(game: Game): void;
   update?(game: Game, delta: number): void;
@@ -58,6 +64,7 @@ export class Game extends GameScene {
 
   /** Deliver even a complete press/release between animation frames once. */
   setKey(key:string,pressed:boolean) {
+    if(this.preparingPhysics)return;
     if(pressed){
       this.tapReleases.delete(key);
       if(!this.keys.has(key))this.unsampled.add(key);
@@ -88,7 +95,7 @@ export class Game extends GameScene {
   get totalScore(){return this.arrivalScore+this.score;}
   get loadingLevel(){return this.traveling;}
   async travel(id:string,patch:PlayerStats={}):Promise<boolean>{
-    if(this.traveling || this.disposed)return false;
+    if(this.traveling || this.disposed || this.preparingPhysics)return false;
     const session=this.hooks.session;
     if(!session || id===this.levelId || !(id==='home' || session.levels.some(item=>item.id===id)))return false;
     this.traveling=true;
@@ -109,10 +116,14 @@ export class Game extends GameScene {
   private velocityY = 0;
   private jumpHeight = 0;
   private ended = false;
+  private pendingStart=false;
+  private setup?:{slices:number;longestMs:number};
+  get preparingPhysics(){return this.pendingStart;}
+  get physicsPreparation(){return this.setup;}
 
   constructor(readonly project: GameProject, readonly hooks: GameHooks = {},
-    private readonly incremental = project.streaming?.incremental === true) {
-    super(validateProject(project), undefined, true, hooks.loadWorldCell);
+    private readonly incremental = project.streaming?.incremental === true, mounted=false) {
+    super(validateProject(project), undefined, true, hooks.loadWorldCell, mounted && project.adaptiveBudget!==false);
     const nodes = project.nodes.filter(n => !n.hidden);
     this.playerNode = nodes.find(n => n.role === 'player');
     this.levelId=hooks.session?.id ?? 'home';
@@ -130,9 +141,9 @@ export class Game extends GameScene {
     this.physics = new PhysicsWorld(project, this.objects, event => {
       if (this.disposed) return;
       this.hooks.contact?.(this, event);
-      if (!this.disposed) this.graph.contact?.(this, event);
-    });
-    this.recordRagdolls();
+      if (!this.disposed && !this.pendingStart) this.graph.contact?.(this, event);
+    }, mounted && project.asyncPhysics!==false);
+    if(!this.physics.preparing)this.recordRagdolls();
   }
 
   get player() { return this.playerNode && this.objects.get(this.playerNode.id); }
@@ -142,6 +153,7 @@ export class Game extends GameScene {
   override dispose() {
     if (this.ended) return;
     this.ended = true;
+    this.pendingStart=false;
     this.hooks.debugger?.reset();
     this.clearInput();
     this.physics.dispose();
@@ -149,14 +161,41 @@ export class Game extends GameScene {
   }
 
   restart() {
-    if (this.disposed || this.traveling) return;
+    if (this.disposed || this.traveling || this.pendingStart) return;
     this.hooks.debugger?.reset();
     this.clearInput();
     this.speed = this.project.speed;
     this.score = this.time = this.velocityY = this.jumpHeight = 0;
     this.resetTransforms();
     for (const driver of this.ragdolls.values()) driver.reset();
-    this.physics.reset();
+    // The first deferred build already includes the reset pose. On
+    // subsequent restarts reuse the shapes and rebuild only simulation state.
+    this.physics.beginReset();
+    if(this.physics.preparing) {
+      this.pendingStart=true;
+      this.setup={slices:0,longestMs:0};
+      this.hooks.physicsProgress?.(0);
+      return;
+    }
+    this.finishRestart();
+  }
+
+  /** Advance a mounted setup without exposing a partial world to game code. */
+  preparePhysics() {
+    if(!this.pendingStart)return true;
+    const start=performance.now();
+    const ready=this.physics.prepare(this.frameBudget?.milliseconds ?? 2);
+    this.setup!.slices++;
+    this.setup!.longestMs=Math.max(this.setup!.longestMs,performance.now()-start);
+    this.hooks.physicsProgress?.(this.physics.progress);
+    if(ready && !this.disposed) {
+      this.pendingStart=false;
+      this.finishRestart();
+    }
+    return ready;
+  }
+
+  private finishRestart() {
     this.navigation.reset();
     // The start hooks can relocate the player or camera. In an incremental
     // world, spend the first activation budget only at the final spawn.
@@ -187,12 +226,13 @@ export class Game extends GameScene {
   }
 
   jump() {
+    if(this.pendingStart || this.disposed)return;
     if (this.physics.active) return this.physics.jump();
     if (this.jumpHeight === 0) this.velocityY = 5;
   }
 
   step(seconds: number) {
-    if (this.disposed || this.traveling) return;
+    if (this.disposed || this.traveling || this.pendingStart) return;
     if (this.hooks.debugger?.blocked) {
       if(this.activating)this.updateWorld();
       else this.drainUnloadedMeshes();
@@ -215,7 +255,7 @@ export class Game extends GameScene {
     this.updateMotion(this.time);
     if (dt>0 && this.hooks.motionEvent) for (const event of this.motionEvents()) {
       this.hooks.motionEvent(this,event);
-      if (this.disposed) return;
+      if (this.disposed || this.pendingStart) return;
     }
     const player = this.player;
     let vx = 0, vz = 0;
@@ -238,7 +278,7 @@ export class Game extends GameScene {
           this.move(vx * dt / steps, vz * dt / steps);
           // Check intermediate positions too, so long frames cannot skip pickups.
           if (i + 1 < steps) this.collectPickups();
-          if (this.disposed) return;
+          if (this.disposed || this.pendingStart) return;
         }
         this.velocityY -= 12 * dt;
         this.jumpHeight = Math.max(0, this.jumpHeight + this.velocityY * dt);
@@ -252,7 +292,7 @@ export class Game extends GameScene {
       this.physics.step(dt, vx, vz, () => this.collectPickups());
       if(this.hooks.frameTiming)this.physicsMs=performance.now()-start;
     }
-    if (this.disposed) return;
+    if (this.disposed || this.pendingStart) return;
     for (const item of this.pickups) {
       const object = this.objects.get(item.id)!;
       if (!object.visible || item.body) continue;
@@ -260,9 +300,10 @@ export class Game extends GameScene {
       object.position.y = item.position[1] + Math.sin(this.time * 3 + item.position[0]) * 0.09;
     }
     this.collectPickups();
-    if (!this.disposed) this.hooks.update?.(this, dt);
-    if (!this.disposed) this.graph.update?.(this, dt);
-    if (!this.disposed) {
+    if (this.disposed || this.pendingStart) return;
+    this.hooks.update?.(this, dt);
+    if (!this.disposed && !this.pendingStart) this.graph.update?.(this, dt);
+    if (!this.disposed && !this.pendingStart) {
       this.updateEffects(this.time);
       this.recordRagdolls();
     }
@@ -284,12 +325,14 @@ export class Game extends GameScene {
         object.visible = false;
         this.score++;
         this.hooks.collect?.(this, item);
-        if (!this.disposed) this.graph.collect?.(this, item);
-        if (!this.disposed && this.won) {
+        if (this.disposed || this.pendingStart) return;
+        this.graph.collect?.(this, item);
+        if (this.disposed || this.pendingStart) return;
+        if (this.won) {
           this.hooks.win?.(this);
-          if (!this.disposed) this.graph.win?.(this);
+          if (!this.disposed && !this.pendingStart) this.graph.win?.(this);
         }
-        if (this.disposed) return;
+        if (this.disposed || this.pendingStart) return;
       }
     }
   }
@@ -311,7 +354,7 @@ export class Game extends GameScene {
 
 /** Start a keyboard-controlled game on an existing canvas. Call dispose on unmount. */
 export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks: GameHooks = {}) {
-  const game = new Game(project, hooks, !!project.worldCells && project.streaming?.incremental!==false);
+  const game = new Game(project, hooks, !!project.worldCells && project.streaming?.incremental!==false,true);
   let renderer: ReturnType<typeof createRenderer>;
   let observer: ResizeObserver | undefined;
   let disposed = false;
@@ -349,9 +392,46 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
   const clear = () => game.clearInput();
   let frame: number | undefined;
   let last: number | undefined;
-  function tick(now: number) {
-    if (disposed) return;
+  let physicsTimer:ReturnType<typeof setTimeout>|undefined;
+  let startup:{resolve:(started:boolean)=>void;reject:(error:unknown)=>void}|undefined;
+  const budget=game.frameBudget;
+  function schedulePlay() {
+    // A complete opening view still waits for required scenery. Explicit
+    // waits are independent of the adaptive background budget.
+    if(!game.activating && project.streaming && game.worldStats.pending) {
+      void game.worldReady().then(()=>{if(!disposed)frame=requestAnimationFrame(tick);});
+    } else frame=requestAnimationFrame(tick);
+  }
+  // ZIPP timers yield between slices, including while the first animation
+  // frame is waiting. Avoid introducing one display interval per small job.
+  function prepare() {
+    physicsTimer=undefined;
+    if(disposed || game.disposed)return dispose();
     try {
+      if(!game.preparePhysics()) {
+        if(!disposed)physicsTimer=setTimeout(prepare,0);
+        return;
+      }
+      if(disposed || game.disposed)return dispose();
+      startup?.resolve(true);
+      startup=undefined;
+      schedulePlay();
+    } catch(error) {
+      const initial=startup;
+      startup=undefined;
+      dispose();
+      if(initial)initial.reject(error);
+      else throw error;
+    }
+  }
+  function tick(now: number) {
+    if (disposed || game.disposed) return dispose();
+    try {
+      if(game.preparingPhysics) {
+        last=undefined;
+        prepare();
+        return;
+      }
       // Keep the loading view (or previous frame on a cold restart) until
       // there is at least one complete scenery cell. Do not consume input
       // or advance the clock while the first usable view is being built.
@@ -365,18 +445,28 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
       if(last!==undefined && resolution.update(now-last))applyResolution();
       const trace=hooks.frameTiming;
       const interval=last===undefined ? 0 : now-last;
-      const begin=trace ? performance.now() : 0;
+      const begin=trace || budget ? performance.now() : 0;
+      budget?.begin(begin,interval);
       game.physicsMs=0;
       game.physics.setGPUCloth((renderer as {softnBackend?:string}).softnBackend==='webgpu');
       game.step(last === undefined ? 0 : (now - last) / 1000);
       if (game.disposed) return dispose();
       last = now;
-      const updated=trace ? performance.now() : 0;
-      renderGameFrame(renderer, game.scene, game.camera);
+      if(game.preparingPhysics) {
+        budget?.finish(begin,performance.now());
+        last=undefined;
+        frame=requestAnimationFrame(tick);
+        return;
+      }
+      const updated=trace || budget ? performance.now() : 0;
+      renderGameFrame(renderer,game.scene,game.camera,budget?.predict);
+      const end=trace || budget ? performance.now() : 0;
+      budget?.finish(updated,end);
       const host=renderer as {softnBackend?:'webgpu'|'webgl2';softnFallback?:string;softnVisibility?:FrameTiming['visibility']};
       if(trace && interval>0)trace({interval,update:updated-begin,physics:game.physicsMs,
         renderer:host.softnBackend ?? 'webgl2',fallback:host.softnFallback,visibility:host.softnVisibility,
-        submit:performance.now()-updated,scale:resolution.scale,quality:quality(),
+        submit:end-updated,scale:resolution.scale,quality:quality(),
+        budgetMs:budget?.milliseconds,physicsPreparation:game.physicsPreparation,
         landscape:game.landscapeStats, animation:game.animationStats,
         ...game.instanceStats, particles:game.particleCount, gpuCloth:game.physics.gpuClothCount,
         spatial:game.physics.spatialStats(), world:game.worldStats,
@@ -392,6 +482,9 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
     if (disposed) return;
     disposed = true;
     if (frame !== undefined) cancelAnimationFrame(frame);
+    if(physicsTimer!==undefined)clearTimeout(physicsTimer);
+    startup?.resolve(false);
+    startup=undefined;
     observer?.disconnect();
     window.removeEventListener('resize', resize);
     window.removeEventListener('keydown', down);
@@ -400,6 +493,7 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
     game.dispose();
     if (renderer) disposeGameRenderer(renderer);
   }
+  let ready:Promise<boolean>;
   try {
     renderer = createRenderer(canvas,!!(project.bloom || project.lens || project.occlusion));
     if(!project.renderScale && (renderer as {softnSoftware?:boolean}).softnSoftware)resolution.scale=.75;
@@ -412,14 +506,16 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
     window.addEventListener('blur', clear);
-    // Incremental sessions make progress on animation frames. An explicit
-    // request for a complete opening view keeps the blocking startup path.
-    if (!game.activating && project.streaming && game.worldStats.pending) {
-      void game.worldReady().then(()=>{if(!disposed)frame=requestAnimationFrame(tick);});
-    } else frame = requestAnimationFrame(tick);
+    if(game.preparingPhysics) {
+      ready=new Promise<boolean>((resolve,reject)=>{startup={resolve,reject};});
+      physicsTimer=setTimeout(prepare,0);
+    } else {
+      ready=Promise.resolve(!game.disposed);
+      schedulePlay();
+    }
   } catch (error) {
     dispose();
     throw error;
   }
-  return { game, dispose, get renderScale(){return resolution.scale;} };
+  return { game, dispose, ready, get renderScale(){return resolution.scale;} };
 }

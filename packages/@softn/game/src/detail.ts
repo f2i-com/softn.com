@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { FrameBudget } from './frame-budget';
 import type { GameNode } from './project';
 import { MeshCluster } from './mesh-cluster';
 
@@ -55,7 +56,7 @@ export class DetailLevels {
   private readonly queue=new Map<Detail,Job>();
   private timer?:ReturnType<typeof setTimeout>;
   private frame=0;
-  constructor(private bias:number) {}
+  constructor(private bias:number,private budget?:FrameBudget) {}
 
   get pending(){return this.queue.size;}
 
@@ -121,7 +122,7 @@ export class DetailLevels {
       this.queue.delete(item);
     } else {
       try {
-        const deadline=performance.now()+2;
+        const deadline=performance.now()+(this.budget?.milliseconds ?? 2);
         const cluster=job.cluster??=new MeshCluster(item.source,job.level);
         // A second limit keeps the slice bounded on coarse clocks.
         for(let i=0;i<32;i++) {
@@ -139,7 +140,9 @@ export class DetailLevels {
         this.queue.delete(item);
       }
     }
-    this.schedule();
+    // Under load, let the next rendered frame request the next slice.
+    // A fast scene can continue using spare time between presentations.
+    if(!this.budget || this.budget.milliseconds>=2)this.schedule();
   };
 
   begin(scene:THREE.Scene,camera:THREE.Camera) {

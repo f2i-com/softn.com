@@ -654,6 +654,29 @@ Short keyboard and touch presses reach the next update even when released betwee
 
 If physics dominates, inspect the number of moving bodies and constraint iterations. **Scene settings → Physics → Physics tick rate** controls the fixed timestep. The default is 120 Hz, up to 12 steps per frame. Stunt Lab selects `physics.tickRate: 60` and three joint passes, halving the tick count for the same elapsed time. A larger step can change impacts and joint motion. Keep 120 Hz for stiff springs, fast collisions or precision-sensitive rigs. If update time stays low while frame time is high, compare Full and 50% resolution, then try fewer reflection planes or lighter lens effects. See the [benchmark guide](./bench/README.md) for browser and solver measurements and commands.
 
+### Scheduling background work
+
+**Scene settings → Environment → Adaptive frame budget** is on by default. Mounted games watch frame intervals and CPU time spent updating and submitting frames, even with F3 closed. They aim for 60 FPS, reducing the allowance for background tasks from 2 ms to as little as 0.35 ms on slow frames. The allowance rises gradually after healthy frames. This also works with a fixed render resolution. The physics tick rate, movement and collision rules stay the same.
+
+Cleanup and cell loading share a deadline. A required job can always advance, and the opening area gets at least 1.35 ms of scheduling allowance. During sustained load, the player checks for speculative work at least once every four frames. It also shortens background mesh simplification tasks. Time targets can be exceeded by an individual operation. F3 and `frameTiming` show the current allowance (`budgetMs`). Set `project.adaptiveBudget = false` to use the fixed scheduling limits.
+
+### Preparing physics
+
+**Scene settings → Physics → Asynchronous physics setup** is enabled by default. With at least 12 rigid bodies or any soft body, Play, exports, `mountGame` and React prepare the simulation in short tasks at startup and on restart. Tasks set up collision shapes, spatial trees, soft bodies, joints and vehicles. Scripts start after preparation, with the game clock at zero. F3 reports how many tasks ran and the longest slice. A slice targets at most 2 ms and can overrun.
+
+Use `hooks.physicsProgress` for approximate progress from 0 to 1. The initial `session.ready` promise resolves to true after the start hooks run, resolves to false on early disposal and rejects on a deferred startup error. Synchronous errors can still throw from `mountGame`. Use `game.preparingPhysics` during a restart and `game.physicsPreparation` for the latest timing. Waiting for all scenery is separate.
+
+```ts
+const session = mountGame(canvas, project, {
+  physicsProgress: value => showLoading(Math.round(value * 100))
+})
+if (await session.ready) {
+  await session.game.worldReady()
+}
+```
+
+For synchronous setup set `project.asyncPhysics = false`. Manually stepped `new Game(project)` sessions always prepare synchronously.
+
 ### Streaming a world
 
 In **Scene settings → Environment**, enable **World streaming** and choose a cell width from 4 to 512 world units. The world is divided along X and Z. The radius is a count of neighbours in each direction. With a radius of two, the game requests up to a 5 × 5 square of nonempty cells, nearest first, with up to four concurrent reads. A one-cell retention margin avoids repeatedly loading the same area at a boundary. Set **Stream around** to Camera or Player. If there is no player, the camera supplies the location.
@@ -719,7 +742,9 @@ Use `game.worldStats` or `frameTiming({world})` to read high, medium and low cou
 
 **Scene settings → Environment → GPU instancing** is on by default. Studio Play, exports, `mountGame` and React batch compatible groups of four or more opaque boxes, cylinders, cones or spheres with matching roughness and metalness. Each instance retains its transform, colour, visibility, scripts and physics. Groups are split along the longest axis of the original layout into batches of at most 64 instances for culling. A batch draws once per applicable pass. Shadows and reflections can require multiple passes.
 
-In ZIPP, batches reuse vertex and index buffers for the same primitive and detail level. The scene pool holds at most ten geometries across cell unloads and restarts. Each batch keeps its own colours and transforms. Modified geometry bypasses the pool.
+In ZIPP, batches reuse vertex and index buffers for the same primitive and detail level. The scene pool holds at most ten geometries across cell unloads and restarts. Each live batch keeps its own colours and transforms. Modified geometry bypasses the pool.
+
+With **Incremental unloading** enabled, a ZIPP WebGPU scene can retain up to 32 idle instance batches (at most 152 KiB of matrix and colour data). A matching geometry, detail level and capacity can reuse these buffers when another cell appears. Each new owner writes its transforms and colours, resets bounds and replaces picking references. Switching to WebGL 2 or closing the scene releases idle batches. F3 and `game.instanceStats` show the number of reuses since startup (`reusedBatches`) and current idle count (`pooledBatches`).
 
 **GPU visibility culling** is enabled by default in ZIPP WebGPU. For eligible opaque batches of at least 32 instances, a compute pass tests each bounding sphere against the main camera frustum. The GPU compacts visible transforms and colours and issues an indirect draw. This also covers Studio vegetation with wind. F3 and `frameTiming` report the number tested (`visibility.instances`) without reading visible counts back from the GPU.
 

@@ -1,3 +1,4 @@
+import { FrameBudget } from './frame-budget';
 import { TerrainStream } from './terrain-stream';
 import { WeatherSystem, type WeatherSettings, type WeatherPreset } from './weather';
 import { AnimationLOD } from './animation-lod';
@@ -127,7 +128,7 @@ const cullers = new WeakMap<THREE.Scene, OcclusionCuller>();
 
 /** Render opaque scene colour once for all screen-space materials. The ZIPP
  * bridge performs this inside the native renderer, without a pixel transfer. */
-export function renderGameFrame(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+export function renderGameFrame(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, prepareStreamed=true) {
   const batches=instanceBatches.get(scene), detail=levels.get(scene);
   const culler=cullers.get(scene);
   if(!batches && !detail && !culler)return draw(renderer,scene,camera);
@@ -139,7 +140,8 @@ export function renderGameFrame(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     else if(culler)culler.stats.occluders=culler.stats.occluded=0;
     unbatched=scene.children;
     detail?.begin(scene,camera);
-    batches?.begin(scene,detail,(renderer as {softnBackend?:string}).softnBackend==='webgpu');
+    const webgpu=(renderer as {softnBackend?:string}).softnBackend==='webgpu';
+    batches?.begin(scene,detail,webgpu,webgpu && prepareStreamed);
     draw(renderer,scene,camera);
   } finally {
     batches?.end(scene,unbatched);
@@ -237,9 +239,11 @@ export class GameScene {
   private stream?: WorldStream;
   private retired?: MeshDisposals;
   private anchor?: THREE.Object3D;
+  readonly frameBudget?:FrameBudget;
 
   constructor(project: GameProject, private readonly onChange?: () => void, private readonly playMode = false,
-    private readonly loadWorldCell?:WorldLoader) {
+    private readonly loadWorldCell?:WorldLoader, adaptive=false) {
+    if(adaptive)this.frameBudget=new FrameBudget();
     const key = this.sun;
     key.position.set(-6, 10, 5);
     key.castShadow = true;
@@ -308,7 +312,7 @@ export class GameScene {
       if (plan || batches.active) instanceBatches.set(this.scene, batches);
     }
     if(this.playMode && (project.autoLOD ?? !!plan)) {
-      const detail=new DetailLevels(project.lodBias ?? 1);
+      const detail=new DetailLevels(project.lodBias ?? 1,this.frameBudget);
       detail.add(project.nodes,this.objects);
       levels.set(this.scene,detail);
     }
@@ -320,9 +324,9 @@ export class GameScene {
       const player=project.nodes.find(n=>n.role==='player' && !n.hidden);
       this.anchor=project.streaming!.focus==='player' && player ? this.objects.get(player.id) : undefined;
       this.stream=new WorldStream(plan,nodes=>this.prepareCell(nodes),nodes=>this.detachCell(nodes),
-        nodes=>{validateProject({...createProject(),nodes});},this.loadWorldCell);
+        nodes=>{validateProject({...createProject(),nodes});},this.loadWorldCell,this.frameBudget);
       if(typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__ && project.worldCells)
-        this.scene.userData.softnUpcomingGeometry=()=>this.stream?.upcomingGeometry();
+        this.scene.userData.softnUpcomingGeometry=()=>this.frameBudget?.predict===false ? undefined : this.stream?.upcomingGeometry();
     }
     for (const node of project.nodes) {
       if (node.ragdoll) this.ragdolls.set(node.id,new SkinDriver(node,next,this.objects));
@@ -350,7 +354,7 @@ export class GameScene {
         // Cheap shared primitives can be built in larger runs. Return to
         // play after roughly 2 ms even when individual meshes are expensive.
         const end=Math.min(nodes.length,limit);
-        const deadline=limit===Infinity ? Infinity : performance.now()+2;
+        const deadline=limit===Infinity ? Infinity : Math.min(performance.now()+2,this.frameBudget?.deadline ?? Infinity);
         while(parts.length<end) {
           const object=instantiate(nodes[parts.length],this.onChange,this.primitives);
           parts.push(object);
@@ -422,16 +426,17 @@ export class GameScene {
   updateWorld(previewCamera?:THREE.Camera) {
     this.landscape.update(previewCamera ?? this.camera,this.effectTime,this.climate.wind);
     if(!this.stream)return;
-    this.retired?.drain();
+    this.frameBudget?.openWorld(performance.now(),this.stream.activating);
+    this.retired?.drain(false,this.frameBudget?.deadline);
     const focus=this.anchor ?? this.camera;
     this.stream.update(focus.position.x,focus.position.z);
     if(typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__)
-      this.scene.userData.softnUpcomingModel=this.stream.upcomingModel();
+      this.scene.userData.softnUpcomingModel=this.frameBudget?.predict===false ? undefined : this.stream.upcomingModel();
   }
 
   protected beginWorldActivation() { this.stream?.beginActivation(); }
   get activating() { return this.stream?.activating ?? false; }
-  protected drainUnloadedMeshes() { this.retired?.drain(); }
+  protected drainUnloadedMeshes() { this.retired?.drain(false,this.frameBudget?.deadline); }
   worldReady() { return this.stream?.ready() ?? Promise.resolve(); }
   retryWorld() { this.stream?.retry(); this.updateWorld(); }
 

@@ -335,10 +335,17 @@ test('simulate the two Silk Sky banners on WebGPU while scoring on the CPU',asyn
   await click(page,'Project menu');
   await click(page,'Load Silk Sky');
   await expect(page.getByRole('button',{name:'Project menu'})).toContainText('Silk Sky');
+  await click(page,'Scene settings');
+  await page.locator('summary').filter({hasText:/^Physics$/}).click();
+  const setup=page.getByLabel('Asynchronous physics setup');
+  await expect(setup).toBeChecked();
+  await setup.uncheck();
+  await setup.check();
   await click(page,'Play');
   await expect.poll(()=>textIn(page,'#message'),{timeout:45000}).toContain('jade bell');
   await page.keyboard.press('F3');
   await stats(page).toMatch(/WebGPU[\s\S]*2 cloth meshes/);
+  await stats(page).toMatch(/Physics setup [1-9]\d* slices?/);
   await page.keyboard.down('a');
   try {await expect.poll(()=>textIn(page,'#score'),{timeout:35000}).toContain('1 / 3');}
   finally {await page.keyboard.up('a');}
@@ -422,6 +429,66 @@ test('ZIPP uploads a detached cell mesh before WebGPU binds it to a visible draw
   await expect.poll(()=>total('bound')).toBeGreaterThan(0);
   expect(await total('written')).toBe(1);
   await expect(page.locator('.engine b')).toHaveText('WebGPU');
+});
+
+test('WebGPU reuses both instance vertex buffers between distant streamed cells',async({page})=>{
+  test.skip(!force,'Requires WebGPU.');
+  const project={...createProject('Batch handoff'),streaming:{cellSize:10,radius:1},
+    autoLOD:false,occlusionCulling:false,sharePrimitives:true,gpuCulling:false,
+    camera:{position:[2,0,6],target:[2,0,1],orthoHeight:4},
+    nodes:[0,50].flatMap(x=>Array.from({length:32},(_,i)=>makeNode('box','box-'+x+'-'+i,{
+      position:[x+.5+(i%8)*.45,Math.floor(i/8)-1.5,1],color:x?'#22ee44':'#ff3300',
+    }))),
+    code:`export function update(game) {
+      if(game.keys.has('d'))game.camera.position.x=52;
+      if(game.keys.has('a'))game.camera.position.x=2;
+      const right=game.camera.position.x>10;
+      const obj=game.objects.get(right?'box-50-0':'box-0-0');
+      if(obj)obj.position.y=Math.sin(game.time)*.25;
+      document.getElementById('message').textContent=obj?(right?'East':'West'):'Travelling';
+    }`};
+  await click(page,'Project menu');
+  const chooser=page.waitForEvent('filechooser');
+  await click(page,'Open project');
+  await (await chooser).setFiles({name:'handoff.game.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
+  await expect(page.getByRole('button',{name:'Project menu'})).toContainText(project.name);
+  await click(page,'Play');
+  const message=()=>expect.poll(()=>textIn(page,'#message'),{timeout:30000});
+  await message().toBe('West');
+  await expect(page.locator('.engine b')).toHaveText('WebGPU');
+  // Dense batches use matrix vertex streams. Disable GPU compaction so
+  // we observe the two persistent inputs. Only the matrix and RGB
+  // streams have these byte lengths. Observe actual buffer identities over
+  // three separate visits, independently of the SDK's reuse counter.
+  const probes=await Promise.all(page.workers().map(worker=>worker.evaluateHandle(()=>{
+    if(typeof GPURenderPassEncoder==='undefined')return;
+    const transforms=new Set<GPUBuffer>(),colours=new Set<GPUBuffer>();
+    const bind=GPURenderPassEncoder.prototype.setVertexBuffer;
+    let draws=0;
+    GPURenderPassEncoder.prototype.setVertexBuffer=function(...args){
+      const buffer=args[1];
+      if(buffer?.size===32*64){transforms.add(buffer);draws++;}
+      if(buffer?.size===32*12)colours.add(buffer);
+      return bind.apply(this,args);
+    };
+    return ()=>[transforms.size,colours.size,draws];
+  }).catch(()=>undefined)));
+  const read=async()=>(await Promise.all(probes.map(p=>p?.evaluate(fn=>fn?.())))).find(row=>row?.[0]);
+  // Main and shadow passes can each have their own buffers. Record the
+  // complete working set and fail on any additional allocation after travel.
+  await expect.poll(async()=>(await read())?.[2] ?? 0).toBeGreaterThanOrEqual(6);
+  const initial=(await read())!.slice(0,2);
+  expect(initial[0]).toBeGreaterThan(0);
+  expect(initial[1]).toBeGreaterThan(0);
+  await page.keyboard.press('F3');
+  for(const [key,place] of [['d','East'],['a','West']]){
+    await page.keyboard.press(key);
+    await message().toBe(place);
+    const before=(await read())![2];
+    await expect.poll(async()=>(await read())?.[2]).toBeGreaterThan(before);
+    expect((await read())?.slice(0,2)).toEqual(initial);
+  }
+  await stats(page).toMatch(/background budget[\s\S]*2 batches reused/);
 });
 
 test('ZIPP keeps instance colours and transforms across a WebGPU visibility boundary',async({page})=>{

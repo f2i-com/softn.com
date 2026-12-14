@@ -1,3 +1,4 @@
+import type { FrameBudget } from './frame-budget';
 import type { GameNode, GameProject } from './project';
 
 export interface StreamingSettings {
@@ -260,7 +261,7 @@ export class WorldStream {
   private waiting:Array<()=>void>=[];
   constructor(private plan:ReturnType<typeof splitWorld>,
     private prepare:(nodes:GameNode[])=>CellStage, private leave:(nodes:GameNode[])=>void,
-    private validate:(nodes:GameNode[])=>void, private loader?:WorldLoader) {
+    private validate:(nodes:GameNode[])=>void, private loader?:WorldLoader, private budget?:FrameBudget) {
     this.stats={cells:plan.cells.size,loaded:0,objects:0,pending:0,errors:0,cacheHits:0,cachedCells:0,cachedObjects:0};
     if(!loader && plan.core.worldCells && plan.core.streaming?.cache!==false)this.cache=new CellCache(this.stats);
   }
@@ -324,6 +325,7 @@ export class WorldStream {
       this.cancelStale();
     }
     if(!this.wanted.size)this.starting=false;
+    if(!this.wanted.size && !this.waiting.length && this.budget?.predict===false)return;
     if(this.wanted.size || this.ahead.size || this.waiting.length)this.pump(initial);
     else this.cache?.warm(this.prepareReturn);
   }
@@ -393,7 +395,7 @@ export class WorldStream {
     const drain=this.waiting.length>0;
     const jobs=(this.wanted.size || drain) ? this.wanted : this.ahead;
     const activating=!drain && this.activating;
-    const deadline=activating ? performance.now()+2 : 0;
+    const deadline=activating ? Math.min(performance.now()+2,this.budget?.deadline ?? Infinity) : 0;
     const before=this.stats.objects, loaded=this.active.size;
     let steps=0;
     for(const key of jobs) {
@@ -428,7 +430,7 @@ export class WorldStream {
     this.stats.pending=this.wanted.size;
     if(!this.stats.pending)this.starting=false;
     if(!this.stats.pending)for(const done of this.waiting.splice(0))done();
-    if(!drain && jobs===this.ahead)this.cache?.warm(this.prepareReturn);
+    if(!drain && jobs===this.ahead && this.budget?.predict!==false)this.cache?.warm(this.prepareReturn);
   }
 
   private checkIndex(key:string,nodes:GameNode[]) {

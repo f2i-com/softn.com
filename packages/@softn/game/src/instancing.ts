@@ -5,18 +5,25 @@ import type { DetailLevels } from './detail';
 
 declare const __SOFTN_GAME_GUEST__: boolean;
 type Primitive = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+type Instances = THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
 
 export interface InstanceStats {
   /** Visible primitives submitted in batches, before camera and shadow culling. */
   instances: number;
   /** Nonempty instanced draws in a single pass, before culling. */
   batches: number;
+  /** Streamed batches that reused a matrix and colour allocation since scene startup. */
+  reusedBatches?: number;
+  /** Detached WebGPU batches available to other cells in this scene. */
+  pooledBatches?: number;
 }
 
 // Keep batches local so a large world can still cull distant groups and
 // moving a single object never streams an entire forest across the VM.
 const minBatch = 4;
 const maxBatch = 64;
+// At most 32 x 64 instances x 76 bytes = 152 KiB of idle transforms and RGB.
+const maxIdle = 32;
 
 function unmodified(g: THREE.BufferGeometry) {
   return (g.attributes.position as THREE.BufferAttribute)?.version === 0 &&
@@ -55,6 +62,15 @@ function unitPrimitive(kind: string, g: THREE.BufferGeometry) {
 // Colours, transforms, bounds and materials belong to the individual draws.
 class PrimitiveBuffers {
   private readonly copies = new Map<string, THREE.BufferGeometry>();
+  readonly idle:Instances[]=[];
+  private webgpu=false;
+
+  constructor(private stats:InstanceStats) {}
+
+  setBackend(webgpu:boolean) {
+    if(!webgpu && this.webgpu)this.flush();
+    this.webgpu=webgpu;
+  }
 
   acquire(source: THREE.BufferGeometry, level: number) {
     const key = source.type + '/' + level;
@@ -68,14 +84,54 @@ class PrimitiveBuffers {
     return geometry;
   }
 
+  // A worker-side allocation belongs to the mirrored InstancedMesh. Preserve
+  // that identity, its two attributes and its material together. Matching the
+  // geometry and capacity also keeps the compiled WebGPU draw compatible.
+  take(geometry:THREE.BufferGeometry,capacity:number) {
+    for(let i=this.idle.length-1;i>=0;i--) {
+      const mesh=this.idle[i];
+      if(mesh.geometry!==geometry || mesh.instanceMatrix.count!==capacity)continue;
+      this.idle.splice(i,1);
+      this.stats.pooledBatches=this.idle.length;
+      this.stats.reusedBatches=(this.stats.reusedBatches ?? 0)+1;
+      return mesh;
+    }
+  }
+
+  park(mesh:Instances,retired:MeshDisposals) {
+    if(!this.webgpu || !mesh.instanceColor || mesh.parent)return false;
+    mesh.visible=false;
+    mesh.count=0;
+    mesh.boundingBox=mesh.boundingSphere=null;
+    if(this.idle.length===maxIdle) {
+      const evicted=this.idle.shift()!;
+      if(!retired.defer(evicted,true)){
+        evicted.dispose();
+        evicted.material.dispose();
+      }
+    }
+    this.stats.pooledBatches=this.idle.push(mesh);
+    return true;
+  }
+
+  private flush() {
+    for(const mesh of this.idle) {
+      mesh.dispose();
+      mesh.material.dispose();
+    }
+    this.idle.length=0;
+    if(this.stats.pooledBatches)this.stats.pooledBatches=0;
+  }
+
   dispose() {
+    this.flush();
     for (const geometry of this.copies.values()) geometry.dispose();
     this.copies.clear();
   }
 }
 
 class Batch {
-  readonly mesh: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  readonly mesh: Instances;
   readonly streamed: boolean;
   private readonly capacity: number;
   private readonly previous: number[];
@@ -86,22 +142,35 @@ class Batch {
   private readonly variants:Batch[]=[];
 
   constructor(source: Primitive, size: number, private live:Set<Batch>,
-    private buffers?: PrimitiveBuffers, level=0) {
+    private buffers?: PrimitiveBuffers, level=0, side:THREE.Side=THREE.DoubleSide) {
     this.streamed = !!buffers && source.userData.softnStreamed === true;
     // The WebGPU shader declares a matrix array sized for the allocation.
     // Reuse a small set of sizes while drawing only the occupied slots.
     this.capacity = this.streamed ? 2 ** Math.ceil(Math.log2(size)) : size;
     // A private copy avoids mutating every instance when a script deforms
     // the first primitive. The editable objects keep their own materials.
-    const material = new THREE.MeshStandardMaterial({
-      roughness: source.material.roughness, metalness: source.material.metalness, side: THREE.DoubleSide,
-    });
     const geometry = buffers?.acquire(source.geometry,level) ?? source.geometry.clone();
-    this.mesh = new THREE.InstancedMesh(geometry, material, this.capacity);
+    const reused=this.streamed ? buffers?.take(geometry,this.capacity) : undefined;
+    const { roughness, metalness }=source.material;
+    if(reused) {
+      this.mesh=reused;
+      const material=reused.material;
+      material.roughness=roughness;
+      material.metalness=metalness;
+      if(material.side!==side) {
+        material.side=side;
+        material.needsUpdate=true;
+      }
+    } else {
+      const material=new THREE.MeshStandardMaterial({roughness,metalness,side});
+      this.mesh=new THREE.InstancedMesh(geometry,material,this.capacity);
+    }
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     // Guest-only lookup for native raycast hits. Never serialised to the GPU.
     this.mesh.userData.softnInstanceSources = this.sources;
     this.mesh.matrixAutoUpdate = false;
+    // A new owner always rewrites its active slots, including those previously
+    // hidden by a smaller count. The native bridge sends the changed ranges.
     this.previous = new Array<number>(this.capacity * 13).fill(NaN);
     live.add(this);
   }
@@ -109,8 +178,7 @@ class Batch {
   forLevel(level:number, source:Primitive) {
     if (!level) return this;
     if (!this.variants[level]) {
-      const variant=new Batch(source,this.capacity,this.live,this.buffers,level);
-      variant.mesh.material.side=this.mesh.material.side;
+      const variant=new Batch(source,this.capacity,this.live,this.buffers,level,this.mesh.material.side);
       this.variants[level]=variant;
     }
     return this.variants[level];
@@ -174,6 +242,9 @@ class Batch {
     this.live.delete(this);
     for(const variant of this.variants)variant?.dispose(retired);
     this.sources.length = 0;
+    // Only incremental archive unloads supply a disposal queue. Synchronous
+    // modes, closed scenes and unsubmitted batches release normally.
+    if(retired && this.streamed && this.buffers?.park(this.mesh,retired))return;
     if(retired?.defer(this.mesh,!!this.buffers))return;
     this.mesh.dispose();
     if (!this.buffers) this.mesh.geometry.dispose();
@@ -219,7 +290,7 @@ export class InstanceBatches {
   private readonly members = new Map<THREE.Object3D, Member>();
   private readonly batches = new Set<Batch>();
   private readonly buffers = typeof __SOFTN_GAME_GUEST__ !== 'undefined' && __SOFTN_GAME_GUEST__
-    ? new PrimitiveBuffers() : undefined;
+    ? new PrimitiveBuffers(this.stats) : undefined;
   private culling=false;
   private readonly drawList: THREE.Object3D[] = [];
 
@@ -254,8 +325,8 @@ export class InstanceBatches {
       this.partition(group.slice(mid));
       return;
     }
-    const batch = new Batch(group[0], group.length,this.batches,this.buffers);
-    if(this.culling)batch.mesh.material.side=THREE.FrontSide;
+    const batch = new Batch(group[0], group.length,this.batches,this.buffers,0,
+      this.culling ? THREE.FrontSide : THREE.DoubleSide);
     for (const mesh of group) this.members.set(mesh, new Member(mesh, batch));
   }
 
@@ -282,7 +353,8 @@ export class InstanceBatches {
     }
   }
 
-  begin(scene: THREE.Scene, detail?:DetailLevels, prepareStreamed = false) {
+  begin(scene: THREE.Scene, detail?:DetailLevels, webgpu=false, prepareStreamed=webgpu) {
+    this.buffers?.setBackend(webgpu);
     const children = scene.children, list = this.drawList;
     list.length = 0;
     this.stats.instances = this.stats.batches = 0;
@@ -311,11 +383,15 @@ export class InstanceBatches {
       mesh.parent = scene;
       list.push(mesh);
     }
+    // Keep idle native identities out of the scene graph and raycasts. The
+    // guest bridge consults this list only during its periodic object sweep.
+    if(this.buffers?.idle.length)scene.userData.softnIdleBatches=this.buffers.idle;
     scene.children = list;
     return children;
   }
 
   end(scene: THREE.Scene, children: THREE.Object3D[]) {
+    if(this.buffers?.idle.length)delete scene.userData.softnIdleBatches;
     scene.children = children;
     for (const batch of this.batches) batch.mesh.parent = null;
     this.drawList.length = 0;

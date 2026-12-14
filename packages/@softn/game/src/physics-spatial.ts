@@ -101,7 +101,7 @@ export class SpatialNode {
 
 // Split centers along their longest dimension. A large floor or wall
 // expands its ancestors, but it never occupies thousands of grid cells.
-function build(leaves: SpatialNode[], parent?: SpatialNode): SpatialNode | undefined {
+function* build(leaves: SpatialNode[], parent?: SpatialNode): Generator<void, SpatialNode | undefined> {
   if (!leaves.length) return;
   if (leaves.length===1) {
     leaves[0].parent=parent;
@@ -119,8 +119,11 @@ function build(leaves: SpatialNode[], parent?: SpatialNode): SpatialNode | undef
   leaves.sort((a,b)=>a.body!.center[axis]-b.body!.center[axis] || compareOrder(a.body!,b.body!));
   const middle = leaves.length>>1, root = new SpatialNode();
   root.parent=parent;
-  root.left=build(leaves.slice(0,middle),root);
-  root.right=build(leaves.slice(middle),root);
+  // Yield between partitions during initial indexing. The two subtrees
+  // are private until the parent bounds have been combined.
+  if(leaves.length>=16)yield;
+  root.left=yield* build(leaves.slice(0,middle),root);
+  root.right=yield* build(leaves.slice(middle),root);
   root.combine();
   return root;
 }
@@ -152,10 +155,8 @@ function rayIntersects(n:SpatialNode,o:Vector3,d:Vector3,limit:number) {
 export class SpatialTree {
   private fixed?: SpatialNode;
   private moving?: SpatialNode;
-  private readonly leaves:SpatialNode[];
   private readonly work:SpatialNode[]=[];
   private readonly hits:Body[]=[];
-  private readonly fixedOrder:Body[]=[];
   private readonly movingOrder:Body[]=[];
   private readonly participants:Body[]=[];
   private readonly selected=new Set<Body>();
@@ -164,27 +165,36 @@ export class SpatialTree {
   private changes=0;
   private ticks=0;
 
-  constructor(bodies: Iterable<Body>,private readonly stats: SpatialStats,allowSparse=true) {
-    this.leaves=Array.from(bodies,(b,i)=>{
-      b.spatialOrder=b.spatialRank=i;
-      if (!b.moving) this.fixedOrder.push(b);
-      return b.spatialLeaf=new SpatialNode(b);
-    });
+  static *prepare(bodies:Iterable<Body>,stats:SpatialStats,allowSparse=true) {
+    const leaves:SpatialNode[]=[], fixedOrder:Body[]=[];
+    for(const b of bodies) {
+      b.spatialOrder=b.spatialRank=leaves.length;
+      if(!b.moving)fixedOrder.push(b);
+      leaves.push(b.spatialLeaf=new SpatialNode(b));
+      if(leaves.length%32===0)yield;
+    }
+    const tree=new SpatialTree(leaves,stats,allowSparse,fixedOrder);
+    yield* tree.rebuild();
+    return tree;
+  }
+
+  private constructor(private readonly leaves:SpatialNode[],private readonly stats: SpatialStats,
+    allowSparse:boolean,private readonly fixedOrder:Body[]) {
     // Sparse passes avoid walking a whole level per character. With many
     // movers a linear merge is cheaper than querying each one separately.
     this.sparse=allowSparse && this.fixedOrder.length>=32 &&
       (this.leaves.length-this.fixedOrder.length)*4<=this.leaves.length;
-    this.rebuild();
   }
 
-  private rebuild() {
+  private *rebuild() {
     const fixed:SpatialNode[]=[], moving:SpatialNode[]=[];
     for (const leaf of this.leaves) {
       leaf.fit(false,true);
       (leaf.body!.moving ? moving : fixed).push(leaf);
+      if((fixed.length+moving.length)%32===0)yield;
     }
-    this.fixed=build(fixed);
-    this.moving=build(moving);
+    this.fixed=yield* build(fixed);
+    this.moving=yield* build(moving);
     this.stats.nodes=this.leaves.length*2-Number(!!this.fixed)-Number(!!this.moving);
     this.stats.rebuilds++;
     this.ticks=this.changes=0;
@@ -193,7 +203,11 @@ export class SpatialTree {
   beginTick() {
     // Rebalance after sustained movement or teleports, never per solver
     // pass. Between rebuilds the ancestors remain conservative via refits.
-    if (++this.ticks>=120 && this.changes>=Math.max(8,this.leaves.length)) this.rebuild();
+    if (++this.ticks>=120 && this.changes>=Math.max(8,this.leaves.length)) {
+      // An active solver always sees a complete index for this tick.
+      const work=this.rebuild();
+      while(!work.next().done) { /* synchronous refit */ }
+    }
   }
 
   refit(b: Body, swept=false) {

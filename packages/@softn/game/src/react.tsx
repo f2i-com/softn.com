@@ -16,6 +16,7 @@ export function GameCanvas({ project, hooks, ...props }: GameCanvasProps) {
     const session = mountGame(ref.current!, project, {
       get session(){return latest.current?.session;},
       get loadWorldCell(){return latest.current?.loadWorldCell;},
+      get physicsProgress(){ return latest.current?.physicsProgress; },
       get frameTiming(){ return latest.current?.frameTiming; },
       get motionEvent(){ return latest.current?.motionEvent; },
       get debugger(){ return latest.current?.debugger; },
@@ -25,6 +26,7 @@ export function GameCanvas({ project, hooks, ...props }: GameCanvasProps) {
       contact: (game, contact) => latest.current?.contact?.(game, contact),
       win: game => latest.current?.win?.(game),
     });
+    void session.ready.catch(error=>console.error(error));
     return () => session.dispose();
   }, [project]);
   return <canvas {...props} ref={ref} />;

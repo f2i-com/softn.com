@@ -18,6 +18,9 @@ function WorldFields({ project, change }: PhysicsProps) {
   const update = (fields: PhysicsSettings, group?: string) =>
     change({ physics: { ...settings, ...fields } }, group);
   return <div className="fields">
+    <label className="field"><span>Asynchronous physics setup</span><input type="checkbox" checked={project.asyncPhysics!==false}
+      onChange={e=>change({asyncPhysics:e.target.checked})}/></label>
+    <p>Prepare large scenes and soft bodies in short tasks before play and on restart.</p>
     <label className="field"><span>Broad phase</span><select value={settings?.broadPhase ?? 'auto'}
       onChange={e=>update({broadPhase:e.target.value as PhysicsSettings['broadPhase']})}>
       <option value="auto">Automatic</option><option value="tree">Spatial tree</option>

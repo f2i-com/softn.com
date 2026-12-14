@@ -4,7 +4,7 @@ import type { Body } from './physics-body';
 import type { RestingBodies } from './physics-rest';
 import type { SpatialStats, SpatialTree } from './physics-spatial';
 import { clamp, type Collider } from './physics-collider';
-import { closedSoftMesh, ropeSides, type SoftBodySettings, type SoftBodyState } from './physics-soft';
+import { closedSoftMesh, ropeSides, softParticleCount, type SoftBodySettings, type SoftBodyState } from './physics-soft';
 import { sampleTerrainHeight } from './terrain';
 import { landscapeField, type LandscapeField } from './terrain-field';
 import { triangulate } from './modeling';
@@ -33,18 +33,7 @@ interface Link {
   strength: number;
 }
 
-function samples(mesh: PolygonMesh, rope: boolean) {
-  if (!rope) return mesh.vertices.map(v => new Vector3(...v));
-  const centers: Vector3[] = [];
-  for (let i = 0; i < mesh.vertices.length; i += ropeSides) {
-    const c = new Vector3();
-    for (let j = 0; j < ropeSides; j++) c.add(new Vector3(...mesh.vertices[i+j]));
-    centers.push(c.divideScalar(ropeSides));
-  }
-  return centers;
-}
-
-function constraints(mesh: PolygonMesh, points: Particle[], settings: SoftBodySettings) {
+function* constraints(mesh: PolygonMesh, points: Particle[], settings: SoftBodySettings, packed?:number[]) {
   const links: Link[] = [];
   const seen = new Set<number>();
   const adjacent = points.map(() => [] as number[]);
@@ -54,18 +43,27 @@ function constraints(mesh: PolygonMesh, points: Particle[], settings: SoftBodySe
     if (seen.has(key)) return;
     seen.add(key);
     const a = points[i], b = points[j];
-    if (strength) links.push({a,b,rest:a.position.distanceTo(b.position),strength});
+    if (strength) {
+      const rest=a.position.distanceTo(b.position);
+      links.push({a,b,rest,strength});
+      // The WebGPU solver needs indices. Keep them while available so
+      // switching to the device never rebuilds the whole link graph.
+      if(packed && links.length<=8192)packed.push(i,j,rest,strength);
+    }
     if (edge) { adjacent[i].push(j); adjacent[j].push(i); }
   };
   if (settings.mode === 'rope') {
     for (let i = 1; i < points.length; i++) {
       connect(i-1,i,stretch);
       if (i > 1) connect(i-2,i,bend);
+      if(i%64===0)yield;
     }
     return links;
   }
+  let count=0;
   for (const f of mesh.faces) {
     for (let i = 0; i < f.length; i++) connect(f[i], f[(i+1)%f.length], stretch, true);
+    if((count+=f.length)>=128) {count=0;yield;}
   }
   // Brace quads symmetrically. For larger polygons use triangulation to
   // avoid stretching across concave cutouts or building a quadratic graph.
@@ -78,15 +76,17 @@ function constraints(mesh: PolygonMesh, points: Particle[], settings: SoftBodySe
         connect(i,j,stretch*.75); connect(j,k,stretch*.75); connect(k,i,stretch*.75);
       }
     }
+    if((count+=f.length)>=256) {count=0;yield;}
   }
   // Resist folding across two edges. Limit high-valence fans at poles.
-  if (bend) adjacent.forEach((neighbors, i) => {
-    if (neighbors.length > 16) return;
+  if (bend) for(const [i,neighbors] of adjacent.entries()) {
+    if(i && i%32===0)yield;
+    if (neighbors.length > 16) continue;
     const directions = neighbors.map(j => points[j].position.clone().sub(points[i].position).normalize());
     for (let a = 1; a < neighbors.length; a++) for (let b = 0; b < a; b++) {
       if (directions[a].dot(directions[b]) < -.4) connect(neighbors[a],neighbors[b],bend);
     }
-  });
+  }
   return links;
 }
 
@@ -132,14 +132,14 @@ export class SoftBody {
   private nearby: Body[] = [];
   private readonly settings: SoftBodySettings;
   private readonly mesh: PolygonMesh;
-  private readonly rest: Vector3[];
-  private readonly triangles: number[];
+  private readonly rest: Vector3[]=[];
+  private readonly triangles: number[]=[];
   private readonly renderSlots: number[];
-  private readonly local: Vector3[];
-  private readonly normals: Vector3[];
-  private readonly tubeOffsets: Vector3[];
-  private readonly rings: Vector3[];
-  private readonly points: Particle[];
+  private readonly local: Vector3[]=[];
+  private readonly normals: Vector3[]=[];
+  private readonly tubeOffsets: Vector3[]=[];
+  private readonly rings: Vector3[]=[];
+  private readonly points: Particle[]=[];
   private readonly terrain: GameNode[];
   private readonly landscape?:LandscapeField;
   private readonly contacts = new Set<string | null>();
@@ -154,6 +154,8 @@ export class SoftBody {
   private pressure = 1;
   private initialVolume = 0;
   private links: Link[] = [];
+  private packedLinks?:number[];
+  private gpuLayout=false;
   private dirty = false;
   private gpu?: { colliders:Body[]; tick:number; pinned:Set<number>; impulses:Map<number,Vector3> };
 
@@ -164,22 +166,10 @@ export class SoftBody {
     this.radius = this.settings.radius ?? .035;
     this.passes = this.settings.iterations ?? 5;
     this.mesh = node.mesh!;
-    this.rest = samples(this.mesh, this.settings.mode === 'rope');
     const geometry = object instanceof Mesh ? object.geometry : undefined;
     const slots: number[] | undefined = geometry?.userData.softVertices;
-    this.triangles = slots && geometry.index
-      ? Array.from(geometry.index.array as ArrayLike<number>,i=>slots[i])
-      : this.mesh.faces.flatMap(f => triangulate(this.mesh.vertices,f).flat());
     this.renderSlots = slots ?? this.triangles;
-    this.local = this.rest.map(() => new Vector3());
-    this.tubeOffsets = this.settings.mode === 'rope' ? this.mesh.vertices.map((p,i)=>
-      new Vector3(...p).sub(this.rest[Math.floor(i/ropeSides)])) : [];
-    this.rings = this.tubeOffsets.map(()=>new Vector3());
-    this.normals = this.mesh.vertices.map(() => new Vector3());
-    this.points = this.rest.map(() => ({
-      position: new Vector3(), bind: new Vector3(), previous: new Vector3(), velocity: new Vector3(), gradient: new Vector3(),
-    }));
-    this.inverseMass = this.points.length / (this.settings.mass ?? 1);
+    this.inverseMass = softParticleCount(this.mesh,this.settings.mode) / (this.settings.mass ?? 1);
     this.closed = this.settings.mode === 'surface' && closedSoftMesh(this.mesh);
     this.terrain = project.nodes.filter(n => n.terrain);
     if(project.landscape) this.landscape=landscapeField(project.landscape);
@@ -187,7 +177,62 @@ export class SoftBody {
     this.object.frustumCulled = false;
   }
 
-  reset() {
+  /** Build topology once, in strips. Reset reuses the particle storage. */
+  private *topology() {
+    const {vertices,faces}=this.mesh;
+    const stride=this.settings.mode==='rope' ? ropeSides : 1;
+    for(let i=0;i<vertices.length;i+=stride) {
+      const point=new Vector3(...vertices[i]);
+      if(stride>1) {
+        for(let j=1;j<stride;j++)point.add(new Vector3(...vertices[i+j]));
+        point.divideScalar(stride);
+        for(let j=0;j<stride;j++) {
+          this.tubeOffsets.push(new Vector3(...vertices[i+j]).sub(point));
+          this.rings.push(new Vector3());
+        }
+      }
+      for(let j=0;j<stride;j++)this.normals.push(new Vector3());
+      this.rest.push(point);
+      this.local.push(new Vector3());
+      this.points.push({
+        position:new Vector3(),bind:new Vector3(),previous:new Vector3(),velocity:new Vector3(),gradient:new Vector3(),
+      });
+      if(this.points.length%32===0)yield;
+    }
+    const geometry=this.object instanceof Mesh ? this.object.geometry : undefined;
+    if(this.renderSlots!==this.triangles && geometry?.index) {
+      const indices=geometry.index.array;
+      for(let i=0;i<indices.length;i++) {
+        this.triangles.push(this.renderSlots[indices[i]]);
+        if(i%512===511)yield;
+      }
+    } else {
+      for(const [i,face] of faces.entries()) {
+        for(const [a,b,c] of triangulate(vertices,face))this.triangles.push(a,b,c);
+        if(i%32===31)yield;
+      }
+    }
+    const s=this.settings;
+    if(!s.gpu || s.mode!=='cloth' || s.twoWay || s.softCollision || s.selfCollision ||
+       this.landscape || this.terrain.length || this.triangles.length>12288 ||
+       this.renderSlots.length>4096 || !(this.object instanceof Mesh))return;
+    // Split UV seams can revisit high-valence vertices. Bound the device
+    // normal pass by the number of incident triangles, once per topology.
+    const degree=new Uint16Array(this.points.length);
+    for(let i=0;i<this.triangles.length;i++) {
+      degree[this.triangles[i]]++;
+      if(i%1024===1023)yield;
+    }
+    let work=0;
+    for(let i=0;i<this.renderSlots.length;i++) {
+      if((work+=degree[this.renderSlots[i]])>65536)return;
+      if(i%1024===1023)yield;
+    }
+    this.gpuLayout=true;
+  }
+
+  *reset() {
+    if(!this.points.length)yield* this.topology();
     this.gpu=undefined;
     delete this.object.userData.softnCloth;
     this.reactions.clear();
@@ -195,23 +240,27 @@ export class SoftBody {
     this.pressure = this.settings.pressure ?? 1;
     this.contacts.clear();
     this.object.updateWorldMatrix(true,false);
-    this.points.forEach((p,i) => {
+    for(const [i,p] of this.points.entries()) {
       p.position.copy(this.rest[i]).applyMatrix4(this.object.matrixWorld);
       p.bind.copy(p.position);
       p.velocity.set(0,0,0);
       p.anchor = undefined;
-    });
-    this.links = constraints(this.mesh,this.points,this.settings);
+      if(i%128===127)yield;
+    }
+    this.packedLinks=this.gpuLayout ? [] : undefined;
+    this.links = yield* constraints(this.mesh,this.points,this.settings,this.packedLinks);
+    if(this.links.length>8192)this.packedLinks=undefined;
     if (this.closed) this.initialVolume = this.volume(false);
+    let count=0;
     for (const pin of this.settings.pins ?? []) {
       const target = pin.target ? this.objects.get(pin.target)! : this.object;
       const particle = this.points[pin.index];
       const point = pin.offset ? new Vector3(...pin.offset) : target.worldToLocal(particle.position.clone());
       particle.anchor = {target,point};
       target.localToWorld(particle.position.copy(point));
+      if(++count%32===0)yield;
     }
-    this.dirty = true;
-    this.sync();
+    if(this.object instanceof Mesh)yield* this.writeMesh(this.object,true);
   }
 
   /** One immutable mesh description crosses the VM per restart. Subsequent
@@ -227,28 +276,22 @@ export class SoftBody {
       }
       return false;
     }
-    if(!s.gpu || s.mode!=='cloth' || s.twoWay || s.softCollision || s.selfCollision ||
-       this.landscape || this.terrain.length || this.links.length>8192 || this.triangles.length>12288 ||
-       this.renderSlots.length>4096 || !(this.object instanceof Mesh))return false;
-    // Highly split UV seams can repeatedly visit the same high-valence
-    // vertex. Keep normal generation bounded by actual incident triangles.
-    const degree=new Uint16Array(this.points.length);
-    for(const i of this.triangles)degree[i]++;
-    let work=0;
-    for(const i of this.renderSlots)if((work+=degree[i])>65536)return false;
+    if(!this.packedLinks || !s.gpu || s.twoWay || s.softCollision || s.selfCollision)return false;
     const colliders:Body[]=[];
     let parts=0;
     for(const b of bodies) if(!b.sensor && (b.layerBit & (s.mask ?? 255))) {
       if((parts+=b.parts.length)>8)return false;
       colliders.push(b);
     }
-    const index=new Map(this.points.map((p,i)=>[p,i]));
     const pinned=new Set<number>();
-    this.points.forEach((p,i)=>{if(p.anchor)pinned.add(i);});
+    const points:number[]=[];
+    this.points.forEach((p,i)=>{
+      if(p.anchor)pinned.add(i);
+      p.position.toArray(points,3*i);
+    });
     this.gpu={colliders,tick:0,pinned,impulses:new Map()};
     this.object.userData.softnCloth={topology:{
-      points:this.points.flatMap(p=>p.position.toArray()),
-      links:this.links.flatMap(e=>[index.get(e.a)!,index.get(e.b)!,e.rest,e.strength]),
+      points,links:this.packedLinks,
       triangles:this.triangles,slots:this.renderSlots,
     }};
     this.publish();
@@ -609,7 +652,7 @@ export class SoftBody {
 
   // Parallel transport the tube frame so each bend rotates a ring with the
   // centerline and retains the authored cross-section, including at verticals.
-  private tube() {
+  private *tube(sliced:boolean) {
     const {local,tubeOffsets,rings} = this;
     const tangent = new Vector3(1,0,0), next = new Vector3();
     const turn = new Quaternion(), frame = new Quaternion();
@@ -624,6 +667,7 @@ export class SoftBody {
         const k = i*ropeSides+j;
         rings[k].copy(tubeOffsets[k]).applyQuaternion(frame).add(local[i]);
       }
+      if(sliced && i%32===31)yield;
     }
     return rings;
   }
@@ -632,18 +676,31 @@ export class SoftBody {
   sync() {
     if (!this.dirty || !(this.object instanceof Mesh)) return;
     if(this.gpu){this.publish();return;}
+    // An active simulation always publishes a complete pose in one frame.
+    this.writeMesh(this.object,false).next();
+  }
+
+  private *writeMesh(object:Mesh,sliced:boolean) {
     this.dirty = false;
-    this.object.updateWorldMatrix(true,false);
-    const inverse = new Matrix4().copy(this.object.matrixWorld).invert();
-    this.local.forEach((v,i) => v.copy(this.points[i].position).applyMatrix4(inverse));
-    const vertices = this.settings.mode === 'rope' ? this.tube() : this.local;
+    object.updateWorldMatrix(true,false);
+    const inverse = new Matrix4().copy(object.matrixWorld).invert();
+    for(let i=0;i<this.local.length;i++) {
+      this.local[i].copy(this.points[i].position).applyMatrix4(inverse);
+      if(sliced && i%128===127)yield;
+    }
+    const vertices = this.settings.mode === 'rope' ? yield* this.tube(sliced) : this.local;
     const {triangles,normals,renderSlots} = this;
-    const geometry = this.object.geometry;
+    const geometry = object.geometry;
     const position = geometry.getAttribute('position'), normal = geometry.getAttribute('normal');
     if (!position || !normal || position.count !== renderSlots.length) return;
     // Accumulate area-weighted normals at the shared editable vertices
     // before scattering to projected UV seams (or expanded SDK buffers).
-    for (const n of normals) n.set(0,0,0);
+    this.bounds.makeEmpty();
+    for(let i=0;i<normals.length;i++) {
+      normals[i].set(0,0,0);
+      this.bounds.expandByPoint(vertices[i]);
+      if(sliced && i%256===255)yield;
+    }
     for (let i = 0; i < triangles.length; i += 3) {
       const a = triangles[i], b = triangles[i+1], c = triangles[i+2];
       const va=vertices[a], vb=vertices[b], vc=vertices[c];
@@ -654,16 +711,20 @@ export class SoftBody {
       na.x+=x; na.y+=y; na.z+=z;
       nb.x+=x; nb.y+=y; nb.z+=z;
       nc.x+=x; nc.y+=y; nc.z+=z;
+      if(sliced && i%384===381)yield;
     }
-    for (const n of normals) n.normalize();
+    for(let i=0;i<normals.length;i++) {
+      normals[i].normalize();
+      if(sliced && i%256===255)yield;
+    }
     for (let i = 0; i < renderSlots.length; i++) {
       const p = vertices[renderSlots[i]], n = normals[renderSlots[i]];
       position.setXYZ(i,p.x,p.y,p.z);
       normal.setXYZ(i,n.x,n.y,n.z);
+      if(sliced && i%128===127)yield;
     }
     position.needsUpdate = normal.needsUpdate = true;
     // Use the shared vertices, avoiding multiple visits to every UV seam.
-    this.bounds.setFromPoints(vertices);
     geometry.boundingSphere ??= new Sphere();
     this.bounds.getBoundingSphere(geometry.boundingSphere);
     geometry.boundingBox?.copy(this.bounds);

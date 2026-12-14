@@ -13,7 +13,13 @@ export function play(project: GameProject, script: GameHooks, breakpoints?: stri
     score.textContent = game.pickups.length ? '◆   ' + game.score + ' / ' + game.pickups.length : '';
   };
   const debug = breakpoints && new LogicDebugger(breakpoints);
+  let progress=-1;
   const hooks:GameHooks = {
+    physicsProgress(value) {
+      const next=Math.floor(value*10)*10;
+      if(next!==progress && next<100)message.textContent='Loading scene…   ·   Physics '+next+'%';
+      progress=next;
+    },
     session:links && {
       ...links,
       async open(id,state) {
@@ -96,6 +102,9 @@ export function play(project: GameProject, script: GameHooks, breakpoints?: stri
     }
   }
   canvas.focus();
+  // Propagate asynchronous start failures to the level launcher so it can
+  // return to the home scene with the original player state.
+  return session.ready;
 }
 
 // Preview-only controls use the container's DOM event channel. A snapshot
@@ -144,14 +153,20 @@ function frameMeter(output:HTMLElement) {
     const average=(ms:number)=>(ms/count).toFixed(1)+' ms';
     const gpu:string[]=[];
     if(frame.instances) gpu.push(frame.instances+' instances in '+frame.batches+(frame.batches===1?' batch':' batches'));
+    if(frame.reusedBatches || frame.pooledBatches)gpu.push((frame.reusedBatches ?? 0)+(frame.reusedBatches===1?' batch':' batches')+' reused, '+(frame.pooledBatches ?? 0)+' idle');
     if(frame.visibility?.instances)gpu.push(frame.visibility.instances+' tested for visibility');
     if(frame.particles) gpu.push(frame.particles+' particles');
     if(frame.gpuCloth) gpu.push(frame.gpuCloth+' cloth '+(frame.gpuCloth===1?'mesh':'meshes'));
     const {bodies,mode,pairChecks}=frame.spatial;
     const w=frame.world,l=frame.landscape,a=frame.animation;
+    const preparation=frame.physicsPreparation;
+    const scheduling:string[]=[];
+    if(frame.budgetMs!==undefined)scheduling.push(frame.budgetMs.toFixed(1)+' ms background budget');
+    if(preparation)scheduling.push('Physics setup '+preparation.slices+(preparation.slices===1?' slice, ':' slices, ')+preparation.longestMs.toFixed(1)+' ms max');
     output.textContent=(count*1000/elapsed).toFixed(1)+' FPS  ·  '+average(elapsed)+'  ·  '+Math.round(frame.scale*100)+'%  ·  '+frame.quality+(reused?'  ·  '+reused+'/'+count+' reused':'')+'\n'+
       (frame.renderer==='webgpu'?'WebGPU':'WebGL 2')+(frame.fallback?'  ·  '+frame.fallback:'')+'\n'+
       'Update '+average(update)+'  ·  Physics '+average(physics)+'  ·  Submit '+average(submit)+
+      (scheduling.length?'\n'+scheduling.join('  ·  '):'')+
       (gpu.length?'\nGPU  ·  '+gpu.join('  ·  '):'')+
       (bodies?'\n'+(mode==='tree'?'Spatial tree':'Sweep')+'  ·  '+bodies+' bodies  ·  '+pairChecks+' pair checks':'')+
       (w.near+w.medium+w.far?'\nLOD  ·  '+w.near+' high  ·  '+w.medium+' medium  ·  '+w.far+' low  ·  '+w.trianglesSaved+' triangles saved':'')+

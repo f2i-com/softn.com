@@ -39,6 +39,9 @@ export function EnvironmentFields({project,change,fail}:{
     </select></label>
     <p>Automatic and Performance skip back faces of closed primitives. Automatic reduces shadow and effect
       sampling below full resolution. Choose Full to see both sides. Press F3 to check frame time.</p>
+    <label className="field"><span>Adaptive frame budget</span><input type="checkbox" checked={project.adaptiveBudget!==false}
+      onChange={e=>change({adaptiveBudget:e.target.checked})}/></label>
+    <p>Give scenery and mesh preparation less time during slow frames. Physics keeps its selected tick rate.</p>
     <label className="field"><span>GPU instancing</span><input type="checkbox" checked={project.instancing!==false}
       onChange={e=>change({instancing:e.target.checked})}/></label>
     <p>Draw matching shapes together in Play. You can still move, recolour or hide each object separately.</p>

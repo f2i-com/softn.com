@@ -1337,7 +1337,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         for (var di = 0; di < this._pendingDeletes.length; di++) this._ops.push(this._pendingDeletes[di]);
         this._pendingDeletes.length = 0;
       }
-      if (this._renderSeq % SWEEP_EVERY === 0) this._sweepObjects();
+      if (this._renderSeq % SWEEP_EVERY === 0) this._sweepObjects(scene);
 
       var f32B64 = '';
       if (this._f32Pos > 0) {
@@ -1374,7 +1374,19 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       } catch (e) {}
     };
     // Release objects unreachable for SWEEP_AGE renders here and in the worker.
-    NativeWebGLRenderer.prototype._sweepObjects = function () {
+    NativeWebGLRenderer.prototype._sweepObjects = function (scene) {
+      // Studio parks inactive WebGPU draws outside the scene graph. Keep the
+      // bounded pool's existing mirrors alive without syncing or drawing them.
+      var idle = this.softnBackend === 'webgpu' && scene.userData && scene.userData.softnIdleBatches;
+      if (Array.isArray(idle)) {
+        for (var i = 0; i < idle.length && i < 32; i++) {
+          var mesh = idle[i];
+          if (!mesh || !mesh.isInstancedMesh || mesh.visible || mesh.parent || mesh.count !== 0 ||
+              !mesh.instanceMatrix || !(mesh.instanceMatrix.count <= 64)) continue;
+          var state = this._objState.get(mesh);
+          if (state) state.seen = this._renderSeq;
+        }
+      }
       var ids = Object.keys(this._objById);
       for (var si = 0; si < ids.length; si++) {
         var oid = Number(ids[si]);
@@ -1479,7 +1491,10 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
             if (Array.isArray(h.uv)) item.uv = makeVec2(h.uv[0], h.uv[1], vec2Ctor);
             if (typeof h.ii === 'number') {
               var sources = guestObj.userData && guestObj.userData.softnInstanceSources;
-              if (sources && sources[h.ii]) item.object = sources[h.ii];
+              // A cell can leave between the last native draw and a script's
+              // pick. Never expose a retired slot or its private Studio batch.
+              if (sources && !sources[h.ii]) continue;
+              if (sources) item.object = sources[h.ii];
               else item.instanceId = h.ii;
             }
             out.push(item);

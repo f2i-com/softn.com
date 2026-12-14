@@ -403,72 +403,161 @@ export class PhysicsWorld {
   private readonly vehicles = new Map<string, RaycastVehicle>();
   private readonly terrain: GameNode[];
   private readonly landscape?:LandscapeField;
-  private readonly player?: Body;
+  private player?: Body;
   private contacts = new Map<string, PhysicsContact>();
   private patches = new Map<string, ContactPatch>();
   private readonly rest: RestingBodies;
-  private readonly fluids:FluidWorld;
+  private readonly tanks:Body[]=[];
+  private readonly fluids=new FluidWorld(this.tanks);
   private readonly softBodies = new Map<string,SoftBody>();
   private computeCloth=false;
   private clothCount=0;
   private unchanged?: (visible: number) => boolean;
   private elapsed = 0;
+  private readonly deferred:boolean;
+  private work?:Generator<void>;
+  private completed=1;
+  private disposed=false;
 
   constructor(private readonly project: GameProject, private readonly objects: Map<string, Object3D>,
-    private readonly onContact?: (event: PhysicsContact) => void) {
+    private readonly onContact?: (event: PhysicsContact) => void, defer=false) {
     this.terrain = project.nodes.filter(n => n.terrain);
     if(project.landscape) this.landscape=landscapeField(project.landscape);
     this.active = !!project.physics || !!this.landscape || project.nodes.some(n => !n.hidden && (n.body || n.terrain || n.softBody));
-    if (this.active) for (const node of project.nodes) {
-      if (node.softBody) this.softBodies.set(node.id,new SoftBody(project,objects,objects.get(node.id)!,node));
-      if (node.terrain || (!node.body && node.role !== 'player' && node.role !== 'solid')) continue;
-      const body = new Body(node, objects.get(node.id)!);
-      this.bodies.set(node.id, body);
-      if (body.player) this.player = body;
-    }
     this.rest = new RestingBodies(this.bodies, objects);
-    this.fluids=new FluidWorld([...this.bodies.values()].filter(b=>b.node.body?.fluid));
-    if (!this.active) return;
-    this.reset();
-    for (const a of this.bodies.values()) {
-      const vehicle = a.node.body?.vehicle;
-      if (vehicle) this.vehicles.set(a.node.id, new RaycastVehicle(a, vehicle, objects));
-      const joint = a.node.body?.joint;
-      if (!joint) continue;
-      const target = joint.target === undefined ? undefined : this.bodies.get(joint.target);
-      const list = joint.type === 'spring' ? this.springs : this.joints;
-      const constraint = new Joint(joint, a, target);
-      list.push(constraint);
-      this.constraints.set(a.node.id, constraint);
-    }
+    const nodes=this.active ? project.nodes.filter(n=>n.softBody ||
+      (!n.terrain && (n.body || n.role==='player' || n.role==='solid'))) : [];
+    this.deferred=defer && (nodes.length>=12 || nodes.some(n=>n.softBody));
+    if(this.active)this.schedule(nodes);
   }
 
+  /** Fixed ticks and game start hooks wait for the complete world. */
+  get preparing() { return !!this.work; }
+  /** Approximate readiness across bodies, broad phase, deformables and joints. */
+  get progress() { return this.completed; }
+  // Mounted SDK callers can hold this object during setup. Do not expose
+  // half-built collision layers, particles or joints to a query or mutation.
+  private get ready():PhysicsWorld|undefined { return this.work || this.disposed ? undefined : this; }
+
+  /** Continue setup without advancing simulation time. Mounted games call
+   * this once per slice. An explicit Infinity completes it synchronously. */
+  prepare(budgetMs=2):boolean {
+    if(!this.work)return !this.disposed;
+    const drain=budgetMs===Infinity;
+    const end=drain ? Infinity : performance.now()+budgetMs;
+    let units=0;
+    try {
+      do {
+        if(this.work.next().done) {
+          if(this.computeCloth || this.clothCount)this.configureCloth();
+          this.work=undefined;
+          this.completed=1;
+          return true;
+        }
+        // Even a coarse or frozen host clock must eventually yield.
+      } while(drain || (++units<16 && performance.now()<end));
+    } catch(error) {
+      this.dispose();
+      throw error;
+    }
+    return false;
+  }
+
+  private schedule(nodes?:GameNode[]) {
+    this.completed=0;
+    this.work=this.initialize(nodes);
+    if(!this.deferred)this.prepare(Infinity);
+  }
+
+  /** Defer a large mounted restart, retaining the existing collider shapes. */
+  beginReset() {
+    if(!this.disposed && !this.work)this.schedule();
+  }
+
+  /** Manually driven SDK sessions have no display loop to finish setup. */
   reset() {
-    this.paused = false;
-    this.elapsed = 0;
-    this.unchanged = undefined;
+    if(this.disposed)return;
+    if(this.work)this.prepare(Infinity);
+    this.beginReset();
+    if(this.work)this.prepare(Infinity);
+  }
+
+  private *initialize(nodes?:GameNode[]) {
+    this.paused=false;
+    this.elapsed=0;
+    this.unchanged=undefined;
     this.contacts.clear();
     this.patches.clear();
     this.rest.clear();
-    for (const body of this.bodies.values()) body.reset();
+    this.tree=undefined;
+    let done=0;
+    if(nodes) {
+      for(const node of nodes) {
+        const object=this.objects.get(node.id)!;
+        if(node.softBody)this.softBodies.set(node.id,new SoftBody(this.project,this.objects,object,node));
+        else {
+          const body=new Body(node,object);
+          body.reset();
+          this.bodies.set(node.id,body);
+          if(body.player)this.player=body;
+          if(node.body?.fluid)this.tanks.push(body);
+        }
+        this.completed=.4*(++done/nodes.length);
+        yield;
+      }
+    } else {
+      for(const body of this.bodies.values()) {
+        body.spatialLeaf=undefined;
+        body.reset();
+        this.completed=.4*(++done/this.bodies.size);
+        yield;
+      }
+    }
     const requested=this.project.physics?.broadPhase ?? 'auto';
     const indexed=requested==='tree' || (requested==='auto' && this.bodies.size>=spatialTreeThreshold);
     this.spatial=spatialCounters(indexed ? 'tree' : 'sweep',this.bodies.size);
     // Soft-body reactions need the complete sorted list at the end of
     // each solve, even for colliders far away from other rigid bodies.
-    this.tree=indexed ? new SpatialTree(this.bodies.values(),this.spatial,!this.softBodies.size) : undefined;
-    if (!indexed) for (const body of this.bodies.values()) body.spatialLeaf=undefined;
+    if(indexed)this.tree=yield* SpatialTree.prepare(this.bodies.values(),this.spatial,!this.softBodies.size);
     this.fluids.reset();
-    for (const soft of this.softBodies.values()) soft.reset();
-    if(this.computeCloth)this.configureCloth();
-    for (const joint of this.constraints.values()) joint.reset();
-    for (const vehicle of this.vehicles.values()) vehicle.reset();
+    this.completed=.55;
+    done=0;
+    for (const soft of this.softBodies.values()) {
+      yield* soft.reset();
+      this.completed=.55+.3*(++done/this.softBodies.size);
+      yield;
+    }
+    // Resolve forward references only after all targets have their reset pose.
+    if(nodes) {
+      for(const a of this.bodies.values()) {
+        const vehicle=a.node.body?.vehicle;
+        const joint=a.node.body?.joint;
+        if(vehicle)this.vehicles.set(a.node.id,new RaycastVehicle(a,vehicle,this.objects));
+        if(joint) {
+          const target=joint.target===undefined ? undefined : this.bodies.get(joint.target);
+          const constraint=new Joint(joint,a,target);
+          (joint.type==='spring' ? this.springs : this.joints).push(constraint);
+          this.constraints.set(a.node.id,constraint);
+        }
+        if(vehicle || joint)yield;
+      }
+    } else {
+      for(const joint of this.constraints.values()){joint.reset();yield;}
+      for(const vehicle of this.vehicles.values()){vehicle.reset();yield;}
+    }
+    this.completed=.95;
     if (this.player && !this.player.sensor) {
       const player = this.player;
-      const platform = Array.from(this.bodies.values()).find(b => b !== player && b.object.visible && !b.sensor &&
-        player.canContact(b) && player.parts.some(p => b.parts.some(q => (collide(p, q)?.normal.y ?? 0) > .55)));
-      if (platform) player.supportId = platform.node.id;
-      else for (const part of player.parts) {
+      let checked=0;
+      for(const b of this.bodies.values()) {
+        if(b!==player && b.object.visible && !b.sensor && player.canContact(b) &&
+          player.parts.some(p=>b.parts.some(q=>(collide(p,q)?.normal.y ?? 0)>.55))) {
+          player.supportId=b.node.id;
+          return;
+        }
+        if(++checked%16===0)yield;
+      }
+      for (const part of player.parts) {
         const { height, surface } = this.ground(part);
         if (part.center.y - part.extent.y <= height + skin) {
           player.supportId = surface?.id ?? null;
@@ -479,6 +568,9 @@ export class PhysicsWorld {
   }
 
   dispose() {
+    this.disposed=true;
+    this.work=undefined;
+    this.player=undefined;
     this.unchanged = undefined;
     this.contacts.clear();
     this.patches.clear();
@@ -487,7 +579,8 @@ export class PhysicsWorld {
     this.tree=undefined;
     this.spatial=spatialCounters('sweep',0);
     this.fluids.dispose();
-    this.setGPUCloth(false);
+    this.computeCloth=false;
+    if(this.clothCount)this.configureCloth();
     this.softBodies.clear();
     this.constraints.clear();
     this.vehicles.clear();
@@ -496,16 +589,16 @@ export class PhysicsWorld {
   }
 
   /** Snapshot of the broad phase. Work counters restart with each fixed tick. */
-  spatialStats(): SpatialStats { return {...this.spatial}; }
+  spatialStats(): SpatialStats { return this.work ? spatialCounters('sweep',0) : {...this.spatial}; }
 
   /** Activated only by a host with a compatible device. A lost device
    * restarts visual cloth at its rest pose without changing other bodies. */
   setGPUCloth(enabled:boolean) {
     if(enabled===this.computeCloth)return;
     this.computeCloth=enabled;
-    this.configureCloth();
+    if(!this.work)this.configureCloth();
   }
-  get gpuClothCount() { return this.clothCount; }
+  get gpuClothCount() { return this.work ? 0 : this.clothCount; }
   private configureCloth() {
     this.clothCount=0;
     for(const soft of this.softBodies.values()) {
@@ -513,45 +606,45 @@ export class PhysicsWorld {
     }
   }
   /** Snapshot of a CPU body's center, mean velocity, pins and contacts. */
-  softState(id: string) { return this.softBodies.get(id)?.state(); }
+  softState(id: string) { return this.ready?.softBodies.get(id)?.state(); }
 
   /** World position of a CPU mesh vertex or a rope centerline sample. */
-  softPoint(id: string, index: number) { return this.softBodies.get(id)?.point(index); }
+  softPoint(id: string, index: number) { return this.ready?.softBodies.get(id)?.point(index); }
 
   /** Override an attachment with a world pin, or release it with null. Reset restores authored pins. */
   setSoftPin(id: string, index: number, position: Vec3 | null) {
-    return (position === null || vector(position,100000)) && (this.softBodies.get(id)?.setPin(index,position) ?? false);
+    return (position === null || vector(position,100000)) && (this.ready?.softBodies.get(id)?.setPin(index,position) ?? false);
   }
 
   /** Set world wind acceleration in units per second squared. */
   setSoftWind(id: string, wind: Vec3) {
-    return vector(wind,100) && (this.softBodies.get(id)?.setWind(wind) ?? false);
+    return vector(wind,100) && (this.ready?.softBodies.get(id)?.setWind(wind) ?? false);
   }
 
   /** Change target volume as a ratio of the closed surface's initial volume. */
   setSoftPressure(id: string, ratio: number) {
-    return range(ratio,.1,3) && (this.softBodies.get(id)?.setPressure(ratio) ?? false);
+    return range(ratio,.1,3) && (this.ready?.softBodies.get(id)?.setPressure(ratio) ?? false);
   }
 
   /** Apply a velocity change to one free particle or all unpinned particles. */
   softImpulse(id: string, delta: Vec3, index?: number) {
-    return vector(delta,100) && (this.softBodies.get(id)?.impulse(delta,index) ?? false);
+    return vector(delta,100) && (this.ready?.softBodies.get(id)?.impulse(delta,index) ?? false);
   }
 
   /** Displaced volume, fraction and center at the most recent fixed tick. */
-  fluidState(id:string) { return this.fluids.state(id); }
+  fluidState(id:string) { return this.ready?.fluids.state(id); }
 
   setFluidCurrent(id:string,current:Vec3) {
-    return vector(current,100) && this.fluids.setCurrent(id,current);
+    return !!this.ready && vector(current,100) && this.fluids.setCurrent(id,current);
   }
 
   velocity(id: string): Vec3 | undefined {
-    const b = this.bodies.get(id);
+    const b = this.ready?.bodies.get(id);
     return b && tuple(b.velocity);
   }
 
   setVelocity(id: string, velocity: Vec3) {
-    const b = this.bodies.get(id);
+    const b = this.ready?.bodies.get(id);
     if (!b?.moving || !vector(velocity, 10000)) return false;
     this.rest.wake(b);
     b.velocity.fromArray(velocity).multiply(b.linearFactor);
@@ -560,12 +653,12 @@ export class PhysicsWorld {
 
   /** World-space rotational velocity, in radians per second. */
   angularVelocity(id: string): Vec3 | undefined {
-    const b = this.bodies.get(id);
+    const b = this.ready?.bodies.get(id);
     return b && tuple(b.spin);
   }
 
   setAngularVelocity(id: string, velocity: Vec3) {
-    const b = this.bodies.get(id);
+    const b = this.ready?.bodies.get(id);
     if ((!b?.inverseInertia.x && !b?.kinematic) || !vector(velocity, 50)) return false;
     this.rest.wake(b);
     b.spin.fromArray(velocity).multiply(b.angularFactor);
@@ -574,7 +667,7 @@ export class PhysicsWorld {
 
   /** Set a static conveyor speed, optionally updating turntable spin too. */
   setSurfaceVelocity(id: string, velocity: Vec3, angularVelocity?: Vec3) {
-    const b = this.bodies.get(id);
+    const b = this.ready?.bodies.get(id);
     if (!b?.surfaceVelocity || !vector(velocity, 100) ||
       (angularVelocity !== undefined && !vector(angularVelocity, 50))) return false;
     b.surfaceVelocity.fromArray(velocity);
@@ -583,7 +676,7 @@ export class PhysicsWorld {
   }
 
   setSurfaceAngularVelocity(id: string, angularVelocity: Vec3) {
-    const b = this.bodies.get(id);
+    const b = this.ready?.bodies.get(id);
     if (!b?.surfaceSpin || !vector(angularVelocity, 50)) return false;
     b.surfaceSpin.fromArray(angularVelocity);
     return true;
@@ -591,7 +684,7 @@ export class PhysicsWorld {
 
   /** Contact velocity at a world-space point, including rotation. Defaults to the center. */
   surfaceVelocity(id: string, point?: Vec3): Vec3 | undefined {
-    const b = this.bodies.get(id);
+    const b = this.ready?.bodies.get(id);
     if (!b || (point !== undefined && !vector(point, 1e9))) return;
     if (!point) return tuple(b.contactVelocity);
     b.readPose();
@@ -599,32 +692,32 @@ export class PhysicsWorld {
   }
 
   surfaceAngularVelocity(id: string): Vec3 | undefined {
-    const body = this.bodies.get(id);
+    const body = this.ready?.bodies.get(id);
     return body && tuple(body.contactSpin);
   }
 
   /** Negative throttle reverses. Positive steering turns right. Brake ranges from 0 to 1. */
   setVehicleInput(id: string, throttle: number, steering = 0, brake = 0) {
-    return this.vehicles.get(id)?.input(throttle, steering, brake) ?? false;
+    return this.ready?.vehicles.get(id)?.input(throttle, steering, brake) ?? false;
   }
 
-  vehicleState(id: string) { return this.vehicles.get(id)?.state(); }
+  vehicleState(id: string) { return this.ready?.vehicles.get(id)?.state(); }
 
   /** Last fixed tick's reaction force and torque, retained when the joint breaks. */
-  jointState(id: string) { return this.constraints.get(id)?.state(); }
+  jointState(id: string) { return this.ready?.constraints.get(id)?.state(); }
 
   /** Detach a joint until restart. Returns true only on the first release. */
-  breakJoint(id: string) { return this.constraints.get(id)?.release() ?? false; }
+  breakJoint(id: string) { return this.ready?.constraints.get(id)?.release() ?? false; }
 
   /** Signed rotation from the starting pose, in degrees. */
-  hingeAngle(id: string) { return this.constraints.get(id)?.hinge?.degrees(); }
+  hingeAngle(id: string) { return this.ready?.constraints.get(id)?.hinge?.degrees(); }
 
   /** Signed displacement of the body anchor along its slider axis. */
-  sliderPosition(id: string) { return this.constraints.get(id)?.sliderPosition(); }
+  sliderPosition(id: string) { return this.ready?.constraints.get(id)?.sliderPosition(); }
 
   /** Drive a hinge (rad/s, N·m) or slider (units/s, N). Omit speed for free travel. */
   setMotor(id: string, speed?: number, maxEffort?: number) {
-    const joint = this.constraints.get(id);
+    const joint = this.ready?.constraints.get(id);
     const drive = !joint?.broken && joint?.drive;
     if (!drive || (speed !== undefined && !range(speed, -50, 50)) ||
         (maxEffort !== undefined && !range(maxEffort, 0, 10000))) return false;
@@ -635,7 +728,7 @@ export class PhysicsWorld {
 
   /** Visible body colliders intersecting a world-space sphere. */
   overlapSphere(center: Vec3, radius: number, query: PhysicsQuery = {}): string[] {
-    if (!vector(center, 1e9) || !range(radius, 0, 1e9)) return [];
+    if (!this.ready || !vector(center, 1e9) || !range(radius, 0, 1e9)) return [];
     const point = new Vector3(...center);
     const ids: string[] = [];
     this.tree?.syncObjects();
@@ -652,7 +745,7 @@ export class PhysicsWorld {
 
   /** Nearest surface along a world-space ray. Inside a collider, reports the exit. */
   raycast(origin: Vec3, direction: Vec3, maxDistance = Infinity, query: PhysicsQuery = {}): PhysicsRayHit | undefined {
-    if (!this.active || !vector(origin, 1e9) || !vector(direction, 1e9) || !(maxDistance >= 0)) return;
+    if (!this.ready || !this.active || !vector(origin, 1e9) || !vector(direction, 1e9) || !(maxDistance >= 0)) return;
     const start = new Vector3(...origin), axis = new Vector3(...direction).normalize();
     if (!axis.lengthSq()) return;
     return this.cast(start, axis, maxDistance, query);
@@ -698,7 +791,7 @@ export class PhysicsWorld {
 
   /** Apply a world-space impulse at the center of mass or an optional world point. */
   impulse(id: string, impulse: Vec3, worldPoint?: Vec3) {
-    const b = this.bodies.get(id);
+    const b = this.ready?.bodies.get(id);
     if (!b?.inverseMass || !vector(impulse, 10000) || (worldPoint && !vector(worldPoint, 10000))) return false;
     this.rest.wake(b);
     if (worldPoint) b.readPose();
@@ -709,7 +802,7 @@ export class PhysicsWorld {
   /** Persistent force in newtons. A world point also applies its moment
    * about the moving center of mass. Set zero to clear. Restart clears it. */
   setForce(id: string, force: Vec3, worldPoint?: Vec3) {
-    const b = this.bodies.get(id);
+    const b = this.ready?.bodies.get(id);
     if (!b?.inverseMass || !vector(force, 10000) || (worldPoint !== undefined && !vector(worldPoint, 10000))) return false;
     this.rest.wake(b);
     b.force.fromArray(force);
@@ -719,7 +812,7 @@ export class PhysicsWorld {
 
   /** Persistent world torque in N·m. Set zero to clear. Restart clears it. */
   setTorque(id: string, torque: Vec3) {
-    const b = this.bodies.get(id);
+    const b = this.ready?.bodies.get(id);
     if (!b?.inverseInertia.x || !vector(torque, 10000)) return false;
     this.rest.wake(b);
     b.torque.fromArray(torque);
@@ -727,17 +820,17 @@ export class PhysicsWorld {
   }
 
   grounded(id: string) {
-    return this.bodies.get(id)?.grounded ?? false;
+    return this.ready?.bodies.get(id)?.grounded ?? false;
   }
 
   /** Resting sets wake together on an impulse, manual pose edit or moving support. */
   sleeping(id: string) {
-    const b = this.bodies.get(id);
+    const b = this.ready?.bodies.get(id);
     return !!b && this.rest.sleeping(b);
   }
 
   wake(id: string) {
-    const b = this.bodies.get(id);
+    const b = this.ready?.bodies.get(id);
     if (!b?.inverseMass) return false;
     this.rest.wake(b);
     return true;
@@ -745,16 +838,17 @@ export class PhysicsWorld {
 
   /** Last fixed tick's contacts, with the original event ordering and normal. */
   contactsFor(id: string): PhysicsContact[] {
+    if(!this.ready)return [];
     return Array.from(this.contacts.values()).filter(c => c.a === id || c.b === id).map(c => ({
       ...c, normal: [...c.normal], point: c.point && [...c.point],
     }));
   }
 
   /** Supporting node ID, null for the plane or undefined while airborne. */
-  support(id: string) { return this.bodies.get(id)?.supportId; }
+  support(id: string) { return this.ready?.bodies.get(id)?.supportId; }
 
   jump() {
-    if (!this.player?.grounded || !this.player.linearFactor.y) return;
+    if (!this.ready || !this.player?.grounded || !this.player.linearFactor.y) return;
     this.player.velocity.y = 5.5;
     this.player.supportId = undefined;
   }
@@ -996,8 +1090,14 @@ export class PhysicsWorld {
     rest.update(movers, current.values(), stepTime);
     const previous = this.contacts;
     this.contacts = current;
-    for (const [key, hit] of current) if (!previous.has(key)) this.onContact?.(hit);
-    for (const [key, hit] of previous) if (!current.has(key)) this.onContact?.({ ...hit, phase: 'end' });
+    for (const [key, hit] of current) if (!previous.has(key)) {
+      this.onContact?.(hit);
+      if(this.work || this.disposed)return;
+    }
+    for (const [key, hit] of previous) if (!current.has(key)) {
+      this.onContact?.({ ...hit, phase: 'end' });
+      if(this.work || this.disposed)return;
+    }
   }
 
   /** Once a whole world has run a quiet tick, retain its stationary contacts
@@ -1017,7 +1117,7 @@ export class PhysicsWorld {
   }
 
   step(seconds: number, vx = 0, vz = 0, afterStep?: () => void) {
-    if (!this.active) return;
+    if (!this.active || this.work || this.disposed) return;
     if (this.paused) {
       const stats = this.spatial;
       stats.pairChecks=stats.pairs=stats.sweepChecks=stats.queryChecks=stats.refits=0;
@@ -1026,7 +1126,8 @@ export class PhysicsWorld {
     const stepTime = this.project.physics?.tickRate === 60 ? 1/60 : 1/120;
     this.elapsed += Math.min(0.1, Math.max(0, seconds)) || 0;
     while (this.elapsed + 1e-10 >= stepTime) {
-      // A contact callback can pause during the first tick of a long frame.
+      // A gameplay callback may restart, dispose or pause during a long frame.
+      if(this.work || this.disposed)return;
       if (this.paused) { this.elapsed = 0; break; }
       this.elapsed -= stepTime;
       const bodies:Body[]=[];
@@ -1092,6 +1193,7 @@ export class PhysicsWorld {
         }
       }
       this.solve(bodies,movers,stepTime);
+      if(this.work || this.disposed)return;
       if (this.softBodies.size) SoftBody.step(this.softBodies.values(),stepTime,bodies,this.rest,stats,this.tree);
       afterStep?.();
     }

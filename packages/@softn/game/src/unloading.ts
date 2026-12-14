@@ -37,9 +37,9 @@ export class MeshDisposals {
     return true;
   }
 
-  drain(all=false) {
+  drain(all=false,deadline=Infinity) {
     if(!this.pending)return;
-    const end=all ? Infinity : performance.now()+1;
+    const end=all ? Infinity : Math.min(deadline,performance.now()+1);
     let count=0;
     do {
       const {mesh,geometry,material,bytes}=this.queue.shift()!;

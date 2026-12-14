@@ -180,6 +180,100 @@ describe('scene and canvas lifecycle', () => {
     return { canvas, renderer, disconnect, observe, request, cancel };
   }
 
+  const heavy=()=>level(...Array.from({length:32},(_,i)=>makeNode('box','wall'+i,{
+    position:[i*3+3,0,0],body:{type:'static'}
+  })));
+
+  it('starts and restarts only after the entire physics world is ready',async()=>{
+    vi.useFakeTimers();
+    try {
+      const {canvas,renderer,request}=browser();
+      const progress:number[]=[],start=vi.fn((g:Game)=>expect(g.physics.spatialStats().bodies).toBe(33));
+      const session=mountGame(canvas,heavy(),{start,physicsProgress:n=>progress.push(n)});
+      const game=session.game;
+      expect(game.preparingPhysics).toBe(true);
+      expect(progress).toEqual([0]);
+      vi.advanceTimersToNextTimer();
+      expect(start).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+      game.setKey('w',true);
+      game.step(.1);
+      game.restart();
+      expect(game.keys.size).toBe(0);
+      expect(game.time).toBe(0);
+      vi.runAllTimers();
+      expect(await session.ready).toBe(true);
+      expect(progress.at(-1)).toBe(1);
+      expect(game.physicsPreparation!.slices).toBeGreaterThan(1);
+      expect(start).toHaveBeenCalledOnce();
+      expect(game.preparingPhysics).toBe(false);
+      const tick=(time:number)=>request.mock.calls.at(-1)![0](time);
+      tick(500);
+      tick(517);
+      expect(game.time).toBeCloseTo(.017);
+      game.restart();
+      game.restart();
+      tick(535);
+      expect(renderer.render).toHaveBeenCalledTimes(2);
+      expect(game.preparingPhysics).toBe(true);
+      vi.runAllTimers();
+      tick(1000);
+      expect(start).toHaveBeenCalledTimes(2);
+      expect(game.time).toBe(0);
+      expect(renderer.render).toHaveBeenCalledTimes(3);
+      session.dispose();
+    } finally {vi.useRealTimers();}
+  });
+
+  it('cancels scheduled setup and reports startup failures to the launcher',async()=>{
+    vi.useFakeTimers();
+    try {
+      const {canvas,request,renderer}=browser();
+      const start=vi.fn(()=>{throw new Error('deferred script');});
+      const cancelled=mountGame(canvas,heavy(),{start});
+      vi.advanceTimersToNextTimer();
+      cancelled.dispose();
+      expect(await cancelled.ready).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(start).not.toHaveBeenCalled();
+      const failed=mountGame(canvas,heavy(),{start});
+      vi.runAllTimers();
+      await expect(failed.ready).rejects.toThrow('deferred script');
+      expect(failed.game.disposed).toBe(true);
+      expect(renderer.dispose).toHaveBeenCalledTimes(2);
+      expect(request).not.toHaveBeenCalled();
+    } finally {vi.useRealTimers();}
+  });
+
+  it('preserves immediate SDK setup and supports fixed scheduling in a mounted game',async()=>{
+    const start=vi.fn();
+    const manual=new Game(heavy(),{start});
+    manual.restart();
+    expect(manual.physics.spatialStats().bodies).toBe(33);
+    expect(start).toHaveBeenCalledOnce();
+    manual.dispose();
+    const {canvas}=browser();
+    const session=mountGame(canvas,{...heavy(),asyncPhysics:false,adaptiveBudget:false},{start});
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(session.game.frameBudget).toBeUndefined();
+    expect(await session.ready).toBe(true);
+    session.dispose();
+  });
+
+  it('adapts the budget with a fixed resolution even before F3 is enabled',()=>{
+    const {canvas,request}=browser();
+    const session=mountGame(canvas,{...level(),renderScale:1});
+    const tick=(time:number)=>request.mock.calls.at(-1)![0](time);
+    for(const time of [0,40,80,120,160])tick(time);
+    expect(session.game.frameBudget!.milliseconds).toBe(.35);
+    expect(session.renderScale).toBe(1);
+    const meter=vi.fn();
+    session.game.hooks.frameTiming=meter;
+    tick(200);
+    expect(meter).toHaveBeenCalledWith(expect.objectContaining({budgetMs:.35,scale:1}));
+    session.dispose();
+  });
+
   function town() {
     const nodes = Array.from({length:9}, (_,i) => makeNode('box','house'+i,{
       position:[10*(i%3-1)+1,0,10*(Math.floor(i/3)-1)+1]

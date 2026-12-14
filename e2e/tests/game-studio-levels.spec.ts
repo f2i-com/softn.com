@@ -1,3 +1,4 @@
+import { makeNode } from '../../packages/@softn/game/src/project';
 import { createHash } from 'node:crypto';
 import { strToU8,zipSync } from 'fflate';
 import { readFile } from 'node:fs/promises';
@@ -102,11 +103,12 @@ test('link a typed Studio export over HTTPS, deny early access, reject tampering
   expect(calls).toBe(2);
 });
 
-test('restore the player at home if a linked script throws during startup',async({page})=>{
+test('restore the player at home if a linked script throws after asynchronous physics setup',async({page})=>{
   const base={version:1,background:'#273745',sun:2.15,speed:3.5,radius:4.45,nodes:[]};
   const bytes=zipSync({
     'manifest.json':strToU8('{"engine":2}'),'sdk.js':strToU8(''),
-    'scene.json':strToU8(JSON.stringify({...base,name:'Broken'})),
+    'scene.json':strToU8(JSON.stringify({...base,name:'Broken',
+      nodes:Array.from({length:25},(_,i)=>makeNode('box','block-'+i,{body:{type:'static'},position:[i,0,1]}))})),
     'game.js':strToU8("export function start(){throw new Error('Missing quest')}"),
   });
   const project={...base,name:'Recovery',levels:[{id:'broken',name:'Broken',bundle:Buffer.from(bytes).toString('base64')}],

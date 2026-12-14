@@ -6,6 +6,7 @@ import { chromium } from 'playwright';
 const options=process.argv.slice(2);
 const full=options.includes('--full');
 const gl=options.includes('--webgl2');
+const syncPhysics=options.includes('--sync-physics');
 const cpuCloth=options.includes('--cpu-cloth');
 const software=options.includes('--software-webgpu');
 const gpu=options.includes('--webgpu') || software;
@@ -15,6 +16,7 @@ if(rate!==undefined && rate!=='60' && rate!=='120')throw new Error('Choose --hz=
 const instancing=!options.includes('--no-instancing');
 const route=options.includes('--route');
 const worldFlags=[['--no-lod','Automatic LOD'],['--no-culling','Occlusion culling'],['--no-cache','Predictive cache'],
+  ['--fixed-budget','Adaptive frame budget'],
   ['--immediate-unload','Incremental unloading'],['--no-gpu-culling','GPU visibility culling'],
   ['--complete-start','Incremental activation'],['--resident','World streaming']]
   .filter(([option])=>options.includes(option));
@@ -64,15 +66,16 @@ try {
       if(!await field.isVisible())await page.locator('summary').filter({hasText:/^Physics$/}).click();
       await field.uncheck();
     }
-    if(rate || gl || effects || !instancing || broad!=='auto' || worldFlags.length){
+    if(syncPhysics || rate || gl || effects || !instancing || broad!=='auto' || worldFlags.length){
       await click('Scene settings');
       if(gl)await page.getByLabel('Play renderer').selectOption('webgl2');
       if(full)await page.getByLabel('Play resolution').selectOption('1');
       if(effects)await page.getByLabel('Play effects').selectOption(effects);
       if(!instancing)await page.getByLabel('GPU instancing').uncheck();
       for(const [,label] of worldFlags)await page.getByLabel(label,{exact:true}).uncheck();
-      if(rate || broad!=='auto'){
+      if(syncPhysics || rate || broad!=='auto'){
         await page.locator('summary').filter({hasText:/^Physics$/}).click();
+        if(syncPhysics)await page.getByLabel('Asynchronous physics setup').uncheck();
         if(rate)await page.getByLabel('Physics tick rate').selectOption(rate);
         if(broad!=='auto')await page.getByLabel('Broad phase').selectOption(broad);
       }
@@ -128,6 +131,7 @@ try {
     process.stdout.write(name+' ('+actual.gameRenderer+', first frame observed after '+firstFrame+' ms, HUD after '+hudTime+' ms, '+
       (full?'Full':'Automatic')+' resolution, '+(effects||'automatic')+' effects, '+
       (instancing?'automatic':'no')+' instancing, '+broad+' broad phase'+(rate?', '+rate+' Hz physics':'')+
+      (syncPhysics?', synchronous physics setup':'')+
       (name==='Silk Sky' && cpuCloth?', CPU cloth':'')+
       worldFlags.map(([,label])=>', '+label+' off').join('')+')\n'+measurements.map(s=>s.replaceAll('\n','  ·  ')).join('\n')+'\n');
     await page.close();
