@@ -416,6 +416,8 @@ export class PhysicsWorld {
   private elapsed = 0;
   private readonly deferred:boolean;
   private work?:Generator<void>;
+  // A synchronous reset can both start and finish inside a contact hook.
+  private revision=0;
   private completed=1;
   private disposed=false;
 
@@ -464,6 +466,7 @@ export class PhysicsWorld {
   }
 
   private schedule(nodes?:GameNode[]) {
+    this.revision++;
     this.completed=0;
     this.work=this.initialize(nodes);
     if(!this.deferred)this.prepare(Infinity);
@@ -568,6 +571,7 @@ export class PhysicsWorld {
   }
 
   dispose() {
+    this.revision++;
     this.disposed=true;
     this.work=undefined;
     this.player=undefined;
@@ -580,7 +584,8 @@ export class PhysicsWorld {
     this.spatial=spatialCounters('sweep',0);
     this.fluids.dispose();
     this.computeCloth=false;
-    if(this.clothCount)this.configureCloth();
+    for(const soft of this.softBodies.values())soft.releaseGPU();
+    this.clothCount=0;
     this.softBodies.clear();
     this.constraints.clear();
     this.vehicles.clear();
@@ -1088,15 +1093,16 @@ export class PhysicsWorld {
     for (const b of movers) if (b.moving && !rest.sleeping(b)) b.writePose();
     for (const vehicle of this.vehicles.values()) vehicle.sync();
     rest.update(movers, current.values(), stepTime);
+    const revision=this.revision;
     const previous = this.contacts;
     this.contacts = current;
     for (const [key, hit] of current) if (!previous.has(key)) {
       this.onContact?.(hit);
-      if(this.work || this.disposed)return;
+      if(revision!==this.revision)return;
     }
     for (const [key, hit] of previous) if (!current.has(key)) {
       this.onContact?.({ ...hit, phase: 'end' });
-      if(this.work || this.disposed)return;
+      if(revision!==this.revision)return;
     }
   }
 
@@ -1123,11 +1129,12 @@ export class PhysicsWorld {
       stats.pairChecks=stats.pairs=stats.sweepChecks=stats.queryChecks=stats.refits=0;
       return;
     }
+    const revision=this.revision;
     const stepTime = this.project.physics?.tickRate === 60 ? 1/60 : 1/120;
     this.elapsed += Math.min(0.1, Math.max(0, seconds)) || 0;
     while (this.elapsed + 1e-10 >= stepTime) {
       // A gameplay callback may restart, dispose or pause during a long frame.
-      if(this.work || this.disposed)return;
+      if(revision!==this.revision)return;
       if (this.paused) { this.elapsed = 0; break; }
       this.elapsed -= stepTime;
       const bodies:Body[]=[];
@@ -1193,10 +1200,11 @@ export class PhysicsWorld {
         }
       }
       this.solve(bodies,movers,stepTime);
-      if(this.work || this.disposed)return;
+      if(revision!==this.revision)return;
       if (this.softBodies.size) SoftBody.step(this.softBodies.values(),stepTime,bodies,this.rest,stats,this.tree);
       afterStep?.();
     }
+    if(revision!==this.revision)return;
     for (const soft of this.softBodies.values()) soft.sync();
   }
 }

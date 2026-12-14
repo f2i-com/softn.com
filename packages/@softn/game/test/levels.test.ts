@@ -38,13 +38,17 @@ describe('level sessions',()=>{
     const game=new Game(createProject(),{session:{id:'home',levels:[{id:'away',name:'Beach'}],
       open:()=>new Promise((_,fail)=>{reject=fail;}),error:reason=>{message=reason;}}});
     expect(await game.travel('unknown')).toBe(false);
+    game.setKey('d',true);
     const result=game.travel('away');
+    game.setKey('s',true);
+    game.jump();
     expect(await game.travel('away')).toBe(false);
     game.step(.05);
     expect(game.time).toBe(0);
     reject(new Error('offline'));
     expect(await result).toBe(false);
     expect(message).toContain('offline');
+    expect(game.keys.size).toBe(0);
     game.step(.05);
     expect(game.time).toBe(.05);
     game.dispose();

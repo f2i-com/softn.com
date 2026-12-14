@@ -134,6 +134,10 @@ describe('deferred physics preparation',()=>{
       expect(a.world.softState(node.id)).toBeUndefined();
       expect(a.world.setSoftPin(node.id,0,[0,0,0])).toBe(false);
       expect(drain(a.world)).toBeGreaterThan(0);
+      a.world.step(1/60);
+      a.world.beginReset();
+      drain(a.world);
+      expect(a.world.softState(node.id)).toEqual(b.world.softState(node.id));
       for(const world of [a.world,b.world])world.step(1/60);
       expect(a.world.softState(node.id)).toEqual(b.world.softState(node.id));
       for(const name of ['position','normal']) {
@@ -142,6 +146,68 @@ describe('deferred physics preparation',()=>{
       a.world.dispose();
       b.world.dispose();
     });
+
+  it('reuses cloth constraints on restart until the bind pose or material changes',()=>{
+    vi.spyOn(performance,'now').mockReturnValue(0);
+    const node=createCloth('banner',32,32);
+    node.softBody!.gpu=true;
+    const {world,objects}=launch([node]);
+    const mesh=objects.get('banner') as Mesh;
+    world.setGPUCloth(true);
+    drain(world);
+    const initial=mesh.userData.softnCloth;
+    world.step(1/60);
+    expect(initial.frame.tick).toBe(2);
+    world.beginReset();
+    const cached=drain(world);
+    const restarted=mesh.userData.softnCloth;
+    expect(restarted).not.toBe(initial);
+    expect(restarted.frame.tick).toBe(0);
+    expect(restarted.topology.links).toBe(initial.topology.links);
+
+    mesh.scale.multiplyScalar(2);
+    world.beginReset();
+    expect(drain(world)).toBeGreaterThan(cached);
+    const scaled=mesh.userData.softnCloth.topology.links;
+    expect(scaled[2]).toBeCloseTo(2*initial.topology.links[2]);
+    node.softBody!.stiffness=.25;
+    world.beginReset();
+    drain(world);
+    expect(mesh.userData.softnCloth.topology.links[3]).toBe(.25);
+    node.softBody!.bend=0;
+    world.beginReset();
+    drain(world);
+    expect(mesh.userData.softnCloth.topology.links.length).toBeLessThan(scaled.length);
+    world.dispose();
+  });
+
+  it('stops the old physics tick if a contact restarts a synchronous world',()=>{
+    const node=makeNode('box','falling',{body:{type:'dynamic'},position:[0,0,0]});
+    const objects=new Map([['falling',new Object3D()]]);
+    const contact=vi.fn(()=>world.reset()),afterStep=vi.fn();
+    const world:PhysicsWorld=new PhysicsWorld({...createProject(),nodes:[node],physics:{}},objects,contact);
+    world.step(1/120,0,0,afterStep);
+    expect(contact).toHaveBeenCalledOnce();
+    expect(afterStep).not.toHaveBeenCalled();
+    world.dispose();
+  });
+
+  it('skips publishing a discarded tick and avoids rewriting CPU cloth during teardown',()=>{
+    const node=createCloth('banner',16,16);
+    node.softBody!.gpu=true;
+    const {world,objects}=launch([node]);
+    const mesh=objects.get('banner') as Mesh;
+    world.setGPUCloth(true);
+    drain(world);
+    const write=vi.spyOn(mesh.geometry.getAttribute('position'),'setXYZ');
+    world.step(1/120,0,0,()=>world.beginReset());
+    const {frame}=mesh.userData.softnCloth;
+    world.dispose();
+    expect(frame.tick).toBe(0);
+    expect(world.gpuClothCount).toBe(0);
+    expect(mesh.userData.softnCloth).toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
+  });
 
   it('publishes complete GPU cloth topology once, and clears a pending restart on disposal',()=>{
     const node=createCloth('banner',32,32);

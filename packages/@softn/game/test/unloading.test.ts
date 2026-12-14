@@ -51,6 +51,29 @@ describe('incremental archive unloading',()=>{
     expect(old).toHaveBeenCalledOnce();
   });
 
+  it('spreads disposal of a cancelled speculative build without publishing its meshes',async()=>{
+    const nodes=Array.from({length:64},(_,i)=>makeNode('box','house'+i,{position:[21,0,1]}));
+    const game=town(0,{nodes});
+    vi.spyOn(performance,'now').mockReturnValue(0);
+    const release=vi.spyOn(THREE.MeshStandardMaterial.prototype,'dispose');
+    try {
+      game.camera.position.x=6;
+      for(let i=0;i<8;i++) {
+        game.updateWorld();
+        await Promise.resolve();
+      }
+      game.camera.position.x=2;
+      game.updateWorld();
+      expect(game.objects.size).toBe(0);
+      expect(game.worldStats.unloading).toBe(64);
+      expect(release).not.toHaveBeenCalled();
+      game.updateWorld();
+      expect(release).toHaveBeenCalledTimes(16);
+      expect(game.worldStats.unloading).toBe(48);
+    } finally {game.dispose();}
+    expect(release).toHaveBeenCalledTimes(64);
+  });
+
   it('releases the native model holder before the group is cleared',async()=>{
     vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
     const game=town(0,{nodes:[makeNode('gltf','arch',{position:[1,0,1],

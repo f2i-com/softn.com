@@ -242,7 +242,7 @@ export class GameScene {
   readonly frameBudget?:FrameBudget;
 
   constructor(project: GameProject, private readonly onChange?: () => void, private readonly playMode = false,
-    private readonly loadWorldCell?:WorldLoader, adaptive=false) {
+    private readonly loadWorldCell?:WorldLoader, adaptive=false, deferWorld=false) {
     if(adaptive)this.frameBudget=new FrameBudget();
     const key = this.sun;
     key.position.set(-6, 10, 5);
@@ -256,10 +256,16 @@ export class GameScene {
     this.scene.add(key, this.rim, this.sky);
     this.camera = createGameCamera(project.camera);
     frameCamera(this.camera, 1, project.camera);
-    this.sync(project);
+    // Mounted games run their start hooks after physics setup. Avoid reads
+    // at a temporary spawn which can occupy every available loader slot.
+    this.syncScene(project,deferWorld);
   }
 
   sync(project: GameProject) {
+    this.syncScene(project,false);
+  }
+
+  private syncScene(project:GameProject,deferWorld:boolean) {
     this.releaseInstances();
     const plan=this.playMode && project.streaming ? splitWorld(project) : undefined;
     if(plan)project=plan.core;
@@ -343,7 +349,7 @@ export class GameScene {
     this.landscape.sync(project,this.objects);
     this.animationLOD.sync(this.effectNodes,this.playMode && (project.animationLOD ?? project.autoLOD ?? !!plan),project.animationRates,project.lodBias);
     this.particles.sync(project.nodes);
-    this.updateEffects(0);
+    this.advanceEffects(0,undefined,!deferWorld);
   }
 
   private prepareCell(nodes:GameNode[]):CellStage {
@@ -382,7 +388,13 @@ export class GameScene {
         }
         return bytes;
       },
-      discard:()=>{for(const part of parts)releaseObject(part,this.primitives);},
+      discard:()=>{
+        // A turn or teleport can cancel a whole speculative cell at once.
+        // Keep small cancellations cheap, but spread large disposals out.
+        const defer=parts.length>16;
+        for(const part of parts)this.retireObject(part,defer);
+        parts.length=0;
+      },
       attach:()=>this.attachCell(nodes,parts),
     };
   }
@@ -415,11 +427,14 @@ export class GameScene {
       const object=this.objects.get(node.id);
       this.objects.delete(node.id);
       this.definitions.delete(node.id);
-      if(!object)continue;
-      if(this.retired && object instanceof THREE.Mesh &&
-          this.retired.defer(object,sharedGeometry(this.primitives,object.geometry)))continue;
-      releaseObject(object,this.primitives);
+      if(object)this.retireObject(object,true);
     }
+  }
+
+  private retireObject(object:THREE.Object3D,defer:boolean) {
+    if(defer && this.retired && object instanceof THREE.Mesh &&
+        this.retired.defer(object,sharedGeometry(this.primitives,object.geometry)))return;
+    releaseObject(object,this.primitives);
   }
 
   /** Refresh after a scripted camera teleport outside the regular step. */

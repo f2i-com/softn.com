@@ -91,6 +91,37 @@ function serveArchive(assets:Record<string,string>) {
 }
 
 describe('archive return cache',()=>{
+  it('uploads warm return geometry only when approaching it and keeps it for activation',async()=>{
+    const panel=makeNode('mesh','panel',{position:[1,0,1],mesh:{
+      vertices:[[0,0,0],[1,0,0],[0,1,0]],faces:[[0,1,2]],
+    }});
+    const {scene,assets}=archiveScene({...createProject(),camera,streaming:{cellSize:10,radius:1},nodes:[panel]});
+    const read=serveArchive(assets);
+    vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
+    const game=new Game(scene);
+    const hint=game.scene.userData.softnUpcomingGeometry;
+    try {
+      await game.worldReady();
+      game.camera.position.x=31;
+      for(let i=0;i<5;i++)game.updateWorld();
+      expect(game.worldStats.cachedObjects).toBe(1);
+      expect(hint()).toBeUndefined();
+      game.camera.position.x=24;
+      game.updateWorld();
+      const next=hint();
+      expect(next).toBeInstanceOf(THREE.BufferGeometry);
+      expect(hint()).toBeUndefined();
+      expect(game.objects.size).toBe(0);
+      game.camera.position.x=10;
+      game.updateWorld();
+      await game.worldReady();
+      expect((game.objects.get('panel') as THREE.Mesh).geometry).toBe(next);
+      expect(read).toHaveBeenCalledOnce();
+    } finally {
+      game.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
   it.each([true,false])('hints archived models only for the predicted edge (cache = %s)',async cache=>{
     const nodes=['oak','copy','fern'].map((id,i)=>makeNode('gltf',id,{position:[21,0,1],
       model:{source:i===2 ? '{"name":"fern"}' : '{}',size:[1,1,1],bones:[],clips:[]}}));
@@ -153,6 +184,26 @@ describe('archive return cache',()=>{
     } finally {
       game.dispose();
       vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+  it('counts active archive text towards the cache size limit',async()=>{
+    const nodes=[sphere('origin',1),sphere('next',31)];
+    const {scene,assets}=archiveScene({...createProject(),camera,streaming:{cellSize:10,radius:1},nodes});
+    for(const path of Object.keys(assets))assets[path]=assets[path].padEnd(300*1024);
+    const read=serveArchive(assets);
+    const game=new Game(scene);
+    try {
+      await game.worldReady();
+      for(const z of [31,1]) {
+        game.camera.position.z=z;
+        game.updateWorld();
+        await game.worldReady();
+        expect(game.worldStats).toMatchObject({cachedCells:0,loaded:1,cacheHits:0});
+      }
+      expect(read).toHaveBeenCalledTimes(3);
+    } finally {
+      game.dispose();
       vi.unstubAllGlobals();
     }
   });
@@ -259,6 +310,70 @@ describe('archive return cache',()=>{
 });
 
 describe('world cells',()=>{
+  it('isolates staged and live cells from reuse of a custom loader result',async()=>{
+    const {scene,assets}=skyline(1);
+    scene.nodes.push(makeNode('box','resident',{resident:true}));
+    const result:GameNode[]=JSON.parse(assets['world/2_0.json']);
+    const game=new Game(scene,{loadWorldCell:async()=>result});
+    try {
+      const resident=game.objects.get('resident');
+      game.camera.position.x=6;
+      game.updateWorld();
+      await Promise.resolve();
+      game.updateWorld(); // validate the read-ahead cell
+      result[0].id='resident';
+      result[0].position[0]=77;
+      game.camera.position.x=10;
+      game.updateWorld();
+      await game.worldReady();
+      expect(game.objects.get('resident')).toBe(resident);
+      expect(game.objects.get('roof-0-0')?.position.x).toBe(21);
+      result.length=0;
+      game.camera.position.x=90;
+      game.updateWorld();
+      expect(game.objects.size).toBe(1);
+      expect(game.worldStats.objects).toBe(0);
+    } finally { game.dispose(); }
+  });
+  it('rejects a speculative build if the index changes before activation',async()=>{
+    const {scene,assets}=skyline(1);
+    const error=vi.spyOn(console,'error').mockImplementation(()=>{});
+    const game=new Game(scene,{loadWorldCell:async path=>JSON.parse(assets[path])});
+    try {
+      game.camera.position.x=6;
+      game.updateWorld();
+      await Promise.resolve();
+      game.updateWorld();
+      game.updateWorld();
+      scene.worldCells![0].ids[0]='replacement';
+      game.camera.position.x=10;
+      game.updateWorld();
+      await game.worldReady();
+      expect(game.worldStats).toMatchObject({loaded:0,errors:1,pending:0});
+      expect(game.objects.size).toBe(0);
+    } finally {
+      game.dispose();
+      error.mockRestore();
+    }
+  });
+  it('does not let a custom loader rewrite the authoritative cell index',async()=>{
+    const {scene}=skyline(1);
+    const error=vi.spyOn(console,'error').mockImplementation(()=>{});
+    const game=new Game(scene,{loadWorldCell:async(_path,cell)=>{
+      cell.ids[0]='wrong';
+      return [makeNode('box','wrong',{position:[21,0,1]})];
+    }});
+    try {
+      game.camera.position.x=10;
+      game.updateWorld();
+      await game.worldReady();
+      expect(scene.worldCells![0].ids).toEqual(['roof-0-0']);
+      expect(game.worldStats).toMatchObject({loaded:0,errors:1,pending:0});
+    } finally {
+      game.dispose();
+      error.mockRestore();
+    }
+  });
   it('spreads reads, object construction and complete cell publication across play frames',async()=>{
     const {scene,assets}=skyline(40,[-1,0,1]);
     const read=vi.fn(async(path:string)=>JSON.parse(assets[path]));

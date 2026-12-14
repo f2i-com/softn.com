@@ -35,6 +35,9 @@ const html = `<!doctype html>
   #score{top:16px;left:16px;color:#ffcf64;font-weight:700;font-size:18px}
   #frame-times{position:absolute;z-index:2;left:16px;top:72px;padding:8px 12px;border-radius:8px;pointer-events:none;
     background:#0e1320ed;color:#dafff0;white-space:pre-wrap;font:12px/1.6 monospace;max-width:calc(100% - 60px)}
+  @media(max-width:640px),(max-height:520px) {
+    #frame-times{top:62px;left:10px;max-width:calc(100% - 36px);padding:6px 8px;font:10px/1.35 monospace}
+  }
   #score:empty,#frame-times:empty{display:none}
   #message{bottom:16px;left:50%;transform:translateX(-50%);white-space:pre;text-align:center}
   button{font:inherit;border:1px solid #ffffff26;color:white;cursor:pointer;touch-action:none;user-select:none}

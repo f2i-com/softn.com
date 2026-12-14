@@ -53,7 +53,6 @@ export function play(project: GameProject, script: GameHooks, breakpoints?: stri
     motionEvent: script.motionEvent,
   };
   const session=mountGame(canvas,project,hooks);
-  canvas.addEventListener('softn:pause', () => session.game.clearInput());
   if(links?.failed)document.getElementById('level-error')!.textContent='Level startup failed. Returned home.';
   if(links && links.menu!==false) {
     const toggle=document.getElementById('levels')!;
@@ -140,7 +139,9 @@ function debugPanel(game: Game, debug: LogicDebugger) {
 
 function frameMeter(output:HTMLElement) {
   let elapsed=0,count=0,update=0,physics=0,submit=0,reused=0,unloading=0,simplifying=0;
+  const intervals:number[]=[];
   return (frame:FrameTiming)=>{
+    intervals.push(frame.interval);
     elapsed+=frame.interval;
     update+=frame.update;
     physics+=frame.physics;
@@ -150,6 +151,9 @@ function frameMeter(output:HTMLElement) {
     if(frame.reused)reused++;
     count++;
     if(elapsed<500)return;
+    intervals.sort((a,b)=>a-b);
+    const p95=intervals[Math.ceil(count*.95)-1],peak=intervals[count-1];
+    intervals.length=0;
     const average=(ms:number)=>(ms/count).toFixed(1)+' ms';
     const gpu:string[]=[];
     if(frame.instances) gpu.push(frame.instances+' instances in '+frame.batches+(frame.batches===1?' batch':' batches'));
@@ -166,6 +170,7 @@ function frameMeter(output:HTMLElement) {
     output.textContent=(count*1000/elapsed).toFixed(1)+' FPS  ·  '+average(elapsed)+'  ·  '+Math.round(frame.scale*100)+'%  ·  '+frame.quality+(reused?'  ·  '+reused+'/'+count+' reused':'')+'\n'+
       (frame.renderer==='webgpu'?'WebGPU':'WebGL 2')+(frame.fallback?'  ·  '+frame.fallback:'')+'\n'+
       'Update '+average(update)+'  ·  Physics '+average(physics)+'  ·  Submit '+average(submit)+
+      '\nFrame time  ·  p95 '+p95.toFixed(1)+' ms  ·  peak '+peak.toFixed(1)+' ms'+
       (scheduling.length?'\n'+scheduling.join('  ·  '):'')+
       (gpu.length?'\nGPU  ·  '+gpu.join('  ·  '):'')+
       (bodies?'\n'+(mode==='tree'?'Spatial tree':'Sweep')+'  ·  '+bodies+' bodies  ·  '+pairChecks+' pair checks':'')+

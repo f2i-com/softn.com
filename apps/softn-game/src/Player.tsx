@@ -41,6 +41,9 @@ export function Player({ project, debug, onRenderer, temporary, paused = false, 
     return () => document.removeEventListener('visibilitychange', update);
   }, [paused]);
   useEffect(() => {
+    setError('');
+    setLoading(true);
+    setPhase('Starting ZIPP…');
     const node = target.current!;
     const controller = new AbortController();
     const signal = controller.signal;

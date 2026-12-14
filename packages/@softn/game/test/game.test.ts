@@ -129,6 +129,23 @@ describe('simulation', () => {
     game.dispose();
   });
 
+  it('drops callbacks and motion from the old frame when a pickup restarts a small game',()=>{
+    const pickup=(id:string)=>makeNode('sphere',id,{role:'pickup',position:[0,1,0]});
+    const collected:string[]=[],update=vi.fn();
+    const game=new Game(level(pickup('one'),pickup('two')),{
+      collect(g,item){collected.push(item.id);if(item.id==='one')g.restart();},update,
+    });
+    game.restart();
+    game.setKey('w',true);
+    game.step(.1);
+    expect(collected).toEqual(['one']);
+    expect(game.player!.position.toArray()).toEqual([0,1,0]);
+    expect(game.score).toBe(0);
+    expect(game.time).toBe(0);
+    expect(update).not.toHaveBeenCalled();
+    game.dispose();
+  });
+
   it('fires collect and win once per run and restores authored transforms on restart', () => {
     const project = level(
       makeNode('sphere', 'first', { role: 'pickup' }),
@@ -166,7 +183,7 @@ describe('scene and canvas lifecycle', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   function browser() {
-    const canvas = { clientWidth: 640, clientHeight: 320 } as HTMLCanvasElement;
+    const canvas = Object.assign(new EventTarget(), { clientWidth: 640, clientHeight: 320 }) as HTMLCanvasElement;
     const renderer = { setSize: vi.fn(), render: vi.fn(), dispose: vi.fn() };
     vi.mocked(createRenderer).mockReturnValue(renderer as unknown as ReturnType<typeof createRenderer>);
     const disconnect = vi.fn();
@@ -225,6 +242,29 @@ describe('scene and canvas lifecycle', () => {
     } finally {vi.useRealTimers();}
   });
 
+  it('retains only keys still held when physics becomes ready',async()=>{
+    vi.useFakeTimers();
+    const {canvas}=browser();
+    const session=mountGame(canvas,heavy());
+    const {game}=session;
+    try {
+      game.setKey('a',true);
+      window.dispatchEvent(new Event('blur'));
+      game.setKey('s',true);
+      game.setKey('s',false);
+      game.setKey('w',true);
+      expect(game.keys.size).toBe(0);
+      vi.runAllTimers();
+      expect(await session.ready).toBe(true);
+      expect([...game.keys]).toEqual(['w']);
+      game.setKey('w',false);
+      game.setKey('d',true);
+      canvas.dispatchEvent(new Event('softn:pause'));
+      game.step(.016);
+      expect(game.keys.size).toBe(0);
+    } finally {session.dispose();vi.useRealTimers();}
+  });
+
   it('cancels scheduled setup and reports startup failures to the launcher',async()=>{
     vi.useFakeTimers();
     try {
@@ -280,6 +320,19 @@ describe('scene and canvas lifecycle', () => {
     }));
     return archiveScene({...level(...nodes), streaming:{cellSize:10,radius:1,focus:'player'}});
   }
+
+  it.each([true,false])('waits for a scripted spawn before any world read (incremental %s)',async incremental=>{
+    const {canvas}=browser();
+    const {scene}=town();
+    scene.streaming!.incremental=incremental;
+    const read=vi.fn(async()=>[]);
+    const session=mountGame(canvas,scene,{loadWorldCell:read,start:g=>{g.player!.position.x=120;}});
+    try {
+      await session.game.worldReady();
+      expect(read).not.toHaveBeenCalled();
+      expect(session.game.worldStats).toMatchObject({pending:0,loaded:0});
+    } finally {session.dispose();}
+  });
 
   it('presents complete nearby cells first and spreads a fully cached restart over frames', async () => {
     const {canvas, request, renderer} = browser();
@@ -416,6 +469,78 @@ describe('scene and canvas lifecycle', () => {
     expect(material).toHaveBeenCalledOnce();
     scene.dispose();
     expect(scene.objects.size).toBe(0);
+  });
+
+  it('keeps automatic portrait framing until a script moves the camera',()=>{
+    const {canvas}=browser();
+    const {game,dispose}=mountGame(canvas,level());
+    const camera=game.camera;
+    if(!('fov' in camera))throw Error('Expected perspective');
+    const resize=(clientWidth:number)=>{
+      Object.assign(canvas,{clientWidth});
+      window.dispatchEvent(new Event('resize'));
+    };
+    const distance=camera.position.length();
+    resize(160);
+    expect(camera.position.length()).toBeGreaterThan(distance);
+    camera.position.set(5,6,7);
+    camera.lookAt(4,3,2);
+    const q=camera.quaternion.clone();
+    resize(640);
+    expect(camera.position.toArray()).toEqual([5,6,7]);
+    expect(camera.quaternion.equals(q)).toBe(true);
+    camera.fov=65;
+    camera.zoom=2;
+    resize(0);
+    expect(camera.aspect).toBe(2);
+    resize(320);
+    expect(camera).toMatchObject({aspect:1,fov:65,zoom:2});
+    dispose();
+  });
+
+  it('preserves an off-centre orthographic view and scripted pose during resize',()=>{
+    const {canvas}=browser();
+    const {game,dispose}=mountGame(canvas,{...level(),camera:{position:[0,2,3],target:[0,0,0],orthoHeight:4}});
+    const camera=game.camera;
+    expect(camera).toMatchObject({left:-4,right:4});
+    Object.assign(camera,{left:-2,right:10,top:4,bottom:-2,zoom:1.5});
+    camera.position.set(7,8,9);
+    Object.assign(canvas,{clientWidth:320});
+    window.dispatchEvent(new Event('resize'));
+    expect(camera).toMatchObject({aspect:1,left:1,right:7,top:4,bottom:-2,zoom:1.5});
+    expect(camera.position.toArray()).toEqual([7,8,9]);
+    dispose();
+  });
+
+  it('keeps suspension and restart gaps out of gameplay and frame measurements',()=>{
+    vi.stubGlobal('document',new EventTarget());
+    const {canvas,request}=browser();
+    const intervals:number[]=[],steps:number[]=[];
+    const {game,dispose}=mountGame(canvas,level(),{
+      frameTiming:f=>intervals.push(f.interval),update:(_,dt)=>steps.push(dt),
+    });
+    const tick=(now:number)=>request.mock.calls.at(-1)![0](now);
+    tick(0);
+    tick(16);
+    game.setKey('d',true);
+    canvas.dispatchEvent(new Event('softn:pause'));
+    tick(5000);
+    expect(game.keys.size).toBe(0);
+    tick(5020);
+    document.dispatchEvent(new Event('visibilitychange'));
+    tick(9000);
+    expect(game.time).toBeCloseTo(.036);
+    game.restart();
+    tick(9400);
+    expect(game.time).toBe(0);
+    tick(9410);
+    expect(steps).toEqual([0,.016,0,.020,0,0,.010]);
+    expect(intervals).toEqual([16,20,10]);
+    dispose();
+    const clear=vi.spyOn(game,'clearInput');
+    canvas.dispatchEvent(new Event('softn:pause'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(clear).not.toHaveBeenCalled();
   });
 
   it('binds the keyboard and resize events, clears held keys on blur and releases the frame loop', () => {

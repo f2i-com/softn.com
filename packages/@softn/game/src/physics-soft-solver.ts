@@ -155,6 +155,7 @@ export class SoftBody {
   private initialVolume = 0;
   private links: Link[] = [];
   private packedLinks?:number[];
+  private constraintBind?: { pose: Matrix4; settings: SoftBodySettings };
   private gpuLayout=false;
   private dirty = false;
   private gpu?: { colliders:Body[]; tick:number; pinned:Set<number>; impulses:Map<number,Vector3> };
@@ -231,26 +232,41 @@ export class SoftBody {
     this.gpuLayout=true;
   }
 
-  *reset() {
-    if(!this.points.length)yield* this.topology();
+  /** Drop the host's simulation without doing a device-loss fallback upload. */
+  releaseGPU() {
     this.gpu=undefined;
     delete this.object.userData.softnCloth;
+  }
+
+  *reset() {
+    if(!this.points.length)yield* this.topology();
+    this.releaseGPU();
     this.reactions.clear();
     this.wind.fromArray(this.settings.wind ?? [0,0,0]);
     this.pressure = this.settings.pressure ?? 1;
     this.contacts.clear();
     this.object.updateWorldMatrix(true,false);
+    const pose=this.object.matrixWorld.clone();
     for(const [i,p] of this.points.entries()) {
-      p.position.copy(this.rest[i]).applyMatrix4(this.object.matrixWorld);
+      p.position.copy(this.rest[i]).applyMatrix4(pose);
       p.bind.copy(p.position);
       p.velocity.set(0,0,0);
       p.anchor = undefined;
       if(i%128===127)yield;
     }
-    this.packedLinks=this.gpuLayout ? [] : undefined;
-    this.links = yield* constraints(this.mesh,this.points,this.settings,this.packedLinks);
-    if(this.links.length>8192)this.packedLinks=undefined;
-    if (this.closed) this.initialVolume = this.volume(false);
+    // Links point at the persistent particles. Only the bind transform and
+    // material affect their rest lengths, bend adjacency and strengths.
+    const previous=this.constraintBind;
+    const {mode,stiffness,bend}=this.settings;
+    if(!previous || !previous.pose.equals(pose) || previous.settings.mode!==mode ||
+       previous.settings.stiffness!==stiffness || previous.settings.bend!==bend) {
+      const settings={mode,stiffness,bend};
+      this.packedLinks=this.gpuLayout ? [] : undefined;
+      this.links=yield* constraints(this.mesh,this.points,settings,this.packedLinks);
+      if(this.links.length>8192)this.packedLinks=undefined;
+      if(this.closed)this.initialVolume=this.volume(false);
+      this.constraintBind={pose,settings};
+    }
     let count=0;
     for (const pin of this.settings.pins ?? []) {
       const target = pin.target ? this.objects.get(pin.target)! : this.object;
@@ -269,8 +285,7 @@ export class SoftBody {
     const s=this.settings;
     if(!enabled) {
       if(this.gpu) {
-        this.gpu=undefined;
-        delete this.object.userData.softnCloth;
+        this.releaseGPU();
         this.dirty=true;
         this.sync();
       }

@@ -61,3 +61,21 @@ it('pauses a booting gallery demo and resumes the same worker without using the 
     host.remove();
   }
 });
+
+it('clears a failed preview when a new project starts in the same player',async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  const host=document.createElement('div');
+  const root=createRoot(host);
+  const handle={shadowRoot:document.createDocumentFragment(),setActive:vi.fn(),dispose:vi.fn()};
+  let finish!:(handle:unknown)=>void;
+  mount.mockRejectedValueOnce(new Error('Invalid scene'))
+    .mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+  try {
+    await act(async()=>root.render(<Player project={createProject('Broken')} />));
+    expect(host.textContent).toContain('Invalid scene');
+    await act(async()=>root.render(<Player project={createProject('Working')} />));
+    expect(host.textContent).toBe('Starting ZIPP…');
+    await act(async()=>finish(handle));
+    expect(host.textContent).toBe('');
+  } finally {act(()=>root.unmount());}
+});

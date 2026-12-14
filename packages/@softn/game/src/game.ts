@@ -59,12 +59,20 @@ export interface GameHooks {
 /** A deterministic step API. Game state lives outside the editable document. */
 export class Game extends GameScene {
   readonly keys = new Set<string>();
+  private readonly heldDuringSetup=new Set<string>();
   private readonly unsampled=new Set<string>();
   private readonly tapReleases=new Set<string>();
 
   /** Deliver even a complete press/release between animation frames once. */
   setKey(key:string,pressed:boolean) {
-    if(this.preparingPhysics)return;
+    if(this.disposed || this.traveling)return;
+    if(this.preparingPhysics) {
+      // A held key or touch might never deliver another down event. Ignore
+      // completed taps while loading and don't synthesize jump actions.
+      if(pressed)this.heldDuringSetup.add(key);
+      else this.heldDuringSetup.delete(key);
+      return;
+    }
     if(pressed){
       this.tapReleases.delete(key);
       if(!this.keys.has(key))this.unsampled.add(key);
@@ -75,6 +83,7 @@ export class Game extends GameScene {
     }
   }
   clearInput(){
+    this.heldDuringSetup.clear();
     this.keys.clear();
     this.unsampled.clear();
     this.tapReleases.clear();
@@ -99,6 +108,7 @@ export class Game extends GameScene {
     const session=this.hooks.session;
     if(!session || id===this.levelId || !(id==='home' || session.levels.some(item=>item.id===id)))return false;
     this.traveling=true;
+    this.clearInput();
     try {
       const state=levelState(this.playerId,this.totalScore,{...this.stats,...patch},this.levelId);
       await session.open(id,state);
@@ -117,13 +127,17 @@ export class Game extends GameScene {
   private jumpHeight = 0;
   private ended = false;
   private pendingStart=false;
+  private run=0;
+  /** Changes on each accepted restart, including synchronous ones. */
+  get runId(){return this.run;}
   private setup?:{slices:number;longestMs:number};
   get preparingPhysics(){return this.pendingStart;}
   get physicsPreparation(){return this.setup;}
 
   constructor(readonly project: GameProject, readonly hooks: GameHooks = {},
-    private readonly incremental = project.streaming?.incremental === true, mounted=false) {
-    super(validateProject(project), undefined, true, hooks.loadWorldCell, mounted && project.adaptiveBudget!==false);
+    private readonly incremental = project.streaming?.incremental === true, private readonly mounted=false) {
+    super(validateProject(project), undefined, true, hooks.loadWorldCell,
+      mounted && project.adaptiveBudget!==false, mounted && !!project.worldCells);
     const nodes = project.nodes.filter(n => !n.hidden);
     this.playerNode = nodes.find(n => n.role === 'player');
     this.levelId=hooks.session?.id ?? 'home';
@@ -139,9 +153,10 @@ export class Game extends GameScene {
     this.graph = createGraphHooks(project.graph, hooks.debugger);
     for (const driver of this.ragdolls.values()) driver.reset();
     this.physics = new PhysicsWorld(project, this.objects, event => {
-      if (this.disposed) return;
+      if (this.disposed || this.traveling) return;
+      const run=this.run;
       this.hooks.contact?.(this, event);
-      if (!this.disposed && !this.pendingStart) this.graph.contact?.(this, event);
+      if (this.inRun(run)) this.graph.contact?.(this, event);
     }, mounted && project.asyncPhysics!==false);
     if(!this.physics.preparing)this.recordRagdolls();
   }
@@ -162,6 +177,7 @@ export class Game extends GameScene {
 
   restart() {
     if (this.disposed || this.traveling || this.pendingStart) return;
+    this.run++;
     this.hooks.debugger?.reset();
     this.clearInput();
     this.speed = this.project.speed;
@@ -191,19 +207,24 @@ export class Game extends GameScene {
     if(ready && !this.disposed) {
       this.pendingStart=false;
       this.finishRestart();
+      if(!this.pendingStart){
+        for(const key of this.heldDuringSetup)this.setKey(key,true);
+        this.heldDuringSetup.clear();
+      }
     }
     return ready;
   }
 
   private finishRestart() {
+    const run=this.run;
     this.navigation.reset();
-    // The start hooks can relocate the player or camera. In an incremental
-    // world, spend the first activation budget only at the final spawn.
-    this.resetEffects(this.incremental && !!this.project.worldCells);
+    // The start hooks can relocate the player or camera. Wait until the
+    // final spawn is known before requesting archived scenery.
+    this.resetEffects((this.mounted || this.incremental) && !!this.project.worldCells);
     this.recordRagdolls();
     this.hooks.start?.(this);
-    if (!this.disposed) this.graph.start?.(this);
-    if (!this.disposed) {
+    if (this.inRun(run)) this.graph.start?.(this);
+    if (this.inRun(run)) {
       if(this.incremental)this.beginWorldActivation();
       this.updateWorld();
       // Manually stepped SDK games may have no future ticks to finish a
@@ -226,7 +247,7 @@ export class Game extends GameScene {
   }
 
   jump() {
-    if(this.pendingStart || this.disposed)return;
+    if(this.pendingStart || this.disposed || this.traveling)return;
     if (this.physics.active) return this.physics.jump();
     if (this.jumpHeight === 0) this.velocityY = 5;
   }
@@ -248,14 +269,21 @@ export class Game extends GameScene {
     }
   }
 
+  // A hook can restart a small game synchronously, leaving no pending
+  // physics work to signal the old frame to stop.
+  private inRun(run:number) {
+    return this.run===run && !this.disposed && !this.pendingStart && !this.traveling;
+  }
+
   private advance(seconds:number) {
+    const run=this.run;
     const dt = Math.min(0.1, Math.max(0, seconds)) || 0;
     this.time += dt;
     for (const driver of this.ragdolls.values()) driver.update(this.time);
     this.updateMotion(this.time);
     if (dt>0 && this.hooks.motionEvent) for (const event of this.motionEvents()) {
       this.hooks.motionEvent(this,event);
-      if (this.disposed || this.pendingStart) return;
+      if (!this.inRun(run)) return;
     }
     const player = this.player;
     let vx = 0, vz = 0;
@@ -278,7 +306,7 @@ export class Game extends GameScene {
           this.move(vx * dt / steps, vz * dt / steps);
           // Check intermediate positions too, so long frames cannot skip pickups.
           if (i + 1 < steps) this.collectPickups();
-          if (this.disposed || this.pendingStart) return;
+          if (!this.inRun(run)) return;
         }
         this.velocityY -= 12 * dt;
         this.jumpHeight = Math.max(0, this.jumpHeight + this.velocityY * dt);
@@ -292,7 +320,7 @@ export class Game extends GameScene {
       this.physics.step(dt, vx, vz, () => this.collectPickups());
       if(this.hooks.frameTiming)this.physicsMs=performance.now()-start;
     }
-    if (this.disposed || this.pendingStart) return;
+    if (!this.inRun(run)) return;
     for (const item of this.pickups) {
       const object = this.objects.get(item.id)!;
       if (!object.visible || item.body) continue;
@@ -300,10 +328,10 @@ export class Game extends GameScene {
       object.position.y = item.position[1] + Math.sin(this.time * 3 + item.position[0]) * 0.09;
     }
     this.collectPickups();
-    if (this.disposed || this.pendingStart) return;
+    if (!this.inRun(run)) return;
     this.hooks.update?.(this, dt);
-    if (!this.disposed && !this.pendingStart) this.graph.update?.(this, dt);
-    if (!this.disposed && !this.pendingStart) {
+    if (this.inRun(run)) this.graph.update?.(this, dt);
+    if (this.inRun(run)) {
       this.updateEffects(this.time);
       this.recordRagdolls();
     }
@@ -316,6 +344,8 @@ export class Game extends GameScene {
   }
 
   private collectPickups() {
+    const run=this.run;
+    if(this.traveling)return;
     const player = this.player;
     if (!player) return;
     for (const item of this.pickups) {
@@ -325,14 +355,14 @@ export class Game extends GameScene {
         object.visible = false;
         this.score++;
         this.hooks.collect?.(this, item);
-        if (this.disposed || this.pendingStart) return;
+        if (!this.inRun(run)) return;
         this.graph.collect?.(this, item);
-        if (this.disposed || this.pendingStart) return;
+        if (!this.inRun(run)) return;
         if (this.won) {
           this.hooks.win?.(this);
-          if (!this.disposed && !this.pendingStart) this.graph.win?.(this);
+          if (this.inRun(run)) this.graph.win?.(this);
         }
-        if (this.disposed || this.pendingStart) return;
+        if (!this.inRun(run)) return;
       }
     }
   }
@@ -365,15 +395,36 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
     renderer.setSize(Math.max(1,Math.round(width*resolution.scale)), Math.max(1,Math.round(height*resolution.scale)), false);
     game.setPlayQuality(quality(),project.playQuality!=='full');
   };
+  const camera=game.camera;
+  const autoEye=camera.position.clone(),autoOrientation=camera.quaternion.clone(),autoUp=camera.up.clone();
+  const autoFov='fov' in camera ? camera.fov : undefined;
+  let autoFrame=!project.camera;
   function resize() {
     if (disposed) return;
+    if(width && (!canvas.clientWidth || !canvas.clientHeight))return;
     const w=canvas.clientWidth || window.innerWidth || 800;
     const h=canvas.clientHeight || window.innerHeight || 600;
     if(w===width && h===height)return;
     width=w;height=h;
-    game.camera.aspect = width / height;
-    game.camera.updateProjectionMatrix();
-    frameCamera(game.camera, game.camera.aspect, project.camera);
+    camera.aspect=w/h;
+    // Keep auto-framing an untouched default camera in portrait. Once a
+    // script takes control only the projection should follow the canvas.
+    if(autoFrame && 'fov' in camera && camera.fov===autoFov && camera.zoom===1 &&
+        camera.position.equals(autoEye) && camera.quaternion.equals(autoOrientation) &&
+        camera.up.equals(autoUp)) {
+      frameCamera(camera,camera.aspect);
+      autoEye.copy(camera.position);
+      autoOrientation.copy(camera.quaternion);
+    } else {
+      autoFrame=false;
+      if('left' in camera) {
+        const centre=(camera.left+camera.right)/2;
+        const halfWidth=(camera.top-camera.bottom)*camera.aspect/2;
+        camera.left=centre-halfWidth;
+        camera.right=centre+halfWidth;
+      }
+      camera.updateProjectionMatrix();
+    }
     applyResolution();
   }
   const down = (e: KeyboardEvent & { targetEditable?: boolean }) => {
@@ -392,6 +443,8 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
   const clear = () => game.clearInput();
   let frame: number | undefined;
   let last: number | undefined;
+  let run=game.runId;
+  const suspend=()=>{last=undefined;game.clearInput();};
   let physicsTimer:ReturnType<typeof setTimeout>|undefined;
   let startup:{resolve:(started:boolean)=>void;reject:(error:unknown)=>void}|undefined;
   const budget=game.frameBudget;
@@ -427,6 +480,15 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
   function tick(now: number) {
     if (disposed || game.disposed) return dispose();
     try {
+      if(run!==game.runId) {
+        run=game.runId;
+        last=undefined;
+      }
+      if(game.loadingLevel) {
+        last=undefined;
+        frame=requestAnimationFrame(tick);
+        return;
+      }
       if(game.preparingPhysics) {
         last=undefined;
         prepare();
@@ -449,10 +511,10 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
       budget?.begin(begin,interval);
       game.physicsMs=0;
       game.physics.setGPUCloth((renderer as {softnBackend?:string}).softnBackend==='webgpu');
-      game.step(last === undefined ? 0 : (now - last) / 1000);
+      game.step(interval/1000);
       if (game.disposed) return dispose();
       last = now;
-      if(game.preparingPhysics) {
+      if(game.preparingPhysics || game.loadingLevel || run!==game.runId) {
         budget?.finish(begin,performance.now());
         last=undefined;
         frame=requestAnimationFrame(tick);
@@ -490,6 +552,8 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
     window.removeEventListener('keydown', down);
     window.removeEventListener('keyup', up);
     window.removeEventListener('blur', clear);
+    canvas.removeEventListener?.('softn:pause',suspend);
+    if(typeof document!=='undefined')document.removeEventListener?.('visibilitychange',suspend);
     game.dispose();
     if (renderer) disposeGameRenderer(renderer);
   }
@@ -506,6 +570,8 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
     window.addEventListener('blur', clear);
+    canvas.addEventListener?.('softn:pause',suspend);
+    if(typeof document!=='undefined')document.addEventListener?.('visibilitychange',suspend);
     if(game.preparingPhysics) {
       ready=new Promise<boolean>((resolve,reject)=>{startup={resolve,reject};});
       physicsTimer=setTimeout(prepare,0);

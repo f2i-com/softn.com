@@ -194,6 +194,10 @@ class CellCache {
     return item && item.built===item.nodes.length;
   }
 
+  upcomingGeometry(key:string) {
+    return this.entries.get(key)?.prepared?.stage?.nextGeometry?.();
+  }
+
   warm(prepare:(key:string,item:PendingCell)=>void) {
     if(!this.queue.size)return;
     const key=this.queue.values().next().value;
@@ -444,10 +448,15 @@ export class WorldStream {
   private readonly prepareReturn=(key:string,item:PendingCell)=>this.advance(key,item,false);
 
   // Called at draw time so a superseded cell can never issue a stale upload.
-  // Only visit staged cells, even for very large indexed worlds.
+  // Warm returns skip staging. Keep them in the cache until activation so
+  // changing direction can't evict them just to get an upload hint.
   upcomingGeometry() {
     for(const item of this.staged.values()) {
       const geometry=item.stage?.nextGeometry?.();
+      if(geometry)return geometry;
+    }
+    if(this.cache)for(const key of this.ahead) {
+      const geometry=this.cache.upcomingGeometry(key);
       if(geometry)return geometry;
     }
   }
@@ -463,6 +472,7 @@ export class WorldStream {
 
   private advance(key:string,item:PendingCell,drain:boolean) {
     const {nodes}=item;
+    const resumed=!!item.stage;
     if(!item.stage) {
       this.validate(nodes);
       this.checkIndex(key,nodes);
@@ -483,7 +493,8 @@ export class WorldStream {
       if(!drain)return;
     }
     if(this.wanted.has(key)){
-      if(item.reused)this.checkIndex(key,nodes);
+      // The editor can change the index between build slices.
+      if(resumed)this.checkIndex(key,nodes);
       this.install(key,nodes,item.stage);
     }
   }
@@ -493,8 +504,15 @@ export class WorldStream {
     try {
       const path=cellPath(cell), signal=read.controller?.signal;
       let nodes:GameNode[], source:string|undefined;
-      if(this.loader)nodes=await this.loader(path,cell,signal);
-      else {
+      if(this.loader) {
+        // Loaders may reuse their own buffers between requests. Keep both
+        // the index and the staged/live nodes independent of those buffers.
+        const result=await this.loader(path,{...cell,ids:cell.ids.slice()},signal);
+        if(this.busy.get(key)!==read)return;
+        if(!Array.isArray(result) || result.length!==cell.ids.length)
+          throw new Error('Cell does not match its world index.');
+        nodes=typeof structuredClone==='function' ? structuredClone(result) : JSON.parse(JSON.stringify(result));
+      } else {
         const text=await readCell(path,signal);
         if(this.busy.get(key)!==read)return;
         nodes=JSON.parse(text);
