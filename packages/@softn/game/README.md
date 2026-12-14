@@ -652,7 +652,7 @@ Press **F3** in Play or a freshly exported game to show or hide frame statistics
 
 Short keyboard and touch presses reach the next update even when released between display frames. For custom controls, call `game.setKey(' ', true)` on press and `game.setKey(' ', false)` on release. Call `game.clearInput()` when leaving the game.
 
-If physics dominates, inspect the number of moving bodies and constraint iterations. **Scene settings → Physics → Physics tick rate** controls the fixed timestep. The default is 120 Hz, up to 12 steps per frame. Stunt Lab selects `physics.tickRate: 60` and three joint passes, halving the tick count for the same elapsed time. A larger step can change impacts and joint motion. Keep 120 Hz for stiff springs, fast collisions or precision-sensitive rigs. If update time stays low while frame time is high, compare Full and 50% resolution, then try fewer reflection planes or lighter lens effects. See the [benchmark guide](./bench/README.md) for browser and solver measurements and commands.
+If physics dominates, inspect the number of moving bodies and constraint iterations. **Scene settings → Physics → Physics tick rate** controls the fixed timestep. The default is 120 Hz, up to 12 steps per frame. Stunt Lab and Puppet Lab select `physics.tickRate: 60` and three joint passes, halving the tick count for the same elapsed time. A larger step can change impacts and joint motion. Keep 120 Hz for stiff springs, fast collisions or precision-sensitive rigs. If update time stays low while frame time is high, compare Full and 50% resolution, then try fewer reflection planes or lighter lens effects. See the [benchmark guide](./bench/README.md) for browser and solver measurements and commands.
 
 ### Scheduling background work
 
