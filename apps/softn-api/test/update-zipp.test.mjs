@@ -77,7 +77,11 @@ function fixture(t) {
       }
       $transport = static function($url) use ($root) {
           $f = str_starts_with($url, "https://raw.githubusercontent.com/") ? '' : basename(dirname($url)) . '/';
-          return file_get_contents("$root/repo/" . $f . basename($url));
+          $name = basename(parse_url($url, PHP_URL_PATH));
+          if ($name === 'registry.sig' && !str_contains($url, '?refresh=') && is_file("$root/repo/previous.sig")) {
+              $name = 'previous.sig';
+          }
+          return file_get_contents("$root/repo/" . $f . $name);
       };
       try {
           echo json_encode((new ZippUpdater($root, $transport))->run($argv[3] !== 'check'));
@@ -166,6 +170,17 @@ test('PHP installs only selected runtime updates, keeps immutable versions and v
   assert.match(fs.readFileSync(old, 'utf8'), /1\.0\.1/);
   fs.writeFileSync(path.join(dir, 'zipp-flash/1.0.2', entry), 'changed');
   run('apply', /damaged/);
+});
+
+test('PHP refreshes a mismatched registry pair before accepting the new signed release', opts, t => {
+  const { live, reg, repo, publish, pack, run } = fixture(t);
+  pack();
+  const previous = publish();
+  fs.writeFileSync(path.join(repo, 'previous.sig'), signature(previous));
+  ++reg.sequence;
+  const next = publish();
+  assert.deepEqual(run().versions, ['zipp-flash 1.0.1']);
+  assert.equal(JSON.parse(fs.readFileSync(live)).registryPayload, next);
 });
 
 test('PHP rejects untrusted signatures, revocations, older versions and a lower sequence after a site restore', opts, t => {

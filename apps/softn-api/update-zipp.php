@@ -334,6 +334,13 @@ final class ZippUpdater
     {
         $raw = $this->download(self::RAW . 'registry.json', self::REGISTRY_LIMIT);
         $sig = self::json($this->download(self::RAW . 'registry.sig', 65536));
+        // A new release can reach the two CDN cache entries at different
+        // times. Retry the pair once, then enforce the same trust checks.
+        if (($sig['payloadSha256'] ?? '') !== hash('sha256', $raw)) {
+            $refresh = '?refresh=' . bin2hex(random_bytes(12));
+            $raw = $this->download(self::RAW . 'registry.json' . $refresh, self::REGISTRY_LIMIT);
+            $sig = self::json($this->download(self::RAW . 'registry.sig' . $refresh, 65536));
+        }
         $this->verify($raw, $sig);
         $registry = self::json($raw);
         $sequence = $registry['sequence'] ?? null;
