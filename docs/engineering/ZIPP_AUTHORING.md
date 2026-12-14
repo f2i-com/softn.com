@@ -52,8 +52,9 @@ The `softn-editor/1` handshake checks the sender window, origin, editor and prot
 
 ## Adapter fixes and release boundary
 
-SoftN pins signed registry sequence 21 with [.NET 0.0.4](https://github.com/f2i-com/zipp-extensions/releases/tag/dotnet-v0.0.4), [Flash 0.0.5](https://github.com/f2i-com/zipp-extensions/releases/tag/flash-v0.0.5), [Android 0.0.4](https://github.com/f2i-com/zipp-extensions/releases/tag/android-v0.0.4) and experimental iOS 0.0.3. See [installation and profiles](ZIPP_EXTENSIONS.md).
+SoftN pins signed registry sequence 23 with [.NET 0.0.4](https://github.com/f2i-com/zipp-extensions/releases/tag/dotnet-v0.0.4), [Flash 0.0.6](https://github.com/f2i-com/zipp-extensions/releases/tag/flash-v0.0.6), [Android 0.0.5](https://github.com/f2i-com/zipp-extensions/releases/tag/android-v0.0.5) and experimental iOS 0.0.3. See [installation and profiles](ZIPP_EXTENSIONS.md).
 
+- Android and Flash embed ZIPP v0.0.49. The offline authoring smoke test compares each loaded module’s version with its signed manifest.
 - Android now forwards text and composition, checkpoints and restores app-scoped state when persistence is enabled, schedules active-thread ticks and reports raw DEX/JAR as inspection only.
 - Flash distinguishes ZBC2 movie containers from ZBC1 VM code, accounts for skipped worker frames and scopes pre-load snapshots to the selected movie. Transient sessions stay in memory.
 - .NET surfaces individual blocked native calls and unsupported API details from the WASM audit. MQVB invalidates stale builds and refuses incomplete standalone archives.

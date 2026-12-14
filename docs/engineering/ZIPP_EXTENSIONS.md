@@ -3,8 +3,8 @@
 SoftN supports optional proprietary sibling runtime extensions distributed as verified WebAssembly release archives from **`https://github.com/f2i-com/zipp-extensions`**:
 
 - `zipp-dotnet` — `.NET` WinForms / CIL + lazy-loaded Classic `VB6` submodule (`dotnet-v0.0.4`, `dedicated-worker`)
-- `zipp-flash` — Player-only Flash `.swf` (AVM1/AVM2) & `.zbc` runtime (`flash-v0.0.5`, `worker-with-canvas-host` dedicated Web Worker transferring binary DrawLists to a zero-WASM Canvas 2D host; authoring IDE & decompiler excluded)
-- `zipp-android` — Dedicated-worker APK runtime with DEX and JAR inspection (`android-v0.0.4`, `worker-with-canvas-host`, internal `zipp-vm` `v0.0.48`)
+- `zipp-flash` — Player-only Flash `.swf` (AVM1/AVM2) & `.zbc` runtime (`flash-v0.0.6`, internal `zipp-vm` `v0.0.49`, `worker-with-canvas-host` dedicated Web Worker transferring binary DrawLists to a zero-WASM Canvas 2D host; authoring IDE & decompiler excluded)
+- `zipp-android` — Dedicated-worker APK runtime with DEX and JAR inspection (`android-v0.0.5`, `worker-with-canvas-host`, internal `zipp-vm` `v0.0.49`)
 - `zipp-ios` — **Experimental** ARM64 runtime for authorised, unencrypted binaries only (`ios-v0.0.3`, `dedicated-worker`, requires explicit host permission)
 - `zipp-office` — Clean-room VBA (`vba-source`, `vba-project`, `vba-project-bin`), lazy Access (`access-bundle`, `.mdb`, `.accdb` backed by XDB SQLite), and lazy Excel (`.xlsx`, `.xlsm`, `.xlsb`, `.xls`) runtimes (`office-v0.0.1`, `dedicated-worker`; password-encrypted Office files refused)
 - `zipp-bi` — Clean-room PBIP/PBIR/TMDL (`pbip-zip`) and FormLogic native (`bi-native`) analytics dashboard runtime with DAX, Power Query M, and XSS-safe SVG visuals (`bi-v0.0.1`, `dedicated-worker`; `.pbix`/`.pbit` inspect-only)

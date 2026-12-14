@@ -1,6 +1,6 @@
 # ZIPP-.NET, ZIPP-Android & ZIPP-iOS SoftN Examples
 
-Self-contained `.softn` container examples demonstrating **ZIPP-.NET** (`dotnet-v0.0.4`), **ZIPP-Android** (`android-v0.0.4`), and experimental **ZIPP-iOS** (`ios-v0.0.3`) running inside SoftN v2 containers:
+Self-contained `.softn` container examples demonstrating **ZIPP-.NET** (`dotnet-v0.0.4`), **ZIPP-Android** (`android-v0.0.5`), and experimental **ZIPP-iOS** (`ios-v0.0.3`) running inside SoftN v2 containers:
 
 ## Custom Showcase Apps
 

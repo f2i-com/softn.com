@@ -26,11 +26,23 @@ async function loadWasm(stem) {
   return lib;
 }
 
-function player(id) {
+async function player(id) {
   const pack = runtimes[id];
   assert.ok(pack?.signed && pack.runtimeId === id, `Missing signed pack for ${id}`);
-  return loadWasm(path.join(staged, pack.basePath, 'pkg', id.replace('-', '_') + '_wasm'));
+  const root = path.join(staged, pack.basePath);
+  const lib = await loadWasm(path.join(root, 'pkg', id.replace('-', '_') + '_wasm'));
+  if (id === 'zipp-flash' || id === 'zipp-android') {
+    const manifest = JSON.parse(readFileSync(path.join(root, 'runtime-manifest.json'), 'utf8'));
+    const reported = lib.version();
+    const vm = /-zipp-(\d+\.\d+\.\d+)(?:-|$)/.exec(reported)?.[1];
+    assert.ok(vm, `${id} failed to report its VM in ${reported}`);
+    assert.equal('v' + vm, manifest.internalEngines.zippVm, `${id} VM differs from signed manifest`);
+    console.log(`PASS ${id} ${pack.version} embeds ZIPP v${vm}`);
+  }
+  return lib;
 }
+
+if (runtimes['zipp-android']) await player('zipp-android');
 
 // Run only the bytes read back from the .softn. Both the application and
 // its source must survive the round trip, with no runtime bundled alongside.
