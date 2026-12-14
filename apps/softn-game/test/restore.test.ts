@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { createGameBackend, createModifier, createProject, makeNode, primitiveMesh } from '@softn/game';
+import { createGameBackend, createModifier, createProject, createShader, makeNode, maxTextureAssets, primitiveMesh } from '@softn/game';
 import { gameFileChanges } from '../../shared/gameChanges';
 import { bundleGame, embeddedLevel, playFiles } from '../src/bundle';
 import { parseGameProject, projectFromBundle, projectFromFiles } from '../src/restore';
@@ -8,6 +8,109 @@ import { butterflySource } from '../src/butterfly';
 function workingCopy(project = createProject()) {
   return new Map(Object.entries(playFiles(project)).map(([path, content]) => [path, { content }]));
 }
+
+function texturedProject() {
+  const p = createProject('Texture slots');
+  p.language = 'js';
+  p.code = 'export function start() {}';
+  p.streaming = { cellSize: 10, radius: 2 };
+  const shader = createShader('Program');
+  const rgba = btoa('abcd'.repeat(64 * 48)); // exactly 16 KiB encoded
+  shader.program!.texture = { width: 64, height: 48, rgba };
+  shader.program!.maps = [null, { width: 96, height: 32, rgba, linear: true },
+    { width: 64, height: 49, rgba: btoa('wxyz'.repeat(64 * 49)), linear: false }];
+  const other = createShader('Program');
+  other.program!.texture = { width: 1, height: 1, rgba: '/////w==' };
+  other.program!.maps = [shader.program!.maps[2]];
+  p.nodes = [makeNode('box', 'panel', { shader }), makeNode('sphere', 'globe', { shader: other }),
+    makeNode('box', 'roof')];
+  return p;
+}
+
+it('packs distinct large image data once without changing editable samplers or empty slots', () => {
+  const p = texturedProject();
+  const original = JSON.stringify(p);
+  const files = workingCopy(p);
+  const nodes = JSON.parse(String(files.get('scene.json')!.content)).nodes;
+  expect([...files.keys()].filter(path => path.startsWith('textures/'))).toEqual(['textures/0.rgba', 'textures/1.rgba']);
+  expect(files.get('textures/0.rgba')!.content).toBe(p.nodes[0].shader!.program!.texture!.rgba);
+  expect(nodes[0].shader.program.texture).toEqual({ width: 64, height: 48, rgba: '', archiveId: 0 });
+  expect(nodes[0].shader.program.maps).toEqual([null,
+    { width: 96, height: 32, linear: true, rgba: '', archiveId: 0 },
+    { width: 64, height: 49, linear: false, rgba: '', archiveId: 1 }]);
+  expect(nodes[1].shader.program.texture).toEqual({ width: 1, height: 1, rgba: '/////w==' });
+  expect(nodes[1].shader.program.maps[0]).toEqual(nodes[0].shader.program.maps[2]);
+  const bytes = bundleGame(p);
+  expect(JSON.stringify(p)).toBe(original);
+  files.set('textures/0.rgba', { content: new TextEncoder().encode(String(files.get('textures/0.rgba')!.content)) });
+  expect(projectFromFiles(files)).toEqual(p);
+  const restored = projectFromBundle(bytes);
+  expect(restored).toEqual(p);
+  expect(Buffer.compare(Buffer.from(bytes), Buffer.from(bundleGame(restored)))).toBe(0);
+});
+
+it('reads legacy projects with large inline maps', () => {
+  const p = texturedProject();
+  const output = playFiles(p, undefined, { packTextures: false });
+  expect(Object.keys(output).some(path => path.startsWith('textures/'))).toBe(false);
+  const files = new Map(Object.entries(output).map(([path, content]) => [path, { content }]));
+  expect(projectFromFiles(files)).toEqual(p);
+});
+
+it('packs the first large texture added to a new project through Builder', () => {
+  const before = texturedProject();
+  for (const node of before.nodes) delete node.shader;
+  const files = workingCopy(before);
+  files.set('sdk.js', { content: new TextEncoder().encode(String(files.get('sdk.js')!.content)) });
+  const after = texturedProject();
+  const changes = gameFileChanges(files, before, after);
+  expect(changes.filter(change => change.path.startsWith('textures/'))).toHaveLength(2);
+  for (const { path, content } of changes) files.set(path, { content: content! });
+  expect(projectFromFiles(files)).toEqual(after);
+});
+
+it.each([true, false])('keeps the existing texture layout on Builder edits (packed = %s)', packTextures => {
+  const output = playFiles(texturedProject(), undefined, { packTextures });
+  const files = new Map(Object.entries(output).map(([path, content]) => [path, { content }]));
+  const before = projectFromFiles(files);
+  const updated = { ...before, speed: before.speed + 1 };
+  const scene = gameFileChanges(files, before, updated);
+  expect(scene.map(change => change.path)).toEqual(['scene.json']);
+  files.set('scene.json', { content: scene[0].content! });
+  expect(projectFromFiles(files)).toEqual(updated);
+
+  // Updating shared pixels alone should replace just their packed asset.
+  const painted = projectFromFiles(files);
+  const rgba = btoa('blue'.repeat(64 * 49));
+  painted.nodes[0].shader!.program!.maps![2]!.rgba = rgba;
+  painted.nodes[1].shader!.program!.maps![0]!.rgba = rgba;
+  const edits = gameFileChanges(files, updated, painted);
+  expect(edits.map(change => change.path)).toEqual([packTextures ? 'textures/1.rgba' : 'scene.json']);
+  files.set(edits[0].path, { content: edits[0].content! });
+  expect(projectFromFiles(files)).toEqual(painted);
+});
+
+it('rejects unsafe IDs, conflicting metadata, missing, incorrectly sized and corrupt texture data', () => {
+  const files = workingCopy(texturedProject());
+  const original = files.get('scene.json')!;
+  for (const archiveId of [-1, .5, maxTextureAssets, null, '0', '../game', true]) {
+    const scene = JSON.parse(String(original.content));
+    scene.nodes[0].shader.program.maps[1].archiveId = archiveId;
+    files.set('scene.json', { content: JSON.stringify(scene) });
+    expect(() => projectFromFiles(files)).toThrow(/texture ID/);
+  }
+  const scene = JSON.parse(String(original.content));
+  scene.nodes[0].shader.program.texture.rgba = files.get('textures/0.rgba')!.content;
+  files.set('scene.json', { content: JSON.stringify(scene) });
+  expect(() => projectFromFiles(files)).toThrow(/inline pixels/);
+  files.set('scene.json', original);
+  files.delete('textures/0.rgba');
+  expect(() => projectFromFiles(files)).toThrow(/textures\/0\.rgba/);
+  files.set('textures/0.rgba', { content: 'AA==' });
+  expect(() => projectFromFiles(files)).toThrow(/textures\/0\.rgba/);
+  files.set('textures/0.rgba', { content: '!'.repeat(16384) });
+  expect(() => projectFromFiles(files)).toThrow(/sampler texture/);
+});
 
 it('restores streamed objects, modifiers, shared models, typed code, XDB and embedded levels', () => {
   const p = createProject();

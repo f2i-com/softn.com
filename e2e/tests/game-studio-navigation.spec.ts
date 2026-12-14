@@ -18,7 +18,7 @@ test('Cloud Post streams a canal route while LOD, visibility and fountain collis
   await page.locator('summary').filter({hasText:/^Collisions/}).click();
   await expect(page.getByLabel('Collider 1',{exact:true})).toHaveValue('Bowl-0');
   await click('Scene settings');
-  for(const name of ['World streaming','Automatic LOD','Occlusion culling'])await expect(page.getByLabel(name)).toBeChecked();
+  for(const name of ['World streaming','Predictive cache','Automatic LOD','Occlusion culling'])await expect(page.getByLabel(name)).toBeChecked();
   const pending=page.waitForEvent('download');
   await page.getByRole('button',{name:/Export/}).first().click();
   const files=unzipSync(Uint8Array.from(await readFile(await (await pending).path())));
@@ -44,6 +44,7 @@ test('Cloud Post streams a canal route while LOD, visibility and fountain collis
   await hud('frame-times').toContain('14/29 cells');
   await page.keyboard.press('r');
   await hud('frame-times').toContain('12/29 cells');
+  await hud('frame-times').toMatch(/Cache.*[1-9]\d* hits/);
   await hud('score').toContain('0 / 6');
 });
 

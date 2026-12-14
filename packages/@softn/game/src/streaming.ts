@@ -6,6 +6,8 @@ export interface StreamingSettings {
   /** Number of neighbours in each direction. */
   radius: number;
   focus?: 'camera'|'player';
+  /** Reuse recently visited archive cells, including the starting area. */
+  cache?: boolean;
 }
 
 export interface WorldCell { x:number; z:number; ids:string[] }
@@ -18,7 +20,7 @@ export function validateWorld(project: GameProject) {
       (project.lodBias!==undefined && (!Number.isFinite(project.lodBias) || project.lodBias<.25 || project.lodBias>4)) ||
       (project.occlusionCulling!==undefined && typeof project.occlusionCulling!=='boolean') ||
       (s!==undefined && (!s || !Number.isFinite(s.cellSize) || s.cellSize<4 || s.cellSize>512 ||
-        !Number.isInteger(s.radius) || s.radius<1 || s.radius>8 ||
+        !Number.isInteger(s.radius) || s.radius<1 || s.radius>8 || (s.cache!==undefined && typeof s.cache!=='boolean') ||
         (s.focus!==undefined && s.focus!=='camera' && s.focus!=='player')))) throw new Error('Invalid world settings.');
   if (cells===undefined) return;
   if (!s || !Array.isArray(cells) || cells.length>1024) throw new Error('Invalid world index.');
@@ -83,30 +85,155 @@ export function splitWorld(project:GameProject) {
   return {core:{...project,nodes},cells,local};
 }
 
-const readCell:WorldLoader=async (path,_cell,signal)=>{
+const readCell=async (path:string,signal?:AbortSignal)=>{
   const response=await fetch('./'+path,{signal});
   if(!response.ok) throw new Error('Could not read '+path);
-  return response.json();
+  return response.text();
 };
 
 export interface StreamingStats {
   cells:number; loaded:number; objects:number; pending:number; errors:number;
+  /** Reused cells since startup, offline cells and detached objects ready for reuse. */
+  cacheHits:number; cachedCells:number; cachedObjects:number;
 }
 
 /** Objects stay detached until their entire cell can be published. */
 export interface CellStage {
   /** Build up to this absolute count and return how many are ready. */
   build(limit:number):number;
+  /** Vertex and index storage for the detached meshes. */
+  geometryBytes():number;
   attach():void;
   discard():void;
 }
 
-interface PendingCell { nodes:GameNode[]; stage?:CellStage; built:number }
+interface PendingCell {
+  nodes:GameNode[]; stage?:CellStage; built:number; source?:string; reused?:boolean;
+  models?:string[];
+}
 const aheadLimit=128;
 const sliceLimit=32;
 
+// Keep the original text, never the editable objects that were in the scene.
+// The text budget includes active cells. Only retired cells can hold a fresh
+// detached copy, prepared on otherwise idle updates for a return or restart.
+const sourceChars=512*1024;
+const cacheCells=32, cacheObjects=256, cacheGeometry=4*1024*1024;
+interface SavedCell { source:string; offline:boolean; prepared?:PendingCell; bytes:number }
+
+class CellCache {
+  private readonly entries=new Map<string,SavedCell>();
+  private readonly queue=new Set<string>();
+  private readonly starting=new Set<string>();
+  private chars=0;
+  private bytes=0;
+  constructor(private stats:StreamingStats) {}
+
+  markStart(keys:Set<string>) {
+    for(const key of keys) {
+      if(this.starting.size>=cacheCells/2)break;
+      this.starting.add(key);
+    }
+  }
+
+  remember(key:string,source:string) {
+    if(source.length>sourceChars)return;
+    while(this.entries.size>=cacheCells || this.chars+source.length>sourceChars) {
+      // Retain the nearest spawn cells first, then recent visits.
+      let oldest:string|undefined;
+      for(const id of this.entries.keys()) {
+        if(!this.starting.has(id)){oldest=id;break;}
+        oldest??=id;
+      }
+      this.remove(oldest!)?.prepared?.stage?.discard();
+    }
+    this.entries.set(key,{source,offline:false,bytes:0});
+    this.chars+=source.length;
+  }
+
+  depart(key:string) {
+    const entry=this.entries.get(key);
+    if(!entry)return;
+    // Recency follows the last visit, even after a long stay.
+    this.entries.delete(key);
+    this.entries.set(key,entry);
+    entry.offline=true;
+    this.stats.cachedCells++;
+    this.queue.add(key);
+  }
+
+  private remove(key:string) {
+    const entry=this.entries.get(key);
+    if(!entry)return;
+    this.queue.delete(key);
+    this.entries.delete(key);
+    this.chars-=entry.source.length;
+    this.bytes-=entry.bytes;
+    if(entry.offline)this.stats.cachedCells--;
+    this.stats.cachedObjects-=entry.prepared?.built ?? 0;
+    return entry;
+  }
+
+  take(key:string):PendingCell|undefined {
+    const entry=this.remove(key);
+    if(!entry)return;
+    return entry.prepared ?? {nodes:JSON.parse(entry.source),source:entry.source,built:0,reused:true};
+  }
+
+  ready(key:string) {
+    const item=this.entries.get(key)?.prepared;
+    return item && item.built===item.nodes.length;
+  }
+
+  warm(prepare:(key:string,item:PendingCell)=>void) {
+    if(!this.queue.size)return;
+    const key=this.queue.values().next().value;
+    if(key===undefined)return;
+    const entry=this.entries.get(key)!;
+    const before=entry.prepared?.built ?? 0;
+    let more=false;
+    try {
+      // Large cells keep their source only. Model loading has its own cache
+      // in the renderer and must not start a second speculative decode here.
+      if(entry.source.length>32768)return;
+      const item=entry.prepared ?? {nodes:JSON.parse(entry.source) as GameNode[],source:entry.source,built:0,reused:true};
+      if(!entry.prepared && (item.nodes.length>aheadLimit || this.stats.cachedObjects+item.nodes.length>cacheObjects ||
+        item.nodes.some(n=>n.kind==='gltf')))return;
+      entry.prepared=item;
+      prepare(key,item);
+      const bytes=item.stage!.geometryBytes();
+      if(this.bytes-entry.bytes+bytes<=cacheGeometry) {
+        this.bytes+=bytes-entry.bytes;
+        entry.bytes=bytes;
+        this.stats.cachedObjects+=item.built-before;
+        more=item.built<item.nodes.length;
+        return;
+      }
+    } catch {
+      // A later required request repeats validation and reports actual errors.
+    } finally {
+      if(!more)this.queue.delete(key);
+    }
+    if(entry.prepared) {
+      entry.prepared.stage?.discard();
+      entry.prepared=undefined;
+      this.stats.cachedObjects-=before;
+      this.bytes-=entry.bytes;
+      entry.bytes=0;
+    }
+  }
+
+  dispose() {
+    for(const entry of this.entries.values())entry.prepared?.stage?.discard();
+    this.entries.clear();
+    this.queue.clear();
+    this.stats.cachedCells=this.stats.cachedObjects=0;
+  }
+}
+
 export class WorldStream {
   readonly stats:StreamingStats;
+  private readonly cache?:CellCache;
   private readonly active=new Map<string,GameNode[]>();
   private readonly busy=new Map<string,{controller?:AbortController}>();
   private readonly failed=new Set<string>();
@@ -124,8 +251,9 @@ export class WorldStream {
   private waiting:Array<()=>void>=[];
   constructor(private plan:ReturnType<typeof splitWorld>,
     private prepare:(nodes:GameNode[])=>CellStage, private leave:(nodes:GameNode[])=>void,
-    private validate:(nodes:GameNode[])=>void, private loader:WorldLoader=readCell) {
-    this.stats={cells:plan.cells.size,loaded:0,objects:0,pending:0,errors:0};
+    private validate:(nodes:GameNode[])=>void, private loader?:WorldLoader) {
+    this.stats={cells:plan.cells.size,loaded:0,objects:0,pending:0,errors:0,cacheHits:0,cachedCells:0,cachedObjects:0};
+    if(!loader && plan.core.worldCells && plan.core.streaming?.cache!==false)this.cache=new CellCache(this.stats);
   }
 
   update(px:number,pz:number) {
@@ -142,6 +270,7 @@ export class WorldStream {
         const cell=this.plan.cells.get(key)!;
         if(Math.max(Math.abs(cell.x-x),Math.abs(cell.z-z))<=radius+1)continue;
         this.leave(nodes);
+        this.cache?.depart(key);
         this.stats.objects-=nodes.length;
         this.active.delete(key);
       }
@@ -166,6 +295,7 @@ export class WorldStream {
       }
       this.stats.loaded=this.active.size;
       this.stats.pending=this.wanted.size;
+      if(initial)this.cache?.markStart(this.wanted);
     }
     if(this.plan.local.size)return;
 
@@ -180,6 +310,7 @@ export class WorldStream {
       this.cancelStale();
     }
     if(this.wanted.size || this.ahead.size || this.waiting.length)this.pump(initial);
+    else this.cache?.warm(this.prepareReturn);
   }
 
   private lookAhead(radius:number) {
@@ -219,11 +350,18 @@ export class WorldStream {
     for(const [key,item] of this.staged)if(!this.wanted.has(key) && (!this.ahead.has(key) || item.built>aheadLimit)) {
       item.stage?.discard();
       this.staged.delete(key);
+      if(!this.stopped && item.reused && item.source) {
+        this.cache?.remember(key,item.source);
+        this.cache?.depart(key);
+      }
     }
   }
 
   private install(key:string,nodes:GameNode[],stage:CellStage) {
     stage.attach();
+    const item=this.staged.get(key);
+    if(item?.source)this.cache?.remember(key,item.source);
+    if(item?.reused)this.stats.cacheHits++;
     this.active.set(key,nodes);
     this.stats.objects+=nodes.length;
     this.stats.loaded=this.active.size;
@@ -240,7 +378,14 @@ export class WorldStream {
     const jobs=(this.wanted.size || drain) ? this.wanted : this.ahead;
     for(const key of jobs) {
       if(this.busy.has(key))continue;
-      const item=this.staged.get(key);
+      let item=this.staged.get(key);
+      if(!item && this.cache) {
+        // Direction can change before the leading edge becomes required.
+        // Leave a fully warm copy in its slot until actual activation.
+        if(jobs===this.ahead && this.cache.ready(key))continue;
+        item=this.cache.take(key);
+        if(item)this.staged.set(key,item);
+      }
       if(item) {
         if(jobs===this.ahead && item.stage && item.built>=Math.min(aheadLimit,item.nodes.length))continue;
         try { this.advance(key,item,drain); }
@@ -251,22 +396,46 @@ export class WorldStream {
         this.busy.set(key,read);
         void this.load(key,read).then(()=>{if(this.waiting.length)this.pump();});
       }
-      if(!initial && !drain)break;
+      if(!initial && !drain){this.stats.pending=this.wanted.size;return;}
     }
     this.stats.pending=this.wanted.size;
     if(!this.stats.pending)for(const done of this.waiting.splice(0))done();
+    if(!drain && jobs===this.ahead)this.cache?.warm(this.prepareReturn);
+  }
+
+  private checkIndex(key:string,nodes:GameNode[]) {
+    const cell=this.plan.cells.get(key)!;
+    const size=this.plan.core.streaming!.cellSize;
+    if(nodes.length!==cell.ids.length || nodes.some((n,i)=>n.id!==cell.ids[i] || !staticScenery(n) ||
+      Math.floor(n.position[0]/size)!==cell.x || Math.floor(n.position[2]/size)!==cell.z))
+      throw new Error('Cell does not match its world index.');
+  }
+
+  private readonly prepareReturn=(key:string,item:PendingCell)=>this.advance(key,item,false);
+
+  /** At most one archive hint per update. Direction changes drop stale work
+   * with its staged cell. Required cells take priority over speculation. */
+  upcomingModel() {
+    if(this.cache && !this.wanted.size)for(const key of this.ahead) {
+      const models=this.staged.get(key)?.models;
+      if(models?.length)return models.shift();
+    }
   }
 
   private advance(key:string,item:PendingCell,drain:boolean) {
     const {nodes}=item;
     if(!item.stage) {
-      const cell=this.plan.cells.get(key)!;
       this.validate(nodes);
-      const size=this.plan.core.streaming!.cellSize;
-      if(nodes.length!==cell.ids.length || nodes.some((n,i)=>n.id!==cell.ids[i] || !staticScenery(n) ||
-        Math.floor(n.position[0]/size)!==cell.x || Math.floor(n.position[2]/size)!==cell.z))
-        throw new Error('Cell does not match its world index.');
+      this.checkIndex(key,nodes);
       item.stage=this.prepare(nodes);
+      if(this.cache && this.ahead.has(key)) {
+        for(const node of nodes)if(node.model && !node.model.source) {
+          const id=node.model.archiveId ?? node.id;
+          const models=item.models??=[];
+          if(!models.includes(id))models.push(id);
+          if(models.length===4)break;
+        }
+      }
       if(!drain)return;
     }
     if(item.built!==nodes.length) {
@@ -274,14 +443,25 @@ export class WorldStream {
       item.built=item.stage.build(drain ? Infinity : Math.min(item.built+sliceLimit,limit));
       if(!drain)return;
     }
-    if(this.wanted.has(key))this.install(key,nodes,item.stage);
+    if(this.wanted.has(key)){
+      if(item.reused)this.checkIndex(key,nodes);
+      this.install(key,nodes,item.stage);
+    }
   }
 
   private async load(key:string,read:{controller?:AbortController}) {
     const cell=this.plan.cells.get(key)!;
     try {
-      const nodes=await this.loader(cellPath(cell),cell,read.controller?.signal);
-      if(this.busy.get(key)===read)this.staged.set(key,{nodes,built:0});
+      const path=cellPath(cell), signal=read.controller?.signal;
+      let nodes:GameNode[], source:string|undefined;
+      if(this.loader)nodes=await this.loader(path,cell,signal);
+      else {
+        const text=await readCell(path,signal);
+        if(this.busy.get(key)!==read)return;
+        nodes=JSON.parse(text);
+        if(this.cache && text.length<=sourceChars)source=text;
+      }
+      if(this.busy.get(key)===read)this.staged.set(key,{nodes,built:0,source});
     } catch(error) {
       if(this.busy.get(key)===read)this.fail(key,error);
     } finally {
@@ -321,6 +501,7 @@ export class WorldStream {
     this.wanted.clear();
     this.ahead.clear();
     this.cancelStale();
+    this.cache?.dispose();
     for(const nodes of this.active.values())this.leave(nodes);
     this.active.clear();
     this.stats.objects=this.stats.loaded=0;

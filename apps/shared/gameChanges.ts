@@ -1,4 +1,4 @@
-import type { GameProject } from '@softn/game';
+import { packedTextureMarker, type GameProject } from '@softn/game';
 import { playFiles } from '../softn-game/src/bundle';
 import type { ProjectFiles } from '../softn-game/src/restore';
 
@@ -30,8 +30,13 @@ function updatePermissions(current: string, before?: Content, after?: Content) {
 // directory. Preserve hand-edited files and refuse collisions when a new
 // asset wants to occupy an existing path.
 export function gameFileChanges(files: ProjectFiles, before: GameProject, after: GameProject): GameChange[] {
-  const from = playFiles(before);
-  const to = playFiles(after);
+  // An edit can keep an older or customised sdk.js. Preserve the original
+  // map format so rewriting scene.json never creates dangling references.
+  const sdk=files.get('sdk.js')?.content;
+  const marker=sdk instanceof Uint8Array ? new TextDecoder().decode(sdk.subarray(0,packedTextureMarker.length)) : sdk;
+  const options={packTextures:files.has('textures/0.rgba') || !!marker?.startsWith(packedTextureMarker)};
+  const from = playFiles(before,undefined,options);
+  const to = playFiles(after,undefined,options);
   const changes: GameChange[] = [];
   const decoder = new TextDecoder('utf-8', { fatal: true });
   for (const path of new Set([...Object.keys(from), ...Object.keys(to)])) {

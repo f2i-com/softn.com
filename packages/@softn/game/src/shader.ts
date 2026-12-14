@@ -1,11 +1,16 @@
 import * as THREE from 'three';
+import { maxTextureAssets } from '../../container/src/studio-textures';
 import { waterVertex, waterFragment } from './water';
 import { validateMaterialGraph, type MaterialGraph } from './materialGraph';
 declare const __SOFTN_GAME_GUEST__: boolean;
 
 export const shaderStyles = ['Toon', 'Water', 'Mirror', 'Hologram', 'Custom', 'Program'] as const;
 export type UniformInput = number | boolean | string | number[];
-export interface ShaderTexture { width: number; height: number; rgba: string; linear?: boolean }
+export interface ShaderTexture {
+  width: number; height: number; rgba: string; linear?: boolean;
+  /** Packed Studio games use an empty rgba string and a worker-owned map. */
+  archiveId?: number;
+}
 export const shaderSamplers = ['imageMap', 'imageMap1', 'imageMap2', 'imageMap3'] as const;
 export interface ShaderProgram {
   vertex: string;
@@ -26,7 +31,8 @@ export interface ShaderProgram {
 }
 
 export function shaderTextureBytes(program?: ShaderProgram) {
-  return (program?.texture?.rgba.length ?? 0) + (program?.maps ?? []).reduce((n, t) => n + (t?.rgba.length ?? 0), 0);
+  const size=(t?:ShaderTexture|null)=>!t ? 0 : t.archiveId===undefined ? t.rgba.length : Math.ceil(4*t.width*t.height/3)*4;
+  return size(program?.texture) + (program?.maps ?? []).reduce((n,t)=>n+size(t),0);
 }
 
 export function samplerPatch(program: Pick<ShaderProgram, 'texture'|'maps'>, slot: number, texture?: ShaderTexture) {
@@ -146,6 +152,12 @@ function validateProgram(p?: ShaderProgram) {
     if (index ? t === null : t === undefined) continue;
     if (!t || ![t.width, t.height].every(n => Number.isInteger(n) && n > 0 && n <= 512) ||
         (t.linear !== undefined && typeof t.linear !== 'boolean')) throw new Error('Invalid sampler texture.');
+    if(t.archiveId!==undefined) {
+      if(typeof __SOFTN_GAME_GUEST__==='undefined' || !__SOFTN_GAME_GUEST__ || t.rgba!=='' ||
+          !Number.isInteger(t.archiveId) || t.archiveId<0 || t.archiveId>=maxTextureAssets)
+        throw new Error('Invalid packed sampler texture.');
+      continue;
+    }
     const bytes = 4 * t.width * t.height;
     const padding = (3 - bytes % 3) % 3;
     if (typeof t.rgba !== 'string' || t.rgba.length !== Math.ceil(bytes / 3) * 4 ||
@@ -174,11 +186,16 @@ function shaderValue(value: UniformInput) {
 }
 
 function imageUniform(t: NonNullable<ShaderProgram['texture']>) {
-  const raw = atob(t.rgba);
-  if (raw.length !== t.width * t.height * 4) throw new Error('Invalid RGBA length.');
-  const bytes = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  const packed=typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__ && t.archiveId!==undefined;
+  let bytes:Uint8Array<ArrayBuffer>|null=null;
+  if(!packed) {
+    const raw = atob(t.rgba);
+    if (raw.length !== t.width * t.height * 4) throw new Error('Invalid RGBA length.');
+    bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  }
   const texture = new THREE.DataTexture(bytes, t.width, t.height);
+  if(packed)texture.userData.softnTextureId=t.archiveId;
   texture.magFilter = texture.minFilter = THREE.LinearFilter;
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   if (!t.linear) texture.colorSpace = THREE.SRGBColorSpace;

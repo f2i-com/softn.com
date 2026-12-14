@@ -18,6 +18,110 @@ function draw(game:GameScene,softnBackend?:string) {
 }
 
 describe('automatic GPU instancing',()=>{
+  it('shares private geometry across guest cells while retaining independent matrices, colours and bounds',()=>{
+    vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
+    const project=level(10);
+    project.nodes.forEach((node,i)=>{
+      node.position=[i<5 ? i : 12+i,0,-1];
+      node.roughness=i<5 ? .25 : .75;
+    });
+    const game=new Game({...project,sharePrimitives:false,autoLOD:false,occlusionCulling:false,
+      streaming:{cellSize:12,radius:1},camera:{position:[0,0,0],target:[0,0,-1],fov:48}});
+    try {
+      const [a,b]=draw(game,'webgpu') as THREE.InstancedMesh[];
+      expect(a.count).toBe(5);
+      expect(b.count).toBe(5);
+      expect(a.geometry).toBe(b.geometry);
+      expect(a.material).not.toBe(b.material);
+      expect(a.instanceMatrix.array).not.toBe(b.instanceMatrix.array);
+      expect(a.instanceColor!.array).not.toBe(b.instanceColor!.array);
+      a.computeBoundingBox();
+      b.computeBoundingBox();
+      expect(a.boundingBox!.max.x).toBeLessThan(b.boundingBox!.min.x);
+      const source=game.objects.get('b0') as THREE.Mesh;
+      const pos=a.geometry.getAttribute('position');
+      const before=pos.getX(0);
+      source.geometry.scale(7,1,1);
+      expect(draw(game,'webgpu')).toContain(source);
+      expect(pos.getX(0)).toBe(before);
+      expect(game.instanceStats.instances).toBe(9);
+      const released=vi.spyOn(a.geometry,'dispose');
+      const unload=vi.spyOn(a,'dispose');
+      game.camera.position.x=72;
+      game.updateWorld();
+      expect(draw(game,'webgpu')).toHaveLength(0);
+      expect(unload).toHaveBeenCalledOnce();
+      expect(a.userData.softnInstanceSources).toHaveLength(0);
+      expect(released).not.toHaveBeenCalled();
+      game.camera.position.x=0;
+      game.updateWorld();
+      const [returned]=draw(game,'webgpu');
+      expect(returned).not.toBe(a);
+      expect(returned.geometry).toBe(a.geometry);
+      expect(game.instanceStats.instances).toBe(10);
+      game.dispose();
+      expect(released).toHaveBeenCalledOnce();
+    } finally {
+      game.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps one guest buffer per unit primitive and detail variant until scene teardown',()=>{
+    vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
+    const project={...level(32),autoLOD:true,sharePrimitives:true};
+    const kinds=['box','sphere','cone','cylinder'] as const;
+    project.nodes.forEach((node,i)=>{
+      node.kind=kinds[Math.floor(i/8)];
+      node.roughness=i%8<4 ? .25 : .75;
+      node.position=[0,0,0];
+    });
+    const game=new Game(project);
+    try {
+      const buffers=new Set<THREE.BufferGeometry>();
+      for (const z of [4,20,200,4]) {
+        game.camera.position.set(0,0,z);
+        game.camera.lookAt(0,0,0);
+        const meshes=draw(game,'webgpu').filter(obj=>obj.visible);
+        expect(meshes).toHaveLength(8);
+        expect(new Set(meshes.map(mesh=>mesh.geometry)).size).toBe(4);
+        for(const mesh of meshes)buffers.add(mesh.geometry);
+      }
+      expect(buffers.size).toBe(10);
+      const released=[...buffers].map(geo=>vi.spyOn(geo,'dispose'));
+      game.sync(project);
+      for(const mesh of draw(game,'webgpu'))expect(buffers.has(mesh.geometry)).toBe(false);
+      game.dispose();
+      for(const spy of released)expect(spy).toHaveBeenCalledOnce();
+    } finally {
+      game.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps scripted replacement and deformed geometry out of the guest pool after sync',()=>{
+    vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
+    const project={...level(8),sharePrimitives:false};
+    const game=new Game(project);
+    try {
+      const a=game.objects.get('b0') as THREE.Mesh, b=game.objects.get('b1') as THREE.Mesh;
+      a.geometry.scale(7,1,1);
+      b.geometry.dispose();
+      b.geometry=new THREE.BoxGeometry(4,1,1);
+      game.sync(project);
+      const meshes=draw(game,'webgpu');
+      expect(meshes).toContain(a);
+      expect(meshes).toContain(b);
+      expect(game.instanceStats.instances).toBe(6);
+      const batch=meshes.find(mesh=>(mesh as THREE.InstancedMesh).isInstancedMesh)!;
+      batch.geometry.computeBoundingBox();
+      expect(batch.geometry.boundingBox!.max.x).toBe(.5);
+    } finally {
+      game.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('prepares one culled cell batch per guest draw and reuses its buffers at the real count',()=>{
     vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
     const project=level(12);

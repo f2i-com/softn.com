@@ -667,6 +667,11 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         spec.w = img.width || 256;
         spec.h = img.height || 256;
         spec.cmds = pending;
+      } else if (tex.isDataTexture && img && !img.data && tex.userData && Number.isInteger(tex.userData.softnTextureId)) {
+        spec.kind = 'studio';
+        spec.slot = tex.userData.softnTextureId;
+        spec.w = img.width;
+        spec.h = img.height;
       } else if (tex.isDataTexture && img && img.data) {
         var enc = encodeTypedArray(img.data);
         spec.kind = 'data';
@@ -1301,6 +1306,10 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
 
       var sceneId = this._syncObject(scene);
       var cameraId = this._syncObject(camera);
+      if (scene.userData && typeof scene.userData.softnUpcomingModel === 'string') {
+        this._ops.push(['preload', scene.userData.softnUpcomingModel]);
+        scene.userData.softnUpcomingModel = undefined;
+      }
       // Device errors may arrive between frames, even while presenting a still image.
       if (this.softnBackend === 'webgpu' && this._renderSeq % 30 === 0) this._checkBackend();
       // A mounted game owns its whole canvas. With no deltas the last

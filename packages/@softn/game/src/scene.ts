@@ -329,6 +329,7 @@ export class GameScene {
 
   private prepareCell(nodes:GameNode[]):CellStage {
     const parts:THREE.Object3D[]=[];
+    let counted=0,bytes=0;
     return {
       build:limit=>{
         // Cheap shared primitives can be built in larger runs. Return to
@@ -343,6 +344,17 @@ export class GameScene {
           if(deadline!==Infinity && performance.now()>=deadline)break;
         }
         return parts.length;
+      },
+      geometryBytes:()=>{
+        // Only the speculative cache requests this. Shared primitive buffers
+        // belong to the scene and remain allocated even without a return copy.
+        while(counted<parts.length){
+          const geometry=(parts[counted++] as THREE.Mesh).geometry;
+          if(!geometry || (this.primitives && Array.from(this.primitives.values()).includes(geometry)))continue;
+          bytes+=geometry.index?.array.byteLength ?? 0;
+          for(const attribute of Object.values(geometry.attributes))bytes+=attribute.array.byteLength;
+        }
+        return bytes;
       },
       discard:()=>{for(const part of parts)releaseObject(part,this.primitives);},
       attach:()=>this.attachCell(nodes,parts),
@@ -387,6 +399,8 @@ export class GameScene {
     if(!this.stream)return;
     const focus=this.anchor ?? this.camera;
     this.stream.update(focus.position.x,focus.position.z);
+    if(typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__)
+      this.scene.userData.softnUpcomingModel=this.stream.upcomingModel();
   }
 
   worldReady() { return this.stream?.ready() ?? Promise.resolve(); }
@@ -396,6 +410,7 @@ export class GameScene {
     const s=this.stream?.stats, detail=levels.get(this.scene)?.stats, cull=cullers.get(this.scene)?.stats;
     return {
       cells:s?.cells ?? 0, loaded:s?.loaded ?? 0, objects:s?.objects ?? 0, pending:s?.pending ?? 0, errors:s?.errors ?? 0,
+      cacheHits:s?.cacheHits ?? 0, cachedCells:s?.cachedCells ?? 0, cachedObjects:s?.cachedObjects ?? 0,
       near:detail?.near ?? 0,medium:detail?.medium ?? 0,far:detail?.far ?? 0,trianglesSaved:detail?.trianglesSaved ?? 0,
       occluders:cull?.occluders ?? 0,occluded:cull?.occluded ?? 0,
     };
@@ -632,6 +647,7 @@ export class GameScene {
   private releaseInstances() {
     this.stream?.dispose();
     this.stream=undefined;
+    delete this.scene.userData.softnUpcomingModel;
     this.anchor=undefined;
     levels.get(this.scene)?.dispose();
     levels.delete(this.scene);

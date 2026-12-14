@@ -1246,11 +1246,22 @@ export class ContainerWorkerSession {
       const studioRenderer=this.textFiles['studio-render.json'] ?? (
         this.textFiles['sdk.js'] && this.textFiles['scene.json'] && (this.textFiles['game.js'] || this.textFiles['game.ts'])
           ? '{"api":"auto"}' : undefined);
+      // Texture jobs run in parallel with device and vendor initialization.
+      // Both renderers see complete maps before any material is submitted.
+      const prepareThree=async(host:ThreeWorkerHost)=>{
+        const [loaded]=await Promise.all([
+          host.ensureLoaded(this.runtimeUrl,studioRenderer),
+          studioRenderer && !this.disposed && (this.textFiles['textures/0.rgba']!==undefined ||
+            this.binaryFiles['textures/0.rgba']!==undefined)
+            ? host.prepareStudioTextures(path=>this.binaryFiles[path] ?? this.textFiles[path]) : undefined,
+        ]);
+        return loaded;
+      };
       if (importsThreeVendor && typeof OffscreenCanvas === 'function') {
         // Prepare the worker renderer while downloading the guest library. A Studio
         // game can use WebGPU without changing its synchronous Three.js API in ZIPP.
         const [nativeLoaded, , threeVendorSource] = await Promise.all([
-          this.ensureThreeHost().then(host=>host.ensureLoaded(this.runtimeUrl,studioRenderer)),
+          this.ensureThreeHost().then(prepareThree),
           this.ensureThreeNative(),
           this.fetchExternalVendorModuleSource('three'),
         ]);
@@ -1278,7 +1289,7 @@ export class ContainerWorkerSession {
         }
       } else if (hasBundledThreeApp && typeof OffscreenCanvas === 'function') {
         const [threeHost] = await Promise.all([this.ensureThreeHost(), this.ensureThreeNative()]);
-        const nativeLoaded = await threeHost.ensureLoaded(this.runtimeUrl,studioRenderer);
+        const nativeLoaded = await prepareThree(threeHost);
         if (nativeLoaded && !this.disposed) {
           this.mirrorCanvases = true;
           this.externalThreeLoaded = true;
@@ -4341,13 +4352,13 @@ export class ContainerWorkerSession {
                 return this.mirrorOf(cid, w, h)?.canvas ?? null;
               },
               getImageBitmap: (ref) => this.mirrorPictures.get(ref)?.bitmap ?? null,
-              getArchiveBytes: (relPath) => {
+              getArchiveBytes: (relPath, limit = Infinity) => {
                 const norm = String(relPath || '').replace(/^\.\/+/, '').replace(/^\/+/, '');
                 if (!norm) return null;
                 const bin = this.binaryFiles[norm];
-                if (bin) return bin;
+                if (bin) return bin.byteLength <= limit ? bin : null;
                 const txt = this.textFiles[norm];
-                if (typeof txt === 'string') return new TextEncoder().encode(txt);
+                if (typeof txt === 'string' && txt.length <= limit) return new TextEncoder().encode(txt);
                 return null;
               },
               onAsyncDirty: () => {

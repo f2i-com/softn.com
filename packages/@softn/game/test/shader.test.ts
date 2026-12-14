@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DoubleSide, Mesh, MeshStandardMaterial, ShaderMaterial } from 'three';
 import { createProject, makeNode, validateProject, type GameNode } from '../src/project';
 import { GameScene } from '../src/scene';
-import { createShader, fragmentSource, shaderMaterial, shaderStyles, validateShader } from '../src/shader';
+import { createShader, fragmentSource, shaderMaterial, shaderStyles, shaderTextureBytes, validateShader } from '../src/shader';
 
 describe('surface shaders', () => {
   it('uses complete programs and typed uniforms, including sampler data', () => {
@@ -23,6 +23,33 @@ describe('surface shaders', () => {
     m.uniforms.imageMap.value.dispose();
     m.dispose();
   });
+  it('passes packed pixels to the worker by ID only in a Studio guest', () => {
+    const s = createShader('Program');
+    const t = { width: 128, height: 64, archiveId: 0, rgba: '' };
+    s.program!.texture = t;
+    expect(() => validateShader(s)).toThrow(/packed/);
+    vi.stubGlobal('__SOFTN_GAME_GUEST__', true);
+    vi.stubGlobal('atob', () => { throw new Error('Unexpected guest decode'); });
+    const base = new MeshStandardMaterial();
+    try {
+      const m = shaderMaterial(s, base);
+      const map = m.uniforms.imageMap.value;
+      expect(map.userData.softnTextureId).toBe(0);
+      expect(map.image).toMatchObject({ data: null, width: 128, height: 64 });
+      expect(map.colorSpace).toBe('srgb');
+      expect(shaderTextureBytes(s.program)).toBe(43692);
+      map.dispose();
+      m.dispose();
+      for (const archiveId of [-1, 0.5, 1536]) {
+        t.archiveId = archiveId;
+        expect(() => validateShader(s)).toThrow(/packed/);
+      }
+    } finally {
+      base.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each(shaderStyles)('builds the %s material with its base pigment and editable inputs', style => {
     const base = new MeshStandardMaterial({ color: '#789abc', side: DoubleSide, vertexColors: true });
     const surface = { ...createShader(style), strength: .32, accent: '#28dec0' };

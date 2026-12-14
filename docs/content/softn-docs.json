@@ -2071,7 +2071,7 @@
             },
             {
               "type": "paragraph",
-              "text": "In Cloud Post, hold D to fly towards a dock and press Space over the gold seal. The F3 overlay shows the number of loaded cells. Enable World streaming in Scene settings to load nearby scenery and prepare the next cells as you travel. Mark objects that scripts need throughout the game as Always loaded. WebGPU prepares hidden particle bursts and scenery batches in the background. Re-export older games to include the streaming changes."
+              "text": "In Cloud Post, hold D to fly towards a dock and press Space over the gold seal. Enable World streaming under Scene settings → Environment to load nearby scenery. Predictive cache prepares approaching models and keeps scenery ready for the return trip. Press F3 to see loaded cells and cache hits, then press R after the last delivery to watch the starting cells return. Mark objects that scripts need throughout the game as Always loaded. WebGPU prepares hidden particle bursts and scenery batches in the background. Re-export older games to include the streaming changes."
             },
             {
               "type": "paragraph",

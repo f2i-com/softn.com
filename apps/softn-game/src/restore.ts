@@ -1,10 +1,15 @@
 import { openBundleArchive } from '@softn/bundle-format';
-import { cellPath, levelIdPattern, validateProject, type GameNode, type GameProject } from '@softn/game';
+import { cellPath, levelIdPattern, maxTextureAssets, shaderSamplers, textureAssetPath, validateProject,
+  type GameNode, type GameProject, type ShaderTexture } from '@softn/game';
 import { embeddedLevel } from './bundle';
 
 type Content = string | Uint8Array;
 export type ProjectFiles = ReadonlyMap<string, { content: Content }>;
-type Reader = { has(path: string): boolean; read(path: string): Content | undefined };
+type Reader = {
+  has(path: string): boolean;
+  read(path: string): Content | undefined;
+  declaredSize(path: string): number | undefined;
+};
 type EditorNode = Pick<GameNode, 'id' | 'prefab' | 'modifiers' | 'rig'> & {
   graph?: NonNullable<GameNode['shader']>['graph'];
 };
@@ -77,9 +82,35 @@ function restore(files: Reader): GameProject {
     delete project.worldCells;
   }
   if (project.environment?.rgbe === '') project.environment.rgbe = text('environment.rgbe');
+  const textures = new Map<number, string>();
+  function restoreTexture(texture: ShaderTexture | null | undefined) {
+    if (texture?.archiveId === undefined) return;
+    const { archiveId, width, height } = texture;
+    if (!Number.isInteger(archiveId) || archiveId < 0 || archiveId >= maxTextureAssets || texture.rgba !== '') {
+      throw new Error('Invalid texture ID or conflicting inline pixels.');
+    }
+    if (![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 512)) throw new Error('Invalid texture size.');
+    // Check the encoded length before inflating. validateProject also checks
+    // each slot's base64 alphabet, padding, dimensions and aggregate budget.
+    const path = textureAssetPath(archiveId);
+    if (files.declaredSize(path) !== Math.ceil(width * height * 4 / 3) * 4) {
+      throw new Error('Missing or invalid texture ' + path);
+    }
+    if (!textures.has(archiveId)) textures.set(archiveId, text(path));
+    texture.rgba = textures.get(archiveId)!;
+    delete texture.archiveId;
+  }
   const models = new Map<string, string>();
   const byId = new Map(project.nodes.map(node => [node.id, node]));
   for (const node of project.nodes) {
+    const program = node.shader?.program;
+    if (program) {
+      restoreTexture(program.texture);
+      if (program.maps !== undefined) {
+        if (!Array.isArray(program.maps) || program.maps.length >= shaderSamplers.length) throw new Error('Invalid texture slots.');
+        for (const map of program.maps) restoreTexture(map);
+      }
+    }
     if (!node.model || node.model.source) continue;
     const id = node.model.archiveId ?? node.id;
     if (typeof id !== 'string' || !/^[\w-]{1,80}$/.test(id)) throw new Error('Invalid model ID.');
@@ -108,7 +139,11 @@ function restore(files: Reader): GameProject {
 }
 
 export function projectFromFiles(files: ProjectFiles) {
-  return restore({ has: path => files.has(path), read: path => files.get(path)?.content });
+  return restore({
+    has: path => files.has(path),
+    read: path => files.get(path)?.content,
+    declaredSize: path => files.get(path)?.content.length,
+  });
 }
 
 export function parseGameProject(bytes: Uint8Array): GameProject {

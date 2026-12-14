@@ -156,7 +156,8 @@ function frameMeter(output:HTMLElement) {
       (l.chunks?'\nTerrain  ·  '+l.chunks+' tiles  ·  '+l.grass+' grass clumps  ·  '+l.trees+' trees':'')+
       (a.sampled+a.skipped?'\nCharacters  ·  '+a.full+' full  ·  '+a.medium+' medium  ·  '+a.far+' far  ·  '+a.offscreen+' offscreen  ·  '+a.skipped+' poses skipped':'')+
       (w.cells?'\nWorld  ·  '+w.loaded+'/'+w.cells+' cells  ·  '+w.objects+' streamed  ·  '+w.pending+' loading'+
-        (w.errors?'  ·  '+w.errors+' failed':''):'');
+        (w.errors?'  ·  '+w.errors+' failed':''):'')+
+      (w.cachedCells || w.cacheHits?'\nCache  ·  '+w.cachedCells+' cells  ·  '+w.cachedObjects+' ready objects  ·  '+w.cacheHits+' hits':'');
     elapsed=count=update=physics=submit=reused=0;
   };
 }

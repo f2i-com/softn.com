@@ -13,7 +13,8 @@ if(gl && gpu)throw new Error('Select one renderer per run.');
 const rate=options.find(t=>t.startsWith('--hz='))?.slice(5);
 if(rate!==undefined && rate!=='60' && rate!=='120')throw new Error('Choose --hz=60 or --hz=120.');
 const instancing=!options.includes('--no-instancing');
-const worldFlags=[['--no-lod','Automatic LOD'],['--no-culling','Occlusion culling'],['--resident','World streaming']]
+const route=options.includes('--route');
+const worldFlags=[['--no-lod','Automatic LOD'],['--no-culling','Occlusion culling'],['--no-cache','Predictive cache'],['--resident','World streaming']]
   .filter(([option])=>options.includes(option));
 const broad=options.includes('--tree')?'tree':options.includes('--sweep')?'sweep':'auto';
 const effects=options.includes('--performance')?'performance':full?'full':'';
@@ -45,8 +46,15 @@ try {
     await page.goto(url);
     const click=name=>page.getByRole('button',{name,exact:true}).click();
     await click('Project menu');
-    await click('Load '+name);
-    await page.getByRole('button',{name:'Project menu'}).getByText(name,{exact:true}).waitFor();
+    if(name==='Neon Run'){
+      await click('Import Godot');
+      await page.getByRole('button',{name:/Try Neon Run/}).click();
+      await click('Open converted scene');
+      await page.getByRole('button',{name:'Edit material nodes',exact:true}).waitFor();
+    }else{
+      await click('Load '+name);
+      await page.getByRole('button',{name:'Project menu'}).getByText(name,{exact:true}).waitFor();
+    }
     // Keep the same renderer, geometry and camera for both measurements.
     if(cpuCloth && name==='Silk Sky')for(const banner of ['Jade silk','Rose silk']){
       await page.locator('button.node').filter({hasText:banner}).click();
@@ -79,6 +87,7 @@ try {
       const message=window.findHUD('#message')?.textContent;
       return message && !message.startsWith('Loading');
     });
+    const hudTime=Math.round(performance.now()-start);
     await page.keyboard.press('F3');
     await page.waitForFunction(()=>window.findHUD('#frame-times')?.textContent.includes('FPS'));
     await page.evaluate(()=>{
@@ -90,8 +99,23 @@ try {
     });
     await page.waitForFunction(()=>window.frameSamples.length>=2);
     if(name==='Stunt Lab'||name==='Snowcap Sprint')await page.keyboard.press('Space');
-    await page.waitForFunction(()=>window.frameSamples.length>=8);
-    const measurements=await page.evaluate(()=>window.frameSamples.slice(2,8));
+    if(route && name==='Cloud Post'){
+      const message=text=>page.waitForFunction(text=>window.findHUD('#message').textContent.includes(text),text);
+      await page.keyboard.down('d');
+      try{
+        for(let i=0;i<6;i++){
+          await message('Space to deliver');
+          await page.keyboard.press('Space');
+          await message('Mail away!');
+        }
+        await message('Perfect delivery!');
+      }finally{await page.keyboard.up('d');}
+      const count=await page.evaluate(()=>window.frameSamples.length);
+      await page.keyboard.press('r');
+      await message('Dock 1');
+      await page.waitForFunction(count=>window.frameSamples.length>=count+2,count);
+    }else await page.waitForFunction(()=>window.frameSamples.length>=8);
+    const measurements=await page.evaluate(()=>window.frameSamples.slice(2));
     const actual=await page.evaluate(()=>window.findHUD('canvas[data-game-renderer]').dataset);
     const requested=gpu?'webgpu':gl?'webgl2':undefined;
     if(name==='Silk Sky' && actual.gameRenderer==='webgpu' &&
@@ -99,7 +123,7 @@ try {
       throw new Error('Unexpected cloth backend in Silk Sky');
     if(requested && (actual.gameRenderer!==requested || measurements.some(m=>!m.includes(gpu?'WebGPU':'WebGL 2'))))
       throw new Error(name+' could not sustain '+requested+' ('+(actual.renderFallback || actual.gameRenderer)+')');
-    process.stdout.write(name+' ('+actual.gameRenderer+', first frame observed after '+firstFrame+' ms, '+
+    process.stdout.write(name+' ('+actual.gameRenderer+', first frame observed after '+firstFrame+' ms, HUD after '+hudTime+' ms, '+
       (full?'Full':'Automatic')+' resolution, '+(effects||'automatic')+' effects, '+
       (instancing?'automatic':'no')+' instancing, '+broad+' broad phase'+(rate?', '+rate+' Hz physics':'')+
       (name==='Silk Sky' && cpuCloth?', CPU cloth':'')+

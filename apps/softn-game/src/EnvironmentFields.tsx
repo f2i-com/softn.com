@@ -62,7 +62,10 @@ export function EnvironmentFields({project,change,fail}:{
         change={cellSize=>change({streaming:{...project.streaming!,cellSize}},'cellSize')}/>
       <Slider label="Cell radius" min={1} max={8} step={1} value={project.streaming.radius}
         change={radius=>change({streaming:{...project.streaming!,radius}},'cellRadius')}/>
-      <p>Load nearby scenery from the game archive. Under Gameplay, mark large surfaces and scripted objects Always loaded. Press F3 in Play to check loaded cells.</p>
+      <label className="field"><span>Predictive cache</span><input type="checkbox" checked={project.streaming.cache!==false}
+        onChange={e=>change({streaming:{...project.streaming!,cache:e.target.checked}})}/></label>
+      <p>Prepare nearby models and keep recent scenery ready for return trips. Press F3 in Play to see cache hits.</p>
+      <p>Under Gameplay, mark large surfaces and scripted objects Always loaded.</p>
     </>}
     <Slider label="Occlusion" max={2} value={project.occlusion ?? 0} change={occlusion=>change({occlusion},'occlusion')}/>
     <Slider label="Reflection planes" max={maxReflectionPlanes} step={1} value={project.reflectionPlanes ?? defaultReflectionPlanes}

@@ -17,6 +17,62 @@ export interface InstanceStats {
 const minBatch = 4;
 const maxBatch = 64;
 
+function unmodified(g: THREE.BufferGeometry) {
+  return (g.attributes.position as THREE.BufferAttribute)?.version === 0 &&
+    (g.attributes.normal as THREE.BufferAttribute)?.version === 0 &&
+    (g.attributes.uv as THREE.BufferAttribute)?.version === 0 &&
+    g.index?.version === 0 && g.drawRange.start === 0 && g.drawRange.count === Infinity;
+}
+
+// A sync can retain an object that was previously edited by a script. Never
+// let a replacement or deformed mesh seed the buffer for the entire scene.
+function unitPrimitive(kind: string, g: THREE.BufferGeometry) {
+  if (!unmodified(g)) return false;
+  if (kind === 'box' && g instanceof THREE.BoxGeometry) {
+    const p = g.parameters;
+    return p.width === 1 && p.height === 1 && p.depth === 1 &&
+      p.widthSegments === 1 && p.heightSegments === 1 && p.depthSegments === 1;
+  }
+  if (kind === 'sphere' && g instanceof THREE.SphereGeometry) {
+    const p = g.parameters;
+    return p.radius === .5 && p.widthSegments === 32 && p.heightSegments === 20 &&
+      !p.phiStart && !p.thetaStart && p.phiLength === Math.PI*2 && p.thetaLength === Math.PI;
+  }
+  if (g instanceof THREE.CylinderGeometry) {
+    const p = g.parameters;
+    if (p.height !== 1 || p.radialSegments !== 24 || p.heightSegments !== 1 ||
+        p.openEnded || p.thetaStart || p.thetaLength !== Math.PI*2) return false;
+    if (g instanceof THREE.ConeGeometry) return kind === 'cone' && g.parameters.radius === .5;
+    return kind === 'cylinder' && p.radiusTop === .5 && p.radiusBottom === .5;
+  }
+  return false;
+}
+
+// The native renderer mirrors a BufferGeometry once per identity. Only the
+// SDK's unit primitives enter this pool: one box and three detail levels each
+// of sphere, cone and cylinder. Keep these private copies across cell exits.
+// Colours, transforms, bounds and materials belong to the individual draws.
+class PrimitiveBuffers {
+  private readonly copies = new Map<string, THREE.BufferGeometry>();
+
+  acquire(source: THREE.BufferGeometry, level: number) {
+    const key = source.type + '/' + level;
+    let geometry = this.copies.get(key);
+    if (!geometry) {
+      // Cloning a sphere would also run its procedural constructor. The
+      // guest sends only the copied attributes, indices and draw state.
+      geometry = new THREE.BufferGeometry().copy(source);
+      this.copies.set(key, geometry);
+    }
+    return geometry;
+  }
+
+  dispose() {
+    for (const geometry of this.copies.values()) geometry.dispose();
+    this.copies.clear();
+  }
+}
+
 class Batch {
   readonly mesh: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   readonly streamed: boolean;
@@ -28,9 +84,9 @@ class Batch {
   private tinted = false;
   private readonly variants:Batch[]=[];
 
-  constructor(source: Primitive, size: number, private live:Set<Batch>) {
-    const guest = typeof __SOFTN_GAME_GUEST__ !== 'undefined' && __SOFTN_GAME_GUEST__;
-    this.streamed = guest && source.userData.softnStreamed === true;
+  constructor(source: Primitive, size: number, private live:Set<Batch>,
+    private buffers?: PrimitiveBuffers, level=0) {
+    this.streamed = !!buffers && source.userData.softnStreamed === true;
     // The WebGPU shader declares a matrix array sized for the allocation.
     // Reuse a small set of sizes while drawing only the occupied slots.
     this.capacity = this.streamed ? 2 ** Math.ceil(Math.log2(size)) : size;
@@ -39,9 +95,7 @@ class Batch {
     const material = new THREE.MeshStandardMaterial({
       roughness: source.material.roughness, metalness: source.material.metalness, side: THREE.DoubleSide,
     });
-    // Cloning a sphere runs its procedural constructor before overwriting
-    // the buffers. The guest only sends attributes, indices and draw state.
-    const geometry = guest ? new THREE.BufferGeometry().copy(source.geometry) : source.geometry.clone();
+    const geometry = buffers?.acquire(source.geometry,level) ?? source.geometry.clone();
     this.mesh = new THREE.InstancedMesh(geometry, material, this.capacity);
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     // Guest-only lookup for native raycast hits. Never serialised to the GPU.
@@ -54,7 +108,7 @@ class Batch {
   forLevel(level:number, source:Primitive) {
     if (!level) return this;
     if (!this.variants[level]) {
-      const variant=new Batch(source,this.capacity,this.live);
+      const variant=new Batch(source,this.capacity,this.live,this.buffers,level);
       variant.mesh.material.side=this.mesh.material.side;
       this.variants[level]=variant;
     }
@@ -118,8 +172,9 @@ class Batch {
   dispose() {
     this.live.delete(this);
     for(const variant of this.variants)variant?.dispose();
+    this.sources.length = 0;
     this.mesh.dispose();
-    this.mesh.geometry.dispose();
+    if (!this.buffers) this.mesh.geometry.dispose();
     this.mesh.material.dispose();
   }
 }
@@ -142,9 +197,7 @@ class Member {
         o.scale.x <= 0 || o.scale.y <= 0 || o.scale.z <= 0 ||
         o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender ||
         o.onAfterRender !== THREE.Object3D.prototype.onAfterRender ||
-        (g.attributes.position as THREE.BufferAttribute)?.version !== 0 ||
-        (g.attributes.normal as THREE.BufferAttribute)?.version !== 0 || (g.attributes.uv as THREE.BufferAttribute)?.version !== 0 ||
-        g.index?.version !== 0 || g.drawRange.count !== Infinity ||
+        !unmodified(g) ||
         m.side !== batch.mesh.material.side || m.roughness !== batch.mesh.material.roughness ||
         m.metalness !== batch.mesh.material.metalness || m.transparent || m.opacity !== 1 ||
         m.emissive.r || m.emissive.g || m.emissive.b || m.flatShading || m.map || m.normalMap ||
@@ -163,6 +216,8 @@ export class InstanceBatches {
   readonly stats: InstanceStats = { instances: 0, batches: 0 };
   private readonly members = new Map<THREE.Object3D, Member>();
   private readonly batches = new Set<Batch>();
+  private readonly buffers = typeof __SOFTN_GAME_GUEST__ !== 'undefined' && __SOFTN_GAME_GUEST__
+    ? new PrimitiveBuffers() : undefined;
   private culling=false;
   private readonly drawList: THREE.Object3D[] = [];
 
@@ -174,10 +229,12 @@ export class InstanceBatches {
     const groups = new Map<string, Primitive[]>();
     for (const node of nodes) {
       if (node.shader || node.softBody || !['box','sphere','cone','cylinder'].includes(node.kind)) continue;
+      const object = objects.get(node.id) as Primitive;
+      if (this.buffers && !unitPrimitive(node.kind, object.geometry)) continue;
       const key = node.kind + '/' + node.roughness + '/' + node.metalness;
       let group = groups.get(key);
       if (!group) groups.set(key, group = []);
-      group.push(objects.get(node.id) as Primitive);
+      group.push(object);
     }
     for (const group of groups.values()) this.partition(group);
   }
@@ -195,7 +252,7 @@ export class InstanceBatches {
       this.partition(group.slice(mid));
       return;
     }
-    const batch = new Batch(group[0], group.length,this.batches);
+    const batch = new Batch(group[0], group.length,this.batches,this.buffers);
     if(this.culling)batch.mesh.material.side=THREE.FrontSide;
     for (const mesh of group) this.members.set(mesh, new Member(mesh, batch));
   }
@@ -264,6 +321,7 @@ export class InstanceBatches {
 
   dispose() {
     for (const batch of this.batches) batch.dispose();
+    this.buffers?.dispose();
     this.batches.clear();
     this.members.clear();
   }

@@ -8,6 +8,9 @@ For a scripted check, run the commands below from the repository root with the e
 
 ```sh
 node packages/@softn/game/bench/browser.mjs "Cloud Post"
+node packages/@softn/game/bench/browser.mjs "Cloud Post" --webgpu --route
+node packages/@softn/game/bench/browser.mjs "Cloud Post" --webgpu --route --no-cache
+node packages/@softn/game/bench/browser.mjs "Neon Run" --webgpu
 node packages/@softn/game/bench/browser.mjs "Cloud Post" --resident --no-lod --no-culling
 node packages/@softn/game/bench/browser.mjs "Snowcap Sprint"
 node packages/@softn/game/bench/browser.mjs "Snowcap Sprint" --no-instancing --sweep
@@ -21,7 +24,9 @@ node packages/@softn/game/bench/browser.mjs
 
 Use `--full` for full resolution and full effects. Adding `--performance` keeps that resolution while reducing effects. The script opens Studio in a fresh browser context per example, warms up the game and reads six consecutive F3 reports. It releases the harness in Stunt Lab and launches the board in Snowcap Sprint. Use `--no-instancing` to disable automatic batches and `--tree` or `--sweep` to select a collision broad phase. It runs the other examples in their initial state. Update includes physics. Submit measures CPU time spent issuing draw calls. The difference between frame time and these CPU timings also includes scheduling, presentation and any wait for the GPU.
 
-To compare renderers, run the same game in full Chromium on the same device. The script reports elapsed time from the Play click to observing the first submitted frame and checks the renderer throughout the samples. Browser startup, adapter discovery, shader compilation and cache state can differ across runs. Repeat with warm caches before drawing conclusions. Use `--software-webgpu` for a separate SwiftShader compatibility check.
+For Cloud Post, `--route` flies to all six docks, delivers the parcels, restarts and records two more F3 reports. Compare the cache hits and the time spent submitting frames with and without `--no-cache`. F3 reports averages over a sampling window. Use a browser trace to measure an individual slow frame. For Neon Run, the script imports the Godot project before timing Play so that the measurement includes loading the road textures and excludes conversion.
+
+To compare renderers, run the same game in full Chromium on the same device. The script reports elapsed time from the Play click to observing the first submitted frame and the first game message (HUD), and checks the renderer throughout the samples. Browser startup, adapter discovery, shader compilation and cache state can differ across runs. Repeat with warm caches before drawing conclusions. Use `--software-webgpu` for a separate SwiftShader compatibility check.
 
 ```sh
 node packages/@softn/game/bench/browser.mjs "Stunt Lab" --webgpu --headed

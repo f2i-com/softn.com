@@ -57,7 +57,7 @@ The pack includes `level-server.mjs`. From the extracted folder run `node level-
 
 The editable scene has 497 objects. Play keeps 56 loaded and streams the remaining 441 from 29 cells inside the game archive. The editor keeps the full layout for editing. Open **Scene settings → Environment** to change **Cell radius**, **Automatic LOD** or **Occlusion culling**. Under **Gameplay**, choose **Always loaded** for scenery a script uses across the city, or **Keep full detail** for geometry that needs to retain its shape.
 
-Hold D to fly towards the next dock. The game reads ahead and builds the next block of scenery in small steps. Press F3 to see the active renderer and required cell counts. Turn back with A to cancel unnecessary loads. On WebGPU the player also prepares the delivery confetti and splash shaders before their first use.
+Hold D to fly towards the next dock. The game reads ahead and builds the next block of scenery in small steps. Press F3 to see the active renderer and required cell counts. Turn back with A to cancel unnecessary loads. After the sixth delivery, press R and watch the cache hits as the starting cells return. Toggle **Predictive cache** under **Scene settings → Environment** to compare another run. On WebGPU the player also prepares the delivery confetti and splash shaders before their first use.
 
 The six fountains use GPU collisions against a globe and a world plane. Select **Jet 0**, open **Particles → Collisions** and adjust **Bounce** or **Friction**. Hidden boxes and spheres can also act as collision surfaces. These point effects do not push the scene's physics bodies.
 

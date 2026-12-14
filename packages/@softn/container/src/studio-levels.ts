@@ -1,4 +1,5 @@
 import { studioRenderSettings } from './studio-render-settings';
+import { maxTextureAssets, packedTextureMarker, textureAssetPath } from './studio-textures';
 import { openBundleArchive, sha256Hex, type BundleArchive } from '@softn/bundle-format';
 import { base64ToBytes, ContainerArchive } from './archive';
 import { isExternalUrlAllowed, isPrivateOrLocalHost, targetsEmbeddingHost } from './sanitize';
@@ -6,7 +7,7 @@ import type { ContainerPermissions, SoftNContainerOptions } from './types';
 
 const limit=16*1024*1024;
 const scriptLimit=400000;
-const assetPath=/^(?:models\/[\w-]+\.gltf|world\/-?\d+_-?\d+\.json|environment\.rgbe)$/;
+const assetPath=/^(?:models\/[\w-]+\.gltf|textures\/\d{1,4}\.rgba|world\/-?\d+_-?\d+\.json|environment\.rgbe)$/;
 type RequestOptions={
   permissions:ContainerPermissions;
   granted:()=>boolean;
@@ -169,6 +170,43 @@ export function inspectStudioLevel(root:ContainerArchive,path:string) {
   }
 }
 
+interface LevelMap { archiveId?:number; width:number; height:number; rgba:string }
+type LevelNode={shader?:{program?:{texture?:LevelMap;maps?:(LevelMap|null)[]}}};
+
+// A linked game always runs on the parent's SDK. Older SDKs expect all
+// pixels inside scene.json. Count repeated references before serialising
+// so a small child cannot expand a shared texture into an unbounded scene.
+function inlineLegacyMaps(data:{nodes:LevelNode[]},files:Record<string,string>) {
+  let remaining=limit;
+  for(const node of data.nodes) {
+    const program=node?.shader?.program;
+    if(!program)continue;
+    if(program.maps!==undefined && (!Array.isArray(program.maps) || program.maps.length>3))
+      throw new Error('Invalid linked level texture slots.');
+    for(const map of [program.texture,...program.maps ?? []]) {
+      if(map?.archiveId===undefined)continue;
+      const {archiveId,width,height}=map;
+      if(!Number.isInteger(archiveId) || archiveId<0 || archiveId>=maxTextureAssets || map.rgba!=='' ||
+        ![width,height].every(n=>Number.isInteger(n) && n>0 && n<=512))
+        throw new Error('Invalid linked level texture reference.');
+      const encoded=files[textureAssetPath(archiveId)];
+      const bytes=4*width*height,padding=(3-bytes%3)%3;
+      if(!encoded || encoded.length!==Math.ceil(bytes/3)*4 ||
+          /[^A-Za-z0-9+/]/.test(encoded.slice(0,encoded.length-padding)) || !encoded.endsWith('='.repeat(padding)))
+        throw new Error('Missing or invalid linked level texture.');
+      if((remaining-=encoded.length)<0)throw new Error('Linked level textures exceed the older SDK scene limit of 16 MiB.');
+      map.rgba=encoded;
+      delete map.archiveId;
+    }
+  }
+  if(remaining===limit)return;
+  const scene=JSON.stringify(data);
+  if(scene.length>limit || new TextEncoder().encode(scene).length>limit)
+    throw new Error('Linked level exceeds the older SDK scene limit of 16 MiB.');
+  files['scene.json']=scene;
+  for(const path of Object.keys(files))if(path.startsWith('textures/'))delete files[path];
+}
+
 async function levelFiles(root:ContainerArchive,zip:BundleArchive,arrival:string,signal:AbortSignal) {
   const script=studioScript(zip);
   const assets=zip.names().filter(path=>assetPath.test(path));
@@ -204,5 +242,6 @@ async function levelFiles(root:ContainerArchive,zip:BundleArchive,arrival:string
     files[path]=read(path);
     batch+=files[path].length;
   }
+  if(!files['sdk.js'].startsWith(packedTextureMarker))inlineLegacyMaps(data,files);
   return files;
 }

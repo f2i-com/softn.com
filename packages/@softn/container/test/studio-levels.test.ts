@@ -1,5 +1,5 @@
 import { expect,it,vi } from 'vitest';
-import { strToU8,zipSync } from 'fflate';
+import { strToU8,unzipSync,zipSync } from 'fflate';
 import { sha256Hex } from '@softn/bundle-format';
 import { bytesToBase64,ContainerArchive } from '../src/archive';
 import { openStudioLevel } from '../src/studio-levels';
@@ -13,6 +13,8 @@ const bytes=zipSync(Object.fromEntries(Object.entries({
   'models/actor.gltf':'model',
   'world/-2_0.json':'[]',
   'environment.rgbe':'sky',
+  'textures/0.rgba':'qrvM/w==',
+  'textures/extra.js':'blocked',
   'backend/main.js':'server',
   'permission.json':'{}',
   'levels/other.softn':'nested',
@@ -20,14 +22,56 @@ const bytes=zipSync(Object.fromEntries(Object.entries({
 const config={permissions:{permissions:{net:{enabled:true as const,allowed_hosts:['assets.example.org']}}},
   granted:()=>true,signal:new AbortController().signal};
 const url='https://assets.example.org/ridge.softn';
-async function campaign(links:object[]) {
+async function campaign(links:object[],child=bytes,sdk='parent sdk') {
   return ContainerArchive.open({
     'manifest.json':JSON.stringify({engine:2,main:'index.html'}),
-    'scene.json':'{}','index.html':'parent html','sdk.js':'parent sdk','level-game.ts':'parent boot',
+    'scene.json':'{}','index.html':'parent html','sdk.js':sdk,'level-game.ts':'parent boot',
     'studio-levels.json':JSON.stringify({version:1,menu:false,levels:links}),
-    'levels/embedded.softn':bytes,
+    'levels/embedded.softn':child,
   });
 }
+
+const map={archiveId:0,width:1,height:1,rgba:''};
+function withMaps(program:object,encoded:string|null='qrvM/w==',count=1) {
+  const entries=unzipSync(bytes);
+  entries['scene.json']=strToU8(JSON.stringify({version:1,nodes:Array.from({length:count},()=>({shader:{program}}))}));
+  if(encoded===null)delete entries['textures/0.rgba'];
+  else entries['textures/0.rgba']=strToU8(encoded);
+  return zipSync(entries);
+}
+
+it('expands only packed image slots for older parent SDKs and keeps current parents on the worker path',async()=>{
+  const inline={width:1,height:1,rgba:'/////w=='};
+  const program={texture:map,maps:[inline,null,{...map,linear:true}]};
+  const child=withMaps(program);
+  for(const packed of [false,true]) {
+    const sdk=(packed?'// softn-packed-textures-v1\n':'')+'parent sdk';
+    const root=await campaign([{id:'embedded'}],child,sdk);
+    const {archive}=await openStudioLevel(root,'embedded','{}',config);
+    expect(archive.readText('sdk.js')).toBe(sdk);
+    const unpacked={width:1,height:1,rgba:'qrvM/w=='};
+    expect(JSON.parse(archive.readText('scene.json')!).nodes[0].shader.program).toEqual(packed ? program :
+      {texture:unpacked,maps:[inline,null,{...unpacked,linear:true}]});
+    expect(archive.has('textures/0.rgba')).toBe(packed);
+    archive.dispose();
+    root.dispose();
+  }
+});
+
+it('bounds the expanded scene size and rejects malformed linked textures for older SDKs',async()=>{
+  const oversized=withMaps({texture:{...map,width:512,height:512}},'AAAA'.repeat(349525)+'AA==',13);
+  for(const child of [
+    oversized,
+    withMaps({texture:{...map,archiveId:'0'}}),
+    withMaps({texture:map},null),
+    withMaps({texture:{...map,width:2}}),
+    withMaps({texture:map},'@@@@@@=='),
+  ]) {
+    const root=await campaign([{id:'embedded'}],child);
+    await expect(openStudioLevel(root,'embedded','{}',config)).rejects.toThrow(/texture/i);
+    root.dispose();
+  }
+});
 
 it('maps only the game and scene assets into the parent runtime and keeps the root available',async()=>{
   const root=await campaign([{id:'embedded'}]);
@@ -37,6 +81,8 @@ it('maps only the game and scene assets into the parent runtime and keeps the ro
   expect(archive.readText('main.js')).toBe('parent boot');
   expect(archive.readText('models/actor.gltf')).toBe('model');
   expect(archive.readText('environment.rgbe')).toBe('sky');
+  expect(archive.readText('textures/0.rgba')).toBe('qrvM/w==');
+  expect(archive.has('textures/extra.js')).toBe(false);
   expect(archive.readText('world/-2_0.json')).toBe('[]');
   expect(archive.has('game.ts')).toBe(true);
   for(const path of ['levels/other.softn','backend/main.js','permission.json'])expect(archive.has(path)).toBe(false);

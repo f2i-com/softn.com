@@ -1,5 +1,6 @@
 import { openBundleArchive } from '@softn/bundle-format';
-import { archiveScene, gameBackendFiles, maxLevelBytes, studioRenderSettings, type GameProject, type LevelLink } from '@softn/game';
+import { archiveScene, gameBackendFiles, maxLevelBytes, maxTextureAssets, packedTextureMarker, studioRenderSettings, textureAssetPath,
+  type GameProject, type LevelLink, type ShaderTexture } from '@softn/game';
 import { strToU8, zipSync } from 'fflate';
 import runtime from 'virtual:game-runtime';
 
@@ -116,8 +117,37 @@ ${linked ? `fetch('./studio-levels.json').then(r=>r.json()).then(links=>
   .catch(error => { console.error(String(error)); document.getElementById('message').textContent = String(error); });`;
 }
 
-export function gameFiles(project: GameProject, breakpoints?: string[]) {
+type BundleOptions = { packTextures?: boolean };
+
+// Keep pixels out of scene.json so the native worker can load them directly.
+// Shader nodes are resident even in a streamed world. Only copy the affected
+// branches since archiveScene can share references with the editable project.
+function packTextureAssets(scene: GameProject, assets: Record<string, string>) {
+  const ids = new Map<string, number>();
+  function pack(texture: ShaderTexture): ShaderTexture {
+    if (texture.rgba.length < 16384) return texture;
+    let archiveId = ids.get(texture.rgba);
+    if (archiveId === undefined) {
+      archiveId = ids.size;
+      if (archiveId >= maxTextureAssets) throw new Error('Too many packed textures.');
+      ids.set(texture.rgba, archiveId);
+      assets[textureAssetPath(archiveId)] = texture.rgba;
+    }
+    return { ...texture, rgba: '', archiveId };
+  }
+  scene.nodes = scene.nodes.map(node => {
+    const shader = node.shader;
+    if (!shader?.program || (!shader.program.texture && !shader.program.maps)) return node;
+    const program = { ...shader.program };
+    if (program.texture) program.texture = pack(program.texture);
+    if (program.maps) program.maps = program.maps.map(map => map && pack(map));
+    return { ...node, shader: { ...shader, program } };
+  });
+}
+
+export function gameFiles(project: GameProject, breakpoints?: string[], options?: BundleOptions) {
   const { code = starterCode, language = 'js', assets, scene } = archiveScene(project);
+  if (options?.packTextures !== false) packTextureAssets(scene, assets);
   const backend = gameBackendFiles(project.backend);
   // Preserve only the authoring data archiveScene strips. The runtime still
   // reads the compact scene, and there is just one copy of each model/script.
@@ -146,15 +176,15 @@ export function gameFiles(project: GameProject, breakpoints?: string[]) {
     'manifest.json': JSON.stringify({ name: scene.name, version: '1.0.0', engine: 2, main: 'index.html', theme: 'dark', ...backend.manifest }),
     'index.html': breakpoints ? debugHtml : html,
     'scene.json': JSON.stringify(scene),
-    'sdk.js': runtime,
+    'sdk.js': options?.packTextures === false ? runtime : packedTextureMarker + runtime,
     ['game.' + language]: code,
     'main.js': launcher(language,!!levels.length,breakpoints),
   };
 }
 
 /** Keep compressed child archives separate from text, including in editor Play. */
-export function playFiles(project:GameProject,breakpoints?:string[]) {
-  const files:Record<string,string|Uint8Array>=gameFiles(project,breakpoints);
+export function playFiles(project:GameProject,breakpoints?:string[],options?:BundleOptions) {
+  const files:Record<string,string|Uint8Array>=gameFiles(project,breakpoints,options);
   for(const link of project.levels ?? [])if(link.bundle) {
     // Decode bytes without an intermediate array of UTF-16 characters. A
     // destination is inspected when attached, exported, or opened by the host.

@@ -165,6 +165,30 @@ function worker() {
 }
 
 describe('worker glTF animation lifecycle', () => {
+  it('prepares a predicted model without drawing and reuses it on arrival', async () => {
+    const { host, entry, frame, ready, getArchiveBytes, onAsyncDirty } = worker();
+    frame(['preload', '../outside'], ['preload', 'rig'], ['preload', 'rig']);
+    expect(getArchiveBytes).toHaveBeenCalledExactlyOnceWith('models/rig.gltf', 1024 * 1024);
+    await ready();
+    expect(entry.objects.size).toBe(0);
+    expect(onAsyncDirty).not.toHaveBeenCalled();
+    frame(['obj', 3, 'GLTF', { src: 'models/rig.gltf' }]);
+    await Promise.resolve();
+    expect(entry.objects.get(3)!.children).toHaveLength(1);
+    expect(getArchiveBytes).toHaveBeenCalledOnce();
+    host.disposeAll();
+  });
+
+  it('bounds speculative templates, allowing normal loads above the budget', () => {
+    const { host, frame, getArchiveBytes } = worker();
+    getArchiveBytes.mockReturnValueOnce(new Uint8Array(1024 * 1024 + 1));
+    frame(['preload', 'large'], ...['a','b','c','d','e'].map(id => ['preload', id]));
+    expect(getArchiveBytes).toHaveBeenCalledTimes(5);
+    frame(['obj', 1, 'GLTF', { src: 'models/large.gltf' }]);
+    expect(getArchiveBytes).toHaveBeenCalledTimes(6);
+    host.disposeAll();
+  });
+
   it('samples independently while loading and releases each skeleton without disposing live shared assets', async () => {
     const { host, mesh, entry, frame, load, ready, getArchiveBytes, onAsyncDirty } = worker();
     const geometry = vi.spyOn(mesh.geometry, 'dispose');

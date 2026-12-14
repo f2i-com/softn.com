@@ -84,6 +84,180 @@ function skyline(count:number,rows=[0]) {
   return archiveScene({...createProject(),camera,streaming:{cellSize:10,radius:1},nodes});
 }
 
+function serveArchive(assets:Record<string,string>) {
+  const read=vi.fn(async (path:string)=>new Response(assets[path.slice(2)]));
+  vi.stubGlobal('fetch',read);
+  return read;
+}
+
+describe('archive return cache',()=>{
+  it.each([true,false])('hints archived models only for the predicted edge (cache = %s)',async cache=>{
+    const nodes=['oak','copy','fern'].map((id,i)=>makeNode('gltf',id,{position:[21,0,1],
+      model:{source:i===2 ? '{"name":"fern"}' : '{}',size:[1,1,1],bones:[],clips:[]}}));
+    const {scene,assets}=archiveScene({...createProject(),camera,streaming:{cellSize:10,radius:1,cache},nodes});
+    serveArchive(assets);
+    vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
+    const game=new Game(scene);
+    try {
+      game.camera.position.x=6;
+      game.updateWorld();
+      await new Promise(resolve=>setTimeout(resolve,0));
+      game.updateWorld();
+      expect(game.scene.userData.softnUpcomingModel).toBe(cache ? 'oak' : undefined);
+      expect(game.objects.size).toBe(0);
+      game.camera.position.x=3;
+      game.updateWorld();
+      expect(game.scene.userData.softnUpcomingModel).toBeUndefined();
+      expect(game.worldStats).toMatchObject({loaded:0,pending:0,errors:0});
+    } finally {
+      game.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('prepares a clean starting area after departure and reuses it on restart',async()=>{
+    const {scene,assets}=archiveScene({...world(),instancing:false});
+    const read=serveArchive(assets);
+    const game=new Game(scene,{start:g=>{g.camera.position.z=0;}});
+    try {
+      await game.worldReady();
+      const first=game.objects.get('origin') as THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>;
+      const color=first.material.color.getHex(),x=first.geometry.attributes.position.getX(0);
+      first.geometry.attributes.position.setX(0,47);
+      first.material.color.set('#ff8800');
+      first.position.x=22;
+      first.userData.changed=true;
+      game.camera.position.z=95;
+      game.updateWorld();
+      await game.worldReady();
+      for(let i=0;i<8;i++)game.updateWorld();
+      expect(game.worldStats).toMatchObject({cachedCells:2,cachedObjects:2,cacheHits:0,loaded:1,objects:1,pending:0});
+      expect(game.objects.has('origin')).toBe(false);
+      const requests=read.mock.calls.length;
+      game.restart();
+      expect(game.worldStats).toMatchObject({cachedCells:1,cachedObjects:0,cacheHits:2,loaded:2,pending:0});
+      expect(read.mock.calls).toHaveLength(requests);
+      const restored=game.objects.get('origin') as typeof first;
+      expect(restored).not.toBe(first);
+      expect(restored.position.x).toBe(0);
+      expect(restored.material.color.getHex()).toBe(color);
+      expect(restored.geometry.attributes.position.getX(0)).toBe(x);
+      expect(restored.userData.changed).toBeUndefined();
+      for(let i=0;i<4;i++)game.updateWorld();
+      expect(game.worldStats.cachedObjects).toBe(1);
+      const disposed=vi.spyOn(THREE.SphereGeometry.prototype,'dispose');
+      const visible=[...game.objects.values()].filter(o=>o instanceof THREE.Mesh && o.geometry instanceof THREE.SphereGeometry);
+      game.dispose();
+      expect(disposed).toHaveBeenCalledTimes(visible.length+1);
+      disposed.mockRestore();
+    } finally {
+      game.dispose();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+  it('keeps spawn snapshots and evicts older visits under the cell limit',async()=>{
+    const nodes=Array.from({length:37},(_,i)=>sphere('point-'+i,30*i));
+    const {scene,assets}=archiveScene({...createProject(),nodes,camera,streaming:{cellSize:10,radius:1}});
+    const read=serveArchive(assets);
+    const game=new Game(scene);
+    const visit=async (i:number)=>{
+      game.camera.position.z=30*i;
+      game.updateWorld();
+      await game.worldReady();
+      for(let j=0;j<4;j++)game.updateWorld();
+    };
+    try {
+      for(let i=0;i<nodes.length;i++)await visit(i);
+      expect(game.worldStats).toMatchObject({cachedCells:31,loaded:1,cacheHits:0});
+      const requests=read.mock.calls.length;
+      await visit(0);
+      expect(read.mock.calls).toHaveLength(requests);
+      expect(game.worldStats.cacheHits).toBe(1);
+      await visit(1);
+      expect(read.mock.calls).toHaveLength(requests+1);
+    } finally {
+      game.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+  it('keeps a predicted return through a quick reversal and checks the current index before publishing',async()=>{
+    const {scene,assets}=archiveScene({...createProject(),camera,streaming:{cellSize:10,radius:1},nodes:[sphere('origin',0)]});
+    const read=serveArchive(assets);
+    const game=new Game(scene);
+    const error=vi.spyOn(console,'error').mockImplementation(()=>{});
+    try {
+      await game.worldReady();
+      game.camera.position.z=30;
+      for(let j=0;j<4;j++)game.updateWorld();
+      for(const z of [23,29,22]){
+        game.camera.position.z=z;
+        game.updateWorld();
+        expect(game.worldStats).toMatchObject({cachedObjects:1,cachedCells:1,cacheHits:0,loaded:0,pending:0});
+      }
+      scene.worldCells![0].ids[0]='replaced';
+      game.camera.position.z=0;
+      game.updateWorld();
+      expect(game.worldStats).toMatchObject({cachedObjects:0,cacheHits:0,loaded:0,errors:1});
+      expect(game.objects.size).toBe(0);
+      expect(read).toHaveBeenCalledOnce();
+    } finally {
+      error.mockRestore();
+      game.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+  it.each([['box',200],['sphere',100]] as const)('bounds the detached %s count and buffer storage',async(kind,expected)=>{
+    const nodes=[0,30,60].flatMap(z=>Array.from({length:100},(_,i)=>
+      makeNode(kind,'piece-'+z+'-'+i,{position:[0,0,z]})));
+    const {scene,assets}=archiveScene({...createProject(),nodes,camera,streaming:{cellSize:10,radius:1}});
+    const read=serveArchive(assets);
+    const game=new Game(scene);
+    const clock=vi.spyOn(performance,'now').mockReturnValue(0);
+    try {
+      await game.worldReady();
+      for(const z of [30,60,90]){
+        game.camera.position.z=z;
+        game.updateWorld();
+        await game.worldReady();
+        for(let j=0;j<10;j++)game.updateWorld();
+      }
+      expect(game.worldStats).toMatchObject({cachedObjects:expected,cachedCells:3,loaded:0,objects:0});
+      game.camera.position.z=60;
+      game.updateWorld();
+      await game.worldReady();
+      expect(game.worldStats).toMatchObject({objects:100,cacheHits:1});
+      expect(read).toHaveBeenCalledTimes(3);
+    } finally {
+      clock.mockRestore();
+      game.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+  it.each(['custom','disabled','oversized'])('reads fresh data when the source is %s',async mode=>{
+    const {scene,assets}=archiveScene({...createProject(),camera,streaming:{cellSize:10,radius:1,cache:mode!=='disabled'},
+      nodes:[sphere('origin',0)]});
+    if(mode==='oversized')assets['world/0_0.json']+=' '.repeat(512*1024);
+    serveArchive(assets);
+    const game=new Game(scene,mode==='custom' ? {loadWorldCell:async path=>JSON.parse(assets[path])} : {});
+    try {
+      await game.worldReady();
+      game.camera.position.z=70;
+      game.updateWorld();
+      assets['world/0_0.json']=JSON.stringify([{...sphere('origin',0),name:'Fresh'}]);
+      expect(game.worldStats).toMatchObject({cachedCells:0,cachedObjects:0});
+      game.camera.position.z=0;
+      game.updateWorld();
+      await game.worldReady();
+      expect(game.objects.get('origin')?.name).toBe('Fresh');
+      expect(game.worldStats.cacheHits).toBe(0);
+    } finally {
+      game.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('world cells',()=>{
   it('spreads reads, object construction and complete cell publication across play frames',async()=>{
     const {scene,assets}=skyline(40,[-1,0,1]);
@@ -280,7 +454,7 @@ describe('world cells',()=>{
   });
   it('rejects invalid indexes, corrupt cells and bad settings and allows explicit retries',async()=>{
     const {scene,assets}=archiveScene(world());
-    for(const bad of [{autoLOD:1},{lodBias:0},{streaming:{cellSize:0,radius:1}},{occlusionCulling:0},
+    for(const bad of [{autoLOD:1},{lodBias:0},{streaming:{cellSize:0,radius:1}},{streaming:{cellSize:10,radius:1,cache:1}},{occlusionCulling:0},
       {worldCells:[{x:0,z:1,ids:['rain']}]},{worldCells:[{x:0,z:1,ids:['../outside']}]}])
       expect(()=>validateProject({...scene,...bad})).toThrow();
     const error=vi.spyOn(console,'error').mockImplementation(()=>{});

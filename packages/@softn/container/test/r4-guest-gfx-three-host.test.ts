@@ -180,6 +180,32 @@ describe('ThreeWorkerHost weather', () => {
 });
 
 describe('ThreeWorkerHost textures', () => {
+  it('shares decoded Studio pixels across separate samplers and rejects invalid handles and dimensions',async()=>{
+    const {host,entry}=hostWithRenderer();
+    await host.prepareStudioTextures(path=>path==='textures/0.rgba' ? b64([3,10,42,255]) : undefined);
+    const spec={kind:'studio',slot:0,w:1,h:1};
+    host.frame(1,[
+      ['tex',1,{...spec,colorSpace:'srgb'}],
+      ['tex',2,{...spec,colorSpace:''}],
+      ['tex',3,{...spec,w:2}],
+      ['tex',4,{...spec,slot:1}],
+      ['tex',5,{...spec,slot:'0'}],
+    ],'');
+    expect(entry.textures.size).toBe(2);
+    const a=entry.textures.get(1)!,b=entry.textures.get(2)!;
+    expect(a).not.toBe(b);
+    expect(a.colorSpace).toBe('srgb');
+    expect(b.colorSpace).toBe('');
+    const first=(a.image as {data:Uint8Array}).data;
+    expect(Array.from(first)).toEqual([3,10,42,255]);
+    expect((b.image as {data:Uint8Array}).data).toBe(first);
+    expect(entry.allocatedBytes).toBe(8);
+    host.frame(1,[['del','tex',1]],'');
+    expect(entry.allocatedBytes).toBe(4);
+    host.disposeAll();
+    expect(entry.textures.size).toBe(0);
+  });
+
   it('binds a material to a texture whose picture was not decoded yet when both were first sent', () => {
     // TextureLoader hands the app a texture at once and its picture later: the first frame
     // sent the texture before the Worker had its picture, and the material with it. No texture

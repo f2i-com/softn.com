@@ -1,4 +1,5 @@
 export * from './terrain-stream';
+export { maxTextureAssets, packedTextureMarker, textureAssetPath } from '../../container/src/studio-textures';
 export { studioRenderSettings } from '../../container/src/studio-render-settings';
 export * from './weather';
 export * from './animation-lod';

@@ -17,12 +17,13 @@ import { GltfPlayback } from './gltf-playback';
 import { SceneColorPass } from './scene-color';
 import { validEnvironment } from './studio-sky';
 import { validLens } from './lens';
+import { decodeStudioTextures } from './studio-textures';
 import type { StudioGPU } from './studio-webgpu';
 import { clothPacket } from './webgpu-physics-data';
 
 export interface ThreeFrameResolvers extends WebGLExecResolvers {
   /** Read a bundled file (e.g. `.glb`, `.gltf`, or sibling `.bin`/image) strictly from the sandboxed archive. */
-  getArchiveBytes?: (relPath: string) => Uint8Array | null;
+  getArchiveBytes?: (relPath: string, limit?:number) => Uint8Array | null;
   /** Called when an async GLTF load finishes and produces a fresh rendered frame. */
   onAsyncDirty?: () => void;
 }
@@ -60,6 +61,8 @@ const MAX_RESOURCES = 16_384;
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const MAX_GEO_GROUPS = 256;
 const MAX_GLTF_TEMPLATES = 32;
+const MAX_UPCOMING_MODELS = 4;
+const MAX_UPCOMING_BYTES = 1024 * 1024;
 
 /**
  * Guard against extreme `far / near` ratios (> 10,000:1) on perspective cameras,
@@ -288,12 +291,21 @@ export class ThreeWorkerHost {
   private runtimeBase = '/runtime/';
   private gltfModulePromise: Promise<GltfLoaderModule | null> | null = null;
   private readonly gltfTemplateCache = new Map<string, Promise<import('three').Object3D | null>>();
+  private readonly upcomingModels = new Set<string>();
   private readonly playback = new WeakMap<import('three').Object3D, GltfPlayback>();
   private readonly renderers = new Map<number, NativeThreeRendererEntry>();
   private nextRendererId = 1;
   private prepared?:StudioGPU;
   private generation=0;
   private fallback?:string;
+
+  private studioMaps:Uint8Array[]=[];
+
+  async prepareStudioTextures(read:(path:string)=>string|Uint8Array|undefined) {
+    const generation=this.generation;
+    const maps=await decodeStudioTextures(read,()=>this.generation!==generation);
+    if(this.generation===generation)this.studioMaps=maps;
+  }
 
   private async prepare(config:string) {
     if(config.length>256)return;
@@ -376,22 +388,22 @@ export class ThreeWorkerHost {
     return this.gltfModulePromise;
   }
 
-  private loadGltfIntoHolder(
+  // A hint shares the eventual load promise, but creates no holder, skeleton
+  // or draw request. Never evict a required template on a prediction.
+  private gltfTemplate(
     THREE: ThreeNamespace,
-    entry: NativeThreeRendererEntry,
-    holder: import('three').Group,
-    rawSrc: string,
-    resolvers?: ThreeFrameResolvers
-  ): void {
-    const cleanSrc = rawSrc.replace(/^\.\/+/, '').replace(/^\/+/, '');
-    if (!cleanSrc || !resolvers?.getArchiveBytes) return;
-    const playback = new GltfPlayback();
-    this.playback.set(holder, playback);
-
+    cleanSrc: string,
+    resolvers?: ThreeFrameResolvers,
+    speculative = false
+  ) {
+    if (!resolvers?.getArchiveBytes) return;
+    if (!speculative) this.upcomingModels.delete(cleanSrc);
     let templatePromise = this.gltfTemplateCache.get(cleanSrc);
     if (!templatePromise) {
-      const bytes = resolvers.getArchiveBytes(cleanSrc);
-      if (!bytes || bytes.byteLength === 0) return;
+      if (speculative && (this.upcomingModels.size >= MAX_UPCOMING_MODELS ||
+          this.gltfTemplateCache.size >= MAX_GLTF_TEMPLATES)) return;
+      const bytes = speculative ? resolvers.getArchiveBytes(cleanSrc, MAX_UPCOMING_BYTES) : resolvers.getArchiveBytes(cleanSrc);
+      if (!bytes?.byteLength || (speculative && bytes.byteLength > MAX_UPCOMING_BYTES)) return;
       const copy = bytes.slice();
       const baseDir = cleanSrc.includes('/') ? cleanSrc.slice(0, cleanSrc.lastIndexOf('/') + 1) : '';
       const isGlb = copy.byteLength >= 4 && copy[0] === 0x67 && copy[1] === 0x6c && copy[2] === 0x54 && copy[3] === 0x46;
@@ -442,16 +454,41 @@ export class ThreeWorkerHost {
         });
       });
       if (this.gltfTemplateCache.size >= MAX_GLTF_TEMPLATES) {
-        const oldestKey = this.gltfTemplateCache.keys().next().value;
+        const oldestKey = this.upcomingModels.values().next().value ?? this.gltfTemplateCache.keys().next().value;
         if (oldestKey !== undefined) {
+          this.upcomingModels.delete(oldestKey);
           const evicted = this.gltfTemplateCache.get(oldestKey);
           this.gltfTemplateCache.delete(oldestKey);
           void evicted?.then((tpl) => { if (tpl) disposeObjectTree(tpl, true); }).catch(() => undefined);
         }
       }
       this.gltfTemplateCache.set(cleanSrc, templatePromise);
+      if (speculative) {
+        this.upcomingModels.add(cleanSrc);
+        const forget = () => {
+          if (this.gltfTemplateCache.get(cleanSrc) !== templatePromise) return;
+          this.gltfTemplateCache.delete(cleanSrc);
+          this.upcomingModels.delete(cleanSrc);
+        };
+        void templatePromise.then(template => { if (!template) forget(); }, forget);
+      }
     }
+    return templatePromise;
+  }
 
+  private loadGltfIntoHolder(
+    THREE: ThreeNamespace,
+    entry: NativeThreeRendererEntry,
+    holder: import('three').Group,
+    rawSrc: string,
+    resolvers?: ThreeFrameResolvers
+  ): void {
+    const cleanSrc = rawSrc.replace(/^\.\/+/, '').replace(/^\/+/, '');
+    if (!cleanSrc) return;
+    const templatePromise = this.gltfTemplate(THREE, cleanSrc, resolvers);
+    if (!templatePromise) return;
+    const playback = new GltfPlayback();
+    this.playback.set(holder, playback);
     void templatePromise.then((template) => {
       if (!template || entry.disposed || entry.objects.get(holder.userData.__snId) !== holder) return;
       try {
@@ -475,7 +512,7 @@ export class ThreeWorkerHost {
             if(sc && cam) {
               this.draw(entry,sc,cam);
               entry.dirty=true;
-              resolvers.onAsyncDirty?.();
+              resolvers?.onAsyncDirty?.();
             }
           }).catch(()=>undefined);
         }
@@ -683,6 +720,11 @@ export class ThreeWorkerHost {
                 }
               }
             }
+            break;
+          }
+          case 'preload': {
+            if (typeof op[1] === 'string' && /^[\w-]{1,80}$/.test(op[1]))
+              this.gltfTemplate(THREE, 'models/' + op[1] + '.gltf', resolvers, true);
             break;
           }
           case 'obj': {
@@ -1137,7 +1179,8 @@ export class ThreeWorkerHost {
           tex.image = offscreen;
         }
       }
-    } else if (kind === 'data') {
+    } else if (kind === 'data' || kind === 'studio') {
+      const packed=kind==='studio';
       const w = Math.max(1, Math.min(MAX_THREE_TEXTURE_SIDE, Math.floor(Number(spec.w) || 1)));
       const h = Math.max(1, Math.min(MAX_THREE_TEXTURE_SIDE, Math.floor(Number(spec.h) || 1)));
       const allocSize = w * h * 4;
@@ -1145,10 +1188,17 @@ export class ThreeWorkerHost {
       const prevTexBytes = entry.resourceBytes.get(`tex:${id}`) ?? 0;
       if (entry.allocatedBytes - prevTexBytes + allocSize > MAX_THREE_CUMULATIVE_BYTES) return;
       if (typeof spec.b64 === 'string' && Math.ceil((spec.b64.length * 3) / 4) > MAX_THREE_TEXTURE_BYTES) return;
-      const data = typeof spec.b64 === 'string' ? decodeTypedArray(String(spec.tc || 'u8'), spec.b64) : new Uint8Array(allocSize);
+      // A packed map references only this game's immutable decoded table.
+      // Sampler state and GPU allocation accounting are per live texture.
+      const slot=spec.slot;
+      if(packed && (typeof slot!=='number' || !Number.isInteger(slot) || slot<0 ||
+          slot>=this.studioMaps.length || spec.w!==w || spec.h!==h || w>512 || h>512))return;
+      const data = packed ? this.studioMaps[slot as number]
+        : typeof spec.b64 === 'string' ? decodeTypedArray(String(spec.tc || 'u8'), spec.b64) : new Uint8Array(allocSize);
+      if(packed && data.byteLength!==allocSize)return;
       if (data.byteLength > MAX_THREE_TEXTURE_BYTES || !this.trackResourceBytes(entry, `tex:${id}`, data.byteLength)) return;
-      const fmt = typeof spec.format === 'number' ? (spec.format as import('three').PixelFormat) : THREE.RGBAFormat;
-      const typ = typeof spec.type === 'number' ? (spec.type as import('three').TextureDataType) : THREE.UnsignedByteType;
+      const fmt = !packed && typeof spec.format === 'number' ? (spec.format as import('three').PixelFormat) : THREE.RGBAFormat;
+      const typ = !packed && typeof spec.type === 'number' ? (spec.type as import('three').TextureDataType) : THREE.UnsignedByteType;
       const prev = tex as import('three').DataTexture | undefined;
       if (prev && prev.isDataTexture) {
         // The same texture, new data: what is drawn with it (a material's map, a scene's
@@ -1733,6 +1783,7 @@ export class ThreeWorkerHost {
 
   disposeAll(): void {
     this.generation++;
+    this.studioMaps=[];
     this.prepared?.dispose();
     this.prepared=undefined;
     for (const entry of this.renderers.values()) {
@@ -1743,6 +1794,7 @@ export class ThreeWorkerHost {
       void tplPromise.then((tpl) => { if (tpl) disposeObjectTree(tpl, true); }).catch(() => undefined);
     }
     this.gltfTemplateCache.clear();
+    this.upcomingModels.clear();
   }
 
   private releaseEntry(entry: NativeThreeRendererEntry): void {
