@@ -8,6 +8,10 @@ shared by the two standalone hosts:
   the bundle in the browser (`loadContainer.ts`).
 - `apps/softn-single-private` is handed a source pack by `index.php` and
   fetches binary entries one by one (`apps/softn-single-private/src/loadContainer.ts`).
+  For a v2 backend, configure a same-origin `backendUrl` in `serve.config.php`.
+  Only enable `allowBrowserBackend` without a `backendUrl` if visitors may
+  inspect the backend source and data. See the
+  [PHP delivery guide](../../../docs/engineering/SINGLE_APP_PRIVATE.md#choose-where-the-backend-runs).
 
 Both call `assembleContainerApplication` (`assembleContainer.ts`) once they hold
 the bundle's text: the manifest read, permission precedence (operator sidecar,

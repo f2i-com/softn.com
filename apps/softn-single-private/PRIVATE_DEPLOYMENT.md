@@ -1,10 +1,8 @@
 # Privately served single app with an optional server backend
 
-This archive hosts one `.softn` application from PHP without ever putting the
-archive on a URL, and carries the optional PHP/WASM backend beside it. The
-application works immediately without the backend. Server support is
-optional and unconfigured. No private application, credentials or database
-is shipped.
+This package serves one `.softn` application from PHP and includes an optional
+PHP/WASM backend. The sample runs without server setup. For an application
+with a v2 backend, choose where it runs before replacing the sample.
 
 Three folders:
 
@@ -39,12 +37,36 @@ and nothing under `private/` or `backend/` served
 (DEPLOYMENT-SERVE.md has the nginx rules for the page and README-RUNTIME.md
 those for the backend).
 Replace `private/app.softn` with your application and edit
-`private/serve.config.php`; DEPLOYMENT-SERVE.md documents every setting,
-what the browser receives and what this does and does not protect. In
-short: the page is rendered by PHP, the runtime fetches the application's
-text once and each image, sound or model as its own entry behind a signed
-viewer cookie, and the `.softn` file has no URL. A browser must still
-receive what it executes, so this is delivery control, not copy protection.
+`private/serve.config.php`. PHP keeps the archive off public URLs. A signed
+viewer cookie allows the browser to fetch client code and assets. **Visitors
+can inspect and save these files.** Keep credentials and private data out of
+all client files, even when you require sign-in.
+
+### Choose how to serve a v2 backend
+
+- **Private backend.** Deploy the backend separately and set `'backendUrl' => '/'`
+  in `private/serve.config.php` if the API is at the site root. For another
+  location, use its same-origin base path. PHP withholds server files,
+  database files and known secret files and removes backend and database
+  settings from the client manifest. This mode takes precedence over
+  `allowBrowserBackend`.
+- **Browser demo.** Only for v2 apps whose backend code and bundled data
+  may be shared, omit `backendUrl` and set `'allowBrowserBackend' => true`.
+  Visitors can then read the backend files that run in their browsers.
+  Entries listed under `withhold` remain excluded.
+- **Local demo with private frontend code.** Consider
+  [SoftN Stream](https://github.com/f2i-com/softn.com/blob/dev/apps/softn-stream/README.md).
+  This separate loopback host requires Node and Chromium. Each viewer sees
+  the app's screen and can record anything displayed.
+
+**Upgrading an existing installation?** `allowBrowserBackend` defaults to
+`false` even if your configuration predates the setting. Without `backendUrl`
+or explicit browser opt-in, PHP returns HTTP 503 for a v2 app declaring a
+backend or server-side rendering, or a manifestless archive with a detected
+PHP or Rust backend. Review the archive before enabling browser execution.
+Legacy v1 UI and static apps can keep the default. PHP filters `server/`,
+`backend/`, PHP and Rust server source and nested binary `.softn` archives by default.
+See DEPLOYMENT-SERVE.md for the full delivery rules.
 
 The PHP user needs write access to `private/` once to generate a viewer secret.
 For a read-only directory, set `secret` in the configuration. To pin a release,
@@ -56,7 +78,7 @@ opcache keeps the compiled file for `opcache.revalidate_freq` seconds (two by
 default), and for as long as PHP runs on a host that sets
 `opcache.validate_timestamps=0`, where PHP has to be reloaded.
 
-## Enable the backend
+## Enable the bundled server API v1 backend
 
 Requirements: Linux Intel/AMD x86-64 (glibc 2.28+ only where requests run on
 the bundled Node rather than softn-runner), Apache `mod_rewrite` and
@@ -70,11 +92,8 @@ application that uses the backend goes in the document root itself.
 
 1. Install your expanded PRIVATE server API v1 bundle at `backend/app/`, with
    its `manifest.json`, server logic and SQL migrations. Its separate PUBLIC
-   client is the `private/app.softn` the page serves. Never publish server
-   source; the served client must not contain `server/` entries. (As a
-   backstop, `softn-serve.php` withholds every `server/` entry from the
-   browser whatever `withhold` says, so a server bundle deployed here by
-   mistake does not hand out its routes and migrations — but keep them out.)
+   client is the `private/app.softn` the page serves. Keep the server logic
+   and migrations out of that client. Leave `allowBrowserBackend` disabled.
 2. A page on the same site may call its API with no setting. If the page is
    also served from another origin (www and non-www, another domain), list
    those exact HTTPS origins in `manifest.config.server.allowedOrigins` in the

@@ -180,10 +180,13 @@ return [
     'secret' => '',
     // Entries never sent: exact paths, directories ('notes/') or globs ('*.md').
     'withhold' => [],
-    // For full-stack v2 containers with a server-hosted backend (e.g. PHP/Node backend/),
-    // set this to '/' (or the app's base path) so browser requests route to the server
-    // backend and server/backend source + SQLite files are automatically withheld from ?source.
+    // A v2 backend requires a choice. Without one the PHP host returns HTTP 503.
+    // For a deployed server, set its same-origin base path. PHP filters backend
+    // files and database settings. This takes precedence over browser execution.
     // 'backendUrl' => '/',
+    // Only set this to true for a shareable v2 app with no backendUrl.
+    // Every visitor can then save the backend code, settings and bundled data.
+    'allowBrowserBackend' => false,
     // How long a browser may keep an entry it fetched.
     'cacheSeconds' => 3600,
     // Set to true to include sanitized server-rendered HTML from the app's

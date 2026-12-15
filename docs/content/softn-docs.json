@@ -60,7 +60,7 @@
     ]
   },
   "review": {
-    "reviewedAt": "2026-12-09",
+    "reviewedAt": "2026-12-15",
     "status": "checked-against-repository-source",
     "repositories": [
       {
@@ -81,6 +81,7 @@
       "Code samples follow the syntax the current parser and composer accept but were not each executed. Fieldnotes and examples/torch-trainer are the runnable references.",
       "ZIPP’s website pages (Python, WebAssembly, architecture) were last read on 15 September 2026 and were not re-read for this edition.",
       "The hosting guides cover the repository’s packaging scripts, deployment guides and local host behavior. Production deployments depend on the operator’s configuration.",
+      "The 15 December 2026 review covered private PHP delivery and local streaming in the SoftN working tree based on f0f2fd62071e568b36829d96bf160c789e52c838.",
       "The documentation tests check the generator and the generated pages, not product runtime behaviour."
     ],
     "editorialPolicy": [
@@ -383,9 +384,18 @@
       "title": "PHP-served private single app guide",
       "url": "https://github.com/f2i-com/softn.com/blob/main/docs/engineering/SINGLE_APP_PRIVATE.md",
       "kind": "repository-source",
-      "reviewedAt": "2026-11-18",
+      "reviewedAt": "2026-12-15",
       "retrieval": "retrieved",
-      "notes": "Bundle validation, content digests, private storage, permissions and deployment checks."
+      "notes": "Bundle validation, private storage, backend delivery settings, file filtering and upgrade checks."
+    },
+    {
+      "id": "softn-stream-guide",
+      "title": "SoftN Stream local hosting guide",
+      "url": "https://github.com/f2i-com/softn.com/blob/dev/apps/softn-stream/README.md",
+      "kind": "repository-source",
+      "reviewedAt": "2026-12-15",
+      "retrieval": "retrieved",
+      "notes": "Local app streaming, isolated viewer sessions and limits of the loopback host."
     }
   ],
   "pages": [
@@ -2296,9 +2306,10 @@
         "title": "Full-Stack Web Containers & Sandboxed Backends | SoftN Docs",
         "description": "Run full web apps with sandboxed PHP, JavaScript, TypeScript, Rust or Python backends and SQLite locally in the browser via ZIPP WASM or multi-user on softn-server."
       },
-      "updatedAt": "2026-12-14",
+      "updatedAt": "2026-12-15",
       "sourceIds": [
         "softn-container-source",
+        "softn-private-php",
         "softn-host-rust-source",
         "softn-bundle-format",
         "zipp-wasm"
@@ -2435,7 +2446,11 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Frontend code always calls normal relative URLs such as `fetch(\"/api/items\")`. SoftN isolates the transport behind `BackendTransport`: locally it uses `LocalBackendTransport` (ZIPP WASM Worker + IndexedDB) across SoftN Web, Desktop (`apps/softn-loader`), standalone single-app (`apps/softn-single`), and PHP-served private hosting (`apps/softn-single-private`), while multi-user deployments switch to `RemoteBackendTransport` via `backendUrl` (or serve the frontend straight from `softn-server`, or bridge over FormLogic’s MessagePort in `apps/formlogic-host`). No app code changes are needed to move from single-user browser execution to multi-user hosting."
+              "text": "The frontend can use relative URLs such as `fetch(\"/api/items\")` in either deployment. SoftN Web, Desktop and the static single-app host use `LocalBackendTransport` to run the backend in a ZIPP worker. A shell configured with `backendUrl` uses `RemoteBackendTransport`. You can also serve the frontend from `softn-server` or use FormLogic’s MessagePort bridge."
+            },
+            {
+              "type": "paragraph",
+              "text": "On the private PHP host, a v2 backend needs a same-origin `backendUrl` or explicit permission to run in the browser. In `private/serve.config.php`, set `'allowBrowserBackend' => true` only if visitors may read the backend source and data. The default is `false`."
             },
             {
               "type": "paragraph",
@@ -6743,8 +6758,9 @@
         "title": "Host one app on its own website | SoftN Docs",
         "description": "Host a SoftN app on its own website with the single-app runtime: the build and package commands, every runtime.config.json field, permission modes, identity and the archive variants."
       },
-      "updatedAt": "2026-11-21",
+      "updatedAt": "2026-12-15",
       "sourceIds": [
+        "softn-stream-guide",
         "softn-single-guide",
         "softn-package",
         "zipp-wasm",
@@ -6941,8 +6957,12 @@
               "items": [
                 "Static: `softn-app-static-v<version>.zip`. HTML, the engine and your bundle, on any HTTPS host.",
                 "Static with a private backend: `softn-app-static-with-backend-linux-x64-v<version>.zip` adds a `backend/` folder with softn-runner, which answers each request without Node, a bundled Linux x64 Node for operator request hooks and the WebSocket bridge, SQLite and the ZIPP engine, behind Apache and PHP and enabled by the operator. The release archive carries softn-runner; one you build with `npm run package:single -- --with-backend` carries it only when given `--runner-dir apps/softn-runner/dist` (where `node apps/softn-runner/build.mjs --target x86_64-unknown-linux-musl` writes the runner and its licences), and without it every request runs on the bundled Node.",
-                "Served privately: `softn-app-private-v<version>.zip` keeps the `.softn` in a private directory and serves the page and each entry from PHP, so the archive is never on a URL. `softn-app-private-with-backend-linux-x64-v<version>.zip` is that variant with the backend. When replacing a pinned archive, update its configured SHA-256 digest. PHP checks the archive contents even if the file size and modification time match the previous copy."
+                "The PHP host in `softn-app-private-v<version>.zip` keeps the archive outside the public directory and sends filtered files to the browser. `softn-app-private-with-backend-linux-x64-v<version>.zip` includes an optional server backend. Update the configured SHA-256 digest when replacing a pinned archive. PHP checks the contents even when the file size and modification time match the previous copy."
               ]
+            },
+            {
+              "type": "paragraph",
+              "text": "When upgrading the PHP host, review `private/serve.config.php`. The new `allowBrowserBackend` setting defaults to `false`, even when absent. Without a configured `backendUrl` or explicit browser opt-in, PHP returns HTTP 503 for v2 apps that declare a backend or server-side rendering, and for archives where it detects a PHP or Rust backend without a manifest. Legacy v1 UI and static apps can keep the default."
             },
             {
               "type": "links",
@@ -6951,6 +6971,11 @@
                   "label": "PHP-served single app guide",
                   "href": "https://github.com/f2i-com/softn.com/blob/main/docs/engineering/SINGLE_APP_PRIVATE.md",
                   "description": "What is served from where, the viewer cookie, and the operator settings."
+                },
+                {
+                  "label": "SoftN Stream",
+                  "href": "https://github.com/f2i-com/softn.com/blob/dev/apps/softn-stream/README.md",
+                  "description": "For a local demo with private frontend code, use Node and Chromium to stream the app’s screen. The host binds to loopback only. Viewers can record anything displayed."
                 }
               ]
             }
@@ -6990,7 +7015,11 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "For a v2 Web Container whose backend is hosted multi-user on `softn-server` (or behind a reverse proxy on the same origin), set `\"backendUrl\"` in `runtime.config.json` (for example `\"/api\"` or `\"/\"`). The container switches automatically from `LocalBackendTransport` (in-browser ZIPP WASM) to `RemoteBackendTransport` so `fetch(\"/api/...\")` calls hit your multi-user ZIPP-sandboxed server with zero changes to the `.softn` bundle."
+              "text": "If the server already handles routes such as `/api/items` at the site root, set `\"backendUrl\": \"/\"` in the static host’s `runtime.config.json` or `'backendUrl' => '/'` in the PHP host’s `private/serve.config.php`. Static hosting delivers the whole archive, so publish a client-only bundle there. The PHP host filters server files and database settings before delivery."
+            },
+            {
+              "type": "paragraph",
+              "text": "For a self-contained v2 demo on the PHP host, omit `backendUrl` and set `'allowBrowserBackend' => true` only when the backend files are safe to share. Visitors can inspect all code and data their browser receives. Explicit `withhold` rules still apply."
             }
           ]
         }
@@ -7017,8 +7046,9 @@
         "title": "Private backends and server-side logic | SoftN Docs",
         "description": "SoftN private backends: server-side JavaScript .logic and SQLite on the Rust and PHP hosts, kept apart from client bundles, private scripts, credentials and databases."
       },
-      "updatedAt": "2026-11-21",
+      "updatedAt": "2026-12-15",
       "sourceIds": [
+        "softn-private-php",
         "softn-readme",
         "softn-languages",
         "softn-single-guide",
@@ -7166,7 +7196,11 @@
             },
             {
               "type": "paragraph",
-              "text": "When pairing a separate frontend shell (`apps/softn-single` `runtime.config.json` or `apps/softn-single-private` `serve.config.php`) with a multi-user backend host, set `backendUrl` to the same-origin backend path: `softn-single-private` automatically redacts `backend`/`databases` from the client manifest and withholds `server/`, `backend/`, `.php`, `.rs`, `.sql`, `.db` and `.htaccess` files from browser downloads."
+              "text": "Point the frontend shell’s `backendUrl` at the same-origin backend path. On `apps/softn-single-private`, this setting takes precedence over `allowBrowserBackend`. PHP removes `backend` and `databases` from the client manifest and filters server files, database files and known secret files. Keep credentials out of client code, JSON and assets."
+            },
+            {
+              "type": "paragraph",
+              "text": "By default the private PHP host also filters reserved `server/` and `backend/` trees, PHP and Rust source and nested binary `.softn` archives in mixed or static bundles. A v2 app declaring a backend requires a server path or an explicit `allowBrowserBackend` opt-in. That opt-in permits visitors to inspect backend code."
             }
           ]
         }

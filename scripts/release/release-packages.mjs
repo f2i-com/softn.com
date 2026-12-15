@@ -222,8 +222,8 @@ export const PACKAGES = [
     ],
     steps: [
       'Unzip. Upload the **contents** of `webroot/` into your public folder (with the hidden `.htaccess`). Upload `private/` next to the public folder, not inside it.',
-      'Replace `private/app.softn` with your app.',
-      'Edit `private/serve.config.php`: title, theme, description, and anything to withhold.',
+      'Replace `private/app.softn` with your app. Edit `private/serve.config.php` to set the title, theme, description and files to withhold.',
+      'For a v2 backend, set `backendUrl` to a deployed server on the same origin. PHP otherwise returns HTTP 503 unless you explicitly share the backend source and data with `allowBrowserBackend`.',
       'Give the PHP user write access to `private/` once to create `secret.key`, or configure the viewer secret for a read-only deployment.',
       'Open the page. If `private/` cannot sit beside the public folder, set `$private` at the top of `index.php` to its absolute path. Read `DEPLOYMENT.md` for the rest.',
     ],
@@ -242,7 +242,7 @@ export const PACKAGES = [
     title: 'One app served privately by PHP, with an optional server backend',
     archive: (tag) => `softn-app-private-with-backend-linux-x64-${tag}.zip`,
     pattern: 'softn-app-private-with-backend-linux-x64-<tag>.zip',
-    what: 'The privately served page above together with the PHP server backend: three folders, `webroot/`, `private/` and `backend/`. The app works at once without the backend; you enable the backend when the app needs it.',
+    what: 'The privately served page above together with the PHP server backend: three folders, `webroot/`, `private/` and `backend/`. The sample runs immediately. A full-stack v2 app requires a backend configuration.',
     chooseIf: [
       'You want the `.softn` file kept off every URL **and** the app has a private server part.',
       'Your host is Apache with PHP on Linux x86-64.',
@@ -264,7 +264,7 @@ export const PACKAGES = [
     ],
     steps: [
       'Unzip. Upload the **contents** of `webroot/` into your public folder (with the hidden `.htaccess`). Put `private/` and `backend/` beside the public folder, outside it.',
-      'Replace `private/app.softn` with your public client app and edit `private/serve.config.php`. The page works now; the backend is still off.',
+      'Replace `private/app.softn` with your public client app and edit `private/serve.config.php`. For a v2 backend, set `backendUrl` to its same-origin base path. Leave `allowBrowserBackend` off to keep server code private.',
       'To enable the backend: put your expanded private server bundle in `backend/app/` and set the allowed origins in its manifest.',
       'Run `php backend/setup.php` once as the PHP user. It creates `backend/private/` with the config and database.',
       'Open `/api/meta` to confirm `runtime:zipp-wasm-on-demand`. If the folders cannot be siblings, set `$private` in `index.php` and `$backend` in `api.php`. Read `DEPLOYMENT.md`.',

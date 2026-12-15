@@ -1,24 +1,43 @@
 # Single-app PHP host: serving an application without publishing its archive
 
 `apps/softn-single-private` hosts one `.softn` application from a PHP web
-server. The archive stays in a private directory the web server never
-serves. Visitors receive a page rendered by PHP, then the runtime fetches
-what the application needs to run — its UI and logic text in one request,
-each image, sound, model or font as its own request when the application
-renders it. The application's scripts run in the same ZIPP WebAssembly
-sandbox and the same renderer as every other SoftN host. No `.softn` file,
-and no request that returns one, exists on the site.
+server. Keep the application archive outside the public directory. PHP
+renders a page and serves the allowed client files through the
+[shared single-app shell](SINGLE_APP_RUNTIME.md). The browser runs those
+files in the SoftN sandbox. The host never serves the top-level archive as
+a download.
 
-It is the same shell as [the static single-app runtime](SINGLE_APP_RUNTIME.md):
-a spinner, a non-blocking permission bar, the application's own UI unbranded.
-What differs is delivery.
+## Choose where the backend runs
+
+Check `private/serve.config.php` before installing or upgrading the PHP host.
+The new `allowBrowserBackend` setting defaults to `false`, including when the
+key is absent from an existing configuration.
+
+| Application | Configuration | What the visitor receives |
+| --- | --- | --- |
+| Legacy v1 UI or a static v2 frontend | Leave the defaults | The client files needed to run the app, subject to filtering |
+| v2 with a private server | Set `'backendUrl' => '/'` if the API lives at the site root | Frontend files and routing information. The server runs the backend |
+| Self-contained v2 demo with a backend safe to share | Omit `backendUrl` and set `'allowBrowserBackend' => true` | The browser runs the backend and can inspect its source, settings and bundled data |
+
+**Upgrade check.** Without either choice, PHP returns HTTP 503 for v2 apps
+that declare a backend or server-side rendering (SSR). This also applies when
+the host detects a PHP or Rust backend in an archive without a manifest.
+Older installations may have sent that backend to the browser automatically.
+Review the archive before enabling browser execution. If a previous deployment
+sent real credentials to visitors, replace those credentials.
+
+`backendUrl` takes precedence even if `allowBrowserBackend` is true. Point it
+at the base path of a working same-origin backend. For example, use `/` for
+a request to `/api/items` served at `https://your.site/api/items`. Configure
+the backend or reverse proxy separately and authorize requests there. Setting
+the path alone does not start a server.
 
 ## What the browser receives
 
 | Request                  | Answer                                                                                                                                                                        |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `index.php`              | The page, rendered on the server: title, language, theme colours, description, favicon link, loading text and a small boot configuration. Sets the viewer cookie.              |
-| `index.php?source`       | The source pack: the deployment's settings, the manifest reduced to the fields the runtime reads, every text entry (`.ui`, `.logic`, `.json`, `.xdb`, …) and the names of the rest. |
+| `index.php?source`       | A filtered manifest, client settings, allowed text entries and the names of available binary entries. |
 | `index.php?entry=PATH`   | One binary entry with its MIME type, an ETag, a private cache policy and byte ranges, so `<video>` and `<audio>` can seek.                                                     |
 | `index.php?icon`         | The manifest icon, for the favicon.                                                                                                                                           |
 | `index.php?manifest`     | The web app manifest for installation, built from the deployment settings; no cookie needed.                                                                                  |
@@ -31,19 +50,21 @@ variants take its copies off and set their own, which also reach the static
 files, because a browser ignores a policy that arrives twice. On nginx the
 locations below add them for the files and leave `index.php` to send its own.
 
-The manifest is never sent raw: `config.server`, with any token in it, and
-every field the runtime does not read are dropped. Every other entry of the
-bundle reaches a visitor's browser: its text in the pack, and the name and
-size of every other file, each served when asked for. The server does not
-know which entries the application uses, so a file left in the bundle
-(`notes/TODO.md`, `data/customers.csv`) is sent unless it is withheld.
-Entries listed under `withhold` in the configuration, matched in any case,
-are neither packed nor served. A bundle's
-`server/` folder is withheld whatever `withhold` says: if the full private
-server bundle is deployed as `app.softn`, its server logic and SQL are never
-packed or served, because they are the backend's and not the page's. Text-form
-models (`.gltf`, `.obj`) are served as entries, not packed, so a large scene
-does not sit inside the JSON the application boots from.
+PHP removes `config.server` from the client manifest. By default it also
+withholds reserved `server/` and `backend/` trees, PHP and Rust server source
+and nested binary `.softn` archives, even in a mixed or static bundle. With
+`backendUrl` configured, the host also strips backend and database declarations
+and filters server files, database files and known secret files. Routing
+hints may remain so the client can reach the server.
+
+In browser execution mode, a bundled binary `.softn` can also reach the
+viewer as a complete nested archive. Review its contents before opting in.
+
+Explicit `withhold` rules apply in every mode, including browser execution.
+PHP excludes matching entries from the pack and refuses individual requests
+for them. Remove unused files before packaging. A client-side JSON file or
+CSV can disclose private data even if the app never opens it. Text models
+such as `.gltf` and `.obj` load separately to keep the initial pack small.
 
 The pack and the entries require the cookie `index.php` sets (signed,
 HttpOnly, SameSite=Strict, twelve hours by default), refuse browser
@@ -53,22 +74,21 @@ headers, and answer only at the page's own address. Opening
 `index.php?entry=…` in a tab, hot linking an entry from another site, or
 fetching the pack with a script that never loaded the page all answer 403.
 
-## What this is and is not
+## What a visitor can inspect
 
-This is delivery control: the archive is not on a URL, what you withhold and
-the bundle's `server/` folder never leave the server, and a visitor's browser
-gets the rest one request at a time under a cookie the page issued. It is
-**not copy protection**. A browser must receive the UI and logic text to
-execute it, and must receive an image to draw it; a visitor with developer
-tools can read the pack, see every other entry's name, and fetch and save
-each one. What they cannot do from this site is download the `.softn` file,
-reach a withheld entry, or see the manifest's server configuration. Keep
-files the application does not need out of the bundle, or list them under
-`withhold`. For access control, put the
-whole deployment behind server-side authentication as well; for secrets and
-proprietary logic, keep them on a server. The
-[static runtime's distribution limits](SINGLE_APP_RUNTIME.md#distribution-limits)
-apply here in full.
+The archive stays outside the public directory. **Visitors can still read
+and save the frontend and every file their browser receives.** The viewer
+cookie lets a browser that loaded the page fetch these files. Require
+server-side authentication to limit who can open the page. Keep credentials
+and private logic on the server, outside client code and assets. Check
+compiled JavaScript for embedded demo passwords and API keys. PHP filters
+files and manifest fields, so secrets embedded in a public script remain visible.
+
+If the frontend must also stay on the host, consider
+[SoftN Stream](https://github.com/f2i-com/softn.com/blob/dev/apps/softn-stream/README.md)
+for a local demo. It runs the app in a fresh Chromium process per viewer and
+sends a picture of the app to the player. Viewers can record anything visible.
+Stream requires Node and Chromium and currently binds to loopback only.
 
 ## Build and deploy
 
@@ -120,6 +140,8 @@ return [
     'tokenLifetime' => 43200,
     'secret' => '',
     'withhold' => [],
+    'allowBrowserBackend' => false,
+    // 'backendUrl' => '/',
     'cacheSeconds' => 3600,
 ];
 ```
@@ -141,9 +163,11 @@ return [
   its own authentication, or one that serves the application into another
   site's page. `secret` may be set explicitly when several servers share an
   application or the private directory is read-only.
-- `withhold` lists entries never sent: exact paths, directories with a
-  trailing slash, or globs, each matched in any case. Every entry not listed
-  is sent to any visitor who asks for it. The manifest cannot be withheld.
+- `withhold` adds exclusions to the built-in filters. Use exact paths,
+  directories with a trailing slash or globs, matched case-insensitively.
+  The client manifest cannot be withheld.
+- `backendUrl` and `allowBrowserBackend` control v2 backend delivery.
+  See [Choose where the backend runs](#choose-where-the-backend-runs).
 - `description` and `lang` fill the page's `<meta name="description">` and
   `<html lang>`; without a description the manifest's is used.
 - `allowPrivateInWebroot` lifts the refusal to run when the private

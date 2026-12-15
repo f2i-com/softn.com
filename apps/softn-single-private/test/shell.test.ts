@@ -54,6 +54,7 @@ it('gives a release private/ the samples and the built template, never what dist
   expect(files['shell.html']).toBe(shell);
   expect(new TextDecoder().decode(files['serve.config.php'])).toBe(sampleConfig);
   expect(new TextDecoder().decode(files['serve.config.php'])).toContain("'secret' => '',");
+  expect(sampleConfig).toMatch(/^\s*'allowBrowserBackend' => false,/m);
   expect(Object.keys(unzipSync(files['app.softn'])).sort()).toEqual(Object.keys(unzipSync(sampleBundle())).sort());
   expect(files['app.softn']).toEqual(sampleBundle());
   // Both release scripts build private/ from it and copy nothing else of dist/private.

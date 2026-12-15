@@ -15,7 +15,7 @@ except `shared/`, which is one file kept for FormLogic.
 | [`softn-studio/`](#softn-studio) | The AI studio: a brief in plain language becomes a full-stack v2 Web Container (with optional PHP/JS/TS + SQLite backend) or v1 `.ui` app you can edit and export | Browser, at `/studio/` | Part of the website archive |
 | [`softn-stream/`](softn-stream/README.md) | Runs a private `.softn` per viewer and streams its viewport over WebRTC with JPEG fallback | Local Node host with sandboxed Chromium | `npm run stream -- --app path/to/app.softn` |
 | [`softn-single/`](#softn-single) | One app on its own page, unbranded: runs v2 full-stack containers (`backendUrl` or local WASM backend) and v1 apps with a spinner and permission bar | Browser, on your web host, and at `/play/<slug>` on the site | `softn-app-static-<tag>.zip`, and with a backend `softn-app-static-with-backend-linux-x64-<tag>.zip` |
-| [`softn-single-private/`](#softn-single-private) | The same single app, but PHP renders the page, withholds server/backend source when configured (`backendUrl`), and keeps `.softn` off public URLs | PHP web host | `softn-app-private-<tag>.zip`, and with a backend `softn-app-private-with-backend-linux-x64-<tag>.zip` |
+| [`softn-single-private/`](#softn-single-private) | PHP renders the page, keeps the archive private and withholds backend source by default | PHP web host | `softn-app-private-<tag>.zip`, and with a backend `softn-app-private-with-backend-linux-x64-<tag>.zip` |
 | [`softn-api/`](#softn-api) | The directory API behind softn.com: catalogue, publish, play, rate, comment, remix, flexible `browser`/`server`/`hybrid` container hosting in ZIPP `safe-sandbox`, and per-app storage | PHP, at `/api/` beside the site | Part of the website archive |
 | [`softn-host-php/`](#softn-host-php) | The on-demand server host: PHP starts a bundled runner per request to execute v1 `server/*.logic` or v2 container backends (`php`, `js`/`ts`, `rust`, `python`) inside ZIPP `safe-sandbox` | Apache/PHP on Linux x64 | The `backend/` folder of the two `…-php-linux-x64-…` archives |
 | [`softn-host-rust/`](#softn-host-rust) | `softn-server`: the native multi-user host for v1 server API v1 + XDB sync and v2 full-stack container backends (`php`, `js`/`ts`, `rust`, `python` + WAL SQLite) strictly inside ZIPP `safe-sandbox` | Anywhere Rust builds; behind a reverse proxy | Built from source (`cargo build --release`) |
@@ -92,8 +92,10 @@ The same shell, delivered differently (the PHP is in `php/`; the build copies
 it into the webroot): PHP renders the page, the runtime
 fetches the app's text in one request and each image, sound or model as its
 own request behind a signed viewer cookie, and the `.softn` file stays in a
-`private/` folder the web server never serves. It is delivery control, not
-copy protection; the guide says exactly what it does and does not hide.
+`private/` folder the web server never serves. Visitors can inspect the client files.
+For a v2 backend, set `backendUrl` to the deployed server's same-origin base path.
+By default PHP refuses to send a full-stack app without that setting. Only use
+`'allowBrowserBackend' => true` for an app whose backend source and data can be public.
 
 - Run: `npm run dev -w @softn/single-private`; preview with PHP:
   `npm run preview -w @softn/single-private`. Test: `npm test -w @softn/single-private`.

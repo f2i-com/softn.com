@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { zipSync, strToU8 } from 'fflate';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { shellTemplate } from '../scripts/shell.mjs';
 
 const php = process.env.PHP || 'php';
@@ -777,59 +777,197 @@ describe.skipIf(!available)('softn-serve over php -S', () => {
       const notes = await source({ 'readme.md': strToU8('# notes'), 'docs/a.md': strToU8('a') });
       expect(notes.status).toBe(503);
       expect(notes.text).toBe('Invalid application manifest.');
-
-      // Full-stack v2 container (Slim 4 PHP + SQLite):
-      // 1) Without backendUrl -> browser-sandboxed local mode delivers manifest.backend, databases,
-      //    frontendRoot, and server/ PHP files so the browser's ZIPP WASM sandbox can run them.
-      const fullstackFiles = {
-        'manifest.json': strToU8(
-          JSON.stringify({
-            engine: 2,
-            name: 'BrewDesk',
-            version: '1.0.0',
-            main: 'public/index.html',
-            frontendRoot: 'public',
-            backend: { runtime: 'php', entry: 'server/public/index.php', mode: 'api', routes: ['/api/'] },
-            databases: [{ name: 'app', engine: 'sqlite', file: 'app.db', seedSql: 'server/migrations/001.sql', persist: true }],
-          })
-        ),
-        'public/index.html': strToU8(page('BrewDesk')),
-        'server/public/index.php': strToU8('<?php echo json_encode(["ok" => true]);'),
-        'server/public/.htaccess': strToU8('RewriteEngine On'),
-        'server/migrations/001.sql': strToU8('CREATE TABLE items (id INTEGER PRIMARY KEY);'),
-        'data/seed.db': new Uint8Array([0x53, 0x51, 0x4c, 0x69, 0x74, 0x65]),
-      };
-      const localPack = await source(fullstackFiles);
-      expect(localPack.status).toBe(200);
-      expect(localPack.pack.backendUrl).toBeUndefined();
-      expect(localPack.pack.manifest.frontendRoot).toBe('public');
-      expect(localPack.pack.manifest.backend).toMatchObject({ runtime: 'php', entry: 'server/public/index.php' });
-      expect(localPack.pack.manifest.databases).toHaveLength(1);
-      expect(localPack.pack.text['server/public/index.php']).toContain('json_encode');
-      expect(localPack.pack.text['server/public/.htaccess']).toContain('RewriteEngine');
-      expect(localPack.pack.entries['data/seed.db']).toBe(6);
-
-      // 2) With backendUrl -> remote multi-user server mode redacts backend/databases from manifest
-      //    and withholds all backend source, SQL, .htaccess, and SQLite files from ?source and ?entry=.
-      writeFileSync(join(root, 'private/serve.config.php'), config(`'viewerToken' => false, 'backendUrl' => '/multi/',`));
-      const remotePack = await source(fullstackFiles);
-      expect(remotePack.status).toBe(200);
-      expect(remotePack.pack.backendUrl).toBe('/multi/');
-      expect(remotePack.pack.manifest.frontendRoot).toBe('public');
-      expect(remotePack.pack.manifest.backend).toBeUndefined();
-      expect(remotePack.pack.manifest.databases).toBeUndefined();
-      expect(Object.keys(remotePack.pack.text)).toEqual(['public/index.html']);
-      expect(remotePack.pack.entries['data/seed.db']).toBeUndefined();
-      expect((await fetch(`${origin}/index.php?entry=data/seed.db`)).status).toBe(404);
-      expect((await fetch(`${origin}/index.php?entry=server/public/index.php`)).status).toBe(404);
-
-      // Cross-origin or traversal backendUrl is rejected 503.
-      writeFileSync(join(root, 'private/serve.config.php'), config(`'backendUrl' => 'https://evil.example/api',`));
-      expect((await fetch(`${origin}/`)).status).toBe(503);
     } finally {
       writeFileSync(join(root, 'private/app.softn'), bundle);
       writeFileSync(join(root, 'private/serve.config.php'), config());
     }
+  });
+
+  describe('backend delivery policy', () => {
+    const app = {
+      engine: 2, name: 'BrewDesk', main: 'public/index.html', frontendRoot: 'public',
+      icon: 'public/logo.png',
+      backend: {
+        runtime: 'php', entry: 'server/public/index.php', mode: 'api', routes: ['/api/'],
+        env: { APP_LABEL: 'private-backend-setting' },
+      },
+      databases: [{
+        name: 'app', engine: 'sqlite', file: 'app.db', persist: true,
+        seedSql: 'server/migrations/001.sql', seedJson: 'public/initial.json',
+      }],
+    };
+    const page = '<!doctype html><title>BrewDesk</title><p>Public workspace</p>';
+    const files = {
+      'manifest.json': strToU8(JSON.stringify(app)),
+      'public/index.html': strToU8(page),
+      'public/logo.png': icon,
+      'server/public/index.php': strToU8('<?php echo json_encode(["ok" => true]);'),
+      'server/public/.htaccess': strToU8('RewriteEngine On'),
+      'server/migrations/001.sql': strToU8('CREATE TABLE items (id INTEGER PRIMARY KEY);'),
+      'data/seed.db': strToU8('SQLite'),
+      'private/notes.txt': strToU8('private-notes'),
+      'server/README.md': strToU8('operator-withheld'),
+      // Even inside frontendRoot, backend source and declared database seeds stay private remotely.
+      'public/initial.json': strToU8('{"items":[]}'),
+      'public/worker.rs': strToU8('fn main() {}'),
+      'public/app.db-wal': strToU8('database-journal'),
+      'public/addon.softn': zipSync({ 'index.php': strToU8('<?php echo "nested";') }),
+    };
+    function install(extra = '', archive = zipSync(files)) {
+      writeFileSync(join(root, 'private/policy.softn'), archive);
+      // Test the deployment policy independently of the viewer cookie guard.
+      writeFileSync(join(root, 'private/serve.config.php'),
+        config(`'bundle' => __DIR__ . '/policy.softn', 'viewerToken' => false, ${extra}`));
+    }
+    const request = (query = '') => fetch(`${origin}/index.php${query}`);
+    afterEach(() => {
+      writeFileSync(join(root, 'private/serve.config.php'), config());
+    });
+
+    it.each([
+      ['absent', ''],
+      ['false', "'allowBrowserBackend' => false,"],
+    ])('refuses all app delivery when allowBrowserBackend is %s and no remote host is set', async (_, setting) => {
+      install(setting);
+      for (const query of ['', '?source', '?entry=data/seed.db', '?entry=public/logo.png', '?manifest', '?icon']) {
+        const response = await request(query);
+        expect(response.status, query || 'page').toBe(503);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        expect(await response.text()).not.toMatch(/BrewDesk|Public workspace|private-backend-setting|SQLite|json_encode/);
+      }
+    });
+
+    it('only sends the embedded backend to the browser after explicit opt-in', async () => {
+      install("'allowBrowserBackend' => true,");
+      expect((await request()).status).toBe(200);
+      const response = await request('?source');
+      expect(response.status).toBe(200);
+      const pack = await response.json();
+      expect(pack.backendUrl).toBeUndefined();
+      expect(pack.manifest).toMatchObject(app);
+      expect(pack.text['server/public/index.php']).toContain('json_encode');
+      expect(pack.text['server/public/.htaccess']).toContain('RewriteEngine');
+      expect(pack.entries['data/seed.db']).toBe(6);
+      expect(await (await request('?entry=data/seed.db')).text()).toBe('SQLite');
+      expect(JSON.stringify(pack)).not.toMatch(/private-notes|operator-withheld/);
+    });
+
+    it('honours operator exclusions for backend source and binary entries even with browser opt-in', async () => {
+      install("'allowBrowserBackend' => true, 'withhold' => ['server/public/', 'data/*.db'],");
+      const response = await request('?source');
+      expect(response.status).toBe(200);
+      const pack = await response.json();
+      expect(pack.text['public/index.html']).toBe(page);
+      expect(pack.text['server/public/index.php']).toBeUndefined();
+      expect(pack.text['server/public/.htaccess']).toBeUndefined();
+      expect(pack.entries['data/seed.db']).toBeUndefined();
+      expect((await request('?entry=data/seed.db')).status).toBe(404);
+    });
+
+    it.each([
+      ['unset', ''],
+      ['enabled', "'allowBrowserBackend' => true,"],
+    ])('keeps the remote backend private with allowBrowserBackend %s', async (_, setting) => {
+      install(`'backendUrl' => '/multi/', ${setting}`);
+      expect((await request()).status).toBe(200);
+      const response = await request('?source');
+      expect(response.status).toBe(200);
+      const pack = await response.json();
+      expect(pack.backendUrl).toBe('/multi/');
+      expect(pack.manifest.frontendRoot).toBe('public');
+      expect(pack.manifest.backendRouting).toEqual({ mode: 'api', routes: ['/api/'] });
+      expect(pack.manifest.backend).toBeUndefined();
+      expect(pack.manifest.databases).toBeUndefined();
+      expect(pack.text).toEqual({ 'public/index.html': page });
+      expect(pack.entries).toEqual({ 'public/logo.png': icon.length });
+      expect(JSON.stringify(pack)).not.toContain('private-backend-setting');
+      expect((await request('?entry=public/logo.png')).status).toBe(200);
+      for (const entry of ['data/seed.db', 'server/public/index.php', 'public/app.db-wal', 'public/initial.json', 'public/addon.softn']) {
+        expect((await request('?entry=' + entry)).status, entry).toBe(404);
+      }
+    });
+
+    it.each(["'true'", '1', 'null'])('rejects non-boolean allowBrowserBackend value %s', async value => {
+      // A static bundle would otherwise load, so a 503 must be a configuration error.
+      install(`'allowBrowserBackend' => ${value},`, zipSync({ 'index.html': strToU8(page) }));
+      const response = await request();
+      expect(response.status).toBe(503);
+      expect(await response.text()).toContain('allowBrowserBackend');
+    });
+
+    it.each(['https://example.invalid/api', '../backend'])('rejects non-local backendUrl %s', async value => {
+      install(`'backendUrl' => '${value}',`);
+      const response = await request();
+      expect(response.status).toBe(503);
+      expect(await response.text()).toContain('backendUrl');
+    });
+
+    it.each([true, 'render.js'])('protects an SSR entry declared with ssrEntry=%s', async ssrEntry => {
+      const ssr = zipSync({
+        'manifest.json': strToU8(JSON.stringify({ name: 'SSR', engine: 2, main: 'render.js', ssrEntry })),
+        'render.js': strToU8('export const render = () => "server-only";'),
+      });
+      install('', ssr);
+      expect((await request('?source')).status).toBe(503);
+      install("'backendUrl' => '/',", ssr);
+      const pack = await (await request('?source')).json();
+      expect(pack.manifest.ssrEntry).toBeUndefined();
+      expect(pack.manifest.backendRouting).toEqual({ mode: 'ssr' });
+      expect(pack.text).toEqual({});
+      expect((await request('?entry=render.js')).status).toBe(404);
+    });
+
+    it.each(['v1', 'v2'])('still serves a static %s bundle without its stray server files', async version => {
+      const staticApp = version === 'v1' ? manifest : { name: 'Static', engine: 2, main: 'index.html' };
+      install('', zipSync({
+        'manifest.json': strToU8(JSON.stringify(staticApp)),
+        [staticApp.main]: strToU8(version === 'v1' ? '<App />' : page),
+        'server/logic.js': strToU8('server-code'),
+        'server/storage.bin': strToU8('server-storage'),
+      }));
+      expect((await request()).status).toBe(200);
+      const response = await request('?source');
+      expect(response.status).toBe(200);
+      const pack = await response.json();
+      expect(Object.keys(pack.text)).toEqual([staticApp.main]);
+      expect(pack.entries).toEqual({});
+      expect((await request('?entry=server/storage.bin')).status).toBe(404);
+    });
+
+    it.each(['v2', 'manifestless'])('serves only the public files of a %s HTML app with undeclared backends', async kind => {
+      const hidden = {
+        'backend/index.ts': strToU8('export const handler = 1;'),
+        'api/test.php': strToU8('<?php echo "test";'),
+        'src/main.rs': strToU8('fn main() {}'),
+        'nested.softn': zipSync(files),
+      };
+      install('', zipSync({
+        ...(kind === 'v2' && { 'manifest.json': strToU8('{"engine":2,"name":"Static","main":"index.html"}') }),
+        'index.html': strToU8(page),
+        'assets/icon.png': icon,
+        ...hidden,
+      }));
+      const response = await request('?source');
+      expect(response.status).toBe(200);
+      const pack = await response.json();
+      expect(pack.text).toEqual({ 'index.html': page });
+      expect(pack.entries).toEqual({ 'assets/icon.png': icon.length });
+      for (const entry of Object.keys(hidden)) {
+        expect((await request('?entry=' + entry)).status, entry).toBe(404);
+      }
+    });
+
+    it.each([
+      ['index.php', '<?php echo "backend-only";'],
+      ['src/main.rs', 'fn main() { println!("backend-only"); }'],
+    ])('refuses an inferred backend with only %s and no HTML entry', async (entry, code) => {
+      install('', zipSync({ [entry]: strToU8(code) }));
+      for (const query of ['', '?source', '?entry=' + entry]) {
+        const response = await request(query);
+        expect(response.status, query || 'page').toBe(503);
+        expect(await response.text()).not.toContain('backend-only');
+      }
+    });
   });
 
   it('reports an unknown setting instead of guessing', async () => {

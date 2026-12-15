@@ -4,7 +4,7 @@ declare(strict_types=1);
  * softn-serve — a PHP host for one .softn application that never puts the
  * archive on a URL.
  *
- * index.php includes this file after setting $private. Four requests exist:
+ * index.php includes this file after setting $private. The request types are
  *
  *   index.php             the page: the shell template with the title, theme,
  *                         icon and boot configuration rendered on the server,
@@ -13,7 +13,7 @@ declare(strict_types=1);
  *                         the deployment settings; no cookie needed
  *   index.php?source      the source pack: the deployment settings, the
  *                         manifest with only the fields the runtime reads,
- *                         every text entry, and the names of the rest
+ *                         allowed text entries and the names of allowed assets
  *   index.php?entry=PATH  one binary entry, with its MIME type, an ETag and
  *                         byte ranges for media
  *   index.php?icon        the manifest icon, for the page's favicon
@@ -21,12 +21,9 @@ declare(strict_types=1);
  * The archive is opened for each request and only the entry asked for is
  * inflated. The pack and the entries need the cookie the page sets, refuse
  * browser navigations and fetches from other sites and sibling subdomains,
- * and skip anything the
- * operator lists under `withhold` and the bundle's `server/`. Everything else
- * in the bundle reaches the browser when asked for: this side does not know
- * which entries the app uses. A browser must receive the UI and logic text to
- * execute it, so this is delivery control, not copy protection (see
- * DEPLOYMENT.md).
+ * and skip entries excluded by the deployment policy. A full-stack app
+ * requires a hosted backend unless the operator explicitly authorizes
+ * distribution of its backend files. Visitors can save all client files.
  */
 if (!isset($private) || !is_string($private)) {
     http_response_code(404);
@@ -191,11 +188,7 @@ function softn_entry_ok(string $name): bool
 /**
  * `withhold` matches an exact path, a directory (`notes/`) or a glob (`*.md`),
  * in any case: an entry's kind is read from its extension in any case
- * (softn_classify), so `*.md` withheld `notes.md` and sent `NOTES.MD` in the
- * pack. `server/` is withheld whatever the configuration says: it is where a
- * private server bundle keeps its routes, migrations and settings, and no
- * client ever runs them. An operator who deploys that bundle here in place
- * of its public client serves the app without them, not its server source.
+ * (softn_classify). Operator patterns can only further restrict delivery.
  */
 function softn_normalize_withhold(string $pattern): string
 {
@@ -209,33 +202,6 @@ function softn_normalize_withhold(string $pattern): string
     return $trailing ? ($p . '/') : $p;
 }
 
-function softn_withheld(string $name, array $withhold): bool
-{
-    $name = strtolower($name);
-    if (str_starts_with($name, 'server/')) return true;
-    foreach ($withhold as $pattern) {
-        $pattern = softn_normalize_withhold((string)$pattern);
-        if ($pattern === '') continue;
-        if (str_ends_with($pattern, '/')) {
-            if (str_starts_with($name, $pattern)) return true;
-        } elseif ($pattern === $name || fnmatch($pattern, $name)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/**
- * Bundle-aware withholding policy for v1 and v2 containers.
- *
- * - v1 bundles and static v2 containers (no declared `backend`): always withhold `server/`.
- * - v2 containers configured with a remote `backendUrl` (multi-user host): withhold `server/`,
- *   `backend/`, the declared backend entry folder, and backend source/database files
- *   (.php, .phtml, .rs, .sql, .db, .sqlite, .sqlite3, .htaccess) so backend code never leaks.
- * - v2 containers running locally in the browser (`backendUrl === null`) with a declared `backend`:
- *   allow the bundle's backend files (e.g. `backend/` or `server/` for Slim 4 apps) to reach the
- *   browser's local ZIPP WASM sandbox unless explicitly listed in the operator's `withhold`.
- */
 function softn_is_container_manifest(array $manifest): bool
 {
     $engine = $manifest['engine'] ?? null;
@@ -253,7 +219,15 @@ function softn_norm_rel_path(string $path): string
     return strtolower(trim($norm, '/'));
 }
 
-function softn_withheld_for_bundle(string $name, array $withhold, array $manifest, ?string $backendUrl): bool
+/** Only an operator setting can authorize sending a container's backend to the browser. */
+function softn_browser_backend(array $config, array $manifest): bool
+{
+    return $config['backendUrl'] === null && $config['allowBrowserBackend'] === true
+        && softn_is_container_manifest($manifest);
+}
+
+/** Shared by the source pack, individual assets, icons and prerendering. */
+function softn_withheld_for_bundle(string $name, array $config, array $manifest, ZipArchive $zip): bool
 {
     $lower = strtolower($name);
     if (
@@ -263,10 +237,16 @@ function softn_withheld_for_bundle(string $name, array $withhold, array $manifes
     ) {
         return true;
     }
-    $isContainer = softn_is_container_manifest($manifest);
-    $hasDeclaredBackend = $isContainer && is_array($manifest['backend'] ?? null);
-    if ($backendUrl !== null) {
-        if (preg_match('#^(?:__softn_generated__/)?(?:server|backend|db|database|migrations)/#', $lower) === 1) {
+    if (!softn_browser_backend($config, $manifest)) {
+        // A mixed archive can contain server files even without an explicit backend.
+        // An embedded ZIP cannot be filtered entry by entry by this host.
+        if (preg_match('#^(?:__softn_generated__/)?(?:server|backend)/#', $lower) === 1) return true;
+        if (softn_is_nested_zip_softn($zip, $name)) return true;
+        if (preg_match('/\.(?:php[0-9]*|phtml|pht|phps|phar|inc|rs)$/', $lower) === 1) return true;
+        if (preg_match('#(?:^|/)(?:\.env(?:\..*)?|\.htaccess|\.htpasswd|cargo\.(?:toml|lock)|composer\.(?:json|lock))$#', $lower) === 1) return true;
+    }
+    if ($config['backendUrl'] !== null) {
+        if (preg_match('#^(?:__softn_generated__/)?(?:db|database|migrations)/#', $lower) === 1) {
             return true;
         }
         $backendRoot = is_string($manifest['backend']['root'] ?? null)
@@ -337,26 +317,14 @@ function softn_withheld_for_bundle(string $name, array $withhold, array $manifes
         }
         $base = basename($lower);
         if (
-            $base === '.htaccess' ||
-            $base === '.htpasswd' ||
-            $base === '.env' ||
-            str_starts_with($base, '.env.') ||
-            $base === 'cargo.toml' ||
-            $base === 'cargo.lock' ||
-            $base === 'composer.json' ||
-            $base === 'composer.lock' ||
             $base === 'seed.json' ||
-            preg_match('/\.(?:php|phtml|php5|php7|php8|pht|phps|phar|inc|tpl|rs|py|logic|sql|db|sqlite|sqlite3|ini|bak|sh|pem|key|secret|toml|yaml|yml)$/', $base) === 1 ||
+            preg_match('/\.(?:tpl|py|logic|sql|db|sqlite|sqlite3|ini|bak|sh|pem|key|secret|toml|yaml|yml)$/', $base) === 1 ||
             preg_match('/\.(?:db|sqlite|sqlite3)-(?:wal|shm|journal)$/', $base) === 1
         ) {
             return true;
         }
-    } elseif (!$hasDeclaredBackend) {
-        if (str_starts_with($lower, 'server/')) return true;
     }
-    foreach ($withhold as $pattern) {
-        $pattern = softn_normalize_withhold((string)$pattern);
-        if ($pattern === '') continue;
+    foreach ($config['withhold'] as $pattern) {
         if (str_ends_with($pattern, '/')) {
             if (str_starts_with($lower, $pattern)) return true;
         } elseif ($pattern === $lower || fnmatch($pattern, $lower)) {
@@ -377,12 +345,11 @@ function softn_is_container_text(string $name, bool $isContainer): bool
 }
 
 /**
- * In v2 containers, an embedded `.softn` entry may be a nested binary ZIP bundle
+ * An embedded `.softn` entry may be a nested binary ZIP bundle
  * (starting with `PK\x03\x04` or `PK\x05\x06`) rather than a legacy `.softn` text page.
  */
-function softn_is_nested_zip_softn(ZipArchive $zip, string $name, bool $isContainer): bool
+function softn_is_nested_zip_softn(ZipArchive $zip, string $name): bool
 {
-    if (!$isContainer) return false;
     if (strtolower((string)pathinfo($name, PATHINFO_EXTENSION)) !== 'softn') return false;
     $head = $zip->getFromName($name, 4);
     return is_string($head) && strlen($head) >= 4 && ($head === "PK\x03\x04" || $head === "PK\x05\x06");
@@ -395,7 +362,7 @@ function softn_config(string $private): array
     $raw = require $file;
     if (!is_array($raw)) softn_fail(503, 'serve.config.php must return an array.');
     $known = ['id', 'title', 'description', 'lang', 'bundle', 'theme', 'loadingText', 'permissionMode', 'permissions', 'sha256',
-        'viewerToken', 'tokenLifetime', 'secret', 'withhold', 'cacheSeconds', 'allowPrivateInWebroot', 'pwa', 'frameAncestors', 'backendUrl', 'prerender', 'entitlementToken'];
+        'viewerToken', 'tokenLifetime', 'secret', 'withhold', 'cacheSeconds', 'allowPrivateInWebroot', 'pwa', 'frameAncestors', 'backendUrl', 'allowBrowserBackend', 'prerender', 'entitlementToken'];
     foreach (array_keys($raw) as $key) {
         if (!in_array($key, $known, true)) softn_fail(503, 'Unknown setting in serve.config.php: ' . $key);
     }
@@ -450,6 +417,8 @@ function softn_config(string $private): array
             softn_fail(503, 'frameAncestors must list origins such as https://example.com (scheme, host and optional port, nothing else).');
         }
     }
+    $allowBrowserBackend = array_key_exists('allowBrowserBackend', $raw) ? $raw['allowBrowserBackend'] : false;
+    if (!is_bool($allowBrowserBackend)) softn_fail(503, 'allowBrowserBackend must be true or false.');
     $backendUrl = $raw['backendUrl'] ?? null;
     if ($backendUrl !== null) {
         if (!is_string($backendUrl) || trim($backendUrl) === '' || strlen($backendUrl) > 512
@@ -509,7 +478,7 @@ function softn_config(string $private): array
         'viewerToken' => $viewerToken, 'tokenLifetime' => $tokenLifetime, 'secret' => $secret, 'withhold' => $normalizedWithhold,
         'cacheSeconds' => $cacheSeconds, 'allowPrivateInWebroot' => $allowPrivateInWebroot, 'pwa' => $pwa,
         'frameAncestors' => array_values($frameAncestors), 'backendUrl' => $backendUrl, 'prerender' => $prerender,
-        'entitlementToken' => $entitlementToken,
+        'allowBrowserBackend' => $allowBrowserBackend, 'entitlementToken' => $entitlementToken,
     ];
 }
 
@@ -711,7 +680,7 @@ function softn_webmanifest(array $config, string $private): never
     $pwa = $config['pwa'];
     if ($pwa === null) softn_fail(404, 'Not found.');
     $zip = softn_open($config);
-    $manifest = softn_manifest($zip);
+    $manifest = softn_manifest($zip, $config);
     $zip->close();
     $base = softn_cookie_path();
     $description = $config['description'] ?? (is_string($manifest['description'] ?? null) ? softn_text_cut($manifest['description'], 300) : null);
@@ -916,8 +885,19 @@ function softn_guard(array $config, string $private): void
     if (!is_string($token) || !softn_token_valid($token, softn_secret($config, $private))) softn_fail(403, 'Open the application page first.');
 }
 
-/** The manifest with only the fields the runtime reads; never the raw file. */
-function softn_manifest(ZipArchive $zip): array
+/** Check before any response, including previews, icons and zero-config PHP or Rust apps. */
+function softn_manifest(ZipArchive $zip, array $config): array
+{
+    $manifest = softn_read_manifest($zip);
+    if ($config['backendUrl'] === null && !softn_browser_backend($config, $manifest)
+        && (isset($manifest['backend']) || isset($manifest['ssrEntry']))) {
+        softn_fail(503, 'This app requires a server backend. Configure backendUrl in serve.config.php. Browser backend delivery is disabled.');
+    }
+    return $manifest;
+}
+
+/** Read only the fields the runtime uses. */
+function softn_read_manifest(ZipArchive $zip): array
 {
     $manifestStat = $zip->statName('manifest.json');
     if ($manifestStat !== false && (int)$manifestStat['size'] > SOFTN_MAX_MANIFEST) {
@@ -1086,7 +1066,9 @@ function softn_manifest(ZipArchive $zip): array
         if ($frontendRoot !== '' && softn_entry_ok($frontendRoot)) {
             $out['frontendRoot'] = $frontendRoot;
         }
-        if (is_string($manifest['ssrEntry'] ?? null) && softn_entry_ok($manifest['ssrEntry'])) {
+        if (($manifest['ssrEntry'] ?? null) === true) {
+            $out['ssrEntry'] = $main;
+        } elseif (is_string($manifest['ssrEntry'] ?? null) && softn_entry_ok($manifest['ssrEntry'])) {
             $out['ssrEntry'] = $manifest['ssrEntry'];
         }
         if (is_array($manifest['applicationRuntime'] ?? null) && !array_is_list($manifest['applicationRuntime'])) {
@@ -1205,7 +1187,6 @@ function softn_icon_entry(ZipArchive $zip, array $manifest): ?array
 function softn_prerender_preview(ZipArchive $zip, array $manifest, array $config): string
 {
     if (!($config['prerender'] ?? false)) return '';
-    $backendUrl = $config['backendUrl'] ?? null;
     $frontendRoot = is_string($manifest['frontendRoot'] ?? null) ? trim(str_replace('\\', '/', $manifest['frontendRoot']), '/') : '';
     $snapCandidates = [];
     if (is_array($manifest['seo'] ?? null) && is_string($manifest['seo']['prerender'] ?? null)) {
@@ -1221,7 +1202,7 @@ function softn_prerender_preview(ZipArchive $zip, array $manifest, array $config
     $snapCandidates[] = 'prerender.html';
     $snapCandidates[] = '__softn_ssr__.html';
     foreach ($snapCandidates as $snap) {
-        if (!softn_entry_ok($snap) || softn_withheld_for_bundle($snap, $config['withhold'], $manifest, $backendUrl)) continue;
+        if (!softn_entry_ok($snap) || softn_withheld_for_bundle($snap, $config, $manifest, $zip)) continue;
         $ext = strtolower((string)pathinfo($snap, PATHINFO_EXTENSION));
         if ($ext !== 'html' && $ext !== 'htm') continue;
         $st = $zip->statName($snap);
@@ -1248,7 +1229,7 @@ function softn_prerender_preview(ZipArchive $zip, array $manifest, array $config
     $entry = null;
     foreach ($candidates as $cand) {
         if (!softn_entry_ok($cand)) continue;
-        if (softn_withheld_for_bundle($cand, $config['withhold'], $manifest, $backendUrl)) continue;
+        if (softn_withheld_for_bundle($cand, $config, $manifest, $zip)) continue;
         $ext = strtolower((string)pathinfo($cand, PATHINFO_EXTENSION));
         if (!in_array($ext, ['ui', 'html', 'htm'], true)) continue;
         if ($zip->locateName($cand) !== false) { $entry = $cand; break; }
@@ -1268,7 +1249,7 @@ function softn_prerender_preview(ZipArchive $zip, array $manifest, array $config
         for ($i = 0; $i < $zip->numFiles && $i < 600 && $files < 16 && $bytes < 262144; $i++) {
             $n = $zip->getNameIndex($i);
             if (!is_string($n) || str_ends_with($n, '/') || !softn_entry_ok($n)) continue;
-            if (softn_withheld_for_bundle($n, $config['withhold'], $manifest, $backendUrl)) continue;
+            if (softn_withheld_for_bundle($n, $config, $manifest, $zip)) continue;
             $low = strtolower($n);
             if ($frontendRoot !== '' && !str_starts_with($low, strtolower($frontendRoot) . '/')) continue;
             if (preg_match('#^(?:server|backend|private|vendor|node_modules|kit|lib)/#', $low) === 1) continue;
@@ -1629,9 +1610,9 @@ function softn_shell(array $config, string $private): never
     $template = @file_get_contents($private . '/shell.html');
     if (!is_string($template)) softn_fail(503, 'Missing private/shell.html.');
     $zip = softn_open($config);
-    $manifest = softn_manifest($zip);
+    $manifest = softn_manifest($zip, $config);
     $icon = softn_icon_entry($zip, $manifest);
-    if ($icon !== null && softn_withheld_for_bundle($icon['name'], $config['withhold'], $manifest, $config['backendUrl'])) {
+    if ($icon !== null && softn_withheld_for_bundle($icon['name'], $config, $manifest, $zip)) {
         $icon = null;
     }
     $previewHtml = softn_prerender_preview($zip, $manifest, $config);
@@ -1766,7 +1747,7 @@ function softn_source(array $config): never
     if ($config['sha256'] !== null && !hash_equals($config['sha256'], $digest)) softn_fail(503, 'Application integrity check failed.');
     $zip = softn_open($config, $digest);
     $index = softn_index($zip);
-    $manifest = softn_manifest($zip);
+    $manifest = softn_manifest($zip, $config);
     $declared = null;
     if ($config['permissions'] !== null) {
         $declared = json_decode((string)@file_get_contents($config['permissions']), true);
@@ -1783,7 +1764,7 @@ function softn_source(array $config): never
             || (is_string($clientManifest['ssrEntry'] ?? null) && trim($clientManifest['ssrEntry']) !== '');
         $origMain = is_string($clientManifest['main'] ?? null) ? strtolower(trim($clientManifest['main'])) : '';
         unset($clientManifest['backend'], $clientManifest['databases'], $clientManifest['ssrEntry']);
-        if ($origBackend !== null) {
+        if ($origBackend !== null || $origSsrEntry) {
             $clientRouting = [];
             if (isset($origBackend['mode']) && in_array($origBackend['mode'], ['api', 'ssr'], true)) {
                 $clientRouting['mode'] = $origBackend['mode'];
@@ -1825,8 +1806,8 @@ function softn_source(array $config): never
     foreach ($index as $name => $entry) {
         // An array's key that reads as a whole number is one: a file called "2024".
         $name = (string)$name;
-        if ($name === 'manifest.json' || softn_withheld_for_bundle($name, $config['withhold'], $manifest, $backendUrl)) continue;
-        $isText = softn_is_container_text($name, $isContainer) && !softn_is_nested_zip_softn($zip, $name, $isContainer);
+        if ($name === 'manifest.json' || softn_withheld_for_bundle($name, $config, $manifest, $zip)) continue;
+        $isText = softn_is_container_text($name, $isContainer) && !softn_is_nested_zip_softn($zip, $name);
         if (!$isText) {
             $entries[$name] = $entry['size'];
             continue;
@@ -1871,9 +1852,8 @@ function softn_entry(array $config, string $name, bool $icon): never
 {
     if (!softn_entry_ok($name) || $name === 'manifest.json') softn_fail(404, 'No such entry.');
     $zip = softn_open($config);
-    $manifest = softn_manifest($zip);
-    $backendUrl = $config['backendUrl'] ?? null;
-    if (softn_withheld_for_bundle($name, $config['withhold'], $manifest, $backendUrl)) softn_fail(404, 'No such entry.');
+    $manifest = softn_manifest($zip, $config);
+    if (softn_withheld_for_bundle($name, $config, $manifest, $zip)) softn_fail(404, 'No such entry.');
     if ($icon) {
         $found = softn_icon_entry($zip, $manifest);
         if ($found === null || $found['name'] !== $name) softn_fail(404, 'No such entry.');
@@ -1884,7 +1864,7 @@ function softn_entry(array $config, string $name, bool $icon): never
     if ($size > SOFTN_MAX_ENTRY) softn_fail(503, 'Entry exceeds the size limit.');
     $isContainer = softn_is_container_manifest($manifest);
     [$mime, $kind] = softn_classify($name);
-    $isNestedZipSoftn = softn_is_nested_zip_softn($zip, $name, $isContainer);
+    $isNestedZipSoftn = softn_is_nested_zip_softn($zip, $name);
     if ($isNestedZipSoftn) {
         $mime = 'application/zip';
         $kind = 'binary';
@@ -2061,7 +2041,7 @@ if (array_key_exists('source', $_GET)) {
 if (array_key_exists('icon', $_GET)) {
     softn_guard($config, $privateReal);
     $zip = softn_open($config);
-    $found = softn_icon_entry($zip, softn_manifest($zip));
+    $found = softn_icon_entry($zip, softn_manifest($zip, $config));
     $zip->close();
     if ($found === null) softn_fail(404, 'No such entry.');
     softn_entry($config, $found['name'], true);
