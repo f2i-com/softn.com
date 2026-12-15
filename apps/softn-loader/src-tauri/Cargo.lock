@@ -5193,7 +5193,7 @@ dependencies = [
 
 [[package]]
 name = "softn-loader"
-version = "0.0.59"
+version = "0.0.60"
 dependencies = [
  "gtk",
  "image",
