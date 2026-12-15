@@ -29,12 +29,27 @@ try {
   run('(globalThis.rig=scenes.stuntDrop(),true)');
   const drop=measure('Stunt Lab   ','rig.advance(330)',330);
   if(!drop.landed)throw new Error('The ragdoll missed the mat');
-  run('(rig.dispose(),globalThis.route=scenes.cloudRoute(),true)');
-  for(const moving of [false,true]){
-    const stats=measure(moving?'Cloud flight':'Cloud dock  ','route.flight('+moving+',240)',240);
-    if(!stats.hidden || !stats.walls || !stats.offscreen)throw new Error('Empty visibility workload');
+  run('rig.dispose()');
+  const reference=[];
+  for(const delegate of [false,true]) {
+    run('(globalThis.route=scenes.cloudRoute('+delegate+'),true)');
+    for(const moving of [false,true]) {
+      const label=(moving?'Cloud flight':'Cloud dock  ')+(delegate?' with compute':' CPU only');
+      const stats=measure(label,'route.flight('+moving+',240)',240);
+      if(!stats.walls || !stats.offscreen)throw new Error('Empty visibility workload');
+      if(!delegate) {
+        if(!stats.hidden)throw new Error('No occlusion candidates');
+        reference.push(stats);
+      } else {
+        const cpu=reference[Number(moving)];
+        // The guest still prunes distant streamed objects. Grouped wall
+        // tests move to the GPU and disappear from the CPU hidden count.
+        if(stats.walls!==cpu.walls || stats.offscreen!==cpu.offscreen || stats.hidden>=cpu.hidden)
+          throw new Error('Unexpected delegated visibility workload');
+      }
+    }
+    run('route.dispose()');
   }
-  run('route.dispose()');
 } finally {
   engine.free();
 }

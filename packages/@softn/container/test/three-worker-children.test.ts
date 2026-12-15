@@ -101,6 +101,48 @@ describe('mirrored Three children',()=>{
 });
 
 describe('mirrored WebGPU vertex buffers',()=>{
+  it('defers aggregate scans to the first CPU frustum test or raycast and keeps cached bounds for tint edits',()=>{
+    const host=new ThreeWorkerHost();
+    const batch=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial(),8);
+    batch.setColorAt(0,new THREE.Color());
+    batch.computeBoundingSphere();
+    batch.computeBoundingBox();
+    const rebuild=vi.spyOn(batch,'computeBoundingSphere');
+    const entry={objects:new Map([[1,batch]]),gpu:{}};
+    Object.assign(host,{THREE,renderers:new Map([[1,entry]])});
+    const payload=(values:number[])=>Buffer.from(new Float32Array(values).buffer).toString('base64');
+
+    // Move only the last slot outside the previous aggregate sphere.
+    host.frame(1,[['im',1,8,[0,7*16,16],'']],payload(new THREE.Matrix4().makeTranslation(10,0,0).toArray()));
+    expect(batch.boundingBox).toBeNull();
+    expect(batch.boundingSphere).toBeNull();
+    expect(rebuild).not.toHaveBeenCalled();
+    const ray=new THREE.Raycaster(new THREE.Vector3(10,0,5),new THREE.Vector3(0,0,-1));
+    expect(ray.intersectObject(batch)[0]?.instanceId).toBe(7);
+    expect(rebuild).toHaveBeenCalledOnce();
+    const cached=batch.boundingSphere;
+    host.frame(1,[['im',1,8,'',[0,0,3]]],payload([0,1,0]));
+    expect(batch.boundingSphere).toBe(cached);
+    expect(batch.instanceColor!.array[0]).toBe(0);
+
+    // A secondary view still gets the updated count and shape on demand.
+    const camera=new THREE.OrthographicCamera(-1,1,1,-1,.1,10);
+    camera.position.set(10,0,5);
+    camera.updateMatrixWorld();
+    const frustum=new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    expect(frustum.intersectsObject(batch)).toBe(true);
+    host.frame(1,[['im',1,7,'','']],'');
+    expect(rebuild).toHaveBeenCalledOnce();
+    expect(frustum.intersectsObject(batch)).toBe(false);
+    expect(rebuild).toHaveBeenCalledTimes(2);
+    batch.geometry.translate(10,0,0);
+    host.frame(1,[['im',1,7,'','',true]],'');
+    expect(rebuild).toHaveBeenCalledTimes(2);
+    expect(frustum.intersectsObject(batch)).toBe(true);
+    expect(rebuild).toHaveBeenCalledTimes(3);
+  });
+
   it('updates compatible storage in place and rebinds every owner when the layout changes',()=>{
     const host=new ThreeWorkerHost();
     const entry={

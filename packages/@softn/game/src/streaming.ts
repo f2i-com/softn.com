@@ -107,7 +107,7 @@ export interface StreamingStats {
 /** Objects stay detached until their entire cell can be published. */
 export interface CellStage {
   /** Build up to this absolute count and return how many are ready. */
-  build(limit:number):number;
+  build(limit:number,deadline?:number):number;
   /** Vertex and index storage for the detached meshes. */
   geometryBytes():number;
   /** One detached mesh for the next WebGPU upload, if any. */
@@ -254,6 +254,7 @@ export class WorldStream {
   private readonly wanted=new Set<string>();
   private readonly ahead=new Set<string>();
   private readonly staged=new Map<string,PendingCell>();
+  private turn=0;
   private x=NaN;
   private z=NaN;
   private px=NaN;
@@ -283,6 +284,7 @@ export class WorldStream {
     const changed=x!==this.x || z!==this.z;
     if(changed) {
       this.x=x; this.z=z;
+      this.turn=0;
       // Retain a one-cell apron to avoid destroying and reloading the same
       // buffers when the camera oscillates across a boundary.
       for(const [key,nodes] of this.active) {
@@ -390,20 +392,45 @@ export class WorldStream {
     this.staged.delete(key);
   }
 
-  // Archive fetch can cross the ZIPP bridge synchronously. A promise on its
-  // own doesn't keep several reads, parses and mesh builds out of one frame.
-  // During normal play start one job per update. At spawn or restart use
-  // spare time to run several small jobs, limiting both CPU and the number
-  // of fresh draws. Explicit ready() callers can still run without frames.
+  // Keep the nearest cell moving, but give short jobs a turn when a dense
+  // cell would occupy the whole frame for many consecutive updates. Limit
+  // both the search and partially built working set to the front of the ring.
+  private requiredJobs() {
+    if(this.wanted.size<2)return this.wanted;
+    const jobs:string[]=[];
+    const short=++this.turn%3===0;
+    let first=0,least=Infinity;
+    for(const key of this.wanted) {
+      if(this.busy.has(key))continue;
+      // Read the index, never an unvalidated archive payload. Invalid
+      // cells are isolated by the normal validation and retry path.
+      const count=this.plan.cells.get(key)?.ids?.length ?? Infinity;
+      const left=this.cache?.ready(key) ? 0 : count-(this.staged.get(key)?.built ?? 0);
+      // Already-built cells can appear now, regardless of whose turn it is.
+      if(left<least && (short || !left)) {
+        least=left;
+        first=jobs.length;
+      }
+      jobs.push(key);
+      if(jobs.length===4)break;
+    }
+    if(first)jobs.unshift(jobs.splice(first,1)[0]);
+    return jobs;
+  }
+
+  // Archive fetch can cross the ZIPP bridge synchronously. Allow one read
+  // per play update and use spare time for a second required stage. Explicit
+  // ready() callers can still run without frames.
   private pump(initial=false) {
     const drain=this.waiting.length>0;
-    const jobs=(this.wanted.size || drain) ? this.wanted : this.ahead;
+    const required=!drain && !!this.budget && !!this.wanted.size;
+    const jobs=required ? this.requiredJobs() : ((this.wanted.size || drain) ? this.wanted : this.ahead);
     const activating=!drain && this.activating;
-    const deadline=activating ? Math.min(performance.now()+2,this.budget?.deadline ?? Infinity) : 0;
+    const deadline=activating || required ? Math.min(performance.now()+2,this.budget?.requiredDeadline ?? Infinity) : 0;
     const before=this.stats.objects, loaded=this.active.size;
-    let steps=0;
+    let steps=0,reading=false,remaining=sliceLimit;
     for(const key of jobs) {
-      if(this.busy.has(key))continue;
+      if(this.busy.has(key) || (required && !this.wanted.has(key)))continue;
       let item=this.staged.get(key);
       if(!item && this.cache) {
         // Direction can change before the leading edge becomes required.
@@ -414,10 +441,24 @@ export class WorldStream {
       }
       if(item) {
         if(jobs===this.ahead && item.stage && item.built>=Math.min(aheadLimit,item.nodes.length))continue;
-        try { this.advance(key,item,drain); }
+        try {
+          const validating=!item.stage,built=item.built;
+          this.advance(key,item,drain,remaining);
+          // Validation and the first build may share a frame. Publication
+          // still waits for another update, even with a coarse timer.
+          if(required && !steps && validating && performance.now()<deadline) {
+            this.advance(key,item,false,remaining);
+            steps++;
+          }
+          if(required) {
+            remaining-=item.built-built;
+            if(remaining<=0)break;
+          }
+        }
         catch(error) { this.fail(key,error); }
       } else {
-        if(this.busy.size>=(jobs===this.ahead ? 1 : 4))continue;
+        if((reading && required && !activating) || this.busy.size>=(jobs===this.ahead ? 1 : 4))continue;
+        reading=true;
         const read={controller:typeof AbortController==='function' ? new AbortController() : undefined};
         this.busy.set(key,read);
         void this.load(key,read).then(()=>{if(this.waiting.length)this.pump();});
@@ -429,6 +470,8 @@ export class WorldStream {
         if((item?.reused && this.active.size>loaded) || ++steps>=4 ||
            this.active.size-loaded>=2 || this.stats.objects-before>=sliceLimit ||
            performance.now()>=deadline)break;
+      } else if(required) {
+        if(this.active.size>loaded || ++steps>=2 || performance.now()>=deadline)break;
       } else if(!initial && !drain){this.stats.pending=this.wanted.size;return;}
     }
     this.stats.pending=this.wanted.size;
@@ -470,7 +513,7 @@ export class WorldStream {
     }
   }
 
-  private advance(key:string,item:PendingCell,drain:boolean) {
+  private advance(key:string,item:PendingCell,drain:boolean,remaining=sliceLimit) {
     const {nodes}=item;
     const resumed=!!item.stage;
     if(!item.stage) {
@@ -488,8 +531,10 @@ export class WorldStream {
       if(!drain)return;
     }
     if(item.built!==nodes.length) {
-      const limit=this.wanted.has(key) ? nodes.length : aheadLimit;
-      item.built=item.stage.build(drain ? Infinity : Math.min(item.built+sliceLimit,limit));
+      const required=this.wanted.has(key);
+      const limit=required ? nodes.length : aheadLimit;
+      item.built=item.stage.build(drain ? Infinity : Math.min(item.built+remaining,limit),
+        required ? this.budget?.requiredDeadline : this.budget?.deadline);
       if(!drain)return;
     }
     if(this.wanted.has(key)){

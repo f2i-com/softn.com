@@ -174,6 +174,7 @@ function frameMeter(output:HTMLElement) {
     if(frame.visibility?.instances) {
       const v=frame.visibility;
       gpu.push(v.instances+' tested for visibility'+(v.workgroups!==undefined?' in '+v.workgroups+' workgroups':'')+
+        (v.occluders?', '+v.occluders+(v.occluders===1?' wall':' walls'):'')+
         (v.reused?', '+v.reused+(v.reused===1?' cached batch':' cached batches'):''));
     }
     const shaders=frame.shaderCache;

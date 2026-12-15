@@ -398,6 +398,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       this._matState = new WeakMap();
       this._texIds = new WeakMap();
       this._texState = new WeakMap();
+      this.softnWallCulling = true;
       this._f32 = new Float32Array(2048);
       this._f32Pos = 0;
       this._ops = [];
@@ -1426,7 +1427,15 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         this.info.render.frame++;
         return;
       }
-      this._ops.push(['render', sceneId, cameraId]);
+      // Visibility data belongs to this camera pass only. Piggyback on
+      // the transform stream after deciding whether to reuse the frame.
+      var walls = scene.userData && scene.userData.softnOccluders;
+      if (this.softnBackend === 'webgpu' && walls instanceof Float32Array &&
+          walls.length >= 40 && walls.length <= 436 && walls.length === 4 + walls[0] * 36) {
+        var wallOffset = this._allocF32(walls.length);
+        this._f32.set(walls, wallOffset);
+        this._ops.push(['render', sceneId, cameraId, wallOffset, walls.length]);
+      } else this._ops.push(['render', sceneId, cameraId]);
       if (this._pendingDeletes.length > 0) {
         for (var di = 0; di < this._pendingDeletes.length; di++) this._ops.push(this._pendingDeletes[di]);
         this._pendingDeletes.length = 0;

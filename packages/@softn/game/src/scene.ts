@@ -45,7 +45,7 @@ export function createModel(node: GameNode, onChange?: () => void) {
 }
 
 type PrimitivePool = Map<string,THREE.BufferGeometry>;
-function instantiate(node: GameNode, onChange?: () => void, pool?: PrimitivePool) {
+function instantiate(node: GameNode, onChange?: () => void, pool?: PrimitivePool, streamed=false) {
   const shape = () => {
     switch (node.kind) {
       case 'gltf': return modelObject(node, onChange);
@@ -67,6 +67,7 @@ function instantiate(node: GameNode, onChange?: () => void, pool?: PrimitivePool
     ? new THREE.Mesh(source, new THREE.MeshStandardMaterial({ color: node.color, side: THREE.DoubleSide }))
     : source;
   object.traverse(part => {
+    if(streamed)part.userData.softnStreamed=true;
     if (!(part instanceof THREE.Mesh)) return;
     if (part.material instanceof THREE.MeshStandardMaterial) {
       part.material.metalness = node.metalness;
@@ -139,14 +140,16 @@ export function renderGameFrame(renderer: THREE.WebGLRenderer, scene: THREE.Scen
   let unbatched=children;
   try {
     const start=timing ? performance.now() : 0;
+    const host=renderer as {softnBackend?:string;softnWallCulling?:boolean};
+    const webgpu=host.softnBackend==='webgpu';
     if(culler && !renderer.clippingPlanes?.length && !renderer.xr?.isPresenting)
-      culler.begin(scene,camera,renderer.shadowMap?.enabled!==false);
+      culler.begin(scene,camera,renderer.shadowMap?.enabled!==false,
+        webgpu && !!host.softnWallCulling && !!batches?.active && scene.userData.softnGPUCulling===true);
     else if(culler)culler.stats.occluders=culler.stats.occluded=0;
     const beforeList=timing && culler ? performance.now() : start;
     unbatched=scene.children;
     if(batches)detail?.prepare(camera);
     else detail?.begin(scene,camera);
-    const webgpu=(renderer as {softnBackend?:string}).softnBackend==='webgpu';
     batches?.begin(scene,detail,webgpu,webgpu && prepareStreamed);
     const beforeDraw=timing && (detail || batches) ? performance.now() : beforeList;
     draw(renderer,scene,camera);
@@ -335,7 +338,7 @@ export class GameScene {
       levels.set(this.scene,detail);
     }
     if(this.playMode && (project.occlusionCulling ?? !!plan)) {
-      cullers.set(this.scene,new OcclusionCuller(project,this.objects));
+      cullers.set(this.scene,new OcclusionCuller(project,this.objects,instanceBatches.get(this.scene)));
     }
     if(plan) {
       if(project.worldCells && project.streaming!.incrementalUnload!==false)this.retired=new MeshDisposals();
@@ -366,18 +369,16 @@ export class GameScene {
 
   private prepareCell(nodes:GameNode[]):CellStage {
     const parts:THREE.Object3D[]=[];
+    const streamed=typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__;
     let counted=0,bytes=0,queued=0;
     return {
-      build:limit=>{
+      build:(limit,until)=>{
         // Cheap shared primitives can be built in larger runs. Return to
         // play after roughly 2 ms even when individual meshes are expensive.
         const end=Math.min(nodes.length,limit);
-        const deadline=limit===Infinity ? Infinity : Math.min(performance.now()+2,this.frameBudget?.deadline ?? Infinity);
+        const deadline=limit===Infinity ? Infinity : Math.min(performance.now()+2,until ?? Infinity);
         while(parts.length<end) {
-          const object=instantiate(nodes[parts.length],this.onChange,this.primitives);
-          parts.push(object);
-          if(typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__)
-            object.traverse(part=>{part.userData.softnStreamed=true;});
+          parts.push(instantiate(nodes[parts.length],this.onChange,this.primitives,streamed));
           if(deadline!==Infinity && performance.now()>=deadline)break;
         }
         return parts.length;

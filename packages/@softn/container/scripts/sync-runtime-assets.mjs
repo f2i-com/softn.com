@@ -534,9 +534,9 @@ copyFirstExisting(
     return text.slice(0, start) + body + text.slice(end);
   };
   const instances = patchClass(safe, 'class InstanceNode extends Node {', [
-    // Dense standard batches need an instance-rate vertex stream. Their
+    // Match the SDK's minimum batch capacity, including streamed LODs. Their
     // ordinary direct draws (including shadows) keep the original stream.
-    ['instanceMesh.count <= 1000', 'instanceAttribute.count <= 1000 && !( instanceAttribute.count >= 32 && instanceMesh.material.isMeshStandardMaterial )'],
+    ['instanceMesh.count <= 1000', 'instanceAttribute.count <= 1000 && !( instanceAttribute.count >= 4 && instanceMesh.material.isMeshStandardMaterial )'],
     ['Math.max( instanceMesh.count, 1 )', 'Math.max( instanceAttribute.count, 1 )'],
     ['this.updateType = NodeUpdateType.FRAME;', 'this.updateBeforeType = NodeUpdateType.RENDER;'],
     ['update( /*frame*/ ) {', 'updateBefore( /*frame*/ ) {'],
@@ -590,6 +590,12 @@ copyFirstExisting(
   // list. Reuse its single-object path with the last real pass's lights and
   // framebuffer. Never render a hidden object just to compile its shaders.
   const prepare = patchClass(wgsl, 'class Renderer {', [
+    // For updated batches, avoid rebuilding a sphere over every instance
+    // just before computing visibility on the GPU. Retain the cheap test
+    // for cached spheres and Three's fallback for other views and draws.
+    ['! object.frustumCulled || _frustum.intersectsObject( object )', `! object.frustumCulled ||
+      ( object.isInstancedMesh && object.boundingSphere === null && this.backend.softnVisibility?.projectInstances?.( object, camera ) ) ||
+      _frustum.intersectsObject( object )`],
     ['_createObjectPipeline( object, material, scene, camera, lightsNode, passId ) {', `
   async softnPrepareObject( object, scene, camera, target ) {
     if ( ! this._initialized || this._isDeviceLost ) return;

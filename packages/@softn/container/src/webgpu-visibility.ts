@@ -22,13 +22,22 @@ type State={currentPass:GPURenderPassEncoder;currentSets:{attributes:Record<numb
 // One allocation per renderer, shared by every eligible draw. Excess draws
 // retain Three's ordinary instance streams. No GPU results cross into ZIPP.
 const maxInstances=8192, maxBatches=128, batchWords=24, drawWords=5;
-// Round each batch up to a whole workgroup. At most one extra group per
-// batch is needed. Four packed (first lane, batch index) jobs fit in a vec4u.
-const groupSize=64, maxJobs=maxInstances/groupSize+maxBatches;
+// Pack four independent 16-lane jobs per workgroup, including tails.
+const groupSize=64, jobSize=16, maxJobs=maxInstances/jobSize+maxBatches;
+const maxWalls=12, wallWords=36, headerWords=28, cameraOffset=headerWords+maxJobs;
+const wallOffset=cameraOffset+16;
 export const visibilityKernel=`
+struct Wall {
+  // Plane count, farthest depth, depth-buffer bound, projection error.
+  bounds:vec4f, edges:array<vec4f,8>,
+};
 struct View {
   planes:array<vec4f,6>,
+  // Wall count, orthographic flag, depth separation and job count.
+  info:vec4f,
   jobs:array<vec4u,${maxJobs/4}>,
+  worldToView:mat4x4f,
+  walls:array<Wall,${maxWalls}>,
 };
 struct Batch {
   model:mat4x4f, sphere:vec4f,
@@ -43,11 +52,49 @@ struct Args { vertices:u32, count:atomic<u32>, start:u32, base:u32, first:u32 };
 @group(0) @binding(5) var<storage,read_write> tints:array<f32>;
 @group(0) @binding(6) var<storage,read_write> draws:array<Args>;
 
+// Support radius of a transformed sphere in the given direction.
+fn extent(frame:mat4x4f,p:vec4f,r:f32)->f32 {
+  let axes=vec3f(dot(frame[0],p),dot(frame[1],p),dot(frame[2],p));
+  return r*length(axes);
+}
+
+fn hidden(frame:mat4x4f,centre:vec4f,r:f32,sway:f32)->bool {
+  let local=view.worldToView*frame;
+  let point=view.worldToView*centre;
+  let d= -point.z;
+  let padding=0.002+0.001*abs(d)+0.00002*(length(centre.xyz)+length(view.worldToView[3].xyz));
+  let reach=extent(local,vec4f(0.,0.,1.,0.),r)+sway+padding;
+  let nearest=d-reach;
+  if(nearest<=0.){return false;}
+  var depth=nearest;
+  if(view.info.y==0.){depth= -1./nearest;}
+  depth-=view.info.z;
+  // A single opaque wall must strictly cover every point of the bound.
+  // Test each inward edge against the ellipsoid, even for rotated scales.
+  for(var i=0u;i<u32(view.info.x);i++) {
+    let wall=view.walls[i].bounds;
+    if(nearest<=wall.y || depth<=wall.z){continue;}
+    let margin=sway+padding+wall.w*max(1.,d+reach);
+    var covered=true;
+    for(var j=0u;j<u32(wall.x);j++){
+      let edge=view.walls[i].edges[j];
+      if(dot(edge,point)<=extent(local,edge,r)+margin){
+        covered=false;
+        break;
+      }
+    }
+    if(covered){return true;}
+  }
+  return false;
+}
+
 @compute @workgroup_size(${groupSize})
 fn visible(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) lane:u32) {
-  let job=view.jobs[group.x/4u][group.x%4u];
+  let task=group.x*4u+lane/${jobSize}u;
+  if(task>=u32(view.info.w)){return;}
+  let job=view.jobs[task/4u][task%4u];
   let slot=job&255u;
-  let index=(job>>8u)+lane;
+  let index=(job>>8u)+lane%${jobSize}u;
   let batch=batches[slot];
   if(index>=batch.count){return;}
   let src=batch.first+index;
@@ -58,11 +105,11 @@ fn visible(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) l
   // handles non-uniform scale, rotation and shear without underestimating.
   for(var i=0u;i<6u;i++) {
     let p=view.planes[i];
-    let axes=vec3f(dot(frame[0],p),dot(frame[1],p),dot(frame[2],p));
-    let radius=batch.sphere.w*length(axes)+batch.sway;
+    let radius=extent(frame,p,batch.sphere.w)+batch.sway;
     let tolerance=0.00001*(1.+abs(p.w)+dot(abs(centre.xyz),abs(p.xyz)));
     if(dot(centre,p)< -radius-tolerance){return;}
   }
+  if(view.info.x>0. && hidden(frame,centre,batch.sphere.w,batch.sway)){return;}
   let dst=batch.first+atomicAdd(&draws[slot].count,1u);
   matrices[dst]=transform;
   if(batch.tinted!=0u){
@@ -70,18 +117,33 @@ fn visible(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) l
   }
 }`;
 
+// A guest supplies only bounded, finite, camera-local wall records. Reject
+// the whole packet on a bad record and keep the frustum pass available.
+function validWalls(data:Float32Array) {
+  const n=data[0];
+  if(!Number.isInteger(n) || n<1 || n>maxWalls || data.length!==4+n*wallWords ||
+     (data[1]!==0 && data[1]!==1) || !(data[2]>0) || !Number.isFinite(data[2]))return false;
+  for(let i=4;i<data.length;i+=wallWords) {
+    const edges=data[i];
+    if(!Number.isInteger(edges) || edges<3 || edges>8 || !(data[i+1]>0) || data[i+3]<0)return false;
+    for(let k=1;k<4+4*edges;k++)if(!Number.isFinite(data[i+k]))return false;
+  }
+  return true;
+}
+
 /** r170 supplies the final draw parameters and already uploaded instance
  * buffers. Compact copies only for the main view. A shadow or reflection
  * camera always sees the original batch, as do raycasts and scripts. */
 export class WebGPUVisibility {
-  readonly stats:{batches:number;instances:number;reused?:number;workgroups?:number}={batches:0,instances:0};
+  readonly stats:{batches:number;instances:number;reused?:number;workgroups?:number;occluders?:number}={batches:0,instances:0};
   private readonly backend:Backend;
   private readonly metadata=new Float32Array(batchWords*maxBatches);
   private readonly words=new Uint32Array(this.metadata.buffer);
   private readonly prior=new Uint32Array(batchWords);
   private readonly args=new Uint32Array(drawWords*maxBatches);
-  private readonly view=new Float32Array(24+maxJobs);
-  private readonly jobs=new Uint32Array(this.view.buffer,24*4);
+  private readonly view=new Float32Array(wallOffset+maxWalls*wallWords);
+  private readonly jobs=new Uint32Array(this.view.buffer,headerWords*4,maxJobs);
+  private walls?:Float32Array;
   private readonly projection:InstanceType<GPU['Matrix4']>;
   private readonly frustum:InstanceType<GPU['Frustum']>;
   private readonly bufferIds=new WeakMap<GPUBuffer,number>();
@@ -110,15 +172,60 @@ export class WebGPUVisibility {
     this.frustum=new kit.Frustum();
   }
 
-  begin(scene:Scene,camera:Camera,reserve:Reserve) {
+  begin(scene:Scene,camera:Camera,reserve:Reserve,walls?:Float32Array) {
+    delete this.stats.occluders;
     this.stats.batches=this.stats.instances=0;
     this.stats.reused=this.stats.workgroups=undefined;
     if(this.disabled || !this.backend.softnIndirect || scene.userData.softnGPUCulling===false ||
        (camera as {isArrayCamera?:boolean}).isArrayCamera)return;
     this.scene=scene;
     this.camera=camera;
+    this.walls=walls && validWalls(walls) ? walls : undefined;
     this.reserve=reserve;
     this.backend.softnVisibility=this;
+  }
+
+  // A depth bias or a custom comparison can intentionally draw through
+  // a wall. Stencil writes must run even for fully hidden instances.
+  private ordinaryDepth(material:MeshStandardMaterial) {
+    return !material.transparent && material.depthWrite && material.depthTest &&
+      !material.polygonOffset && !material.stencilWrite && !material.displacementMap &&
+      (material.depthFunc===this.kit.LessEqualDepth || material.depthFunc===this.kit.LessDepth);
+  }
+
+  // Called only for invalidated aggregate bounds by the patched renderer.
+  // If an individual draw later exceeds its budget, drawing the original
+  // stream is always safe. Shadow and reflection cameras keep Three's test.
+  projectInstances(object:InstancedMesh,camera:Camera) {
+    const material=object.material as MeshStandardMaterial;
+    return !!this.pipeline && camera===this.camera && !this.finished &&
+      object.count>=4 && object.count<=maxInstances && !object.morphTargetInfluences &&
+      material.isMeshStandardMaterial && !('isNodeMaterial' in material) && this.ordinaryDepth(material);
+  }
+
+  private updateWalls() {
+    const {walls,view}=this;
+    if(!walls) {
+      if(view[24])this.changedView=true;
+      view[24]=0;
+      return;
+    }
+    // A wall can move or disappear with the camera and instances parked.
+    // Compare the Float32 inputs, never the transient packet's identity.
+    this.stats.occluders=walls[0];
+    const matrix=this.camera!.matrixWorldInverse.elements;
+    for(let i=0;i<16;i++){
+      const value=Math.fround(matrix[i]);
+      if(view[cameraOffset+i]!==value)this.changedView=true;
+      view[cameraOffset+i]=value;
+    }
+    for(let i=0;i<3;i++){
+      if(view[24+i]!==walls[i])this.changedView=true;
+      view[24+i]=walls[i];
+    }
+    for(let i=4;i<walls.length && !this.changedView;i++)
+      if(view[wallOffset+i-4]!==walls[i])this.changedView=true;
+    if(this.changedView)view.set(walls.subarray(4),wallOffset);
   }
 
   private compile(){
@@ -175,12 +282,12 @@ export class WebGPUVisibility {
     const {object,material,context}=draw;
     const {instanceCount:count,vertexCount,firstVertex}=params;
     const {batches,instances}=this.stats;
-    if(this.finished || count<32 || instances+count>maxInstances || batches>=maxBatches || !vertexCount ||
+    if(this.finished || count<4 || instances+count>maxInstances || batches>=maxBatches || !vertexCount ||
        this.disabled || !this.camera || draw.camera!==this.camera || draw.scene!==this.scene ||
        (this.context && this.context!==context) || draw.bundle || draw.getIndirect()!=null ||
        !object.frustumCulled || 'isSkinnedMesh' in object || object.morphTargetInfluences ||
        'isInstancedBufferGeometry' in object.geometry || material!==object.material || Array.isArray(material) ||
-       material.transparent || !material.depthWrite || !material.depthTest || (material as MeshStandardMaterial).displacementMap)return false;
+       !this.ordinaryDepth(material as MeshStandardMaterial))return false;
     // A node material can change vertex positions beyond the source bounds.
     // Only the known foliage adapter supplies a bounded displacement.
     const foliage=material.userData.softnFoliageBreeze;
@@ -215,6 +322,7 @@ export class WebGPUVisibility {
         n.toArray(this.view,p);
         this.view[p+3]=plane.constant;
       }
+      this.updateWalls();
       this.context=context;
     }
     const pos=batches*batchWords;
@@ -273,18 +381,20 @@ export class WebGPUVisibility {
     let jobs=0;
     for(let slot=first;slot<=last;slot++) {
       const instances=this.words[slot*batchWords+21];
-      for(let base=0;base<instances;base+=groupSize)this.jobs[jobs++]=(base<<8)|slot;
+      for(let base=0;base<instances;base+=jobSize)this.jobs[jobs++]=(base<<8)|slot;
     }
     stats.reused-=count;
-    stats.workgroups=jobs;
-    queue.writeBuffer(view,0,this.view,0,24+jobs);
+    stats.workgroups=Math.ceil(jobs*jobSize/groupSize);
+    this.view[27]=jobs;
+    const size=this.view[24] ? wallOffset+this.view[24]*wallWords : headerWords+jobs;
+    queue.writeBuffer(view,0,this.view,0,size);
     queue.writeBuffer(metadata,first*batchWords*4,this.metadata,first*batchWords,count*batchWords);
     queue.writeBuffer(args,first*drawWords*4,this.args,first*drawWords,count*drawWords);
     const encoder=this.commands();
     const pass=encoder.beginComputePass({label:'SoftN visibility'});
     pass.setPipeline(this.pipeline!);
     pass.setBindGroup(0,this.group!);
-    pass.dispatchWorkgroups(jobs);
+    pass.dispatchWorkgroups(stats.workgroups);
     pass.end();
     const commands=encoder.finish();
     this.finished=true;
@@ -296,6 +406,7 @@ export class WebGPUVisibility {
     this.backend.softnVisibility=undefined;
     if(this.context && !this.finished)this.reusable=0;
     this.context=this.encoder=this.scene=this.camera=undefined;
+    this.walls=undefined;
     this.firstDirty=maxBatches;
     this.lastDirty=-1;
     this.finished=false;

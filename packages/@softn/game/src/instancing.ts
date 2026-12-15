@@ -367,6 +367,7 @@ export class InstanceBatches {
   }
 
   get active() { return this.batches.size > 0; }
+  has(object:THREE.Object3D) { return this.members.has(object); }
 
   setCulling(cull: boolean) {
     this.culling=cull;

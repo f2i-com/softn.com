@@ -41,13 +41,13 @@ export function EnvironmentFields({project,change,fail}:{
       sampling below full resolution. Choose Full to see both sides. Press F3 to check frame time.</p>
     <label className="field"><span>Adaptive frame budget</span><input type="checkbox" checked={project.adaptiveBudget!==false}
       onChange={e=>change({adaptiveBudget:e.target.checked})}/></label>
-    <p>Give scenery and mesh preparation less time during slow frames. Physics keeps its selected tick rate.</p>
+    <p>Prioritise nearby scenery when frames slow down. Background work can wait. Physics keeps its selected tick rate.</p>
     <label className="field"><span>GPU instancing</span><input type="checkbox" checked={project.instancing!==false}
       onChange={e=>change({instancing:e.target.checked})}/></label>
     <p>Draw matching shapes together in Play. You can still move, recolour or hide each object separately.</p>
     <label className="field"><span>GPU visibility culling</span><input type="checkbox" checked={project.gpuCulling!==false}
       onChange={e=>change({gpuCulling:e.target.checked})}/></label>
-    <p>Let WebGPU skip instances outside the camera view in dense batches.</p>
+    <p>Let WebGPU check groups of four or more instances. Enable Occlusion culling to skip objects hidden behind walls too.</p>
     <label className="field"><span>Automatic LOD</span><input type="checkbox" checked={project.autoLOD ?? !!project.streaming}
       onChange={e=>change({autoLOD:e.target.checked})}/></label>
     {(project.autoLOD ?? !!project.streaming) && <>

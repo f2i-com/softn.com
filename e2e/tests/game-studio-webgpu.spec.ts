@@ -352,8 +352,12 @@ test('WebGPU draws prepared batches even if an async pipeline is late or rejecte
     const result=[];
     try {
       renderer.render(scene,camera);
-      for(const [index,mode] of ['ready','late','rejected'].entries()){
-        const mesh=new g.InstancedMesh(geo,mat,4<<index);
+      // Vertex streams share a pipeline across instance capacities. Verify
+      // reuse, then force fresh pipelines for both fallback races.
+      for(const [index,mode] of ['ready','cached','late','rejected'].entries()){
+        const material=mode==='late' ? new g.MeshStandardMaterial({side:g.DoubleSide}) :
+          mode==='rejected' ? new g.MeshStandardMaterial({flatShading:true}) : mat;
+        const mesh=new g.InstancedMesh(geo,material,4<<index);
         mesh.visible=false;
         mesh.count=0;
         mesh.setColorAt(0,new g.Color('red'));
@@ -389,6 +393,7 @@ test('WebGPU draws prepared batches even if an async pipeline is late or rejecte
         result.push([requests,await prepared,first,draw(),drawCompiles]);
         scene.remove(mesh);
         mesh.dispose();
+        if(material!==mat)material.dispose();
       }
       return result;
     } finally {
@@ -397,7 +402,7 @@ test('WebGPU draws prepared batches even if an async pipeline is late or rejecte
       geo.dispose();mat.dispose();renderer.dispose();
     }
   },new URL('/preparation-probe.js',page.url()).href);
-  expect(runs).toEqual([[1,true,true,true,0],[1,true,true,true,1],[1,false,true,true,1]]);
+  expect(runs).toEqual([[1,true,true,true,0],[0,true,true,true,0],[1,true,true,true,1],[1,false,true,true,1]]);
 });
 
 test('project offscreen objects into separate water levels and clip behind a WebGPU mirror',async({page})=>{
@@ -688,6 +693,89 @@ test('ZIPP can remove and restore the tint of a live instance buffer',async({pag
   await expect(page.locator('.engine b')).toHaveText(backend);
 });
 
+// Each scene below has a single indexed batch. Read its indirect instance
+// count in the test worker to distinguish compaction from ordinary depth tests.
+async function indirectCounts(page:Page) {
+  const probes=force ? await Promise.all(page.workers().map(worker=>worker.evaluateHandle(()=>{
+    if(typeof GPUDevice==='undefined')return;
+    let device:GPUDevice,buffer:GPUBuffer,offset:number;
+    const encoder=GPUDevice.prototype.createCommandEncoder;
+    GPUDevice.prototype.createCommandEncoder=function(...args){
+      device=this;
+      return encoder.apply(this,args);
+    };
+    const draw=GPURenderPassEncoder.prototype.drawIndexedIndirect;
+    GPURenderPassEncoder.prototype.drawIndexedIndirect=function(args,start){
+      if(args.label==='SoftN visibility draws'){buffer=args;offset=start;}
+      return draw.call(this,args,start);
+    };
+    return async()=>{
+      if(!device || !buffer)return;
+      const copy=device.createBuffer({size:4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+      try{
+        const command=device.createCommandEncoder();
+        command.copyBufferToBuffer(buffer,offset+4,copy,0,4);
+        device.queue.submit([command.finish()]);
+        await copy.mapAsync(GPUMapMode.READ);
+        return new Uint32Array(copy.getMappedRange())[0];
+      }finally{copy.destroy();}
+    };
+  }).catch(()=>undefined))) : [];
+  return ()=>expect.poll(()=>Promise.all(probes.map(probe=>probe?.evaluate(read=>read?.()))),{timeout:15000});
+}
+
+for(const ortho of [true,false])test('ZIPP culls a small sphere batch behind a moving wall in '+(ortho?'orthographic':'perspective')+' view',async({page})=>{
+  // Keep the projected wall width at the spheres' depth in both views.
+  const factor=ortho ? 1 : 4/6;
+  const project={...createProject('Moving screen'),sun:0,fill:1.5,renderer:force?'auto':'webgl2',
+    sharePrimitives:true,autoLOD:false,occlusionCulling:true,gpuCulling:true,
+    camera:{position:[0,0,6],target:[0,0,0],...(ortho?{orthoHeight:6}:{fov:60})},
+    nodes:[
+      makeNode('box','wall',{position:[0,0,2],scale:[2.5*factor,2,.2],hidden:true}),
+      ...[-2,-1.15,-.45,.45,1.15,2].map((x,i)=>makeNode('sphere','ball-'+i,{position:[x,0,0],scale:[.6,.6,.6]})),
+    ],
+    code:`export function update(game){
+      const wall=game.objects.get('wall');
+      if(game.keys.has('a'))wall.visible=true;
+      if(game.keys.has('d'))wall.position.x=${2.35*factor};
+      if(game.keys.has('s'))wall.visible=false;
+    }`};
+  const warnings:string[]=[];
+  page.on('console',line=>{if(/SoftN WebGPU|GPUValidationError|Error while parsing WGSL/.test(line.text()))warnings.push(line.text());});
+  await click(page,'Project menu');
+  const chooser=page.waitForEvent('filechooser');
+  await click(page,'Open project');
+  await (await chooser).setFiles({name:'screen.game.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
+  await expect(page.getByRole('button',{name:'Project menu'})).toContainText(project.name);
+  await click(page,'Play');
+  const backend=force?'WebGPU':'WebGL 2';
+  await expect(page.locator('.engine b')).toHaveText(backend,{timeout:45000});
+  const counts=await indirectCounts(page);
+  await page.keyboard.press('F3');
+  const visible=async(n:number)=>{
+    if(force){
+      await counts().toContain(n);
+      // The GPU must receive the full batch even when the wall hides some.
+      await stats(page).toContain('6 tested for visibility');
+      if(n<6)await stats(page).toContain('1 wall');
+    }else{
+      await stats(page).toContain(n+' instances in 1 batch');
+      if(n<6)await stats(page).toContain((6-n)+' hidden');
+    }
+  };
+  await visible(6);
+  await page.keyboard.press('a');
+  // The wall covers both centre balls. The balls at ±1.15 cross its edges.
+  await visible(4);
+  await page.keyboard.press('d');
+  // Moving the same wall leaves just the rightmost ball hidden.
+  await visible(5);
+  await page.keyboard.press('s');
+  await visible(6);
+  await expect(page.locator('.engine b')).toHaveText(backend);
+  expect(warnings).toEqual([]);
+});
+
 test('ZIPP keeps instance colours and transforms across a WebGPU visibility boundary',async({page})=>{
   // One dense batch always straddles the view. The two pairs occupy distant
   // slots in it, so drawing the first two instances cannot satisfy this check.
@@ -742,35 +830,7 @@ test('ZIPP keeps instance colours and transforms across a WebGPU visibility boun
     },png.toString('base64'));
   });
   await colours().toBe('RG');
-  // On this test scene a single indexed batch covers both stations. Read
-  // its indirect instance count only in the test, after the pixels arrived.
-  // This distinguishes actual GPU compaction from drawing all 64 instances.
-  const probes=force ? await Promise.all(page.workers().map(worker=>worker.evaluateHandle(()=>{
-    if(typeof GPUDevice==='undefined')return;
-    let device:GPUDevice,buffer:GPUBuffer,offset:number;
-    const encoder=GPUDevice.prototype.createCommandEncoder;
-    GPUDevice.prototype.createCommandEncoder=function(...args){
-      device=this;
-      return encoder.apply(this,args);
-    };
-    const draw=GPURenderPassEncoder.prototype.drawIndexedIndirect;
-    GPURenderPassEncoder.prototype.drawIndexedIndirect=function(args,start){
-      if(args.label==='SoftN visibility draws'){buffer=args;offset=start;}
-      return draw.call(this,args,start);
-    };
-    return async()=>{
-      if(!device || !buffer)return;
-      const copy=device.createBuffer({size:4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
-      try{
-        const command=device.createCommandEncoder();
-        command.copyBufferToBuffer(buffer,offset+4,copy,0,4);
-        device.queue.submit([command.finish()]);
-        await copy.mapAsync(GPUMapMode.READ);
-        return new Uint32Array(copy.getMappedRange())[0];
-      }finally{copy.destroy();}
-    };
-  }).catch(()=>undefined))) : [];
-  const counts=()=>expect.poll(()=>Promise.all(probes.map(probe=>probe?.evaluate(read=>read?.()))));
+  const counts=await indirectCounts(page);
   await page.keyboard.press('d');
   await colours().toBe('BR');
   if(force)await counts().toContain(2);

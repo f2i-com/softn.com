@@ -13,6 +13,7 @@ export class FrameBudget {
   private active=false;
   private slice=maxSlice;
   deadline=Infinity;
+  requiredDeadline=Infinity;
 
   get milliseconds(){return this.slice;}
 
@@ -20,7 +21,7 @@ export class FrameBudget {
     this.frame++;
     this.start=now;
     this.active=true;
-    this.deadline=Infinity;
+    this.deadline=this.requiredDeadline=Infinity;
     // A suspended tab, a first frame or a new level has no useful sample.
     if(!(interval>0 && interval<250)) {
       this.slice=maxSlice;
@@ -48,6 +49,12 @@ export class FrameBudget {
     const slack=this.active ? this.start+target-1-this.submit-now : maxSlice;
     const allowance=Math.max(required,Math.min(this.slice,slack));
     this.deadline=Math.min(this.active ? this.deadline : Infinity,now+allowance);
+    // After repeated late frames the renderer can reserve the entire
+    // allowance. Keep a small slice for the current district only. Cleanup
+    // shares its start time, and a second update cannot renew it.
+    const minimum=this.active && this.slice<.75 ? 1 : 0;
+    this.requiredDeadline=Math.min(this.active ? this.requiredDeadline : Infinity,
+      now+Math.max(minimum,allowance));
   }
 
   get predict() {

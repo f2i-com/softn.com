@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {cellPath,Game,validateProject,type GameHooks,type GameNode} from '@softn/game';
+import {cellPath,Game,GameScene,validateProject,type GameHooks,type GameNode} from '@softn/game';
 import type {BufferGeometry,Points,ShaderMaterial} from 'three';
 import {cloudPost} from '../../../examples/game-studio/Cloud-Post';
 import {gameFiles} from '../src/bundle';
@@ -78,6 +78,41 @@ describe('Cloud Post',()=>{
       expect(game.objects.has('Palace-23')).toBe(true);
       expect(game.objects.get('Ship-Canvas')).toBe(airship);
     }finally{game.dispose();}
+  });
+
+  it('finishes the exported districts under sustained load without losing the last apron',async()=>{
+    const files:Record<string,string>=gameFiles(cloudPost());
+    const scene=validateProject(JSON.parse(files['scene.json']));
+    const game=new GameScene(scene,undefined,true,async path=>JSON.parse(files[path]),true);
+    const budget=game.frameBudget!;
+    let time=0;
+    const clock=vi.spyOn(performance,'now').mockImplementation(()=>time+=.2);
+    try {
+      await game.worldReady();
+      const start=game.camera.position.x;
+      let waiting=0;
+      // Simulate 25 Hz with a 27 ms submission. After the initial pressure
+      // samples, travel at 16 units/s and let the final district settle.
+      for(let i=0;i<500;i++){
+        time=i*40;
+        budget.begin(time,40);
+        time+=4;
+        const distance=Math.min(168,Math.max(0,i-4)*.64);
+        game.camera.position.x=start+distance;
+        game.updateWorld();
+        await Promise.resolve();
+        budget.finish(i*40+6,i*40+33);
+        if(game.worldStats.pending)waiting++;
+        else if(distance===168)break;
+      }
+      expect(waiting).toBeLessThan(200);
+      expect(game.worldStats).toMatchObject({loaded:14,objects:210,errors:0,pending:0});
+      expect(game.objects.has('Palace-23')).toBe(true);
+      expect(game.objects.has('Palace-1')).toBe(false);
+    }finally{
+      clock.mockRestore();
+      game.dispose();
+    }
   });
 
   it('skips distant spray and resumes its original clock when the view widens',async()=>{

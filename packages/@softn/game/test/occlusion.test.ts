@@ -95,6 +95,56 @@ describe('conservative camera occlusion',()=>{
     game.dispose();
   });
 
+  it.each([false,true])('hands only batched tests to a capable main view and clears the planes (ortho %s)',ortho=>{
+    const game=new GameScene({...createProject(),sun:0,occlusionCulling:true,instancing:true,
+      camera:{position:[0,0,0],target:[0,0,-12],...(ortho?{orthoHeight:8}:{})},
+      nodes:[wall(),makeNode('cone','loose',{position:[0,0,-12]}),...Array.from({length:6},(_,i)=>makeNode('sphere','ball'+i,{position:[0,0,-12-i]}))],
+    },undefined,true);
+    const {scene,camera}=game;
+    let planes:Float32Array|undefined;
+    const renderer={softnBackend:'webgpu',softnWallCulling:true,render(){
+      planes=scene.userData.softnOccluders;
+    }};
+    const draw=()=>renderGameFrame(renderer as unknown as THREE.WebGLRenderer,scene,camera);
+    try {
+      draw();
+      expect(game.instanceStats.instances).toBe(6);
+      expect(game.worldStats.occluded).toBe(1);
+      expect(scene.userData.softnOccluders).toBeUndefined();
+      expect(planes).toBeInstanceOf(Float32Array);
+      expect(planes!.length).toBe(40);
+      expect(Array.from(planes!.slice(0,2))).toEqual([1,Number(ortho)]);
+      expect(planes![2]).toBeGreaterThan(0);
+      expect(planes![4]).toBe(4);
+      const saved=planes!.slice();
+      draw();
+      expect(planes).toEqual(saved);
+      const screen=game.objects.get('wall')! as Mesh;
+      screen.position.x=.1;
+      draw();
+      expect(planes).not.toEqual(saved);
+      screen.material.transparent=true;
+      draw();
+      expect(planes).toBeUndefined();
+      expect(game.worldStats.occluded).toBe(0);
+      screen.material.transparent=false;
+      for(const skip of ['webgl2','legacy','optOut']) {
+        renderer.softnBackend=skip==='webgl2'?'webgl2':'webgpu';
+        renderer.softnWallCulling=skip!=='legacy';
+        scene.userData.softnGPUCulling=skip!=='optOut';
+        draw();
+        expect(planes).toBeUndefined();
+        expect(game.worldStats.occluded).toBe(7);
+        expect(game.instanceStats.instances).toBe(0);
+      }
+      scene.userData.softnGPUCulling=true;
+      renderer.render=()=>{throw new Error('abort');};
+      expect(draw).toThrow('abort');
+      expect(scene.userData.softnOccluders).toBeUndefined();
+      expect(scene.children).toContain(game.objects.get('ball0'));
+    }finally{game.dispose();}
+  });
+
   it('swaps only the draw list, restores object identities and rechecks moving cameras and walls',()=>{
     const {scene,camera,get,culler,draw}=setup([
       wall(),cube(),makeNode('sphere','ball',{position:[0,1.2,-13]}),

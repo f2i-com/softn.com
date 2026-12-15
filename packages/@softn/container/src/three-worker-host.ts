@@ -1020,6 +1020,18 @@ export class ThreeWorkerHost {
               const maxAllowed = Math.min(MAX_INSTANCED_MESH_CAP, inst.instanceMatrix.count);
               inst.count = Math.max(0, Math.min(maxAllowed, Math.floor(op[2])));
             }
+            if (previousCount !== inst.count || op[3] || op[5] === true) {
+              inst.boundingBox = null;
+              // The WebGPU main view can test the instances directly. Three
+              // rebuilds a null aggregate on demand for raycasts, secondary
+              // views and batches that still need CPU frustum culling.
+              if (entry.gpu && inst.instanceMatrix.count >= 4) {
+                inst.boundingSphere = null;
+              } else {
+                try { inst.computeBoundingSphere(); }
+                catch { /* ignore degenerate instance matrices */ }
+              }
+            }
             const hadColor = Boolean(inst.instanceColor);
             if (Array.isArray(op[4])) {
               applyInstanceSpans(inst.instanceColor!, op[4], f32!);
@@ -1046,14 +1058,6 @@ export class ThreeWorkerHost {
               } else {
                 inst.material.needsUpdate = true;
               }
-            }
-            try {
-              if (previousCount !== inst.count || op[3] || op[5] === true) {
-                inst.boundingBox = null;
-                inst.computeBoundingSphere();
-              }
-            } catch {
-              // ignore degenerate instance matrices
             }
             break;
           }
@@ -1094,7 +1098,11 @@ export class ThreeWorkerHost {
             const cam = entry.objects.get(camId) as import('three').Camera | undefined;
             if (sc && cam) {
               entry.lastRender = { sceneId: scId, cameraId: camId };
-              this.draw(entry, sc, cam);
+              const offset=op[3], length=op[4];
+              const walls=entry.gpu && f32 && Number.isInteger(offset) && offset>=0 &&
+                Number.isInteger(length) && length>=40 && length<=436 && offset+length<=f32.length
+                ? f32.subarray(offset,offset+length) : undefined;
+              this.draw(entry, sc, cam, walls);
               entry.dirty = true;
             }
             break;
@@ -1115,12 +1123,12 @@ export class ThreeWorkerHost {
       bytes => this.trackResourceBytes(entry,'studio-sky',bytes));
   }
 
-  private draw(entry: NativeThreeRendererEntry, scene: import('three').Scene, camera: import('three').Camera) {
+  private draw(entry: NativeThreeRendererEntry, scene: import('three').Scene, camera: import('three').Camera, walls?:Float32Array) {
     if(entry.gpu) {
       let reason:string|undefined;
       try {
         scene.userData.softnHasCloth=!!entry.cloth?.size;
-        reason=entry.gpu.render(scene,camera,(key,bytes)=>this.trackResourceBytes(entry,key,bytes));
+        reason=entry.gpu.render(scene,camera,(key,bytes)=>this.trackResourceBytes(entry,key,bytes),walls);
         if(!reason)return;
       } catch(error) {
         console.warn('SoftN WebGPU draw failed',error);

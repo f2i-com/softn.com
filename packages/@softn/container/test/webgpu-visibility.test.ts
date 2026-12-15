@@ -37,7 +37,7 @@ function setup(warmVisibility?:()=>Promise<GPUComputePipeline>){
   const state={currentPass:pass as unknown as GPURenderPassEncoder,currentSets:{attributes}};
   const visibility=new WebGPUVisibility(T as unknown as typeof import('three/webgpu'),
     {backend} as unknown as WebGPURenderer,device as unknown as GPUDevice,warmVisibility);
-  const begin=()=>visibility.begin(scene,camera,reserve);
+  const begin=(walls?:Float32Array)=>visibility.begin(scene,camera,reserve,walls);
   const issue=(indexed=true)=>visibility.draw(draw,params,streams,indexed,state);
   return {visibility,begin,issue,draw,params,mesh,material,scene,camera,streams,backend,
     reserve,device,compute,encoder,pass,attributes,buffers};
@@ -96,13 +96,62 @@ describe('GPU visibility pass',()=>{
     params.instanceCount=32;
     for(let i=1;i<128;i++)expect(issue()).toBe(true);
     visibility.finish(draw.context);
-    expect(compute.dispatchWorkgroups).toHaveBeenCalledExactlyOnceWith(191);
-    expect(visibility.stats).toMatchObject({instances:8160,batches:128,reused:0,workgroups:191});
+    expect(compute.dispatchWorkgroups).toHaveBeenCalledExactlyOnceWith(128);
+    expect(visibility.stats).toMatchObject({instances:8160,batches:128,reused:0,workgroups:128});
     const view=device.queue.writeBuffer.mock.calls[0];
-    expect(view[4]).toBe(24+191);
-    const jobs=new Uint32Array(view[2].buffer,96,191);
-    expect(jobs.slice(0,64)).toEqual(Uint32Array.from({length:64},(_,i)=>i*64*256));
-    expect(jobs.slice(64)).toEqual(Uint32Array.from({length:127},(_,i)=>i+1));
+    // 256 jobs for the large draw and two per small draw. Two unused
+    // jobs in the last workgroup must not replay stale slots.
+    expect(view[4]).toBe(28+510);
+    expect(view[2][27]).toBe(510);
+    const jobs=new Uint32Array(view[2].buffer,112,510);
+    expect(jobs.slice(0,256)).toEqual(Uint32Array.from({length:256},(_,i)=>i*16*256));
+    expect(jobs.slice(256)).toEqual(Uint32Array.from({length:254},(_,i)=>(i%2)*16*256+(i>>1)+1));
+    visibility.dispose();
+  });
+
+  it('packs small batches and invalidates cached draws for changed or removed wall planes',async()=>{
+    const {visibility,begin,issue,draw,params,device,compute,mesh,camera}=setup();
+    const walls=new Float32Array(40);
+    walls.set([1,1,.002,0,4,2,2,.0001, 1,0,0,2, -1,0,0,2, 0,1,0,2, 0,-1,0,2]);
+    params.instanceCount=4;
+    mesh.count=4;
+    begin(walls);
+    expect(visibility.projectInstances(mesh,camera)).toBe(false);
+    expect(issue()).toBe(false);
+    await Promise.resolve();
+    expect(visibility.projectInstances(mesh,camera)).toBe(true);
+    expect(visibility.projectInstances(mesh,new T.PerspectiveCamera())).toBe(false);
+    const finish=()=>{
+      for(const count of [4,5,16,9]) {
+        params.instanceCount=count;
+        expect(issue()).toBe(true);
+      }
+      const commands=visibility.finish(draw.context);
+      visibility.end();
+      return commands;
+    };
+    expect(finish()).toBeDefined();
+    expect(visibility.stats).toMatchObject({workgroups:1,instances:34,occluders:1});
+    const [,,view,,size]=device.queue.writeBuffer.mock.calls[0];
+    expect(view[24]).toBe(1);
+    expect(view[27]).toBe(4);
+    expect(view.slice(size-36,size)).toEqual(walls.slice(4));
+    begin(walls.slice());
+    expect(finish()).toBeUndefined();
+    walls[11]=.5;
+    begin(walls);
+    expect(finish()).toBeDefined();
+    begin();
+    expect(finish()).toBeDefined();
+    expect(view[24]).toBe(0);
+    expect(visibility.stats.occluders).toBeUndefined();
+    for(const [offset,value] of [[0,13],[0,0],[1,2],[2,0],[4,9],[4,3.5],[6,Infinity],[8,NaN]]){
+      const invalid=walls.slice();
+      invalid[offset]=value;
+      begin(invalid);
+      expect(finish()).toBeUndefined();
+    }
+    expect(compute.dispatchWorkgroups).toHaveBeenCalledTimes(3);
     visibility.dispose();
   });
 
@@ -244,12 +293,21 @@ describe('GPU visibility pass',()=>{
     draw.material=new T.MeshStandardMaterial();
     expect(issue()).toBe(false);
     draw.material=material;
-    params.instanceCount=31;
+    params.instanceCount=3;
     expect(issue()).toBe(false);
     params.instanceCount=64;
     material.transparent=true;
     expect(issue()).toBe(false);
     material.transparent=false;
+    material.depthFunc=T.AlwaysDepth;
+    expect(issue()).toBe(false);
+    material.depthFunc=T.LessEqualDepth;
+    material.stencilWrite=true;
+    expect(issue()).toBe(false);
+    material.stencilWrite=false;
+    material.polygonOffset=true;
+    expect(issue()).toBe(false);
+    material.polygonOffset=false;
     mesh.frustumCulled=false;
     expect(issue()).toBe(false);
     mesh.frustumCulled=true;

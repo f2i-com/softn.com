@@ -310,6 +310,90 @@ describe('archive return cache',()=>{
 });
 
 describe('world cells',()=>{
+  it('serves short cells while the nearest large cell builds under sustained pressure',async()=>{
+    const nodes=Array.from({length:96},(_,i)=>makeNode('box','large-'+i,{position:[110,0,0]}));
+    for(let i=0;i<3;i++)nodes.push(makeNode('box','small-'+i,{position:[100,0,(i-1)*10]}));
+    const {scene,assets}=archiveScene({...createProject(),camera,nodes,streaming:{cellSize:10,radius:1}});
+    const read=vi.fn(async(path:string)=>JSON.parse(assets[path]));
+    const game=new GameScene(scene,undefined,true,read,true);
+    const budget=game.frameBudget!;
+    let time=0;
+    const clock=vi.spyOn(performance,'now').mockImplementation(()=>time+=.2);
+    try {
+      // A 27 ms submit leaves no normal streaming slack. Before the move
+      // allow several late frames for the adaptive allowance to reach 0.35.
+      for(let i=0;i<52;i++) {
+        const before=game.worldStats.loaded,reads=read.mock.calls.length;
+        time=i*40;
+        budget.begin(time,40);
+        time+=4;
+        if(i===4)game.camera.position.x=110;
+        game.updateWorld();
+        await Promise.resolve();
+        budget.finish(i*40+6,i*40+33);
+        expect(read.mock.calls.length-reads).toBeLessThanOrEqual(1);
+        expect(game.worldStats.loaded-before).toBeLessThanOrEqual(1);
+        // Newly published objects must always form whole cells.
+        expect(game.objects.size).toBe(game.worldStats.loaded+(game.objects.has('large-0')?95:0));
+        if(i===14) {
+          expect(game.objects.size).toBeGreaterThan(0);
+          expect(game.objects.has('large-0')).toBe(false);
+        }
+      }
+      expect(read.mock.calls[0][0]).toBe('world/11_0.json');
+      expect(game.worldStats).toMatchObject({loaded:4,objects:99,pending:0,errors:0});
+    } finally {
+      clock.mockRestore();
+      game.dispose();
+    }
+  });
+
+  it('cancels a dense required build on reversal and drains a later request without more frames',async()=>{
+    const {scene,assets}=skyline(96);
+    const game=new GameScene({...scene,instancing:false},undefined,true,async path=>JSON.parse(assets[path]),true);
+    const clock=vi.spyOn(performance,'now').mockReturnValue(0);
+    const material=vi.spyOn(THREE.MeshStandardMaterial.prototype,'dispose');
+    try {
+      game.camera.position.x=10;
+      game.updateWorld();
+      await Promise.resolve();
+      game.updateWorld();
+      expect(game.objects.size).toBe(0);
+      game.camera.position.x=-40;
+      game.updateWorld();
+      expect(game.worldStats).toMatchObject({loaded:0,unloading:32,pending:0});
+      game.camera.position.x=10;
+      game.updateWorld();
+      await game.worldReady();
+      expect(game.worldStats).toMatchObject({loaded:1,objects:96,pending:0});
+      game.dispose();
+      expect(material).toHaveBeenCalledTimes(128);
+    } finally {
+      material.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it('isolates a malformed archive payload while scheduling adjacent required cells',async()=>{
+    const {scene,assets}=skyline(1,[-1,0,1]);
+    assets['world/2_-1.json']='null';
+    serveArchive(assets);
+    const error=vi.spyOn(console,'error').mockImplementation(()=>{});
+    const game=new GameScene(scene,undefined,true,undefined,true);
+    try {
+      game.camera.position.x=10;
+      for(let i=0;i<12;i++) {
+        game.updateWorld();
+        await new Promise(done=>setTimeout(done,0));
+      }
+      expect(game.worldStats).toMatchObject({loaded:2,objects:2,pending:0,errors:1});
+    } finally {
+      game.dispose();
+      error.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('isolates staged and live cells from reuse of a custom loader result',async()=>{
     const {scene,assets}=skyline(1);
     scene.nodes.push(makeNode('box','resident',{resident:true}));

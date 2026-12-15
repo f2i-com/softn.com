@@ -106,7 +106,7 @@ export class StudioGPU {
     if(this.healthy)void this.uploads.stage(geometry);
   }
 
-  render(scene:Scene,camera:Camera,reserve:Reserve):string|undefined {
+  render(scene:Scene,camera:Camera,reserve:Reserve,walls?:Float32Array):string|undefined {
     if(!this.healthy)return 'WebGPU device unavailable';
     this.reserve=reserve;
     const lens=scene.userData.softnLens;
@@ -131,7 +131,7 @@ export class StudioGPU {
         }
       }
       this.views.capture(this.renderer,scene,camera);
-      this.culling.begin(scene,camera,reserve);
+      this.culling.begin(scene,camera,reserve,walls);
       const composite=lens || scene.userData.softnBloom || scene.userData.softnOcclusion;
       if(composite) {
         this.post??=new WebGPUPost(this.kit,this.device,this.context,this.shaders);

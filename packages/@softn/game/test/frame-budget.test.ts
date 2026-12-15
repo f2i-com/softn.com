@@ -59,6 +59,25 @@ describe('adaptive scene work',()=>{
     expect(b.deadline).toBeCloseTo(42.35);
   });
 
+  it('limits sustained-load relief to required cell work and shares it across updates',()=>{
+    const b=new FrameBudget();
+    for(let t=0;t<120;t+=40) {
+      b.begin(t,40);
+      b.finish(t+4,t+31);
+    }
+    b.begin(120,40);
+    b.openWorld(124);
+    expect(b.deadline).toBe(124);
+    expect(b.requiredDeadline).toBe(125);
+    b.openWorld(127);
+    expect(b.requiredDeadline).toBe(125);
+    b.finish(128,140);
+    b.begin(1000,880);
+    b.openWorld(1002);
+    expect(b.requiredDeadline).toBe(b.deadline);
+    expect(b.deadline).toBe(1004);
+  });
+
   it('accepts only boolean overrides',()=>{
     for(const key of ['adaptiveBudget','asyncPhysics']){
       expect(()=>validateProject({...createProject(),[key]:'auto'})).toThrow();

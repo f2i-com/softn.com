@@ -14,7 +14,7 @@ export interface FrameTiming extends InstanceStats {
   renderer:'webgpu'|'webgl2';
   fallback?:string;
   /** Most recent WebGPU visibility sample. Counts inputs, without GPU readback. */
-  visibility?:{instances:number;batches:number;reused?:number;workgroups?:number};
+  visibility?:{instances:number;batches:number;reused?:number;workgroups?:number;occluders?:number};
   /** Lifetime WebGPU hits on this device, sampled periodically by the worker. */
   shaderCache?:{warmPipelines:number;moduleHits:number;readyPipelines:number};
   /** Adaptive scene work allowance in milliseconds. Omitted with fixed scheduling. */

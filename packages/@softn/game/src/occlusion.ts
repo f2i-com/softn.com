@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { InstanceBatches } from './instancing';
 import { primitiveSource } from './primitive-source';
 import type { GameNode, GameProject } from './project';
 
@@ -72,6 +73,22 @@ class Silhouette {
     return true;
   }
 
+  // One header and up to eight inward planes in camera space. Keep the
+  // layout in sync with the Wall uniform in webgpu-visibility.ts.
+  write(out:Float32Array,offset:number) {
+    out[offset++]=this.count;
+    out[offset++]=this.far;
+    out[offset++]=this.depth;
+    out[offset++]=this.uncertainty;
+    for(let i=0;i<this.count;i++) {
+      const {normal,constant}=this.planes[i];
+      out[offset++]=normal.x;
+      out[offset++]=normal.y;
+      out[offset++]=normal.z;
+      out[offset++]=constant;
+    }
+  }
+
   hides(center:THREE.Vector3,radius:number,near:number,depth:number) {
     // Require strict separation in view space AND over a full 16-bit
     // depth-buffer interval. A far-away coplanar tie can depend on order.
@@ -131,7 +148,7 @@ class Member {
   area=0;
   score=0;
 
-  constructor(readonly object:Mesh,readonly box:boolean,readonly streamed:boolean) {
+  constructor(readonly object:Mesh,readonly box:boolean,readonly streamed:boolean,readonly grouped:boolean) {
     const g=this.geometry=object.geometry;
     this.position=g.attributes.position as THREE.BufferAttribute;
     this.index=g.index;
@@ -232,7 +249,10 @@ export class OcclusionCuller {
   private wallCount=0;
   private version=0;
 
-  constructor(project:GameProject,objects:Map<string,THREE.Object3D>) {
+  private packet?:Float32Array;
+  private packetVersion=0;
+
+  constructor(project:GameProject,objects:Map<string,THREE.Object3D>,private batches?:InstanceBatches) {
     this.add(project.nodes,objects);
   }
 
@@ -248,7 +268,7 @@ export class OcclusionCuller {
         primitiveSource(o.geometry).unchanged();
       if(box) this.boxes++;
       if(streamed)this.streamed++;
-      this.members.set(o,new Member(o,box,streamed));
+      this.members.set(o,new Member(o,box,streamed,!!this.batches?.has(o)));
       this.registered.set(node.id,o);
     }
   }
@@ -402,7 +422,19 @@ export class OcclusionCuller {
     }
   }
 
-  begin(scene:THREE.Scene,camera:THREE.Camera,shadows=true) {
+  private encodeWalls(parallel:boolean,separation:number) {
+    if(this.packet && this.packetVersion===this.version)return this.packet;
+    const size=4+36*this.wallCount;
+    if(this.packet?.length!==size)this.packet=new Float32Array(size);
+    this.packet[0]=this.wallCount;
+    this.packet[1]=parallel ? 1 : 0;
+    this.packet[2]=separation;
+    for(let i=0;i<this.wallCount;i++)this.walls[i].write(this.packet,4+i*36);
+    this.packetVersion=this.version;
+    return this.packet;
+  }
+
+  begin(scene:THREE.Scene,camera:THREE.Camera,shadows=true,gpu=false) {
     const children=scene.children;
     this.stats.occluders=this.stats.occluded=0;
     if((!this.streamed && (!this.boxes || this.members.size<2)) || scene.overrideMaterial || !scene.visible || scene.parent ||
@@ -436,7 +468,11 @@ export class OcclusionCuller {
     eligible.length=ranked.length=0;
     for(const child of children) {
       const m=this.members.get(child);
-      if(!m || child.parent!==scene || !m.prepare(camera)) continue;
+      // Keep the coarse streamed-cell rejection before LOD and uploads.
+      // Resident non-box groups need no CPU projection in the GPU pass.
+      // A member that leaves its batch still draws normally through Three.
+      if(!m || (gpu && m.grouped && !m.streamed && !m.box) ||
+         child.parent!==scene || !m.prepare(camera)) continue;
       const {x,y,z}=m.world,r=m.radius;
       const inv=affine ? 1 : 1/(e[3]*x+e[7]*y+e[11]*z+e[15]);
       const d=-(zx*x+zy*y+zz*z+zt)*inv;
@@ -463,13 +499,14 @@ export class OcclusionCuller {
         m.score=m.area/(parallel ? 1 : d*d);
         ranked.push(m);
       }
-      eligible.push(m);
+      if(!gpu || !m.grouped)eligible.push(m);
     }
     const offscreen=culled.size;
     // Keep equal scores in scene order.
     ranked.sort(byScore);
     const columnScale=fx*(columns/2),columnOffset=(1+ox)*(columns/2);
     this.projectWalls(camera,parallel,eye,columnScale,columnOffset);
+    if(gpu && this.wallCount)scene.userData.softnOccluders=this.encodeWalls(parallel,separation);
     const indexed=this.stats.occluders>=minIndexedWalls;
     if(this.stats.occluders) for(const m of eligible) {
       // Only sphere containment is cached. A changed material, new child,
@@ -510,6 +547,7 @@ export class OcclusionCuller {
 
   end(scene:THREE.Scene,children:THREE.Object3D[]) {
     scene.children=children;
+    if(this.packet)delete scene.userData.softnOccluders;
     this.culled.clear();
     this.list.length=this.ranked.length=this.eligible.length=0;
   }
