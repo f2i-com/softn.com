@@ -467,7 +467,7 @@
                 ],
                 [
                   "Animate a scene or design a .NET form",
-                  "Flash Studio or MQVB under Visual designers in Builder"
+                  "Flash Studio or .NET Visual Studio under Visual designers in Builder"
                 ],
                 [
                   "Write the behaviour yourself",
@@ -1221,7 +1221,7 @@
       "id": "builder",
       "slug": "builder",
       "title": "SoftN Builder",
-      "summary": "Build an app or a game, preview it and export a portable file. Use Game Studio for 3D scenes, Flash Studio for animation and MQVB for .NET forms.",
+      "summary": "Build an app or a game, preview it and export a portable file. Use Game Studio for 3D scenes, Flash Studio for animation and .NET Visual Studio for Windows forms.",
       "kind": "guide",
       "audience": [
         "app creators",
@@ -1230,7 +1230,7 @@
       "groupId": "create",
       "seo": {
         "title": "SoftN Builder | SoftN Docs",
-        "description": "Create web and classic apps in SoftN Builder. Try Flash Studio or MQVB, add a SQLite backend and export an editable .softn file."
+        "description": "Create web and classic apps in SoftN Builder. Try Flash Studio or .NET Visual Studio, add a SQLite backend and export an editable .softn file."
       },
       "updatedAt": "2026-12-14",
       "sourceIds": [
@@ -1341,7 +1341,7 @@
                   "description": "Choose ActionScript 3 or ActionScript 2. Edit the timeline and add a script with Actions (F9). The app includes a compiled SWF movie. Its editable project is `app/source/movie.zfla`."
                 },
                 {
-                  "term": "MQVB",
+                  "term": ".NET Visual Studio",
                   "description": "Choose C# or VB.NET. Arrange controls on a form and edit their event handlers. The app includes a compiled .NET executable. Its editable project is `app/source/project.mqvb`."
                 }
               ]
@@ -1355,7 +1355,7 @@
                 },
                 {
                   "title": "Continue in Agent",
-                  "text": "Choose Send to Agent, then Open in Agent. In Agent, choose Open Flash Studio or Open MQVB. After editing, choose Apply changes to update the Agent project."
+                  "text": "Choose Send to Agent, then Open in Agent. In Agent, choose Open Flash Studio or Open .NET Visual Studio. After editing, choose Apply changes to update the Agent project."
                 },
                 {
                   "title": "Keep an editable copy",
@@ -1615,7 +1615,7 @@
                 },
                 {
                   "title": "Try an example",
-                  "text": "Choose Explore examples to browse without AI, or pick a web starter on the welcome screen. When installed, Visual designers lets you start a Flash Studio or MQVB project."
+                  "text": "Choose Explore examples to browse without AI, or pick a web starter on the welcome screen. When installed, Visual designers lets you start a Flash Studio or .NET Visual Studio project."
                 },
                 {
                   "title": "Connect a model",
@@ -2071,7 +2071,7 @@
             },
             {
               "type": "paragraph",
-              "text": "In Cloud Post, hold D to fly towards a dock and press Space over the gold seal. Enable World streaming under Scene settings → Environment to load nearby scenery. Incremental activation starts play once a scenery cell is ready and fills in the rest over several frames. Turn it off to wait for the whole starting area. Predictive cache prepares approaching models and keeps scenery ready for the return trip. ZIPP prepares large static polygon meshes in short steps before attaching a cell. With Automatic LOD, GPU instancing and GPU visibility culling enabled, WebGPU picks the detail level for each eligible sphere, cone and cylinder. F3 shows how many instances use GPU LOD. The high, medium and low counts cover CPU selections. Cloud Post also skips fountain spray outside the camera view and resumes it as you fly back. Press F3 to see loaded cells and cache hits, then press R after the last delivery to watch the starting cells return. Incremental unloading removes departing scenery immediately and spreads mesh cleanup across frames, including when you turn away from a large area being prepared ahead of you. F3 reports peak queue sizes for cleanup and mesh simplification. WebGPU can reuse buffers for matching batches of scenery. Watch the reuse count on the return trip. Mark objects that scripts need throughout the game as Always loaded. WebGPU uploads upcoming mesh buffers in the background. GPU visibility culling lets WebGPU test batches of four or more instances. Turn on Occlusion culling as well to check whether an opaque wall completely hides an object. Unchanged batches can reuse visibility results. F3 shows the number of instances tested, walls, workgroups and cached batches. The separate hidden count covers CPU checks only. The player can also reuse eligible glTF models across sessions in the same browser. Re-export older games to include the streaming changes."
+              "text": "In Cloud Post, hold D to fly towards a dock and press Space over the gold seal. Enable World streaming under Scene settings → Environment to load nearby scenery. Incremental activation starts play once a scenery cell is ready and fills in the rest over several frames. Turn it off to wait for the whole starting area. Predictive cache prepares approaching models and keeps scenery ready for the return trip. ZIPP reads large scenery files in short steps and prepares meshes and visibility data before adding a complete cell. Turning away cancels unfinished work. With Automatic LOD, GPU instancing and GPU visibility culling enabled, WebGPU picks the detail level for each eligible sphere, cone and cylinder. F3 shows how many instances use GPU LOD. The high, medium and low counts cover CPU selections. Cloud Post also skips fountain spray outside the camera view and resumes it as you fly back. Press F3 to see loaded cells and cache hits, then press R after the last delivery to watch the starting cells return. Incremental unloading removes departing scenery immediately and spreads mesh cleanup across frames, including when you turn away from a large area being prepared ahead of you. F3 reports peak queue sizes for cleanup and mesh simplification. WebGPU can reuse buffers for matching batches of scenery. Watch the reuse count on the return trip. Mark objects that scripts need throughout the game as Always loaded. WebGPU uploads upcoming mesh buffers in the background. GPU visibility culling lets WebGPU test batches of four or more instances. Turn on Occlusion culling as well to check whether an opaque wall completely hides an object. Unchanged batches can reuse visibility results. F3 shows the number of instances tested, walls, workgroups and cached batches. The separate hidden count covers CPU checks only. The player can also reuse eligible glTF models across sessions in the same browser. Re-export older games to include the streaming changes."
             },
             {
               "type": "paragraph",
@@ -2506,7 +2506,7 @@
             },
             {
               "type": "paragraph",
-              "text": "When the editor packs are installed, go to Builder → New → Visual designers or start on the Agent dashboard. Flash Studio supports ActionScript 3 and 2. MQVB builds single-executable WinForms apps in C# or VB.NET. Changes save as local browser drafts. Choose Run to compile and open a copy in the universal player, or Send to Agent to continue editing there. Apply changes updates source and executable together as one undo step."
+              "text": "When the editor packs are installed, go to Builder → New → Visual designers or start on the Agent dashboard. Flash Studio supports ActionScript 3 and 2. .NET Visual Studio builds single-executable WinForms apps in C# or VB.NET. Changes save as local browser drafts. Choose Run to compile and open a copy in the universal player, or Send to Agent to continue editing there. Apply changes updates source and executable together as one undo step."
             },
             {
               "type": "paragraph",

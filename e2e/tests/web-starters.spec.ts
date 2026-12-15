@@ -6,6 +6,38 @@ import { clickIn, keepShadowRoots, openBundle, seeIn, textIn } from '../helpers/
 import { cachedWasm, fullEngine, liteEngine, requestedWasm } from '../helpers/engines';
 import { BUILDER_EXPORT_DIALOG } from '../helpers/editors';
 
+for (const [width, height] of [[1440, 1000], [390, 760], [568, 320]]) {
+  test(`Builder keeps the create dialog steady across project types at ${width}×${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto('/builder/');
+    if (width < 800) await page.getByRole('button', { name: 'More project actions' }).click();
+    await page.getByRole('button', { name: 'New', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: /^Create a new (app|game)$/ });
+    await expect(dialog.getByRole('radio', { name: 'Web starter' })).toBeFocused();
+    await page.evaluate(() => document.fonts.ready);
+    const frame = () => dialog.evaluate(el => {
+      const { top, height } = el.getBoundingClientRect();
+      return [top, height, el.querySelector('footer')!.getBoundingClientRect().top];
+    });
+    const initial = await frame();
+    await expect(dialog).toBeInViewport({ ratio: 1 });
+    for (const name of ['Web layout', 'Classic SoftN', 'Game Studio', 'Web starter']) {
+      await page.keyboard.press('ArrowRight');
+      await expect(dialog.getByRole('radio', { name, exact: true })).toBeChecked();
+      expect(await frame()).toEqual(initial);
+    }
+    // Adding more fields and scrolling to them must leave both actions in reach.
+    await dialog.getByRole('button', { name: 'React', exact: true }).click();
+    await dialog.getByText('Description and theme').click();
+    await dialog.getByRole('textbox', { name: /Description/ }).fill('New project');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole('button', { name: 'Create app' })).toBeInViewport({ ratio: 1 });
+    expect(await frame()).toEqual(initial);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  });
+}
+
 async function increment(page: Page, from: number, step = 1) {
   const value = () => textIn(page, '#value');
   await expect.poll(value, { timeout: 60_000 }).toBe(String(from));

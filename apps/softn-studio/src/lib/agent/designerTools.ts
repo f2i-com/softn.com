@@ -11,7 +11,7 @@ import type { AgentToolCall } from './types';
 const inspected = new WeakMap<ToolContext['seen'], Map<string, VFSFile>>();
 export function inspectDesigner(files: Map<string, VFSFile>, ctx: ToolContext, offset = 0) {
   const project = designerProject(files);
-  if (!project) throw new Error('There is no editable Flash Studio or MQVB project here. A binary-only export does not contain source.');
+  if (!project) throw new Error('There is no editable Flash Studio or .NET Visual Studio project here. A binary-only export does not contain source.');
   const {editor, language, name, source} = project;
   if (!Number.isSafeInteger(offset) || offset < 0 || offset >= source.length) throw new Error('Invalid source offset.');
   const end = Math.min(offset + 14000, source.length);
@@ -57,7 +57,7 @@ export async function compileDesigner(call: AgentToolCall, files: Map<string,VFS
     const unread = existing.filter(([path, file]) => checkWrite(path, ctx.seen, file, 'replace')).map(([p]) => p);
     if (unread.length) throw new Error('Call read_file before replacing the starter files: ' + unread.join(', '));
     const editor = input.editor;
-    if (editor !== 'mqvb' && editor !== 'flash') throw new Error('Choose flash or mqvb.');
+    if (editor !== 'mqvb' && editor !== 'flash') throw new Error('Use "flash" for Flash Studio or "mqvb" for .NET Visual Studio.');
     const language = input.language ?? editors[editor].languages[0];
     if (!editors[editor].languages.some(l => l === language)) throw new Error('Choose ' + editors[editor].languages.join(' or ') + '.');
     const name = input.name ?? brief?.appName ?? 'My project';

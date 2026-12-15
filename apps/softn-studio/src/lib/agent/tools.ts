@@ -27,10 +27,10 @@ const gameBackend = { type: 'string', enum: ['js', 'ts'], description: 'Add a ZI
 export const AGENT_TOOLS: ToolSpec[] = [
   {
     name: 'create_designer_project',
-    description: 'Create and compile an editable Flash Studio movie or MQVB WinForms app using the installed editor. Start in an empty or untouched Web Container and read starter files first.',
+    description: 'Create and compile an editable Flash Studio movie or a WinForms app in .NET Visual Studio. Start in an empty or untouched Web Container and read starter files first.',
     inputSchema: { type: 'object', properties: {
-      editor: {type:'string',enum:['flash','mqvb'],description:'Visual designer.'},
-      language: {type:'string',enum:['as2','as3','csharp','vb'],description:'Flash uses as2/as3 and MQVB uses csharp/vb.'},
+      editor: {type:'string',enum:['flash','mqvb'],description:'Use flash for Flash Studio or mqvb for .NET Visual Studio.'},
+      language: {type:'string',enum:['as2','as3','csharp','vb'],description:'Flash Studio uses as2/as3 and .NET Visual Studio uses csharp/vb.'},
       name: str('Project name, up to 64 characters.'),
     }, required:['editor'] },
   },
@@ -47,7 +47,7 @@ export const AGENT_TOOLS: ToolSpec[] = [
   },
   {
     name: 'build_designer_project',
-    description: 'Compile the inspected Flash Studio or MQVB project and update its executable. Returns diagnostics on failure.',
+    description: 'Compile the inspected Flash Studio or .NET Visual Studio project and update its executable. Returns diagnostics on failure.',
     inputSchema:{type:'object',properties:{},required:[]},
   },
   {
@@ -332,7 +332,7 @@ export function agentToolsForMode(mode: AgentAppMode = 'legacy-ui'): ToolSpec[] 
         inputSchema: {
           ...t.inputSchema, properties: {
             ...t.inputSchema.properties,
-            preparePlayer: bool('If asked to run a game, Flash Studio or MQVB app, set true to prepare it for the universal player. The person opens the link in chat.'),
+            preparePlayer: bool('If asked to run a game, a Flash Studio movie or a .NET Visual Studio app, set true to prepare it for the universal player. The person opens the link in chat.'),
           },
         },
       };

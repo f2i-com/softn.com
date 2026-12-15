@@ -67,7 +67,7 @@ describe('Agent visual designers', () => {
     await act(async () => root.render(<Dashboard onNewProject={() => {}} onImportProject={onImport}
       onCreateStarter={async () => {}} />));
     expect(button('New Flash Studio ActionScript 3')).toBeNull();
-    const launch = button('New MQVB VB.NET')!;
+    const launch = button('New .NET Visual Studio VB.NET')!;
     launch.focus();
     act(() => launch.click());
     launch.blur();
@@ -86,7 +86,7 @@ describe('Agent visual designers', () => {
   it('applies desktop changes to the source and executable in one undo step', async () => {
     const bytes = openProject('mqvb');
     await act(async () => root.render(<><DesignerHost /><TopBar /></>));
-    const launch = button('Open MQVB')!;
+    const launch = button('Open .NET Visual Studio')!;
     launch.focus();
     act(() => launch.click());
     launch.blur();

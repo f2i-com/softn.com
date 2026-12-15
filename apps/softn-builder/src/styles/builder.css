@@ -920,13 +920,28 @@ body {
 .bl-choice-detail code { font: 11.5px var(--mono); color: var(--coral); }
 .bl-create-overlay { z-index: 1200; }
 .bl-create { width: 36rem; }
-.bl-create form { display: flex; flex-direction: column; min-height: 0; }
+/* Keep the type selector and actions in place while panels change. The
+ * shared dialog max-height reserves the status bar and viewport insets. */
+.bl-create:has(.bl-create-types) { height: 48rem; }
+.bl-create form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 .bl-create-head, .bl-create-footer { display: flex; align-items: center; gap: 8px; }
 .bl-create-head { justify-content: space-between; padding: 14px 16px 14px 22px; border-bottom: 1px solid var(--line-soft); }
 .bl-create-head h2 { margin: 0; font-size: 1.375rem; }
-.bl-create-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-height: 0; padding: 18px 22px; overflow-y: auto; }
+.bl-create-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  flex: 1 1 auto;
+  gap: 18px;
+  min-height: 0;
+  padding: 18px 22px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
 .bl-create .sn-designers { border-top: 1px solid var(--line-soft); padding-top: 16px; }
 .bl-create .sn-designers > strong { font: 600 13px/1.4 var(--body); }
+.bl-create .sn-design-grid > div { grid-template-rows: auto 1fr auto; padding: 12px; }
+.bl-create .sn-design-grid button { padding-inline: 7px; }
 .bl-create .sn-draft button { max-width: 100%; overflow-wrap: anywhere; }
 .bl-create fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
 .bl-create-label { display: block; margin-bottom: 7px; padding: 0; font: 600 13px/1.4 var(--body); }
@@ -972,7 +987,6 @@ body {
 .bl-create-footer strong { color: var(--paper); font-weight: 600; }
 .bl-create-error { margin: 0; color: var(--coral); }
 @media (max-height: 740px) {
-  .bl-create-body:has(.bl-game-choices) { gap: 11px; padding-block: 12px; }
   .bl-game-choice :is(img,svg) { height: 4rem; }
 }
 @media (max-height: 480px) {

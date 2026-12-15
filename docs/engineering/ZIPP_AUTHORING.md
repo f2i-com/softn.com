@@ -1,23 +1,23 @@
-# Flash Studio and MQVB in SoftN
+# Flash Studio and .NET Visual Studio in SoftN
 
 ## Create and run an app
 
 1. Choose **Builder → New → Visual designers**, or choose a designer on the **Agent** dashboard. Only installed editors appear.
-2. Select ActionScript 3 or 2 for Flash Studio, or C# or VB.NET for MQVB. Edit the timeline or WinForms design. Changes save to **Designer drafts** in this browser on this site. Export a file for a portable backup.
+2. Select ActionScript 3 or 2 for Flash Studio, or C# or VB.NET for .NET Visual Studio. Edit the timeline or WinForms design. Changes save to **Designer drafts** in this browser on this site. Export a file for a portable backup.
 3. Choose **Run**, then **Open in universal player**. This opens a one-use local transfer in another tab. If browser storage is unavailable, export and open the file directly.
-4. Choose **Send to Agent** in Builder to open an editable copy. From an open project in Agent use **Open Flash Studio** or **Open MQVB**, then **Apply changes**. The source, manifest and executable change in a single undo step. A failed compile leaves the last working app in place.
+4. Choose **Send to Agent** in Builder to open an editable copy. From an open project in Agent use **Open Flash Studio** or **Open .NET Visual Studio**, then **Apply changes**. The source, manifest and executable change in a single undo step. A failed compile leaves the last working app in place.
 5. **Export .softn** includes source by default. Clear **Include source in export** for a playable copy without the designer document. This choice applies to the download. The transfer to Agent stays editable. A binary alone cannot restore the original source.
 
 | Designer | Editable file | Compiled output | Player |
 | --- | --- | --- | --- |
 | Flash Studio | `app/source/movie.zfla` | SWF | `zipp-flash` |
-| MQVB | `app/source/project.mqvb` | Managed PE executable | `zipp-dotnet` |
+| .NET Visual Studio | `app/source/project.mqvb` | Managed PE executable | `zipp-dotnet` |
 
-MQVB's SoftN target currently accepts one managed executable. Projects that require a ZIP of resources or multiple assemblies must use MQVB's standalone export. Runtime APIs are limited to those implemented by the corresponding pack. Neither the compiler nor the ZIPP runtime is copied into the app.
+.NET Visual Studio currently packages one managed executable. Projects that require a ZIP of resources or multiple assemblies must use MQVB's standalone export. Runtime APIs are limited to those implemented by the corresponding pack. Neither the compiler nor the ZIPP runtime is copied into the app.
 
 ## Agent tools
 
-Start with a new Web Container brief or import an editable bundle. An example request is “Make a VB.NET WinForms counter in MQVB. Rename the button to Increase total and prepare it for the universal player.”
+Start with a new Web Container brief or import an editable bundle. An example request is “Make a VB.NET WinForms counter in .NET Visual Studio. Rename the button to Increase total and prepare it for the universal player.”
 
 - `create_designer_project` takes `editor` (`flash` or `mqvb`), `language` (`as3`, `as2`, `csharp`, `vb`) and a name. Only empty or unchanged starter projects are eligible. Read each public starter file first.
 - `inspect_designer_project` returns the source, language and next offset for longer projects. Reinspect after changes.

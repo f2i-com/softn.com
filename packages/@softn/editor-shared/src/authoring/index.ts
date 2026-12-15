@@ -8,7 +8,7 @@ export type Snapshot = EditorProject & { source: string };
 export type Build = { snapshot: Snapshot; fileName: string; bytes: Uint8Array };
 export const editors = {
   flash: { label: 'Flash Studio', runtime: 'zipp-flash', source: 'app/source/movie.zfla', languages: ['as3', 'as2'] },
-  mqvb: { label: 'MQVB', runtime: 'zipp-dotnet', source: 'app/source/project.mqvb', languages: ['csharp', 'vb'] },
+  mqvb: { label: '.NET Visual Studio', runtime: 'zipp-dotnet', source: 'app/source/project.mqvb', languages: ['csharp', 'vb'] },
 } as const;
 export const languageLabels = { as3: 'ActionScript 3', as2: 'ActionScript 2', csharp: 'C#', vb: 'VB.NET' };
 export const protocol = 'softn-editor/1';

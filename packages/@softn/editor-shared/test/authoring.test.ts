@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest';
 import { openBundleArchive } from '@softn/bundle-format';
-import { editableProject, fromSource, packageBuild, retainedFiles, sourceLimit } from '../src/authoring';
+import { editableProject, editors, fromSource, packageBuild, retainedFiles, sourceLimit } from '../src/authoring';
 
 const source = JSON.stringify({ name: 'Title', asVersion: 3, scenes: [] });
 const snapshot = fromSource('flash', source);
@@ -18,7 +18,13 @@ it('distinguishes editable projects from player-only builds and unrelated source
   expect(editableProject(manifest(binary), path => binary.get(path))).toBeNull();
   expect(binary.get('app/movie.swf')).toEqual(build.bytes);
   expect(editableProject({applicationRuntime:{id:'zipp-android'}}, () => source)).toBeNull();
-  expect(fromSource('mqvb', '{"name":"App","language":"vb","forms":[]}').language).toBe('vb');
+});
+
+it('reopens existing .mqvb sources in .NET Visual Studio', () => {
+  expect(editors.mqvb.label).toBe('.NET Visual Studio');
+  const project = editableProject({ applicationRuntime: { id: 'zipp-dotnet' } }, path =>
+    path === 'app/source/project.mqvb' ? text('{"name":"App","language":"vb","forms":[]}') : undefined);
+  expect(project).toMatchObject({ editor: 'mqvb', language: 'vb', name: 'App' });
 });
 
 it('rebuilds a reopened project, keeping additional files and settings outside the compiler', async () => {

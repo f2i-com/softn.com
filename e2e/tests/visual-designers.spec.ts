@@ -4,7 +4,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { clickButtonIn, keepShadowRoots, seeIn, textIn } from '../helpers/container';
 
 // The combined site must include both visual designers and signed player packs.
-test.skip(process.env.SOFTN_E2E_EDITORS !== '1', 'Requires Flash Studio and MQVB with their ZIPP packs');
+test.skip(process.env.SOFTN_E2E_EDITORS !== '1', 'Requires Flash Studio and .NET Visual Studio with their ZIPP packs');
 
 const compileTimeout = 180_000;
 const script = 'trace("Edited in SoftN Builder");';
@@ -75,7 +75,7 @@ test('Builder restores a local draft and reopens editable files without dropping
 // compilers, commit source and executable together, and prepare the real player.
 for (const [editor, language, label] of [
   ['flash', 'as2', 'Flash Studio'],
-  ['mqvb', 'vb', 'MQVB'],
+  ['mqvb', 'vb', '.NET Visual Studio'],
 ]) {
   test(`scripted Agent creates, inspects, edits and runs a ${label} ${language} app`, async ({ page, context }) => {
     test.setTimeout(300_000);
@@ -143,7 +143,7 @@ for (const [editor, language, label] of [
 
 for (const [label, language, runtime, sourcePath] of [
   ['Flash Studio', 'ActionScript 3', 'zipp-flash', 'app/source/movie.zfla'],
-  ['MQVB', 'C#', 'zipp-dotnet', 'app/source/project.mqvb'],
+  ['.NET Visual Studio', 'C#', 'zipp-dotnet', 'app/source/project.mqvb'],
 ]) {
   test(`${label} exports an editable app in Builder, reopens in Agent and runs in the player`, async ({ page, context }) => {
     test.setTimeout(360_000);
@@ -154,6 +154,7 @@ for (const [label, language, runtime, sourcePath] of [
     const create = page.getByRole('dialog', { name: 'Create a new app' });
     await create.getByRole('button', { name: `New ${label} ${language}`, exact: true }).click();
     const designer = page.getByRole('dialog', { name: label, exact: true });
+    await expect(designer.locator('iframe')).toHaveAttribute('title', label + ' editor');
     const download = designer.getByRole('button', { name: 'Export .softn' });
     await expect(download).toBeEnabled({ timeout: 60_000 });
     await expect(designer.getByRole('checkbox', { name: 'Include source in export' })).toBeChecked();
@@ -161,6 +162,8 @@ for (const [label, language, runtime, sourcePath] of [
       const frame = designer.frameLocator('iframe');
       await frame.getByText('Actions (F9)', { exact: true }).first().click();
       await frame.locator('textarea').first().fill(script);
+    } else {
+      await expect(designer.frameLocator('iframe').locator('.menubar-brand')).toHaveText(label);
     }
     await expect(designer.getByRole('status')).toHaveText('Draft saved');
 

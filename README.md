@@ -179,10 +179,10 @@ From the deployed site root, run `php api/update-zipp.php --check` to see availa
 Run `php api/update-zipp.php --apply` to verify and install them. You can schedule this command with cron.
 For reproducible builds, [refresh the repository's extension pins](docs/engineering/ZIPP_EXTENSIONS.md#refreshing-the-source-repository) separately.
 
-### Flash Studio and MQVB in Builder and Agent
+### Flash Studio and .NET Visual Studio in Builder and Agent
 
 Choose **Builder → New → Visual designers** or start from the Agent dashboard.
-Flash Studio supports ActionScript 2 and 3. MQVB supports C# and VB.NET WinForms.
+Flash Studio supports ActionScript 2 and 3. .NET Visual Studio supports C# and VB.NET WinForms.
 Choose **Run** to open the compiled app in the universal player. Keep **Include source in export**
 selected to reopen the project later. The combined site builds available editors from the adjacent
 `zipp-flash` and `mqvb.com` repositories. See the [editor SDK and build guide](docs/engineering/ZIPP_AUTHORING.md).

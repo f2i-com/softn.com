@@ -27,7 +27,7 @@ The combined site stages signed packs for `npm run dev` and `npm run build:site`
 
 The player asks before running an experimental iOS app, including one inside another app. The host supplies `onRequestExperimental(runtimeId, signal)`. Only an explicit approval applies to that mount. A host setting of `allowExperimental: false` always denies the request.
 
-See [Flash Studio and MQVB](ZIPP_AUTHORING.md) for the shared editor SDK and authoring smoke tests.
+See [Flash Studio and .NET Visual Studio](ZIPP_AUTHORING.md) for the shared editor SDK and authoring smoke tests.
 
 ## Keeping a deployment current
 
