@@ -1,6 +1,6 @@
 {
   "name": "@softn/game",
-  "version": "0.0.58",
+  "version": "0.0.59",
   "description": "Typed scene, modeling and playable WebGL runtime for SoftN games",
   "license": "Apache-2.0",
   "type": "module",
