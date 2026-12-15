@@ -14,6 +14,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { strToU8, zipSync } from 'fflate';
 import App from '../src/App';
+import { runDirectoryApp } from './helpers/runDirectoryApp';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -95,7 +96,6 @@ async function settle(): Promise<void> {
 
 /** Whether an app's tab is the one on screen: the bar over a running app is drawn for it alone. */
 const appOnScreen = (): boolean => container.querySelector('.softn-frame-bar') !== null;
-const run = (): HTMLButtonElement => container.querySelector<HTMLButtonElement>('[aria-label="Run Fieldnotes"]')!;
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -122,10 +122,7 @@ describe('a second press on an app that is still downloading', () => {
       root = createRoot(container);
       root.render(React.createElement(App));
     });
-    await settle();
-    expect(run()).toBeTruthy();
-
-    act(() => run().click());
+    await runDirectoryApp(container, 'Fieldnotes');
     await settle();
     expect(appOnScreen()).toBe(true);
 
@@ -135,7 +132,7 @@ describe('a second press on an app that is still downloading', () => {
     expect(appOnScreen()).toBe(false);
 
     // The same app again: the download already running is the one it waits on.
-    act(() => run().click());
+    await runDirectoryApp(container, 'Fieldnotes');
     await settle();
     expect(net.downloads).toHaveLength(1);
     expect(appOnScreen()).toBe(true);

@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import App from '../src/App';
+import { runDirectoryApp } from './helpers/runDirectoryApp';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -84,7 +85,6 @@ async function settle(): Promise<void> {
   }
 }
 
-const run = (name: string): HTMLButtonElement => container.querySelector<HTMLButtonElement>(`[aria-label="Run ${name}"]`)!;
 const home = (): void => act(() => container.querySelector<HTMLButtonElement>('.softn-frame-home')!.click());
 const heading = (): string | null | undefined => container.querySelector('.softn-shell-error h2')?.textContent;
 const action = (label: string): HTMLElement | undefined =>
@@ -115,18 +115,16 @@ describe('the card of a download a second press joined', () => {
       root = createRoot(container);
       root.render(React.createElement(App));
     });
-    await settle();
-
-    act(() => run('Fieldnotes').click());
+    await runDirectoryApp(container, 'Fieldnotes');
     await settle();
     home();
     await settle();
-    act(() => run('Second').click());
+    await runDirectoryApp(container, 'Second');
     await settle();
     home();
     await settle();
     // Fieldnotes again: it joins the download already running.
-    act(() => run('Fieldnotes').click());
+    await runDirectoryApp(container, 'Fieldnotes');
     await settle();
     const fieldnotes = (): number => net.downloads.filter((href) => href.includes('fieldnotes')).length;
     expect(fieldnotes()).toBe(1);
