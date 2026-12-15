@@ -49,7 +49,7 @@ async function startPlugin(t, env = {}) {
 test('guide actions and product links follow standalone ports and configured editors', async (t) => {
   const { request } = await startPlugin(t, { VITE_STUDIO_URL: 'https://studio.example.test/editor/' });
   const { body } = await request('/docs/game-studio/');
-  assert.equal(body.match(/href="http:\/\/localhost:1425\/game\/"/g)?.length, 2);
+  assert.match(body, /href="http:\/\/localhost:1425\/game\/"[^>]*>Open Game Studio<\/a>/);
   assert.ok(body.includes('href="http://localhost:1420/"'));
   assert.ok(body.includes('href="https://studio.example.test/editor/"'));
 });
@@ -59,7 +59,10 @@ test('the integrated gateway keeps guide navigation on its own origin', async (t
     VITE_GAME_URL: '/game', VITE_STUDIO_URL: '/studio', VITE_WEB_URL: '/web', VITE_BUILDER_URL: '/builder',
   });
   const { body } = await request('/docs/getting-started/');
-  for (const path of ['/game/', '/studio/', '/web/', '/builder/']) {
+  // Game Studio has a direct guide action. Its workspace lives inside Builder.
+  assert.match(body, /href="\/game\/"[^>]*>Open Game Studio<\/a>/);
+  assert.equal(body.split('href="/game/"').length - 1, 1);
+  for (const path of ['/studio/', '/web/', '/builder/']) {
     assert.equal(body.split('href="' + path + '"').length - 1, 2);
   }
 });

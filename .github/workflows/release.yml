@@ -197,11 +197,17 @@ jobs:
   # job builds its own demos-carrying site from the same tag rather than the
   # packaged archive. Nothing is attached until it passes.
   e2e:
-    name: Browser gate on the tagged commit
+    name: Browser gate on the tagged commit (shard ${{ matrix.shard }} of 4)
     needs: gate
     if: needs.gate.outputs.skip != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Keep each graphics journey on its own browser worker. Split the expanded
+    # suite across runners so software rendering does not stall the entire gate.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    timeout-minutes: 35
     env:
       ZIPP_RELEASE: ${{ needs.gate.outputs.zipp-release }}
       ZIPP_SUMS_SHA256: ${{ needs.gate.outputs.zipp-sums-sha256 }}
@@ -253,12 +259,12 @@ jobs:
       - name: Run the Chromium journeys
         env:
           CI: 'true'
-        run: npm run e2e
+        run: npm run e2e -- --shard=${{ matrix.shard }}/4
       - name: Keep the traces of any failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-${{ env.RELEASE_TAG }}
+          name: e2e-${{ env.RELEASE_TAG }}-${{ matrix.shard }}
           path: |
             e2e/test-results
             e2e/playwright-report
