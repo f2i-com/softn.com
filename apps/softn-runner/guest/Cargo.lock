@@ -169,7 +169,7 @@ dependencies = [
 
 [[package]]
 name = "softn-runner-guest"
-version = "0.0.60"
+version = "0.0.61"
 dependencies = [
  "ryu",
  "serde",

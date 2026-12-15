@@ -6,7 +6,7 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
-## v0.0.60
+## v0.0.61
 
 - Upgrades SoftN's browser engines, Torch package, Rust server and WASI guest to **[ZIPP v0.0.50](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.50)**.
 - Adds **Game Studio** to Builder. Author 3D scenes, import Blender and Godot assets, and use Agent to create games that open in the universal player. Games can link levels across bundles and carry player state between them.
@@ -14,10 +14,15 @@ section here. Write the section before tagging. Headings are the tag
 - Adds a shared editor SDK for Builder and Agent, with optional Flash Studio and .NET Visual Studio integrations. Refreshes the Flash Arcade games and starts visible homepage demos automatically.
 - Updates the signed runtime packs for extended installations. [Flash 0.0.7](https://github.com/f2i-com/zipp-extensions/releases/tag/flash-v0.0.7) and [Android 0.0.6](https://github.com/f2i-com/zipp-extensions/releases/tag/android-v0.0.6) both embed ZIPP v0.0.50. The PHP updater and player verify signed extension metadata. The standard website download remains core-only.
 - Keeps Game Studio responsive on slow graphics devices by giving edits and camera movement priority over automatic preview redraws. This leaves the scene settings and the game’s rendering resolution intact.
+- Adapts play resolution when a slow renderer takes several seconds per frame. Games keep their configured reflection planes and camera position. An explicit render scale still takes precedence.
+
+## v0.0.60
+
+- Unpublished tag. The editor fixes passed the Silk Sky and Puppet Lab checks. A separate slowdown during Lotus Falls gameplay prompted the adaptive resolution fix in v0.0.61.
 
 ## v0.0.59
 
-- Unpublished tag. The browser checks exposed slow Game Studio previews in Lotus Falls, Silk Sky and Puppet Lab. The fix and the full ZIPP upgrade ship together in v0.0.60.
+- Unpublished tag. The browser checks exposed slow Game Studio previews in Lotus Falls, Silk Sky and Puppet Lab. The fix and the full ZIPP upgrade ship together in v0.0.61.
 
 ## v0.0.58
 
