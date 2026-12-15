@@ -21,7 +21,10 @@ type State={currentPass:GPURenderPassEncoder;currentSets:{attributes:Record<numb
 
 // One allocation per renderer, shared by every eligible draw. Excess draws
 // retain Three's ordinary instance streams. No GPU results cross into ZIPP.
-const maxInstances=8192, maxBatches=128, batchWords=24, drawWords=5;
+const maxInstances=8192, maxBatches=128, batchWords=44, drawWords=5;
+const levels=3, historySlots=64;
+type InstanceLOD={owner:number;bias:number;slots:Uint32Array;count:number};
+type History={bank:number;stamp:number;owner:number};
 // Pack four independent 16-lane jobs per workgroup, including tails.
 const groupSize=64, jobSize=16, maxJobs=maxInstances/jobSize+maxBatches;
 const maxWalls=12, wallWords=36, headerWords=28, cameraOffset=headerWords+maxJobs;
@@ -42,6 +45,8 @@ struct View {
 struct Batch {
   model:mat4x4f, sphere:vec4f,
   first:u32, count:u32, tinted:u32, sway:f32,
+  projection:f32, bank:u32, stamp:u32, pad:u32,
+  ids:array<vec4u,4>,
 };
 struct Args { vertices:u32, count:atomic<u32>, start:u32, base:u32, first:u32 };
 @group(0) @binding(0) var<uniform> view:View;
@@ -51,6 +56,29 @@ struct Args { vertices:u32, count:atomic<u32>, start:u32, base:u32, first:u32 };
 @group(0) @binding(4) var<storage,read_write> matrices:array<mat4x4f>;
 @group(0) @binding(5) var<storage,read_write> tints:array<f32>;
 @group(0) @binding(6) var<storage,read_write> draws:array<Args>;
+@group(0) @binding(7) var<storage,read_write> history:array<vec2u>;
+
+// Same diameter and hysteresis bands as DetailLevels.levelFor. Use the
+// original member ordinal even if another object just left this draw.
+fn detail(slot:u32,index:u32,frame:mat4x4f)->u32 {
+  let packed=batches[slot].ids[index/16u][(index/4u)%4u];
+  let ordinal=(packed>>((index%4u)*8u))&63u;
+  let key=batches[slot].bank*${historySlots}u+ordinal;
+  let stamp=batches[slot].stamp;
+  let last=history[key];
+  let previous=select(0u,last.y,last.x==stamp);
+  let d=select(-(view.worldToView*frame[3]).z,1.,view.info.y!=0.);
+  var level=0u;
+  if(d>0.){
+    let scale=max(length(frame[0].xyz),max(length(frame[1].xyz),length(frame[2].xyz)));
+    let size=batches[slot].projection*scale/d;
+    if(size<select(0.165,0.135,previous==0u)){
+      level=select(1u,2u,size<select(0.036,0.044,previous==2u));
+    }
+  }
+  history[key]=vec2u(stamp,level);
+  return level;
+}
 
 // Support radius of a transformed sphere in the given direction.
 fn extent(frame:mat4x4f,p:vec4f,r:f32)->f32 {
@@ -100,6 +128,8 @@ fn visible(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) l
   let src=batch.first+index;
   let transform=transforms[src];
   let frame=batch.model*transform;
+  var level=0u;
+  if(batch.projection>0.){level=detail(slot,index,frame);}
   let centre=frame*vec4f(batch.sphere.xyz,1.);
   // Project the transformed sphere onto each world-space plane. This
   // handles non-uniform scale, rotation and shear without underestimating.
@@ -110,7 +140,8 @@ fn visible(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index) l
     if(dot(centre,p)< -radius-tolerance){return;}
   }
   if(view.info.x>0. && hidden(frame,centre,batch.sphere.w,batch.sway)){return;}
-  let dst=batch.first+atomicAdd(&draws[slot].count,1u);
+  let draw=level*${maxBatches}u+slot;
+  let dst=level*${maxInstances}u+batch.first+atomicAdd(&draws[draw].count,1u);
   matrices[dst]=transform;
   if(batch.tinted!=0u){
     for(var i=0u;i<3u;i++){ tints[3u*dst+i]=colours[3u*src+i]; }
@@ -135,12 +166,16 @@ function validWalls(data:Float32Array) {
  * buffers. Compact copies only for the main view. A shadow or reflection
  * camera always sees the original batch, as do raycasts and scripts. */
 export class WebGPUVisibility {
-  readonly stats:{batches:number;instances:number;reused?:number;workgroups?:number;occluders?:number}={batches:0,instances:0};
+  readonly stats:{batches:number;instances:number;reused?:number;workgroups?:number;occluders?:number;lodInstances?:number}={batches:0,instances:0};
   private readonly backend:Backend;
   private readonly metadata=new Float32Array(batchWords*maxBatches);
   private readonly words=new Uint32Array(this.metadata.buffer);
   private readonly prior=new Uint32Array(batchWords);
-  private readonly args=new Uint32Array(drawWords*maxBatches);
+  private readonly args=new Uint32Array(drawWords*maxBatches*levels);
+  private readonly histories=new WeakMap<InstancedMesh,History>();
+  private readonly stamps=new Uint32Array(maxBatches);
+  private readonly lastUsed=new Float64Array(maxBatches);
+  private frame=0;
   private readonly view=new Float32Array(wallOffset+maxWalls*wallWords);
   private readonly jobs=new Uint32Array(this.view.buffer,headerWords*4,maxJobs);
   private walls?:Float32Array;
@@ -173,6 +208,8 @@ export class WebGPUVisibility {
   }
 
   begin(scene:Scene,camera:Camera,reserve:Reserve,walls?:Float32Array) {
+    this.frame++;
+    delete this.stats.lodInstances;
     delete this.stats.occluders;
     this.stats.batches=this.stats.instances=0;
     this.stats.reused=this.stats.workgroups=undefined;
@@ -203,22 +240,41 @@ export class WebGPUVisibility {
       material.isMeshStandardMaterial && !('isNodeMaterial' in material) && this.ordinaryDepth(material);
   }
 
-  private updateWalls() {
-    const {walls,view}=this;
-    if(!walls) {
-      if(view[24])this.changedView=true;
-      view[24]=0;
-      return;
+  // Evict the least recently drawn group only when a new owner arrives.
+  // The stamp makes reuse safe without reading back or clearing GPU memory.
+  private historyFor(mesh:InstancedMesh,owner:number) {
+    let entry=this.histories.get(mesh);
+    if(!entry || this.stamps[entry.bank]!==entry.stamp || owner!==entry.owner) {
+      let bank=0;
+      for(let i=1;i<maxBatches && this.lastUsed[bank];i++)
+        if(this.lastUsed[i]<this.lastUsed[bank])bank=i;
+      const stamp=++this.stamps[bank];
+      this.histories.set(mesh,entry={bank,stamp,owner});
     }
-    // A wall can move or disappear with the camera and instances parked.
-    // Compare the Float32 inputs, never the transient packet's identity.
-    this.stats.occluders=walls[0];
+    if(this.lastUsed[entry.bank]===this.frame)return;
+    this.lastUsed[entry.bank]=this.frame;
+    return entry;
+  }
+
+  private updateView() {
+    const {walls,view}=this;
+    // LOD also needs view depth when no occluders are present.
     const matrix=this.camera!.matrixWorldInverse.elements;
     for(let i=0;i<16;i++){
       const value=Math.fround(matrix[i]);
       if(view[cameraOffset+i]!==value)this.changedView=true;
       view[cameraOffset+i]=value;
     }
+    if(!walls) {
+      const ortho=(this.camera as {isOrthographicCamera?:boolean}).isOrthographicCamera ? 1 : 0;
+      if(view[24] || view[25]!==ortho)this.changedView=true;
+      view[24]=0;
+      view[25]=ortho;
+      return;
+    }
+    // A wall can move or disappear with the camera and instances parked.
+    // Compare the Float32 inputs, never the transient packet's identity.
+    this.stats.occluders=walls[0];
     for(let i=0;i<3;i++){
       if(view[24+i]!==walls[i])this.changedView=true;
       view[24+i]=walls[i];
@@ -242,13 +298,14 @@ export class WebGPUVisibility {
 
   private allocate() {
     if(this.group)return true;
-    const sizes=[this.view.byteLength,this.metadata.byteLength,64*maxInstances,12*maxInstances,64*maxInstances,12*maxInstances,this.args.byteLength];
+    const sizes=[this.view.byteLength,this.metadata.byteLength,64*maxInstances,12*maxInstances,
+      levels*64*maxInstances,levels*12*maxInstances,this.args.byteLength,8*maxBatches*historySlots];
     if(!this.reserve?.('studio-visibility',sizes.reduce((a,b)=>a+b,0)))return false;
     try {
       const u=GPUBufferUsage;
       const input=u.COPY_DST|u.STORAGE, output=u.VERTEX|u.STORAGE;
-      const flags=[u.COPY_DST|u.UNIFORM,input,input,input,output,output,input|u.INDIRECT|u.COPY_SRC];
-      const labels=['planes','batches','transforms','colours','visible matrices','visible colours','draws'];
+      const flags=[u.COPY_DST|u.UNIFORM,input,input,input,output,output,input|u.INDIRECT|u.COPY_SRC,u.STORAGE];
+      const labels=['planes','batches','transforms','colours','visible matrices','visible colours','draws','LOD history'];
       for(const [i,size] of sizes.entries())this.buffers.push(this.device.createBuffer({
         label:'SoftN visibility '+labels[i],size,usage:flags[i],
       }));
@@ -278,11 +335,26 @@ export class WebGPUVisibility {
     return dirty;
   }
 
+  // drawRange covers only the original shape for ordinary draws and
+  // secondary passes. Extend it only for a complete, indexed SDK atlas.
+  private atlas(object:InstancedMesh,count:number,vertices:number) {
+    const lod=object.userData.softnLOD as InstanceLOD|undefined;
+    const {groups,index}=object.geometry;
+    if(!lod || lod.count!==count || count>historySlots || !index ||
+       groups.length!==levels || groups[0].count!==vertices)return;
+    let end=0;
+    for(const group of groups) {
+      if(group.start!==end || !Number.isSafeInteger(group.count) || group.count<=0 || group.count%3)return;
+      end+=group.count;
+    }
+    if(end===index.count)return lod;
+  }
+
   draw(draw:DrawObject,params:Parameters,streams:Stream[],indexed:boolean,state:State) {
     const {object,material,context}=draw;
     const {instanceCount:count,vertexCount,firstVertex}=params;
     const {batches,instances}=this.stats;
-    if(this.finished || count<4 || instances+count>maxInstances || batches>=maxBatches || !vertexCount ||
+    if(this.finished || count<1 || (count<4 && !object.userData.softnLOD) || instances+count>maxInstances || batches>=maxBatches || !vertexCount ||
        this.disabled || !this.camera || draw.camera!==this.camera || draw.scene!==this.scene ||
        (this.context && this.context!==context) || draw.bundle || draw.getIndirect()!=null ||
        !object.frustumCulled || 'isSkinnedMesh' in object || object.morphTargetInfluences ||
@@ -294,6 +366,9 @@ export class WebGPUVisibility {
     if(foliage) {
       if(!foliage.isVector2 || !Number.isFinite(foliage.x) || !Number.isFinite(foliage.y))return false;
     } else if(!(material as MeshStandardMaterial).isMeshStandardMaterial || 'isNodeMaterial' in material)return false;
+    const lod=indexed && firstVertex===0 && !foliage && !(material as MeshStandardMaterial).wireframe
+      ? this.atlas(object,count,vertexCount) : undefined;
+    if(count<4 && !lod)return false;
     const sphere=object.geometry.boundingSphere;
     if(!sphere || !Number.isFinite(sphere.radius) || sphere.radius<0)return false;
     let matrix=-1,colour=-1;
@@ -311,6 +386,8 @@ export class WebGPUVisibility {
     if(!transform || transform.size<64*count || !(transform.usage&GPUBufferUsage.COPY_SRC) ||
        (colour>=0 && (!tint || tint.size<12*count || !(tint.usage&GPUBufferUsage.COPY_SRC))))return false;
     if(!this.allocate())return false;
+    const history=lod && this.historyFor(object,lod.owner);
+    if(lod && !history)return false;
     if(!this.context) {
       this.projection.multiplyMatrices(this.camera.projectionMatrix,this.camera.matrixWorldInverse);
       this.frustum.setFromProjectionMatrix(this.projection,this.kit.WebGPUCoordinateSystem);
@@ -322,7 +399,7 @@ export class WebGPUVisibility {
         n.toArray(this.view,p);
         this.view[p+3]=plane.constant;
       }
-      this.updateWalls();
+      this.updateView();
       this.context=context;
     }
     const pos=batches*batchWords;
@@ -342,6 +419,20 @@ export class WebGPUVisibility {
     this.words[pos+21]=count;
     this.words[pos+22]=tint?1:0;
     this.metadata[pos+23]=foliage ? Math.max(0,sphere.center.y+sphere.radius)*Math.hypot(foliage.x,foliage.y) : 0;
+    this.metadata[pos+24]=0;
+    if(lod && history) {
+      this.metadata[pos+24]=Math.abs(this.camera.projectionMatrix.elements[5])*.5*lod.bias;
+      this.words[pos+25]=history.bank;
+      this.words[pos+26]=history.stamp;
+      this.words.set(lod.slots,pos+28);
+      for(let level=1;level<levels;level++) {
+        const group=object.geometry.groups[level], offset=start+level*maxBatches*drawWords;
+        if(this.args[offset]!==group.count || this.args[offset+2]!==group.start)dirty=true;
+        this.args[offset]=group.count;
+        this.args[offset+2]=group.start;
+      }
+      this.stats.lodInstances=(this.stats.lodInstances ?? 0)+count;
+    }
     this.args[start]=vertexCount;
     this.args[start+2]=firstVertex;
     for(let i=0;!dirty && i<batchWords;i++)dirty=this.words[pos+i]!==this.prior[i];
@@ -353,14 +444,18 @@ export class WebGPUVisibility {
     if(matrixChanged)this.commands().copyBufferToBuffer(transform,0,source,instances*64,count*64);
     if(tint && colourChanged)this.commands().copyBufferToBuffer(tint,0,tints,instances*12,count*12);
     const pass=state.currentPass;
-    pass.setVertexBuffer(matrix,matrices,instances*64,count*64);
     state.currentSets.attributes[matrix]=null;
-    if(tint){
-      pass.setVertexBuffer(colour,colours,instances*12,count*12);
-      state.currentSets.attributes[colour]=null;
+    if(tint)state.currentSets.attributes[colour]=null;
+    // Bind an independent slice per level. firstInstance stays zero on
+    // adapters without indirect-first-instance.
+    for(let level=0;level<(lod?levels:1);level++) {
+      const base=level*maxInstances+instances;
+      pass.setVertexBuffer(matrix,matrices,base*64,count*64);
+      if(tint)pass.setVertexBuffer(colour,colours,base*12,count*12);
+      const offset=(level*maxBatches+batches)*drawWords*4;
+      if(indexed)pass.drawIndexedIndirect(indirect,offset);
+      else pass.drawIndirect(indirect,offset);
     }
-    if(indexed)pass.drawIndexedIndirect(indirect,batches*drawWords*4);
-    else pass.drawIndirect(indirect,batches*drawWords*4);
     this.stats.instances+=count;
     this.stats.batches++;
     return true;
@@ -386,10 +481,13 @@ export class WebGPUVisibility {
     stats.reused-=count;
     stats.workgroups=Math.ceil(jobs*jobSize/groupSize);
     this.view[27]=jobs;
-    const size=this.view[24] ? wallOffset+this.view[24]*wallWords : headerWords+jobs;
+    const size=this.view[24] || stats.lodInstances ? wallOffset+this.view[24]*wallWords : headerWords+jobs;
     queue.writeBuffer(view,0,this.view,0,size);
     queue.writeBuffer(metadata,first*batchWords*4,this.metadata,first*batchWords,count*batchWords);
-    queue.writeBuffer(args,first*drawWords*4,this.args,first*drawWords,count*drawWords);
+    for(let level=0;level<(stats.lodInstances?levels:1);level++) {
+      const start=(level*maxBatches+first)*drawWords;
+      queue.writeBuffer(args,start*4,this.args,start,count*drawWords);
+    }
     const encoder=this.commands();
     const pass=encoder.beginComputePass({label:'SoftN visibility'});
     pass.setPipeline(this.pipeline!);

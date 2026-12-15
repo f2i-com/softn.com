@@ -994,6 +994,20 @@ export class ThreeWorkerHost {
             }
             break;
           }
+          case 'lod': {
+            const inst = entry.objects.get(Number(op[1])) as import('three').InstancedMesh | undefined;
+            if (!inst?.isInstancedMesh) break;
+            const [, , owner, bias, ids] = op;
+            // A compute invocation must have exclusive access to its history slot.
+            delete inst.userData.softnLOD;
+            if (!Number.isSafeInteger(owner) || owner <= 0 || !Number.isFinite(bias) || bias <= 0 ||
+                !Array.isArray(ids) || ids.length !== inst.count || ids.length > 64 ||
+                ids.some(id => !Number.isInteger(id) || id < 0 || id >= 64) || new Set(ids).size !== ids.length) break;
+            const slots = new Uint32Array(16);
+            for (let i = 0; i < ids.length; i++) slots[i >> 2] |= ids[i] << ((i & 3) * 8);
+            inst.userData.softnLOD = { owner, bias, slots, count: ids.length };
+            break;
+          }
           case 'im': {
             const id = Number(op[1]);
             const inst = entry.objects.get(id) as import('three').InstancedMesh | undefined;

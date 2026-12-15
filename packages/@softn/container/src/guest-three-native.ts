@@ -399,6 +399,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       this._texIds = new WeakMap();
       this._texState = new WeakMap();
       this.softnWallCulling = true;
+      this.softnGPULOD = true;
       this._f32 = new Float32Array(2048);
       this._f32Pos = 0;
       this._ops = [];
@@ -1342,6 +1343,13 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
           st.imVer = obj.instanceMatrix && obj.instanceMatrix.version;
           st.imColor = obj.instanceColor;
           st.icVer = obj.instanceColor && obj.instanceColor.version;
+        }
+        // Positions and colours change independently of LOD history slots.
+        var lod = obj.userData && obj.userData.softnLOD;
+        if (lod !== st.imLOD || (lod && lod.version !== st.imLODVersion)) {
+          this._ops.push(['lod', id, lod ? lod.owner : 0, lod ? lod.bias : 0, lod ? lod.ids.slice() : []]);
+          st.imLOD = lod;
+          st.imLODVersion = lod && lod.version;
         }
       }
 

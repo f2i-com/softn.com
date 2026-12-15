@@ -173,6 +173,7 @@ function frameMeter(output:HTMLElement) {
     if(frame.reusedBatches || frame.pooledBatches)gpu.push((frame.reusedBatches ?? 0)+(frame.reusedBatches===1?' batch':' batches')+' reused, '+(frame.pooledBatches ?? 0)+' idle');
     if(frame.visibility?.instances) {
       const v=frame.visibility;
+      if(v.lodInstances)gpu.push(v.lodInstances+' GPU LOD');
       gpu.push(v.instances+' tested for visibility'+(v.workgroups!==undefined?' in '+v.workgroups+' workgroups':'')+
         (v.occluders?', '+v.occluders+(v.occluders===1?' wall':' walls'):'')+
         (v.reused?', '+v.reused+(v.reused===1?' cached batch':' cached batches'):''));

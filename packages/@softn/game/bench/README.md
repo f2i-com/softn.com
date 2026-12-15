@@ -112,6 +112,22 @@ On 15 December 2026 the two moving passes each counted 2,880 walls and 21,427 of
 
 The Cloud Post archive test in `apps/softn-game/test/cloudPost.test.ts` simulates 40 ms frame intervals with a 27 ms submission, advancing the clock 0.2 ms per timing probe. Starting after the first district settled, a 16 units/s flight spent 146 updates waiting for required cells, down from 306 with the previous scheduler. Both finished with 14 cells and 210 streamed objects. These are synthetic scheduling counts. Two live WebGPU route runs on the updated player had 15 of 946 and 35 of 925 intervals over 25 ms, with peaks around 33.5 ms. System load varied substantially between runs, so repeat on the target hardware.
 
+## GPU detail selection and background mesh preparation
+
+Run `node packages/@softn/game/bench/browser.mjs "Cloud Post" --webgpu --route` against the player before and after the change. The `GPU LOD` figure counts submitted instances. The separate Playwright test `GPU LOD hysteresis` checks GPU output by reading the three indirect draw ranges through a test probe. It clips an offscreen object, moves it into view and hides an earlier sibling while two spheres stay within the changeover bands.
+
+Local Chromium measurements on 15 December 2026 covered all six deliveries and the restart. Each row covers 34 HUD samples. Draw list and Submit are averages of the sample means. The draw list is part of Submit.
+
+| Build | Draw list (ms) | Submit (ms) | Intervals over 25 ms | Peak (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Previous build, 690fb343 | 2.24 | 9.54 | 45/974 | 50.0 |
+| GPU detail selection, following run | 2.04 | 8.97 | 8/1,014 | 33.5 |
+| GPU detail selection, separate run | 2.01 | 8.61 | 21/998 | 49.9 |
+
+Results vary with load. The new path still had occasional missed frames. Use the motion tests and interval counts alongside averages.
+
+After building `@softn/container`, run `node packages/@softn/game/bench/mesh.mjs` from the repository root. It checks every position, normal and UV byte and the face mappings on 1,024 nonplanar quads. The synchronous builder used 4,445,092 ZIPP Lite instructions. The streamed builder used 2,608,184 over 145 chunks, a 41.3% reduction. Its largest chunk used 37,226 instructions. A callback can run multiple chunks. This test excludes archive parsing, timer scheduling, GPU uploads and cell attachment.
+
 ## Sparse movement and occlusion
 
 These earlier local CPU measurements use Node 24, three warmups and the median of nine runs. Each physics run advances 240 fixed ticks. Each visibility run checks the 237 resident objects in Cloud Post 240 times. They exclude rendering, the ZIPP bridge and game scripts.

@@ -481,15 +481,21 @@ test('WebGPU draws streamed terrain, custom materials and weather in a linked ga
   await stats(page).toContain('WebGPU');
 });
 
-test('ZIPP uploads a detached cell mesh before WebGPU binds it to a visible draw',async({page})=>{
+for(const width of [1,16])test('ZIPP uploads a detached cell mesh before WebGPU binds it to a visible draw ('+width+' by '+width+')',async({page})=>{
   test.skip(!force,'Requires a WebGPU adapter.');
   // Step from the origin into the second half of a cell. Stay there until
   // the predicted panel has uploaded, then move into its active radius.
+  // A single quad uses the normal builder. A 16×16 grid crosses both
+  // thresholds for background preparation in the ZIPP game worker.
+  const vertices:[number,number,number][]=[],faces:number[][]=[];
+  for(let y=0;y<=width;y++)for(let x=0;x<=width;x++) {
+    const i=vertices.length;
+    vertices.push([2*x/width-1,2*y/width-1,0]);
+    if(x && y)faces.push([i-width-2,i-width-1,i,i-1]);
+  }
   const project={...createProject('Ahead'),streaming:{cellSize:10,radius:1},autoLOD:false,
     camera:{position:[0,0,6],target:[0,0,1],orthoHeight:4},background:'#112233',
-    nodes:[makeNode('mesh','panel',{position:[21,0,1],color:'#ff2000',mesh:{
-      vertices:[[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0]],faces:[[0,1,2,3]],
-    }})],
+    nodes:[makeNode('mesh','panel',{position:[21,0,1],color:'#ff2000',mesh:{vertices,faces}})],
     code:`export function update(game){
       if(game.keys.has('d'))game.camera.position.x=6;
       if(game.keys.has('w'))game.camera.position.x=21;
@@ -508,14 +514,14 @@ test('ZIPP uploads a detached cell mesh before WebGPU binds it to a visible draw
 
   // Observe the same physical buffer on the write and bind paths. A
   // re-upload on arrival or a placeholder draw cannot satisfy both checks.
-  const traces=await Promise.all(page.workers().map(worker=>worker.evaluateHandle(()=>{
+  const traces=await Promise.all(page.workers().map(worker=>worker.evaluateHandle(positionBytes=>{
     const trace={written:0,bound:0};
     if(typeof GPUQueue==='undefined')return trace;
     const staged=new WeakSet<GPUBuffer>();
     const write=GPUQueue.prototype.writeBuffer;
     GPUQueue.prototype.writeBuffer=function(...args){
       const buffer=args[0];
-      if(buffer.label==='SoftN upload position' && buffer.size===72) {
+      if(buffer.label==='SoftN upload position' && buffer.size===positionBytes) {
         staged.add(buffer);
         trace.written++;
       }
@@ -528,7 +534,7 @@ test('ZIPP uploads a detached cell mesh before WebGPU binds it to a visible draw
       return bind.apply(this,args);
     };
     return trace;
-  }).catch(()=>undefined)));
+  },72*faces.length).catch(()=>undefined)));
   const total=async(key:'written'|'bound')=>(await Promise.all(traces.map(async t=>
     t ? t.evaluate((trace,key)=>trace[key],key).catch(()=>0) : 0))).reduce((n,value)=>n+value,0);
   await page.keyboard.press('d');
@@ -693,12 +699,13 @@ test('ZIPP can remove and restore the tint of a live instance buffer',async({pag
   await expect(page.locator('.engine b')).toHaveText(backend);
 });
 
-// Each scene below has a single indexed batch. Read its indirect instance
-// count in the test worker to distinguish compaction from ordinary depth tests.
-async function indirectCounts(page:Page) {
-  const probes=force ? await Promise.all(page.workers().map(worker=>worker.evaluateHandle(()=>{
+// Each scene below has one indexed batch with either one draw or a draw
+// per LOD. Read the actual arguments in the worker, never in the player.
+async function indirectCounts(page:Page,bands=1) {
+  const probes=force ? await Promise.all(page.workers().map(worker=>worker.evaluateHandle(bands=>{
     if(typeof GPUDevice==='undefined')return;
-    let device:GPUDevice,buffer:GPUBuffer,offset:number;
+    let device:GPUDevice,buffer:GPUBuffer,pass:GPURenderPassEncoder;
+    const offsets:number[]=[];
     const encoder=GPUDevice.prototype.createCommandEncoder;
     GPUDevice.prototype.createCommandEncoder=function(...args){
       device=this;
@@ -706,23 +713,100 @@ async function indirectCounts(page:Page) {
     };
     const draw=GPURenderPassEncoder.prototype.drawIndexedIndirect;
     GPURenderPassEncoder.prototype.drawIndexedIndirect=function(args,start){
-      if(args.label==='SoftN visibility draws'){buffer=args;offset=start;}
+      if(args.label==='SoftN visibility draws'){
+        if(this!==pass){pass=this;offsets.length=0;}
+        buffer=args;
+        offsets.push(start);
+      }
       return draw.call(this,args,start);
     };
     return async()=>{
-      if(!device || !buffer)return;
-      const copy=device.createBuffer({size:4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+      if(!device || !buffer || offsets.length!==bands)return;
+      const starts=offsets.slice().sort((a,b)=>a-b);
+      // Each band has 128 slots of five u32s. Gather index count, instance
+      // count and first index in one submission to compare the same frame.
+      if(starts.some((offset,i)=>offset!==starts[0]+i*128*5*4))return;
+      const copy=device.createBuffer({size:12*bands,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
       try{
         const command=device.createCommandEncoder();
-        command.copyBufferToBuffer(buffer,offset+4,copy,0,4);
+        starts.forEach((offset,i)=>command.copyBufferToBuffer(buffer,offset,copy,12*i,12));
         device.queue.submit([command.finish()]);
         await copy.mapAsync(GPUMapMode.READ);
-        return new Uint32Array(copy.getMappedRange())[0];
+        const counts=new Uint32Array(copy.getMappedRange());
+        return bands===1 ? counts[1] : Array.from(counts);
       }finally{copy.destroy();}
     };
-  }).catch(()=>undefined))) : [];
+  },bands).catch(()=>undefined))) : [];
   return ()=>expect.poll(()=>Promise.all(probes.map(probe=>probe?.evaluate(read=>read?.()))),{timeout:15000});
 }
+
+test('ZIPP preserves GPU LOD hysteresis when a hidden sibling shifts the sphere batch',async({page})=>{
+  // Projection at depth 10, FOV 90° and bias .8 gives size = .04 * scale.
+  // The top plane crosses the edge sphere at y=10 but misses the last one.
+  const sphere=(id:string,x:number,y:number,s:number)=>makeNode('sphere',id,{position:[x,y,0],scale:[s,s,s]});
+  const project={...createProject('Sphere detail'),sun:0,fill:1.5,renderer:force?'auto':'webgl2',
+    sharePrimitives:true,autoLOD:true,lodBias:.8,occlusionCulling:false,gpuCulling:true,
+    camera:{position:[0,0,10],target:[0,0,0],fov:90},
+    nodes:[
+      sphere('first',-4,-4,5),sphere('upper',2,0,2.5),sphere('lower',-5,0,.75),
+      sphere('high',5,4,5),sphere('middle',0,4,2),sphere('low',-4,4,.625),
+      sphere('edge',0,10.15,.8),sphere('outside',0,14,1.75),
+    ],
+    code:`export function update(game){
+      const ball=id=>game.objects.get(id);
+      if(game.keys.has('d') || game.keys.has('w')){
+        ball('upper').scale.setScalar(3.75);
+        ball('lower').scale.setScalar(1);
+      }
+      if(game.keys.has('d')){
+        ball('outside').position.y=-5;
+        ball('outside').scale.setScalar(5);
+      }
+      if(game.keys.has('s'))ball('first').visible=false;
+      if(game.keys.has('a')){
+        ball('upper').scale.setScalar(4.5);
+        ball('lower').scale.setScalar(1.25);
+      }
+      if(game.keys.has('w'))ball('edge').scale.setScalar(2.5);
+    }`};
+  const warnings:string[]=[];
+  page.on('console',line=>{if(/SoftN WebGPU|GPUValidationError|Error while parsing WGSL/.test(line.text()))warnings.push(line.text());});
+  await click(page,'Project menu');
+  const chooser=page.waitForEvent('filechooser');
+  await click(page,'Open project');
+  await (await chooser).setFiles({name:'detail.game.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
+  await expect(page.getByRole('button',{name:'Project menu'})).toContainText(project.name);
+  await click(page,'Play');
+  const backend=force?'WebGPU':'WebGL 2';
+  await expect(page.locator('.engine b')).toHaveText(backend,{timeout:45000});
+  const counts=await indirectCounts(page,3);
+  await page.keyboard.press('F3');
+  const levels=async(high:number,medium:number,low:number)=>{
+    if(force){
+      // 32×20, 20×12 and 10×6 spheres occupy consecutive atlas ranges.
+      await counts().toContainEqual([3648,high,0,1320,medium,3648,300,low,4968]);
+    }else{
+      await stats(page).toContain(high+' high  ·  '+medium+' medium  ·  '+low+' low');
+    }
+  };
+  // The CPU fallback counts submitted instances before frustum clipping.
+  await levels(2,force?2:3,3);
+  if(force)await stats(page).toContain('8 GPU LOD');
+  await page.keyboard.press('d');
+  // .15 and .04 lie inside the two hysteresis bands. Keep medium and low.
+  await levels(3,2,3);
+  await page.keyboard.press('s');
+  // Both must keep their history when the preceding high detail ball leaves.
+  await levels(2,2,3);
+  if(force)await stats(page).toContain('7 GPU LOD');
+  await page.keyboard.press('a');
+  await levels(3,2,2);
+  await page.keyboard.press('w');
+  // Same sizes as D, now entered from high and medium. The edge grows too.
+  await levels(3,3,1);
+  await expect(page.locator('.engine b')).toHaveText(backend);
+  expect(warnings).toEqual([]);
+});
 
 for(const ortho of [true,false])test('ZIPP culls a small sphere batch behind a moving wall in '+(ortho?'orthographic':'perspective')+' view',async({page})=>{
   // Keep the projected wall width at the spheres' depth in both views.

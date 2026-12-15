@@ -1,5 +1,8 @@
 import type { FrameBudget } from './frame-budget';
 import type { GameNode, GameProject } from './project';
+import {largePolygon,PolygonPreparation} from './mesh-preparation';
+
+declare const __SOFTN_GAME_GUEST__:boolean;
 
 export interface StreamingSettings {
   /** Width of a square XZ cell in world units. */
@@ -211,7 +214,7 @@ class CellCache {
       if(entry.source.length>32768)return;
       const item=entry.prepared ?? {nodes:JSON.parse(entry.source) as GameNode[],source:entry.source,built:0,reused:true};
       if(!entry.prepared && (item.nodes.length>aheadLimit || this.stats.cachedObjects+item.nodes.length>cacheObjects ||
-        item.nodes.some(n=>n.kind==='gltf')))return;
+        item.nodes.some(n=>n.kind==='gltf' || largePolygon(n))))return;
       entry.prepared=item;
       prepare(key,item);
       const bytes=item.stage!.geometryBytes();
@@ -254,6 +257,9 @@ export class WorldStream {
   private readonly wanted=new Set<string>();
   private readonly ahead=new Set<string>();
   private readonly staged=new Map<string,PendingCell>();
+  private readonly background=typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__ &&
+    typeof globalThis.setTimeout==='function' && typeof globalThis.clearTimeout==='function';
+  private polygons?:{key:string,work:PolygonPreparation,timer?:ReturnType<typeof setTimeout>};
   private turn=0;
   private x=NaN;
   private z=NaN;
@@ -265,7 +271,7 @@ export class WorldStream {
   private starting=false;
   private waiting:Array<()=>void>=[];
   constructor(private plan:ReturnType<typeof splitWorld>,
-    private prepare:(nodes:GameNode[])=>CellStage, private leave:(nodes:GameNode[])=>void,
+    private prepare:(nodes:GameNode[],prepared?:Map<GameNode,import('three').BufferGeometry>)=>CellStage, private leave:(nodes:GameNode[])=>void,
     private validate:(nodes:GameNode[])=>void, private loader?:WorldLoader, private budget?:FrameBudget) {
     this.stats={cells:plan.cells.size,loaded:0,objects:0,pending:0,errors:0,cacheHits:0,cachedCells:0,cachedObjects:0};
     if(!loader && plan.core.worldCells && plan.core.streaming?.cache!==false)this.cache=new CellCache(this.stats);
@@ -366,6 +372,8 @@ export class WorldStream {
   }
 
   private cancelStale() {
+    if(this.polygons && !this.wanted.has(this.polygons.key) && !this.ahead.has(this.polygons.key))
+      this.stopPolygons();
     for(const [key,read] of this.busy)if(!this.wanted.has(key) && !this.ahead.has(key)) {
       this.busy.delete(key);
       read.controller?.abort();
@@ -401,7 +409,7 @@ export class WorldStream {
     const short=++this.turn%3===0;
     let first=0,least=Infinity;
     for(const key of this.wanted) {
-      if(this.busy.has(key))continue;
+      if(this.busy.has(key) || this.polygons?.key===key)continue;
       // Read the index, never an unvalidated archive payload. Invalid
       // cells are isolated by the normal validation and retry path.
       const count=this.plan.cells.get(key)?.ids?.length ?? Infinity;
@@ -430,7 +438,7 @@ export class WorldStream {
     const before=this.stats.objects, loaded=this.active.size;
     let steps=0,reading=false,remaining=sliceLimit;
     for(const key of jobs) {
-      if(this.busy.has(key) || (required && !this.wanted.has(key)))continue;
+      if(this.busy.has(key) || (!drain && this.polygons?.key===key) || (required && !this.wanted.has(key)))continue;
       let item=this.staged.get(key);
       if(!item && this.cache) {
         // Direction can change before the leading edge becomes required.
@@ -446,7 +454,7 @@ export class WorldStream {
           this.advance(key,item,drain,remaining);
           // Validation and the first build may share a frame. Publication
           // still waits for another update, even with a coarse timer.
-          if(required && !steps && validating && performance.now()<deadline) {
+          if(required && !steps && validating && item.stage && performance.now()<deadline) {
             this.advance(key,item,false,remaining);
             steps++;
           }
@@ -517,17 +525,19 @@ export class WorldStream {
     const {nodes}=item;
     const resumed=!!item.stage;
     if(!item.stage) {
-      this.validate(nodes);
-      this.checkIndex(key,nodes);
-      item.stage=this.prepare(nodes);
-      if(this.cache && this.ahead.has(key)) {
-        for(const node of nodes)if(node.model && !node.model.source) {
-          const id=node.model.archiveId ?? node.id;
-          const models=item.models??=[];
-          if(!models.includes(id))models.push(id);
-          if(models.length===4)break;
+      // An explicit ready() must settle even when the timer clock is paused.
+      if(drain && this.polygons?.key===key)this.stopPolygons();
+      if(!drain && this.background && nodes.some(largePolygon)) {
+        if(!this.wanted.has(key) && nodes.length>aheadLimit)return;
+        if(this.polygons && !this.wanted.has(this.polygons.key) && this.wanted.has(key))this.stopPolygons();
+        if(!this.polygons) {
+          this.checkIndex(key,nodes);
+          this.polygons={key,work:new PolygonPreparation(nodes)};
+          this.polygons.timer=globalThis.setTimeout(this.buildPolygons,0);
         }
+        return;
       }
+      item.stage=this.startStage(key,item);
       if(!drain)return;
     }
     if(item.built!==nodes.length) {
@@ -542,6 +552,55 @@ export class WorldStream {
       if(resumed)this.checkIndex(key,nodes);
       this.install(key,nodes,item.stage);
     }
+  }
+
+  private startStage(key:string,item:PendingCell,work?:PolygonPreparation) {
+    const {nodes}=item;
+    if(work)work.validate(()=>this.validate(nodes));
+    else this.validate(nodes);
+    this.checkIndex(key,nodes);
+    if(this.cache && this.ahead.has(key)) {
+      for(const node of nodes)if(node.model && !node.model.source) {
+        const id=node.model.archiveId ?? node.id;
+        const models=item.models??=[];
+        if(!models.includes(id))models.push(id);
+        if(models.length===4)break;
+      }
+    }
+    return this.prepare(nodes,work?.geometries);
+  }
+
+  // One scratch owner per stream. Only detached geometry is completed on
+  // timers. Live scene attachment remains a frame-scheduled, atomic action.
+  private readonly buildPolygons=()=>{
+    const task=this.polygons;
+    if(!task)return;
+    const {key,work}=task;
+    task.timer=undefined;
+    const item=this.staged.get(key);
+    if(!item || this.stopped)return this.stopPolygons();
+    try {
+      const deadline=performance.now()+(this.budget?.milliseconds ?? 2);
+      for(let i=0;i<32;i++) {
+        if(work.step()) {
+          item.stage=this.startStage(key,item,work);
+          this.polygons=undefined;
+          return;
+        }
+        if(performance.now()>=deadline)break;
+      }
+      task.timer=globalThis.setTimeout(this.buildPolygons,0);
+    } catch(error) {
+      this.stopPolygons();
+      this.fail(key,error);
+    }
+  };
+
+  private stopPolygons() {
+    if(!this.polygons)return;
+    if(this.polygons.timer!==undefined)globalThis.clearTimeout(this.polygons.timer);
+    this.polygons.work.dispose();
+    this.polygons=undefined;
   }
 
   private async load(key:string,read:{controller?:AbortController}) {

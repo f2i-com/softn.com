@@ -1,4 +1,5 @@
 import { FrameBudget } from './frame-budget';
+import {forgetBounds} from './mesh-preparation';
 import { TerrainStream } from './terrain-stream';
 import { WeatherSystem, type WeatherSettings, type WeatherPreset } from './weather';
 import { AnimationLOD } from './animation-lod';
@@ -45,7 +46,7 @@ export function createModel(node: GameNode, onChange?: () => void) {
 }
 
 type PrimitivePool = Map<string,THREE.BufferGeometry>;
-function instantiate(node: GameNode, onChange?: () => void, pool?: PrimitivePool, streamed=false) {
+function instantiate(node: GameNode, onChange?: () => void, pool?: PrimitivePool, streamed=false, prepared?:THREE.BufferGeometry) {
   const shape = () => {
     switch (node.kind) {
       case 'gltf': return modelObject(node, onChange);
@@ -54,7 +55,7 @@ function instantiate(node: GameNode, onChange?: () => void, pool?: PrimitivePool
       case 'sphere': return new THREE.SphereGeometry(0.5, 32, 20);
       case 'cone': return new THREE.ConeGeometry(0.5, 1, 24);
       case 'cylinder': return new THREE.CylinderGeometry(0.5, 0.5, 1, 24);
-      case 'mesh': return meshGeometry(node.mesh!,undefined,!!node.softBody);
+      case 'mesh': return prepared ?? meshGeometry(node.mesh!,undefined,!!node.softBody);
       default: return buildGroveModel(node.kind, node.color);
     }
   };
@@ -140,7 +141,7 @@ export function renderGameFrame(renderer: THREE.WebGLRenderer, scene: THREE.Scen
   let unbatched=children;
   try {
     const start=timing ? performance.now() : 0;
-    const host=renderer as {softnBackend?:string;softnWallCulling?:boolean};
+    const host=renderer as {softnBackend?:string;softnWallCulling?:boolean;softnGPULOD?:boolean};
     const webgpu=host.softnBackend==='webgpu';
     if(culler && !renderer.clippingPlanes?.length && !renderer.xr?.isPresenting)
       culler.begin(scene,camera,renderer.shadowMap?.enabled!==false,
@@ -150,7 +151,8 @@ export function renderGameFrame(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     unbatched=scene.children;
     if(batches)detail?.prepare(camera);
     else detail?.begin(scene,camera);
-    batches?.begin(scene,detail,webgpu,webgpu && prepareStreamed);
+    batches?.begin(scene,detail,webgpu,webgpu && prepareStreamed,
+      !!host.softnGPULOD && scene.userData.softnGPUCulling===true);
     const beforeDraw=timing && (detail || batches) ? performance.now() : beforeList;
     draw(renderer,scene,camera);
     if(timing) {
@@ -344,7 +346,7 @@ export class GameScene {
       if(project.worldCells && project.streaming!.incrementalUnload!==false)this.retired=new MeshDisposals();
       const player=project.nodes.find(n=>n.role==='player' && !n.hidden);
       this.anchor=project.streaming!.focus==='player' && player ? this.objects.get(player.id) : undefined;
-      this.stream=new WorldStream(plan,nodes=>this.prepareCell(nodes),nodes=>this.detachCell(nodes),
+      this.stream=new WorldStream(plan,(nodes,prepared)=>this.prepareCell(nodes,prepared),nodes=>this.detachCell(nodes),
         nodes=>{validateProject({...createProject(),nodes});},this.loadWorldCell,this.frameBudget);
       if(typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__ && project.worldCells)
         this.scene.userData.softnUpcomingGeometry=()=>this.frameBudget?.predict===false ? undefined : this.stream?.upcomingGeometry();
@@ -367,7 +369,7 @@ export class GameScene {
     this.advanceEffects(0,undefined,!deferWorld);
   }
 
-  private prepareCell(nodes:GameNode[]):CellStage {
+  private prepareCell(nodes:GameNode[],prepared?:Map<GameNode,THREE.BufferGeometry>):CellStage {
     const parts:THREE.Object3D[]=[];
     const streamed=typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__;
     let counted=0,bytes=0,queued=0;
@@ -378,7 +380,8 @@ export class GameScene {
         const end=Math.min(nodes.length,limit);
         const deadline=limit===Infinity ? Infinity : Math.min(performance.now()+2,until ?? Infinity);
         while(parts.length<end) {
-          parts.push(instantiate(nodes[parts.length],this.onChange,this.primitives,streamed));
+          const node=nodes[parts.length];
+          parts.push(instantiate(node,this.onChange,this.primitives,streamed,prepared?.get(node)));
           if(deadline!==Infinity && performance.now()>=deadline)break;
         }
         return parts.length;
@@ -405,10 +408,23 @@ export class GameScene {
         // A turn or teleport can cancel a whole speculative cell at once.
         // Keep small cancellations cheap, but spread large disposals out.
         const defer=parts.length>16;
+        if(prepared) {
+          for(const geometry of prepared.values())forgetBounds(geometry);
+          for(let i=parts.length;i<nodes.length;i++)prepared.get(nodes[i])?.dispose();
+          prepared.clear();
+        }
         for(const part of parts)this.retireObject(part,defer);
         parts.length=0;
       },
-      attach:()=>this.attachCell(nodes,parts),
+      attach:()=>{
+        try {this.attachCell(nodes,parts);}
+        finally {
+          if(prepared) {
+            for(const geometry of prepared.values())forgetBounds(geometry);
+            prepared.clear();
+          }
+        }
+      },
     };
   }
 

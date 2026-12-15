@@ -46,6 +46,61 @@ describe('GPU visibility pass',()=>{
   beforeEach(()=>vi.stubGlobal('GPUBufferUsage',{COPY_SRC:4,COPY_DST:8,VERTEX:32,UNIFORM:64,STORAGE:128,INDIRECT:256}));
   afterEach(()=>vi.unstubAllGlobals());
 
+  it('preserves LOD history across compaction and uses independent indirect draws without recopying static inputs',async()=>{
+    const {visibility,begin,issue,draw,params,mesh,camera,device,encoder,pass}=setup();
+    const writes=device.queue.writeBuffer.mock.calls;
+    const {geometry}=mesh;
+    params.firstVertex=0;
+    params.instanceCount=3;
+    geometry.setDrawRange(0,180);
+    geometry.addGroup(0,180,0);
+    geometry.addGroup(180,90,1);
+    geometry.addGroup(270,geometry.index!.count-270,2);
+    const lod=mesh.userData.softnLOD={owner:7,bias:1.5,slots:new Uint32Array(16),count:3};
+    lod.slots[0]=0x020100;
+    begin();
+    expect(issue()).toBe(false);
+    await Promise.resolve();
+    expect(issue()).toBe(true);
+    expect(issue()).toBe(false); // No second writer to this batch's history.
+    expect(visibility.finish(draw.context)).toBeDefined();
+    expect(visibility.stats.lodInstances).toBe(3);
+    expect(pass.drawIndexedIndirect.mock.calls.map(c=>c[1])).toEqual([0,2560,5120]);
+    expect(pass.setVertexBuffer.mock.calls.map(c=>c[2])).toEqual([0,0,8192*64,8192*12,16384*64,16384*12]);
+    const metadata=writes[1][2] as Float32Array;
+    const words=new Uint32Array(metadata.buffer);
+    expect(metadata[24]).toBeCloseTo(camera.projectionMatrix.elements[5]*.75);
+    expect(words[28]).toBe(lod.slots[0]);
+    const id=words.slice(25,27);
+    expect(id[1]).toBeGreaterThan(0);
+    expect(writes.slice(2).map(c=>[c[1],c[2][c[3]],c[2][c[3]+2]]))
+      .toEqual([[0,180,0],[2560,90,180],[5120,geometry.index!.count-270,270]]);
+    const submit=()=>{
+      visibility.end();
+      begin();
+      expect(issue()).toBe(true);
+      return visibility.finish(draw.context);
+    };
+    expect(submit()).toBeUndefined();
+    camera.position.z=2;
+    camera.updateMatrixWorld();
+    expect(submit()).toBeDefined();
+    expect(encoder.copyBufferToBuffer).toHaveBeenCalledTimes(2);
+    lod.count=params.instanceCount=2;
+    lod.slots[0]=0x0201;
+    expect(submit()).toBeDefined();
+    expect(words.slice(25,27)).toEqual(id);
+    expect(words[28]).toBe(0x0201);
+    lod.owner++;
+    expect(submit()).toBeDefined();
+    expect(words.slice(25,27)).not.toEqual(id);
+    geometry.groups[1].start++;
+    visibility.end();
+    begin();
+    expect(issue()).toBe(false);
+    expect(visibility.stats.lodInstances).toBeUndefined();
+  });
+
   it('keeps direct draws until ready, then compacts indexed and plain batches in one dispatch',async()=>{
     const {visibility,begin,issue,draw,params,device,compute,encoder,pass,attributes,reserve,backend}=setup();
     begin();

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {preparedBounds} from './mesh-preparation';
 import type { InstanceBatches } from './instancing';
 import { primitiveSource } from './primitive-source';
 import type { GameNode, GameProject } from './project';
@@ -158,7 +159,7 @@ class Member {
     // non-uniform scales cannot safely use the object's origin as center.
     let bounds=boundsCache.get(this.position);
     if(!bounds || bounds.array!==this.vertices) {
-      bounds={array:this.vertices,box:new THREE.Box3().setFromBufferAttribute(this.position)};
+      bounds={array:this.vertices,box:preparedBounds(g) ?? new THREE.Box3().setFromBufferAttribute(this.position)};
       boundsCache.set(this.position,bounds);
     }
     bounds.box.getCenter(this.center);

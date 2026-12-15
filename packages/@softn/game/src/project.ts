@@ -5,6 +5,7 @@ import { validateWeather, type WeatherSettings } from './weather';
 import { validAnimationRates, type AnimationRates } from './animation-lod';
 import { validateLevels, type LevelLink } from './levels';
 import { validateMesh } from './modeling';
+import {checkedCorners} from './mesh-preparation';
 import { bakeNavigationMesh,validateNavigation,type NavigationRole,type NavigationSettings } from './navigation-mesh';
 import { validLens, type GameLens } from '../../container/src/lens';
 export { validLens, type GameLens } from '../../container/src/lens';
@@ -303,7 +304,9 @@ export function validateProject(value: unknown): GameProject {
     if (node.role === 'player' && ++players > 1) throw new Error('Choose a single player.');
     if (node.kind === 'mesh') {
       if (node.modifiers !== undefined) validateModifiers(node.modifiers);
-      for (const face of validateMesh(node.mesh).faces) corners += face.length;
+      const prepared=checkedCorners(node.mesh);
+      if(prepared!==undefined)corners+=prepared;
+      else for (const face of validateMesh(node.mesh).faces) corners += face.length;
     }
     if (corners > 100000) throw new Error('Too many mesh corners in this scene (100,000 maximum).');
   }

@@ -22,6 +22,10 @@ export interface InstanceStats {
 // Keep batches local so a large world can still cull distant groups and
 // moving a single object never streams an entire forest across the VM.
 const minBatch = 4;
+const atlasLevel = 3;
+type Atlas = {detail:DetailLevels; kind:string};
+type InstanceLOD = {owner:number; bias:number; ids:number[]; version:number};
+let nextOwner=1;
 const maxBatch = 64;
 // At most 32 x 64 instances x 76 bytes = 152 KiB of idle transforms and RGB.
 const maxIdle = 32;
@@ -51,8 +55,8 @@ function unitPrimitive(kind: string, g: THREE.BufferGeometry) {
 }
 
 // The native renderer mirrors a BufferGeometry once per identity. Only the
-// SDK's unit primitives enter this pool: one box and three detail levels each
-// of sphere, cone and cylinder. Keep these private copies across cell exits.
+// SDK's unit primitives enter this pool. Each round shape can also have a
+// three-level atlas for indirect draws. Keep private copies across cell exits.
 // Colours, transforms, bounds and materials belong to the individual draws.
 class PrimitiveBuffers {
   private readonly copies = new Map<string, THREE.BufferGeometry>();
@@ -66,13 +70,13 @@ class PrimitiveBuffers {
     this.webgpu=webgpu;
   }
 
-  acquire(source: THREE.BufferGeometry, level: number) {
+  acquire(source: THREE.BufferGeometry, level: number, atlas?:Atlas) {
     const key = source.type + '/' + level;
     let geometry = this.copies.get(key);
     if (!geometry) {
       // Cloning a sphere would also run its procedural constructor. The
       // guest sends only the copied attributes, indices and draw state.
-      geometry = new THREE.BufferGeometry().copy(source);
+      geometry = atlas ? atlas.detail.atlas(source,atlas.kind) : new THREE.BufferGeometry().copy(source);
       this.copies.set(key, geometry);
     }
     return geometry;
@@ -140,20 +144,21 @@ class Batch {
   private readonly capacity: number;
   private readonly previous: number[];
   private readonly sources: Primitive[] = [];
+  private readonly lod?:InstanceLOD;
   private count = 0;
   private moved = false;
   private tinted = false;
   private readonly variants:Batch[]=[];
 
   constructor(source: Primitive, size: number, private live:Set<Batch>,
-    private buffers?: PrimitiveBuffers, level=0, side:THREE.Side=THREE.DoubleSide, shape=source.geometry) {
+    private buffers?: PrimitiveBuffers, level=0, side:THREE.Side=THREE.DoubleSide, shape=source.geometry, atlas?:Atlas) {
     this.streamed = !!buffers && source.userData.softnStreamed === true;
     // The WebGPU shader declares a matrix array sized for the allocation.
     // Reuse a small set of sizes while drawing only the occupied slots.
     this.capacity = this.streamed ? 2 ** Math.ceil(Math.log2(size)) : size;
     // A private copy avoids mutating every instance when a script deforms
     // the first primitive. The editable objects keep their own materials.
-    const geometry = buffers?.acquire(shape,level) ?? shape.clone();
+    const geometry = buffers?.acquire(shape,level,atlas) ?? shape.clone();
     const reused=this.streamed ? buffers?.take(geometry,this.capacity) : undefined;
     const { roughness, metalness }=source.material;
     if(reused) {
@@ -169,6 +174,9 @@ class Batch {
       const material=new THREE.MeshStandardMaterial({roughness,metalness,side});
       this.mesh=new THREE.InstancedMesh(geometry,material,this.capacity);
     }
+    // Stable source ordinals survive compaction. A pooled mesh starts with
+    // a fresh owner so its previous cell cannot affect LOD hysteresis.
+    if(atlas) this.mesh.userData.softnLOD=this.lod={owner:nextOwner++,bias:atlas.detail.bias,ids:[],version:0};
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     // Guest-only lookup for native raycast hits. Never serialised to the GPU.
     this.mesh.userData.softnInstanceSources = this.sources;
@@ -177,6 +185,11 @@ class Batch {
     // hidden by a smaller count. The native bridge sends the changed ranges.
     this.previous = new Array<number>(this.capacity * 13).fill(NaN);
     live.add(this);
+  }
+
+  forGPU(source:Primitive,detail:DetailLevels,kind:string) {
+    return this.variants[atlasLevel] ??= new Batch(source,this.capacity,this.live,this.buffers,
+      atlasLevel,this.mesh.material.side,source.geometry,{detail,kind});
   }
 
   forLevel(level:number, source:Primitive, shape:THREE.BufferGeometry) {
@@ -196,11 +209,15 @@ class Batch {
     return true;
   }
 
-  add(object: Primitive) {
+  add(object: Primitive,ordinal:number) {
     // Compact visible instances in scene order. A cached pose belongs to a
     // GPU slot, so hiding/removing a sibling also updates the shifted slots.
     const i = this.count++, k = i * 13, last = this.previous;
     this.sources[i] = object;
+    if(this.lod && this.lod.ids[i]!==ordinal) {
+      this.lod.ids[i]=ordinal;
+      this.lod.version++;
+    }
     const p = object.position, q = object.quaternion, s = object.scale, c = object.material.color;
     if (last[k] !== p.x || last[k+1] !== p.y || last[k+2] !== p.z ||
         last[k+3] !== q.x || last[k+4] !== q.y || last[k+5] !== q.z || last[k+6] !== q.w ||
@@ -228,6 +245,10 @@ class Batch {
   finish() {
     const mesh = this.mesh;
     this.sources.length = this.count;
+    if(this.lod && this.lod.ids.length!==this.count) {
+      this.lod.ids.length=this.count;
+      this.lod.version++;
+    }
     if (this.moved) mesh.instanceMatrix.needsUpdate = true;
     if (this.tinted) mesh.instanceColor!.needsUpdate = true;
     if (this.moved || mesh.count !== this.count) {
@@ -260,17 +281,19 @@ class Member {
   readonly geometry: THREE.BufferGeometry;
   readonly material: THREE.MeshStandardMaterial;
   private readonly source;
-  constructor(readonly object: Primitive, readonly batch: Batch) {
+  constructor(readonly object: Primitive, readonly batch: Batch, private ordinal:number) {
     this.geometry = object.geometry;
     this.source = primitiveSource(object.geometry);
     this.material = object.material;
   }
 
-  prepare(pass:object,detail?:DetailLevels) {
+  prepare(pass:object,detail?:DetailLevels,gpuLOD=false) {
     const o=this.object;
     const material=this.batch.mesh.material;
     if(o.geometry!==this.geometry || !this.source.unchanged(pass) || o.material!==this.material ||
       o.material.roughness!==material.roughness || o.material.metalness!==material.metalness)return false;
+    const kind=gpuLOD && detail?.gpuKind(o);
+    if(kind)return this.batch.forGPU(o,detail!,kind).prepare();
     const lod=detail?.preview(o);
     const batch=lod ? this.batch.forLevel(lod.level,o,lod.geometry) : this.batch;
     return batch.prepare();
@@ -278,7 +301,7 @@ class Member {
 
   // A script may attach a child, replace a material, deform a primitive or
   // change its draw state at any time. Draw such an object normally.
-  submit(pass:object,detail?: DetailLevels) {
+  submit(pass:object,detail?: DetailLevels,gpuLOD=false) {
     const { object: o, material: m, geometry: g, batch } = this;
     if (o.children.length || o.geometry !== g || o.material !== m || !o.matrixAutoUpdate ||
         !o.castShadow || !o.receiveShadow || !o.frustumCulled || o.renderOrder || o.layers.mask !== 1 ||
@@ -294,9 +317,14 @@ class Member {
         !m.depthTest || !m.depthWrite || !m.colorWrite || m.polygonOffset || !m.fog || !m.toneMapped ||
         m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return false;
     if (o.visible && m.visible) {
+      const kind=gpuLOD && detail?.gpuKind(o);
+      if(kind) {
+        batch.forGPU(o,detail!,kind).add(o,this.ordinal);
+        return true;
+      }
       const item=detail?.select(o,true);
       const target=item ? batch.forLevel(item.level,o,item.variants[item.level]) : batch;
-      target.add(o);
+      target.add(o,this.ordinal);
     }
     return true;
   }
@@ -347,8 +375,9 @@ export class InstanceBatches {
     }
     const batch = new Batch(group[0], group.length,this.batches,this.buffers,0,
       this.culling ? THREE.FrontSide : THREE.DoubleSide);
-    for (const mesh of group) {
-      const member=new Member(mesh,batch);
+    for (let i=0;i<group.length;i++) {
+      const mesh=group[i];
+      const member=new Member(mesh,batch,i);
       this.members.set(mesh,member);
       // Boxes have no detail variants. A single representative suffices.
       if(batch.streamed && (mesh===group[0] || !(mesh.geometry instanceof THREE.BoxGeometry)))this.pending.add(member);
@@ -380,14 +409,15 @@ export class InstanceBatches {
     }
   }
 
-  begin(scene: THREE.Scene, detail?:DetailLevels, webgpu=false, prepareStreamed=webgpu) {
+  begin(scene: THREE.Scene, detail?:DetailLevels, webgpu=false, prepareStreamed=webgpu, gpuLOD=false) {
+    gpuLOD=!!(gpuLOD && webgpu && this.buffers && detail && detail.bias>0);
     this.buffers?.setBackend(webgpu);
     const children = scene.children, list = this.drawList;
     list.length = 0;
     this.stats.instances = this.stats.batches = 0;
     const pass={};
     for (const child of children) {
-      if (this.members.get(child)?.submit(pass,detail))continue;
+      if (this.members.get(child)?.submit(pass,detail,gpuLOD))continue;
       detail?.select(child,false);
       list.push(child);
     }
@@ -397,7 +427,7 @@ export class InstanceBatches {
       let remaining=8;
       for(const member of this.pending) {
         this.pending.delete(member);
-        if(member.prepare(pass,detail) || !--remaining)break;
+        if(member.prepare(pass,detail,gpuLOD) || !--remaining)break;
       }
     }
     for (const batch of this.batches) {

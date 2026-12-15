@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import type { FrameBudget } from './frame-budget';
 import type { GameNode } from './project';
 import { primitiveSource } from './primitive-source';
+import { detailAtlas } from './detail-atlas';
 import { MeshCluster } from './mesh-cluster';
+import {preparedBounds} from './mesh-preparation';
 
 declare const __SOFTN_GAME_GUEST__: boolean;
 
@@ -32,7 +34,9 @@ class Detail {
     this.position=this.source.attributes.position as THREE.BufferAttribute;
     this.array=this.position.array;
     if(kind==='mesh') {
-      this.source.computeBoundingBox();
+      const bounds=preparedBounds(this.source);
+      if(bounds)this.source.boundingBox=bounds.clone();
+      else this.source.computeBoundingBox();
       this.source.boundingBox!.getCenter(this.center);
       this.diameter=this.source.boundingBox!.getSize(new THREE.Vector3()).length();
     } else {this.diameter=1;this.primitive=primitiveSource(this.source);}
@@ -58,7 +62,7 @@ export class DetailLevels {
   private readonly queue=new Map<Detail,Job>();
   private timer?:ReturnType<typeof setTimeout>;
   private frame=0;
-  constructor(private bias:number,private budget?:FrameBudget) {}
+  constructor(readonly bias:number,private budget?:FrameBudget) {}
 
   get pending(){return this.queue.size;}
 
@@ -179,6 +183,15 @@ export class DetailLevels {
     let geometry=this.shared.get(key);
     if(!geometry)this.shared.set(key,geometry=roundPrimitive(kind,level));
     return geometry;
+  }
+
+  gpuKind(child:THREE.Object3D) {
+    const item=this.members.get(child);
+    return this.view && item?.primitive ? item.kind : undefined;
+  }
+
+  atlas(source:THREE.BufferGeometry,kind:string) {
+    return detailAtlas(source,this.primitiveGeometry(kind,1),this.primitiveGeometry(kind,2));
   }
 
   // A hidden primitive can enter the view at a reduced detail level. Share

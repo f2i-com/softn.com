@@ -1,10 +1,7 @@
-import { Box3, BufferGeometry, Float32BufferAttribute, ShapeUtils, Vector2, Vector3 } from 'three';
+import { Box3, BufferGeometry, Float32BufferAttribute, Vector3 } from 'three';
 import type { PolygonMesh, Vec3 } from './project';
 
-const maxVertices = 8192;
-const maxFaces = 8192;
-const maxCorners = 32768;
-const maxSides = 64;
+import {maxVertices,maxFaces,maxSides,normal,triangles,layout,checkPoint,checkFace} from './mesh-faces';
 
 function tuple({ x, y, z }: Vector3): Vec3 {
   return [x, y, z];
@@ -50,64 +47,20 @@ export function primitiveMesh(kind: 'box' | 'sphere' | 'cone' | 'cylinder'): Pol
   return { vertices, faces };
 }
 
-// Sum oriented edge areas so a concave corner or three collinear points at
-// the beginning of an n-gon cannot flip the extrusion direction.
-function normal(vertices: Vec3[], face: number[]): Vector3 {
-  const n = new Vector3();
-  let [a, b, c] = vertices[face[face.length - 1]];
-  for (const index of face) {
-    const [x, y, z] = vertices[index];
-    n.x += b * z - c * y;
-    n.y += c * x - a * z;
-    n.z += a * y - b * x;
-    [a, b, c] = [x, y, z];
-  }
-  if (n.lengthSq() < 1e-20) throw new Error('A face has collapsed to zero area.');
-  return n.normalize();
-}
-
 export function triangulate(vertices: Vec3[], face: number[]): number[][] {
-  const n = tuple(normal(vertices, face));
-  if (face.length === 3) return [face];
-  // Project along the dominant axis, preserving winding when earcut
-  // returns counterclockwise triangles. This also handles concave OBJ faces.
-  const axis = n.map(Math.abs).indexOf(Math.max(...n.map(Math.abs)));
-  const points = face.map(i => new Vector2(
-    vertices[i][(axis + 1) % 3],
-    vertices[i][(axis + 2) % 3] * Math.sign(n[axis]),
-  ));
-  const triangles = ShapeUtils.triangulateShape(points, []);
-  if (triangles.length !== face.length - 2) throw new Error('A face overlaps itself or has collapsed.');
-  return triangles.map(t => t.map(i => face[i]));
+  return triangles(vertices,face);
 }
 
 /** Check both file limits and renderability before accepting a load or edit. */
 export function validateMesh(value: unknown): PolygonMesh {
-  const { vertices, faces } = (value ?? {}) as Partial<PolygonMesh>;
-  if (!Array.isArray(vertices) || vertices.length < 3 || vertices.length > maxVertices) {
-    throw new Error(`A mesh needs 3 to ${maxVertices} vertices.`);
+  const {vertices,faces}=layout(value);
+  for(const v of vertices)checkPoint(v);
+  let corners=0;
+  for(const face of faces) {
+    corners=checkFace(vertices,face,corners);
+    triangulate(vertices,face);
   }
-  if (!Array.isArray(faces) || !faces.length || faces.length > maxFaces) {
-    throw new Error(`A mesh needs 1 to ${maxFaces} faces.`);
-  }
-  for (const v of vertices) {
-    if (!Array.isArray(v) || v.length !== 3 || !v.every(x => Number.isFinite(x) && Math.abs(x) <= 10000)) {
-      throw new Error('Expected XYZ coordinates between −10,000 and 10,000.');
-    }
-  }
-  let corners = 0;
-  for (const face of faces) {
-    if (!Array.isArray(face) || face.length < 3 || face.length > maxSides) {
-      throw new Error(`Each face needs 3 to ${maxSides} corners.`);
-    }
-    corners += face.length;
-    if (corners > maxCorners) throw new Error(`A mesh may have up to ${maxCorners} face corners.`);
-    if (new Set(face).size !== face.length || face.some(i => !Number.isInteger(i) || i < 0 || i >= vertices.length)) {
-      throw new Error('A face refers to a missing or repeated vertex.');
-    }
-    triangulate(vertices, face);
-  }
-  return { vertices, faces };
+  return {vertices,faces};
 }
 
 function faceAt(mesh: PolygonMesh, index: number): number[] {
