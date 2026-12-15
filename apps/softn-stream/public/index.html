@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>SoftN Stream</title>
+  <link rel="stylesheet" href="./viewer.css">
+  <script type="module" src="./viewer.js"></script>
+</head>
+<body>
+  <header>
+    <a id="home" href="/" title="Back to the homepage" hidden>
+      <svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+    </a>
+    <strong id="title">SoftN Stream</strong>
+    <span id="connection" role="status">Connecting</span>
+    <div class="tools">
+      <button id="keyboard" aria-label="Type on mobile" title="Type on mobile" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M5 9h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M5 12h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M8 15h8"/></svg>
+      </button>
+      <a id="open" href="" target="_blank" rel="noopener" title="Open a new session in another tab" aria-label="Open a new session in another tab" hidden>
+        <svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg>
+      </a>
+      <button id="full" aria-label="Toggle fullscreen" title="Toggle fullscreen">
+        <svg viewBox="0 0 24 24"><path d="M9 3H3v6m0 6v6h6m6 0h6v-6m0-6V3h-6"/></svg>
+      </button>
+      <button id="end" title="End this temporary session"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>End session</button>
+    </div>
+  </header>
+  <main>
+    <div id="screen" tabindex="0" aria-label="Interactive application stream" role="application">
+      <canvas hidden></canvas>
+      <video muted playsinline autoplay disablepictureinpicture hidden></video>
+    </div>
+    <section id="overlay" role="status">
+      <div class="loader"></div>
+      <h1>Starting your session</h1>
+      <p>Opening the app in a fresh SoftN sandbox…</p>
+      <button id="retry" hidden>Start a new session</button>
+    </section>
+  </main>
+</body>
+</html>

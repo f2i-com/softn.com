@@ -263,6 +263,7 @@ Open `http://localhost:1420` (all web apps are proxied under one origin, plus `/
 | **App Directory** | Publishing to softn.com with per-app `hosting` (`browser`, `server`, or `hybrid` in ZIPP `safe-sandbox`) and optional server storage. | [Directory API](apps/softn-api/README.md) |
 | **Your Own Website** | Unbranded static deployment of a single `.softn` app (with optional `backendUrl`). | [Single-App Runtime](docs/engineering/SINGLE_APP_RUNTIME.md) |
 | **Private PHP Hosting** | Serving a single app from a private server-side archive on standard Apache/PHP hosts. | [Private PHP Guide](docs/engineering/SINGLE_APP_PRIVATE.md) |
+| **Stream a private app** | Run a `.softn` in an isolated local Chromium session per viewer and deliver interactive video to the browser. | [SoftN Stream](apps/softn-stream/README.md) |
 | **Multi-User Backend** | Running v1 `server/*.logic` or v2 PHP/JS/TS/Rust/Python backends strictly inside ZIPP `safe-sandbox` against WAL SQLite. | [Rust Host](apps/softn-host-rust/PRIVATE_BACKEND.md) · [PHP Host](apps/softn-host-php/SINGLE_APP_DEPLOYMENT.md) |
 | **FormLogic Workspace** | Connected hosted tables, auth, embedded Agent/Builder, and `softn.backend.call` / `containerHttp` actions. | [FormLogic Guide](docs/engineering/FORMLOGIC_INTEGRATION.md) |
 

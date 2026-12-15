@@ -13,6 +13,8 @@
     "build": "npm run build:packages && npm run build:apps",
     "build:packages": "npm run build -w @softn/core && npm run build -w @softn/container && npm run build -w @softn/components && npm run build -w @softn/vite-plugin && npm run build -w @softn/game",
     "build:container": "npm run build -w @softn/container",
+    "stream": "node apps/softn-stream/server.mjs",
+    "test:stream": "node --test apps/softn-stream/test/*.test.mjs",
     "demo:container": "npm run build -w @softn/container && node examples/container-showcase/build.mjs && node examples/container-showcase/serve.mjs",
     "build:apps": "npm run build --workspace=apps --if-present",
     "build:core": "npm run build -w @softn/core",
