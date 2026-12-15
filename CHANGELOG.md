@@ -6,6 +6,14 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
+## v0.0.59
+
+- Upgrades SoftN's browser engines, Torch package, Rust server and WASI guest to **[ZIPP v0.0.50](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.50)**.
+- Adds **Game Studio** to Builder. Author 3D scenes, import Blender and Godot assets, and use Agent to create games that open in the universal player. Games can link levels across bundles and carry player state between them.
+- Spreads scene loading, physics preparation and GPU uploads across frames. WebGPU now handles visibility and level-of-detail selection for instanced scenery. Game Studio also reuses geometry and instance buffers and prepares shaders in the background.
+- Adds a shared editor SDK for Builder and Agent, with optional Flash Studio and .NET Visual Studio integrations. Refreshes the Flash Arcade games and starts visible homepage demos automatically.
+- Updates the signed runtime packs for extended installations. [Flash 0.0.7](https://github.com/f2i-com/zipp-extensions/releases/tag/flash-v0.0.7) and [Android 0.0.6](https://github.com/f2i-com/zipp-extensions/releases/tag/android-v0.0.6) both embed ZIPP v0.0.50. The PHP updater and player verify signed extension metadata. The standard website download remains core-only.
+
 ## v0.0.58
 
 - Upgrades the browser engines, FormLogic runtime package, vendored model stack, and Rust/WASI backend runners to **ZIPP v0.0.48**.
