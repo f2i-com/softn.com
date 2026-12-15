@@ -1,6 +1,7 @@
 import type { FrameBudget } from './frame-budget';
 import type { GameNode, GameProject } from './project';
 import {largePolygon,PolygonPreparation} from './mesh-preparation';
+import {CellDecoder,needsDecode} from './cell-json';
 
 declare const __SOFTN_GAME_GUEST__:boolean;
 
@@ -115,6 +116,8 @@ export interface CellStage {
   geometryBytes():number;
   /** One detached mesh for the next WebGPU upload, if any. */
   nextGeometry?():import('three').BufferGeometry|undefined;
+  /** Prepare detached registries before publishing a large cell. */
+  register?(deadline?:number):boolean;
   attach():void;
   discard():void;
 }
@@ -122,6 +125,8 @@ export interface CellStage {
 interface PendingCell {
   nodes:GameNode[]; stage?:CellStage; built:number; source?:string; reused?:boolean;
   models?:string[];
+  registering?:boolean;
+  validated?:boolean;
 }
 const aheadLimit=128;
 const sliceLimit=32;
@@ -186,10 +191,10 @@ class CellCache {
     return entry;
   }
 
-  take(key:string):PendingCell|undefined {
+  take(key:string):PendingCell|string|undefined {
     const entry=this.remove(key);
     if(!entry)return;
-    return entry.prepared ?? {nodes:JSON.parse(entry.source),source:entry.source,built:0,reused:true};
+    return entry.prepared ?? entry.source;
   }
 
   ready(key:string) {
@@ -201,7 +206,7 @@ class CellCache {
     return this.entries.get(key)?.prepared?.stage?.nextGeometry?.();
   }
 
-  warm(prepare:(key:string,item:PendingCell)=>void) {
+  warm(prepare:(key:string,item:PendingCell)=>void,background:boolean) {
     if(!this.queue.size)return;
     const key=this.queue.values().next().value;
     if(key===undefined)return;
@@ -211,7 +216,7 @@ class CellCache {
     try {
       // Large cells keep their source only. Model loading has its own cache
       // in the renderer and must not start a second speculative decode here.
-      if(entry.source.length>32768)return;
+      if(entry.source.length>32768 || (background && needsDecode(entry.source)))return;
       const item=entry.prepared ?? {nodes:JSON.parse(entry.source) as GameNode[],source:entry.source,built:0,reused:true};
       if(!entry.prepared && (item.nodes.length>aheadLimit || this.stats.cachedObjects+item.nodes.length>cacheObjects ||
         item.nodes.some(n=>n.kind==='gltf' || largePolygon(n))))return;
@@ -259,6 +264,10 @@ export class WorldStream {
   private readonly staged=new Map<string,PendingCell>();
   private readonly background=typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__ &&
     typeof globalThis.setTimeout==='function' && typeof globalThis.clearTimeout==='function';
+  private readonly decoding=new Map<string,{
+    decoder:CellDecoder;source?:string;reused:boolean;nodes?:GameNode[];verified:number;
+  }>();
+  private decodeTimer?:ReturnType<typeof setTimeout>;
   private polygons?:{key:string,work:PolygonPreparation,timer?:ReturnType<typeof setTimeout>};
   private turn=0;
   private x=NaN;
@@ -339,7 +348,7 @@ export class WorldStream {
     if(!this.wanted.size)this.starting=false;
     if(!this.wanted.size && !this.waiting.length && this.budget?.predict===false)return;
     if(this.wanted.size || this.ahead.size || this.waiting.length)this.pump(initial);
-    else this.cache?.warm(this.prepareReturn);
+    else this.cache?.warm(this.prepareReturn,this.background);
   }
 
   private lookAhead(radius:number) {
@@ -374,6 +383,14 @@ export class WorldStream {
   private cancelStale() {
     if(this.polygons && !this.wanted.has(this.polygons.key) && !this.ahead.has(this.polygons.key))
       this.stopPolygons();
+    for(const [key,item] of this.decoding)if(!this.wanted.has(key) && !this.ahead.has(key)) {
+      this.decoding.delete(key);
+      if(!this.stopped && item.reused && item.source) {
+        this.cache?.remember(key,item.source);
+        this.cache?.depart(key);
+      }
+    }
+    this.clearIdleTimer();
     for(const [key,read] of this.busy)if(!this.wanted.has(key) && !this.ahead.has(key)) {
       this.busy.delete(key);
       read.controller?.abort();
@@ -409,11 +426,12 @@ export class WorldStream {
     const short=++this.turn%3===0;
     let first=0,least=Infinity;
     for(const key of this.wanted) {
-      if(this.busy.has(key) || this.polygons?.key===key)continue;
+      if(this.busy.has(key) || this.decoding.has(key) || this.polygons?.key===key)continue;
       // Read the index, never an unvalidated archive payload. Invalid
       // cells are isolated by the normal validation and retry path.
       const count=this.plan.cells.get(key)?.ids?.length ?? Infinity;
-      const left=this.cache?.ready(key) ? 0 : count-(this.staged.get(key)?.built ?? 0);
+      const item=this.staged.get(key);
+      const left=this.cache?.ready(key) ? 0 : item?.registering ? count : count-(item?.built ?? 0);
       // Already-built cells can appear now, regardless of whose turn it is.
       if(left<least && (short || !left)) {
         least=left;
@@ -439,13 +457,25 @@ export class WorldStream {
     let steps=0,reading=false,remaining=sliceLimit;
     for(const key of jobs) {
       if(this.busy.has(key) || (!drain && this.polygons?.key===key) || (required && !this.wanted.has(key)))continue;
+      if(this.decoding.has(key)) {
+        if(!drain)continue;
+        this.decode(key,true);
+        if(!this.staged.has(key))continue;
+      }
       let item=this.staged.get(key);
       if(!item && this.cache) {
         // Direction can change before the leading edge becomes required.
         // Leave a fully warm copy in its slot until actual activation.
         if(jobs===this.ahead && this.cache.ready(key))continue;
-        item=this.cache.take(key);
-        if(item)this.staged.set(key,item);
+        if(!drain && this.decoding.size>=4 && !this.cache.ready(key))continue;
+        const cached=this.cache.take(key);
+        if(typeof cached==='string') {
+          try {
+            this.readText(key,cached,true);
+            item=this.staged.get(key);
+            if(!item)continue;
+          } catch(error) {this.fail(key,error);continue;}
+        } else if(cached)this.staged.set(key,item=cached);
       }
       if(item) {
         if(jobs===this.ahead && item.stage && item.built>=Math.min(aheadLimit,item.nodes.length))continue;
@@ -465,7 +495,7 @@ export class WorldStream {
         }
         catch(error) { this.fail(key,error); }
       } else {
-        if((reading && required && !activating) || this.busy.size>=(jobs===this.ahead ? 1 : 4))continue;
+        if((reading && required && !activating) || this.busy.size+(drain ? 0 : this.decoding.size)>=(jobs===this.ahead ? 1 : 4))continue;
         reading=true;
         const read={controller:typeof AbortController==='function' ? new AbortController() : undefined};
         this.busy.set(key,read);
@@ -485,7 +515,7 @@ export class WorldStream {
     this.stats.pending=this.wanted.size;
     if(!this.stats.pending)this.starting=false;
     if(!this.stats.pending)for(const done of this.waiting.splice(0))done();
-    if(!drain && jobs===this.ahead && this.budget?.predict!==false)this.cache?.warm(this.prepareReturn);
+    if(!drain && jobs===this.ahead && this.budget?.predict!==false)this.cache?.warm(this.prepareReturn,this.background);
   }
 
   private checkIndex(key:string,nodes:GameNode[]) {
@@ -548,6 +578,10 @@ export class WorldStream {
       if(!drain)return;
     }
     if(this.wanted.has(key)){
+      if(item.stage.register && !item.stage.register(drain ? Infinity : this.budget?.requiredDeadline)) {
+        item.registering=true;
+        return;
+      }
       // The editor can change the index between build slices.
       if(resumed)this.checkIndex(key,nodes);
       this.install(key,nodes,item.stage);
@@ -557,7 +591,7 @@ export class WorldStream {
   private startStage(key:string,item:PendingCell,work?:PolygonPreparation) {
     const {nodes}=item;
     if(work)work.validate(()=>this.validate(nodes));
-    else this.validate(nodes);
+    else if(!item.validated)this.validate(nodes);
     this.checkIndex(key,nodes);
     if(this.cache && this.ahead.has(key)) {
       for(const node of nodes)if(node.model && !node.model.source) {
@@ -603,11 +637,85 @@ export class WorldStream {
     this.polygons=undefined;
   }
 
+  private readText(key:string,text:string,reused=false) {
+    const source=this.cache && text.length<=sourceChars ? text : undefined;
+    const count=this.plan.cells.get(key)!.ids.length;
+    if(!this.background || this.waiting.length || (!needsDecode(text) && count<64)) {
+      this.staged.set(key,{nodes:JSON.parse(text),built:0,source,reused});
+      return;
+    }
+    this.decoding.set(key,{decoder:new CellDecoder(text,count),source,reused,verified:0});
+    this.scheduleDecode();
+  }
+
+  private scheduleDecode() {
+    if(this.decodeTimer===undefined && this.decoding.size)
+      this.decodeTimer=globalThis.setTimeout(this.decodeNext,0);
+  }
+
+  private clearIdleTimer() {
+    if(!this.decoding.size && this.decodeTimer!==undefined) {
+      globalThis.clearTimeout(this.decodeTimer);
+      this.decodeTimer=undefined;
+    }
+  }
+
+  // One queue per world keeps simultaneous responses from multiplying the
+  // background allowance. A required read always preempts a speculative one.
+  private readonly decodeNext=()=>{
+    this.decodeTimer=undefined;
+    let next:string|undefined;
+    for(const key of this.decoding.keys()) {
+      if(this.wanted.has(key)){next=key;break;}
+      next??=key;
+    }
+    if(next!==undefined)this.decode(next,false);
+    this.scheduleDecode();
+  };
+
+  private decode(key:string,drain:boolean) {
+    const task=this.decoding.get(key)!;
+    const {decoder,source,reused}=task;
+    const deadline=drain ? Infinity : performance.now()+(this.budget?.milliseconds ?? 2);
+    try {
+      let remaining=16;
+      do {
+        if(!task.nodes) {
+          const nodes=decoder.step();
+          if(nodes) {
+            // Plain scenery has no cross-object relationships or resource
+            // totals. Validate in groups, then check the full ordered index
+            // at staging and publication, including IDs across group edges.
+            if(nodes.length<64 || nodes.some(n=>!staticScenery(n) || n.mesh!==undefined ||
+               n.model!==undefined || n.prefab!==undefined || n.modifiers!==undefined)) {
+              this.staged.set(key,{nodes,built:0,source,reused});
+              break;
+            }
+            task.nodes=nodes;
+          }
+        } else {
+          const nodes=task.nodes;
+          const end=Math.min(nodes.length,task.verified+16);
+          this.validate(nodes.slice(task.verified,end));
+          task.verified=end;
+          if(end===nodes.length) {
+            this.staged.set(key,{nodes,built:0,source,reused,validated:true});
+            break;
+          }
+        }
+        if(!drain && (--remaining===0 || performance.now()>=deadline))return;
+      } while(true);
+    } catch(error) {
+      this.fail(key,error);
+    }
+    this.decoding.delete(key);
+    this.clearIdleTimer();
+  }
+
   private async load(key:string,read:{controller?:AbortController}) {
     const cell=this.plan.cells.get(key)!;
     try {
       const path=cellPath(cell), signal=read.controller?.signal;
-      let nodes:GameNode[], source:string|undefined;
       if(this.loader) {
         // Loaders may reuse their own buffers between requests. Keep both
         // the index and the staged/live nodes independent of those buffers.
@@ -615,14 +723,13 @@ export class WorldStream {
         if(this.busy.get(key)!==read)return;
         if(!Array.isArray(result) || result.length!==cell.ids.length)
           throw new Error('Cell does not match its world index.');
-        nodes=typeof structuredClone==='function' ? structuredClone(result) : JSON.parse(JSON.stringify(result));
+        const nodes=typeof structuredClone==='function' ? structuredClone(result) : JSON.parse(JSON.stringify(result));
+        this.staged.set(key,{nodes,built:0});
       } else {
         const text=await readCell(path,signal);
         if(this.busy.get(key)!==read)return;
-        nodes=JSON.parse(text);
-        if(this.cache && text.length<=sourceChars)source=text;
+        this.readText(key,text);
       }
-      if(this.busy.get(key)===read)this.staged.set(key,{nodes,built:0,source});
     } catch(error) {
       if(this.busy.get(key)===read)this.fail(key,error);
     } finally {

@@ -139,19 +139,21 @@ function markSlot(attribute: THREE.InstancedBufferAttribute, i: number, first: b
 }
 
 class Batch {
-  readonly mesh: Instances;
+  mesh!: Instances;
   readonly streamed: boolean;
   private readonly capacity: number;
   private readonly previous: number[];
   private readonly sources: Primitive[] = [];
-  private readonly lod?:InstanceLOD;
+  private lod?:InstanceLOD;
+  private prepared?:{source:Primitive;geometry:THREE.BufferGeometry};
   private count = 0;
   private moved = false;
   private tinted = false;
   private readonly variants:Batch[]=[];
 
   constructor(source: Primitive, size: number, private live:Set<Batch>,
-    private buffers?: PrimitiveBuffers, level=0, side:THREE.Side=THREE.DoubleSide, shape=source.geometry, atlas?:Atlas) {
+    private buffers?: PrimitiveBuffers, level=0, side:THREE.Side=THREE.DoubleSide, shape=source.geometry, atlas?:Atlas,
+    deferred=false) {
     this.streamed = !!buffers && source.userData.softnStreamed === true;
     // The WebGPU shader declares a matrix array sized for the allocation.
     // Reuse a small set of sizes while drawing only the occupied slots.
@@ -159,7 +161,22 @@ class Batch {
     // A private copy avoids mutating every instance when a script deforms
     // the first primitive. The editable objects keep their own materials.
     const geometry = buffers?.acquire(shape,level,atlas) ?? shape.clone();
-    const reused=this.streamed ? buffers?.take(geometry,this.capacity) : undefined;
+    // A new owner always rewrites its active slots, including those previously
+    // hidden by a smaller count. The native bridge sends the changed ranges.
+    this.previous = new Array<number>(this.capacity * 13).fill(NaN);
+    // A detached group owns no native allocation or live draw until commit.
+    if(deferred)this.prepared={source,geometry};
+    else this.activate(source,geometry,side,atlas);
+  }
+
+  publish(side:THREE.Side) {
+    const {source,geometry}=this.prepared!;
+    this.activate(source,geometry,side);
+    this.prepared=undefined;
+  }
+
+  private activate(source:Primitive,geometry:THREE.BufferGeometry,side:THREE.Side,atlas?:Atlas) {
+    const reused=this.streamed ? this.buffers?.take(geometry,this.capacity) : undefined;
     const { roughness, metalness }=source.material;
     if(reused) {
       this.mesh=reused;
@@ -181,10 +198,7 @@ class Batch {
     // Guest-only lookup for native raycast hits. Never serialised to the GPU.
     this.mesh.userData.softnInstanceSources = this.sources;
     this.mesh.matrixAutoUpdate = false;
-    // A new owner always rewrites its active slots, including those previously
-    // hidden by a smaller count. The native bridge sends the changed ranges.
-    this.previous = new Array<number>(this.capacity * 13).fill(NaN);
-    live.add(this);
+    this.live.add(this);
   }
 
   forGPU(source:Primitive,detail:DetailLevels,kind:string) {
@@ -348,6 +362,11 @@ export class InstanceBatches {
 
   add(nodes:GameNode[],objects:Map<string,THREE.Object3D>) {
     const groups = new Map<string, Primitive[]>();
+    this.collect(nodes,objects,groups);
+    for (const group of groups.values()) this.partition(group);
+  }
+
+  private collect(nodes:GameNode[],objects:Map<string,THREE.Object3D>,groups:Map<string,Primitive[]>) {
     for (const node of nodes) {
       if (node.shader || node.softBody || !['box','sphere','cone','cylinder'].includes(node.kind)) continue;
       const object = objects.get(node.id) as Primitive;
@@ -357,10 +376,39 @@ export class InstanceBatches {
       if (!group) groups.set(key, group = []);
       group.push(object);
     }
-    for (const group of groups.values()) this.partition(group);
   }
 
-  private partition(group: Primitive[]) {
+  // Collect across the entire cell so small slices do not split material
+  // groups. Visit partitions in the same depth-first order as add().
+  registration() {
+    const groups=new Map<string,Primitive[]>(),batches:Batch[]=[],pending:Member[]=[];
+    let stack:Primitive[][]|undefined;
+    return {
+      collect:(nodes:GameNode[],objects:Map<string,THREE.Object3D>)=>this.collect(nodes,objects,groups),
+      step:(deadline:number)=>{
+        stack??=Array.from(groups.values()).filter(group=>group.length>=minBatch).reverse();
+        const stage={stack,batches,pending};
+        // A full-cell split is indivisible. Several small leaves usually
+        // fit the same allowance. Bound visits even on a coarse timer.
+        let visited=0;
+        while(stack.length) {
+          const group=stack[stack.length-1];
+          if(visited && deadline!==Infinity &&
+             (visited+group.length>256 || performance.now()>=deadline))return false;
+          visited+=group.length;
+          stack.pop();
+          this.partition(group,stage);
+        }
+        return true;
+      },
+      publish:()=>{
+        for(const batch of batches)batch.publish(this.culling ? THREE.FrontSide : THREE.DoubleSide);
+        for(const member of pending)this.pending.add(member);
+      },
+    };
+  }
+
+  private partition(group: Primitive[],stage?:{stack:Primitive[][],batches:Batch[],pending:Member[]}) {
     if (group.length < minBatch) return;
     if (group.length > maxBatch) {
       const bounds = new THREE.Box3();
@@ -369,18 +417,25 @@ export class InstanceBatches {
       const axis = span.x >= span.y && span.x >= span.z ? 'x' : span.y > span.z ? 'y' : 'z';
       group.sort((a,b) => a.position[axis] - b.position[axis]);
       const mid = group.length >> 1;
-      this.partition(group.slice(0,mid));
-      this.partition(group.slice(mid));
+      if(stage)stage.stack.push(group.slice(mid),group.slice(0,mid));
+      else {
+        this.partition(group.slice(0,mid));
+        this.partition(group.slice(mid));
+      }
       return;
     }
     const batch = new Batch(group[0], group.length,this.batches,this.buffers,0,
-      this.culling ? THREE.FrontSide : THREE.DoubleSide);
+      this.culling ? THREE.FrontSide : THREE.DoubleSide,group[0].geometry,undefined,!!stage);
+    stage?.batches.push(batch);
     for (let i=0;i<group.length;i++) {
       const mesh=group[i];
       const member=new Member(mesh,batch,i);
       this.members.set(mesh,member);
       // Boxes have no detail variants. A single representative suffices.
-      if(batch.streamed && (mesh===group[0] || !(mesh.geometry instanceof THREE.BoxGeometry)))this.pending.add(member);
+      if(batch.streamed && (mesh===group[0] || !(mesh.geometry instanceof THREE.BoxGeometry))) {
+        if(stage)stage.pending.push(member);
+        else this.pending.add(member);
+      }
     }
   }
 

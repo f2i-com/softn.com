@@ -481,6 +481,47 @@ test('WebGPU draws streamed terrain, custom materials and weather in a linked ga
   await stats(page).toContain('WebGPU');
 });
 
+test('ZIPP publishes a decoded district together and reuses the archive on return',async({page})=>{
+  const vertices:[number,number,number][]=[],faces:number[][]=[];
+  for(let y=0;y<=32;y++)for(let x=0;x<=32;x++) {
+    const i=vertices.length;
+    vertices.push([x/16-1,y/16-1,0]);
+    if(x && y)faces.push([i-34,i-33,i,i-1]);
+  }
+  const project={...createProject('Town square'),streaming:{cellSize:10,radius:1},
+    sharePrimitives:true,renderer:force?'auto':'webgl2',
+    camera:{position:[0,0,6],target:[0,0,0],orthoHeight:6},
+    nodes:[makeNode('mesh','square',{position:[24,0,1],mesh:{vertices,faces}}),
+      ...Array.from({length:96},(_,i)=>makeNode('sphere','tree-'+i,{
+        position:[21+i%12*.5,Math.floor(i/12)*.5-2,2],scale:[.25,.25,.25],
+      }))],
+    code:`let partial=false;
+      export function update(game){
+        if(game.keys.has('d'))game.camera.position.x=24;
+        if(game.keys.has('a'))game.camera.position.x=-40;
+        const n=game.objects.size, stats=game.worldStats;
+        if(n && (n!==97 || !game.objects.has('tree-95') ||
+          game.objects.get('square')?.geometry.attributes.position.count!==6144))partial=true;
+        document.getElementById('message').textContent=partial?'Partial district':
+          n+' objects, '+stats.cacheHits+' returns, '+game.camera.position.x+' x';
+      }`};
+  await click(page,'Project menu');
+  const chooser=page.waitForEvent('filechooser');
+  await click(page,'Open project');
+  await (await chooser).setFiles({name:'town.game.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
+  await expect(page.getByRole('button',{name:'Project menu'})).toContainText(project.name);
+  await click(page,'Play');
+  const message=()=>expect.poll(()=>textIn(page,'#message'),{timeout:45000});
+  await message().toBe('0 objects, 0 returns, 0 x');
+  await page.keyboard.press('d');
+  await message().toBe('97 objects, 0 returns, 24 x');
+  await page.keyboard.press('a');
+  await message().toBe('0 objects, 0 returns, -40 x');
+  await page.keyboard.press('d');
+  await message().toBe('97 objects, 1 returns, 24 x');
+  await expect(page.locator('.engine b')).toHaveText(force?'WebGPU':'WebGL 2');
+});
+
 for(const width of [1,16])test('ZIPP uploads a detached cell mesh before WebGPU binds it to a visible draw ('+width+' by '+width+')',async({page})=>{
   test.skip(!force,'Requires a WebGPU adapter.');
   // Step from the origin into the second half of a cell. Stay there until

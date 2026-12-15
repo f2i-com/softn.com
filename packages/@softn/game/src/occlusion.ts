@@ -259,6 +259,29 @@ export class OcclusionCuller {
 
   add(nodes:GameNode[],objects:Map<string,THREE.Object3D>,streamed=false) {
     this.remove(nodes);
+    this.collect(nodes,objects,streamed);
+  }
+
+  // Computing bounds and validating potential occluders can be expensive.
+  // A staged cell must not affect wall counts or ownership by node ID.
+  registration() {
+    const pending=new Map<string,Member>();
+    return {
+      collect:(nodes:GameNode[],objects:Map<string,THREE.Object3D>)=>this.collect(nodes,objects,true,pending),
+      publish:()=>{
+        for(const [id,member] of pending)this.register(id,member);
+      },
+    };
+  }
+
+  private register(id:string,member:Member) {
+    if(member.box)this.boxes++;
+    if(member.streamed)this.streamed++;
+    this.members.set(member.object,member);
+    this.registered.set(id,member.object);
+  }
+
+  private collect(nodes:GameNode[],objects:Map<string,THREE.Object3D>,streamed:boolean,pending?:Map<string,Member>) {
     for(const node of nodes) {
       if(node.shader || node.softBody || !['box','sphere','cylinder','cone','mesh'].includes(node.kind)) continue;
       const o=objects.get(node.id);
@@ -267,10 +290,9 @@ export class OcclusionCuller {
       const box=node.kind==='box' && o.geometry instanceof THREE.BoxGeometry &&
         o.geometry.index?.count===36 && o.geometry.attributes.position.count===24 &&
         primitiveSource(o.geometry).unchanged();
-      if(box) this.boxes++;
-      if(streamed)this.streamed++;
-      this.members.set(o,new Member(o,box,streamed,!!this.batches?.has(o)));
-      this.registered.set(node.id,o);
+      const member=new Member(o,box,streamed,!!this.batches?.has(o));
+      if(pending)pending.set(node.id,member);
+      else this.register(node.id,member);
     }
   }
 

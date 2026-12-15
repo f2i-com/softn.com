@@ -128,6 +128,17 @@ Results vary with load. The new path still had occasional missed frames. Use the
 
 After building `@softn/container`, run `node packages/@softn/game/bench/mesh.mjs` from the repository root. It checks every position, normal and UV byte and the face mappings on 1,024 nonplanar quads. The synchronous builder used 4,445,092 ZIPP Lite instructions. The streamed builder used 2,608,184 over 145 chunks, a 41.3% reduction. Its largest chunk used 37,226 instructions. A callback can run multiple chunks. This test excludes archive parsing, timer scheduling, GPU uploads and cell attachment.
 
+## Incremental cell attachment
+
+After building `@softn/container`, run `node packages/@softn/game/bench/activation.mjs` at the repository root. This compares direct and incremental attachment in ZIPP Lite with shared spheres, automatic LOD, instancing and occlusion enabled. The clock stays fixed to measure the work caps. Each row excludes archive I/O, parsing, GPU work and rendering.
+
+| Spheres | Direct attachment steps | Final attachment steps after preparation | Largest registration slice | Build + registration + publish updates |
+| --- | ---: | ---: | ---: | ---: |
+| 128 | 203,940 | 25,622 | 73,489 | 4 + 4 + 1 |
+| 512 | 723,744 | 102,092 | 73,489 | 16 + 16 + 1 |
+
+For 512 spheres, the last attachment needs 86% fewer instructions. Preparation takes additional updates. Actual frame deadlines can shorten a slice and extend the time until the complete district appears. The Playwright test `ZIPP publishes a decoded district together` also exercises archive reads, a 1,024-quad mesh, 96 spheres, unloading and a cached return in a running player.
+
 ## Sparse movement and occlusion
 
 These earlier local CPU measurements use Node 24, three warmups and the median of nine runs. Each physics run advances 240 fixed ticks. Each visibility run checks the 237 resident objects in Cloud Post 240 times. They exclude rendering, the ZIPP bridge and game scripts.

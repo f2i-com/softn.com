@@ -128,6 +128,70 @@ const instanceBatches = new WeakMap<THREE.Scene, InstanceBatches>();
 const levels = new WeakMap<THREE.Scene, DetailLevels>();
 const cullers = new WeakMap<THREE.Scene, OcclusionCuller>();
 
+// The detached objects are not scene children or script-visible IDs. Detail
+// and instance lookups can safely use their identities while we build the
+// registrations. Keep draw batches, upload hints and wall counts private.
+function cellRegistration(scene:THREE.Scene,nodes:GameNode[],parts:THREE.Object3D[],shared:boolean) {
+  const objects=new Map<string,THREE.Object3D>();
+  const instances=instanceBatches.get(scene),detail=levels.get(scene);
+  const groups=instances?.registration(),walls=cullers.get(scene)?.registration();
+  let mapped=0,grouped=!groups,projected=0,quiet=true;
+  const prototype=THREE.Object3D.prototype;
+  const observes=(o:THREE.Object3D,type:string)=>o.dispatchEvent!==prototype.dispatchEvent ||
+    !!(o as {_listeners?:Record<string,unknown[]>})._listeners?.[type]?.length;
+  return {
+    step(until?:number) {
+      const drain=until===Infinity;
+      const end=drain ? Infinity : Math.min(performance.now()+2,until ?? Infinity);
+      // Keep progress even when the deadline has passed. A second limit
+      // bounds work when several operations share a single clock tick.
+      if(mapped<nodes.length) {
+        const stop=drain ? nodes.length : Math.min(nodes.length,mapped+128);
+        while(mapped<stop) {
+          const chunk=nodes.slice(mapped,mapped+8);
+          for(const node of chunk) {
+            const part=parts[mapped++];
+            objects.set(node.id,part);
+            if(part.parent || part.removeFromParent!==prototype.removeFromParent || observes(part,'added'))quiet=false;
+          }
+          groups?.collect(chunk,objects);
+          detail?.add(chunk,objects);
+          if(!drain && performance.now()>=end)return false;
+        }
+        if(!drain)return false;
+      }
+      if(!grouped) {
+        grouped=groups!.step(end);
+        if(!drain)return false;
+      }
+      // Visibility needs final group membership for delegated draws.
+      // Unshared shapes can require separate vertex scans. Recheck the
+      // deadline after each one. Leave room for cold bounds on first use.
+      if(walls && projected<nodes.length) {
+        const stop=drain ? nodes.length : Math.min(nodes.length,projected+(shared && projected ? 128 : 32));
+        while(projected<stop) {
+          const chunk=nodes.slice(projected,projected+(shared ? 8 : 1));
+          walls.collect(chunk,objects);
+          projected+=chunk.length;
+          if(!drain && performance.now()>=end)return false;
+        }
+        if(!drain)return false;
+      }
+      return true;
+    },
+    quiet:()=>quiet && scene.add===prototype.add && scene.children.push===Array.prototype.push &&
+      !observes(scene,'childadded'),
+    publish() {
+      groups?.publish();
+      walls?.publish();
+    },
+    discard() {
+      instances?.remove(nodes,objects);
+      detail?.remove(nodes,objects);
+    },
+  };
+}
+
 export interface DrawTiming { cull:number; list:number; renderer:number }
 
 /** Render opaque scene colour once for all screen-space materials. The ZIPP
@@ -372,8 +436,14 @@ export class GameScene {
   private prepareCell(nodes:GameNode[],prepared?:Map<GameNode,THREE.BufferGeometry>):CellStage {
     const parts:THREE.Object3D[]=[];
     const streamed=typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__;
+    let registration:ReturnType<typeof cellRegistration>|undefined;
     let counted=0,bytes=0,queued=0;
     return {
+      register:streamed && nodes.length>=64 ? until=>{
+        if(!registration && until===Infinity)return true;
+        registration??=cellRegistration(this.scene,nodes,parts,!!this.primitives);
+        return registration.step(until);
+      } : undefined,
       build:(limit,until)=>{
         // Cheap shared primitives can be built in larger runs. Return to
         // play after roughly 2 ms even when individual meshes are expensive.
@@ -405,6 +475,8 @@ export class GameScene {
         return bytes;
       },
       discard:()=>{
+        registration?.discard();
+        registration=undefined;
         // A turn or teleport can cancel a whole speculative cell at once.
         // Keep small cancellations cheap, but spread large disposals out.
         const defer=parts.length>16;
@@ -417,8 +489,15 @@ export class GameScene {
         parts.length=0;
       },
       attach:()=>{
-        try {this.attachCell(nodes,parts);}
+        // Addition callbacks may change geometry or material. Preserve the
+        // observable Three.js path and classify those objects after callbacks.
+        if(registration && !registration.quiet()) {
+          registration.discard();
+          registration=undefined;
+        }
+        try {this.attachCell(nodes,parts,registration);}
         finally {
+          registration=undefined;
           if(prepared) {
             for(const geometry of prepared.values())forgetBounds(geometry);
             prepared.clear();
@@ -428,7 +507,7 @@ export class GameScene {
     };
   }
 
-  private attachCell(nodes:GameNode[],parts:THREE.Object3D[]) {
+  private attachCell(nodes:GameNode[],parts:THREE.Object3D[],registration?:ReturnType<typeof cellRegistration>) {
     for(let i=0;i<nodes.length;i++) {
       this.objects.set(nodes[i].id,parts[i]);
       this.definitions.set(nodes[i].id,nodes[i]);
@@ -437,8 +516,15 @@ export class GameScene {
     // detail and occlusion registrations made before a later failure.
     parts.length=0;
     try {
-      for(const node of nodes)this.scene.add(this.objects.get(node.id)!);
+      for(const node of nodes) {
+        const part=this.objects.get(node.id)!;
+        if(registration) {
+          part.parent=this.scene;
+          this.scene.children.push(part);
+        } else this.scene.add(part);
+      }
       if(this.cullPrimitives)this.applySides(nodes,true);
+      if(registration)return registration.publish();
       instanceBatches.get(this.scene)?.add(nodes,this.objects);
       levels.get(this.scene)?.add(nodes,this.objects);
       cullers.get(this.scene)?.add(nodes,this.objects,true);

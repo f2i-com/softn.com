@@ -6,6 +6,7 @@ import { validAnimationRates, type AnimationRates } from './animation-lod';
 import { validateLevels, type LevelLink } from './levels';
 import { validateMesh } from './modeling';
 import {checkedCorners} from './mesh-preparation';
+import {encodeCell} from './cell-json';
 import { bakeNavigationMesh,validateNavigation,type NavigationRole,type NavigationSettings } from './navigation-mesh';
 import { validLens, type GameLens } from '../../container/src/lens';
 export { validLens, type GameLens } from '../../container/src/lens';
@@ -392,7 +393,7 @@ export function archiveScene(project: GameProject) {
     const exported=new Map(nodes.map(n=>[n.id,n]));
     scene.worldCells=Array.from(plan.cells.values());
     for(const cell of scene.worldCells) {
-      assets[cellPath(cell)]=JSON.stringify(cell.ids.map(id=>exported.get(id)));
+      assets[cellPath(cell)]=encodeCell(cell.ids.map(id=>exported.get(id)!));
     }
     return {assets,scene:{...scene,nodes:plan.core.nodes.map(n=>exported.get(n.id)!)},code,language};
   }
