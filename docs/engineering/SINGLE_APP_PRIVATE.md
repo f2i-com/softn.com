@@ -86,9 +86,10 @@ files and manifest fields, so secrets embedded in a public script remain visible
 
 If the frontend must also stay on the host, consider
 [SoftN Stream](https://github.com/f2i-com/softn.com/blob/dev/apps/softn-stream/README.md)
-for a local demo. It runs the app in a fresh Chromium process per viewer and
-sends a picture of the app to the player. Viewers can record anything visible.
-Stream requires Node and Chromium and currently binds to loopback only.
+for an interactive demo. It runs the app in a fresh Chromium process per
+viewer and sends a picture to the player. Viewers can record anything visible.
+Stream requires Node and Chromium. Choose loopback for a local preview or
+run an isolated public worker behind an HTTPS proxy over a private socket.
 
 ## Build and deploy
 

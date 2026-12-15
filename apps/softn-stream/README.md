@@ -1,6 +1,6 @@
 # SoftN Stream
 
-Run a private `.softn` file on this machine and interact with it from a browser.
+Run a private `.softn` file locally or on an isolated host behind an HTTPS proxy.
 Each viewer gets a fresh, sandboxed Chromium process running the SoftN container.
 The viewer receives a small player, session metadata and a picture of the guest
 viewport. The app archive, runtime, app DOM, database and source stay on the host.
@@ -41,7 +41,10 @@ host on a different port for a different archive.
 | `--idle` | 300 | Seconds without input before automatic disposal |
 | `--lifetime` | 900 | Maximum session age in seconds, including startup |
 | `--fps` | 20 | Maximum frame delivery rate, from 1 to 30 |
-| `--transport` | auto | WebRTC with JPEG preview and fallback, or force `jpeg` or `webrtc` |
+| `--transport` | auto | Local `auto`, `jpeg` or `webrtc`. Public `jpeg` (default) or `https` |
+| `--public-origin` | None | Exact public HTTPS origin without a trailing slash |
+| `--socket` | None | Absolute private Unix socket path, required with `--public-origin` |
+| `--per-ip` | 1 | Concurrent public sessions per IPv4 address or IPv6 /64 |
 
 ### Using a landing page
 
@@ -61,13 +64,76 @@ ICO and WOFF2) are eligible for serving. Review those public files before
 use. The host always owns `/demo/`, even if the directory includes a legacy
 downloadable demo. Keep archives outside the site directory.
 
+## Public hosting
+
+Local mode listens only on `127.0.0.1`. To host a demo on a Linux server, use a
+dedicated HTTPS origin, a TLS reverse proxy and a private Unix socket. The public
+mode has no TCP listener. The proxy serves the landing page and routes only
+`/demo/` to the worker. A typical worker command inside the sandbox is
+
+```sh
+node apps/softn-stream/server.mjs --app /opt/private/app.softn \
+  --public-origin https://demo.example.com --socket /run/softn/stream.sock \
+  --transport https --sessions 2 --per-ip 1 --idle 120 --lifetime 600 --fps 12
+```
+
+- Set the proxy to preserve the original Host and Origin. **Overwrite**
+  `X-Forwarded-Proto` with `https` on TLS requests and `X-SoftN-Client-IP`
+  with a single verified client IP. Trust visitor IP headers only from a
+  verified upstream. A gateway using one shared address shares its limits.
+  Make the socket directory writable by the worker and traversable by the proxy
+  group with the setgid bit. The worker sets socket permissions to 0660.
+- Keep all player requests on that HTTPS origin. Preserve cookies, custom
+  `X-SoftN-*` player headers, POST bodies up to 8192 bytes and query parameters.
+  Disable proxy caching. Exclude headers, cookies and bodies from request logs.
+  A same-origin POST grants one 20-second HttpOnly Secure cookie. Each grant
+  can start one session from the same client address. Apply upstream traffic
+  limits as well. This is an anonymous demo, not an authentication service.
+- The default public transport sends JPEG over WSS and requires WebSocket
+  upgrades on `/demo/stream`. For gateways that remove upgrades, use
+  `--transport https`. The player then makes one outstanding HTTPS frame
+  request, submits ordered input batches and closes its temporary channel
+  on exit. The channel reference stays in memory and request headers.
+  A lost client expires after 20 seconds without a frame request. Both modes
+  cap frame delivery at 15 fps and about 6 Mbit/s per active viewer and
+  disable WebRTC. Never provide direct guest or debugging ports.
+
+### Container build
+
+Build the runtime as in Quick start. From the repository root, create a new
+empty directory and stage the pinned runtime and host files only.
+
+```sh
+mkdir stream-host
+node --input-type=module -e "import { stageHost } from './apps/softn-stream/deploy/stage.mjs'; await stageHost('stream-host')"
+docker build -t softn-stream ./stream-host
+```
+
+The image supplies the socket and app paths from the example. Pass the
+remaining flags as container arguments. Mount a trusted, self-contained
+guest read-only at `/opt/private/app.softn` and a dedicated writable socket
+directory at `/run/softn`. Keep the archive outside the build context and
+all web roots. Run one worker per socket directory. Use an unused non-root
+UID/GID, a read-only root filesystem, `--network none`, `--init`, a writable
+temporary filesystem for Chromium profiles and OS limits on CPU, memory,
+processes, shared memory and log size. Drop capabilities, allow only
+`SYS_CHROOT` for the sandbox, set `no-new-privileges` and apply the supplied
+[Playwright seccomp profile](https://github.com/microsoft/playwright/blob/v1.63.0/utils/docker/seccomp_profile.json)
+from `deploy/seccomp_profile.json`. Keep the pinned Playwright image and
+package versions aligned when patching. See [Playwright's container guidance](https://playwright.dev/docs/docker).
+
+Check the player through the public hostname, interact with the guest and
+verify a fresh state after closing. Confirm requests for the archive, runtime
+and backend return 404. Monitor concurrency, memory, egress and rejected starts.
+The admission counters are per worker and reset when it restarts.
+
 ## Session and privacy boundaries
 
 - A fresh profile runs the guest with worker isolation and ephemeral storage.
   The shell, archive and runtime load through an intercepted, internal
   `https://guest.invalid/` origin. There is no guest HTTP listener. A separate
   encoder context sees just rasterised frames. Only the guest viewport is captured.
-- The control WebSocket accepts the local viewer origin. It carries signalling,
+- The local control WebSocket accepts the loopback viewer origin. It carries signalling,
   bounded pointer, scrolling and text input, and JPEG frames until WebRTC plays.
   There is no arbitrary file, URL, browser command or console interface.
   Simultaneous sessions, starts per minute, input rate and frame size are limited.
@@ -81,12 +147,6 @@ downloadable demo. Keep archives outside the site directory.
   limited demo accounts. Review diagnostics, settings and screens that display
   secrets. Streaming cannot protect files separately published via Git, another
   web server or a static archive.
-- This is a local host for operator-selected apps. It binds only to
-  `127.0.0.1` and uses direct WebRTC without a relay. Keep it local. A public
-  service needs a server that can run Node and Chromium, HTTPS/WSS and origin
-  configuration, admission and abuse controls, restricted outbound traffic,
-  isolated workers with OS-level CPU and memory limits, and a media connectivity
-  plan. The Chromium JavaScript heap setting is not a total process memory limit.
 
 ## Tests
 

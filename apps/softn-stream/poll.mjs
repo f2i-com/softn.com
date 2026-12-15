@@ -1,0 +1,137 @@
+import { EventEmitter } from 'node:events';
+import { randomBytes } from 'node:crypto';
+
+// A gateway that terminates WebSocket upgrades can still forward ordinary
+// same-origin HTTPS POSTs. Retain only one waiting response and the latest
+// picture. Text messages are host-generated startup and readiness metadata.
+class Channel extends EventEmitter {
+  readyState = 1;
+  bufferedAmount = 0;
+  messages = [];
+  image = null;
+  waiting = null;
+  receiving = false;
+
+  constructor(client) {
+    super();
+    this.client = client;
+    this.refresh();
+  }
+
+  refresh() {
+    clearTimeout(this.lease);
+    this.lease = setTimeout(() => this.close(4001), 20_000);
+  }
+
+  ping() { this.emit('pong'); } // The polling lease detects lost viewers.
+  terminate() { this.close(1000); }
+  close(code = 1000) {
+    if (this.readyState !== 1) return;
+    this.readyState = 3;
+    clearTimeout(this.lease);
+    if (this.waiting) {
+      this.waiting.setHeader('X-SoftN-Close', String(code));
+      this.respond(410);
+    }
+    this.image = null;
+    this.messages.length = 0;
+    this.emit('close', code);
+  }
+
+  send(data) {
+    if (this.readyState !== 1) return;
+    if (Buffer.isBuffer(data)) this.image = data;
+    else this.messages.push(data);
+    this.flush();
+  }
+
+  respond(status, body) {
+    const res = this.waiting;
+    clearTimeout(this.heartbeat);
+    this.waiting = null;
+    res.writeHead(status).end(body);
+  }
+
+  flush() {
+    if (!this.waiting) return;
+    const message = this.messages.shift();
+    if (message !== undefined) {
+      this.waiting.setHeader('Content-Type', 'application/json');
+      this.respond(200, message);
+    } else if (this.image) {
+      this.waiting.setHeader('Content-Type', 'image/jpeg');
+      this.respond(200, this.image);
+      this.image = null;
+    }
+  }
+
+  frame(res) {
+    if (this.waiting) return res.writeHead(409).end();
+    this.refresh();
+    this.waiting = res;
+    this.heartbeat = setTimeout(() => this.respond(204), 5000);
+    res.once('close', () => {
+      if (this.waiting === res) {
+        clearTimeout(this.heartbeat);
+        this.waiting = null;
+      }
+    });
+    this.flush();
+  }
+
+  async input(req, res) {
+    if (this.receiving) return res.writeHead(409).end();
+    const length = Number(req.headers['content-length']);
+    if (!Number.isInteger(length) || length < 1 || length > 8192 ||
+        req.headers['content-type']?.split(';')[0] !== 'application/json') {
+      return res.writeHead(400).end();
+    }
+    this.receiving = true;
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const events = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if (!Array.isArray(events) || !events.length || events.length > 16) return res.writeHead(400).end();
+      if (events.some(event => !event || typeof event.type !== 'string' || Array.isArray(event))) {
+        return res.writeHead(400).end();
+      }
+      const messages = events.map(event => Buffer.from(JSON.stringify(event)));
+      if (messages.some(msg => msg.length > 1500)) return res.writeHead(400).end();
+      for (const msg of messages) {
+        if (this.readyState !== 1) return res.writeHead(410).end();
+        this.emit('message', msg, false);
+      }
+      res.writeHead(204).end();
+    } catch { res.writeHead(400).end(); }
+    finally { this.receiving = false; }
+  }
+}
+
+export function createPolling(admission, start) {
+  const channels = new Map();
+  function handle(req, res, client, url) {
+    if (url.pathname === '/demo/connect') {
+      if (!admission.consume(client, req.headers.cookie)) return res.writeHead(403).end();
+      const channel = new Channel(client);
+      const key = randomBytes(32).toString('base64url');
+      channels.set(key, channel);
+      channel.once('close', () => channels.delete(key));
+      if (!start(channel, client, url)) return res.writeHead(503).end();
+      res.setHeader('X-SoftN-Channel', key);
+      return res.writeHead(204).end();
+    }
+    const channel = channels.get(req.headers['x-softn-channel']);
+    if (!channel || channel.client !== client) return res.writeHead(410).end();
+    if (url.pathname === '/demo/frame') return channel.frame(res);
+    if (url.pathname === '/demo/input') return channel.input(req, res);
+    if (url.pathname === '/demo/end') {
+      channel.close();
+      return res.writeHead(204).end();
+    }
+    res.writeHead(404).end();
+  }
+  return {
+    handle,
+    close() { for (const channel of channels.values()) channel.terminate(); },
+  };
+}

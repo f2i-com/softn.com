@@ -45,59 +45,106 @@ async function encoder(browser, settings) {
   }
 }
 
-export async function streamFrames(page, browser, ws, { width, height, fps, transport }, stop) {
+const PUBLIC_BYTES_PER_SECOND = 750_000;
+const PUBLIC_MAX_FRAME = 2 * PUBLIC_BYTES_PER_SECOND;
+
+export async function streamFrames(page, browser, ws, config, stop, signal) {
+  const { width, height } = config;
+  const isPublic = Boolean(config.publicOrigin);
+  const transport = isPublic ? 'jpeg' : config.transport;
+  const fps = isPublic ? Math.min(15, config.fps) : config.fps;
+  const maxQueued = (isPublic ? 128 : 512) * 1024;
+  if (ws.readyState !== 1 || signal?.aborted) return () => false;
   const cdp = await page.context().newCDPSession(page);
   let video, lastFrame, busy = false, active = false, offered = false, answered = false;
-  let lastSent = 0, negotiationTimeout;
+  let lastSent = 0, negotiationTimeout, disposed = false;
+  // The session can abort during CDP startup before the interval exists.
+  let ticker = null;
+  let credit = PUBLIC_BYTES_PER_SECOND, lastRefill = Date.now();
   let fallback = transport === 'jpeg';
   const switchToJPEG = () => {
-    if (fallback) return;
+    if (disposed || fallback) return;
     clearTimeout(negotiationTimeout);
     fallback = true;
     active = false;
+    answered = false;
     const old = video;
     video = null;
     old?.close();
     if (transport === 'webrtc') stop(4011);
     else if (ws.readyState === 1) {
       ws.send(JSON.stringify({ type: 'jpeg' }));
-      if (lastFrame) ws.send(Buffer.from(lastFrame, 'base64'));
+      dirty = true;
     }
   };
   const send = async data => {
     busy = true;
     try {
       if (!active && transport !== 'webrtc') ws.send(Buffer.from(data, 'base64'));
-      if (answered && video) await video.paint(data);
-    } catch { switchToJPEG(); }
+      // Closing the encoder during fallback can reject a paint already in flight.
+      if (answered && video) await video.paint(data).catch(switchToJPEG);
+    } catch { stop(4010); }
     finally { busy = false; }
   };
   // Keep only the latest frame. A slow viewer must not build up a replay queue.
   let dirty = false;
-  cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
+  const onFrame = ({ data, sessionId }) => {
     cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+    if (isPublic && Buffer.byteLength(data, 'base64') > PUBLIC_MAX_FRAME) return stop(4010);
     lastFrame = data;
     dirty = true;
-  });
-  await cdp.send('Page.startScreencast', {
-    format:'jpeg', quality:88, maxWidth:width, maxHeight:height, everyNthFrame:1,
-  });
-  if (ws.readyState !== 1) return () => false;
-  const ticker = setInterval(() => {
-    if (ws.readyState !== 1 || ws.bufferedAmount > 512 * 1024) return;
-    if (!lastFrame || busy || (!dirty && (!answered || Date.now() - lastSent < 800))) return;
-    dirty = false;
-    lastSent = Date.now();
-    void send(lastFrame);
-  }, Math.ceil(1000 / fps));
-  ws.once('close', () => {
+  };
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
     clearInterval(ticker);
     clearTimeout(negotiationTimeout);
-  });
+    ws.off('close', dispose);
+    signal?.removeEventListener('abort', dispose);
+    cdp.off('Page.screencastFrame', onFrame);
+    void cdp.detach().catch(() => {});
+    lastFrame = undefined;
+    video?.close();
+  };
+  if (ws.readyState !== 1 || signal?.aborted) {
+    dispose();
+    return () => false;
+  }
+  ws.once('close', dispose);
+  signal?.addEventListener('abort', dispose, { once: true });
+  cdp.on('Page.screencastFrame', onFrame);
+  try {
+    await cdp.send('Page.startScreencast', {
+      format:'jpeg', quality:isPublic ? 78 : 88, maxWidth:width, maxHeight:height, everyNthFrame:1,
+    });
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+  if (disposed) return () => false;
+  ticker = setInterval(() => {
+    if (ws.readyState !== 1 || ws.bufferedAmount > maxQueued) return;
+    const now = Date.now();
+    if (!lastFrame || busy || (!dirty && (!answered || now - lastSent < 800))) return;
+    if (isPublic) {
+      // One second of credit. A larger JPEG can borrow against the next
+      // second so even a detailed final frame can reach a paused viewer.
+      const bytes = Buffer.byteLength(lastFrame, 'base64');
+      credit = Math.min(PUBLIC_BYTES_PER_SECOND,
+        credit + Math.max(0, now - lastRefill) * PUBLIC_BYTES_PER_SECOND / 1000);
+      lastRefill = now;
+      if (credit < Math.min(bytes, PUBLIC_BYTES_PER_SECOND)) return;
+      credit -= bytes;
+    }
+    dirty = false;
+    lastSent = now;
+    void send(lastFrame);
+  }, Math.ceil(1000 / fps));
+  if (isPublic) return () => false;
   if (!fallback) {
     negotiationTimeout = setTimeout(switchToJPEG, 15000);
     encoder(browser, {width,height,fps}).then(result => {
-      if (fallback || ws.readyState !== 1) return result.close();
+      if (disposed || fallback || ws.readyState !== 1) return result.close();
       video = result;
       offered = true;
       ws.send(JSON.stringify({type:'offer',sdp:video.sdp}));

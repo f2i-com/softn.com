@@ -54,10 +54,11 @@ all client files, even when you require sign-in.
   may be shared, omit `backendUrl` and set `'allowBrowserBackend' => true`.
   Visitors can then read the backend files that run in their browsers.
   Entries listed under `withhold` remain excluded.
-- **Local demo with private frontend code.** Consider
+- **Interactive demo with private frontend code.** Consider
   [SoftN Stream](https://github.com/f2i-com/softn.com/blob/dev/apps/softn-stream/README.md).
-  This separate loopback host requires Node and Chromium. Each viewer sees
-  the app's screen and can record anything displayed.
+  This separate host requires Node and Chromium. Use loopback for a local
+  preview or an isolated worker behind an HTTPS proxy for a public demo.
+  Viewers can record anything displayed.
 
 **Upgrading an existing installation?** `allowBrowserBackend` defaults to
 `false` even if your configuration predates the setting. Without `backendUrl`

@@ -390,12 +390,12 @@
     },
     {
       "id": "softn-stream-guide",
-      "title": "SoftN Stream local hosting guide",
+      "title": "SoftN Stream hosting guide",
       "url": "https://github.com/f2i-com/softn.com/blob/dev/apps/softn-stream/README.md",
       "kind": "repository-source",
       "reviewedAt": "2026-12-15",
       "retrieval": "retrieved",
-      "notes": "Local app streaming, isolated viewer sessions and limits of the loopback host."
+      "notes": "Local streaming, isolated public hosting, HTTPS proxy setup and session limits."
     }
   ],
   "pages": [
@@ -6975,7 +6975,7 @@
                 {
                   "label": "SoftN Stream",
                   "href": "https://github.com/f2i-com/softn.com/blob/dev/apps/softn-stream/README.md",
-                  "description": "For a local demo with private frontend code, use Node and Chromium to stream the app’s screen. The host binds to loopback only. Viewers can record anything displayed."
+                  "description": "Use Node and Chromium to stream a demo while keeping frontend and backend code on the host. Use loopback locally or an isolated worker behind an HTTPS proxy for a public demo. Viewers can record anything displayed."
                 }
               ]
             }
