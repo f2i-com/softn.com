@@ -2530,13 +2530,13 @@
                 ],
                 [
                   "`zipp-flash`",
-                  "`flash-v0.0.6`",
+                  "`flash-v0.0.7`",
                   "`worker-with-canvas-host`",
                   "Plays supported AVM1 and AVM2 SWFs, ZBC1 bytecode and ZBC2 movies. Flash Studio exports SWF and can include editable project source."
                 ],
                 [
                   "`zipp-android`",
-                  "`android-v0.0.5`",
+                  "`android-v0.0.6`",
                   "`worker-with-canvas-host`",
                   "Runs supported APKs in a worker with text input and per-app saved state when persistence is enabled. DEX and JAR support is limited to inspection."
                 ],
