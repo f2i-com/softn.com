@@ -583,14 +583,15 @@ describe('scene and canvas lifecycle', () => {
     expect(renderer.setSize).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps scripted camera transforms when play resolution adapts',()=>{
+  it.each([100,2660])('keeps scripted cameras and reflection planes when %i ms frames trigger scaling',interval=>{
     const {canvas,renderer,request}=browser();
     const frames:string[]=[];
-    const session=mountGame(canvas,level(),{frameTiming:t=>frames.push(t.quality)});
+    const session=mountGame(canvas,{...level(),reflectionPlanes:3},{frameTiming:t=>frames.push(t.quality)});
     const surface=(session.game.objects.get('hero') as Mesh).material as MeshStandardMaterial;
     const initial=surface.version;
     session.game.camera.position.set(2,3,4);
-    for(let i=0;i<8;i++)request.mock.calls[i][0](i*100);
+    for(let i=0;i<8;i++)request.mock.calls[i][0](i*interval);
+    expect(session.game.scene.userData.softnReflectionPlanes).toBe(3);
     expect(session.renderScale).toBe(.5);
     expect(surface.version).toBe(initial);
     expect(renderer.setSize).toHaveBeenLastCalledWith(320,160,false);

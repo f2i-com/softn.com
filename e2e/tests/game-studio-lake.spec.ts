@@ -40,6 +40,8 @@ test('guide a pearl through three independently reflected Lotus Falls pools in Z
   const message=()=>expect.poll(()=>textIn(page,'#message'),{timeout:36000});
   await click('Project menu');
   await click('Load Lotus Falls');
+  // Wait for the new project's tree before interacting with its settings.
+  await expect(page.getByText('Lotus Falls',{exact:true}).first()).toBeVisible();
   await click('Scene settings');
   await expect(page.getByLabel('Reflection planes value')).toHaveValue('3');
   await click('Play');
