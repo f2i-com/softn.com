@@ -25,6 +25,34 @@ function setup(nodes:GameNode[]=[wall(),cube()],ortho=false) {
 }
 
 describe('conservative camera occlusion',()=>{
+  it('drops an isolated streamed sphere outside the view and honours changes of scale and nested mirrors',()=>{
+    const node=makeNode('sphere','ball',{position:[60,0,-12]});
+    const {game,culler,objects,get,draw,scene}=setup([node]);
+    culler.add([node],objects,true);
+    expect(draw(false)).toEqual([]);
+    get('ball').scale.setScalar(90);
+    expect(draw(false)).toEqual(['ball']);
+    get('ball').scale.setScalar(1);
+    const mirror=new THREE.Mesh(new THREE.PlaneGeometry(),new THREE.ShaderMaterial({defines:{SOFTN_WATER:1}}));
+    const group=new THREE.Group().add(mirror);
+    scene.add(group);
+    expect(draw(false)).toEqual(['ball']);
+    group.visible=false;
+    expect(draw(false)).toEqual([]);
+    get('ball').position.x=0;
+    expect(draw(false)).toEqual(['ball']);
+    game.dispose();
+  });
+
+  it('rejects stale occluders when a script replaces a vertex array with the same version',()=>{
+    const {get,draw,game}=setup();
+    expect(draw(false)).toEqual(['wall']);
+    const position=get('wall').geometry.attributes.position as THREE.BufferAttribute;
+    position.array=new Float32Array(position.array.length);
+    expect(draw(false)).toEqual(['wall','cube']);
+    game.dispose();
+  });
+
   it.each([false,true])('omits offscreen streamed scenery before batching and restores it on re-entry (ortho %s)',ortho=>{
     const {game,culler,scene,objects,draw,get}=setup([wall(),cube()],ortho);
     const far=get('cube');

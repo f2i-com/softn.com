@@ -7,6 +7,7 @@ Press **F3** while playing to see average, p95 and peak frame times, update, phy
 For a scripted check, run the commands below from the repository root with the editor running on port 1425 and Playwright Chromium installed. Set `SOFTN_GAME_URL` to use another local Studio build. Run one benchmark at a time with other tests stopped.
 
 ```sh
+node packages/@softn/game/bench/browser.mjs "Manta School" --webgpu --route --summary
 node packages/@softn/game/bench/browser.mjs "Cloud Post"
 node packages/@softn/game/bench/browser.mjs "Cloud Post" --webgpu --route
 node packages/@softn/game/bench/browser.mjs "Cloud Post" --webgpu --route --no-cache
@@ -24,6 +25,8 @@ node packages/@softn/game/bench/browser.mjs "Silk Sky" --warm-shaders
 node packages/@softn/game/bench/browser.mjs "Stunt Lab" --full --performance
 node packages/@softn/game/bench/browser.mjs
 ```
+
+Use `--summary` to average the CPU times from each F3 window and show the largest frame interval. **Cull** measures camera visibility checks. **Draw list** includes level selection and instance batching. **Renderer** measures the renderer call, including transfer through ZIPP. These three times are part of **Submit**. A high peak can also come from work outside the renderer. Use `--route` in Manta School to boost through the first pearl, turn back and exercise detail changes in both directions. The benchmark verifies that the pearl was collected.
 
 Use `--warm-shaders` for a second WebGPU launch. The benchmark first plays the draft and waits for F3, then stops, reloads the editor and starts a new worker. Compare the **warm hits** count and time to the first frame with a separate `--webgpu` run. Slow devices can still draw before compilation finishes. The browser may also reuse its own graphics caches.
 

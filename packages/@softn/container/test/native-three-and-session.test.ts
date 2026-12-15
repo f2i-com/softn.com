@@ -7,8 +7,9 @@
  *    InstancedBufferGeometry bounding sphere preservation, material needsUpdate)
  * 5. Rust VFS binary `File::write_all` + `exportRustOverlayJson()` bit-exact round-trip
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import path from 'node:path';
+import * as THREE from 'three';
 import { fileURLToPath } from 'node:url';
 import {
   mountSoftNContainer,
@@ -319,6 +320,7 @@ describe('ThreeWorkerHost safety, depth precision, bounding spheres & material i
       boundingSphere: MockSphere | null = null;
       isInstancedBufferGeometry = false;
       setAttribute(n: string, a: unknown) { this.attrs.set(n, a); }
+      deleteAttribute(n:string) { this.attrs.delete(n); }
       getAttribute(n: string) { return this.attrs.get(n); }
       setIndex() {}
       setDrawRange() {}
@@ -460,8 +462,108 @@ describe('ThreeWorkerHost safety, depth precision, bounding spheres & material i
       '\nreturn globalThis.__softnTryNativeWebGLRenderer({});')(bridge,{btoa});
     const draw=()=>{renderer.render(scene,camera);return packet;};
     draw();
-    return {draw,host,entry};
+    return {draw,host,entry,camera};
   }
+
+  it('reuses shared resources while tracking material slots, texture edits, draw flags and camera changes',()=>{
+    const map=new THREE.DataTexture(new Uint8Array([0,0,255,255]),1,1);
+    const blue=new THREE.MeshStandardMaterial({map}),red=new THREE.MeshStandardMaterial({color:0xff0000});
+    const geo=new THREE.BoxGeometry();
+    const a=new THREE.Mesh(geo,[blue,red]),b=new THREE.Mesh(geo,[blue,red]);
+    const {draw,camera}=capture(true,[a,b]);
+    const codes=()=>draw().ops.map(op=>op[0]);
+    expect(codes()).toEqual(['render']);
+    a.material=[blue,red];
+    expect(codes()).toEqual(['render']);
+    blue.color.g=.25;
+    expect(codes()).toEqual(['mat','render']);
+    a.material.reverse();
+    expect(draw().ops).toContainEqual(['obj',2,'Mesh',expect.objectContaining({mat:[2,1]})]);
+    map.offset.x=.25;
+    expect(draw().ops).toContainEqual(['tex',1,expect.objectContaining({offset:[.25,0]})]);
+    map.anisotropy=2;
+    expect(codes()).toEqual(['tex','render']);
+    camera.zoom=1.5;
+    b.renderOrder=.25;
+    b.layers.set(2);
+    b.castShadow=true;
+    const update=draw().ops;
+    expect(update).toContainEqual(['obj',3,'Mesh',expect.objectContaining({layersMask:4,castShadow:true,renderOrder:.25})]);
+    expect(update).toContainEqual(['cam',4,expect.objectContaining({zoom:1.5})]);
+    expect(codes()).toEqual(['render']);
+    // A disposed shared resource must receive a new ID on the first reuse.
+    blue.dispose();
+    const recreated=draw().ops;
+    expect(recreated).toContainEqual(['del','mat',1]);
+    expect(recreated.filter(op=>op[0]==='mat')).toHaveLength(1);
+    expect(recreated).toContainEqual(['obj',2,'Mesh',expect.objectContaining({mat:[2,3]})]);
+    expect(recreated).toContainEqual(['obj',3,'Mesh',expect.objectContaining({mat:[3,2]})]);
+  });
+
+  it('observes buffer replacements at the same version and mutable geometry groups',()=>{
+    const geo=new THREE.BoxGeometry();
+    const {draw,entry}=capture(true,[new THREE.Mesh(geo),new THREE.Mesh(geo)]);
+    const geometry=()=>draw().ops.filter(op=>op[0]==='geo');
+    expect(geometry()).toEqual([]);
+    geo.groups[0].materialIndex=4;
+    expect(geometry()).toEqual([['geo',1,expect.objectContaining({groups:expect.arrayContaining([[0,6,4]])})]]);
+    geo.clearGroups();
+    expect(geometry()).toEqual([['geo',1,expect.objectContaining({groups:[]})]]);
+    const replacement=geo.getAttribute('position').clone();
+    replacement.setX(0,20);
+    geo.setAttribute('position',replacement);
+    geo.setIndex(geo.getIndex()!.clone());
+    const changes=geometry();
+    expect(changes).toHaveLength(1);
+    const spec=changes[0][2] as {attrs:Record<string,{b64:string}>;index:{b64:string}};
+    expect(Object.keys(spec.attrs)).toEqual(['position']);
+    expect(Buffer.from(spec.attrs.position.b64,'base64').readFloatLE(0)).toBe(20);
+    expect(spec.index.b64).toBeTruthy();
+    expect(spec).not.toHaveProperty('bs');
+    replacement.array=replacement.array.slice();
+    replacement.setX(0,35);
+    geo.index!.array=geo.index!.array.slice();
+    const edited=geometry();
+    expect(edited).toHaveLength(1);
+    expect(edited[0][2]).toHaveProperty('index');
+    const mirror=entry.geometries.get(1) as THREE.BufferGeometry;
+    expect(mirror.getAttribute('position').array[0]).toBe(35);
+    expect(mirror.getAttribute('uv')).toBeDefined();
+    geo.deleteAttribute('uv');
+    expect(geometry()).toEqual([['geo',1,expect.objectContaining({removed:['uv']})]]);
+    expect(mirror.getAttribute('uv')).toBeUndefined();
+    expect(geometry()).toEqual([]);
+    replacement.needsUpdate=true;
+    expect(geometry()).toHaveLength(1);
+    geo.dispose();
+    expect(geometry()).toEqual([['geo',2,expect.objectContaining({attrs:expect.anything()})]]);
+  });
+
+  it('keeps changed children visible to the mirror after reordering or reparenting through a hidden group',()=>{
+    const a=new THREE.Group(),b=new THREE.Group(),child=new THREE.Group();
+    const children=[a,b];
+    a.add(child);
+    const {draw,entry}=capture(true,children);
+    const root=entry.objects.get(1) as THREE.Scene;
+    const [first,second]=root.children;
+    const moving=first.children[0];
+    expect(draw().ops.map(op=>op[0])).toEqual(['render']);
+    children.reverse();
+    b.visible=false;
+    b.add(child);
+    child.position.set(4,5,6);
+    draw();
+    expect(root.children[0]).toBe(second);
+    expect(second.visible).toBe(false);
+    expect(first.children).toEqual([]);
+    expect(moving.parent).toBe(second);
+    expect(moving.position).toMatchObject({x:4,y:5,z:6});
+    b.visible=true;
+    child.position.y=8;
+    expect(draw().ops.some(op=>op[0]==='ch')).toBe(false);
+    expect(second.visible).toBe(true);
+    expect(moving.position.y).toBe(8);
+  });
 
   it('packs mixed pose changes while keeping manual matrices and older hosts in sync',()=>{
     const run=(packed:boolean)=>{
@@ -517,6 +619,28 @@ describe('ThreeWorkerHost safety, depth precision, bounding spheres & material i
     for(const bad of [['xd',-1,169],['xd',8,169],['xd',6,169.25],['xd',0,160,...Array(256).fill(0)]])
       host.frame(1,[bad],data);
     expect(entry.objects.get(10)).toMatchObject({visible:true,position:{x:0}});
+  });
+
+  it('refreshes bounds without sending unchanged instance buffers after edits to the shared shape',()=>{
+    const shape=new THREE.BoxGeometry();
+    const a=new THREE.InstancedMesh(shape,new THREE.MeshStandardMaterial(),2);
+    const b=new THREE.InstancedMesh(shape,a.material,2);
+    const {draw,entry}=capture(true,[a,b]);
+    const instance=entry.objects.get(2) as THREE.InstancedMesh;
+    const bounds=vi.spyOn(instance,'computeBoundingSphere');
+    const ops=()=>draw().ops.filter(op=>op[0]==='im');
+    expect(ops()).toEqual([]);
+    shape.translate(120,0,0);
+    expect(ops()).toEqual([['im',2,2,'','',true],['im',3,2,'','',true]]);
+    expect(bounds).toHaveBeenCalledOnce();
+    a.geometry=new THREE.BoxGeometry();
+    expect(ops()).toEqual([['im',2,2,'','',true]]);
+    expect(bounds).toHaveBeenCalledTimes(2);
+    expect(ops()).toEqual([]);
+    a.instanceMatrix.array=a.instanceMatrix.array.slice();
+    a.instanceMatrix.array[12]=40;
+    expect(ops()).toEqual([['im',2,2,expect.any(String),'']]);
+    expect(instance.instanceMatrix.array[12]).toBe(40);
   });
 
   it('shares a single float stream for sparse matrix and tint updates, falling back on replacement or skipped versions',()=>{

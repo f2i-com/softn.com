@@ -18,6 +18,57 @@ function draw(game:GameScene,softnBackend?:string) {
 }
 
 describe('automatic GPU instancing',()=>{
+  it('chooses batch detail without writing the scripted geometry and checks shared buffers once per pass',()=>{
+    const project=level(30);
+    for(const node of project.nodes)node.kind='sphere';
+    const game=new Game({...project,sharePrimitives:true,autoLOD:true});
+    game.camera.position.set(0,0,200);
+    game.camera.lookAt(0,0,0);
+    const mesh=game.objects.get('b0') as THREE.Mesh;
+    const original=mesh.geometry,position=original.getAttribute('position');
+    const proxy=Object.getOwnPropertyDescriptor(position,'version')!;
+    const version=vi.fn(()=>proxy.value);
+    Object.defineProperty(position,'version',{get:version,configurable:true});
+    try {
+      const geometry=vi.fn(()=>original);
+      Object.defineProperty(mesh,'geometry',{get:geometry,configurable:true});
+      const [batch]=draw(game,'webgpu');
+      expect(batch.geometry).not.toBe(original);
+      expect(game.worldStats.far).toBe(30);
+      expect(version).toHaveBeenCalledOnce();
+      expect(draw(game,'webgpu')).toEqual([batch]);
+      expect(version).toHaveBeenCalledTimes(2);
+    } finally {
+      Object.defineProperty(position,'version',proxy);
+      game.dispose();
+    }
+  });
+
+  it.each(['attribute','array','index'] as const)('honours a version-zero %s replacement through LOD and resync',kind=>{
+    const project={...level(),sharePrimitives:false,autoLOD:true};
+    for(const node of project.nodes)node.kind='sphere';
+    const game=new Game(project);
+    game.camera.position.z=200;
+    game.camera.lookAt(0,0,0);
+    const mesh=game.objects.get('b2') as THREE.Mesh;
+    const source=mesh.geometry,pos=source.attributes.position as THREE.BufferAttribute;
+    try {
+      expect(draw(game)).not.toContain(mesh);
+      if(kind==='attribute')source.setAttribute('position',pos.clone());
+      else if(kind==='array')pos.array=pos.array.slice();
+      else source.setIndex(source.index!.clone());
+      for(const resync of [false,true]) {
+        if(resync)game.sync(project);
+        const renderer={render(scene:THREE.Scene) {
+          expect(scene.children).toContain(mesh);
+          expect(mesh.geometry).toBe(source);
+        }} as unknown as THREE.WebGLRenderer;
+        renderGameFrame(renderer,game.scene,game.camera);
+        expect(game.instanceStats.instances).toBe(5);
+      }
+    }finally{game.dispose();}
+  });
+
   it('coalesces consecutive guest matrix and tint uploads without sending unchanged slots',()=>{
     vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
     const game=new Game(level());

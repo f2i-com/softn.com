@@ -651,19 +651,17 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
 
     NativeWebGLRenderer.prototype._syncTexture = function (tex) {
       if (!tex) return 0;
-      var id = this._texIds.get(tex);
       var st = this._texState.get(tex);
       var img = tex.image;
       var hasCanvasCmds = !!(img && img.tagName === 'CANVAS' && img.__ctx2d && img.__ctx2d._cmds && img.__ctx2d._cmds.length > 0);
-      var curVer = (tex.version | 0);
-      var sig = curVer + '|' + tex.colorSpace + '|' + tex.wrapS + '|' + tex.wrapT + '|' +
-        (tex.repeat ? tex.repeat.x + ',' + tex.repeat.y : '') + '|' +
-        (tex.offset ? tex.offset.x + ',' + tex.offset.y : '') + '|' +
-        tex.minFilter + '|' + tex.magFilter + '|' + (tex.generateMipmaps ? 1 : 0) + '|' + (tex.flipY ? 1 : 0);
-
-      if (id && st && st.sig === sig && !hasCanvasCmds) {
-        return id;
-      }
+      var repeat = tex.repeat, offset = tex.offset;
+      if (st && !hasCanvasCmds && st.version === tex.version && st.colorSpace === tex.colorSpace &&
+          st.wrapS === tex.wrapS && st.wrapT === tex.wrapT && st.anisotropy === (tex.anisotropy || 1) &&
+          st.rx === (repeat ? repeat.x : 1) && st.ry === (repeat ? repeat.y : 1) &&
+          st.ox === (offset ? offset.x : 0) && st.oy === (offset ? offset.y : 0) &&
+          st.minFilter === tex.minFilter && st.magFilter === tex.magFilter &&
+          st.generateMipmaps === !!tex.generateMipmaps && st.flipY === !!tex.flipY) return st.id;
+      var id = st ? st.id : this._texIds.get(tex);
       if (!id) {
         id = this._nextTexId++;
         this._texIds.set(tex, id);
@@ -729,29 +727,52 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       }
 
       this._ops.push(['tex', id, spec]);
-      this._texState.set(tex, { sig: sig });
+      // Do not retain the upload payload or pending canvas commands.
+      this._texState.set(tex, {
+        id:id, version:tex.version, colorSpace:spec.colorSpace, wrapS:spec.wrapS, wrapT:spec.wrapT,
+        rx:spec.repeat[0], ry:spec.repeat[1], ox:spec.offset[0], oy:spec.offset[1],
+        minFilter:spec.minFilter, magFilter:spec.magFilter, anisotropy:spec.anisotropy,
+        generateMipmaps:spec.generateMipmaps, flipY:spec.flipY,
+      });
       return id;
     };
 
-    NativeWebGLRenderer.prototype._syncGeometry = function (geo) {
+    NativeWebGLRenderer.prototype._syncGeometry = function (geo, st) {
       if (!geo) return 0;
-      var id = this._geoIds.get(geo);
-      var st = this._geoState.get(geo);
+      if (!st) st = this._geoState.get(geo);
       // Shared by many meshes: looked at once a render.
-      if (id && st && st.seq === this._renderSeq) return id;
+      if (st && st.seq === this._renderSeq) return st.id;
+      var id = st ? st.id : this._geoIds.get(geo);
       var attrs = geo.attributes || {};
       var attrNames = Object.keys(attrs);
       var dr = geo.drawRange || { start: 0, count: Infinity };
-      var sig = dr.start + ':' + dr.count + ':' + (geo.instanceCount !== undefined ? geo.instanceCount : '') +
-        ':' + (geo.index ? geo.index.version : -1) + ':' + (geo.groups ? geo.groups.length : 0);
-      for (var i = 0; i < attrNames.length; i++) {
-        var a = attrs[attrNames[i]];
-        var av = a && a.isInterleavedBufferAttribute && a.data ? a.data.version : (a ? a.version : 0);
-        sig += '|' + attrNames[i] + ':' + av + ':' + (a ? a.count : 0);
-      }
-      if (id && st && st.sig === sig) {
-        st.seq = this._renderSeq;
-        return id;
+      var groups = geo.groups;
+      var index = geo.index;
+      var indexChanged = !st || st.index !== index || (index &&
+        (st.indexVersion !== index.version || st.indexCount !== index.count || st.indexArray !== index.array));
+      if (st && !indexChanged && st.start === dr.start && st.count === dr.count &&
+          st.instanceCount === geo.instanceCount && st.attrCount === attrNames.length &&
+          st.groups.length === (groups ? groups.length : 0)) {
+        // Attribute identity matters: replacing a buffer does not have to
+        // increment its version. Group ranges are editable in place too.
+        var clean = true;
+        for (var i = 0; i < attrNames.length; i++) {
+          var key = attrNames[i], a = attrs[key], cached = st.attrVers[key];
+          if (!a || !cached || cached.attr !== a || cached.array !== a.array || cached.normalized !== a.normalized ||
+              cached.count !== a.count || cached.size !== a.itemSize ||
+              cached.version !== (a.isInterleavedBufferAttribute && a.data ? a.data.version : a.version)) {
+            clean = false;
+            break;
+          }
+        }
+        for (var j = 0; clean && j < st.groups.length; j++) {
+          var before = st.groups[j], group = groups[j];
+          clean = before[0] === group.start && before[1] === group.count && before[2] === group.materialIndex;
+        }
+        if (clean) {
+          st.seq = this._renderSeq;
+          return id;
+        }
       }
       if (!id) {
         id = this._nextGeoId++;
@@ -768,9 +789,13 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         var attr = attrs[name];
         if (!attr) continue;
         var ver = attr.isInterleavedBufferAttribute && attr.data ? attr.data.version : attr.version;
-        var keySig = ver + ':' + attr.count + ':' + attr.itemSize;
-        nextVers[name] = keySig;
-        if (prevVers[name] === keySig) continue;
+        var prior = prevVers[name];
+        if (prior && prior.attr === attr && prior.array === attr.array && prior.normalized === attr.normalized &&
+            prior.version === ver && prior.count === attr.count && prior.size === attr.itemSize) {
+          nextVers[name] = prior;
+          continue;
+        }
+        nextVers[name] = { attr:attr, array:attr.array, normalized:attr.normalized, version:ver, count:attr.count, size:attr.itemSize };
         hasAttrDelta = true;
         if (attr.isInterleavedBufferAttribute) {
           var unpacked = unpackInterleaved(attr);
@@ -801,17 +826,19 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         drawRange: [dr.start, dr.count === Infinity ? 2147483647 : dr.count],
       };
       if (hasAttrDelta) spec.attrs = encAttrs;
-      var idxVer = geo.index ? geo.index.version + ':' + geo.index.count : 'none';
-      if (!st || st.idxVer !== idxVer) {
+      if (st) for (var oldName in prevVers) {
+        if (!nextVers[oldName]) (spec.removed || (spec.removed = [])).push(oldName);
+      }
+      if (indexChanged) {
         if (geo.index && geo.index.array) {
           spec.index = encodeTypedArray(geo.index.array);
         } else {
           spec.index = null;
         }
       }
-      if (geo.groups && geo.groups.length > 0) {
+      if ((groups && groups.length > 0) || (st && st.groups.length)) {
         var grps = [];
-        for (var gi = 0; gi < geo.groups.length; gi++) {
+        for (var gi = 0; groups && gi < groups.length; gi++) {
           grps.push([geo.groups[gi].start, geo.groups[gi].count, geo.groups[gi].materialIndex]);
         }
         spec.groups = grps;
@@ -819,7 +846,10 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       if (geo.isInstancedBufferGeometry && typeof geo.instanceCount === 'number' && geo.instanceCount !== Infinity) {
         spec.instanceCount = geo.instanceCount;
       }
-      if (!geo.boundingSphere && typeof geo.computeBoundingSphere === 'function') {
+      // The host computes ordinary mesh bounds from the received vertices.
+      // Caching an inferred sphere here would replay stale bounds after a
+      // position edit. Keep explicit bounds and custom instanced methods.
+      if (geo.isInstancedBufferGeometry && !geo.boundingSphere && typeof geo.computeBoundingSphere === 'function') {
         try { geo.computeBoundingSphere(); } catch (_) {}
       }
       if (geo.boundingSphere && geo.boundingSphere.center && isFinite(geo.boundingSphere.radius)) {
@@ -830,21 +860,31 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       }
 
       this._ops.push(['geo', id, spec]);
-      this._geoState.set(geo, { sig: sig, attrVers: nextVers, idxVer: idxVer, seq: this._renderSeq });
+      this._geoState.set(geo, {
+        id:id, seq:this._renderSeq, start:dr.start, count:dr.count, instanceCount:geo.instanceCount,
+        attrCount:attrNames.length, attrVers:nextVers, groups:spec.groups || [],
+        index:index, indexVersion:index && index.version, indexCount:index && index.count, indexArray:index && index.array,
+      });
       return id;
     };
 
-    NativeWebGLRenderer.prototype._syncMaterial = function (mat) {
+    NativeWebGLRenderer.prototype._syncMaterial = function (mat, previous, st) {
       if (!mat) return 0;
       if (Array.isArray(mat)) {
-        var arr = [];
-        for (var i = 0; i < mat.length; i++) arr.push(this._syncMaterial(mat[i]));
-        return arr;
+        // Preserve the previous immutable ID list while every slot still
+        // points to the same material. Each material remains live and editable.
+        var arr = Array.isArray(previous) && previous.length === mat.length ? null : new Array(mat.length);
+        for (var i = 0; i < mat.length; i++) {
+          var item = this._syncMaterial(mat[i], previous && previous[i]);
+          if (!arr && previous[i] !== item) arr = previous.slice();
+          if (arr) arr[i] = item;
+        }
+        return arr || previous;
       }
-      var id = this._matIds.get(mat);
-      var st = this._matState.get(mat);
+      if (!st) st = this._matState.get(mat);
       // Shared by many meshes: looked at once a render (its textures and uniforms with it).
-      if (id && st && st.seq === this._renderSeq) return id;
+      if (st && st.seq === this._renderSeq) return st.id;
+      var id = st ? st.id : this._matIds.get(mat);
       var isShader = !!mat.isShaderMaterial;
       var mapId = mat.map ? this._syncTexture(mat.map) : 0;
       var alphaMapId = mat.alphaMap ? this._syncTexture(mat.alphaMap) : 0;
@@ -960,7 +1000,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
 
       this._ops.push(['mat', id, spec]);
       this._matState.set(mat, {
-        flags:flags, version:mat.version, defSig:defSig, uSigs:uSigs, seq:this._renderSeq,
+        id:id, flags:flags, version:mat.version, defSig:defSig, uSigs:uSigs, seq:this._renderSeq,
         mapId:mapId, alphaMapId:alphaMapId, emissiveMapId:emissiveMapId,
         r:c && c.r, g:c && c.g, b:c && c.b, er:em && em.r, eg:em && em.g, eb:em && em.b,
         emissiveIntensity:mat.emissiveIntensity, roughness:mat.roughness, metalness:mat.metalness,
@@ -973,19 +1013,28 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
 
     NativeWebGLRenderer.prototype._syncObject = function (obj) {
       if (!obj) return 0;
-      var id = this._objIds.get(obj);
       var st = this._objState.get(obj);
+      var id = st && st.id;
       var kind = st ? st.kind : objectKindOf(obj);
-      var isNew = !id;
+      var meta = st && st.meta;
 
-      var geoId = obj.geometry ? this._syncGeometry(obj.geometry) : 0;
-      var matId = obj.material ? this._syncMaterial(obj.material) : 0;
+      // Shared resources need a full comparison only for their first draw
+      // in this frame. Disposal invalidates the corresponding WeakMap entry.
+      var geometry = obj.geometry, material = obj.material, geoId, matId;
+      if (geometry) {
+        var geo = this._geoState.get(geometry);
+        geoId = geo && geo.seq === this._renderSeq ? geo.id : this._syncGeometry(geometry, geo);
+      }
+      if (material) {
+        var mat = this._matState.get(material);
+        matId = mat && mat.seq === this._renderSeq ? mat.id : this._syncMaterial(material, meta && meta.mat, mat);
+      }
       var targetId = 0;
       if ((obj.isDirectionalLight || obj.isSpotLight) && obj.target) {
         targetId = this._syncObject(obj.target);
       }
 
-      if (isNew) {
+      if (!st) {
         id = this._nextObjId++;
         this._objIds.set(obj, id);
         this._objById[id] = obj;
@@ -994,34 +1043,36 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         }
         obj._snThreeRid = this._rid;
         obj._snThreeId = id;
-        st = { kind: kind, xf: null, ch: null, metaSig: '', camSig: '', sceneSig: '' };
+        st = { id: id, kind: kind, xf: null, ch: null, meta: null, camSig: '', sceneSig: '' };
         this._objState.set(obj, st);
       }
       st.seen = this._renderSeq;
 
-      // Build metadata signature (geo, mat, shadows, light params, gltf src)
-      var matKey = Array.isArray(matId) ? matId.join(',') : String(matId);
-      var metaSig = geoId + '|' + matKey + '|' + (obj.castShadow ? 1 : 0) + '|' + (obj.receiveShadow ? 1 : 0) +
-        '|' + (obj.frustumCulled ? 1 : 0) + '|' + (obj.renderOrder | 0) + '|' + (obj.layers ? obj.layers.mask : 1) +
-        (obj._snGltfSrc ? '|G:' + obj._snGltfSrc : '');
+      // Compare the last transmitted fields directly. This avoids formatting
+      // each mesh and copying glTF sources into a string on every frame.
+      // Keep the extra light parameters separate.
+      var lightSig = '';
       if (obj.isLight) {
-        metaSig += '|L:' + (obj.color ? obj.color.r.toFixed(4) + ',' + obj.color.g.toFixed(4) + ',' + obj.color.b.toFixed(4) : '') +
+        lightSig += '|L:' + (obj.color ? obj.color.r.toFixed(4) + ',' + obj.color.g.toFixed(4) + ',' + obj.color.b.toFixed(4) : '') +
           '|' + obj.intensity + '|' + targetId;
         if (obj.isHemisphereLight && obj.groundColor) {
-          metaSig += '|G:' + obj.groundColor.r.toFixed(4) + ',' + obj.groundColor.g.toFixed(4) + ',' + obj.groundColor.b.toFixed(4);
+          lightSig += '|G:' + obj.groundColor.r.toFixed(4) + ',' + obj.groundColor.g.toFixed(4) + ',' + obj.groundColor.b.toFixed(4);
         }
         if (obj.isPointLight || obj.isSpotLight) {
-          metaSig += '|D:' + obj.distance + '|' + obj.decay + '|' + (obj.angle || 0) + '|' + (obj.penumbra || 0);
+          lightSig += '|D:' + obj.distance + '|' + obj.decay + '|' + (obj.angle || 0) + '|' + (obj.penumbra || 0);
         }
         if (obj.shadow && obj.shadow.camera) {
           var sc = obj.shadow.camera;
-          metaSig += '|S:' + obj.shadow.mapSize.width + 'x' + obj.shadow.mapSize.height + '|' +
+          lightSig += '|S:' + obj.shadow.mapSize.width + 'x' + obj.shadow.mapSize.height + '|' +
             obj.shadow.bias + '|' + obj.shadow.normalBias + '|' + obj.shadow.radius + '|' +
             sc.left + ',' + sc.right + ',' + sc.top + ',' + sc.bottom + ',' + sc.near + ',' + sc.far;
         }
       }
 
-      if (isNew || st.metaSig !== metaSig) {
+      if (!meta || meta.geo !== geoId || meta.mat !== matId || st.lightSig !== lightSig ||
+          meta.castShadow !== !!obj.castShadow || meta.receiveShadow !== !!obj.receiveShadow ||
+          meta.frustumCulled !== (obj.frustumCulled !== false) || meta.renderOrder !== (obj.renderOrder || 0) ||
+          meta.layersMask !== (obj.layers ? obj.layers.mask : 1) || meta.src !== (obj._snGltfSrc || undefined)) {
         var spec = {
           castShadow: !!obj.castShadow,
           receiveShadow: !!obj.receiveShadow,
@@ -1077,7 +1128,8 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
           }
         }
         this._ops.push(['obj', id, kind, spec]);
-        st.metaSig = metaSig;
+        st.meta = spec;
+        st.lightSig = lightSig;
       }
 
       // One initial cloth topology followed by bounded pin/collider controls.
@@ -1261,16 +1313,29 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       if (obj.isInstancedMesh) {
         // The worker retains both buffers. A colour animation, transform
         // update or change in visible count only needs its own delta.
-        var matrixChanged = st.imMatrix !== obj.instanceMatrix || (obj.instanceMatrix && st.imVer !== obj.instanceMatrix.version);
-        var colorChanged = st.imColor !== obj.instanceColor || (obj.instanceColor && st.icVer !== obj.instanceColor.version);
-        if (st.imCount !== obj.count || matrixChanged || colorChanged) {
-          var matrices = matrixChanged && obj.instanceMatrix ?
-            this._instanceDelta(obj.instanceMatrix, st.imMatrix, st.imVer, 16) : '';
+        var matrix = obj.instanceMatrix, tint = obj.instanceColor;
+        var sameMatrix = matrix === st.imMatrix && (!matrix || matrix.array === st.imMatrixArray);
+        var sameTint = tint === st.imColor && (!tint || tint.array === st.imColorArray);
+        var matrixChanged = !sameMatrix || (matrix && matrix.version !== st.imVer);
+        var colorChanged = !sameTint || (tint && tint.version !== st.icVer);
+        // The geometry state object changes only when a geometry update is
+        // sent. A new shape can move the whole batch outside its old bounds
+        // even when the count and every instance matrix are unchanged.
+        var shape = geometry && this._geoState.get(geometry);
+        var boundsChanged = st.imShape && shape !== st.imShape;
+        if (st.imCount !== obj.count || matrixChanged || colorChanged || boundsChanged) {
+          var matrices = matrixChanged && matrix ?
+            this._instanceDelta(matrix, sameMatrix && st.imMatrix, st.imVer, 16) : '';
           // Empty means unchanged, null explicitly drops a previous tint.
-          var colours = colorChanged && obj.instanceColor ?
-            this._instanceDelta(obj.instanceColor, st.imColor, st.icVer, 3) :
+          var colours = colorChanged && tint ?
+            this._instanceDelta(tint, sameTint && st.imColor, st.icVer, 3) :
             (colorChanged && st.imColor ? null : '');
-          this._ops.push(['im', id, obj.count | 0, matrices, colours]);
+          var instanceOp = ['im', id, obj.count | 0, matrices, colours];
+          if (boundsChanged) instanceOp.push(true);
+          this._ops.push(instanceOp);
+          st.imShape = shape;
+          st.imMatrixArray = matrix && matrix.array;
+          st.imColorArray = tint && tint.array;
           st.imCount = obj.count;
           st.imMatrix = obj.instanceMatrix;
           st.imVer = obj.instanceMatrix && obj.instanceMatrix.version;

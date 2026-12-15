@@ -21,6 +21,41 @@ const leave=(game:Game)=>{game.camera.position.x=70;game.updateWorld();};
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();});
 
 describe('incremental archive unloading',()=>{
+  it('detaches a whole quiet cell in one splice without disturbing other children',async()=>{
+    const game=town();
+    await game.worldReady();
+    const scene=game.scene,children=scene.children;
+    const other=new THREE.Group();
+    scene.add(other);
+    const houses=new Set(game.objects.values());
+    const keep=children.filter(child=>!houses.has(child));
+    const splice=vi.spyOn(children,'splice');
+    leave(game);
+    expect(scene.children).toBe(children);
+    expect(splice).toHaveBeenCalledExactlyOnceWith(keep.length-1,48);
+    expect(children).toEqual(keep);
+    for(const mesh of houses)expect(mesh.parent).toBeNull();
+    expect(game.worldStats.unloading).toBe(48);
+    game.dispose();
+  });
+
+  it.each(['childremoved','removed'] as const)('retains %s ordering and rolls back a partial batch',async event=>{
+    const game=town(12);
+    await game.worldReady();
+    const scene=game.scene;
+    const sizes:number[]=[];
+    const record=()=>{sizes.push(scene.children.length);};
+    const count=scene.children.length;
+    if(event==='childremoved')scene.addEventListener(event,record);
+    else game.objects.get('house9')!.addEventListener(event,record);
+    const old=vi.spyOn((game.objects.get('house2') as THREE.Mesh).geometry,'dispose');
+    leave(game);
+    expect(sizes).toEqual(event==='childremoved' ? Array.from({length:12},(_,i)=>count-1-i) : [count-10]);
+    expect(game.worldStats.unloading).toBe(12);
+    game.dispose();
+    expect(old).toHaveBeenCalledOnce();
+  });
+
   it('removes a cell from scene, scripts and culling immediately and releases only its old resources',async()=>{
     const game=town();
     await game.worldReady();

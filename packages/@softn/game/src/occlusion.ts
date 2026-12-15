@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { primitiveSource } from './primitive-source';
 import type { GameNode, GameProject } from './project';
 
 export interface OcclusionStats {
@@ -27,8 +28,10 @@ class Silhouette {
   private far=0;
   private depth=0;
   private uncertainty=0;
-  private left=0;
-  private right=0;
+  left=0;
+  right=0;
+  bottom=0;
+  top=0;
 
   // The image of a convex box wholly in front of the near plane is the
   // convex hull of its projected corners. Build the lower and upper chains
@@ -37,9 +40,12 @@ class Silhouette {
     points.sort(compare);
     this.left=points[0].x;
     this.right=points[7].x;
+    this.bottom=this.top=points[0].y;
     let n=0;
     for(let i=0;i<8;i++) {
       const p=points[i];
+      if(p.y<this.bottom)this.bottom=p.y;
+      if(p.y>this.top)this.top=p.y;
       while(n>=2 && turn(hull[n-2],hull[n-1],p)<=0) n--;
       hull[n++]=p;
     }
@@ -64,12 +70,10 @@ class Silhouette {
     return true;
   }
 
-  hides(center:THREE.Vector3,radius:number,near:number,depth:number,u:number) {
+  hides(center:THREE.Vector3,radius:number,near:number,depth:number) {
     // Require strict separation in view space AND over a full 16-bit
     // depth-buffer interval. A far-away coplanar tie can depend on order.
-    // A projected center outside the horizontal hull interval cannot be
-    // completely concealed. Avoid six plane tests for distant side walls.
-    if(!(near>this.far && depth>this.depth && u>this.left && u<this.right)) return false;
+    if(!(near>this.far && depth>this.depth)) return false;
     const margin=radius+this.uncertainty*Math.max(1,-center.z+radius);
     for(let i=0;i<this.count;i++) if(!(this.planes[i].distanceToPoint(center)>margin)) return false;
     return true;
@@ -102,17 +106,20 @@ class ShadowVolume {
   }
 }
 
-const boundsCache=new WeakMap<THREE.BufferAttribute,THREE.Box3>();
+const boundsCache=new WeakMap<THREE.BufferAttribute,{array:THREE.BufferAttribute['array'];box:THREE.Box3}>();
 
 class Member {
   readonly geometry:THREE.BufferGeometry;
   readonly position:THREE.BufferAttribute;
   readonly index:THREE.BufferAttribute|null;
+  private readonly vertices;
+  private readonly indices;
   readonly center=new THREE.Vector3();
   readonly half=new THREE.Vector3();
   readonly world=new THREE.Vector3();
   readonly view=new THREE.Vector3();
   private readonly centered:boolean;
+  private readonly scale=new THREE.Vector3();
   // Keys in a projection cache must not keep streamed geometry alive.
   readonly key={};
   readonly proofCenter=new THREE.Vector3();
@@ -126,16 +133,18 @@ class Member {
     const g=this.geometry=object.geometry;
     this.position=g.attributes.position as THREE.BufferAttribute;
     this.index=g.index;
+    this.vertices=this.position.array;
+    this.indices=this.index?.array;
     // Compute once from the actual vertices. Offset editable meshes and
     // non-uniform scales cannot safely use the object's origin as center.
     let bounds=boundsCache.get(this.position);
-    if(!bounds) {
-      bounds=new THREE.Box3().setFromBufferAttribute(this.position);
+    if(!bounds || bounds.array!==this.vertices) {
+      bounds={array:this.vertices,box:new THREE.Box3().setFromBufferAttribute(this.position)};
       boundsCache.set(this.position,bounds);
     }
-    bounds.getCenter(this.center);
+    bounds.box.getCenter(this.center);
     this.centered=this.center.lengthSq()===0;
-    bounds.getSize(this.half).multiplyScalar(.5);
+    bounds.box.getSize(this.half).multiplyScalar(.5);
   }
 
   // Most objects are neither useful screens nor actually hidden. Defer
@@ -149,6 +158,7 @@ class Member {
        o.onAfterRender!==THREE.Object3D.prototype.onAfterRender ||
        o.customDepthMaterial || o.customDistanceMaterial ||
        o.geometry!==g || g.attributes.position!==this.position || g.index!==this.index ||
+       this.position.array!==this.vertices || this.index?.array!==this.indices ||
        this.position.version!==0 || (g.index && g.index.version!==0) ||
        g.drawRange.start!==0 || g.drawRange.count!==Infinity || g.morphAttributes.position ||
        !(m instanceof THREE.MeshStandardMaterial) || m instanceof THREE.MeshPhysicalMaterial ||
@@ -168,8 +178,11 @@ class Member {
     if(this.centered) this.world.copy(o.position);
     else this.world.copy(this.center).multiply(s).applyQuaternion(q).add(o.position);
     this.view.copy(this.world).applyMatrix4(camera.matrixWorldInverse);
-    const x=this.half.x*s.x,y=this.half.y*s.y,z=this.half.z*s.z;
-    this.radius=Math.sqrt(x*x+y*y+z*z);
+    if(this.scale.x!==s.x || this.scale.y!==s.y || this.scale.z!==s.z) {
+      this.scale.copy(s);
+      const x=this.half.x*s.x,y=this.half.y*s.y,z=this.half.z*s.z;
+      this.radius=Math.sqrt(x*x+y*y+z*z);
+    }
     return this.radius>0 && Number.isFinite(this.radius+this.view.lengthSq());
   }
 }
@@ -187,6 +200,7 @@ export class OcclusionCuller {
   private readonly members=new Map<THREE.Object3D,Member>();
   private readonly registered=new Map<string,THREE.Object3D>();
   private boxes=0;
+  private streamed=0;
   private readonly list:THREE.Object3D[]=[];
   private readonly walls=Array.from({length:maxWalls},()=>new Silhouette());
   private readonly eligible:Member[]=[];
@@ -220,8 +234,10 @@ export class OcclusionCuller {
       if(!(o instanceof THREE.Mesh) || o instanceof THREE.SkinnedMesh || o instanceof THREE.InstancedMesh ||
          !(o.geometry.attributes.position instanceof THREE.BufferAttribute)) continue;
       const box=node.kind==='box' && o.geometry instanceof THREE.BoxGeometry &&
-        o.geometry.index?.count===36 && o.geometry.attributes.position.count===24;
+        o.geometry.index?.count===36 && o.geometry.attributes.position.count===24 &&
+        primitiveSource(o.geometry).unchanged();
       if(box) this.boxes++;
+      if(streamed)this.streamed++;
       this.members.set(o,new Member(o,box,streamed));
       this.registered.set(node.id,o);
     }
@@ -231,7 +247,9 @@ export class OcclusionCuller {
     for(const {id} of nodes) {
       const object=this.registered.get(id);
       if(object) {
-        if(this.members.get(object)?.box) this.boxes--;
+        const member=this.members.get(object);
+        if(member?.box)this.boxes--;
+        if(member?.streamed)this.streamed--;
         this.members.delete(object);
       }
       this.registered.delete(id);
@@ -244,7 +262,7 @@ export class OcclusionCuller {
     let reflection=false;
     const mirrors=scene.userData.softnReflectionPlanes!==0;
     if(!shadows && !mirrors) return true;
-    scene.traverseVisible(o=>{
+    const inspect=(o:THREE.Object3D)=>{
       if(!camera.layers.test(o.layers)) return;
       if(mirrors) {
         const material=(o as THREE.Mesh).material;
@@ -257,7 +275,19 @@ export class OcclusionCuller {
           if(!volume.configure(o,scene)) this.keepCasters=true;
         }
       }
-    });
+    };
+    // Most streamed objects are leaves. Only recurse through real branches,
+    // and skip the layer test for leaves without a mirror or a shadow light.
+    for(const child of scene.children) {
+      if(!child.visible)continue;
+      if(child.children.length)child.traverseVisible(inspect);
+      else if(shadows && child.castShadow && (child as THREE.Light).isLight)inspect(child);
+      else if(mirrors) {
+        const material=(child as THREE.Mesh).material;
+        if(material && ((material as THREE.ShaderMaterial).isShaderMaterial || Array.isArray(material)))inspect(child);
+      }
+      if(reflection)return false;
+    }
     return !reflection;
   }
 
@@ -342,7 +372,7 @@ export class OcclusionCuller {
   begin(scene:THREE.Scene,camera:THREE.Camera,shadows=true) {
     const children=scene.children;
     this.stats.occluders=this.stats.occluded=0;
-    if(!this.boxes || this.members.size<2 || scene.overrideMaterial || !scene.visible || scene.parent ||
+    if((!this.streamed && (!this.boxes || this.members.size<2)) || scene.overrideMaterial || !scene.visible || scene.parent ||
        !(camera instanceof THREE.PerspectiveCamera || camera instanceof THREE.OrthographicCamera) ||
        (camera.parent && camera.parent!==scene) || !camera.matrixAutoUpdate || !camera.matrixWorldAutoUpdate ||
        camera.scale.x!==1 || camera.scale.y!==1 || camera.scale.z!==1 ||
@@ -358,6 +388,9 @@ export class OcclusionCuller {
        proj[15]!== (parallel ? 1 : 0) || camera.near<0) return children;
     const separation=4/(65535*Math.abs(parallel ? proj[10] : proj[14]));
     const eye=camera.position.length();
+    const sx=Math.abs(proj[0])+1,sy=Math.abs(proj[5])+1;
+    const padX=sx+Math.abs(proj[8]),padY=sy+Math.abs(proj[9]);
+    const canClip=!proj[1] && !proj[3] && !proj[4] && !proj[7];
     const {ranked,eligible,culled}=this;
     eligible.length=ranked.length=0;
     for(const child of children) {
@@ -368,14 +401,13 @@ export class OcclusionCuller {
       const w=parallel ? 1 : d, r=m.radius;
       const px=Math.abs(m.view.x*proj[0]+(parallel ? proj[12] : -proj[8]*d));
       const py=Math.abs(m.view.y*proj[5]+(parallel ? proj[13] : -proj[9]*d));
-      if(px>w+r*(Math.abs(proj[0])+1) || py>w+r*(Math.abs(proj[5])+1)) {
+      if(px>w+r*sx || py>w+r*sy) {
         // A streaming ring extends well past the viewport. Omit fully
         // offscreen scenery before LOD and instancing, but keep a margin
         // for approaching objects and any potential shadow or mirror draws.
-        if(m.streamed && !proj[1] && !proj[3] && !proj[4] && !proj[7] && d>camera.near+r) {
+        if(m.streamed && canClip && d>camera.near+r) {
           const padded=r+.01+.00001*(m.world.length()+eye+r);
-          if((px>1.1*w+padded*(Math.abs(proj[0])+1+Math.abs(proj[8])) ||
-              py>1.1*w+padded*(Math.abs(proj[5])+1+Math.abs(proj[9]))) &&
+          if((px>1.1*w+padded*padX || py>1.1*w+padded*padY) &&
              m.opaque() && this.canDrop(m)) culled.add(child);
         }
         continue;
@@ -385,19 +417,22 @@ export class OcclusionCuller {
         // silhouette tests even in a level made entirely from boxes.
         const s=m.object.scale;
         m.score=(s.x*s.y+s.y*s.z+s.z*s.x)/(parallel ? 1 : d*d);
-        if((ranked.length<maxProjections || m.score>ranked[maxProjections-1].score) &&
-           m.opaque() && m.object.material.side!==THREE.BackSide) {
-          let k=Math.min(ranked.length,maxProjections-1);
-          while(k>0 && ranked[k-1].score<m.score) {
-            ranked[k]=ranked[k-1];
-            k--;
-          }
-          ranked[k]=m;
-        }
+        ranked.push(m);
       }
       eligible.push(m);
     }
     const offscreen=culled.size;
+    // Keep equal scores in scene order. Validate expensive material and
+    // geometry flags only until enough usable screens have been found.
+    ranked.sort(byScore);
+    let count=0;
+    for(const m of ranked) {
+      if(m.opaque() && m.object.material.side!==THREE.BackSide) {
+        ranked[count++]=m;
+        if(count===maxProjections)break;
+      }
+    }
+    ranked.length=count;
     this.projectWalls(camera,parallel,eye);
     if(this.stats.occluders) for(const m of eligible) {
       // Only sphere containment is cached. A changed material, new child,
@@ -417,8 +452,11 @@ export class OcclusionCuller {
       const near=d-r;
       if(!(near>camera.near && d+r<camera.far)) continue;
       const depth=(parallel ? near : -1/near)-separation;
-      const u=parallel ? p.x : p.x/d;
-      for(let i=0;i<this.stats.occluders;i++) if(this.walls[i].hides(p,r,near,depth,u)) {
+      // A projected centre outside either hull interval cannot be hidden.
+      const u=parallel ? p.x : p.x/d, v=parallel ? p.y : p.y/d;
+      for(let i=0;i<this.stats.occluders;i++) {
+        const wall=this.walls[i];
+        if(!(u>wall.left && u<wall.right && v>wall.bottom && v<wall.top) || !wall.hides(p,r,near,depth))continue;
         m.hidden=true;
         if(m.opaque() && this.canDrop(m)) culled.add(m.object);
         break;
@@ -439,3 +477,5 @@ export class OcclusionCuller {
     this.list.length=this.ranked.length=this.eligible.length=0;
   }
 }
+
+const byScore=(a:Member,b:Member)=>b.score-a.score;

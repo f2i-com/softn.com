@@ -17,6 +17,22 @@ if(rate!==undefined && rate!=='60' && rate!=='120')throw new Error('Choose --hz=
 const instancing=!options.includes('--no-instancing');
 const route=options.includes('--route');
 const restart=options.includes('--restart');
+const summary=options.includes('--summary');
+
+// Report the same half-second windows as the in-game overlay. Older players
+// may omit the CPU breakdown, so leave those figures out of comparisons.
+function summarize(windows) {
+  const parts=[windows.length+' samples'];
+  for(const key of ['Update','Physics','Submit','Cull','Draw list','Renderer']) {
+    const pattern=new RegExp('(?:^|\\n| ·  )'+key+' ([0-9.]+) ms');
+    const times=windows.map(sample=>Number(pattern.exec(sample)?.[1]));
+    if(times.length && times.every(Number.isFinite))
+      parts.push(key+' '+(times.reduce((sum,ms)=>sum+ms,0)/times.length).toFixed(2)+' ms');
+  }
+  const peaks=windows.map(sample=>Number(/peak ([0-9.]+) ms/.exec(sample)?.[1]));
+  if(peaks.length && peaks.every(Number.isFinite))parts.push('Peak '+Math.max(...peaks).toFixed(1)+' ms');
+  return parts.join('  ·  ');
+}
 const worldFlags=[['--no-lod','Automatic LOD'],['--no-culling','Occlusion culling'],['--no-cache','Predictive cache'],
   ['--fixed-budget','Adaptive frame budget'],
   ['--immediate-unload','Incremental unloading'],['--no-gpu-culling','GPU visibility culling'],
@@ -137,6 +153,18 @@ try {
         }
         await message('Perfect delivery!');
       }finally{await page.keyboard.up('d');}
+    }else if(route && name==='Manta School') {
+      // Cross the first pearl and swim back through the same draw batches.
+      await page.keyboard.down('Space');
+      try {
+        for(const [key,end] of [['w',6],['s',10]]) {
+          await page.keyboard.down(key);
+          try {await page.waitForFunction(end=>window.frameSamples.length>=end,end);}
+          finally {await page.keyboard.up(key);}
+        }
+      } finally {await page.keyboard.up('Space');}
+      if(!await page.evaluate(()=>window.findHUD('#score')?.textContent.includes('1 / 3')))
+        throw Error('Manta School did not swim through the first pearl');
     }else await page.waitForFunction(()=>window.frameSamples.length>=8);
     const measurements=await page.evaluate(()=>window.frameSamples.slice(2));
     const beforeReset=measurements.length;
@@ -157,14 +185,16 @@ try {
       throw new Error('Unexpected cloth backend in Silk Sky');
     if(requested && (actual.gameRenderer!==requested || measurements.some(m=>!m.includes(gpu?'WebGPU':'WebGL 2'))))
       throw new Error(name+' could not sustain '+requested+' ('+(actual.renderFallback || actual.gameRenderer)+')');
+    const report=summary
+      ? summarize(measurements.slice(0,beforeReset))+(restart?'\nAfter restart\n'+summarize(measurements.slice(beforeReset)):'')
+      : measurements.map((sample,i)=>(restart && i===beforeReset?'After restart\n':'')+
+          sample.replaceAll('\n','  ·  ')).join('\n');
     process.stdout.write(name+' ('+actual.gameRenderer+(warm?', second launch':'')+', first frame observed after '+firstFrame+' ms, HUD after '+hudTime+' ms, '+
       (full?'Full':'Automatic')+' resolution, '+(effects||'automatic')+' effects, '+
       (instancing?'automatic':'no')+' instancing, '+broad+' broad phase'+(rate?', '+rate+' Hz physics':'')+
       (syncPhysics?', synchronous physics setup':'')+
       (name==='Silk Sky' && cpuCloth?', CPU cloth':'')+
-      worldFlags.map(([,label])=>', '+label+' off').join('')+')\n'+measurements.map((sample,i)=>
-        (restart && i===beforeReset?'After restart\n':'')+sample.replaceAll('\n','  ·  ')
-      ).join('\n')+'\n');
+      worldFlags.map(([,label])=>', '+label+' off').join('')+')\n'+report+'\n');
     await page.close();
   }
 } finally {

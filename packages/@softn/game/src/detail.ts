@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { FrameBudget } from './frame-budget';
 import type { GameNode } from './project';
+import { primitiveSource } from './primitive-source';
 import { MeshCluster } from './mesh-cluster';
 
 declare const __SOFTN_GAME_GUEST__: boolean;
@@ -19,6 +20,7 @@ function roundPrimitive(kind:string,level:Level) {
 
 class Detail {
   readonly source:THREE.BufferGeometry;
+  readonly primitive?:ReturnType<typeof primitiveSource>;
   readonly diameter:number;
   readonly center=new THREE.Vector3();
   readonly variants:THREE.BufferGeometry[]=[];
@@ -33,7 +35,7 @@ class Detail {
       this.source.computeBoundingBox();
       this.source.boundingBox!.getCenter(this.center);
       this.diameter=this.source.boundingBox!.getSize(new THREE.Vector3()).length();
-    } else this.diameter=1;
+    } else {this.diameter=1;this.primitive=primitiveSource(this.source);}
   }
 
   unchanged() {
@@ -82,13 +84,6 @@ export class DetailLevels {
       if(member) this.release(member);
       this.members.delete(object);
     }
-  }
-
-  // Reading this map costs nothing when LOD is disabled. Instancing uses
-  // the temporary geometry only when we explicitly selected that level.
-  variant(mesh:Mesh,source:THREE.BufferGeometry) {
-    const item=this.members.get(mesh);
-    return item && item.source===source && item.variants[item.level]===mesh.geometry ? item.level : 0;
   }
 
   private request(item:Detail,level:1|2) {
@@ -145,55 +140,77 @@ export class DetailLevels {
     if(!this.budget || this.budget.milliseconds>=2)this.schedule();
   };
 
-  begin(scene:THREE.Scene,camera:THREE.Camera) {
+  private perspective=false;
+  private projection=0;
+  private view?:THREE.Matrix4;
+  private pass={};
+
+  prepare(camera:THREE.Camera) {
     this.frame++;
+    this.pass={};
     const stats=this.stats;
     stats.near=stats.medium=stats.far=stats.trianglesSaved=0;
-    if(!(camera instanceof THREE.OrthographicCamera || camera instanceof THREE.PerspectiveCamera)) return;
+    this.view=undefined;
+    if(!(camera instanceof THREE.OrthographicCamera || camera instanceof THREE.PerspectiveCamera))return;
     camera.updateWorldMatrix(true,false);
-    const m=camera.matrixWorldInverse.elements;
-    const perspective=camera instanceof THREE.PerspectiveCamera;
-    const projection=Math.abs(camera.projectionMatrix.elements[5])*.5*this.bias;
-    for(const child of scene.children) {
-      const item=this.members.get(child);
-      if(!item || !child.visible)continue;
-      const {mesh,source,kind}=item;
-      if(kind==='mesh' && !item.unchanged())continue;
+    this.view=camera.matrixWorldInverse;
+    this.perspective=camera instanceof THREE.PerspectiveCamera;
+    this.projection=Math.abs(camera.projectionMatrix.elements[5])*.5*this.bias;
+  }
+
+  begin(scene:THREE.Scene,camera:THREE.Camera) {
+    this.prepare(camera);
+    for(const child of scene.children)this.select(child,false);
+  }
+
+  // Accepted instances have already passed the stricter draw-state checks.
+  // Give their batch the selected variant directly. Only unbatched objects
+  // need a temporary swap of the live mesh's geometry.
+  select(child:THREE.Object3D,batched:boolean) {
+    const item=this.members.get(child);
+    if(!item || !this.view || !child.visible)return;
+    const {mesh,source,kind}=item;
+    if(mesh.geometry!==source)return;
+    if(!batched) {
+      if(item.primitive ? !item.primitive.unchanged(this.pass) : !item.unchanged())return;
       const mat=mesh.material;
       if(!mat.isMeshStandardMaterial || !mat.visible || mat.transparent || mat.wireframe || mat.map ||
          mat.normalMap || mat.displacementMap || mat.emissiveMap || mat.vertexColors || mat.alphaMap ||
-         !mesh.matrixAutoUpdate || mesh.geometry!==source || source.drawRange.count!==Infinity ||
-         (source.attributes.position as THREE.BufferAttribute)?.version!==0 || (source.index?.version ?? 0)!==0)continue;
-      const s=mesh.scale, p=kind==='mesh' ? this.offset.copy(item.center).multiply(s).applyQuaternion(mesh.quaternion).add(mesh.position) : mesh.position;
-      const depth=perspective ? -(m[2]*p.x+m[6]*p.y+m[10]*p.z+m[14]) : 1;
-      const size=depth<=0 ? Infinity : projection*item.diameter*Math.max(Math.abs(s.x),Math.abs(s.y),Math.abs(s.z))/depth;
-      // Independent entry and exit thresholds suppress flicker near a boundary.
-      const big=item.level===0 ? .135 : .165, small=item.level===2 ? .044 : .036;
-      const level=item.level=size>=big ? 0 : size<small ? 2 : 1;
-      if(level===0){stats.near++; continue;}
-      let geometry=item.variants[level];
-      if(!geometry){
-        if(kind==='mesh') {
-          const reduced=this.request(item,level);
-          if(!reduced){stats.near++;continue;}
-          geometry=reduced;
-        } else {
-          const key=kind+level;
-          geometry=this.shared.get(key) ?? roundPrimitive(kind,level);
-          this.shared.set(key,geometry);
-        }
-        item.variants[level]=geometry;
+         !mesh.matrixAutoUpdate)return;
+    }
+    const m=this.view.elements,{perspective,projection,stats}=this;
+    const s=mesh.scale, p=kind==='mesh' ? this.offset.copy(item.center).multiply(s).applyQuaternion(mesh.quaternion).add(mesh.position) : mesh.position;
+    const depth=perspective ? -(m[2]*p.x+m[6]*p.y+m[10]*p.z+m[14]) : 1;
+    const size=depth<=0 ? Infinity : projection*item.diameter*Math.max(Math.abs(s.x),Math.abs(s.y),Math.abs(s.z))/depth;
+    // Independent entry and exit thresholds suppress flicker near a boundary.
+    const big=item.level===0 ? .135 : .165, small=item.level===2 ? .044 : .036;
+    const level=item.level=size>=big ? 0 : size<small ? 2 : 1;
+    if(level===0){stats.near++; return;}
+    let geometry=item.variants[level];
+    if(!geometry){
+      if(kind==='mesh') {
+        const reduced=this.request(item,level);
+        if(!reduced){stats.near++;return;}
+        geometry=reduced;
+      } else {
+        const key=kind+level;
+        geometry=this.shared.get(key) ?? roundPrimitive(kind,level);
+        this.shared.set(key,geometry);
       }
-      if(geometry===source){stats.near++;continue;}
-      if(level===1)stats.medium++;else stats.far++;
-      stats.trianglesSaved+=triangles(source)-triangles(geometry);
+      item.variants[level]=geometry;
+    }
+    if(geometry===source){stats.near++;return;}
+    if(level===1)stats.medium++;else stats.far++;
+    stats.trianglesSaved+=triangles(source)-triangles(geometry);
+    if(!batched) {
       mesh.geometry=geometry;
       this.changed.push(item);
     }
-    if(this.queue.size)for(const [item,job] of this.queue)if(job.frame!==this.frame)this.cancel(item);
+    return item;
   }
 
   end() {
+    if(this.queue.size)for(const [item,job] of this.queue)if(job.frame!==this.frame)this.cancel(item);
     for(const item of this.changed)item.mesh.geometry=item.source;
     this.changed.length=0;
   }

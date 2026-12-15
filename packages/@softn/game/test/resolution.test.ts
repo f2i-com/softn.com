@@ -24,6 +24,71 @@ it('ignores isolated stalls, sheds pixels under sustained pressure and restores 
   expect(()=>validateProject({...createProject(),renderScale:0})).toThrow();
 });
 
+it('recognizes alternating missed refreshes without penalizing a stable 30 FPS cap or isolated stalls',()=>{
+  const r=new AdaptiveResolution();
+  for(let i=0;i<120;i++)r.update(i%30 ? 1000/30 : 130);
+  expect(r.scale).toBe(1);
+  for(let i=0;i<8;i++){
+    r.update(1000/30);
+    r.update(50);
+  }
+  expect(r.scale).toBe(.75);
+  for(let i=0;i<120;i++)r.update(1000/30);
+  expect(r.scale).toBe(.75);
+});
+
+it('requires sustained severe pressure to fall straight to half resolution',()=>{
+  const moderate=new AdaptiveResolution(),severe=new AdaptiveResolution();
+  for(const ms of [16,16,42,42,42,120])moderate.update(ms);
+  for(const ms of [16,16,120,120,120,120])severe.update(ms);
+  expect(moderate.scale).toBe(.75);
+  expect(severe.scale).toBe(.5);
+});
+
+it('recovers from the software adapter starting scale despite jitter, without rushing on fast displays',()=>{
+  const r=new AdaptiveResolution();
+  r.scale=.75;
+  for(let i=0;i<180;i++)r.update(8);
+  expect(r.scale).toBe(.75);
+  for(let i=0;i<10;i++)r.update(8);
+  expect(r.scale).toBe(1);
+  const jitter=new AdaptiveResolution();
+  jitter.scale=.75;
+  for(let i=0;i<120;i++)jitter.update(i%30 ? 17 : 26);
+  expect(jitter.scale).toBe(1);
+});
+
+it('backs off a failed upgrade before trying full quality again',()=>{
+  const r=new AdaptiveResolution();
+  const frames=(count:number,ms:number)=>{for(let i=0;i<count;i++)r.update(ms);};
+  frames(6,45);
+  frames(92,16);
+  expect(r.scale).toBe(1);
+  frames(6,45);
+  frames(92,16);
+  expect(r.scale).toBe(.75);
+  frames(90,16);
+  expect(r.scale).toBe(1);
+});
+
+it('discards old timing evidence across clock gaps',()=>{
+  for(const gap of [0,-1,NaN,Infinity,5000]){
+    const r=new AdaptiveResolution();
+    for(let i=0;i<5;i++)r.update(45);
+    expect(r.update(gap)).toBe(false);
+    r.update(45);
+    expect(r.scale).toBe(1);
+  }
+});
+
+it.each([.5,.65,.75,1])('preserves an explicit scale of %s under all timing conditions',scale=>{
+  const r=new AdaptiveResolution(scale);
+  let changes=0;
+  for(const ms of [120,16,50,0,8])for(let i=0;i<200;i++)if(r.update(ms))changes++;
+  expect(changes).toBe(0);
+  expect(r.scale).toBe(scale);
+});
+
 it('rejects invalid mirror settings',()=>{
   const p=createShader('Mirror');
   expect(()=>validateShader(p)).not.toThrow();

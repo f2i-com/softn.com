@@ -1,9 +1,15 @@
+const slowMs=38,pressureMs=48,recoveryMs=90*16;
+
 /** Frame intervals include asynchronous GPU / presentation time, which
  * measuring the duration of renderer.render() alone misses. */
 export class AdaptiveResolution {
   scale:number;
   private slow=0;
-  private fast=0;
+  private severe=0;
+  private pressure=0;
+  private recovery=0;
+  private retryMs=recoveryMs;
+  private probeMs=0;
   private skip=2;
   constructor(private readonly fixed?:number){
     this.scale=fixed ?? 1;
@@ -11,16 +17,36 @@ export class AdaptiveResolution {
 
   update(ms:number){
     if(this.fixed!==undefined)return false;
+    if(!(ms>0 && ms<1500)){
+      this.slow=this.severe=this.pressure=this.recovery=this.probeMs=0;
+      this.retryMs=recoveryMs;
+      this.skip=2;
+      return false;
+    }
+    if(this.probeMs>0)this.probeMs-=ms;
     if(this.skip>0){this.skip--;return false;}
-    if(!(ms>0 && ms<1500)){this.fast=this.slow=0;return false;}
-    // Ignore isolated loading stalls. Hysteresis and a long recovery
-    // window avoid churning render targets at the threshold.
-    this.slow=ms>38 ? this.slow+1 : 0;
-    this.fast=ms<21 ? this.fast+1 : 0;
-    if(this.slow>=4 && this.scale>.5)this.scale=ms>85 ? .5 : this.scale-.25;
-    else if(this.fast>=90 && this.scale<1)this.scale+=.25;
-    else return false;
-    this.fast=this.slow=0;
+    // Alternating two and three refreshes on a 60 Hz display is about
+    // 24 FPS but never produces four consecutive slow frames. Accumulate
+    // excess time, limiting any single hitch to a quarter of the threshold.
+    if(this.scale>.5) {
+      this.slow=ms>slowMs ? this.slow+1 : 0;
+      this.severe=ms>85 ? this.severe+1 : 0;
+      this.pressure=Math.max(0,this.pressure+Math.min(ms-slowMs,pressureMs/4));
+    }
+    // Occasional jitter delays recovery instead of erasing a whole run.
+    // Cap credit per frame so neither high nor low refresh rushes a resize.
+    if(this.scale<1)this.recovery=Math.max(0,this.recovery+(ms<21 ? Math.min(ms,16) : -ms));
+    if(this.scale>.5 && (this.slow>=4 || this.pressure>=pressureMs)){
+      this.scale=this.severe>=3 ? .5 : this.scale-.25;
+      // A failed upgrade reallocates targets and can change shadow quality.
+      // Wait longer before retrying the same expensive configuration.
+      this.retryMs=this.probeMs>0 ? Math.min(4*recoveryMs,this.retryMs*2) : recoveryMs;
+      this.probeMs=0;
+    }else if(this.scale<1 && this.recovery>=this.retryMs){
+      this.scale+=.25;
+      this.probeMs=1000;
+    }else return false;
+    this.slow=this.severe=this.pressure=this.recovery=0;
     this.skip=2;
     return true;
   }

@@ -112,13 +112,82 @@ interface NativeThreeRendererEntry {
   lastRender?: { sceneId: number; cameraId: number };
 }
 
-function isObjectAncestor(candidate: import('three').Object3D, node: import('three').Object3D): boolean {
-  let cur: import('three').Object3D | null = node;
-  for (let depth = 0; cur && depth < MAX_OBJECTS; depth++) {
-    if (cur === candidate) return true;
-    cur = cur.parent;
+type MirrorNode = import('three').Object3D;
+
+// Three r170's EventDispatcher stores listeners here. Use the public
+// remove/add sequence if an observer can see intermediate parent changes.
+function quietHierarchy(node: MirrorNode, proto: MirrorNode) {
+  const listeners = (node as MirrorNode & { _listeners?: Record<string, unknown[]> })._listeners;
+  return node.add === proto.add && node.remove === proto.remove &&
+    node.removeFromParent === proto.removeFromParent && node.dispatchEvent === proto.dispatchEvent &&
+    !listeners?.added?.length && !listeners?.removed?.length &&
+    !listeners?.childadded?.length && !listeners?.childremoved?.length;
+}
+
+function reconcileChildren(THREE: ThreeNamespace, objects: Map<number, MirrorNode>, parent: MirrorNode, ids: number[]) {
+  // Never attach the parent or one of its ancestors beneath itself. Check
+  // the chain once even when replacing thousands of children in a deep tree.
+  const ancestors = new Set<MirrorNode>();
+  for (let p: MirrorNode | null = parent; p && !ancestors.has(p); p = p.parent) ancestors.add(p);
+  const wanted = new Set<MirrorNode>();
+  const proto = THREE.Object3D.prototype;
+  let quiet = quietHierarchy(parent, proto);
+  let sources: Set<MirrorNode> | undefined;
+  for (const id of ids) {
+    const child = objects.get(id);
+    if (!child || ancestors.has(child) || wanted.has(child)) continue;
+    wanted.add(child);
+    if (quiet && child.parent !== parent) {
+      quiet = quietHierarchy(child, proto);
+      if (child.parent) {
+        quiet = quiet && quietHierarchy(child.parent, proto);
+        (sources ??= new Set()).add(child.parent);
+      }
+    }
   }
-  return false;
+
+  // Keep worker-owned glTF subtrees, even if imported extras contain a
+  // field with the same name as a mirror ID.
+  const mirrored = (child: MirrorNode) => objects.get(child.userData?.__snId) === child;
+  if (quiet) for (const child of parent.children) {
+    if (!wanted.has(child) && mirrored(child) && !quietHierarchy(child, proto)) {
+      quiet = false;
+      break;
+    }
+  }
+  if (!quiet) {
+    for (let i = parent.children.length - 1; i >= 0; i--) {
+      const child = parent.children[i];
+      if (child && !wanted.has(child) && mirrored(child)) parent.remove(child);
+    }
+    for (const child of wanted) if (child.parent !== parent) parent.add(child);
+    const own = parent.children.filter(child => !wanted.has(child));
+    if (parent.children.length !== own.length + wanted.size) return;
+    let index = 0;
+    for (const child of own) parent.children[index++] = child;
+    for (const child of wanted) parent.children[index++] = child;
+    return;
+  }
+
+  // Object3D.remove searches and splices the sibling array for each child.
+  // Compact each source once, then rewrite the target in place, respecting
+  // the worker's own child order followed by the requested guest order.
+  if (sources) for (const source of sources) {
+    let count = 0;
+    for (const child of source.children) if (!wanted.has(child)) source.children[count++] = child;
+    source.children.length = count;
+  }
+  let count = 0;
+  for (const child of parent.children) {
+    if (wanted.has(child)) continue;
+    if (mirrored(child)) child.parent = null;
+    else parent.children[count++] = child;
+  }
+  for (const child of wanted) {
+    child.parent = parent;
+    parent.children[count++] = child;
+  }
+  parent.children.length = count;
 }
 
 function markSharedTemplateTree(root: import('three').Object3D): void {
@@ -863,43 +932,7 @@ export class ThreeWorkerHost {
           case 'ch': {
             const parent = entry.objects.get(Number(op[1]));
             const childIds = op[2] as number[];
-            if (parent && Array.isArray(childIds)) {
-              const wanted: import('three').Object3D[] = [];
-              const wantedSet = new Set<import('three').Object3D>();
-              for (let c = 0; c < childIds.length; c++) {
-                const ch = entry.objects.get(childIds[c]);
-                // Prevent duplicates and scene-graph cycles (`A -> B -> A`) that would hang `raycast()` / `render()`.
-                if (ch && ch !== parent && !wantedSet.has(ch) && !isObjectAncestor(ch, parent)) {
-                  wanted.push(ch);
-                  wantedSet.add(ch);
-                }
-              }
-              // Remove children no longer present: the app's. (A model loaded into a group of the
-              // app's, loadGLTF's, is the Worker's own and stays: the app adding to the group
-              // made the model vanish.)
-              for (let c = parent.children.length - 1; c >= 0; c--) {
-                const existing = parent.children[c];
-                if (!wantedSet.has(existing) && existing.userData?.__snId) {
-                  parent.remove(existing);
-                }
-              }
-              // Add missing children and match exact order (the Worker's own first)
-              for (let c = 0; c < wanted.length; c++) {
-                const ch = wanted[c];
-                if (ch.parent !== parent) {
-                  parent.add(ch);
-                }
-              }
-              const own = parent.children.filter((ch) => !wantedSet.has(ch));
-              if (parent.children.length === own.length + wanted.length) {
-                for (let c = 0; c < own.length; c++) {
-                  parent.children[c] = own[c];
-                }
-                for (let c = 0; c < wanted.length; c++) {
-                  parent.children[own.length + c] = wanted[c];
-                }
-              }
-            }
+            if (parent && Array.isArray(childIds)) reconcileChildren(THREE, entry.objects, parent, childIds);
             break;
           }
           case 'xd':
@@ -1015,7 +1048,7 @@ export class ThreeWorkerHost {
               }
             }
             try {
-              if (previousCount !== inst.count || op[3]) {
+              if (previousCount !== inst.count || op[3] || op[5] === true) {
                 inst.boundingBox = null;
                 inst.computeBoundingSphere();
               }
@@ -1305,10 +1338,43 @@ export class ThreeWorkerHost {
     spec: Record<string, unknown>
   ): void {
     let geo = entry.geometries.get(id);
+    const existing=entry.gpu ? geo : undefined;
     if (!geo) {
       if (entry.geometries.size >= MAX_RESOURCES) return;
       geo = spec.instanced ? new THREE.InstancedBufferGeometry() : new THREE.BufferGeometry();
       entry.geometries.set(id, geo);
+    }
+    // WebGPU caches vertex bindings by geometry identity. Preserve the
+    // attribute on ordinary edits. Only a changed layout or capacity needs
+    // a fresh binding for every mesh that shares this worker geometry.
+    const rebind=()=>{
+      if(!existing || geo!==existing)return;
+      const instanced=existing as import('three').InstancedBufferGeometry;
+      const next=instanced.isInstancedBufferGeometry
+        ? new THREE.InstancedBufferGeometry() : new THREE.BufferGeometry();
+      if(instanced.isInstancedBufferGeometry)
+        (next as import('three').InstancedBufferGeometry).instanceCount=instanced.instanceCount;
+      next.index=existing.index;
+      next.attributes={...existing.attributes};
+      next.groups=existing.groups.slice();
+      next.setDrawRange(existing.drawRange.start,existing.drawRange.count);
+      for(const object of entry.objects.values()) {
+        const mesh=object as import('three').InstancedMesh;
+        if(mesh.geometry!==existing)continue;
+        mesh.geometry=next;
+        if(mesh.isInstancedMesh)mesh.boundingBox=mesh.boundingSphere=null;
+      }
+      entry.geometries.set(id,next);
+      existing.dispose();
+      geo=next;
+    };
+    if (Array.isArray(spec.removed)) {
+      for (const name of spec.removed) {
+        if (typeof name !== 'string' || BLOCKED_THREE_KEYS.has(name) || !geo.getAttribute(name)) continue;
+        rebind();
+        geo.deleteAttribute(name);
+        this.releaseResourceBytes(entry, `geo:${id}:attr:${name}`);
+      }
     }
     const attrs = spec.attrs as Record<string, Record<string, unknown>> | undefined;
     if (attrs && typeof attrs === 'object') {
@@ -1337,6 +1403,16 @@ export class ThreeWorkerHost {
           normalized=false;
         }
         if (!this.trackResourceBytes(entry,key,arr.byteLength)) continue;
+        const current=geo.getAttribute(name) as import('three').InstancedBufferAttribute | undefined;
+        if(current && current.itemSize===itemSize && current.normalized===normalized &&
+           !!current.isInstancedBufferAttribute===!!aSpec.inst &&
+           (!aSpec.inst || current.meshPerAttribute===(Number(aSpec.mpa) || 1)) &&
+           current.array.constructor===arr.constructor && current.array.length===arr.length) {
+          current.array.set(arr);
+          current.needsUpdate=true;
+          continue;
+        }
+        rebind();
         if (aSpec.inst) {
           geo.setAttribute(name, new THREE.InstancedBufferAttribute(arr, itemSize, normalized, Number(aSpec.mpa) || 1));
         } else {
@@ -1351,11 +1427,21 @@ export class ThreeWorkerHost {
         if (estBytes <= MAX_UPLOAD_BYTES && this.trackResourceBytes(entry, `geo:${id}:index`, estBytes)) {
           const arr = decodeTypedArray(String(idx.tc || 'u16'), idx.b64);
           if (this.trackResourceBytes(entry, `geo:${id}:index`, arr.byteLength)) {
-            geo.setIndex(new THREE.BufferAttribute(arr, 1));
+            const index=geo.index;
+            // Three expands 16-bit indices to 32 bits on some WebGPU devices.
+            if(index && index.array.length===arr.length && (index.array.constructor===arr.constructor ||
+               (entry.gpu && index.array instanceof Uint32Array && arr instanceof Uint16Array))) {
+              index.array.set(arr);
+              index.needsUpdate=true;
+            } else {
+              rebind();
+              geo.setIndex(new THREE.BufferAttribute(arr, 1));
+            }
           }
         }
       } else {
         this.releaseResourceBytes(entry, `geo:${id}:index`);
+        if(geo.index)rebind();
         geo.setIndex(null);
       }
     }

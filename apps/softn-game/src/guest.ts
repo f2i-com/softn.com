@@ -139,6 +139,7 @@ function debugPanel(game: Game, debug: LogicDebugger) {
 
 function frameMeter(output:HTMLElement) {
   let elapsed=0,count=0,update=0,physics=0,submit=0,reused=0,unloading=0,simplifying=0;
+  let cull=0,list=0,renderer=0;
   const intervals:number[]=[];
   return (frame:FrameTiming)=>{
     intervals.push(frame.interval);
@@ -146,6 +147,11 @@ function frameMeter(output:HTMLElement) {
     update+=frame.update;
     physics+=frame.physics;
     submit+=frame.submit;
+    if(frame.drawTiming) {
+      cull+=frame.drawTiming.cull;
+      list+=frame.drawTiming.list;
+      renderer+=frame.drawTiming.renderer;
+    }
     unloading=Math.max(unloading,frame.world.unloading);
     simplifying=Math.max(simplifying,frame.world.simplifying);
     if(frame.reused)reused++;
@@ -175,6 +181,7 @@ function frameMeter(output:HTMLElement) {
     output.textContent=(count*1000/elapsed).toFixed(1)+' FPS  ·  '+average(elapsed)+'  ·  '+Math.round(frame.scale*100)+'%  ·  '+frame.quality+(reused?'  ·  '+reused+'/'+count+' reused':'')+'\n'+
       (frame.renderer==='webgpu'?'WebGPU':'WebGL 2')+(frame.fallback?'  ·  '+frame.fallback:'')+'\n'+
       'Update '+average(update)+'  ·  Physics '+average(physics)+'  ·  Submit '+average(submit)+
+      (frame.drawTiming?'\nCull '+average(cull)+'  ·  Draw list '+average(list)+'  ·  Renderer '+average(renderer):'')+
       '\nFrame time  ·  p95 '+p95.toFixed(1)+' ms  ·  peak '+peak.toFixed(1)+' ms'+
       (scheduling.length?'\n'+scheduling.join('  ·  '):'')+
       (shaders && (shaders.warmPipelines || shaders.moduleHits || shaders.readyPipelines)?
@@ -191,6 +198,6 @@ function frameMeter(output:HTMLElement) {
       (w.cells?'\nWorld  ·  '+w.loaded+'/'+w.cells+' cells  ·  '+w.objects+' streamed  ·  '+w.pending+' loading'+
         (w.errors?'  ·  '+w.errors+' failed':''):'')+
       (w.cachedCells || w.cacheHits?'\nCache  ·  '+w.cachedCells+' cells  ·  '+w.cachedObjects+' ready objects  ·  '+w.cacheHits+' hits':'');
-    elapsed=count=update=physics=submit=reused=unloading=simplifying=0;
+    elapsed=count=update=physics=submit=cull=list=renderer=reused=unloading=simplifying=0;
   };
 }

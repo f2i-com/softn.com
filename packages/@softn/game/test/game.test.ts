@@ -311,6 +311,9 @@ describe('scene and canvas lifecycle', () => {
     session.game.hooks.frameTiming=meter;
     tick(200);
     expect(meter).toHaveBeenCalledWith(expect.objectContaining({budgetMs:.35,scale:1}));
+    const {drawTiming,submit}=meter.mock.calls[0][0];
+    expect(drawTiming).toMatchObject({cull:0,list:0,renderer:expect.any(Number)});
+    expect(drawTiming.renderer).toBeLessThanOrEqual(submit);
     session.dispose();
   });
 

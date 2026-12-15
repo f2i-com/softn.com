@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { MeshDisposals } from './unloading';
 import type { GameNode, GameProject } from './project';
+import { primitiveSource } from './primitive-source';
 import type { DetailLevels } from './detail';
 
 declare const __SOFTN_GAME_GUEST__: boolean;
@@ -25,17 +26,10 @@ const maxBatch = 64;
 // At most 32 x 64 instances x 76 bytes = 152 KiB of idle transforms and RGB.
 const maxIdle = 32;
 
-function unmodified(g: THREE.BufferGeometry) {
-  return (g.attributes.position as THREE.BufferAttribute)?.version === 0 &&
-    (g.attributes.normal as THREE.BufferAttribute)?.version === 0 &&
-    (g.attributes.uv as THREE.BufferAttribute)?.version === 0 &&
-    g.index?.version === 0 && g.drawRange.start === 0 && g.drawRange.count === Infinity;
-}
-
 // A sync can retain an object that was previously edited by a script. Never
 // let a replacement or deformed mesh seed the buffer for the entire scene.
 function unitPrimitive(kind: string, g: THREE.BufferGeometry) {
-  if (!unmodified(g)) return false;
+  if (!primitiveSource(g).unchanged()) return false;
   if (kind === 'box' && g instanceof THREE.BoxGeometry) {
     const p = g.parameters;
     return p.width === 1 && p.height === 1 && p.depth === 1 &&
@@ -152,14 +146,14 @@ class Batch {
   private readonly variants:Batch[]=[];
 
   constructor(source: Primitive, size: number, private live:Set<Batch>,
-    private buffers?: PrimitiveBuffers, level=0, side:THREE.Side=THREE.DoubleSide) {
+    private buffers?: PrimitiveBuffers, level=0, side:THREE.Side=THREE.DoubleSide, shape=source.geometry) {
     this.streamed = !!buffers && source.userData.softnStreamed === true;
     // The WebGPU shader declares a matrix array sized for the allocation.
     // Reuse a small set of sizes while drawing only the occupied slots.
     this.capacity = this.streamed ? 2 ** Math.ceil(Math.log2(size)) : size;
     // A private copy avoids mutating every instance when a script deforms
     // the first primitive. The editable objects keep their own materials.
-    const geometry = buffers?.acquire(source.geometry,level) ?? source.geometry.clone();
+    const geometry = buffers?.acquire(shape,level) ?? shape.clone();
     const reused=this.streamed ? buffers?.take(geometry,this.capacity) : undefined;
     const { roughness, metalness }=source.material;
     if(reused) {
@@ -185,10 +179,10 @@ class Batch {
     live.add(this);
   }
 
-  forLevel(level:number, source:Primitive) {
+  forLevel(level:number, source:Primitive, shape:THREE.BufferGeometry) {
     if (!level) return this;
     if (!this.variants[level]) {
-      const variant=new Batch(source,this.capacity,this.live,this.buffers,level,this.mesh.material.side);
+      const variant=new Batch(source,this.capacity,this.live,this.buffers,level,this.mesh.material.side,shape);
       this.variants[level]=variant;
     }
     return this.variants[level];
@@ -267,22 +261,23 @@ class Batch {
 class Member {
   readonly geometry: THREE.BufferGeometry;
   readonly material: THREE.MeshStandardMaterial;
+  private readonly source;
   constructor(readonly object: Primitive, readonly batch: Batch) {
     this.geometry = object.geometry;
+    this.source = primitiveSource(object.geometry);
     this.material = object.material;
   }
 
   // A script may attach a child, replace a material, deform a primitive or
   // change its draw state at any time. Draw such an object normally.
-  submit(detail?: DetailLevels) {
+  submit(pass:object,detail?: DetailLevels) {
     const { object: o, material: m, geometry: g, batch } = this;
-    const level=o.geometry===g ? 0 : detail?.variant(o,g);
-    if (o.children.length || (o.geometry !== g && !level) || o.material !== m || !o.matrixAutoUpdate ||
+    if (o.children.length || o.geometry !== g || o.material !== m || !o.matrixAutoUpdate ||
         !o.castShadow || !o.receiveShadow || !o.frustumCulled || o.renderOrder || o.layers.mask !== 1 ||
         o.scale.x <= 0 || o.scale.y <= 0 || o.scale.z <= 0 ||
         o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender ||
         o.onAfterRender !== THREE.Object3D.prototype.onAfterRender ||
-        !unmodified(g) ||
+        !this.source.unchanged(pass) ||
         m.side !== batch.mesh.material.side || m.roughness !== batch.mesh.material.roughness ||
         m.metalness !== batch.mesh.material.metalness || m.transparent || m.opacity !== 1 ||
         m.emissive.r || m.emissive.g || m.emissive.b || m.flatShading || m.map || m.normalMap ||
@@ -290,7 +285,11 @@ class Member {
         m.bumpMap || m.displacementMap || m.lightMap || m.wireframe || m.vertexColors ||
         !m.depthTest || !m.depthWrite || !m.colorWrite || m.polygonOffset || !m.fog || !m.toneMapped ||
         m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return false;
-    if (o.visible && m.visible) (level ? batch.forLevel(level,o) : batch).add(o);
+    if (o.visible && m.visible) {
+      const item=detail?.select(o,true);
+      const target=item ? batch.forLevel(item.level,o,item.variants[item.level]) : batch;
+      target.add(o);
+    }
     return true;
   }
 }
@@ -370,8 +369,11 @@ export class InstanceBatches {
     const children = scene.children, list = this.drawList;
     list.length = 0;
     this.stats.instances = this.stats.batches = 0;
+    const pass={};
     for (const child of children) {
-      if (!this.members.get(child)?.submit(detail)) list.push(child);
+      if (this.members.get(child)?.submit(pass,detail))continue;
+      detail?.select(child,false);
+      list.push(child);
     }
     for (const batch of this.batches) {
       const mesh = batch.finish();

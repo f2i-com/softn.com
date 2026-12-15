@@ -36,6 +36,7 @@ test('display the active backend and keep lighting after adaptive resolution and
   await expect.poll(()=>textIn(page,'#message'),{timeout:45000}).toContain('WASD');
   await page.keyboard.press('F3');
   await stats(page).toContain(name);
+  await stats(page).toMatch(/Cull [\d.]+ ms.+Draw list [\d.]+ ms.+Renderer [\d.]+ ms/);
   await stats(page).toMatch(/p95 [\d.]+ ms.+peak [\d.]+ ms/);
   await expect(page.locator('.engine b')).toHaveText(name);
   await page.setViewportSize({width:900,height:598});
@@ -618,11 +619,26 @@ test('ZIPP can remove and restore the tint of a live instance buffer',async({pag
         if(game.keys.has('d') && !mesh.instanceColor)mesh.setColorAt(0,new THREE.Color(0x0000ff));
         if(game.keys.has('q') && !mesh.userData.swapped){
           const old=mesh.geometry;
-          mesh.geometry=new THREE.BoxGeometry().translate(1,0,0);
+          mesh.geometry=new THREE.BoxGeometry().translate(100,0,0);
           old.dispose();
           mesh.userData.swapped=true;
         }
-        if(game.keys.has('e'))mesh.position.x=-1;
+        if(game.keys.has('e'))mesh.position.x=-100;
+        if(game.keys.has('k') && mesh.isInstancedMesh){
+          mesh.visible=false;
+          mesh=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial({color:0xff0000}));
+          game.scene.add(mesh);
+        }
+        if(game.keys.has('j') && !mesh.userData.shifted){
+          const p=mesh.geometry.attributes.position;
+          mesh.userData.original=p.array;
+          p.array=p.array.slice();
+          for(let i=0;i<p.count;i++)p.array[i*3]+=1.5;
+          mesh.userData.shifted=true;
+        }
+        if(game.keys.has('l') && mesh.userData.shifted){
+          mesh.geometry.setAttribute('position',new THREE.BufferAttribute(mesh.userData.original,3));
+        }
       }
     `};
   await click(page,'Project menu');
@@ -660,6 +676,14 @@ test('ZIPP can remove and restore the tint of a live instance buffer',async({pag
   await tint().toEqual([false,false,false]);
   await page.keyboard.press('e');
   await tint().toEqual([false,true,false]);
+  // Replace the typed array, then the attribute, keeping the same geometry
+  // identity, item count and zero version throughout.
+  await page.keyboard.press('k');
+  await tint().toEqual([true,false,false]);
+  await page.keyboard.press('j');
+  await tint().toEqual([false,false,false]);
+  await page.keyboard.press('l');
+  await tint().toEqual([true,false,false]);
   await expect(page.locator('.engine b')).toHaveText(backend);
 });
 

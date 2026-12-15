@@ -126,23 +126,35 @@ const instanceBatches = new WeakMap<THREE.Scene, InstanceBatches>();
 const levels = new WeakMap<THREE.Scene, DetailLevels>();
 const cullers = new WeakMap<THREE.Scene, OcclusionCuller>();
 
+export interface DrawTiming { cull:number; list:number; renderer:number }
+
 /** Render opaque scene colour once for all screen-space materials. The ZIPP
  * bridge performs this inside the native renderer, without a pixel transfer. */
-export function renderGameFrame(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, prepareStreamed=true) {
+export function renderGameFrame(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera,
+  prepareStreamed=true, timing?:DrawTiming) {
   const batches=instanceBatches.get(scene), detail=levels.get(scene);
   const culler=cullers.get(scene);
-  if(!batches && !detail && !culler)return draw(renderer,scene,camera);
+  if(!timing && !batches && !detail && !culler)return draw(renderer,scene,camera);
   const children=scene.children;
   let unbatched=children;
   try {
+    const start=timing ? performance.now() : 0;
     if(culler && !renderer.clippingPlanes?.length && !renderer.xr?.isPresenting)
       culler.begin(scene,camera,renderer.shadowMap?.enabled!==false);
     else if(culler)culler.stats.occluders=culler.stats.occluded=0;
+    const beforeList=timing && culler ? performance.now() : start;
     unbatched=scene.children;
-    detail?.begin(scene,camera);
+    if(batches)detail?.prepare(camera);
+    else detail?.begin(scene,camera);
     const webgpu=(renderer as {softnBackend?:string}).softnBackend==='webgpu';
     batches?.begin(scene,detail,webgpu,webgpu && prepareStreamed);
+    const beforeDraw=timing && (detail || batches) ? performance.now() : beforeList;
     draw(renderer,scene,camera);
+    if(timing) {
+      timing.renderer=performance.now()-beforeDraw;
+      timing.list=beforeDraw-beforeList;
+      timing.cull=beforeList-start;
+    }
   } finally {
     batches?.end(scene,unbatched);
     detail?.end();
@@ -423,11 +435,12 @@ export class GameScene {
     instanceBatches.get(this.scene)?.remove(nodes,this.objects,this.retired);
     levels.get(this.scene)?.remove(nodes,this.objects);
     cullers.get(this.scene)?.remove(nodes);
+    const detached=this.retired?.deferCell(this.scene,nodes,this.objects,g=>sharedGeometry(this.primitives,g));
     for(const node of nodes) {
       const object=this.objects.get(node.id);
       this.objects.delete(node.id);
       this.definitions.delete(node.id);
-      if(object)this.retireObject(object,true);
+      if(!detached && object)this.retireObject(object,true);
     }
   }
 

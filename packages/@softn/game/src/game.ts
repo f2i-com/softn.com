@@ -4,7 +4,7 @@ import { createRenderer, disposeGameRenderer, frameCamera, GameScene, movementYa
 import { validateProject, type GameNode, type GameProject, type Vec3 } from './project';
 import { PhysicsWorld, type PhysicsContact, type SpatialStats } from './physics';
 import type { InstanceStats } from './instancing';
-import type { WorldStats } from './scene';
+import type { DrawTiming, WorldStats } from './scene';
 import type { WorldLoader } from './streaming';
 import { createGraphHooks, type LogicDebugger } from './graph';
 import { NavigationWorld } from './navigation';
@@ -35,6 +35,8 @@ export interface FrameTiming extends InstanceStats {
   physics:number;
   /** Time spent issuing rendering commands. GPU work may finish later. */
   submit:number;
+  /** CPU portions of submit. Excludes restoring temporary scene state. */
+  drawTiming?:DrawTiming;
   scale:number;
   quality:'performance'|'full';
   /** The worker could reuse the last image because nothing visible changed. */
@@ -506,9 +508,9 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
         return;
       }
       // Resolution changes must never reset a script-driven camera.
-      if(last!==undefined && resolution.update(now-last))applyResolution();
-      const trace=hooks.frameTiming;
       const interval=last===undefined ? 0 : now-last;
+      if(resolution.update(interval))applyResolution();
+      const trace=hooks.frameTiming;
       const begin=trace || budget ? performance.now() : 0;
       budget?.begin(begin,interval);
       game.physicsMs=0;
@@ -523,13 +525,14 @@ export function mountGame(canvas: HTMLCanvasElement, project: GameProject, hooks
         return;
       }
       const updated=trace || budget ? performance.now() : 0;
-      renderGameFrame(renderer,game.scene,game.camera,budget?.predict);
+      const drawTiming=trace ? {cull:0,list:0,renderer:0} : undefined;
+      renderGameFrame(renderer,game.scene,game.camera,budget?.predict,drawTiming);
       const end=trace || budget ? performance.now() : 0;
       budget?.finish(updated,end);
       const host=renderer as {softnBackend?:'webgpu'|'webgl2';softnFallback?:string;softnVisibility?:FrameTiming['visibility'];softnShaderCache?:FrameTiming['shaderCache']};
       if(trace && interval>0)trace({interval,update:updated-begin,physics:game.physicsMs,
         renderer:host.softnBackend ?? 'webgl2',fallback:host.softnFallback,visibility:host.softnVisibility,shaderCache:host.softnShaderCache,
-        submit:end-updated,scale:resolution.scale,quality:quality(),
+        submit:end-updated,drawTiming,scale:resolution.scale,quality:quality(),
         budgetMs:budget?.milliseconds,physicsPreparation:game.physicsPreparation,
         landscape:game.landscapeStats, animation:game.animationStats,
         ...game.instanceStats, particles:game.particleCount, gpuCloth:game.physics.gpuClothCount,
