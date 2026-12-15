@@ -1,7 +1,18 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {cellPath,Game,validateProject,type GameHooks,type GameNode} from '@softn/game';
+import type {BufferGeometry,Points,ShaderMaterial} from 'three';
 import {cloudPost} from '../../../examples/game-studio/Cloud-Post';
 import {gameFiles} from '../src/bundle';
+
+function jet(game:Game,index:number) {
+  return game.scene.getObjectByName('Particles Jet-'+index) as Points<BufferGeometry,ShaderMaterial>;
+}
+
+function resize(game:Game,aspect:number) {
+  game.camera.aspect=aspect;
+  game.camera.updateProjectionMatrix();
+  game.step(.05);
+}
 
 async function setup() {
   const project=cloudPost();
@@ -69,6 +80,44 @@ describe('Cloud Post',()=>{
     }finally{game.dispose();}
   });
 
+  it('skips distant spray and resumes its original clock when the view widens',async()=>{
+    const {game}=await setup();
+    try {
+      const nearby=jet(game,0),next=jet(game,1);
+      resize(game,1);
+      expect(game.particleCount).toBe(780);
+      expect(nearby.visible).toBe(true);
+      expect(next.visible).toBe(false);
+      for(let i=0;i<20;i++)game.step(.05);
+      resize(game,8);
+      expect(next.visible).toBe(true);
+      expect(next.material.uniforms.clock.value).toBeCloseTo(game.time);
+      expect(next.material.uniforms.clock.value).toBe(nearby.material.uniforms.clock.value);
+      resize(game,1);
+      expect(next.visible).toBe(false);
+      expect(game.objects.get('Jet-1')?.visible).toBe(true);
+    }finally{game.dispose();}
+  });
+
+  it('keeps the spray in phase when flying back to an earlier dock',async()=>{
+    const {game,waitFor,drop}=await setup();
+    try {
+      const first=jet(game,0);
+      game.setKey('d',true);
+      for(let i=0;i<2;i++) {
+        waitFor('Space to deliver');
+        drop();
+      }
+      waitFor('Space to deliver');
+      expect(first.visible).toBe(false);
+      game.setKey('d',false);
+      game.setKey('a',true);
+      for(let i=0;i<160 && !first.visible;i++)game.step(.05);
+      expect(first.visible).toBe(true);
+      expect(first.material.uniforms.clock.value).toBeCloseTo(game.time);
+    }finally{game.dispose();}
+  });
+
   it('delivers all six parcels, visits the final district and resets',async()=>{
     const {game,score,waitFor,drop}=await setup();
     try {
@@ -84,7 +133,17 @@ describe('Cloud Post',()=>{
       expect(game.camera.position.x).toBeGreaterThan(168);
       expect(game.objects.has('Palace-23')).toBe(true);
       expect(game.objects.has('Palace-1')).toBe(false);
+      expect(jet(game,5).visible).toBe(true);
+      expect(jet(game,0).visible).toBe(false);
+      resize(game,16);
+      expect(jet(game,0).visible).toBe(true);
+      resize(game,1);
+      expect(jet(game,0).visible).toBe(false);
       game.restart();
+      game.step(0);
+      expect(jet(game,0).visible).toBe(true);
+      expect(jet(game,5).visible).toBe(false);
+      expect(jet(game,0).material.uniforms.clock.value).toBe(0);
       expect(game.objects.has('Palace-1')).toBe(true);
       expect(game.camera.position.x).toBeCloseTo(4.23);
       expect(game.objects.get('Sent-5')?.visible).toBe(false);

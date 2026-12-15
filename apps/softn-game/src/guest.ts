@@ -139,10 +139,17 @@ function debugPanel(game: Game, debug: LogicDebugger) {
 
 function frameMeter(output:HTMLElement) {
   let elapsed=0,count=0,update=0,physics=0,submit=0,reused=0,unloading=0,simplifying=0;
-  let cull=0,list=0,renderer=0;
+  let cull=0,list=0,renderer=0,slow=0,peakUpdate=0,peakSubmit=0;
   const intervals:number[]=[];
   return (frame:FrameTiming)=>{
     intervals.push(frame.interval);
+    // The interval ends when this tick starts. Report CPU work separately
+    // so a late callback isn't blamed on the work it is about to do.
+    if(frame.interval>25)slow++;
+    if(frame.update+frame.submit>peakUpdate+peakSubmit) {
+      peakUpdate=frame.update;
+      peakSubmit=frame.submit;
+    }
     elapsed+=frame.interval;
     update+=frame.update;
     physics+=frame.physics;
@@ -183,6 +190,8 @@ function frameMeter(output:HTMLElement) {
       'Update '+average(update)+'  ·  Physics '+average(physics)+'  ·  Submit '+average(submit)+
       (frame.drawTiming?'\nCull '+average(cull)+'  ·  Draw list '+average(list)+'  ·  Renderer '+average(renderer):'')+
       '\nFrame time  ·  p95 '+p95.toFixed(1)+' ms  ·  peak '+peak.toFixed(1)+' ms'+
+      '  ·  '+slow+'/'+count+' over 25 ms'+
+      '\nBusiest tick  ·  '+(peakUpdate+peakSubmit).toFixed(1)+' ms  ·  '+peakUpdate.toFixed(1)+' update  ·  '+peakSubmit.toFixed(1)+' submit'+
       (scheduling.length?'\n'+scheduling.join('  ·  '):'')+
       (shaders && (shaders.warmPipelines || shaders.moduleHits || shaders.readyPipelines)?
         '\nShaders  ·  '+shaders.warmPipelines+(shaders.warmPipelines===1?' warm hit':' warm hits')+
@@ -198,6 +207,7 @@ function frameMeter(output:HTMLElement) {
       (w.cells?'\nWorld  ·  '+w.loaded+'/'+w.cells+' cells  ·  '+w.objects+' streamed  ·  '+w.pending+' loading'+
         (w.errors?'  ·  '+w.errors+' failed':''):'')+
       (w.cachedCells || w.cacheHits?'\nCache  ·  '+w.cachedCells+' cells  ·  '+w.cachedObjects+' ready objects  ·  '+w.cacheHits+' hits':'');
+    slow=peakUpdate=peakSubmit=0;
     elapsed=count=update=physics=submit=cull=list=renderer=reused=unloading=simplifying=0;
   };
 }

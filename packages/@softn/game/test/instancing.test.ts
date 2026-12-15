@@ -10,10 +10,10 @@ const level = (count=6) => ({
   })),
 });
 
-function draw(game:GameScene,softnBackend?:string) {
+function draw(game:GameScene,softnBackend?:string,prepareStreamed=true) {
   let children:THREE.Object3D[]=[];
   const renderer={softnBackend, render(scene:THREE.Scene){ children=scene.children.slice(); }} as unknown as THREE.WebGLRenderer;
-  renderGameFrame(renderer,game.scene,game.camera);
+  renderGameFrame(renderer,game.scene,game.camera,prepareStreamed);
   return children.filter((o):o is THREE.Mesh=>o instanceof THREE.Mesh);
 }
 
@@ -237,6 +237,43 @@ describe('automatic GPU instancing',()=>{
       game.updateWorld();
       expect(dispose).toHaveBeenCalledOnce();
       expect(pass()).toEqual([warm]);
+    } finally {
+      game.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('warms only the predicted streamed detail levels without changing first-visible hysteresis',()=>{
+    vi.stubGlobal('__SOFTN_GAME_GUEST__',true);
+    const project=level(6);
+    project.nodes.forEach((node,i)=>{
+      node.kind='sphere';
+      node.position=[24+i,0,-20];
+      const size=i<3 ? .55 : 1.6;
+      node.scale=[size,size,size];
+    });
+    const game=new Game({...project,sun:0,autoLOD:true,lodBias:1,occlusionCulling:true,
+      streaming:{cellSize:24,radius:2},camera:{position:[0,0,0],target:[0,0,-1],fov:48}});
+    const pass=()=>draw(game,'webgpu') as THREE.InstancedMesh[];
+    try {
+      expect(draw(game,'webgl2')).toHaveLength(0);
+      expect(draw(game,'webgpu',false)).toHaveLength(0);
+      const [far,...rest]=pass();
+      expect(rest).toHaveLength(0);
+      const [,medium]=pass();
+      expect(pass()).toEqual([far,medium]);
+      expect(far.geometry.index!.count).toBeLessThan(medium.geometry.index!.count);
+      for(const batch of [far,medium])expect(batch).toMatchObject({count:0,visible:false});
+      expect(game.worldStats).toMatchObject({near:0,medium:0,far:0,trianglesSaved:0});
+      // This sphere now projects between the far enter and exit thresholds.
+      // A speculative selection must not cause it to stay in the far band.
+      game.objects.get('b0')!.scale.setScalar(.7);
+      game.camera.position.x=27;
+      expect(pass()).toEqual([far,medium]);
+      expect(game.worldStats).toMatchObject({near:0,medium:4,far:2});
+      expect(far.count).toBe(2);
+      expect(medium.count).toBe(4);
+      expect(game.instanceStats).toMatchObject({instances:6,batches:2});
     } finally {
       game.dispose();
       vi.unstubAllGlobals();

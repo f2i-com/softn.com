@@ -81,6 +81,44 @@ function pivot(pair: AnchorPair, error: Vector3) {
   return mass;
 }
 
+// Probe the hinge with unit torques along X, Y and Z. The spin due to
+// each probe is already a column of the inverse inertia. Solve the pivot
+// reaction first, then keep just the lower triangle of the angular response.
+function hingeMass(pair: AnchorPair, pivotMass: Matrix3) {
+  const { a, b, ra, rb } = pair;
+  const u = a.worldInverse.elements, v = b?.inverseMass && rb ? b.worldInverse.elements : undefined;
+  const p = pivotMass.elements, k = driveWork.mass.elements;
+  for (let col = 0; col < 9; col += 3) {
+    let x = u[col+1]*ra.z - u[col+2]*ra.y;
+    let y = u[col+2]*ra.x - u[col]*ra.z;
+    let z = u[col]*ra.y - u[col+1]*ra.x;
+    if (v && rb) {
+      x += v[col+1]*rb.z - v[col+2]*rb.y;
+      y += v[col+2]*rb.x - v[col]*rb.z;
+      z += v[col]*rb.y - v[col+1]*rb.x;
+    }
+    const jx = -(p[0]*x + p[3]*y + p[6]*z);
+    const jy = -(p[1]*x + p[4]*y + p[7]*z);
+    const jz = -(p[2]*x + p[5]*y + p[8]*z);
+    const tx = col===0 ? 1 : 0, ty = col===3 ? 1 : 0, tz = col===6 ? 1 : 0;
+    x = ra.y*jz - ra.z*jy + tx;
+    y = ra.z*jx - ra.x*jz + ty;
+    z = ra.x*jy - ra.y*jx + tz;
+    if (!col) k[0] = u[0]*x + u[3]*y + u[6]*z;
+    if (col < 6) k[col+1] = u[1]*x + u[4]*y + u[7]*z;
+    k[col+2] = u[2]*x + u[5]*y + u[8]*z;
+    if (v && rb) {
+      x = rb.y*jz - rb.z*jy + tx;
+      y = rb.z*jx - rb.x*jz + ty;
+      z = rb.x*jy - rb.y*jx + tz;
+      if (!col) k[0] += v[0]*x + v[3]*y + v[6]*z;
+      if (col < 6) k[col+1] += v[1]*x + v[4]*y + v[7]*z;
+      k[col+2] += v[2]*x + v[5]*y + v[8]*z;
+    }
+  }
+  return inverseSymmetric(driveWork.mass,k[0],k[4],k[8],k[1],k[2],k[5]);
+}
+
 const rad = Math.PI / 180;
 
 /** Limit motor effort across all iterations, independently of the hard stops. */
@@ -160,12 +198,7 @@ class Hinge extends Drive {
       if (b?.inverseMass && rb) v.add(b.inertia(t,w).cross(rb));
       return v.applyMatrix3(pivotMass).negate();
     }
-    const mass = inverseResponse((t,spin) => {
-      const j = reaction(t);
-      a.inertia(spin.crossVectors(ra,j).add(t),spin);
-      if (b?.inverseMass && rb) spin.add(b.inertia(w.crossVectors(rb,j).add(t),w));
-      return spin;
-    });
+    const mass = hingeMass(pair,pivotMass);
     const axis = this.world(this.targetAxis,this.worldAxis);
     const axial = driveWork.x.copy(axis).applyMatrix3(mass);
     const moment = axis.dot(axial);
@@ -299,14 +332,17 @@ class Cone {
   solve(pair: AnchorPair, pivotMass: Matrix3) {
     const { a, b, ra, rb } = pair;
     function stop(axis: Vector3, error: number) {
-      const i = a.inertia(axis), j = b?.inertia(axis);
+      // Keep the direct spins live until the impulse is applied. A cone
+      // and a hinge never share a solve, so these work vectors are free.
+      const { x, y, z: reaction, v: response, w } = driveWork;
+      const i = a.inertia(axis,x), j = b?.inertia(axis,y);
       // A stop at an off-center socket needs a reaction at the anchor,
       // or the torque tears the pivot apart until the next solver pass.
-      const reaction = i.clone().cross(ra);
-      if (j && rb) reaction.add(j.clone().cross(rb));
+      reaction.crossVectors(i,ra);
+      if (j && rb) reaction.add(w.crossVectors(j,rb));
       reaction.applyMatrix3(pivotMass).negate();
-      const response = a.inertia(ra.clone().cross(reaction).add(axis));
-      if (b?.inverseMass && rb) response.add(b.inertia(rb.clone().cross(reaction).add(axis)));
+      a.inertia(response.crossVectors(ra,reaction).add(axis),response);
+      if (b?.inverseMass && rb) response.add(b.inertia(w.crossVectors(rb,reaction).add(axis),w));
       const k = response.dot(axis);
       if (k < 1e-10) return;
       const speed = a.spin.dot(axis) - (b?.spin.dot(axis) ?? 0);
@@ -328,7 +364,7 @@ class Cone {
     if (wanted.dot(actual) < this.swingCos) {
       const swing = wanted.angleTo(actual);
       const limit = (this.settings.swingLimit ?? 45) * rad;
-      const axis = wanted.clone().cross(actual);
+      const axis = actual.crossVectors(wanted,actual);
       if (axis.lengthSq() < 1e-16) {
         axis.set(0,1,0);
         if (Math.abs(wanted.y) > .9) axis.set(1,0,0);

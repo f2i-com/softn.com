@@ -41,6 +41,13 @@ test('Cloud Post streams a canal route while LOD, visibility and fountain collis
       await hud('message').toContain('Space to deliver');
       await page.keyboard.press('Space');
       await hud('message').toContain('Mail away!');
+      if(i===5) {
+        // Three cells behind the last dock are retained only if they finished
+        // loading. Let the preceding district settle even on software WebGL.
+        await page.keyboard.up('d');
+        await hud('frame-times').toMatch(/World .*1[5-8]\/29 cells.* 0 loading(?:\n|$)/);
+        await page.keyboard.down('d');
+      }
     }
     await hud('message').toContain('Perfect delivery!');
   }finally{await page.keyboard.up('d');}

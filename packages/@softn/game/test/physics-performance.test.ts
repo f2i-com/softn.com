@@ -27,7 +27,11 @@ it('keeps the cached inverse inertia equal to rotation into and out of the princ
       expect(body.inertia(torque).distanceTo(reference)).toBeLessThan(1e-11);
       // Applying a new rotation through a position correction must refresh
       // the inertia even when collider extents are deferred.
-      body.turn(axis,.25);
+      const turn = i%2 ? -.8 : .25;
+      body.turn(axis,turn);
+      const expected = new Quaternion().setFromAxisAngle(axis,Math.max(-.5,turn)).multiply(q).normalize();
+      expect(body.rotation.length()).toBeCloseTo(1,14);
+      expect(body.rotation.dot(expected)).toBeCloseTo(1,14);
       const spin = torque.clone().applyQuaternion(body.rotation.clone().invert()).multiply(body.inverseInertia)
         .applyQuaternion(body.rotation);
       expect(body.inertia(torque,torque).distanceTo(spin)).toBeLessThan(1e-11);
@@ -56,6 +60,45 @@ it('removes all three pivot velocity errors in one coupled solve with rotated in
   expect(pair.relativeVelocity().length()).toBeLessThan(1e-10);
   expect(a.spin.x).toBe(0);
   expect(b.velocity.x).toBe(0);
+});
+
+it.each(['world','dynamic'] as const)('holds an offset hinge against a %s target in one coupled solve',target=>{
+  const a = dynamic({shape:'capsule'});
+  const b = target==='world' ? undefined : dynamic({shape:'box',mass:3.2});
+  a.rotation.setFromAxisAngle(new Vector3(.6,.2,-.5).normalize(),.72);
+  a.orient();
+  a.velocity.set(.3,.8,-1); a.spin.set(.9,.43,.15);
+  const ra = new Vector3(.13,.55,-.41), rb = new Vector3(.21,-.8,.1);
+  const axis = new Vector3(.4,.14,.91).normalize();
+  if (b) {
+    b.rotation.setFromAxisAngle(new Vector3(1,0,-1).normalize(),-.82);
+    b.orient();
+    b.velocity.set(.37,1.1,.4); b.spin.set(.18,.76,-.23);
+  }
+  const link = new Joint({type:'hinge',anchor:ra.toArray(),targetAnchor:rb.toArray(),axis:axis.toArray()},a,b);
+  ra.applyQuaternion(a.rotation);
+  if (b) rb.applyQuaternion(b.rotation);
+  a.center.subVectors(rb,ra);
+  const pair = new AnchorPair(a,b,ra,b ? rb : undefined);
+  link.solve(1/60);
+  const spin = a.spin.clone();
+  if (b) spin.sub(b.spin);
+  expect(pair.relativeVelocity().length()).toBeLessThan(1e-10);
+  expect(spin.length()).toBeGreaterThan(.001);
+  expect(spin.cross(axis.applyQuaternion(a.rotation)).length()).toBeLessThan(1e-10);
+});
+
+it('preserves a sliding contact direction while measuring its effective inverse mass',()=>{
+  const a = dynamic({shape:'capsule'}), b = dynamic({shape:'box'});
+  a.spin.set(.5,-.8,.2); b.velocity.set(1,.3,1);
+  const pair = new AnchorPair(a,b,new Vector3(.2,.3,.8),new Vector3(.7,-.6,.4),true);
+  const direction = pair.relativeVelocity().normalize();
+  const before = direction.clone();
+  const mass = pair.inverseMass(direction);
+  expect(direction).toEqual(before);
+  const speed = pair.relativeVelocity().dot(before);
+  pair.push(before,1);
+  expect(pair.relativeVelocity().dot(before)-speed).toBeCloseTo(mass,12);
 });
 
 it('does not cull a masked airborne rig as it reaches a raised stage on an offset collider',()=>{

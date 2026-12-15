@@ -26,7 +26,7 @@ node packages/@softn/game/bench/browser.mjs "Stunt Lab" --full --performance
 node packages/@softn/game/bench/browser.mjs
 ```
 
-Use `--summary` to average the CPU times from each F3 window and show the largest frame interval. **Cull** measures camera visibility checks. **Draw list** includes level selection and instance batching. **Renderer** measures the renderer call, including transfer through ZIPP. These three times are part of **Submit**. A high peak can also come from work outside the renderer. Use `--route` in Manta School to boost through the first pearl, turn back and exercise detail changes in both directions. The benchmark verifies that the pearl was collected.
+Use `--summary` to average the CPU times from each F3 window and show the largest frame interval. Newer players also report the number of intervals over 25 ms across the sampled windows and the busiest CPU tick (Update plus Submit). Compare the fraction of long intervals across runs at the same refresh rate. The longest interval can follow a different tick, and neither measure isolates GPU execution time. **Cull** measures camera visibility checks. **Draw list** includes level selection and instance batching. **Renderer** measures the renderer call, including transfer through ZIPP. These three times are part of **Submit**. A high peak can also come from work outside the renderer. Use `--route` in Manta School to boost through the first pearl, turn back and exercise detail changes in both directions. The benchmark verifies that the pearl was collected.
 
 Use `--warm-shaders` for a second WebGPU launch. The benchmark first plays the draft and waits for F3, then stops, reloads the editor and starts a new worker. Compare the **warm hits** count and time to the first frame with a separate `--webgpu` run. Slow devices can still draw before compilation finishes. The browser may also reuse its own graphics caches.
 
@@ -81,9 +81,27 @@ npx esbuild packages/@softn/game/bench/occlusion.ts --bundle --platform=node --a
 node .cache/occlusion.cjs
 ```
 
+## Repeatable ZIPP workloads
+
+After building `@softn/container`, run `node packages/@softn/game/bench/zipp.mjs` from the repository root. The benchmark uses the player's ZIPP Lite engine and counts guest instructions. It excludes scene construction, browser scheduling, rendering and GPU execution. Use the same engine, bundle settings and examples when comparing revisions.
+
+On 15 December 2026, using the same benchmark on the sources at `dab56b3b` and the optimized sources gave the following averages.
+
+| Workload | Previous steps per tick | New steps per tick | Reduction |
+| --- | ---: | ---: | ---: |
+| Stunt Lab, 330 physics ticks at 60 Hz | 238,312 | 214,690 | 9.9% |
+| Cloud Post, 240 visibility passes at the dock | 107,770 | 83,312 | 22.7% |
+| Cloud Post, 240 visibility passes over an 8 m flight | 177,390 | 135,467 | 23.6% |
+
+The harness released after 60 ticks and hit the pad on tick 103 in both runs. The 16:9 flight kept 237 nodes loaded, including 181 streamed nodes. Both revisions recorded 2,205 hidden and 21,427 offscreen objects over the flight. The Node occlusion benchmark now exercises this same streamed view.
+
+For a WebGPU hitch investigation, compare F3's busiest tick with the interval distribution. Check the first appearance of streamed batches and their detail levels, especially during initial load. A browser trace of the previous player found new instance bindings in 14 of 16 renderer calls over 6 ms on one Cloud Post flight. Buffer creation took under 0.1 ms per frame in that trace. Under heavy CPU load, activation and multiple physics steps per update can still produce long intervals. Use the browser route to check actual frame pacing.
+
+In one paired WebGPU check with heavy background CPU activity, Chromium ran at 1024 × 640 with Automatic settings. Both Cloud Post flights waited for the starting 12 cells before measuring. Mean F3 physics time in Stunt Lab went from 12.97 to 8.80 ms per update, while Cloud Post visibility went from 10.58 to 9.75 ms. Peak intervals stayed near 33.5 ms in Stunt Lab and 67 ms in Cloud Post. All 434 sampled Cloud Post intervals in the new run exceeded 25 ms. CPU contention and the number of fixed steps per update varied, so use the instruction counts above for a repeatable comparison.
+
 ## Sparse movement and occlusion
 
-These local CPU measurements use Node 24, three warmups and the median of nine runs. Each physics run advances 240 fixed ticks. Each visibility run checks the 237 resident objects in Cloud Post 240 times. They exclude rendering, the ZIPP bridge and game scripts.
+These earlier local CPU measurements use Node 24, three warmups and the median of nine runs. Each physics run advances 240 fixed ticks. Each visibility run checks the 237 resident objects in Cloud Post 240 times. They exclude rendering, the ZIPP bridge and game scripts.
 
 | Workload | Before (ms) | After (ms) |
 | --- | ---: | ---: |
@@ -99,6 +117,8 @@ The physics index can skip stationary pairs when few bodies move. The culler reu
 
 The two Cloud Post commands measure the starting dock without moving the camera. Use `--resident`, `--no-lod` or `--no-culling` independently to disable streaming, automatic level of detail or visibility tests. Keep GPU instancing and particle collisions unchanged for this comparison.
 
+The current demo keeps all six fountains resident. It skips spray outside a padded camera view and resumes each fountain on the same clock. Compare the F3 particle count at different docks and aspect ratios. Confetti and splash bursts temporarily add to the total.
+
 The archived city has 497 objects. At the start, 56 resident objects and 181 objects from 12 cells were loaded. In the 1400 × 875 Studio preview, F3 reported 12 occluders and nine fully hidden objects. The LOD pass selected 37 high, 51 medium and 30 low detail objects, reducing submitted geometry by 51,700 triangles before GPU frustum culling. Camera orientation and field of view affect these counts. Streaming can split instance groups across cells, and conservative visibility checks also consume CPU time.
 
 On 14 December 2026, Chromium with software WebGL used a 1024 × 640 viewport, device pixel ratio 1 and a stable 75% render scale. Two runs per configuration each averaged six F3 reports. The run order was off, on, on, off. The comparison kept instancing and all 4,680 fountain particles active.
@@ -112,7 +132,7 @@ On 14 December 2026, Chromium with software WebGL used a 1024 × 640 viewport, d
 
 The measured frame interval fell by about 6%. CPU submission took longer because the new work includes visibility checks and more batches grouped by cell and detail level. The result applies to this view and renderer. Test a full play session on target hardware before deciding which settings to use.
 
-For a moving-camera check, hold D and use Space over each of six gold docks. R returns to the start. The browser test verifies 12 of 29 cells at the start, 14 at the last dock and 12 after restart. Run `npm run e2e -- game-studio-navigation.spec.ts --grep "Cloud Post"` against a built site.
+For a moving-camera check, hold D and use Space over each of six gold docks. R returns to the start. The browser test verifies 12 of 29 cells at the start, 14 at the last dock and 12 after restart. It waits at dock five so the final view retains all three cells just behind its required 11. A fast flight on a slow device can leave fewer optional cells behind. Run `npm run e2e -- game-studio-navigation.spec.ts --grep "Cloud Post"` against a built site.
 
 For the particle tests, run `npm run e2e -- game-studio-particle-collisions.spec.ts`. The test reads the production vertex shader's results through WebGL 2 transform feedback, including tilted and thin surfaces, multiple impacts, friction, sticking, removal and gravity. The game keeps collision processing on the GPU.
 

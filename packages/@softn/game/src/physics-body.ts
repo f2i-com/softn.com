@@ -31,7 +31,6 @@ export class Body {
   // Work in a plain quaternion during sub-iterations and publish once per tick.
   readonly rotation = new Quaternion();
   private shapeDirty = true;
-  private readonly turnDelta = new Quaternion();
   private readonly lever = new Vector3();
   readonly velocity = new Vector3();
   readonly spin = new Vector3();
@@ -173,7 +172,10 @@ export class Body {
 
   orient(rotation = this.rotation, deferShape = false) {
     const q = this.player ? identity : rotation;
-    const x = q.x, y = q.y, z = q.z, w = q.w;
+    this.orientComponents(q.x,q.y,q.z,q.w,rotation,deferShape);
+  }
+
+  private orientComponents(x:number, y:number, z:number, w:number, rotation:Quaternion, deferShape:boolean) {
     const xx = 2*x*x, yy = 2*y*y, zz = 2*z*z;
     const xy = 2*x*y, xz = 2*x*z, yz = 2*y*z;
     const wx = 2*w*x, wy = 2*w*y, wz = 2*w*z;
@@ -241,7 +243,13 @@ export class Body {
   }
 
   inertia(torque: Vector3, out = new Vector3()) {
-    return out.copy(torque).applyMatrix3(this.worldInverse);
+    // The solver usually supplies a scratch vector, often torque itself.
+    // Read once before writing so either case costs a single matrix product.
+    const x = torque.x, y = torque.y, z = torque.z, e = this.worldInverse.elements;
+    out.x = e[0]*x + e[3]*y + e[6]*z;
+    out.y = e[1]*x + e[4]*y + e[7]*z;
+    out.z = e[2]*x + e[5]*y + e[8]*z;
+    return out;
   }
 
   /** Directional inverse mass for a unit vector in world space. */
@@ -267,9 +275,24 @@ export class Body {
     const speed = axis.length();
     if (speed < 1e-9) return;
     const angle = clamp(speed * factor, 0.5) * .5, s = Math.sin(angle), inv = 1 / speed;
-    this.turnDelta.set(axis.x*inv*s,axis.y*inv*s,axis.z*inv*s,Math.cos(angle));
-    this.rotation.premultiply(this.turnDelta).normalize();
-    this.orient(this.rotation,deferShape);
+    // Premultiply and normalize in locals. Publish a single quaternion
+    // change, passing the same components directly to the inertia update.
+    const dx = axis.x*inv*s, dy = axis.y*inv*s, dz = axis.z*inv*s, dw = Math.cos(angle);
+    const q = this.rotation, a = q.x, b = q.y, c = q.z, d = q.w;
+    let x = dx*d + dw*a + dy*c - dz*b;
+    let y = dy*d + dw*b + dz*a - dx*c;
+    let z = dz*d + dw*c + dx*b - dy*a;
+    let w = dw*d - dx*a - dy*b - dz*c;
+    const length = Math.sqrt(x*x + y*y + z*z + w*w);
+    if (length === 0) {
+      x = y = z = 0; w = 1;
+    } else {
+      const scale = 1/length;
+      x *= scale; y *= scale; z *= scale; w *= scale;
+    }
+    q.set(x,y,z,w);
+    if (this.player) this.orient(q,deferShape);
+    else this.orientComponents(x,y,z,w,q,deferShape);
   }
 
   correct(axis: Vector3, scale: number, arm: Vector3, torque?: Vector3) {
@@ -331,17 +354,22 @@ export class AnchorPair {
 
   inverseMass(axis: Vector3) {
     const { a, b, ra, rb } = this;
-    const ta = ra.clone().cross(axis);
-    let k = a.linearMass(axis) + ta.dot(a.inertia(ta));
-    if (b?.inverseMass && rb) {
-      const tb = rb.clone().cross(axis);
-      k += b.linearMass(axis) + tb.dot(b.inertia(tb));
-    }
+    let k = this.project(a,ra,axis);
+    if (b?.inverseMass && rb) k += this.project(b,rb,axis);
     return k;
   }
 
+  private project(body: Body, arm: Vector3, axis: Vector3) {
+    // The tangent may be this.velocity. Use only the impulse scratch
+    // vector to project the angular mass and preserve the caller's axis.
+    const t = this.scratch.crossVectors(arm,axis);
+    const x = t.x, y = t.y, z = t.z;
+    body.inertia(t,t);
+    return body.linearMass(axis) + (x*t.x + y*t.y + z*t.z);
+  }
+
   push(axis: Vector3, magnitude: number) {
-    const j = this.scratch.copy(axis).multiplyScalar(magnitude);
+    const j = this.scratch.set(axis.x*magnitude,axis.y*magnitude,axis.z*magnitude);
     this.reaction?.add(j);
     this.a.impulse(j, this.ra);
     if (this.b?.inverseMass) this.b.impulse(j.negate(), this.rb);

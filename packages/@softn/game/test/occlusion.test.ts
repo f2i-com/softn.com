@@ -302,6 +302,67 @@ describe('conservative camera occlusion',()=>{
     expect(culler.stats).toEqual({occluders:0,occluded:0});
   });
 
+  it('rechecks the ranked prefix after a rejected wall or the last usable wall changes',()=>{
+    const slats=Array.from({length:36},(_,i)=>makeNode('box','slat'+i,{
+      position:[0,0,-5],scale:[.01,6,6],
+    }));
+    const {draw,get,culler,game}=setup([...slats,wall(),cube()],true);
+    // All 36 slats outrank the real wall but project to less than the
+    // minimum screen width. A back-facing slat frees one projection.
+    expect(draw(false)).toContain('cube');
+    expect(culler.stats.occluders).toBe(0);
+    get('slat0').material.side=THREE.BackSide;
+    expect(draw(false)).not.toContain('cube');
+    expect(culler.stats.occluders).toBe(1);
+    get('slat0').material.side=THREE.DoubleSide;
+    expect(draw(false)).toContain('cube');
+    // Fill all 12 silhouette slots before the centre wall. With the
+    // camera parked a material edit must let that wall back into the list.
+    for(let i=0;i<36;i++) {
+      const o=get('slat'+i);
+      o.visible=i<12;
+      o.scale.x=1;
+      o.position.x=4;
+    }
+    expect(draw(false)).toContain('cube');
+    expect(culler.stats.occluders).toBe(12);
+    get('slat11').material.transparent=true;
+    expect(draw(false)).not.toContain('cube');
+    expect(draw(false)).not.toContain('cube');
+    get('wall').material.transparent=true;
+    expect(draw(false)).toContain('cube');
+    get('wall').material.transparent=false;
+    expect(draw(false)).not.toContain('cube');
+    game.dispose();
+  });
+
+  it.each([false,true])('keeps indexed silhouettes exact across viewport changes and moving bounds (parallel %s)',ortho=>{
+    const screens=[-2.6,0,2.6].map((x,i)=>makeNode('box','screen'+i,{
+      position:[x,0,-6],scale:[1.5,2,.25],
+    }));
+    const target=makeNode('sphere','target',{position:[0,0,-12],scale:[.25,.25,.25]});
+    const {draw,get,culler,camera,game}=setup([...screens,target],ortho);
+    if(camera instanceof THREE.OrthographicCamera) {
+      camera.left=8;
+      camera.right=-8;
+    }
+    camera.setViewOffset(1000,1000,55,0,900,1000);
+    for(const x of [-2.6,0,2.6]) {
+      const o=get('target');
+      o.position.x=x*(ortho ? 1 : 2);
+      expect(draw(false)).not.toContain('target');
+      expect(culler.stats.occluders).toBe(3);
+      o.scale.setScalar(3);
+      expect(draw(false)).toContain('target');
+      o.scale.setScalar(.25);
+      expect(draw(false)).not.toContain('target');
+      o.position.x=1.3*(ortho ? 1 : 2);
+      expect(draw(false)).toContain('target');
+      camera.position.x+=.02;
+    }
+    game.dispose();
+  });
+
   it.each([false,true])('validates every omitted corner against real triangle raycasts (parallel %s)',ortho=>{
     const nodes=[wall(),...Array.from({length:10},(_,i)=>makeNode('box','item'+i))];
     const {scene,camera,culler,get}=setup(nodes,ortho);

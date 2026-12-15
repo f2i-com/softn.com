@@ -14,6 +14,8 @@ type Mesh = THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>;
 const maxWalls=12;
 const maxProjections=maxWalls*3;
 const identity=new THREE.Matrix4();
+const columns=16,minIndexedWalls=3;
+const column=(u:number)=>u>=columns ? columns-1 : u>0 ? (u|0) : 0;
 
 // A projection in camera coordinates needs only the perspective divide.
 // FOV, aspect, zoom and view offsets apply the same affine transform to
@@ -118,15 +120,15 @@ class Member {
   readonly half=new THREE.Vector3();
   readonly world=new THREE.Vector3();
   readonly view=new THREE.Vector3();
-  private readonly centered:boolean;
+  private readonly offset?:THREE.Vector3;
   private readonly scale=new THREE.Vector3();
   // Keys in a projection cache must not keep streamed geometry alive.
   readonly key={};
-  readonly proofCenter=new THREE.Vector3();
-  proofRadius=0;
   proofVersion=0;
   hidden=false;
   radius=0;
+  distance=0;
+  area=0;
   score=0;
 
   constructor(readonly object:Mesh,readonly box:boolean,readonly streamed:boolean) {
@@ -143,7 +145,7 @@ class Member {
       boundsCache.set(this.position,bounds);
     }
     bounds.box.getCenter(this.center);
-    this.centered=this.center.lengthSq()===0;
+    if(this.center.lengthSq()!==0)this.offset=new THREE.Vector3();
     bounds.box.getSize(this.half).multiplyScalar(.5);
   }
 
@@ -175,15 +177,22 @@ class Member {
     const o=this.object,s=o.scale,q=o.quaternion;
     if(!o.visible || !o.layers.test(camera.layers))return false;
     if(!(s.x>0 && s.y>0 && s.z>0 && Math.abs(q.lengthSq()-1)<1e-6)) return false;
-    if(this.centered) this.world.copy(o.position);
-    else this.world.copy(this.center).multiply(s).applyQuaternion(q).add(o.position);
-    this.view.copy(this.world).applyMatrix4(camera.matrixWorldInverse);
+    // The proof depends on a world-space sphere. Only refresh its centre
+    // and error term when a script or animation moves it.
+    const p=this.offset ? this.offset.copy(this.center).multiply(s).applyQuaternion(q).add(o.position) : o.position;
+    if(!this.world.equals(p)) {
+      this.world.copy(p);
+      this.distance=p.length();
+      this.proofVersion=0;
+    }
     if(this.scale.x!==s.x || this.scale.y!==s.y || this.scale.z!==s.z) {
       this.scale.copy(s);
       const x=this.half.x*s.x,y=this.half.y*s.y,z=this.half.z*s.z;
       this.radius=Math.sqrt(x*x+y*y+z*z);
+      this.area=s.x*s.y+s.y*s.z+s.z*s.x;
+      this.proofVersion=0;
     }
-    return this.radius>0 && Number.isFinite(this.radius+this.view.lengthSq());
+    return this.radius>0;
   }
 }
 
@@ -203,6 +212,7 @@ export class OcclusionCuller {
   private streamed=0;
   private readonly list:THREE.Object3D[]=[];
   private readonly walls=Array.from({length:maxWalls},()=>new Silhouette());
+  private readonly buckets=Array.from({length:columns},()=>[] as Silhouette[]);
   private readonly eligible:Member[]=[];
   private readonly ranked:Member[]=[];
   private readonly culled=new Set<THREE.Object3D>();
@@ -298,28 +308,31 @@ export class OcclusionCuller {
     return true;
   }
 
-  private project(member:Member,camera:Camera,parallel:boolean) {
+  private project(member:Member,camera:Camera,parallel:boolean,eye:number) {
     const o=member.object, {center:c,half:h}=member;
     const m=this.modelView.compose(o.position,o.quaternion,o.scale).premultiply(camera.matrixWorldInverse).elements;
     const proj=camera.projectionMatrix.elements;
     // A small screen-space error in a nearby wall can be magnified at
     // the candidate's depth. Bound Float32 transform error on both sides.
-    const error=.000005*(1+o.position.length()+member.radius+camera.position.length());
+    const error=.000005*(1+o.position.length()+member.radius+eye);
+    const start=camera.near+.001+error,end=camera.far-.001-error;
+    const fx=proj[0],fy=proj[5],ox=parallel ? proj[12] : -proj[8],oy=parallel ? proj[13] : -proj[9];
     let far=0,near=Infinity,x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
     for(let i=0;i<8;i++) {
       const x=c.x+(i&1 ? h.x : -h.x), y=c.y+(i&2 ? h.y : -h.y), z=c.z+(i&4 ? h.z : -h.z);
       const d=-(m[2]*x+m[6]*y+m[10]*z+m[14]);
-      if(!(d>camera.near+.001+error && d<camera.far-.001-error)) return false;
-      near=Math.min(d,near);
-      far=Math.max(d,far);
+      if(!(d>start && d<end)) return false;
+      if(d<near)near=d;
+      if(d>far)far=d;
       const w=parallel ? 1 : d;
       const u=(m[0]*x+m[4]*y+m[8]*z+m[12])/w;
       const v=(m[1]*x+m[5]*y+m[9]*z+m[13])/w;
       this.corners[i].set(u,v);
-      const px=proj[0]*u+(parallel ? proj[12] : -proj[8]);
-      const py=proj[5]*v+(parallel ? proj[13] : -proj[9]);
-      x0=Math.min(x0,px); x1=Math.max(x1,px);
-      y0=Math.min(y0,py); y1=Math.max(y1,py);
+      const px=fx*u+ox,py=fy*v+oy;
+      if(px<x0)x0=px;
+      if(px>x1)x1=px;
+      if(py<y0)y0=py;
+      if(py>y1)y1=py;
     }
     // Skip tiny and offscreen silhouettes. Small walls can only miss a
     // culling opportunity, never make a visible object disappear.
@@ -332,19 +345,23 @@ export class OcclusionCuller {
   // with identical transforms. Material checks and ranking run every frame.
   private sameWalls(camera:Camera,eye:number) {
     if(!this.version || this.ranked.length<this.attempts ||
-       (this.wallCount<maxWalls && this.ranked.length!==this.attempts) ||
        camera.near!==this.previousNear || camera.far!==this.previousFar || eye!==this.previousEye ||
        !this.previousView.equals(camera.matrixWorldInverse) ||
        !this.previousProjection.equals(camera.projectionMatrix))return false;
-    for(let i=0;i<this.attempts;i++) {
-      const pose=this.poses[i], m=this.ranked[i], o=m.object;
+    let attempts=0;
+    for(const m of this.ranked) {
+      const o=m.object;
+      if(!m.opaque() || o.material.side===THREE.BackSide)continue;
+      if(attempts===this.attempts)return false;
+      const pose=this.poses[attempts++];
       if(pose.key!==m.key || !pose.p.equals(o.position) || !pose.q.equals(o.quaternion) ||
          !pose.s.equals(o.scale))return false;
+      if(attempts===maxProjections || (attempts===this.attempts && this.wallCount===maxWalls))break;
     }
-    return true;
+    return attempts===this.attempts;
   }
 
-  private projectWalls(camera:Camera,parallel:boolean,eye:number) {
+  private projectWalls(camera:Camera,parallel:boolean,eye:number,columnScale:number,columnOffset:number) {
     if(this.sameWalls(camera,eye)) {
       this.stats.occluders=this.wallCount;
       return;
@@ -357,6 +374,8 @@ export class OcclusionCuller {
     this.version++;
     this.attempts=0;
     for(const m of this.ranked) {
+      // Stop validating materials as soon as the silhouette budget fills.
+      if(!m.opaque() || m.object.material.side===THREE.BackSide)continue;
       const pose=this.poses[this.attempts++] ??= {
         key:m.key,p:new THREE.Vector3(),q:new THREE.Quaternion(),s:new THREE.Vector3(),
       };
@@ -364,9 +383,23 @@ export class OcclusionCuller {
       pose.p.copy(m.object.position);
       pose.q.copy(m.object.quaternion);
       pose.s.copy(m.object.scale);
-      if(this.project(m,camera,parallel) && ++this.stats.occluders===maxWalls) break;
+      if(this.project(m,camera,parallel,eye) && ++this.stats.occluders===maxWalls) break;
+      if(this.attempts===maxProjections)break;
     }
     this.wallCount=this.stats.occluders;
+    // A fully hidden sphere's projected centre must lie in the same
+    // horizontal interval as the wall. Include both boundary columns and
+    // clamp offscreen centres to the two end buckets. Never use a bucket
+    // hit to omit an object without the exact silhouette proof.
+    if(this.wallCount>=minIndexedWalls) {
+      for(const bucket of this.buckets)bucket.length=0;
+      for(let i=0;i<this.wallCount;i++) {
+        const wall=this.walls[i];
+        const a=column(wall.left*columnScale+columnOffset),b=column(wall.right*columnScale+columnOffset);
+        const end=Math.max(a,b);
+        for(let j=Math.min(a,b);j<=end;j++)this.buckets[j].push(wall);
+      }
+    }
   }
 
   begin(scene:THREE.Scene,camera:THREE.Camera,shadows=true) {
@@ -392,70 +425,74 @@ export class OcclusionCuller {
     const padX=sx+Math.abs(proj[8]),padY=sy+Math.abs(proj[9]);
     const canClip=!proj[1] && !proj[3] && !proj[4] && !proj[7];
     const {ranked,eligible,culled}=this;
+    // Read the affine view and projection coefficients once. Camera
+    // matrices can be supplied by scripts, so retain the general path too.
+    const e=camera.matrixWorldInverse.elements;
+    const affine=e[3]===0 && e[7]===0 && e[11]===0 && e[15]===1;
+    const xx=e[0],xy=e[4],xz=e[8],xt=e[12];
+    const yx=e[1],yy=e[5],yz=e[9],yt=e[13];
+    const zx=e[2],zy=e[6],zz=e[10],zt=e[14];
+    const fx=proj[0],fy=proj[5],ox=parallel ? proj[12] : -proj[8],oy=parallel ? proj[13] : -proj[9];
     eligible.length=ranked.length=0;
     for(const child of children) {
       const m=this.members.get(child);
       if(!m || child.parent!==scene || !m.prepare(camera)) continue;
-      const d=-m.view.z;
-      if(d+m.radius<=camera.near || d-m.radius>=camera.far) continue;
-      const w=parallel ? 1 : d, r=m.radius;
-      const px=Math.abs(m.view.x*proj[0]+(parallel ? proj[12] : -proj[8]*d));
-      const py=Math.abs(m.view.y*proj[5]+(parallel ? proj[13] : -proj[9]*d));
+      const {x,y,z}=m.world,r=m.radius;
+      const inv=affine ? 1 : 1/(e[3]*x+e[7]*y+e[11]*z+e[15]);
+      const d=-(zx*x+zy*y+zz*z+zt)*inv;
+      if(d+r<=camera.near || d-r>=camera.far) continue;
+      const vx=(xx*x+xy*y+xz*z+xt)*inv,vy=(yx*x+yy*y+yz*z+yt)*inv;
+      if(!Number.isFinite(r+(vx*vx+vy*vy+d*d))) continue;
+      const w=parallel ? 1 : d;
+      const px=Math.abs(vx*fx+ox*w),py=Math.abs(vy*fy+oy*w);
       if(px>w+r*sx || py>w+r*sy) {
         // A streaming ring extends well past the viewport. Omit fully
         // offscreen scenery before LOD and instancing, but keep a margin
         // for approaching objects and any potential shadow or mirror draws.
         if(m.streamed && canClip && d>camera.near+r) {
-          const padded=r+.01+.00001*(m.world.length()+eye+r);
+          const padded=r+.01+.00001*(m.distance+eye+r);
           if((px>1.1*w+padded*padX || py>1.1*w+padded*padY) &&
              m.opaque() && this.canDrop(m)) culled.add(child);
         }
         continue;
       }
+      m.view.set(vx,vy,-d);
       if(m.box && d>camera.near) {
         // Favor large nearby screens, while limiting the costly exact
         // silhouette tests even in a level made entirely from boxes.
-        const s=m.object.scale;
-        m.score=(s.x*s.y+s.y*s.z+s.z*s.x)/(parallel ? 1 : d*d);
+        m.score=m.area/(parallel ? 1 : d*d);
         ranked.push(m);
       }
       eligible.push(m);
     }
     const offscreen=culled.size;
-    // Keep equal scores in scene order. Validate expensive material and
-    // geometry flags only until enough usable screens have been found.
+    // Keep equal scores in scene order.
     ranked.sort(byScore);
-    let count=0;
-    for(const m of ranked) {
-      if(m.opaque() && m.object.material.side!==THREE.BackSide) {
-        ranked[count++]=m;
-        if(count===maxProjections)break;
-      }
-    }
-    ranked.length=count;
-    this.projectWalls(camera,parallel,eye);
+    const columnScale=fx*(columns/2),columnOffset=(1+ox)*(columns/2);
+    this.projectWalls(camera,parallel,eye,columnScale,columnOffset);
+    const indexed=this.stats.occluders>=minIndexedWalls;
     if(this.stats.occluders) for(const m of eligible) {
       // Only sphere containment is cached. A changed material, new child,
       // custom callback or moving shadow camera still vetoes the omission.
-      if(m.proofVersion===this.version && m.proofRadius===m.radius && m.proofCenter.equals(m.world)) {
+      if(m.proofVersion===this.version) {
         if(m.hidden && m.opaque() && this.canDrop(m)) culled.add(m.object);
         continue;
       }
       m.proofVersion=this.version;
-      m.proofRadius=m.radius;
-      m.proofCenter.copy(m.world);
       m.hidden=false;
       // Inflate each bounding sphere for Float32 bridge/GPU transforms and
       // subpixel rasterization. Keep near-clip cases out of the count.
       const p=m.view, d=-p.z;
-      const r=m.radius+.002+.00001*(m.world.length()+eye+m.radius)+.001*d;
+      const r=m.radius+.002+.00001*(m.distance+eye+m.radius)+.001*d;
       const near=d-r;
       if(!(near>camera.near && d+r<camera.far)) continue;
       const depth=(parallel ? near : -1/near)-separation;
       // A projected centre outside either hull interval cannot be hidden.
       const u=parallel ? p.x : p.x/d, v=parallel ? p.y : p.y/d;
-      for(let i=0;i<this.stats.occluders;i++) {
-        const wall=this.walls[i];
+      const walls=indexed ? this.buckets[column(u*columnScale+columnOffset)] : this.walls;
+      const count=indexed ? walls.length : this.stats.occluders;
+      for(let i=0;i<count;i++) {
+        const wall=walls[i];
         if(!(u>wall.left && u<wall.right && v>wall.bottom && v<wall.top) || !wall.hides(p,r,near,depth))continue;
         m.hidden=true;
         if(m.opaque() && this.canDrop(m)) culled.add(m.object);

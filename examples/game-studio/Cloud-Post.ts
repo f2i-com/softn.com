@@ -169,8 +169,9 @@ export function cloudPost() {
 function flight(docks:number[]) {
   return `// Brake above a gold seal to drop mail, or fly on and turn back for another try.
 const docks = ${JSON.stringify(docks)};
+const jets = docks.map((_,i) => 'Jet-'+i);
 const part = (game,id) => game.objects.get(id);
-let x, speed, elapsed, misses, dropping, held, hint, digits, ship;
+let x, speed, elapsed, misses, dropping, held, hint, digits, ship, view;
 
 function hud(game,message) {
   const text = '✉  ' + game.score + ' / ' + docks.length + '  ·  ' + elapsed.toFixed(1) + ' s';
@@ -184,13 +185,30 @@ function camera(game) {
   part(game,'Sun').position.x = x+13;
 }
 
+function fountains(game) {
+  // The jets launch at under 5.8 units/s. Even falling all the way to the
+  // canal gives under 8 units/s, and both bounces lose energy. Pad the
+  // 2.26 s travel bound to 20 units and test against the two side planes.
+  const cam = game.camera;
+  cam.updateWorldMatrix(true,false);
+  const scale = cam.projectionMatrix.elements[0];
+  const margin = 20*Math.hypot(scale,1);
+  for (const id of jets) {
+    view.copy(part(game,id).position).applyMatrix4(cam.matrixWorldInverse);
+    // Enabling the draw resumes the continuous clock without a fresh burst.
+    game.setEmitterEnabled(id,!cam.isPerspectiveCamera || Math.abs(view.x*scale)+view.z <= margin);
+  }
+}
+
 export function start(game) {
   x = speed = elapsed = misses = 0;
   dropping = null;
   held = false;
   hint = digits = '';
   ship = game.project.nodes.filter(node => node.id.startsWith('Ship-'));
+  view = game.camera.position.clone();
   camera(game);
+  fountains(game);
   hud(game,'D or → to fly    ·    Space over gold');
 }
 
@@ -218,6 +236,8 @@ export function update(game,dt) {
     x = Math.max(-4,Math.min(target+5.6,x+speed*dt));
     camera(game);
   }
+  // The canvas can still be resized after the last delivery.
+  fountains(game);
   for (const node of ship) {
     const item = part(game,node.id);
     item.position.x = node.position[0]+x;

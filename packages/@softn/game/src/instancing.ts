@@ -189,9 +189,7 @@ class Batch {
   }
 
   prepare() {
-    // Only a completely unseen group is eligible. If a lower LOD has
-    // already drawn, avoid uploading its unused full-resolution geometry.
-    if (!this.streamed || this.variants.length || this.mesh.instanceColor) return false;
+    if (this.mesh.instanceColor) return false;
     // Bootstrap a full colour buffer while count stays zero. The first
     // visible pass writes the real colours and matrices into these slots.
     this.mesh.setColorAt(0, this.mesh.material.color);
@@ -268,6 +266,16 @@ class Member {
     this.material = object.material;
   }
 
+  prepare(pass:object,detail?:DetailLevels) {
+    const o=this.object;
+    const material=this.batch.mesh.material;
+    if(o.geometry!==this.geometry || !this.source.unchanged(pass) || o.material!==this.material ||
+      o.material.roughness!==material.roughness || o.material.metalness!==material.metalness)return false;
+    const lod=detail?.preview(o);
+    const batch=lod ? this.batch.forLevel(lod.level,o,lod.geometry) : this.batch;
+    return batch.prepare();
+  }
+
   // A script may attach a child, replace a material, deform a primitive or
   // change its draw state at any time. Draw such an object normally.
   submit(pass:object,detail?: DetailLevels) {
@@ -300,6 +308,7 @@ export class InstanceBatches {
   readonly stats: InstanceStats = { instances: 0, batches: 0 };
   private readonly members = new Map<THREE.Object3D, Member>();
   private readonly batches = new Set<Batch>();
+  private readonly pending = new Set<Member>();
   private readonly buffers = typeof __SOFTN_GAME_GUEST__ !== 'undefined' && __SOFTN_GAME_GUEST__
     ? new PrimitiveBuffers(this.stats) : undefined;
   private culling=false;
@@ -338,7 +347,12 @@ export class InstanceBatches {
     }
     const batch = new Batch(group[0], group.length,this.batches,this.buffers,0,
       this.culling ? THREE.FrontSide : THREE.DoubleSide);
-    for (const mesh of group) this.members.set(mesh, new Member(mesh, batch));
+    for (const mesh of group) {
+      const member=new Member(mesh,batch);
+      this.members.set(mesh,member);
+      // Boxes have no detail variants. A single representative suffices.
+      if(batch.streamed && (mesh===group[0] || !(mesh.geometry instanceof THREE.BoxGeometry)))this.pending.add(member);
+    }
   }
 
   // A group never spans cells. Remove a complete registration at once.
@@ -347,6 +361,7 @@ export class InstanceBatches {
       const object=objects.get(node.id)!;
       const member=this.members.get(object);
       if(member && this.batches.has(member.batch))member.batch.dispose(retired);
+      if(member)this.pending.delete(member);
       this.members.delete(object);
     }
   }
@@ -375,6 +390,15 @@ export class InstanceBatches {
       detail?.select(child,false);
       list.push(child);
     }
+    // Visit each new cell member once. Different scales in the same group
+    // can require different draws. Bound both the scan and new GPU identities.
+    if(prepareStreamed && this.pending.size) {
+      let remaining=8;
+      for(const member of this.pending) {
+        this.pending.delete(member);
+        if(member.prepare(pass,detail) || !--remaining)break;
+      }
+    }
     for (const batch of this.batches) {
       const mesh = batch.finish();
       if (mesh.count) {
@@ -386,12 +410,7 @@ export class InstanceBatches {
         // worker would retire its mesh. Keep already uploaded LOD batches
         // attached but invisible until their owning group or cell is disposed.
         if (typeof __SOFTN_GAME_GUEST__ === 'undefined' || !__SOFTN_GAME_GUEST__ || (!detail && !batch.streamed)) continue;
-        if (!mesh.instanceColor) {
-          // Budget at most one new hidden upload per frame. Once attached
-          // the guest mirror sends deltas only, including with LOD disabled.
-          if (!prepareStreamed || !batch.prepare()) continue;
-          prepareStreamed = false;
-        }
+        if (!mesh.instanceColor) continue;
         mesh.visible = false;
       }
       mesh.parent = scene;
@@ -416,5 +435,6 @@ export class InstanceBatches {
     this.buffers?.dispose();
     this.batches.clear();
     this.members.clear();
+    this.pending.clear();
   }
 }

@@ -163,6 +163,33 @@ export class DetailLevels {
     for(const child of scene.children)this.select(child,false);
   }
 
+  private levelFor(item:Detail):Level {
+    const {mesh,kind}=item;
+    const m=this.view!.elements,{perspective,projection}=this;
+    const s=mesh.scale, p=kind==='mesh' ? this.offset.copy(item.center).multiply(s).applyQuaternion(mesh.quaternion).add(mesh.position) : mesh.position;
+    const depth=perspective ? -(m[2]*p.x+m[6]*p.y+m[10]*p.z+m[14]) : 1;
+    const size=depth<=0 ? Infinity : projection*item.diameter*Math.max(Math.abs(s.x),Math.abs(s.y),Math.abs(s.z))/depth;
+    // Independent entry and exit thresholds suppress flicker near a boundary.
+    const big=item.level===0 ? .135 : .165, small=item.level===2 ? .044 : .036;
+    return size>=big ? 0 : size<small ? 2 : 1;
+  }
+
+  private primitiveGeometry(kind:string,level:1|2) {
+    const key=kind+level;
+    let geometry=this.shared.get(key);
+    if(!geometry)this.shared.set(key,geometry=roundPrimitive(kind,level));
+    return geometry;
+  }
+
+  // A hidden primitive can enter the view at a reduced detail level. Share
+  // the projection math without advancing hysteresis or counting a draw.
+  preview(child:THREE.Object3D) {
+    const item=this.members.get(child);
+    if(!this.view || !item?.primitive)return;
+    const level=this.levelFor(item);
+    if(level)return {level,geometry:this.primitiveGeometry(item.kind,level)};
+  }
+
   // Accepted instances have already passed the stricter draw-state checks.
   // Give their batch the selected variant directly. Only unbatched objects
   // need a temporary swap of the live mesh's geometry.
@@ -178,13 +205,8 @@ export class DetailLevels {
          mat.normalMap || mat.displacementMap || mat.emissiveMap || mat.vertexColors || mat.alphaMap ||
          !mesh.matrixAutoUpdate)return;
     }
-    const m=this.view.elements,{perspective,projection,stats}=this;
-    const s=mesh.scale, p=kind==='mesh' ? this.offset.copy(item.center).multiply(s).applyQuaternion(mesh.quaternion).add(mesh.position) : mesh.position;
-    const depth=perspective ? -(m[2]*p.x+m[6]*p.y+m[10]*p.z+m[14]) : 1;
-    const size=depth<=0 ? Infinity : projection*item.diameter*Math.max(Math.abs(s.x),Math.abs(s.y),Math.abs(s.z))/depth;
-    // Independent entry and exit thresholds suppress flicker near a boundary.
-    const big=item.level===0 ? .135 : .165, small=item.level===2 ? .044 : .036;
-    const level=item.level=size>=big ? 0 : size<small ? 2 : 1;
+    const {stats}=this;
+    const level=item.level=this.levelFor(item);
     if(level===0){stats.near++; return;}
     let geometry=item.variants[level];
     if(!geometry){
@@ -193,9 +215,7 @@ export class DetailLevels {
         if(!reduced){stats.near++;return;}
         geometry=reduced;
       } else {
-        const key=kind+level;
-        geometry=this.shared.get(key) ?? roundPrimitive(kind,level);
-        this.shared.set(key,geometry);
+        geometry=this.primitiveGeometry(kind,level);
       }
       item.variants[level]=geometry;
     }

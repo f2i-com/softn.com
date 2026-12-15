@@ -37,7 +37,8 @@ test('display the active backend and keep lighting after adaptive resolution and
   await page.keyboard.press('F3');
   await stats(page).toContain(name);
   await stats(page).toMatch(/Cull [\d.]+ ms.+Draw list [\d.]+ ms.+Renderer [\d.]+ ms/);
-  await stats(page).toMatch(/p95 [\d.]+ ms.+peak [\d.]+ ms/);
+  await stats(page).toMatch(/p95 [\d.]+ ms.+peak [\d.]+ ms.+\d+\/\d+ over 25 ms/);
+  await stats(page).toMatch(/Busiest tick.+[\d.]+ ms.+[\d.]+ update.+[\d.]+ submit/);
   await expect(page.locator('.engine b')).toHaveText(name);
   await page.setViewportSize({width:900,height:598});
   await page.keyboard.down('d');

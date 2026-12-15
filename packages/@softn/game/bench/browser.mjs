@@ -31,6 +31,13 @@ function summarize(windows) {
   }
   const peaks=windows.map(sample=>Number(/peak ([0-9.]+) ms/.exec(sample)?.[1]));
   if(peaks.length && peaks.every(Number.isFinite))parts.push('Peak '+Math.max(...peaks).toFixed(1)+' ms');
+  const counts=windows.map(sample=>/(\d+)\/(\d+) over 25 ms/.exec(sample));
+  if(counts.length && counts.every(Boolean)) {
+    const total=i=>counts.reduce((sum,match)=>sum+Number(match[i]),0);
+    parts.push(total(1)+'/'+total(2)+' over 25 ms');
+  }
+  const ticks=windows.map(sample=>Number(/Busiest tick  ·  ([0-9.]+) ms/.exec(sample)?.[1]));
+  if(ticks.length && ticks.every(Number.isFinite))parts.push('Busiest tick '+Math.max(...ticks).toFixed(1)+' ms');
   return parts.join('  ·  ');
 }
 const worldFlags=[['--no-lod','Automatic LOD'],['--no-culling','Occlusion culling'],['--no-cache','Predictive cache'],
