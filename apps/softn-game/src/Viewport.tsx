@@ -5,6 +5,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { partColors } from './ColliderFields';
 import { navigationOverlay } from './NavigationFields';
 import { updateMotionPreview } from './motionPreview';
+import { viewportFrames } from './viewportFrames';
 import { createGameCamera } from '@softn/game';
 import type { LightHandle } from './LightingFields';
 import { applyTransform, createRenderer, disposeObject, frameCamera, GameScene, meshGeometry, polygonAt,
@@ -85,8 +86,8 @@ function groundGrid() {
 // Static scenes draw only on changes. Animated assets request the next frame.
 function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>, compass: SVGSVGElement) {
   const renderer = createRenderer(canvas);
-  let pending = 0;
-  let disposed = false;
+  const frames = viewportFrames(draw);
+  const render = frames.request;
   let startTime = performance.now();
   let previousAnimation = props.current.selected?.animation;
   let previousMotion = props.current.project.motion;
@@ -118,20 +119,16 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
       group.children[1].setAttribute('transform', 'translate(' + x + ' ' + (-y) + ')');
     });
   };
-  function render() {
-    if (pending || disposed) return;
-    pending = requestAnimationFrame(now => {
-      pending = 0;
-      drawCompass();
-      world.updateEffects(Math.max(0, now - startTime) / 1000,camera);
-      const motion = props.current.project.motion;
-      if (motion) updateMotionPreview(world,motion);
-      for (const { id,graph } of props.current.project.motionLayers ?? []) {
-        updateMotionPreview(world,graph,id);
-      }
-      renderGameFrame(renderer, scene, camera);
-      if (world.animated) render();
-    });
+  function draw(now: number) {
+    drawCompass();
+    world.updateEffects(Math.max(0, now - startTime) / 1000,camera);
+    const motion = props.current.project.motion;
+    if (motion) updateMotionPreview(world,motion);
+    for (const { id,graph } of props.current.project.motionLayers ?? []) {
+      updateMotionPreview(world,graph,id);
+    }
+    renderGameFrame(renderer, scene, camera);
+    return world.animated;
   }
 
   let manual = false;
@@ -455,7 +452,7 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
   return {
     update,
     dispose() {
-      disposed = true;
+      frames.dispose();
       viewRef.current = null;
       observer.disconnect();
       canvas.removeEventListener('pointerdown', paint, true);
@@ -470,7 +467,6 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
       controls.getHelper().removeFromParent();
       controls.dispose();
       world.dispose();
-      cancelAnimationFrame(pending);
       disposeGameRenderer(renderer);
     },
   };
