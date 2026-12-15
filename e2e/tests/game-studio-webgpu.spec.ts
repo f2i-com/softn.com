@@ -745,23 +745,24 @@ test('ZIPP can remove and restore the tint of a live instance buffer',async({pag
 async function indirectCounts(page:Page,bands=1) {
   const probes=force ? await Promise.all(page.workers().map(worker=>worker.evaluateHandle(bands=>{
     if(typeof GPUDevice==='undefined')return;
-    let device:GPUDevice,buffer:GPUBuffer,pass:GPURenderPassEncoder;
+    const probe:{device?:GPUDevice,buffer?:GPUBuffer,pass?:GPURenderPassEncoder}={};
     const offsets:number[]=[];
     const encoder=GPUDevice.prototype.createCommandEncoder;
     GPUDevice.prototype.createCommandEncoder=function(...args){
-      device=this;
+      probe.device=this;
       return encoder.apply(this,args);
     };
     const draw=GPURenderPassEncoder.prototype.drawIndexedIndirect;
     GPURenderPassEncoder.prototype.drawIndexedIndirect=function(args,start){
       if(args.label==='SoftN visibility draws'){
-        if(this!==pass){pass=this;offsets.length=0;}
-        buffer=args;
+        if(this!==probe.pass){probe.pass=this;offsets.length=0;}
+        probe.buffer=args;
         offsets.push(start);
       }
       return draw.call(this,args,start);
     };
     return async()=>{
+      const {device,buffer}=probe;
       if(!device || !buffer || offsets.length!==bands)return;
       const starts=offsets.slice().sort((a,b)=>a-b);
       // Each band has 128 slots of five u32s. Gather index count, instance

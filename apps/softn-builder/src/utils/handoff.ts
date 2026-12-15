@@ -6,8 +6,7 @@
  * told to export instead, because its files stay on the device.
  */
 
-import { prepareHandoff as prepare, destinationLabel, type HandoffDestination, type HandoffOutcome } from '@softn/editor-shared/handoff';
-import type { stageBundleHandoff } from '@softn/core';
+import { prepareHandoff as prepare, destinationLabel, type HandoffDestination, type HandoffOutcome, type PrepareHandoffOptions } from '@softn/editor-shared/handoff';
 import { RUNTIME_URL, SITE_URL } from './siteUrls';
 import { isDesktop } from './desktop';
 
@@ -21,7 +20,7 @@ export function prepareHandoff(
   to: HandoffDestination,
   bytes: Uint8Array,
   name: string,
-  deps: { stage?: typeof stageBundleHandoff; sameOrigin?: (target: string) => boolean } = {},
+  deps: Pick<PrepareHandoffOptions, 'stage' | 'sameOrigin'> = {},
 ): Promise<HandoffOutcome> {
   return prepare({ to, bundle: bytes, name, source: 'builder', bases: BASES, desktop: isDesktop(), ...deps });
 }

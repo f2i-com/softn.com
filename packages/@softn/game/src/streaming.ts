@@ -679,7 +679,7 @@ export class WorldStream {
     const deadline=drain ? Infinity : performance.now()+(this.budget?.milliseconds ?? 2);
     try {
       let remaining=16;
-      do {
+      for(;;) {
         if(!task.nodes) {
           const nodes=decoder.step();
           if(nodes) {
@@ -704,7 +704,7 @@ export class WorldStream {
           }
         }
         if(!drain && (--remaining===0 || performance.now()>=deadline))return;
-      } while(true);
+      }
     } catch(error) {
       this.fail(key,error);
     }

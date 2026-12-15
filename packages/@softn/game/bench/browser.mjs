@@ -36,7 +36,7 @@ function summarize(windows) {
     const total=i=>counts.reduce((sum,match)=>sum+Number(match[i]),0);
     parts.push(total(1)+'/'+total(2)+' over 25 ms');
   }
-  const ticks=windows.map(sample=>Number(/Busiest tick  ·  ([0-9.]+) ms/.exec(sample)?.[1]));
+  const ticks=windows.map(sample=>Number(/Busiest tick {2}\u00b7 {2}([0-9.]+) ms/.exec(sample)?.[1]));
   if(ticks.length && ticks.every(Number.isFinite))parts.push('Busiest tick '+Math.max(...ticks).toFixed(1)+' ms');
   return parts.join('  ·  ');
 }

@@ -265,7 +265,7 @@ export function NativeAppsShowcase({ autoPlay }: { autoPlay?: boolean } = {}): R
         }
       });
     };
-  }, [attach, playing, bundleUrl, selected.id, selected.file, selected.kind, selected.experimental, runNonce]);
+  }, [attach, handleRef, playing, bundleUrl, selected.id, selected.file, selected.kind, selected.experimental, runNonce]);
 
   useEffect(() => {
     if (!playing || typeof MutationObserver === 'undefined') return;
@@ -274,7 +274,7 @@ export function NativeAppsShowcase({ autoPlay }: { autoPlay?: boolean } = {}): R
     });
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => obs.disconnect();
-  }, [playing]);
+  }, [handleRef, playing]);
 
   useEffect(() => {
     if (!expanded || typeof window === 'undefined') return;

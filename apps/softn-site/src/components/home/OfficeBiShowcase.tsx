@@ -216,7 +216,7 @@ export function OfficeBiShowcase({ autoPlay }: { autoPlay?: boolean } = {}): Rea
         }
       });
     };
-  }, [attach, playing, bundleUrl, selected.id, selected.file, runNonce]);
+  }, [attach, handleRef, playing, bundleUrl, selected.id, selected.file, runNonce]);
 
   useEffect(() => {
     if (!playing || typeof MutationObserver === 'undefined') return;
@@ -225,7 +225,7 @@ export function OfficeBiShowcase({ autoPlay }: { autoPlay?: boolean } = {}): Rea
     });
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => obs.disconnect();
-  }, [playing]);
+  }, [handleRef, playing]);
 
   useEffect(() => {
     if (!expanded || typeof window === 'undefined') return;

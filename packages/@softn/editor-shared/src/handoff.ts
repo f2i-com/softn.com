@@ -62,7 +62,7 @@ export interface PrepareHandoffOptions {
   bases: HandoffBases;
   /** A desktop build keeps files on the device: export instead of staging. */
   desktop?: boolean;
-  stage?: typeof stageBundleHandoff;
+  stage?: (bytes: Uint8Array, name: string, from: HandoffSource, to: HandoffDestination) => ReturnType<typeof stageBundleHandoff>;
   sameOrigin?: (target: string) => boolean;
 }
 
