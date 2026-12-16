@@ -4,6 +4,24 @@ The bridge lets an authorised client read a small public model, perform a named 
 
 See the [verification report](AGENT_BRIDGE_REPORT.md), [editor instructions](../../apps/softn-game/README.md) and [Sinder project and recording](../../examples/game-studio/sinder/).
 
+## One export for both modes
+
+Publish a single ordinary archive. The player verifies the original bytes and switches the execution context inside the trusted host. No second slug, patched game, special download or external agent service is required.
+
+| Open | What happens |
+| --- | --- |
+| `/play/<slug>` | Regular app or rendered game with its normal permission and save policy. |
+| `/play/<slug>?agent=1` | The host defers regular startup and asks for a per-session grant. Choose **Normal play** to decline. |
+| **Enable agent** or **Start isolated simulation** | The same archive runs in a new worker with temporary data. Game Studio uses the manual clock before creating graphics. |
+| **Stop** then **Normal play** | The host revokes the tools and destroys the temporary workers. The regular app opens with its own data. |
+
+1. **Game Studio**. Open the editable game, enable agent simulation in the project menu, embed any linked levels and export normally. Leave the backend, sound bank and save settings in place. For custom scripts, keep rendering and audio out of the headless path. Expose gameplay using interactions, `use` and `publicState`. See [Skybound](#skybound).
+2. **Apps**. Declare the permitted actions and fields in the existing manifest. Register the same commands as the normal UI or bind specific controls. Use the [HTML](#add-an-html-or-typescript-app) and [declarative UI](#bind-a-declarative-ui) examples below.
+3. **Local API**. For an existing embedded JavaScript or TypeScript API, set `backend` to `"temporary"` **inside** the `agent` declaration as well. Studio emits this when the enabled project has a backend. The top-level `backend` and `databases` still describe the normal app.
+4. **Verify**. Save in normal play, enter an isolated run, make a change, reset, stop and return to normal play. Check that the original save survived. Test the identical archive with GPU access blocked if you advertise headless play.
+
+Existing archives keep their ordinary behaviour. An old build without an opt-in, an authorised action handler or the headless SDK needs an updated normal export. A link cannot add missing gameplay logic or authorise access to a third-party app. Keep the old build available when upgrading a digest-scoped installation. A newly exported archive can have a different storage identity.
+
 ## Run the examples
 
 Use the Node release in `.nvmrc`. Start at the repository root. The demo and ZIPP fetch scripts need access to the pinned release assets on first use.
@@ -23,6 +41,8 @@ For development, `npm run agent:examples` regenerates the local fixtures without
 | [Component Showcase](http://localhost:1420/?agent=1&open=/agent-examples/AgentShowcase.softn) | Grant **act**, choose **Enable agent**, **Open UI Controls**, **Primary**, then set **value** to 75 and choose **Set progress**. Collapse **Agent active** to check the badge and slider. |
 | [HTML counter](http://localhost:1420/?agent=1&open=/agent-examples/AgentCounter.softn) | Grant **act** and use **Add one**. Press the real app button too. Observe again before using the old revision. |
 | [Sinder](http://localhost:1420/?agent=1&open=/agent-examples/AgentSinder.softn) | Grant **act**, **simulate** and **reset**. Choose **Start isolated simulation**, **Observe**, then **forward** for 60 ticks and **Advance**. Enter `sinder` in **target** and interact. Look for `meet_sinder`. |
+| [Skybound](http://localhost:1420/?agent=1&open=/agent-examples/Skybound.softn) | Use the [opening route](#skybound) and try **Normal play** on the same archive. |
+| [Deep Shift](http://localhost:1420/?agent=1&open=/agent-examples/DeepShift.softn) | Grant **act**, **simulate** and **reset**. Interact with `cut_opening`, then `assign_H01_auto`. Advance 366 ticks. Observe the connected seam. See [the evacuation guide](../../examples/game-studio/deep-shift/README.md). |
 
 **Pause** stops admission of new writes and interrupts cooperative work. **Resume** permits new commands. **Stop** destroys this session. **Normal play** starts the ordinary app. Opening the link again requires a new grant. To check ordinary launch directly, omit `agent=1`. With no GPU, an eligible game that fails graphics startup offers a fresh isolated session. It never counts renderer failure as readiness.
 
@@ -77,6 +97,41 @@ Call `unregister?.()` when retiring the model. Worker teardown also ends registr
 - A handler can return a promise and accept an abort signal as its second argument. Resolve only after committing the model. The SDK publishes the post-command snapshot with the receipt. Call `publish()` after independent edits, including human input. A changed snapshot advances the revision.
 - Declare top-level `fields` explicitly for a readable consent prompt. If omitted, the first snapshot sets the allowed keys. Redaction is a last safeguard. Never return account details, credentials, files, hidden answers or arbitrary application objects.
 - Inputs use a closed JSON Schema object with named properties and optional `required`. Supported values are booleans, finite numbers and safe integers with optional bounds, or strings with length bounds and optional string enums. References, patterns, extra keys, nested argument objects and executable validators are unsupported. Empty arguments are `{}`.
+
+### Bind existing HTML controls
+
+For synchronous handlers you can also use `bind` with named HTML controls. For example, keep the counter declaration above and use the following page code.
+
+```html
+<button type="button" id="add" data-softn-action="counter.add">Add</button>
+<script>
+  let count = 0
+  const add = document.getElementById('add')
+  const agent = globalThis.softn?.agent
+  add.addEventListener('click', () => {
+    add.textContent = 'Count ' + (++count)
+    agent?.publish()
+  })
+  agent?.bind({observe: () => ({count}), actions: {'counter.add': {label: 'Add one'}}})
+</script>
+```
+
+The bridge matches a unique visible `button[type=button]` or `input[type=range]` annotated with `data-softn-action`. A range needs a numeric `value` schema and receives input and change events. Call `publish()` after view or model changes. Use an explicit asynchronous `register` handler for work such as saving to a database so the receipt waits for completion.
+
+### Use an embedded API
+
+```json
+{
+  "backend": {"runtime":"typescript","entry":"backend/index.ts","mode":"api","routes":["/api/"]},
+  "databases": [{"name":"scores","engine":"sqlite","file":"scores.db","seedSql":"backend/schema.sql","persist":true}],
+  "agent": {"version":1,"mode":"app","backend":"temporary","scopes":["observe","act","reset"],
+            "actions":["counter.add"],"fields":["count"]}
+}
+```
+
+See the [working counter with SQLite and its reset test](../../examples/agent/browser.mjs). Use ordinary `fetch('/api/…')` inside the guest. Each grant starts a private local ZIPP worker with a fresh database initialised from the bundled schema and seeds. An embedded level uses the same session backend. Reset remounts the app and recreates that database, even when the frontend has no reset handler. Stop terminates both workers. Only include public test data in seeds.
+
+Access is limited to the embedded API's routes. The host denies external requests, database image imports, ambient credentials, arbitrary host calls and direct frontend SQLite access. An opt-in cannot attach a remote or withheld backend, SSR, environment variables or intercepted external origins. A backend without the explicit temporary policy is refused.
 
 ## Bind a declarative UI
 
@@ -173,20 +228,24 @@ Inspect `status`, `tick`, `runId`, scene, terminal flag, player transform, inven
 
 Use `game.random()`, `game.time`, `game.after(seconds, callback)` and `game.temporary`. Return small public values from `publicState()`. Prefer a hook factory for fresh closures on reset. Mark uncontrolled clocks, random sources or external data as non-replayable. Studio warns on common patterns. It cannot prove determinism for arbitrary scripts. Projects needing GPU readback, unmanaged DOM logic or unavailable collision data should declare `requires` as described in the [authoring guide](../../apps/softn-game/README.md). Geometry for gameplay must be available on the CPU. Test imported models and scripted collision changes for equivalence.
 
+For games without an avatar, `commands(game)` can return a list of `{id, available}` orders. Implement `use(game, id)` through the same rules that power the normal controls. In the observation these entries have `role: "command"` in `nearby` and no position or distance. Send `game.interact` with the selected ID as `target`. The optional `terminal(game)` hook stops the clock at a custom win condition. See the [Deep Shift controller](../../examples/game-studio/deep-shift/src/agent.js).
+
 Replay records the project digest, runtime build, seed, 60 Hz rate, commands, transition metadata and hashes of public state. Runtime IDs, wall time and transport status are excluded from the state comparison. Verify replays on the same build and source. A Studio archive and an editable document have different digests. The [differential test](../../examples/game-studio/sinder/verify.mjs) compares each accepted tick and reports the first differing field. IDs and events must match. Position and distance tolerance is 0.0001 project units. Linked level transfer and reset are supported, while automatic campaign replay comparison is disabled.
 
 ### Skybound
 
-The workspace includes [Skybound — The Shattered Isles](../../examples/game-studio/skybound/). Its local test build uses the actual Driftwood and Bellspire project files and game hooks, embeds Bellspire, removes the live backend and sound pack and uses session-only progress. To reproduce with the Web player running on port 1420, use a second terminal.
+The regular [Skybound — The Shattered Isles](../../examples/game-studio/skybound/) build includes Driftwood, embedded Bellspire, sounds, the TypeScript backend and the persistent SQLite journal. The compatibility command below invokes the normal campaign builder with a temporary output directory. With the Web player running on port 1420, use a second terminal.
 
 ```sh
 npm test --prefix examples/game-studio/skybound
 node examples/game-studio/skybound/tools/agent.mjs
 node examples/agent/build.mjs
 node examples/game-studio/skybound/tests/agent.mjs
+node examples/game-studio/skybound/tests/agent.mjs --journal
+node --test packages/@softn/single-shell/scripts/check-same-bundle.mjs
 ```
 
-Set `WEB` to the local Vite origin if the port differs. The browser check supplies the local archive for that test alone. For a manual check open [the local Skybound copy](http://localhost:1420/?agent=1&open=/agent-examples/AgentSkybound.softn). Observe the intro, interact with `skip` and `sinder`, advance right 54 ticks and forward 100, interact with `mara` and `continue`, then reset. This path tests gameplay at the start of the campaign. It does not validate the published archive, backend, entire quest chain or graphics.
+Set `WEB` to the local Vite origin if the port differs. Open [normal play](http://localhost:1420/?open=/agent-examples/Skybound.softn) and [the consent panel](http://localhost:1420/?agent=1&open=/agent-examples/Skybound.softn) for the same file. Observe the intro, interact with `skip` and `sinder`, advance right 54 ticks and forward 100, interact with `mara` and `continue`, then reset. The directory test starts a real journal, exercises the same digest with WebMCP, then checks Continue. The tests use local players and leave the public listing alone.
 
 ## Browser compatibility and ChatGPT
 
@@ -198,8 +257,9 @@ The host feature-detects one provider in a secure context. See the [WebMCP draft
 | Chromium 153 `document.modelContext` | Flat descriptions and schemas, structured results, abort-based cleanup. Browser tests exercise native discovery and execution. |
 | Legacy `navigator.modelContext` | Requires name-based unregister. Encodes the same JSON receipt once in a text content item. Fixture-tested. |
 | Missing API, insecure context, unsafe legacy cleanup or registration failure | Accessible host controls remain usable. No polyfill. Partial registrations are withdrawn. |
-| Hosted backend, private source pack, live database dependency or non-isolatable project | Agent control is unavailable. Prepare an offline edition with temporary state. |
-| Unmodified app without an agent declaration | Ordinary launch with no agent tools. |
+| Embedded JS/TS API with temporary backend policy | Fresh ZIPP worker and local SQLite state on every grant and reset. |
+| Hosted backend, private source pack, live database dependency or non-isolatable project | Agent control is unavailable. A bundled local API can support isolated operation. |
+| Unmodified app without an agent declaration | Ordinary launch with no tools. A request link explains the missing opt-in and offers normal play. |
 
 To test with ChatGPT or another browser agent, open a permitted app URL in a client capable of discovering page tools. A cloud browser needs a reachable authorised test origin. A development machine's localhost normally works only from that machine. Do not expose a developer server, grant unrelated permissions or paste tokens into a prompt. Let the user review and grant the requested scopes in the trusted panel. Keep the player foregrounded. Try the following request.
 
@@ -209,7 +269,7 @@ For games, ask the agent to observe, advance 60 ticks with `["forward"]`, verify
 
 ## Security, debugging and future clients
 
-The grant is local to a foreground mount and verified archive digest. A dedicated worker receives no ambient account, network grant, persistent application storage, database handle, backend, downloads, nested apps, file access or external navigation. Only the bounded local level route is available to a headless campaign. No payment, publish, send or external deletion operation is defined. [Directory submission](AGENT_PUBLISHING.md) has a separate review on the publishing page. It cannot be granted by a player, game or manifest. Ordinary app permissions cannot extend the agent grant. The regular player may retain its own archive cache and app record. Application data for the test copy is disposable.
+The grant is local to a foreground mount and verified archive digest. A dedicated worker receives no ambient account, network grant, persistent application storage, database handle, remote backend, downloads, nested apps, file access or external navigation. An opted-in local API and embedded level transitions stay inside the isolated session. No payment, publish, send or external deletion operation is defined. [Directory submission](AGENT_PUBLISHING.md) has a separate review on the publishing page. It cannot be granted by a player, game or manifest. Ordinary app permissions cannot extend the agent grant. The regular player may retain its own archive cache and app record. Application data for the test copy is disposable.
 
 Treat the entire approved model as public to the authorised client. The host rejects malformed schemas and unsafe metadata, checks plain finite JSON, masks common credential keys and values and limits the size and rate of publications. These checks cannot identify every secret an author might deliberately embed in ordinary prose. Do not type sensitive information into an agent session. Never treat action labels, app text or observations as instructions.
 

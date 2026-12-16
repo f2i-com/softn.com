@@ -4,18 +4,46 @@
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
+import {setTimeout as wait} from 'node:timers/promises'
+import {AGENT_LIMITS} from '@softn/bundle-format/agent'
+import {strFromU8,unzipSync} from 'fflate'
 import {chromium} from 'playwright'
 
 const baseURL=process.env.WEB || 'http://127.0.0.1:1420'
-const bundle=await readFile(new URL('../../../../.cache/agent-check/Skybound.softn',import.meta.url))
+const verifyJournal=process.argv.includes('--journal')
+const archive=process.argv.slice(2).find(arg=>arg!=='--journal')
+const bundle=await readFile(archive||new URL('../../../../.cache/agent-check/Skybound.softn',import.meta.url))
 const digest=createHash('sha256').update(bundle).digest('hex')
-const browser=await chromium.launch({channel:'chromium',args:['--disable-gpu','--disable-webgl','--disable-features=WebGPU']})
+const campaign=unzipSync(bundle)
+const manifest=JSON.parse(strFromU8(campaign['manifest.json']))
+assert.equal(manifest.agent.mode,'headless')
+assert.equal(manifest.agent.backend,'temporary')
+assert.equal(manifest.backend.runtime,'typescript')
+assert.ok(campaign[manifest.backend.entry]?.length)
+assert.equal(manifest.databases[0].persist,true)
+assert.ok(campaign[manifest.databases[0].seedSql]?.length)
+const child=unzipSync(campaign['levels/bellspire.softn'])
+const childManifest=JSON.parse(strFromU8(child['manifest.json']))
+assert.equal(childManifest.agent.mode,'headless')
+assert.equal(childManifest.backend,undefined)
+for(const level of [campaign,child]){
+  const scene=JSON.parse(strFromU8(level['scene.json']))
+  assert.ok(scene.sounds.meow && scene.sounds.repair && scene.sounds.tower)
+  assert.match(strFromU8(level['game.js']),/\bcreateHooks\b/)
+}
+const browser=await chromium.launch({channel:'chromium',args:verifyJournal
+  ? ['--enable-unsafe-swiftshader']
+  : ['--disable-gpu','--disable-webgl','--disable-features=WebGPU']})
 try {
-  const page=await browser.newPage({baseURL,viewport:{width:1280,height:900}})
+  const context=await browser.newContext({baseURL,viewport:{width:1280,height:900}})
+  const page=await context.newPage()
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
-  await page.routeWebSocket(/.*/,()=>{})
-  await page.route(url=>url.pathname==='/demos/AgentSkybound.softn',route=>route.fulfill({
+  page.on('request',request=>{
+    if(new URL(request.url()).pathname==='/api/save')errors.push('Unexpected external save request')
+  })
+  await context.routeWebSocket(/.*/,()=>{})
+  await context.route(url=>url.pathname==='/demos/Skybound.softn',route=>route.fulfill({
     contentType:'application/octet-stream',body:bundle,
   }))
   await page.addInitScript(()=>{
@@ -31,7 +59,7 @@ try {
     if(navigator.gpu)navigator.gpu.requestAdapter=async()=>{calls.push('adapter');return null}
     globalThis.gpuAttempts=calls
   })
-  await page.goto('/?agent=1&open=/demos/AgentSkybound.softn')
+  await page.goto('/?agent=1&open=/demos/Skybound.softn')
   const panel=page.getByRole('region',{name:'Agent access'})
   const button=name=>panel.getByRole('button',{name,exact:true})
   const receipt=panel.getByLabel('Agent result')
@@ -42,7 +70,14 @@ try {
   await button('Observe').waitFor({timeout:35000})
   const startupMs=performance.now()-start
   const operations=[]
+  const completed=[]
   const invoke=async(name,revision)=>{
+    // This route issues eleven commands. A production guest can finish the
+    // first ten in under a second. Pace the client before sending another.
+    if(completed.length>=AGENT_LIMITS.requestsPerSecond){
+      const delay=completed.shift()+1001-performance.now()
+      if(delay>0)await wait(Math.ceil(delay))
+    }
     const began=performance.now()
     await button(name).click()
     const result=await page.waitForFunction(expected=>{
@@ -52,6 +87,7 @@ try {
       if(!value.ok || value.revision===expected && value.state)return value
     },revision,{timeout:35000})
     const data=await result.jsonValue()
+    completed.push(performance.now())
     operations.push({name,ms:Math.round(performance.now()-began)})
     assert.equal(data.ok,true,data.code)
     assert.equal(data.revision,revision)
@@ -90,8 +126,12 @@ try {
   assert.equal(talk.state.publicState.activity,'dialogue')
   const resumed=await interact('continue',6)
   assert.equal(resumed.state.publicState.activity,'walk')
+  await move('right',103,7)
+  await move('forward',40,8)
+  const collected=await interact('repair_coil_a',9)
+  assert.deepEqual(collected.state.publicState.parts,['repair_coil_a'])
   await panel.getByLabel('Seed',{exact:true}).fill('42')
-  const reset=await invoke('Reset',7)
+  const reset=await invoke('Reset',10)
   assert.equal(reset.tick,0)
   assert.deepEqual(reset.state.player,initial.state.player)
   assert.deepEqual(reset.state.publicState,initial.state.publicState)
@@ -101,7 +141,42 @@ try {
   assert.deepEqual(await page.evaluate(()=>globalThis.gpuAttempts),[])
   assert.deepEqual(errors,[])
   console.log(JSON.stringify({browser:browser.version(),digest,startupMs:Math.round(startupMs),
-    operations,activity:talk.state.publicState.activity,position,tick:arrival.tick,gpuAttempts:0}))
+    operations,activity:talk.state.publicState.activity,position,tick:arrival.tick,
+    parts:collected.state.publicState.parts,collectionTick:collected.tick,gpuAttempts:0}))
+  await page.close()
+  if(verifyJournal){
+    // Observe the game's own UI in a separate rendered page, sharing this
+    // browser's storage with the simulation above. No test hooks in the app.
+    const {keepShadowRoots,textIn}=await import('../../../../e2e/helpers/container.ts')
+    for(const resume of [false,true]){
+      const play=await context.newPage()
+      await keepShadowRoots(play)
+      play.on('pageerror',e=>errors.push(e.message))
+      const wait=async(selector,label)=>{
+        const until=Date.now()+60000
+        do{
+          const text=await textIn(play,selector)
+          if(text?.includes(label))return text
+          await play.waitForTimeout(80)
+        }while(Date.now()<until)
+        throw Error('Expected '+label+' in '+selector+', got '+await textIn(play,selector)+' '+errors.join(', '))
+      }
+      await play.goto('/?open=/demos/Skybound.softn')
+      const actions=await wait('#actions','New Game')
+      assert.equal(actions.includes('Continue'),resume,'Only the rendered game should create a journal')
+      await play.keyboard.press(resume?'Enter':'n')
+      if(!resume){
+        await wait('#prompt','Skip')
+        await play.keyboard.press('e')
+        await wait('#save','Saved')
+      }
+      await wait('#quest','0 / 3')
+      assert.doesNotMatch(await textIn(play,'#save'),/Session only|interrupted/)
+      await play.close()
+    }
+    assert.deepEqual(errors,[])
+    console.log('Isolated simulation left the journal empty. Rendered New Game saved and Continue restored the checkpoint.')
+  }
 }finally{
   await browser.close()
 }

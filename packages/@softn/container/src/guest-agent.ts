@@ -79,22 +79,47 @@ function __softnContainerAgent(message) {
       controls=Object.create(null);
     };
   }
+  // Resolve explicit annotations in the guest on every command. The trusted
+  // host independently checks the current patch for visibility and uniqueness.
+  function htmlControl(id) {
+    var nodes=g.document.querySelectorAll('[data-softn-action]'), el;
+    for (var i=0;i<nodes.length;i++) {
+      if (nodes[i].getAttribute('data-softn-action')!==id) continue;
+      if (el) return;
+      el=nodes[i];
+    }
+    if (!el || el.disabled || el.hidden || el.getAttribute('aria-disabled')==='true') return;
+    var tag=el.tagName.toLowerCase(), type=(el.getAttribute('type') || '').toLowerCase();
+    if (tag==='button' && type==='button') return {onClick:function(){el.click();}};
+    if (tag==='input' && type==='range') return {onChange:function(event){
+      el.value=String(event.value);
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+      el.dispatchEvent(new Event('change',{bubbles:true}));
+    }};
+  }
   function bind(r) {
-    if (binding || registration || !g.__softnUiRender) throw Error('Invalid .ui binding');
+    if (binding || registration) throw Error('Invalid agent binding');
+    var html=!g.__softnUiRender;
     binding={observe:r.observe, actions:Object.create(null)};
     Object.keys(r.actions).forEach(function(id) {
       var a=r.actions[id];
-      binding.actions[id]={label:a.label, inputSchema:a.inputSchema, canRun:a.canRun,
+      var lookup=function(){return html ? htmlControl(id) : binding.current[id];};
+      binding.actions[id]={label:a.label, inputSchema:a.inputSchema, disabledReason:a.disabledReason,
+        canRun:function(args) {
+          var p=lookup();
+          return !!p && (!html || !p.onChange || typeof args.value==='number') && (!a.canRun || a.canRun(args));
+        },
         enabled:function() {
-          var p=binding.current[id];
+          var p=lookup();
           return p && !p.disabled && !p.hidden && (!a.enabled || a.enabled()) &&
             (typeof p.onClick==='function' || typeof p.onChange==='function');
         },
         run:function(args) {
-          var p=binding.current[id];
+          var p=lookup();
           return p.onClick ? p.onClick() : p.onChange({target:{value:args.value},value:args.value});
         }};
     });
+    if (html) register(binding);
   }
   g.softn=g.softn || {};
   g.softn.agent=Object.freeze({mode:config.mode,digest:config.digest,seed:config.seed,run:config.run,

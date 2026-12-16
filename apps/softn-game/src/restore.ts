@@ -136,7 +136,11 @@ function restore(files: Reader): GameProject {
       project.nodes.sort((a,b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
     }
   }
-  if (project.agent && (!isGameAgent(manifest.agent) || agentBlocker(project))) delete project.agent;
+  const customBackend = manifest.backendRouting !== undefined || (manifest.backend &&
+    (manifest.backend.mode !== 'api' || manifest.backend.interceptOrigins?.length || Object.keys(manifest.backend.env ?? {}).length));
+  if (project.agent && (customBackend || !isGameAgent(manifest.agent, !!project.backend) || agentBlocker(project))) {
+    delete project.agent;
+  }
   return validateProject(project);
 }
 

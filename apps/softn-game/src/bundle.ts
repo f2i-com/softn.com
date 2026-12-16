@@ -3,7 +3,7 @@ import { archiveScene, gameBackendFiles, maxLevelBytes, maxTextureAssets, packed
   type GameProject, type LevelLink, type ShaderTexture } from '@softn/game';
 import { strToU8, zipSync } from 'fflate';
 import runtime, { agentRuntime } from 'virtual:game-runtime';
-import { agentBlocker, gameAgent, replayWarning } from './agentProject';
+import { agentForProject, replayWarning } from './agentProject';
 
 export const starterCode = `// Hooks run inside ZIPP. Press Play to try changes.
 export function start(game) {
@@ -153,10 +153,11 @@ function packTextureAssets(scene: GameProject, assets: Record<string, string>) {
 
 export function gameFiles(project: GameProject, breakpoints?: string[], options?: BundleOptions) {
   const { code = starterCode, language = 'js', assets, scene } = archiveScene(project);
-  const agent=project.agent && !agentBlocker(project) ? gameAgent : undefined;
+  const agent=agentForProject(project);
   const sdk=agent ? agentRuntime() : runtime;
-  // Scripts in imported levels can differ from those of the home project.
-  const replayable=agent ? !replayWarning(code) && !project.levels?.length : undefined;
+  // archiveScene strips the backend and linked levels. Keep the SDK's
+  // replay safeguards even when the script doesn't call fetch directly.
+  const replayable=agent ? !project.backend && !project.levels?.length && !replayWarning(code) : undefined;
   if (options?.packTextures !== false) packTextureAssets(scene, assets);
   const backend = gameBackendFiles(project.backend);
   // Preserve only the authoring data archiveScene strips. The runtime still

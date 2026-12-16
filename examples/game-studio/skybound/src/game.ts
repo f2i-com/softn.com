@@ -21,8 +21,8 @@ export function start(game:Game){
 }
 export function update(_game:Game,dt:number){play.tick(dt)}
 
-/** The opt-in local export starts the same journey with a fresh session-only
- * journal. All input comes from the game's controller, including the Q hint. */
+/** The same campaign starts with a temporary journal only in a headless
+ * session. Rendered play retains its title screen, controls and saved game. */
 export function createHooks():GameHooks {
  let run:ReturnType<typeof journey>
  return {
@@ -57,7 +57,7 @@ function journey(g:Game,restart?:Progress,ui?:ReturnType<typeof interfaceFor>){
  let focus=''
  let previous=new Set<string>(),shot='',clock=0,alive=true,walk=0,catMode='idle'
  let retry=()=>{},recover=()=>{},afterSave=()=>{}
- const slot=saveSlot(g,standalone||g.headless||g.project.agent===true,(message,conflict)=>{
+ const slot=saveSlot(g,standalone,(message,conflict)=>{
    menu('failure','Journal unavailable',message,[[conflict?'l':'t',conflict?'L   Reload':'T   Retry'],['u','U   Session only']])
  })
  function menu(id:string,title='',body='',actions:string[][]=[],tag='Skybound'){

@@ -40,7 +40,13 @@ npm run dev:game
 
 Assign a player, then use **Gameplay → Interaction** on a scenery object to set its radius, objective ID, message and optional prerequisite. The player can press **E** in range. The agent sends `game.interact` with the same object's ID as `target`. Both use the game's interaction rules.
 
-In **Project menu → Agent simulation**, select **Enable agent simulation in exports**. This saves `"agent": true` in the editable project. The exporter generates the versioned manifest, fixed public fields and scopes, with a guest adapter in `sdk.js`. An unknown version or restricted manifest will not silently regain permissions on import. Build an offline, backend-free project with embedded levels for the preview.
+In **Project menu → Agent simulation**, select **Enable agent simulation in exports**. This saves `"agent": true` in the editable project. The exporter generates the versioned manifest, fixed public fields and scopes, with a guest adapter in `sdk.js`. Embed all levels before exporting. An external level disables agent support.
+
+One `.softn` file supports both ordinary play and an authorised simulation. Keep your sound clips, embedded levels and Game Studio JavaScript or TypeScript backend in the project. The **Backend** tab's local `/api/` routes work in both modes.
+
+- Regular play uses the usual persistent `game.db`.
+- For projects with a backend, the exporter adds `"backend": "temporary"` inside `manifest.agent`. The agent host starts an isolated backend with a fresh database seeded from `backend/schema.sql`. Reset starts over, and closing the session discards the data. Backend projects disable replay comparison.
+- Importing an older backend game without that declaration leaves agent simulation disabled. Review the script and enable it in **Agent simulation** before exporting again. Unknown and restricted declarations also remain disabled. Remote backends, server-rendered pages and extra backend environment variables are unsupported for simulation.
 
 Custom scripts can export the usual game hooks or create fresh closures for each run. For example, attach this code in the Script tab.
 
@@ -66,4 +72,4 @@ node --test apps/softn-game/scripts/check-agent-preview.mjs
 node apps/softn-game/scripts/build-agent-game.mjs
 ```
 
-The browser check starts an ephemeral local editor, forces graphics failure, exports and reopens Sinder, verifies interaction and replay, transfers to an embedded level and resets home. Expected WebGL errors come from the viewport and the deliberate normal Play attempt. The final command builds `.cache/agent-check/Sinder.softn` through the editor exporter. Pass a local project path and output `.softn` path to build another opted-in project.
+The browser check starts an ephemeral local editor, forces graphics failure, exports and reopens Sinder, verifies interaction and replay, checks that reset discards a TypeScript leaderboard entry, transfers to an embedded level and resets home. Expected WebGL errors come from the viewport and the deliberate normal Play attempt. The final command builds `.cache/agent-check/Sinder.softn` through the editor exporter. Pass a local project path and output `.softn` path to build another opted-in project.

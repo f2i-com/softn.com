@@ -163,9 +163,11 @@ export default function AgentPreview({ project, change, cancel }: {
           onChange={e => change({ agent: e.target.checked || undefined })}/>Enable agent simulation in exports</label>
         <p>The player still asks for permission. This local preview can read public state, interact, advance and reset.
           It runs without graphics or saved data. Closing it discards the session.</p>
+        {project.backend && <p>Agent sessions run the game backend with a fresh temporary database.
+          Regular play keeps its own saves. Replay comparison is unavailable with a backend.</p>}
         {blocker && <p className="issue">{blocker}</p>}
         {warning && <p>{warning}</p>}
-        {project.levels?.length ? <p>Replay comparison is unavailable for linked levels.</p> : null}
+        {!project.backend && project.levels?.length ? <p>Replay comparison is unavailable for linked levels.</p> : null}
         {!controller.current && <button className="play" disabled={!!blocker || !project.agent}
           onClick={start}>Start isolated simulation</button>}
         <p role="status">{progress}</p>

@@ -101,6 +101,44 @@ describe('the Sinder island project',()=>{
   });
 });
 
+describe('non-spatial orders',()=>{
+  it('accepts only available explicit orders and stops on a scripted objective without an avatar',async()=>{
+    const use=vi.fn(()=>true);
+    session=createGameSession(createProject(),{
+      commands:()=>[{id:'open_gate',available:true},{id:'ship',available:false}],
+      terminal:game=>game.runTick===3,
+      use,
+    },options);
+    await session.ready;
+    expect(session.observe().player).toBeNull();
+    expect(session.observe().nearby).toEqual([
+      {role:'command',id:'open_gate',available:true},{role:'command',id:'ship',available:false},
+    ]);
+    expect(session.game.interact()).toBe(false);
+    await expect(session.perform('game.interact',{target:'ship'})).rejects.toMatchObject({code:'NOT_AVAILABLE'});
+    await session.perform('game.interact',{target:'open_gate'});
+    expect(use).toHaveBeenCalledTimes(1);
+    expect(use).toHaveBeenCalledWith(session.game,'open_gate');
+    const batch=await session.advance(60);
+    expect(batch).toMatchObject({ticksApplied:3,state:{tick:3,terminal:true}});
+    expect(batch.state.nearby.every(c=>!c.available)).toBe(true);
+    expect(session.game.interact('open_gate')).toBe(false);
+    await expect(session.advance(1)).rejects.toMatchObject({code:'NOT_AVAILABLE'});
+  });
+
+  it('never overrides a spatial target or bypasses its distance check',async()=>{
+    const gate=makeNode('box','gate',{position:[10,0,0],interaction:{radius:1,objective:'open',message:'Open'}});
+    const use=vi.fn(()=>true);
+    session=createGameSession({...simple,nodes:[player,gate]},{
+      commands:()=>[{id:'gate',available:true}],use,
+    },options);
+    await session.ready;
+    expect(session.observe().nearby).toMatchObject([{id:'gate',distance:10,available:false}]);
+    await expect(session.perform('game.interact',{target:'gate'})).rejects.toMatchObject({code:'NOT_AVAILABLE'});
+    expect(use).not.toHaveBeenCalled();
+  });
+});
+
 describe('manual game clock',()=>{
   it('pumps deferred physics after an interaction restart and waits for the new script',async()=>{
     const walls=Array.from({length:32},(_,i)=>makeNode('box','wall'+i,{

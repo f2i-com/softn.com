@@ -156,6 +156,8 @@ npm run demo:container   # builds @softn/container + showcase and serves http://
 
 ## Agent Bridge and headless games
 
+Publish one ordinary `.softn` archive for people and agents. Open `/play/<slug>` for normal use or `/play/<slug>?agent=1` to request consent for a fresh session. Game Studio's agent export option supports a bundled JavaScript or TypeScript API and SQLite. [Set up a single export](docs/engineering/AGENT_BRIDGE.md#one-export-for-both-modes) for an existing project.
+
 An app can opt into a small public model and named actions. The player asks for permission and starts an isolated local copy with temporary data. The same controls are available through browser WebMCP tools and a keyboard-accessible panel. Game Studio can advance a seeded game without a canvas or GPU and replay the run.
 
 After `npm ci` and `npm run build:packages`, run `npm run e2e:install`, `npm run test:agent` and `npm run dev -w @softn/web`. Follow the [author and testing guide](docs/engineering/AGENT_BRIDGE.md) to open the real Component Showcase, the TypeScript counter and [Sinder on the Quay](examples/game-studio/sinder/). See [Game Studio](apps/softn-game/README.md) for export settings and the [verification report](docs/engineering/AGENT_BRIDGE_REPORT.md) for tested browsers and limitations.

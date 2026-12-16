@@ -48,6 +48,7 @@ export interface GameTarget {
   position:Vec3;
   available:boolean;
 }
+export type GameCommand = Pick<GameTarget,'id'|'available'>;
 export interface InteractionEvent {
   type:'interaction';
   target:string;
@@ -71,7 +72,11 @@ export interface GameHooks {
   interact?(game:Game, node:GameNode):void;
   /** Opt in additional targets from a custom controller's own rules. */
   interactions?(game:Game):GameTarget[];
+  /** Strategy games without a player may expose named, non-spatial orders. */
+  commands?(game:Game):GameCommand[];
   use?(game:Game,target:string):boolean;
+  /** End a manual run on a game-specific objective, even without pickups. */
+  terminal?(game:Game):boolean;
   /** Publish only approved game data, never the script store or game object. */
   publicState?(game:Game):Record<string,unknown>;
   win?(game: Game): void;
@@ -223,6 +228,7 @@ export class Game extends GameScene {
 
   get player() { return this.playerNode && this.objects.get(this.playerNode.id); }
   get won() { return this.pickups.length > 0 && this.score === this.pickups.length; }
+  get terminal() { return this.won || this.hooks.terminal?.(this) === true; }
   get disposed() { return this.ended; }
 
   /** Same eligibility for a keyboard press, an agent command and an observation. */
@@ -256,7 +262,24 @@ export class Game extends GameScene {
     return targets.sort((a,b)=>distance(a)-distance(b) || (a.id<b.id ? -1 : 1));
   }
 
+  commands():GameCommand[] {
+    if(this.playerNode || this.ended || this.pendingStart || this.traveling ||
+       !this.hooks.use || !this.hooks.commands)return [];
+    const result:GameCommand[]=[];
+    const ids=new Set(this.interactive.map(node=>node.id));
+    const active=!this.paused && !this.hooks.debugger?.blocked && !this.terminal;
+    for(const command of this.hooks.commands(this)) {
+      if(typeof command.id!=='string' || !/^[\w-]{1,80}$/.test(command.id) ||
+        ids.has(command.id) || result.length>=512)throw new Error('Invalid game command.');
+      ids.add(command.id);
+      result.push({id:command.id,available:active && command.available===true});
+    }
+    return result;
+  }
+
   interact(target?:string):boolean {
+    if(!this.playerNode)return !!target && this.commands().some(c=>c.id===target && c.available) &&
+      this.hooks.use?.(this,target)===true;
     const choice=this.interactions().find(t=>t.available && (target===undefined || target===t.id));
     if(!choice)return false;
     const node=this.interactive.find(n=>n.id===choice.id);

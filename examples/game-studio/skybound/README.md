@@ -46,20 +46,24 @@ npm run build
 
 The test command type-checks the game and runs the Node tests. Build uses esbuild for the hooks and handler, Studio’s real Vite virtual guest, validateProject and bundleGame. It exports Bellspire first, embeds its bytes under levels/bellspire.softn, verifies equality, writes both editable files and manifest.json, and generates dist/Skybound.softn, dist/Bellspire.softn and dist/Skybound-Source.zip. No Blender or remote assets are required. Optional audio regeneration uses `node tools/compose.mjs` and FFmpeg with libmp3lame before fresh authoring.
 
-### Run an isolated agent copy
+### Play and test the same campaign
 
-The local listing in [starters.json](../starters.json) identifies Skybound — The Shattered Isles. The editable inputs are `projects/Driftwood.game.json` and `projects/Bellspire.game.json`. From the repository root after `npm run build:packages`, run the following commands.
+The regular **Skybound.softn** export supports both rendered play and an authorised, isolated simulation. Both editable projects opt in with `agent: true`. The parent contains Bellspire, the sound banks and the local TypeScript ZIPP journal. Normal play uses the persistent journal. Keep your previous bundle if you have a save there. A player that identifies installations by bundle digest can give a rebuilt archive a fresh journal.
+
+The parent manifest declares `agent.mode` as `headless` and `agent.backend` as `temporary`. In a granted simulation, the game starts at a new journey, skips the title screen and keeps checkpoints in memory. Its `createHooks()` uses the same navigation, interactions, puzzles and flight rules as rendered play. It does not read or write the player's journal.
+
+For a local test build, run these commands from the repository root after `npm run build:packages`.
 
 ```sh
 node examples/game-studio/skybound/tools/agent.mjs
 node --test examples/game-studio/skybound/tests/agent.test.mjs
 ```
 
-The export uses Game Studio's serializer and rebuilds the hooks from `src/game.ts`. It embeds Bellspire and writes a local `.cache/agent-check/Skybound.softn` with the backend and audio bank omitted. Its journal is session-only. The original projects, published files and human save are untouched. The local script prints hashes for both sources and bundles.
+The compatibility command `tools/agent.mjs` uses the regular campaign assembler. It writes both archives, project copies and their build manifest under `.cache/agent-check/`. Pass a separate output directory as its first argument to keep builds apart. Your authoring files and `dist/` stay untouched.
 
-Launch the agent copy and approve observe, act, simulate and reset. The opening cinematic offers `game.interact` with target `skip`. Use `sinder` for the same hint as **Q**. A 54-tick right movement followed by 100 forward ticks reaches Mara at approximately [4.05, 2, 6.50]. Interact with `mara`, then `continue`. Moving right for 103 ticks then forward for 40 more reaches `repair_coil_a`. Interact to collect it. Observe `publicState.parts` and reset with seed 42.
+Open **Skybound.softn** in the player's agent mode. Grant observe, act, simulate and reset, then start the isolated simulation. The opening cinematic offers `game.interact` with target `skip`. Use `sinder` for the same hint as **Q**. A 54-tick right movement followed by 100 forward ticks reaches Mara at approximately [4.05, 2, 6.50]. Interact with `mara`, then `continue`. Moving right for 103 ticks then forward for 40 more reaches `repair_coil_a`. Interact to collect it. Observe `publicState.parts` and reset with seed 42.
 
-The Node tests exercise those gameplay rules and a separate Bellspire walk. To verify the player panel, start the local Web development server with `npm run dev -w @softn/web` on port 1420 or set `WEB` to its origin. Run `node examples/game-studio/skybound/tests/agent.mjs` after installing Playwright Chromium. This browser check follows the route through Mara's dialogue and reset. It does not establish compatibility for an unmodified published bundle, the journal backend, graphics fidelity, a full campaign or an external AI client.
+The Node tests also complete the round trip through Bellspire using the SDK's level callbacks. For a browser check, install Playwright Chromium and start SoftN Web with `npm run dev -w @softn/web` on port 1420 or set `WEB` to its origin. Run `node examples/game-studio/skybound/tests/agent.mjs` to drive the player panel through the first pickup and reset with GPU access disabled. Repeat with `--journal` to allow software rendering in a separate page of the same browser. This verifies that the isolated run leaves the human journal empty and that New Game saves and Continue works after reopening. Either check accepts an explicit path to the full archive. These are local browser tests and do not exercise an external AI client.
 
 ### Edit
 

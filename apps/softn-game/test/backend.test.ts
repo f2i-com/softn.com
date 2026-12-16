@@ -19,10 +19,13 @@ describe('Game Studio container backend', () => {
     expect(() => gameBackendFiles(draft.backend)).toThrow(/schema/);
   });
 
-  it.each(['js', 'ts'] as const)('runs the %s leaderboard on ZIPP and XDB SQLite', async language => {
+  it.each([['js', false], ['ts', false], ['js', true], ['ts', true]] as const)(
+    'runs the %s leaderboard on ZIPP and XDB SQLite with agent support %s', async (language, agent) => {
     const backend = createGameBackend(language);
-    const archive = await ContainerArchive.open(bundleGame({ ...createProject(), backend }));
+    const archive = await ContainerArchive.open(bundleGame({ ...createProject(), backend, agent }));
     const { manifest } = archive;
+    expect(manifest.databases?.[0].persist).toBe(true);
+    expect(manifest.raw?.agent).toEqual(agent ? expect.objectContaining({backend:'temporary'}) : undefined);
     expect(archive.resolveFrontendExistingPath('backend/index.' + language)).toBeNull();
     expect(archive.resolveFrontendExistingPath('backend/schema.sql')).toBeNull();
     expect(archive.readText('scene.json')).not.toContain('handleRequest');

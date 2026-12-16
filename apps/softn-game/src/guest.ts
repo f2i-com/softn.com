@@ -66,6 +66,8 @@ export function play(project: GameProject, module: GameScript, breakpoints?: str
       script.interact?.(game, node);
     },
     interactions: script.interactions,
+    commands: script.commands,
+    terminal: script.terminal,
     use: script.use,
     publicState: script.publicState,
     win(game) {

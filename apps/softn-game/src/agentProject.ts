@@ -8,17 +8,24 @@ export const gameAgent: AgentManifest = {
     'truncated', 'inventory', 'objectives', 'events', 'replayable', 'publicState'],
 };
 
-// The editor only emits this fixed profile. An imported or edited manifest
-// with fewer permissions must never be silently expanded on re-export.
-export function isGameAgent(value: unknown) {
+// Keep the normal game's backend and persistent database in the archive.
+// Only the isolated mount can start a fresh instance for agent commands.
+export function agentForProject(project: GameProject): AgentManifest | undefined {
+  if (!project.agent || agentBlocker(project)) return;
+  return project.backend ? { ...gameAgent, backend: 'temporary' } : gameAgent;
+}
+
+// An imported or edited manifest with fewer permissions must never be
+// silently expanded on re-export, including access to a local backend.
+export function isGameAgent(value: unknown, hasBackend: boolean) {
   const { agent } = inspectAgent(value);
   const matches = (a: string[], b: string[]) => a.length === b.length && a.every(item => b.includes(item));
-  return agent?.mode === 'headless' && matches(agent.scopes, gameAgent.scopes) &&
+  return agent?.mode === 'headless' && agent.backend === (hasBackend ? 'temporary' : undefined) &&
+    matches(agent.scopes, gameAgent.scopes) &&
     matches(agent.actions, gameAgent.actions) && matches(agent.fields ?? [], gameAgent.fields!);
 }
 
 export function agentBlocker(project: GameProject) {
-  if (project.backend) return 'Use a local project without a backend for isolated simulation.';
   if (project.levels?.some(link => link.url)) return 'Embed every linked level to simulate without network access.';
 }
 

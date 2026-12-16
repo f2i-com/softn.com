@@ -10,6 +10,7 @@
  */
 
 import { agentChannels } from './agent-channel';
+import { agentBackendRoute, assertAgentBackend } from './agent-backend';
 import { inspectDeclaration, type Capability } from '@softn/bundle-format/capabilities';
 import { MAX_ZIP_INPUT_BYTES, openBundleArchive, sha256Hex, validateBundleBytes } from '@softn/bundle-format';
 import { base64ToBytes, bytesToBase64, ContainerArchive, VIRTUAL_ORIGIN } from './archive';
@@ -693,7 +694,9 @@ function tellNeighbours(base: string, self: (key: string) => void, keys: readonl
 }
 
 /** The keys the app's localStorage holds in the page's, as they are named there. */
-function persistedStorageKeys(base: string, storage: Storage | undefined = browserStorage()): string[] {
+// An undefined store belongs to a temporary mount. Clearing it must not
+// enumerate keys in the embedding page's own storage.
+function persistedStorageKeys(base: string, storage: Storage | undefined): string[] {
   const keys: string[] = [];
   if (!storage) return keys;
   try {
@@ -949,6 +952,8 @@ export async function mountSoftNContainer(
   if (agent) {
     try {
       agent.open(archive.manifest, archive.digest);
+      assertAgentBackend(archive);
+      if (options.backendTransport || options.backendUrl || options.databaseSeeds || options.isolation !== 'worker') throw new Error('DENIED');
     } catch (error) {
       archive.dispose();
       throw error;
@@ -1631,7 +1636,7 @@ export async function mountSoftNContainer(
   let threeHostPromise: Promise<SplitRealmSceneHost | null> | null = null;
   // An app nested in another keeps nothing between visits: what it stores lasts as long as
   // the page does (nestedLimits).
-  const persistStorage = options.persistStorage !== false && !nested;
+  const persistStorage = !agent && options.persistStorage !== false && !nested;
   const storage = persistStorage ? options.storage ?? browserStorage() : undefined;
   let cachedPersistedBytes: number | null = null;
   // What another tab keeps for the same app, told to its Worker as it happens: each tab reads
@@ -2255,7 +2260,8 @@ export async function mountSoftNContainer(
     (options.isolation !== 'inline' && typeof Worker === 'function');
 
   // Build effective SQLite database configs (manifest + auto-discovered + host-provided JSON seed overrides)
-  const effectiveDatabases: DatabaseConfig[] = (archive.manifest.databases ?? []).map((d) => ({ ...d }));
+  const effectiveDatabases: DatabaseConfig[] = (archive.manifest.databases ?? []).map((d) =>
+    agent ? { ...d, persist: false } : { ...d });
   if (options.databaseSeeds) {
     for (const [dbName, seedJson] of Object.entries(options.databaseSeeds)) {
       const existing = effectiveDatabases.find((d) => d.name === dbName || d.file === dbName);
@@ -2303,6 +2309,9 @@ export async function mountSoftNContainer(
           }
         : { enabled: true, mode: 'api' as const, routes: ['/api/', '/ws'], interceptOrigins: [] }
       : undefined);
+
+  // In an isolated run an external URL is never an alias for a local route.
+  if (agent && backendRouting) backendRouting.interceptOrigins = [];
 
   const resolveXdbSource = async (): Promise<ZippEngineSource | undefined> => {
     if (options.xdbWasm) {
@@ -2555,7 +2564,8 @@ export async function mountSoftNContainer(
           appId,
           storagePrefix: storageBase,
           persistStorage,
-          storage: options.storage,
+          storage: agent ? undefined : options.storage,
+          seedOnly: !!agent,
           backend: archive.manifest.backend,
           databases: effectiveDatabases,
           textFiles: backendVfs.textFiles,
@@ -2577,11 +2587,9 @@ export async function mountSoftNContainer(
           onStatus: emitStatus,
         });
         backendTransport = localBackendTransport;
-        // SSR apps need the backend ready to render the initial HTML document; API-only apps
-        // boot the backend in parallel with the frontend worker (`fetch()` awaits `this.ready`,
-        // and `mountSoftNContainer` awaits `localBackendTransport.ready` after `mountPage` so
-        // startup failures are reported once without unhandled rejections).
-        if (archive.manifest.ssrEntry || archive.manifest.backend?.mode === 'ssr') {
+        // SSR needs the first document. An isolated session also waits for its fresh
+        // database before the guest can report readiness. Otherwise boot in parallel.
+        if (agent || archive.manifest.ssrEntry || archive.manifest.backend?.mode === 'ssr') {
           await backendTransport.ready;
           if (disposed || !owns()) {
             cleanupBootFailure();
@@ -3649,7 +3657,7 @@ export async function mountSoftNContainer(
         onNavigate: (href) => {
           void navigateTo(href, true).catch((err) => options.onError?.(err instanceof Error ? err : new Error(String(err))));
         },
-        onFormSubmit: backendTransport
+        onFormSubmit: backendTransport && !agent
           ? (req) => {
               void submitForm(req).catch((err) => options.onError?.(err instanceof Error ? err : new Error(String(err))));
             }
@@ -4048,8 +4056,12 @@ export async function mountSoftNContainer(
             break;
 
           case 'host-request': {
-            // No ambient backend, credentials, device, database or host effects.
-            if (agent && !(msg.kind === 'apps.op' && msg.payload?.op === 'studio_level' && agent.mode === 'headless')) {
+            // The only extra channel for an app is fetch to its own disposable
+            // backend. Never proxy host RPC, SQLite, sockets or network requests.
+            if (agent &&
+                !(msg.kind === 'apps.op' && msg.payload?.op === 'studio_level' && agent.mode === 'headless') &&
+                !(msg.kind === 'backend.fetch' && localBackendTransport?.kind === 'local-worker' &&
+                  backendTransport === localBackendTransport && agentBackendRoute(backendRouting, msg.payload?.path))) {
               currentTransport?.post({ type: 'host-reply', requestId: msg.requestId, ok: false, error: 'DENIED' });
               break;
             }
@@ -5640,7 +5652,7 @@ export async function mountSoftNContainer(
     appId,
     shadowRoot: pageRoot,
     frameRoot: shadowRoot,
-    backendTransport,
+    backendTransport: agent ? undefined : backendTransport,
     async navigate(path: string, navOptions?: { pushHistory?: boolean }) {
       await navigateTo(path, navOptions?.pushHistory ?? true, true);
     },
@@ -5648,21 +5660,21 @@ export async function mountSoftNContainer(
       return archive.listVirtualDirectory(dirPath);
     },
     async seedDatabase(dbName: string, seedJson: string | Record<string, unknown>): Promise<Record<string, unknown>> {
-      if (!localBackendTransport) {
+      if (agent || !localBackendTransport) {
         throw new Error('Cannot seed database: no local SQLite engine is running in this container');
       }
       return localBackendTransport.seedDatabase(dbName, seedJson);
     },
     async exportDatabase(dbName: string): Promise<Uint8Array | null> {
-      if (!localBackendTransport) return null;
+      if (agent || !localBackendTransport) return null;
       return localBackendTransport.exportDatabase(dbName);
     },
     async flushDatabase(dbName?: string): Promise<SqlitePersistenceStatus | null> {
-      if (!localBackendTransport) return null;
+      if (agent || !localBackendTransport) return null;
       return localBackendTransport.flushAndAck(dbName ? { dbKey: dbName } : undefined);
     },
     getDatabaseStatus(dbName?: string): SqlitePersistenceStatus | Record<string, SqlitePersistenceStatus> | null {
-      if (!localBackendTransport) return {};
+      if (agent || !localBackendTransport) return {};
       return localBackendTransport.getPersistenceStatus(dbName);
     },
     setGrantedCapabilities: setGranted,

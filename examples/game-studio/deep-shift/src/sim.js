@@ -1,4 +1,4 @@
-import { PAD, MACHINES, ORE, scenario, interior } from './scenario.js'
+import { PAD, MACHINES, ORE, START, scenario, interior } from './scenario.js'
 import { dispatch, home, closesRoad, NESW, route } from './routes.js'
 export { quietReady, route } from './routes.js'
 
@@ -160,6 +160,12 @@ function stroke(s, cells) {
     code: error ? error.code : 'ok',
     reason: error ? 'Skipped · ' + error.reason : '',
   }
+}
+
+export function cutPlan(s, name) {
+  return START.concat(name === 'opening' ? [] : s.map[name]).filter(
+    (i) => !s.roads[i] && !s.cuts.includes(i),
+  )
 }
 
 export function preview(s, type, payload = {}) {

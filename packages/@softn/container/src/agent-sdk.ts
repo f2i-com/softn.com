@@ -28,6 +28,7 @@ export interface GuestAgent {
   readonly seed?: number;
   readonly run: number;
   register(registration: GuestRegistration): () => void;
+  /** Bind existing .ui agentAction handlers or HTML data-softn-action buttons and ranges. */
   bind(registration: Pick<GuestRegistration, 'observe'> & {actions: Record<string, Omit<GuestAction, 'run'>>}): void;
   publish(): void;
   fail(code: string, feature?: string): void;

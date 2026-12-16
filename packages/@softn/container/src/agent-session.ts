@@ -201,9 +201,9 @@ export function createAgentSession(options: AgentSessionOptions): AgentSession {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const stopped = new Promise<never>((_, reject) => {
       interrupt = () => reject(new Error('Agent execution stopped'));
-      // Headless reset creates a new isolated worker and must prepare physics
-      // and the script session again, under the same bound as initial setup.
-      const deadline = op === 'reset' && mode === 'headless' ? limits.setupMs : limits.deadlineMs;
+      // A remount must prepare the game and/or initialise a fresh database.
+      const remount = op === 'reset' && (mode === 'headless' || options.agent.backend === 'temporary');
+      const deadline = remount ? limits.setupMs : limits.deadlineMs;
       timer = setTimeout(() => { interrupt?.(); abort(); }, deadline);
     });
     try {

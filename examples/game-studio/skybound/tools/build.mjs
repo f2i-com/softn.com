@@ -3,15 +3,16 @@ import {build} from 'esbuild'
 import {unzipSync} from 'fflate'
 import {createHash} from 'node:crypto'
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs'
+import {join,relative,resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {root,dist,studio} from './studio.mjs'
 import {soundBank} from './sound.mjs'
 import {skyboundBackend} from './backend.mjs'
 import {names,parts} from '../src/rules.ts'
 import {height} from '../src/ground.ts'
-const grey=process.argv.includes('--grey')
-const generate=grey||process.argv.includes('--author')
-const projectDir=grey?dist+'grey/':root+'projects/'
-mkdirSync(projectDir,{recursive:true})
+const direct=process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)
+const grey=direct&&process.argv.includes('--grey')
+const generate=grey||direct&&process.argv.includes('--author')
 const checksum=bytes=>createHash('sha256').update(bytes).digest('hex')
 const home={player:[0,14],sinder:[1,13],airship:[0,0],washer:[0,12],
  mara:[4,5],tavi:[-16,0],oren:[-4,2],repair_coil_a:[12,3],repair_coil_b:[34,-20],repair_patch:[-22,-10],
@@ -54,18 +55,27 @@ async function author(bell){
  }
  return scene
 }
-const script=await build({entryPoints:[root+'src/game.ts'],bundle:true,format:'esm',target:'es2020',write:false,
-  define:{GREY:String(grey)},legalComments:'none',absWorkingDir:root})
-const code=script.outputFiles[0].text
-if(code.length>100000)throw Error('Hook size '+code.length)
-const manifest={}
-await studio(async({bundleGame,embeddedLevel})=>{
+// Supplying an output directory rebuilds the same archives from the edited
+// scenes, with all generated files (including project copies) kept there.
+export async function buildCampaign(output){
+ if(output!==undefined&&(!output||!relative(root,output)))throw Error('Choose a separate output directory')
+ const out=output?resolve(output):dist
+ const projectDir=grey?dist+'grey/':root+'projects/'
+ const projectOut=output?join(out,'projects'):projectDir
+ mkdirSync(projectOut,{recursive:true})
+ const script=await build({entryPoints:[root+'src/game.ts'],bundle:true,format:'esm',target:'es2020',write:false,
+   define:{GREY:String(grey)},legalComments:'none',absWorkingDir:root})
+ const code=script.outputFiles[0].text
+ if(code.length>100000)throw Error('Hook size '+code.length)
+ const manifest={}
+ await studio(async({bundleGame,embeddedLevel})=>{
  let linked
  for(const bell of [true,false]){
-   const file=projectDir+(bell?'Bellspire':'Driftwood')+'.game.json'
-   const scene=generate?await author(bell):JSON.parse(readFileSync(file))
+   const file=(bell?'Bellspire':'Driftwood')+'.game.json'
+   const scene=generate?await author(bell):JSON.parse(readFileSync(join(projectDir,file)))
    scene.code=code
    scene.language='js'
+   scene.agent=true
    if(!bell){
      scene.backend=skyboundBackend()
      scene.levels=[embeddedLevel('bellspire',linked)]
@@ -93,6 +103,10 @@ await studio(async({bundleGame,embeddedLevel})=>{
    const project=validateProject(scene)
    const bytes=bundleGame(project)
    const files=unzipSync(bytes)
+   const declaration=JSON.parse(new TextDecoder().decode(files['manifest.json']))
+   if(declaration.agent?.mode!=='headless')fail('Missing isolated simulation opt-in')
+   if(!bell&&declaration.agent.backend!=='temporary')fail('Missing isolated journal policy')
+   if(!bell&&(!files[declaration.backend?.entry]||!files[declaration.databases?.[0]?.seedSql]))fail('Missing campaign journal')
    if(!bell&&checksum(files['levels/bellspire.softn'])!==checksum(linked))fail('Child mismatch')
    const packed=JSON.parse(new TextDecoder().decode(files['scene.json']))
    const residents=[...packed.nodes]
@@ -108,11 +122,13 @@ await studio(async({bundleGame,embeddedLevel})=>{
    }
    if(bell)linked=bytes
    if(files['scene.json'].length>16*1024*1024)fail('Scene too large')
-   const archive=dist+(grey?'Grey-':'')+label+'.softn'
+   const archive=join(out,(grey?'Grey-':'')+label+'.softn')
    writeFileSync(archive,bytes)
-   writeFileSync(file,JSON.stringify(project,null,2)+'\n')
+   writeFileSync(join(projectOut,file),JSON.stringify(project,null,2)+'\n')
    manifest[label]={bytes:bytes.length,sha256:checksum(bytes),nodes:project.nodes.length,script:code.length}
  }
-})
-console.log(manifest)
-writeFileSync((grey?dist:root)+'manifest.json',JSON.stringify(manifest,null,2)+'\n')
+ })
+ writeFileSync(join(output||grey?out:root,'manifest.json'),JSON.stringify(manifest,null,2)+'\n')
+ return manifest
+}
+if(direct)console.log(await buildCampaign())

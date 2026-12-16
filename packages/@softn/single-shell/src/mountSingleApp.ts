@@ -755,8 +755,8 @@ export function mountApplication(
     if (new URL(app.config.bundle, location.href).origin !== location.origin) return normal(root);
     manifest = JSON.parse((app.textFiles.get('manifest.json') ?? '{}').replace(/^\uFEFF/, ''));
   } catch { return normal(root); }
-  if (manifest?.agent === undefined) return normal(root);
   const requested = new URLSearchParams(location.search).get('agent') === '1';
+  if (!manifest || (!requested && manifest.agent === undefined)) return normal(root);
   let disposed = false, release: (() => void) | undefined;
   void import('./agentPanel').then(({ mountAgentPanel }) => {
     if (disposed) return;

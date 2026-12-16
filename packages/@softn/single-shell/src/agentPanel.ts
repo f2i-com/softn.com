@@ -108,7 +108,8 @@ export function mountAgentPanel(root: HTMLElement, offer: Offer) {
   shell.append(panel, stage);
   root.replaceChildren(shell);
   if (!agent || offer.requiresBackend) {
-    if (offer.requiresBackend) status.textContent = 'Agent access is unavailable for a hosted backend.';
+    status.textContent = offer.requiresBackend ? 'Agent access is unavailable for a hosted backend.' :
+      reason ?? 'This version has not enabled agent access. Ask the publisher to enable it in the regular app or game export.';
     if (!offer.requested) return offer.normal(stage);
     document.getElementById('softn-ssr-view')?.remove();
     let dispose: (() => void) | undefined;
@@ -193,7 +194,8 @@ export function mountAgentPanel(root: HTMLElement, offer: Offer) {
     normal.hidden = !!regular;
     const author = offer.manifest.author;
     const note = el('p', (typeof author === 'string' ? author.slice(0,128) + ' · ' : '') +
-      'A fresh copy with temporary storage. No accounts or external writes. Stop discards progress.');
+      'A fresh copy with temporary storage. No accounts or external writes. Stop discards progress.' +
+      (profile.backend ? ' The bundled API runs locally with a new database. Your saves stay separate.' : ''));
     const fields = el('p', 'Public fields · ' + (profile.fields?.join(', ') ?? 'Initial public snapshot') +
       ' · Actions · ' + (profile.actions.join(', ') || 'None'));
     const choices = profile.scopes.map(scope => {

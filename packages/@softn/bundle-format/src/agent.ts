@@ -30,6 +30,8 @@ export interface AgentManifest {
   /** Top-level public state fields. Defaults to the initial publication's keys. */
   fields?: string[];
   mode?: 'app' | 'headless';
+  /** Start the archive's own JS/TS API with a fresh, disposable database. */
+  backend?: 'temporary';
 }
 
 /** The supported subset of JSON Schema deliberately excludes references, regexes and code. */
@@ -178,7 +180,8 @@ export function inspectAgent(value: unknown): { agent?: AgentManifest; reason?: 
     const v: unknown = JSON.parse(agentJson(value));
     check(record(v));
     if (v.version !== 1) return { reason: 'Unsupported manifest.agent version. Agent access is disabled.' };
-    check(closed(v, ['version', 'scopes', 'actions', 'fields', 'mode']));
+    check(closed(v, ['version', 'scopes', 'actions', 'fields', 'mode', 'backend']));
+    check(v.backend === undefined || v.backend === 'temporary');
     check(unique(v.scopes, scopes.length) && v.scopes.includes('observe') &&
       v.scopes.every(s => scopes.includes(s as AgentScope)));
     check(unique(v.actions, AGENT_LIMITS.actions) && v.actions.every(id));

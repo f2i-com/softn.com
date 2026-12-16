@@ -29,7 +29,7 @@ export async function simulate(agent: GuestAgent, project: GameProject, script: 
             inputSchema: { type: 'object', additionalProperties: false, required: ['target'],
               properties: { target: { type: 'string', minLength: 1, maxLength: 80 } } },
             enabled: () => !state.terminal && state.nearby.some(entity => entity.available),
-            disabledReason: 'No available target in range.',
+            disabledReason: 'No available target.',
             canRun: args => state.nearby.some(entity => entity.available && entity.id === args.target),
             async run(args) {
               state = (await session.perform('game.interact', args)).state;

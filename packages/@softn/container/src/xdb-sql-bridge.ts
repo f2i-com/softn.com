@@ -81,6 +81,9 @@ export interface XdbPersistMeta {
 
 export interface XdbSqlManagerOptions {
   bindings: LoadedXdbBindings;
+  /** No persisted or bundled images and no snapshots sent to the host.
+   * SQL/JSON seeds and migrations still run on fresh, named databases. */
+  seedOnly?: boolean;
   /** Declared databases from `manifest.json` or auto-discovered from the archive. */
   databases?: readonly DatabaseConfig[];
   /** Bundled archive text files (for `.sql` / `.json` seed files). */
@@ -816,6 +819,7 @@ const MAX_OPEN_HANDLES = 64;
 
 export class XdbSqlManager {
   private readonly bindings: LoadedXdbBindings;
+  private readonly seedOnly: boolean;
   private readonly databases: readonly DatabaseConfig[];
   private readonly textFiles: Readonly<Record<string, string>>;
   private readonly binaryFiles: Readonly<Record<string, Uint8Array>>;
@@ -850,11 +854,12 @@ export class XdbSqlManager {
 
   constructor(options: XdbSqlManagerOptions) {
     this.bindings = options.bindings;
+    this.seedOnly = options.seedOnly === true;
     this.databases = options.databases ?? [];
     this.textFiles = options.textFiles ?? {};
     this.binaryFiles = options.binaryFiles ?? {};
-    this.initialPersistedDbs = options.initialPersistedDbs ?? {};
-    this.initialPersistedMeta = options.initialPersistedMeta ?? {};
+    this.initialPersistedDbs = this.seedOnly ? {} : options.initialPersistedDbs ?? {};
+    this.initialPersistedMeta = this.seedOnly ? {} : options.initialPersistedMeta ?? {};
     this.maxSteps = options.maxStepsPerConnection ?? DEFAULT_MAX_STEPS_PER_CONN;
     this.maxMemory = options.maxMemoryBytes ?? BigInt(128 * 1024 * 1024);
     this.maxPageReads = options.maxPageReads ?? DEFAULT_MAX_PAGE_READS;
@@ -871,7 +876,7 @@ export class XdbSqlManager {
         ? Math.min(Math.floor(options.maxImportBytes), PLATFORM_MAX_IMPORT_BYTES)
         : DEFAULT_MAX_IMPORT_BYTES;
     this.onPersist = options.onPersist;
-    this.onRemove = options.onRemove;
+    this.onRemove = this.seedOnly ? undefined : options.onRemove;
   }
 
   private findConfigForKey(dbKey: string): DatabaseConfig | undefined {
@@ -901,6 +906,7 @@ export class XdbSqlManager {
   }
 
   private findArchiveBytes(path: string): Uint8Array | null {
+    if (this.seedOnly) return null;
     const clean = path.replace(/\\/g, '/').replace(/^\/+/, '');
     if (Object.hasOwn(this.binaryFiles, clean) && this.binaryFiles[clean]) return this.binaryFiles[clean];
     if (Object.hasOwn(this.textFiles, clean) && this.textFiles[clean] !== undefined) {
@@ -1388,6 +1394,7 @@ export class XdbSqlManager {
     options?: { readOnly?: boolean; temporary?: boolean; workspaceId?: string }
   ): { id: number; readOnly: boolean; temporary: boolean; byteLength: number; workspaceId?: string } | SqlErrorResult {
     if (this.disposed) return { error: 'SQLite manager is disposed', code: 21, unique: false };
+    if (this.seedOnly) return { error: 'Database image imports are disabled', code: 23, unique: false };
     try {
       if (!(bytes instanceof Uint8Array)) {
         return { error: 'importBytes requires a Uint8Array SQLite database image', code: 21, unique: false };
@@ -2172,6 +2179,7 @@ export class XdbSqlManager {
   /** Flush all dirty persistent databases that are not mid-transaction, returning snapshots. */
   flushDirty(onlyDbKey?: string): Array<{ dbKey: string; bytes: Uint8Array; meta: XdbPersistMeta }> {
     const flushed: Array<{ dbKey: string; bytes: Uint8Array; meta: XdbPersistMeta }> = [];
+    if (this.seedOnly) return flushed;
     for (const managed of this.byKey.values()) {
       if (onlyDbKey && managed.key !== onlyDbKey) continue;
       if (managed.dirty && managed.persistent && !managed.conn.in_transaction()) {

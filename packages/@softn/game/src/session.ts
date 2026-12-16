@@ -1,4 +1,4 @@
-import { startGameDriver, type Game, type GameHooks, type GameTarget, type InteractionEvent } from './game';
+import { startGameDriver, type Game, type GameHooks, type GameTarget, type GameCommand, type InteractionEvent } from './game';
 import { type GameProject, type Vec3 } from './project';
 import { sha256 } from '../../bundle-format/src/sha256';
 
@@ -31,7 +31,7 @@ export interface GameObservation {
   player:{id:string;position:Vec3;rotation:Vec3}|null;
   inventory:string[];
   objectives:string[];
-  nearby:(GameTarget & {distance:number;role:'npc'|'solid'|'pickup'})[];
+  nearby:((GameTarget & {distance:number;role:'npc'|'solid'|'pickup'}) | (GameCommand & {role:'command'}))[];
   truncated:boolean;
   events:InteractionEvent[];
   publicState?:Record<string,unknown>;
@@ -96,15 +96,17 @@ export function gameStateHash(state:GameObservation) {
 
 function gameSnapshot(game:Game,status:GameStatus,runId:number,replayable:boolean):GameObservation {
   const player=game.player;
-  const nearby:GameObservation['nearby']=[];
+  const nearby:(GameTarget & {distance:number;role:'npc'|'solid'|'pickup'})[]=[];
   function add(t:GameTarget,role:'npc'|'solid'|'pickup') {
     if(!player)return;
     const [x,y,z]=t.position;
     nearby.push({...t,role,distance:Math.hypot(x-player.position.x,y-player.position.y,z-player.position.z)});
   }
   const prepared=status!=='preparing' && status!=='failed' && status!=='disposed';
+  const terminal=prepared ? game.terminal : game.won;
+  const active=status!=='paused' && status!=='loading' && !terminal;
   if(prepared) {
-    for(const t of game.interactions())add({...t,available:t.available && status!=='paused' && status!=='loading' && !game.won},'npc');
+    for(const t of game.interactions())add({...t,available:t.available && active},'npc');
     for(const node of [...game.pickups,...game.solids]) {
       const object=game.objects.get(node.id);
       if(object?.visible)add({id:node.id,position:object.position.toArray(),available:false},
@@ -112,12 +114,14 @@ function gameSnapshot(game:Game,status:GameStatus,runId:number,replayable:boolea
     }
   }
   nearby.sort((a,b)=>a.distance-b.distance || (a.id<b.id ? -1 : 1));
+  const targets:GameObservation['nearby']=nearby;
+  if(prepared && !player)for(const c of game.commands())targets.push({id:c.id,role:'command',available:c.available && active});
   const state:GameObservation={
-    status,runId,scene:game.levelId,tick:game.runTick,terminal:game.won,score:game.totalScore,
+    status,runId,scene:game.levelId,tick:game.runTick,terminal,score:game.totalScore,
     player:player && prepared ? {id:game.playerId,position:player.position.toArray(),
       rotation:[player.rotation.x,player.rotation.y,player.rotation.z]} : null,
     inventory:[...game.inventory].sort(),objectives:[...game.objectives].sort(),
-    nearby:nearby.slice(0,64),truncated:nearby.length>64,events:game.events.map(e=>({...e})),replayable,
+    nearby:targets.slice(0,64),truncated:targets.length>64,events:game.events.map(e=>({...e})),replayable,
   };
   if(prepared && game.hooks.publicState)state.publicState=game.hooks.publicState(game);
   return state;
@@ -238,7 +242,7 @@ export function createGameSession(project:GameProject, hooks:GameHooks|(()=>Game
     if(advancing)throw sessionFault('BUSY');
     const game=driver.game;
     if(!manual || status()!=='ready' || !interaction && game.paused)throw sessionFault('NOT_READY');
-    if(game.won)throw sessionFault('NOT_AVAILABLE');
+    if(game.terminal)throw sessionFault('NOT_AVAILABLE');
     return game;
   }
   function record(input:ReplayInput,state:GameObservation) {
@@ -266,11 +270,11 @@ export function createGameSession(project:GameProject, hooks:GameHooks|(()=>Game
         if(held.includes('jump'))game.jump();
       }
       for(let n=0;n<ticks;n++) {
-        if(signal?.aborted || interrupted || game.paused || status()!=='advancing' || game.runId!==run || game.won)break;
+        if(signal?.aborted || interrupted || game.paused || status()!=='advancing' || game.runId!==run || game.terminal)break;
         if(!game.stepFixed())break;
         if(n===0 && held.includes('jump'))game.setKey(' ',false);
         options.onTick?.(observe());
-        if(game.disposed || game.loadingLevel || game.won || game.runId!==run)break;
+        if(game.disposed || game.loadingLevel || game.terminal || game.runId!==run)break;
         if((n+1)%30===0 && n+1<ticks)await yieldGameTurn();
       }
       await finishBatch(game,run);

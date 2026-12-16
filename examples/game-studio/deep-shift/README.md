@@ -48,6 +48,19 @@ You can queue orders while paused. Resume to apply them in order. On short displ
 
 One private local XDB slot autosaves every 30 shift seconds, at victory and on **Save & Exit**. Wait for Resume to appear before closing. Reopen the same file in the same SoftN Web origin and browser profile. In Studio, stop and reopen the existing draft. Importing a new copy gives it fresh test storage. Exports contain the game and schema, never the current shift. If storage fails, play can continue and the menu offers **Retry save**. Damaged or incompatible saves are protected.
 
+## Operate the mine without graphics
+
+The same project and export support a fresh **Echo Basin** shift in the isolated agent runtime. In Game Studio open **Project menu → Agent simulation → Start isolated simulation**. On a supporting player, grant observation, interaction, simulation and reset for the local session. The agent cannot load or modify a player's saved mine. The headless shift starts directly in the mine and waits for commands.
+
+Check `state.publicState` for the current hint, ore, trucks, queues, power and lift totals. This management game has no walking avatar. Select an available `role: "command"` entry in `state.nearby` and send its ID as the `target` of `game.interact`. In Studio use the corresponding **Interact with** button. Orders take effect on the next 100 ms shift tick. A new observation lists any pending orders.
+
+1. Issue `cut_opening` and `assign_H01_auto`. Advance 366 game ticks at 1× for a 6.1 second opening cut.
+2. Issue `speed_4` and advance 300 ticks. The first plate is now in stock. Issue `ship` to send it to the lift.
+3. Issue `cut_quiet` and `standby_on`. Advance in batches of up to 600 game ticks until `terminal` is true. The final batch stops when 60 plates have shipped and the lift has held 20 spare kW for 15 seconds.
+4. Reset to start over. Try `cut_short`, `buy_H02` and `assign_H02_B` once the purchase clears. Compare disturbance and production.
+
+The controller supports the named routes, truck assignments, purchases, a generator site, shipment controls and the standard speeds. Freehand placement, saved shifts and camera controls use regular Play. Agent orders use the same simulation checks and shift clock as the HUD. See [the controller](src/agent.js) and [the browser test](tests/agent.mjs).
+
 ## Edit and rebuild
 
 Run from `examples/game-studio/deep-shift` inside the SoftN checkout.
@@ -55,6 +68,7 @@ Run from `examples/game-studio/deep-shift` inside the SoftN checkout.
 ```sh
 npm run build
 npm test
+node tests/agent.mjs
 node tests/roundtrip.mjs
 node tests/play.mjs web
 node tests/persistence.mjs
@@ -62,7 +76,7 @@ node tests/mobile-layout.mjs
 node tests/mobile.mjs
 ```
 
-The last five commands require the two hosts above and Playwright Chromium. See [the verification report](REPORT.md) for full test commands, measurements and remaining limits.
+The agent check launches a local Studio server and Chromium with graphics disabled. The last five commands require the two hosts above and Playwright Chromium. See [the verification report](REPORT.md) for full test commands, measurements and remaining limits.
 
 - `npm run build` refreshes the bundled hooks and XDB backend from `src/` and `backend/`, retains the saved scene, validates it and calls the checkout’s Studio exporter. Save Studio scene edits to `DeepShift.game.json` before building. Make lasting script and backend changes in the readable source files.
 - `npm run author` **regenerates the entire scene**, including original glTF meshes, preview and WAV sounds from `tools/`. Back up hand edits first. The runtime binds to stable IDs. The map and road positions are governed by `src/scenario.js`.

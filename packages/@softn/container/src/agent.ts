@@ -75,8 +75,17 @@ export async function mountAgent(host: HTMLElement, bytes: Uint8Array | ArrayBuf
       mode: 'app', digest: '', seed, stop, nextRun: () => { lastLocalRun = undefined; return ++runId; },
       open(manifest, hash) {
         const declaration = inspectAgent(manifest.raw?.agent).agent;
+        const backend = manifest.backend;
+        // A previously refused backend must never start as an accidental
+        // consequence of a runtime update. Require a second, explicit opt-in.
+        const temporary = declaration?.backend === 'temporary';
+        const local = backend && manifest.raw?.backend &&
+          (backend.runtime === 'javascript' || backend.runtime === 'typescript') &&
+          (backend.mode ?? 'api') === 'api' && !backend.interceptOrigins?.length &&
+          !Object.keys(backend.env ?? {}).length;
         if (!declaration || !hash || (pinned && pinned !== hash) || manifest.mode === 'extension' ||
-            manifest.backend || manifest.backendRouting || manifest.ssrEntry || manifest.databases?.length) {
+            manifest.backendRouting || manifest.raw?.backendRouting || manifest.ssrEntry ||
+            (temporary ? !local : !!(backend || manifest.raw?.backend || manifest.databases?.length))) {
           setupError = 'DENIED';
           throw Error(setupError);
         }
@@ -118,7 +127,7 @@ export async function mountAgent(host: HTMLElement, bytes: Uint8Array | ArrayBuf
           if (first && value.status && value.status !== 'ready') return;
           bound = report.bound === true;
           simulate = channel.mode === 'headless' && report.simulate === true;
-          reset = report.reset === true;
+          reset = agent.backend === 'temporary' || report.reset === true;
           latest = value;
           send = post;
           if (first) {
@@ -144,6 +153,9 @@ export async function mountAgent(host: HTMLElement, bytes: Uint8Array | ArrayBuf
         mountSoftNContainer(host, mount).then(mounted => {
           if (life.signal.aborted || run !== generation) mounted.dispose();
           else handle = mounted;
+        }, error => {
+          if (error instanceof Error && error.message === 'DENIED') setupError = 'DENIED';
+          throw error;
         }), registration,
       ]);
       if (life.signal.aborted) throw Error('REVOKED');
@@ -164,7 +176,9 @@ export async function mountAgent(host: HTMLElement, bytes: Uint8Array | ArrayBuf
         if (abort.aborted || !send || !handle) throw new AgentRejection('CANCELLED');
         if (bound && command.action && !visible(handle.shadowRoot, command.action)) throw new AgentRejection('NOT_AVAILABLE');
         // Fresh module scope, timers, script globals, level router, and temporary storage.
-        if (operation === 'reset' && agent.mode === 'headless') return boot(command.seed);
+        if (operation === 'reset' && (agent.mode === 'headless' || agent.backend === 'temporary')) {
+          return boot(command.seed);
+        }
         const id = ++seq;
         const post = send;
         const cancel = () => {

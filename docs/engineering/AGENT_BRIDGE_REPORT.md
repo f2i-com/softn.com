@@ -1,5 +1,28 @@
 # Agent Bridge verification report
 
+## Single-archive update
+
+The working tree based on `dc55e733` now uses the **regular campaign** for both modes. The original offline-only Skybound result below is historical. See [the current setup guide](AGENT_BRIDGE.md#one-export-for-both-modes). All checks in this update used local players. No changes were made to the directory or existing public downloads.
+
+| Verification on Windows, Node 24.19.0 and Chromium 153.0.8010.12 | Result |
+| --- | --- |
+| Container, Web, single-shell, single, bundle-format, game and Game Studio Vitest suites | 730 + 513 + 84 + 13 + 92 + 575 + 347 = 2,354 passed, 0 failed |
+| Skybound and Deep Shift Node tests | 32 and 50 passed, 0 failed |
+| `npm run test:agent` | 70 focused Vitest checks from the suites above plus 25 browser, SDK and benchmark checks including subtests, 0 failed |
+| `npm run test:game-mobile` | 7 passed, 0 failed, emulated touch and graphics loss |
+| `npm run lint`, `npm run typecheck`, `npm run docs:validate` | Passed |
+| Container and game package builds, production builds of Web, single and Game Studio | Passed with existing large-chunk warnings |
+
+**Skybound**. The 6,383,398-byte archive had SHA-256 `60a48c65ec87bf12fcd906714b0c7510978bbe782a184666e89616fceea87994`. The local directory player saved a normal game, opened the same URL with `?agent=1`, reported no tools before consent and six after approval, then executed native WebMCP calls against that digest. After the isolated session advanced, reset and stopped, **Continue** restored the normal checkpoint. No second archive was fetched when switching back.
+
+The production Web player with graphics disabled started in 1,657 ms, advanced 54 and 100 ticks in 70 and 85 ms and reset in 727 ms in one run. The route visited Sinder, opened Mara's dialogue and picked up the first repair coil at tick 297 with zero GPU attempts. The test client now respects the ten-requests-per-second limit after a fast run returned `BUSY` on command eleven. The full two-island route and ending were exercised using the Node game session. Full campaign traversal in the browser and migration of saves from an older digest were not verified.
+
+**Deep Shift**. The 1,255,828-byte archive had SHA-256 `34b1d163c7670a83466dab75ed0724f852d3f74dbbb2caa826dcff97e22e9b8c`. Native browser tools placed orders and advanced the simulation with graphics disabled. In Studio, the same export shipped 60 plates, held power for 15 shift seconds, completed evacuation after 8,274 manual ticks and reset. The normal rendered title and audio controls were also exercised. Chromium logged a playback cancellation when muting while a sound was starting.
+
+**Isolation**. Browser checks used the real local TypeScript backend, SQLite, the HTML bindings and Chromium's native tool registry. Container integration tests also used real ZIPP and XDB with simulated Worker messaging. Coverage includes a human save under the same identity, duplicate commands, backend lifetime through embedded level changes, failed setup, stop, reset, refusal of database images and blocked external requests. No live ChatGPT or physical phone test was performed.
+
+## Original implementation
+
 Local runs on 16 December 2026 used the working tree based on `7633b0c66eaee3774ab9254d225f9e58e92fd313` on `dev`. This is a record of a checkout with local edits, including the pre-existing Skybound sources. No release, deployment, live app change or external agent connection was made. See the [author guide and launch instructions](AGENT_BRIDGE.md).
 
 ## Environment and baseline

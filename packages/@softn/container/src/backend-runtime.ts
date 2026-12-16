@@ -47,6 +47,7 @@ export type HostToBackendMsg =
       appId: string;
       backend?: BackendConfig;
       databases?: DatabaseConfig[];
+      seedOnly?: boolean;
       textFiles: Record<string, string>;
       binaryFiles: Record<string, Uint8Array>;
       initialPersistedDbs?: Record<string, Uint8Array>;
@@ -834,6 +835,7 @@ export class BackendWorkerSession {
       });
       this.sqlManager = new XdbSqlManager({
         bindings: xdbBindings,
+        seedOnly: msg.seedOnly,
         databases: msg.databases,
         textFiles: this.textFiles,
         binaryFiles: this.binaryFiles,

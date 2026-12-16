@@ -20,7 +20,7 @@ export * from './lightingShader';
 export { createGrove } from './grove';
 export * from './scene';
 export type { StageLight } from './lighting';
-export { Game, mountGame, type GameHooks, type FrameTiming, type GameTarget, type InteractionEvent } from './game';
+export { Game, mountGame, type GameHooks, type FrameTiming, type GameTarget, type GameCommand, type InteractionEvent } from './game';
 export * from './session';
 export * from './graph';
 export * from './terrain';

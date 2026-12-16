@@ -40,21 +40,22 @@ files['logic/main.logic'] = strToU8(strFromU8(files['logic/main.logic']) + `
   }
 `);
 function save(name, bytes) {
-  const url = new URL('Agent' + name + '.softn', output);
+  const url = new URL(name + '.softn', output);
   writeFileSync(url, bytes);
   console.log(fileURLToPath(url));
 }
-save('Showcase', zipSync(files, {level:6, mtime:new Date(2025,0,1)}));
+save('AgentShowcase', zipSync(files, {level:6, mtime:new Date(2025,0,1)}));
 const counter = {
   engine:2, name:'Local counter', version:'1.0.0', main:'index.html',
   agent:{version:1, scopes:['observe','act'], fields:['count'], actions:['counter.add']},
 };
-save('Counter',zipSync({
+save('AgentCounter',zipSync({
   'manifest.json':strToU8(JSON.stringify(counter)),
   'index.html':strToU8('<button id="counter">Count 0</button><script type="module" src="./counter.ts"></script>'),
   'counter.ts':readFileSync(new URL('./counter.ts', import.meta.url)),
 }, {mtime:new Date(2025,0,1)}));
-for (const name of ['Sinder','Skybound']) {
+// Skybound uses the full campaign through both links. No modified agent edition.
+for (const name of ['Sinder','Skybound','DeepShift']) {
   const file = new URL('../../.cache/agent-check/' + name + '.softn', import.meta.url);
-  if (existsSync(file)) save(name, readFileSync(file));
+  if (existsSync(file)) save(name === 'Sinder' ? 'AgentSinder' : name, readFileSync(file));
 }

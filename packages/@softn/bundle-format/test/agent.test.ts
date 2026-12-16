@@ -21,12 +21,13 @@ const action: AgentAction = {
 
 describe('manifest.agent', () => {
   it('round trips the optional declaration through both packer forms', async () => {
-    for (const input of [{ agent: declaration }, { manifest: { agent: declaration } }]) {
+    for (const input of [{ agent: declaration }, { manifest: { agent: declaration } },
+      { agent: { ...declaration, backend: 'temporary' as const } }]) {
       const bundle = await createBundle({ name: 'Example', ...input }).addText('index.html', '<body></body>').build();
       expect(validateBundleBytes(bundle.bytes).valid).toBe(true);
       const archive = openBundleArchive(bundle.bytes);
       const parsed = JSON.parse(new TextDecoder().decode(archive.read('manifest.json')!));
-      expect(inspectAgent(parsed.agent)).toEqual({ agent: declaration });
+      expect(inspectAgent(parsed.agent)).toEqual({ agent: input.agent ?? declaration });
       archive.release();
     }
     expect(inspectAgent(undefined)).toEqual({});
@@ -44,6 +45,7 @@ describe('manifest.agent', () => {
   it('fails closed for malformed scopes, duplicate IDs and ambient capability claims', () => {
     for (const fields of [
       { scopes: ['publish'] }, { scopes: ['act'] }, { scopes: ['observe', 'observe'] }, { mode: 'global' },
+      { backend: true }, { backend: 'hosted' }, { backend: 'persistent' }, { backend: { mode: 'api' } },
       { actions: ['a', 'a'] }, { actions: ['constructor'] }, { actions: ['a()'] }, { fields: ['__proto__'] },
       { actions: Array.from({ length: 101 }, (_, i) => 'a' + i) }, { authorized: true }, { version: 0 },
     ]) {

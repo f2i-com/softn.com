@@ -40,14 +40,15 @@ async function invoke(page, name, args = {}) {
 async function open(t, name, options = {}) {
   const browser = options.fallback ? fallback : native;
   const page = await browser.newPage({viewport:{width:1450,height:1100},baseURL:server.resolvedUrls.local[0]});
+  const archive = '/agent-examples/' + (options.archive ?? 'Agent'+name+'.softn');
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
   if (options.transform) {
-    const bytes = unzipSync(await readFile(root+'public/agent-examples/Agent'+name+'.softn'));
+    const bytes = unzipSync(await readFile(root+'public'+archive));
     options.transform(bytes);
-    await page.route('**/agent-examples/Agent'+name+'.softn', route => route.fulfill({
+    await page.route('**'+archive, route => route.fulfill({
       body:Buffer.from(zipSync(bytes)),contentType:'application/octet-stream',
     }));
   }
@@ -55,7 +56,7 @@ async function open(t, name, options = {}) {
   const button = name => panel.getByRole('button',{name,exact:true});
   const receipt = async () => JSON.parse(await panel.getByLabel('Agent result').innerText());
   if (options.beforeLoad) await options.beforeLoad(page);
-  await page.goto('/?open=/agent-examples/Agent'+name+'.softn'+(options.play ? '' : '&agent=1'));
+  await page.goto('/?open='+archive+(options.play ? '' : '&agent=1'));
   await panel.waitFor();
   assert.deepEqual(await discovery(page), []);
   async function grant(scopes) {
@@ -165,6 +166,23 @@ test('exported Sinder moves exactly 60 ticks, waits, interacts, resets and repla
   assert.deepEqual(await discovery(page),[]);
 });
 
+test('the ordinary Deep Shift export accepts non-spatial orders without graphics or an avatar', async t => {
+  const {page,grant} = await open(t,'Deep Shift',{archive:'DeepShift.softn'});
+  await grant(['act','simulate','reset']);
+  const start = await invoke(page,'observe');
+  assert.equal(start.state.player,null);
+  assert.ok(start.state.nearby.some(target=>target.role==='command' && target.id==='cut_opening' && target.available));
+  const cut = await invoke(page,'perform',perform(start,'cut','game.interact',{target:'cut_opening'}));
+  const truck = await invoke(page,'perform',perform(cut,'truck','game.interact',{target:'assign_H01_auto'}));
+  assert.equal(truck.tick,0);
+  const advance = await invoke(page,'advance',{...envelope(truck,'run'),ticks:366,inputs:[]});
+  assert.equal(advance.ticksApplied,366);
+  assert.equal(advance.state.publicState.seams[0].connected,true);
+  const reset = await invoke(page,'reset',envelope(advance,'reset'));
+  assert.equal(reset.tick,0);
+  assert.deepEqual(reset.state.publicState,start.state.publicState);
+});
+
 test('renderer failure offers a fresh grant, never starts an agent automatically', async t => {
   const {page,grant,panel} = await open(t,'Sinder',{play:true});
   await panel.getByText(/Graphics startup failed/).waitFor();
@@ -189,7 +207,21 @@ test('TypeScript counter publishes human changes and stale mutations have no eff
   assert.equal((await invoke(page,'perform',perform(state,'add','counter.add'))).state.count,2);
 });
 
-test('unsupported versions and embedded backends never receive a grant', async t => {
+test('an agent link to an old archive explains the missing opt-in and defers ordinary play', async t => {
+  const {page,panel,button} = await open(t,'Counter',{transform(files) {
+    const m = JSON.parse(new TextDecoder().decode(files['manifest.json']));
+    delete m.agent;
+    files['manifest.json'] = strToU8(JSON.stringify(m));
+  }});
+  await panel.getByText(/has not enabled agent access/).waitFor();
+  assert.equal(await button('Enable agent').count(),0);
+  assert.deepEqual(await discovery(page),[]);
+  await button('Normal play').click();
+  await panel.waitFor({state:'detached'});
+  assert.deepEqual(await discovery(page),[]);
+});
+
+test('unsupported versions and backends without a temporary-session opt-in never receive a grant', async t => {
   function modify(field) {
     return files => {
       const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']));
@@ -207,6 +239,103 @@ test('unsupported versions and embedded backends never receive a grant', async t
   await blocked.button('Enable agent').click();
   await blocked.panel.getByText(/Access denied/).waitFor();
   assert.deepEqual(await discovery(blocked.page),[]);
+});
+
+test('an opted-in app uses its ordinary API on a new SQLite database for every grant and reset', async t => {
+  let external = 0;
+  const {page,grant,button} = await open(t,'Counter',{
+    beforeLoad: p => p.route('**/api/count', route => { external++; return route.abort(); }),
+    transform(files) {
+      const m = JSON.parse(new TextDecoder().decode(files['manifest.json']));
+      m.agent.backend = 'temporary';
+      m.agent.scopes.push('reset');
+      m.backend = {runtime:'typescript',entry:'backend/index.ts',mode:'api',routes:['/api/']};
+      m.databases = [{name:'scores', file:'scores.db', engine:'sqlite',persist:true,seedSql:'backend/schema.sql'}];
+      files['manifest.json'] = strToU8(JSON.stringify(m));
+      files['backend/schema.sql'] = strToU8('CREATE TABLE score (n INTEGER); INSERT INTO score VALUES (4);');
+      files['backend/index.ts'] = strToU8(`
+        function handleRequest(req: {method:string, path:string}) {
+          if (req.path !== '/api/count') return {status:404};
+          const db = sqlite.open('scores.db');
+          try {
+            if (req.method === 'POST') db.execute('UPDATE score SET n=n+1');
+            return { status:200, json:db.query('SELECT n FROM score').rows[0] };
+          } finally { db.close() }
+        }
+      `);
+      files['counter.ts'] = strToU8(`
+        const api = async (method:string) => (await (await fetch('/api/count',{method})).json()).n;
+        async function start(){
+          let count = await api('GET');
+          const button = document.getElementById('counter');
+          button.textContent = 'Count ' + count;
+          const add = async () => {
+            count = await api('POST');
+            button.textContent = 'Count ' + count;
+            softn.agent?.publish();
+          };
+          button.onclick = add;
+          softn.agent?.register({observe:()=>({count}),actions:{'counter.add':{label:'Add one',run:add}}});
+        }
+        start();
+      `);
+    },
+  });
+  await grant(['act','reset']);
+  const first = await invoke(page,'observe');
+  assert.equal(first.state.count,4);
+  const add = perform(first,'add','counter.add');
+  const after = await invoke(page,'perform',add);
+  assert.equal(after.state.count,5);
+  assert.deepEqual(await invoke(page,'perform',add),after);
+  const restarted = await invoke(page,'reset',envelope(after,'reset'));
+  assert.equal(restarted.state.count,4);
+  assert.equal(restarted.revision,2);
+  assert.equal((await invoke(page,'perform',perform(restarted,'again','counter.add'))).state.count,5);
+  await button('Stop').click();
+  assert.deepEqual(await discovery(page),[]);
+  await grant([]);
+  const fresh = await invoke(page,'observe');
+  assert.notEqual(fresh.mount,first.mount);
+  assert.equal(fresh.state.count,4);
+  assert.equal(external,0);
+});
+
+test('HTML binding uses only the declared, visible button and range handlers', async t => {
+  const { page,grant } = await open(t,'Counter',{transform(files) {
+    const m = JSON.parse(new TextDecoder().decode(files['manifest.json']));
+    m.agent.actions.push('set','hidden','duplicate','missing');
+    m.agent.fields.push('progress');
+    files['manifest.json'] = strToU8(JSON.stringify(m));
+    files['index.html'] = strToU8(`
+      <button type="button" id="add" data-softn-action="counter.add">Add</button>
+      <input id="progress" type="range" min="0" max="100" data-softn-action="set">
+      <div hidden><button type="button" data-softn-action="hidden">Hidden</button></div>
+      <button type="button" data-softn-action="duplicate">One</button>
+      <button type="button" data-softn-action="duplicate">Two</button>
+      <script type="module" src="./counter.ts"></script>`);
+    files['counter.ts'] = strToU8(`
+      let count=0, progress=0;
+      const add = document.getElementById('add');
+      add.addEventListener('click',()=>{ count++; add.disabled=true; });
+      document.getElementById('progress').addEventListener('input',e=>{ progress=Number(e.target.value) });
+      softn.agent.bind({observe:()=>({count,progress}), actions:{
+        'counter.add':{label:'Add'}, hidden:{label:'Hidden'},duplicate:{label:'Duplicate'},missing:{label:'Missing'},
+        set:{label:'Adjust',inputSchema:{type:'object',properties:{value:{type:'integer',minimum:0,maximum:100}},
+          required:['value'],additionalProperties:false}}
+      }});
+    `);
+  }});
+  await grant(['act']);
+  const start = await invoke(page,'observe');
+  for (const id of ['hidden','duplicate','missing']) {
+    assert.equal((await invoke(page,'perform',perform(start,id,id))).code,'NOT_AVAILABLE',id);
+  }
+  const one = await invoke(page,'perform',perform(start,'add','counter.add'));
+  assert.deepEqual(one.state,{count:1,progress:0});
+  assert.equal((await invoke(page,'perform',perform(one,'disabled','counter.add'))).code,'NOT_AVAILABLE');
+  const set = await invoke(page,'perform',perform(one,'slider','set',{value:75}));
+  assert.deepEqual(set.state,{count:1,progress:75});
 });
 
 test('a guest cannot inherit a network grant, persist data or publish a credential', async t => {

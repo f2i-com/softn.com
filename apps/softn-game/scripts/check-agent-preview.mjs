@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { chromium } from '@playwright/test';
+import { createGameBackend } from '@softn/game';
 import { createServer } from 'vite';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -24,12 +25,12 @@ test('Game Studio exports, reopens and replays Sinder in an isolated ZIPP worker
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const click = name => page.getByRole('button', { name, exact:true }).click();
-  const open = async file => {
+  const open = async (file, name = 'Sinder on the Quay') => {
     await click('Project menu');
     const chooser = page.waitForEvent('filechooser');
     await click('Open project');
     await (await chooser).setFiles(file);
-    await page.getByText('Sinder on the Quay', {exact:true}).first().waitFor();
+    await page.getByText(name, {exact:true}).first().waitFor();
   };
   async function save(button) {
     const pending = page.waitForEvent('download');
@@ -80,17 +81,59 @@ test('Game Studio exports, reopens and replays Sinder in an isolated ZIPP worker
   assert.equal(await dialog.locator('pre').count(), 0);
   await click('Close dialog');
 
-  await t.test('embedded level transfer stops the batch and restarts at home on reset', async () => {
-    const home = JSON.parse(await readFile(project, 'utf8'));
-    home.name = 'Departure';
-    home.levels = [{ id:'quay', name:'Quay', bundle:exported.buffer.toString('base64') }];
-    home.code = "export function update(game) { if (game.runTick === 4) game.travel('quay'); }";
+  let leaderboard;
+  await t.test('the same export can run its TypeScript leaderboard in a fresh database on each reset', async () => {
+    const game = JSON.parse(await readFile(project, 'utf8'));
+    game.name = 'Quay scores';
+    game.backend = createGameBackend('ts');
+    game.code = `let counts;
+      export async function start() {
+        const before = await (await fetch('/api/scores')).json();
+        const after = await (await fetch('/api/scores', {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({name:'Guest',score:17}),
+        })).json();
+        counts = {before:before.scores.length, after:after.scores.length, score:after.scores[0].score};
+      }
+      export function publicState() { return counts; }`;
+    await open({name:'Scores.game.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(game))}, game.name);
+    leaderboard = await save('Export');
     await click('Project menu');
-    const pending = page.waitForEvent('filechooser');
-    await click('Open project');
-    await (await pending).setFiles({ name:'Departure.game.json', mimeType:'application/json',
-      buffer:Buffer.from(JSON.stringify(home)) });
-    await page.getByText('Departure', {exact:true}).first().waitFor();
+    await click('New scene');
+    await open(leaderboard, game.name);
+    await click('Project menu');
+    await click('Agent simulation');
+    await dialog.getByText(/fresh temporary database/).waitFor();
+    await click('Start isolated simulation');
+    const first = await observation();
+    assert.deepEqual(first.publicState, {before:0, after:1, score:17});
+    assert.equal(first.replayable, false);
+    await click('Reset to seed 42');
+    await dialog.getByRole('status').filter({hasText:'reset'}).waitFor();
+    const reset = await observation();
+    assert.ok(reset.runId > first.runId);
+    assert.deepEqual(reset.publicState, first.publicState);
+    await click('Stop simulation');
+    await click('Close dialog');
+  });
+
+  async function transfer(level, withScores = false) {
+    const home = JSON.parse(await readFile(project, 'utf8'));
+    home.name = withScores ? 'Scored departure' : 'Departure';
+    home.levels = [{ id:'quay', name:'Quay', bundle:level.buffer.toString('base64') }];
+    home.code = "export function update(game) { if (game.runTick === 4) game.travel('quay'); }";
+    if (withScores) {
+      home.backend = createGameBackend('js');
+      home.code += `
+        export async function start() {
+          await fetch('/api/scores', {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({name:'Departure',score:2}),
+          });
+        }`;
+    }
+    await open({ name:'Departure.game.json', mimeType:'application/json',
+      buffer:Buffer.from(JSON.stringify(home)) }, home.name);
     await click('Project menu');
     await click('Agent simulation');
     await click('Start isolated simulation');
@@ -114,6 +157,15 @@ test('Game Studio exports, reopens and replays Sinder in an isolated ZIPP worker
     assert.equal((await observation()).scene, 'home');
     assert((await observation()).runId > arrival.runId);
     await click('Stop simulation');
+    await click('Close dialog');
+    return arrival;
+  }
+  await t.test('embedded level transfer stops the batch and restarts at home on reset', async () => {
+    await transfer(exported);
+  });
+  await t.test('an embedded level uses the root temporary database across a transfer', async () => {
+    const arrival = await transfer(leaderboard, true);
+    assert.deepEqual(arrival.publicState, {before:1, after:2, score:17});
   });
   assert.deepEqual(errors, []);
 });

@@ -2,7 +2,8 @@ import { effects } from './effects.js'
 import { audio } from './audio.js'
 import { createSlot } from './save.js'
 import { camera, X, Z, clamp } from './camera.js'
-import { create, queue, preview, advanceFrame, info, restore } from './sim.js'
+import { create, queue, preview, advanceFrame, info, restore, cutPlan } from './sim.js'
+import { agentShift } from './agent.js'
 import { START, PAD, MACHINES } from './scenario.js'
 import { hud, reached } from './hud.js'
 import { layout } from './layout.js'
@@ -18,6 +19,26 @@ export function start(game) {
 }
 export function update(game, dt) {
   session.frame(dt)
+}
+
+// The editor keeps the regular title screen, renderer, input and save slot.
+// A manual run starts a new shift without constructing those presentation layers.
+export function createHooks() {
+  let shift
+  return {
+    start(game) {
+      if (!game.headless) return start(game)
+      shift = agentShift(game)
+    },
+    update(game, dt) {
+      if (shift) shift.frame(dt)
+      else update(game, dt)
+    },
+    commands: () => shift?.commands() ?? [],
+    use: (_, id) => shift?.use(id) === true,
+    publicState: () => shift?.observe() ?? {},
+    terminal: () => shift?.won() === true,
+  }
 }
 
 function mine(g) {
@@ -436,9 +457,7 @@ function mine(g) {
       close()
       u.tool = u.tab = 'dig'
       u.planName = key
-      u.plan = START.concat(key === 'opening' ? [] : s.map[key]).filter(
-        (i) => !s.roads[i] && !s.cuts.includes(i),
-      )
+      u.plan = cutPlan(s, key)
       if (key === 'opening' && frameCells([PAD, ...START, s.map.a], 13)) return
       if (key !== 'opening' && viewport().compact) routesFrame()
       if (key === 'opening')

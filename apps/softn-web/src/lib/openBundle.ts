@@ -68,7 +68,7 @@ export interface OpenTab {
   /** The exact running bundle stays downloadable even when browser caching fails. */
   bundleData?: Uint8Array;
   /** Only a live player tab can present this declaration. Consent is per mount. */
-  agentOffer?: { declaration: unknown; publisher?: string; requested: boolean; prepareNormal?: () => Promise<void> };
+  agentOffer?: { declaration: unknown; publisher?: string; requested: boolean; hosted?: boolean; prepareNormal?: () => Promise<void> };
   /** The manifest's version, to tell two open tabs with one name apart. */
   version?: string;
   source: string; // empty string = skeleton tab (loading)
@@ -374,9 +374,9 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
           const parsedRaw = JSON.parse(rawText.replace(/^\uFEFF/, '')) as unknown;
           if (parsedRaw && typeof parsedRaw === 'object' && !Array.isArray(parsedRaw)) {
             rawObj = parsedRaw as Record<string, unknown>;
-            if (rawObj.agent !== undefined &&
-                (import.meta as {env?: Record<string, string>}).env?.VITE_SOFTN_AGENT !== '0' &&
-                typeof window !== 'undefined' && window.top === window) {
+            if ((import.meta as {env?: Record<string, string>}).env?.VITE_SOFTN_AGENT !== '0' &&
+                typeof window !== 'undefined' && window.top === window &&
+                (rawObj.agent !== undefined || new URLSearchParams(window.location.search).get('agent') === '1')) {
               agentOffer = {
                 declaration: rawObj.agent,
                 publisher: typeof rawObj.author === 'string' ? rawObj.author.slice(0, 128) : undefined,
@@ -554,9 +554,8 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
         }
       };
       // Opening an isolated copy must not seed the human player's database.
-      // Unsupported declarations still start normally, with their usual data.
-      if (!edited && agentOffer?.requested &&
-          (await import('@softn/bundle-format/agent')).inspectAgent(agentOffer.declaration).agent) {
+      // Unsupported links also wait for an explicit switch to ordinary play.
+      if (!edited && agentOffer?.requested) {
         let seeded: Promise<void> | undefined;
         agentOffer.prepareNormal = () => seeded ??= seedNormal().catch(error => {
           seeded = undefined;
@@ -762,7 +761,7 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
       backTo: request.backTo,
       appId: appOrigin,
       bundleData: data,
-      ...(agentOffer && !edited ? { agentOffer } : {}),
+      ...(agentOffer && !edited ? { agentOffer: { ...agentOffer, hosted: !!resolvedBackendUrl } } : {}),
       version: typeof manifest.version === 'string' ? manifest.version : undefined,
       source,
       icon: icon || undefined,

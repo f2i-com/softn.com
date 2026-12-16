@@ -57,10 +57,12 @@ function ActionForm({action, run, paused}: {action: AgentAction; run: (args: Rec
 }
 
 export default function AgentPlayer({name, digest, version, active, offer, bytes, normal, graphicsFailure, clearFailure}: Props) {
-  const {agent, reason} = useMemo(() => inspectAgent(offer.declaration), [offer]);
+  const {agent, reason} = useMemo(() => offer.hosted
+    ? {agent: undefined, reason:'Agent access is unavailable for a hosted backend.'}
+    : inspectAgent(offer.declaration), [offer]);
   const game = agent?.mode === 'headless';
   const [open, setOpen] = useState(offer.requested);
-  const [play, setPlay] = useState(!agent || !offer.requested);
+  const [play, setPlay] = useState(!offer.requested);
   const [preparingNormal, setPreparingNormal] = useState(false);
   const [grant, setGrant] = useState<AgentScope[]>();
   const [session, setSession] = useState<AgentSession>();
@@ -152,7 +154,22 @@ export default function AgentPlayer({name, digest, version, active, offer, bytes
     return () => controller.abort();
   }, [grant, bytes, digest, active, stop]);
 
-  if (!agent) return <><section className="agent-panel" aria-label="Agent access"><span role="status">{reason}</span></section>{normal}</>;
+  if (!agent) return play ? normal : <section className="agent-panel" aria-label="Agent access">
+    <span role="status">{notice || reason || 'This version has not enabled agent access. Ask the publisher to enable it in the regular app or game export.'}</span>
+    <button disabled={preparingNormal} onClick={playNormally}>Normal play</button>
+  </section>;
+  async function playNormally() {
+    setPreparingNormal(true);
+    try {
+      await offer.prepareNormal?.();
+      clearFailure();
+      setNotice('');
+      setPlay(true);
+      setOpen(false);
+    } catch {
+      setNotice('Could not prepare application data for normal play.');
+    } finally { setPreparingNormal(false); }
+  }
   function mutate(op: AgentOperation, command: object) {
     void dispatch(op, {mount:session!.mount, expectedRevision:lastSeen.current, requestId:randomUUID(), ...command});
   }
@@ -169,18 +186,7 @@ export default function AgentPlayer({name, digest, version, active, offer, bytes
           setActivity(paused ? 'Resumed' : 'Paused');
         }}>{paused ? 'Resume' : 'Pause'}</button>}
         {grant && <button className="agent-stop" onClick={stop}>Stop</button>}
-        {!play && !grant && <button disabled={preparingNormal} onClick={async () => {
-          setPreparingNormal(true);
-          try {
-            await offer.prepareNormal?.();
-            clearFailure();
-            setNotice('');
-            setPlay(true);
-            setOpen(false);
-          } catch {
-            setNotice('Could not prepare application data for normal play.');
-          } finally { setPreparingNormal(false); }
-        }}>Normal play</button>}
+        {!play && !grant && <button disabled={preparingNormal} onClick={playNormally}>Normal play</button>}
       </div>
       {open && !grant && <form onSubmit={event => {
         event.preventDefault();
@@ -191,7 +197,8 @@ export default function AgentPlayer({name, digest, version, active, offer, bytes
         setGrant(agent.scopes.filter(scope => scope === 'observe' || data.has(scope)));
       }}>
         <div>
-          <p>{offer.publisher && <b>{offer.publisher} · </b>}A fresh copy with temporary storage. No accounts or external writes. Stop discards progress.</p>
+          <p>{offer.publisher && <b>{offer.publisher} · </b>}A fresh copy with temporary storage. No accounts or external writes. Stop discards progress.
+            {agent.backend && ' The bundled API runs locally with a new database. Your saves stay separate.'}</p>
           <p>Public fields · {agent.fields?.join(', ') ?? 'Initial public snapshot'} &nbsp; Actions · {agent.actions.join(', ') || 'None'}</p>
           {agent.scopes.map(scope => <label key={scope}>
             <input type="checkbox" name={scope} defaultChecked={scope==='observe'} disabled={scope==='observe'}/>{scopes[scope]}

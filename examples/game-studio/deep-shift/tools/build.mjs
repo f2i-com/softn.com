@@ -15,6 +15,7 @@ mkdirSync('dist', { recursive: true })
 const source = 'DeepShift.game.json'
 function author() {
   const p = Object.assign(createProject('Deep Shift'), art(), {
+    agent: true,
     sounds: soundBank(),
     camera: { position: [18, 36, 30], target: [0, 0, 0], orthoHeight: 19 },
     sharePrimitives: true,
@@ -64,6 +65,9 @@ try {
   process.chdir(root)
 }
 const files = unzipSync(bytes)
+const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']))
+if (p.agent && (manifest.agent?.mode !== 'headless' || manifest.agent?.backend !== 'temporary'))
+  throw Error('Missing isolated simulation declaration')
 for (const name of ['manifest.json', 'game.js', 'sdk.js', 'scene.json', 'main.js'])
   if (!files[name]?.length) throw Error(name)
 if (new TextDecoder().decode(files['game.js']) !== p.code) throw Error('Missing hooks')

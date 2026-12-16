@@ -1,7 +1,9 @@
 import {validate,initial,readSave,writeSave,type Progress} from './save.ts'
 import type {Game} from '@softn/game'
 export function saveSlot(game:Game,standalone:boolean,onFail:(message:string,conflict:boolean)=>void){
- let current=initial(),serial=Promise.resolve(),failed=false,local=standalone||!!game.stats.local
+ // The same opted-in project runs for humans. Only an isolated simulation,
+ // a standalone island or an explicitly local journey skips the journal.
+ let current=initial(),serial=Promise.resolve(),failed=false,local=standalone||game.headless||!!game.stats.local
  let status='',until=0,active=true,locked=false,revision=0
  let latest:Progress|null=null
  function error(e:unknown){

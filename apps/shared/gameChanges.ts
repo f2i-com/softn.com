@@ -56,8 +56,9 @@ export function gameFileChanges(files: ProjectFiles, before: GameProject, after:
       const next = JSON.parse(current);
       const target = JSON.parse(String(content));
       if (before.name !== after.name) next.name = after.name;
-      if (!!JSON.parse(String(old)).agent !== !!target.agent) {
-        if (next.agent !== undefined && !isGameAgent(next.agent)) {
+      const previous = JSON.parse(String(old)).agent;
+      if (JSON.stringify(previous) !== JSON.stringify(target.agent)) {
+        if (previous ? !isGameAgent(next.agent, !!before.backend) : next.agent !== undefined) {
           throw new Error('Review the custom agent declaration in manifest.json before changing simulation settings.');
         }
         if (target.agent) next.agent = target.agent;

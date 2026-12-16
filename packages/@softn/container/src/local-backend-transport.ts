@@ -621,6 +621,8 @@ export interface LocalBackendTransportOptions {
   appId: string;
   storagePrefix: string;
   persistStorage?: boolean;
+  /** An agent's private API worker. Only SQL/JSON seeds initialize its databases. */
+  seedOnly?: boolean;
   /** Optional host-managed Web Storage backend (used in opaque-origin frames / tests). */
   storage?: Storage;
   backend?: BackendConfig;
@@ -657,6 +659,7 @@ export class LocalBackendTransport implements BackendTransport {
 
   private readonly storagePrefix: string;
   private readonly persistStorage: boolean;
+  private readonly seedOnly: boolean;
   private readonly maxPersistedSqliteDbs: number;
   private readonly maxSingleSqliteBytes: number;
   private readonly maxTotalSqliteBytes: number;
@@ -695,7 +698,8 @@ export class LocalBackendTransport implements BackendTransport {
 
   constructor(options: LocalBackendTransportOptions) {
     this.storagePrefix = options.storagePrefix;
-    this.persistStorage = options.persistStorage !== false;
+    this.seedOnly = options.seedOnly === true;
+    this.persistStorage = !this.seedOnly && options.persistStorage !== false;
     this.maxPersistedSqliteDbs =
       typeof options.maxPersistedSqliteDbs === 'number' && Number.isInteger(options.maxPersistedSqliteDbs) && options.maxPersistedSqliteDbs > 0
         ? Math.min(options.maxPersistedSqliteDbs, PLATFORM_MAX_PERSISTED_SQLITE_DBS)
@@ -714,6 +718,7 @@ export class LocalBackendTransport implements BackendTransport {
     this.onStatus = options.onStatus;
     this.onPersistenceChange = options.onPersistenceChange;
     const useWorker = options.isolation === 'worker' && typeof Worker === 'function';
+    if (this.seedOnly && !useWorker) throw new Error('DENIED');
     this.kind = useWorker ? 'local-worker' : 'local-inline';
 
     this.ready = new Promise<void>((resolve, reject) => {
@@ -844,6 +849,7 @@ export class LocalBackendTransport implements BackendTransport {
         appId: options.appId,
         backend: options.backend,
         databases: options.databases,
+        seedOnly: this.seedOnly,
         textFiles: options.textFiles,
         binaryFiles: options.binaryFiles,
         initialPersistedDbs: persisted.dbs,
@@ -1529,7 +1535,11 @@ export class LocalBackendTransport implements BackendTransport {
     }
     this.cookieJar.clear();
     this.rejectAllPending(disposeErr);
-    if (this.worker) {
+    if (this.worker && this.seedOnly) {
+      // Revocation/reset must stop a running request immediately. Nothing
+      // from this run is allowed to survive or needs a final storage flush.
+      this.finishWorkerDispose();
+    } else if (this.worker) {
       // Give the backend worker a brief window to flush debounced SQLite/VFS writes
       // and reply with `{ type: 'disposed' }` before forcefully terminating it.
       try {
