@@ -40,7 +40,7 @@ try{
     const delay=ms=>page.waitForTimeout(ms)
     const touch=(type,...points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points.map((point,i)=>({...point,id:i+1}))})
     const held=new Set()
-    async function keys(...buttons){
+    const keys=async(...buttons)=>{
       for(const k of held)if(!buttons.includes(k)){await key.up(k);held.delete(k)}
       for(const k of buttons)if(k&&!held.has(k)){await key.down(k);held.add(k)}
     }

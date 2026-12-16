@@ -1,12 +1,23 @@
 import type {Game} from '@softn/game'
 export const prefs={master:1,music:.6,effects:.8,assist:true,motion:true,contrast:false,subtitles:true,low:false,touch:false}
 export function configure(){
+ let stored:unknown
  try{
-  Object.assign(prefs,JSON.parse(localStorage.getItem('skyOptions')||'{}'))
- }catch{}
+  stored=JSON.parse(localStorage.getItem('skyOptions')||'{}')
+ }catch{
+  // Keep the current preferences if storage is blocked or the JSON is corrupt.
+  return
+ }
+ if(!stored||typeof stored!=='object'||Array.isArray(stored))return
+ for(const key of Object.keys(prefs) as (keyof typeof prefs)[]){
+  const value=(stored as Record<string,unknown>)[key]
+  if(typeof value===typeof prefs[key])Object.assign(prefs,{[key]:value})
+ }
 }
 export function storeOptions(){
- try{localStorage.setItem('skyOptions',JSON.stringify(prefs))}catch{}
+ try{localStorage.setItem('skyOptions',JSON.stringify(prefs))}catch{
+  // The settings already apply in memory, including for the next island.
+ }
 }
 export function interfaceFor(game:Game){
  for(const id of ['score','restart','message','pad'])document.getElementById(id)!.style.display='none'
@@ -92,7 +103,7 @@ export function interfaceFor(game:Game){
    }
  })
  function release(){stick=-1;ax=az=0;thumb.style.transform='none'}
- for(const type of ['pointerup','pointercancel'])window.addEventListener(type,(e:any)=>{
+ for(const type of ['pointerup','pointercancel'] as const)window.addEventListener(type,e=>{
    if(e.pointerId===stick)release()
    if(e.pointerId===drag)drag=-1
  })

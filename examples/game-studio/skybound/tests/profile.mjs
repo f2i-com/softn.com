@@ -5,21 +5,28 @@ import {readFileSync,writeFileSync} from 'node:fs'
 import {session} from './browser.mjs'
 import {initial} from '../src/save.ts'
 const duration=Number(process.env.WINDOW||60000),runs=Number(process.env.RUNS||3)
+if(!Number.isFinite(duration)||duration<=0||!Number.isSafeInteger(runs)||runs<=0)throw Error('Use a positive WINDOW and a positive integer RUNS')
 const integrated=process.env.AMD_GL==='1'
 const webgl=integrated||!!process.env.GL2
-function meter(frame){
- if(samples.length>=ROUNDS)return
- elapsed+=frame.interval
- if(elapsed<=0)return
- frames.push(frame.interval)
- if(elapsed>=LENGTH){
-  frames.sort((a,b)=>a-b)
-  samples.push({renderer:frame.renderer,scale:frame.scale,quality:frame.quality,frames:frames.length,
-    median:frames[Math.floor(frames.length/2)],p95:frames[Math.ceil(frames.length*.95)-1],
-    peak:frames[frames.length-1],over100:frames.filter(t=>t>100).length,batches:frame.batches,instances:frame.instances})
-  frames=[];elapsed=0
+// The factory is copied into each test bundle. Its state belongs to that
+// scene and never aliases the browser's window.frames.
+function createMeter(windowMs,rounds){
+ const samples=[],intervals=[]
+ let elapsed=-5000
+ return function measure(frame){
+  if(samples.length>=rounds)return
+  elapsed+=frame.interval
+  if(elapsed<=0)return
+  intervals.push(frame.interval)
+  if(elapsed<windowMs)return
+  intervals.sort((a,b)=>a-b)
+  samples.push({renderer:frame.renderer,scale:frame.scale,quality:frame.quality,frames:intervals.length,
+    median:intervals[Math.floor(intervals.length/2)],p95:intervals[Math.ceil(intervals.length*.95)-1],
+    peak:intervals[intervals.length-1],over100:intervals.filter(t=>t>100).length,batches:frame.batches,instances:frame.instances})
+  intervals.length=0
+  elapsed=0
   document.getElementById('score').textContent=JSON.stringify(samples)
-  if(samples.length===ROUNDS)document.getElementById('message').textContent='Measured'
+  if(samples.length===rounds)document.getElementById('message').textContent='Measured'
  }
 }
 const names=['quay','flight','chamber'].filter(n=>!process.env.SCENE||n===process.env.SCENE)
@@ -37,7 +44,7 @@ await studio(({bundleGame})=>{
   const setup='configure();spawn('+JSON.stringify(record)+');'+(n==='flight'?'board();':'')
   if(!p.code.includes('  init();'))throw Error('Checkpoint insertion point missing')
   p.code=p.code.replace('  init();',setup).replace('if (f.next === f.gates.length) {','if (f.next === f.gates.length) { f.next=0;reset(f);return;')
-  p.code+='\nlet frames=[],samples=[],elapsed=-5000,LENGTH='+duration+',ROUNDS='+runs+';export '+meter.toString().replace('function meter','function frameTiming')
+  p.code+='\nconst measureFrame=('+createMeter.toString()+')('+duration+','+runs+');\nexport function frameTiming(frame){measureFrame(frame)}'
   writeFileSync(dist+file(n)+'.softn',bundleGame(p))
  }
 })

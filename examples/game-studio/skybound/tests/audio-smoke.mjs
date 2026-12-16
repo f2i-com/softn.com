@@ -28,7 +28,7 @@ const {page,key,say,wait}=await open('Skybound')
 const delay=t=>page.waitForTimeout(t)
 const tap=async k=>{await key.press(k);await delay(210)}
 let from=0
-async function sample(name,time=400,n){
+const sample=async(name,time=400,n)=>{
  await delay(time)
  const data=await page.evaluate(()=>window.audit())
  console.log(name,JSON.stringify({...data,attempts:data.attempts.slice(from)}))
@@ -45,7 +45,7 @@ await wait('Skip','#prompt')
 await sample('intro',750)
 await tap('e')
 await wait('Mend','#quest')
-const play=await sample('playing',700,2)
+await sample('playing',700,2)
 await tap('q')
 await sample('cat',15)
 await key.down('w');await delay(870);await key.up('w')
@@ -62,7 +62,7 @@ await tap('p');await tap('o');console.log('settings',await say('#actions'))
 await tap('2');console.log('music toggle',await say('#actions'))
 await tap('o');await tap('p')
 await sample('changed volume',950)
-async function change(k,n,expected){
+const change=async(k,n,expected)=>{
  await tap('p');await tap('o')
  for(let i=0;i<n;i++)await tap(k)
  console.log('settings',await say('#actions'))

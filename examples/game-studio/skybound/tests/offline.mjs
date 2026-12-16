@@ -71,7 +71,7 @@ export async function checkOffline(journey) {
     const baseURL = 'http://127.0.0.1:' + server.address().port
     const ctx = await browser.newContext({ baseURL, viewport: { width: 1280, height: 720 } })
     await keepShadowRoots(ctx)
-    async function openTab(offline) {
+    const openTab = async offline => {
       await page?.close()
       page = await ctx.newPage()
       page.on('pageerror', e => console.log('Error', e.message))
@@ -82,7 +82,7 @@ export async function checkOffline(journey) {
         await card().click({ timeout: 15000 })
       }
     }
-    async function resume(quest) {
+    const resume = async quest => {
       await openTab(true)
       await wait('#actions', 'Continue')
       await tap('Enter')

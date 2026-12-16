@@ -4,11 +4,22 @@ export function saveSlot(game:Game,standalone:boolean,onFail:(message:string,con
  let current=initial(),serial=Promise.resolve(),failed=false,local=standalone||!!game.stats.local
  let status='',until=0,active=true,locked=false,revision=0
  let latest:Progress|null=null
- function error(e:any){
+ function error(e:unknown){
    if(!active)return
    failed=true;status='Save interrupted'
-   if(e.current)latest=e.current
-   onFail(String(e.message||e),!!e.current)
+   const issue=typeof e==='object' && e!==null?e:null
+   let message=issue && 'message' in issue && issue.message?String(issue.message):String(e)
+   let conflict=false
+   if(issue && 'current' in issue && issue.current){
+     try{
+       latest=validate(issue.current)
+       conflict=true
+     }catch(invalid){
+       // Only offer Reload when the replacement checkpoint is usable.
+       message=invalid instanceof Error?invalid.message:'Invalid save'
+     }
+   }
+   onFail(message,conflict)
  }
  function commit(){
    const snapshot={...current}
@@ -46,9 +57,9 @@ export function saveSlot(game:Game,standalone:boolean,onFail:(message:string,con
     locked=true
     await serial
     if(!active||failed){locked=false;return}
-    let ok=false
+    let ok:boolean
     try{ok=await game.travel(record.currentLevel,{record:JSON.stringify(validate({...record,revision})),reason,local,options:JSON.stringify(prefs)})}
-    catch{}
+    catch{ok=false}
     if(!ok&&active){locked=false;refused()}
   }
  }
