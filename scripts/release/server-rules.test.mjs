@@ -132,6 +132,8 @@ const SITE_PRIVATE = [...STRAY, 'data/config.json', 'data/categories.json', 'dat
 const SPELLINGS = ['/data%2Fconfig.json', '//data/config.json', '/web/../data/config.json', '/web/%2e%2e/data/config.json', '/data/./config.json', '/data', '/data/'];
 /** A certificate's challenge is a dot folder that is meant to be served. */
 const CHALLENGE = '.well-known/acme-challenge/token';
+const SKYBOUND_SOURCE = 'examples/Skybound-Source.zip';
+const PRIVATE_ZIPS = ['examples/backup.zip', 'examples/Skybound-Source.zip.bak', 'old/examples/Skybound-Source.zip'];
 /** Agent pages and discovery must reach PHP even with the dotfile rules. */
 const EDIT_ROUTES = [
   '/agent', '/agent?connect=1', '/api/admin/agent/login', '/api/admin/mcp', '/api/admin/oauth/authorize',
@@ -162,6 +164,8 @@ function fixture(t) {
     return { url: `/${name}`, source, type, br: brotli, gzip };
   });
   plant(root, SITE_PRIVATE);
+  plant(root, PRIVATE_ZIPS);
+  plant(root, [SKYBOUND_SOURCE], 'published source');
   plant(root, [CHALLENGE], 'the challenge');
   plant(root, FIXED_NAMES, 'a file whose name does not change');
   return { dir, root, files };
@@ -191,6 +195,10 @@ async function checkAddresses(port) {
 /** The private files, and the challenge that looks like them and is not. */
 async function checkPrivate(port) {
   await checkRefused(port, [...SITE_PRIVATE.map((name) => `/${name}`), ...SPELLINGS]);
+  await checkRefused(port, PRIVATE_ZIPS.map(name => '/' + name));
+  const archive = await get(port, '/' + SKYBOUND_SOURCE);
+  assert.equal(archive.status, 200);
+  assert.equal(archive.body.toString(), 'published source');
   assert.equal((await get(port, `/${CHALLENGE}`)).status, 200, 'a certificate challenge');
 }
 

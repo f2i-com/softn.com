@@ -3625,7 +3625,7 @@ dependencies = [
 
 [[package]]
 name = "softn-server"
-version = "0.0.61"
+version = "0.0.62"
 dependencies = [
  "aes-gcm 0.10.3",
  "axum",

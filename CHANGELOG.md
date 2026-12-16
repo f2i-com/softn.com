@@ -6,6 +6,18 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
+## v0.0.62
+
+- Adds the **SoftN Agent Bridge** and WebMCP tools. With permission, agents can discover an app's public state, use its named actions and test it with temporary data. A manual panel offers the same controls in browsers without WebMCP.
+- Lets agents play supported games without a GPU. Game Studio uses the same simulation for rendered and headless play, with fixed ticks, seeded runs, observations, reset and replay. Existing games such as Skybound can use one bundle for ordinary play and isolated tests.
+- Adds **scripted campaigns and web app authoring** to Game Studio and Builder. Agents can edit JavaScript and TypeScript, link levels, build local APIs with SQLite, test their work and submit the exact export for owner approval. Includes Sinder, Deep Shift and a Work Orders starter.
+- Adds private project checkpoints and handoff notes for work across conversations. Owners grant access to one project at a time. Restoring source requires fresh tests and separate publication approval.
+- Adds temporary owner-approved editing through WebMCP and remote MCP, including scoped access, review, revocation, listing artwork and publishing. Keeps ordinary browser pairing compatible with PHP 8.5.
+- Improves mobile 3D startup and recovery after graphics context loss. Touch drags stay inside their parent controls in Play and Web.
+- Makes the Skybound source download available through the website package's Apache and nginx configurations. Other ZIP archives remain protected.
+- Adds optional **SoftN Stream** hosting with isolated Chromium sessions, WebRTC, responsive sizing, fullscreen controls and a polling fallback. Private PHP hosting keeps backend source on the server unless browser delivery is explicitly enabled.
+- Uses **[ZIPP v0.0.50](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.50)**.
+
 ## v0.0.61
 
 - Upgrades SoftN's browser engines, Torch package, Rust server and WASI guest to **[ZIPP v0.0.50](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.50)**.

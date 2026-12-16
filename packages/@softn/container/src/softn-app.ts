@@ -86,7 +86,7 @@ import { startModuleWorker } from './worker-start';
 
 declare const __SOFTN_INLINE_WORKER__: boolean | undefined;
 
-const RUNTIME_VERSION = '0.0.61';
+const RUNTIME_VERSION = '0.0.62';
 const PLATFORM_MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
 const PLATFORM_MAX_WORKSPACE_DBS = 32;
 
