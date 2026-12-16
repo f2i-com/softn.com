@@ -6,7 +6,11 @@ import { randomBytes } from 'node:crypto';
 // picture. Text messages are host-generated startup and readiness metadata.
 class Channel extends EventEmitter {
   readyState = 1;
-  bufferedAmount = 0;
+  // VP8 delta frames depend on every preceding packet. Backpressure is
+  // applied before encoding so we only discard stale *source* captures.
+  get bufferedAmount() { return this.packet ? Infinity : 0; }
+  packet = null;
+  vp8 = false;
   messages = [];
   image = null;
   waiting = null;
@@ -33,9 +37,18 @@ class Channel extends EventEmitter {
       this.waiting.setHeader('X-SoftN-Close', String(code));
       this.respond(410);
     }
-    this.image = null;
+    this.image = this.packet = null;
     this.messages.length = 0;
     this.emit('close', code);
+  }
+
+  resetFrames() { this.packet = this.image = null; }
+
+  sendVideo(data, key) {
+    if (this.readyState !== 1 || !this.vp8) return;
+    this.image = null;
+    this.packet = { data, key };
+    this.flush();
   }
 
   send(data) {
@@ -58,6 +71,12 @@ class Channel extends EventEmitter {
     if (message !== undefined) {
       this.waiting.setHeader('Content-Type', 'application/json');
       this.respond(200, message);
+    } else if (this.packet) {
+      this.waiting.setHeader('Content-Type', 'video/vp8');
+      this.waiting.setHeader('X-SoftN-Frame', this.packet.key ? 'key' : 'delta');
+      this.respond(200, this.packet.data);
+      this.packet = null;
+      this.emit('drain');
     } else if (this.image) {
       this.waiting.setHeader('Content-Type', 'image/jpeg');
       this.respond(200, this.image);
@@ -113,6 +132,7 @@ export function createPolling(admission, start) {
     if (url.pathname === '/demo/connect') {
       if (!admission.consume(client, req.headers.cookie)) return res.writeHead(403).end();
       const channel = new Channel(client);
+      channel.vp8 = req.headers['x-softn-codec'] === 'vp8';
       const key = randomBytes(32).toString('base64url');
       channels.set(key, channel);
       channel.once('close', () => channels.delete(key));
@@ -124,6 +144,14 @@ export function createPolling(admission, start) {
     if (!channel || channel.client !== client) return res.writeHead(410).end();
     if (url.pathname === '/demo/frame') return channel.frame(res);
     if (url.pathname === '/demo/input') return channel.input(req, res);
+    if (url.pathname === '/demo/jpeg') {
+      if (channel.vp8) {
+        channel.vp8 = false;
+        channel.packet = null;
+        channel.emit('jpeg');
+      }
+      return res.writeHead(204).end();
+    }
     if (url.pathname === '/demo/end') {
       channel.close();
       return res.writeHead(204).end();

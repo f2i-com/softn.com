@@ -9,7 +9,10 @@
   <script type="module" src="./viewer.js"></script>
 </head>
 <body>
-  <header>
+  <button id="reveal" aria-label="Show stream controls" title="Show controls · Esc to exit" aria-controls="controls" hidden>
+    <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+  </button>
+  <header id="controls">
     <a id="home" href="/" title="Back to the homepage" hidden>
       <svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
     </a>
@@ -22,8 +25,11 @@
       <a id="open" href="" target="_blank" rel="noopener" title="Open a new session in another tab" aria-label="Open a new session in another tab" hidden>
         <svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg>
       </a>
-      <button id="full" aria-label="Toggle fullscreen" title="Toggle fullscreen" aria-pressed="false" hidden>
-        <svg viewBox="0 0 24 24"><path d="M9 3H3v6m0 6v6h6m6 0h6v-6m0-6V3h-6"/></svg>
+      <button id="full" aria-label="Enter fullscreen" title="Enter fullscreen" aria-pressed="false">
+        <svg viewBox="0 0 24 24">
+          <path d="M9 3H3v6m0 6v6h6m6 0h6v-6m0-6V3h-6"/>
+          <path d="M3 9h6V3m6 0v6h6m0 6h-6v6M9 21v-6H3"/>
+        </svg>
       </button>
       <button id="end" title="End this temporary session"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>End session</button>
     </div>

@@ -1,5 +1,6 @@
-function post(path, { signal, channel, body, keepalive = false }) {
+function post(path, { signal, channel, body, codec, keepalive = false }) {
   const headers = { 'X-SoftN-Viewer': '1' };
+  if (codec) headers['X-SoftN-Codec'] = codec;
   if (channel) headers['X-SoftN-Channel'] = channel;
   if (body) headers['Content-Type'] = 'application/json';
   return fetch('/demo/' + path, {
@@ -29,9 +30,54 @@ export async function admit(signal, finish) {
 export function startPolling(query, { signal, connected, receive, finish }) {
   const encoder = new TextEncoder();
   const queue = [];
-  let channel, sending = false;
+  let channel, sending = false, decoder, timestamp = 0;
+
+  function dropDecoder() {
+    if (decoder && decoder.state !== 'closed') decoder.close();
+    decoder = undefined;
+  }
+
+  function requestJPEG() {
+    if (!signal.aborted && channel) {
+      post('jpeg', { signal, channel }).then(r => { if (!r.ok) failed(); }).catch(failed);
+    }
+  }
+
+  function downgrade() {
+    if (!decoder) return;
+    dropDecoder();
+    requestJPEG();
+  }
+
+  async function negotiate() {
+    try {
+      const config = { codec: 'vp8', optimizeForLatency: true };
+      if (!globalThis.VideoDecoder || !globalThis.EncodedVideoChunk ||
+          !(await globalThis.VideoDecoder.isConfigSupported(config)).supported || signal.aborted) return;
+      decoder = new globalThis.VideoDecoder({
+        output(frame) {
+          if (!decoder || signal.aborted) frame.close();
+          else receive({ data: frame });
+        },
+        error: downgrade,
+      });
+      decoder.configure(config);
+      return 'vp8';
+    } catch { dropDecoder(); }
+  }
+
+  async function decode(response) {
+    const data = await response.arrayBuffer();
+    if (!decoder || signal.aborted) return;
+    const type = response.headers.get('X-SoftN-Frame');
+    if (decoder.decodeQueueSize > 4 || !['key', 'delta'].includes(type)) return downgrade();
+    try {
+      decoder.decode(new globalThis.EncodedVideoChunk({ type, timestamp: ++timestamp * 50000, data }));
+    } catch { downgrade(); }
+  }
 
   function close() {
+    dropDecoder();
     queue.length = 0;
     // Keep this final request independent of the aborted frame/input requests.
     if (channel) post('end', { channel, keepalive: true }).catch(() => {});
@@ -43,11 +89,15 @@ export function startPolling(query, { signal, connected, receive, finish }) {
     if (!signal.aborted) finish('unavailable');
   }
   async function frames() {
-    const connection = await post('connect' + query, { signal });
+    const codec = await negotiate();
+    if (signal.aborted) return;
+    const connection = await post('connect' + query, { signal, codec });
     if (connection.status !== 204) return finish(closeCode(connection));
     channel = connection.headers.get('X-SoftN-Channel');
     if (signal.aborted) return close();
     if (!channel) return failed();
+    // A decoder error may have arrived while the connect POST was in flight.
+    if (codec && !decoder) requestJPEG();
     connected();
     while (!signal.aborted) {
       const response = await post('frame', { signal, channel });
@@ -56,7 +106,14 @@ export function startPolling(query, { signal, connected, receive, finish }) {
       if (response.status !== 200) return finish(closeCode(response));
       const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
       let data;
-      if (type === 'image/jpeg') data = await response.blob();
+      if (type === 'video/vp8') {
+        await decode(response);
+        continue;
+      }
+      if (type === 'image/jpeg') {
+        dropDecoder();
+        data = await response.blob();
+      }
       else if (type === 'application/json') data = await response.text();
       else return failed();
       if (!signal.aborted) receive({ data });
@@ -65,7 +122,6 @@ export function startPolling(query, { signal, connected, receive, finish }) {
 
   // One ordered input batch can be in flight alongside the long frame poll.
   async function flush() {
-    sending = true;
     while (queue.length && !signal.aborted) {
       const batch = [];
       let bytes = 2; // Array brackets
@@ -101,7 +157,12 @@ export function startPolling(query, { signal, connected, receive, finish }) {
       queue.splice(stale, 1);
     }
     queue.push({ json, size, move });
-    if (!sending) flush().catch(failed);
+    // A pointer transition flushes its final motion synchronously. Send them
+    // together so the button need not wait an extra network round trip.
+    if (!sending) {
+      sending = true;
+      queueMicrotask(() => flush().catch(failed));
+    }
     return true;
   };
 }

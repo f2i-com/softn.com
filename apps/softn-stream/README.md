@@ -52,7 +52,7 @@ With `--site`, the home page lives at `/` and the viewer at `/demo/`.
 Use an ordinary link or create an iframe on demand. Remove the iframe when the
 visitor closes it. To let a same-origin dialog use the player's close button,
 place the iframe directly inside the dialog and give it the `data-softn-dialog`
-attribute. The player marks the frame with `data-streaming` once attached.
+attribute. Set `allow="fullscreen"` and `allowfullscreen` on the iframe. The player marks the frame with `data-streaming` once attached.
 
 ```html
 <a href="/demo/?view=dispatch">Try dispatch</a>
@@ -94,9 +94,14 @@ node apps/softn-stream/server.mjs --app /opt/private/app.softn \
   `--transport https`. The player then makes one outstanding HTTPS frame
   request, submits ordered input batches and closes its temporary channel
   on exit. The channel reference stays in memory and request headers.
-  A lost client expires after 20 seconds without a frame request. Both modes
-  cap frame delivery at 15 fps and about 6 Mbit/s per active viewer and
-  disable WebRTC. Never provide direct guest or debugging ports.
+  A lost client expires after 20 seconds without a frame request. With HTTPS
+  polling, browsers that support VP8 via [WebCodecs](https://developer.mozilla.org/en-US/docs/Web/API/VideoDecoder)
+  can receive compressed frames at up to 24 fps. The host uses a separate
+  encoder context. No SDP, peer connection or guest content is sent to it
+  beyond the viewport image. An unavailable encoder or decoder falls back to
+  JPEG in the same session. JPEG tops out at 15 fps. Both public modes limit
+  media to about 6 Mbit/s per viewer and disable WebRTC. Never provide direct
+  guest or debugging ports.
 
 ### Container build
 
@@ -141,8 +146,12 @@ The admission counters are per worker and reset when it restarts.
   nested apps and clipboard forwarding. Use self-contained apps supported by
   the installed browser runtime. Native integrations, extension runtimes and
   permission-dependent workflows may be unavailable. Audio, OS dialogs and
-  multi-touch gestures are outside the player. The viewport is chosen at launch
-  and scales to fit if resized.
+  multi-touch gestures are outside the player. The local viewport scales
+  to fit. Public viewers can rotate or resize and enter fullscreen without
+  restarting the guest. A shared scale keeps the guest within 1600×1080
+  and 1.45 million pixels. Select the top handle for fullscreen controls
+  or press Escape. If browser fullscreen is unavailable the player uses
+  the available page area.
 - Everything an app displays can be read or recorded. Use sample data and
   limited demo accounts. Review diagnostics, settings and screens that display
   secrets. Streaming cannot protect files separately published via Git, another

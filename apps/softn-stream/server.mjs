@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { publicSettings, createAdmission, clientAddress } from './admission.mjs';
 import { createPolling } from './poll.mjs';
-import { runSession } from './session.mjs';
+import { runSession, viewportSize } from './session.mjs';
 
 const host = '127.0.0.1';
 const viewer = new URL('./public/', import.meta.url);
@@ -67,13 +67,9 @@ async function publicFile(url, site) {
 }
 
 export function sessionSettings(config, url) {
-  const num = (name, fallback, min, max) => {
-    const requested = Number(url.searchParams.get(name));
-    if (!Number.isFinite(requested) || requested <= 0) return fallback;
-    return Math.max(min, Math.min(max, Math.round(requested / 2) * 2));
-  };
-  const width = num('w', 1280, 320, config.publicOrigin ? 1440 : 1600);
-  const height = num('h', 720, 300, 1080);
+  const { width, height } = viewportSize(
+    Number(url.searchParams.get('w')), Number(url.searchParams.get('h')), config.publicOrigin
+  );
   const view = url.searchParams.get('view');
   let initialPath = config.initialPath;
   if (config.views.includes(view)) {
@@ -124,7 +120,7 @@ export async function startHost(config, serve = runSession) {
       if (request.method === 'POST') {
         const session = request.url === '/demo/session';
         const input = request.url === '/demo/input';
-        if (!session && (!polling || !/^\/demo\/(connect(?:\?[^#]*)?|frame|input|end)$/.test(request.url))) return miss();
+        if (!session && (!polling || !/^\/demo\/(connect(?:\?[^#]*)?|frame|input|jpeg|end)$/.test(request.url))) return miss();
         if (request.headers.origin !== origin || request.headers['x-softn-viewer'] !== '1' ||
             request.headers['transfer-encoding'] || (!input && Number(request.headers['content-length'] ?? 0) !== 0) ||
             (request.headers['sec-fetch-site'] && request.headers['sec-fetch-site'] !== 'same-origin')) {

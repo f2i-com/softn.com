@@ -21,7 +21,7 @@ export async function stageHost(directory) {
     await put(name, await readFile(join(here, name)));
   }
   for (const name of ['LICENSE', 'NOTICE']) await put(name, await readFile(join(root, name)));
-  const hostFiles = ['server.mjs', 'admission.mjs', 'poll.mjs', 'session.mjs', 'media.mjs', 'input.mjs', 'guest.mjs',
+  const hostFiles = ['server.mjs', 'admission.mjs', 'poll.mjs', 'session.mjs', 'media.mjs', 'vp8.mjs', 'input.mjs', 'guest.mjs',
     'public/index.html', 'public/viewer.css', 'public/viewer.js', 'public/input.js', 'public/poll.js'];
   for (const name of hostFiles) await put('host/app/' + name, await readFile(join(app, name)));
   for (const dir of ['', 'engines/', 'vendor/', 'pkg/', 'worker-chunks/']) {

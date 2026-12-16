@@ -4,6 +4,11 @@
 body { display:flex; flex-direction:column; height:100vh; height:100dvh; margin:0; overflow:hidden }
 header,.tools,button,header a,#connection { display:flex; align-items:center }
 header { background:#171c22; min-height:46px; border-bottom:1px solid #ffffff22; gap:14px; padding-inline:16px 10px }
+.expanded header { position:fixed; inset:0 0 auto; z-index:2; background:#171c22f5; box-shadow:0 4px 14px #0003; padding-top:env(safe-area-inset-top); padding-inline:max(12px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-right)); transition:transform .18s ease,visibility .18s }
+.expanded header.tucked { transform:translateY(-110%); visibility:hidden; pointer-events:none }
+#reveal { position:fixed; top:env(safe-area-inset-top); left:50%; transform:translateX(-50%); z-index:2; padding:3px 18px; border-radius:0 0 10px 10px; background:#10161dbd; color:white; opacity:.7 }
+#reveal:hover,#reveal:focus-visible { opacity:1; background:#26313d }
+#full[aria-pressed=false] path:last-child,#full[aria-pressed=true] path:first-child { display:none }
 strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; letter-spacing:-.035em; font-size:16px }
 #connection { color:#acb6c0; gap:7px; font-size:12px; white-space:nowrap }
 #connection::before { content:''; width:7px; height:7px; border-radius:50%; background:#87939f }
@@ -19,6 +24,7 @@ svg { width:18px; height:18px; stroke:currentColor; fill:none; stroke-width:1.8;
 #end { margin-left:5px; border:1px solid #ffffff22; padding:7px 12px; white-space:nowrap }
 main { position:relative; display:grid; place-items:center; min-height:0; flex:1; background:#090b0f }
 #screen { position:absolute; touch-action:none; user-select:none; overflow:hidden }
+#screen.resizing { pointer-events:none }
 canvas,video { display:block; width:100%; height:100%; object-fit:fill; pointer-events:none }
 #overlay { position:absolute; inset:0; display:grid; place-content:center; align-content:safe center; overflow:auto; justify-items:center; text-align:center; padding:24px; background:radial-gradient(ellipse at 50% 10%,#1a222b,#10151b 65%) }
 h1 { margin:0; font-size:clamp(22px,3vw,32px); letter-spacing:-.045em; font-weight:625 }
@@ -30,6 +36,7 @@ p { color:#bbc5d2; margin:12px 0; line-height:1.6; max-width:36em }
 #retry:focus-visible { outline-offset:4px }
 .stream-keyboard-input { position:fixed; top:0; left:0; width:1px; height:1px; padding:0; border:0; opacity:0; pointer-events:none; font-size:16px }
 @media (pointer:fine) { #keyboard { display:none } }
+@media (pointer:coarse) { #reveal { padding:7px 20px } }
 @media (max-width:600px) {
   header { gap:8px; padding-inline:6px; min-height:44px }
   strong { font-size:14px }
@@ -41,4 +48,4 @@ p { color:#bbc5d2; margin:12px 0; line-height:1.6; max-width:36em }
   #connection { font-size:10px }
 }
 @media (max-width:360px) { header { gap:5px } #connection { gap:4px } }
-@media (prefers-reduced-motion:reduce) { .loader { animation:none } }
+@media (prefers-reduced-motion:reduce) { .loader { animation:none } .expanded header { transition:none } }

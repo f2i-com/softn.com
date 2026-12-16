@@ -14,12 +14,15 @@ const retry = get('#retry');
 const end = get('#end');
 const keyboard = get('#keyboard');
 const full = get('#full');
+const controls = get('#controls');
+const reveal = get('#reveal');
 const lifetime = new AbortController();
 const secure = location.protocol === 'https:';
 const requestedView = new URLSearchParams(location.search).get('view');
 const view = requestedView && /^[a-zA-Z0-9_-]{1,48}$/.test(requestedView) ? requestedView : '';
 let socket, pollInput, deadline, pc, timeout, finishIce, nextFrame;
 let decoding = false, playing = false, closed = false, ready = false, hasFrame = false;
+let requested, viewport, resizeTimer, hideTimer, expanded = false, frameEpoch = 0;
 // A same-origin dialog can opt into one set of stream controls.
 const dialog = window.frameElement?.closest('dialog > iframe[data-softn-dialog]')?.parentElement;
 if (dialog) {
@@ -48,8 +51,9 @@ async function connect() {
     detail.textContent = 'Connecting to your workspace…';
   }
   const url = new URL('/demo/stream', location.href);
-  url.searchParams.set('w', main.clientWidth);
-  url.searchParams.set('h', main.clientHeight);
+  requested = dimensions();
+  url.searchParams.set('w', requested.w);
+  url.searchParams.set('h', requested.h);
   if (view) url.searchParams.set('view', view);
   waitForConnection(15000);
   const connected = () => {
@@ -70,13 +74,34 @@ async function connect() {
   socket.onclose = event => finish(event.code);
 }
 
-function fit() {
-  const scale = Math.min(main.clientWidth / canvas.width, main.clientHeight / canvas.height);
-  surface.style.width = canvas.width * scale + 'px';
-  surface.style.height = canvas.height * scale + 'px';
+function dimensions() {
+  return { w: main.clientWidth, h: main.clientHeight };
 }
-const resize = new ResizeObserver(fit);
+function fit() {
+  const { w, h } = dimensions();
+  const scale = Math.min(w / canvas.width, h / canvas.height);
+  const width = canvas.width * scale, height = canvas.height * scale;
+  // Snap subpixel gaps from the guest's even dimensions. Input uses this box.
+  surface.style.width = (w - width <= 2 ? w : width) + 'px';
+  surface.style.height = (h - height <= 2 ? h : height) + 'px';
+}
+function resized() {
+  fit();
+  clearTimeout(resizeTimer);
+  if (!secure || !ready || closed) return;
+  const { w, h } = dimensions();
+  if (!w || !h || (w === requested.w && h === requested.h)) return;
+  resizeTimer = setTimeout(() => {
+    // Ignore keyboard height changes, but still respond to device rotation.
+    if (w === requested.w && h < requested.h && document.activeElement?.matches('.stream-keyboard-input')) return;
+    if (send({ type:'resize', w, h })) requested = { w, h };
+  }, 180);
+}
+const resize = new ResizeObserver(resized);
 resize.observe(main);
+document.addEventListener('focusout', event => {
+  if (event.target.matches('.stream-keyboard-input')) resized();
+}, { signal: lifetime.signal });
 
 function send(msg) {
   if (pollInput) return pollInput(msg);
@@ -92,6 +117,7 @@ function display(rtc) {
   canvas.hidden = rtc;
   video.hidden = !rtc;
   surface.hidden = false;
+  if (expanded && document.activeElement === full) surface.focus({ preventScroll:true });
   keyboard.disabled = false;
   overlay.hidden = true;
   status.className = 'live';
@@ -147,7 +173,32 @@ async function negotiate(sdp) {
   if (pc === peer) send({type:'answer',sdp:peer.localDescription.sdp});
 }
 
+function paint(image) {
+  if (playing || closed || !viewport) return;
+  const { width, height } = viewport;
+  // The old viewport can still have a frame in flight. Compare aspect ratios
+  // so a downsampled frame remains valid.
+  const w = image.displayWidth ?? image.width, h = image.displayHeight ?? image.height;
+  if (secure && Math.abs(w * height - h * width) > 2 * Math.max(width, height)) return;
+  if (canvas.width !== width || canvas.height !== height) {
+    // Changing the backing store clears it. Redraw in this same paint.
+    canvas.width = width;
+    canvas.height = height;
+    fit();
+    surface.classList.remove('resizing');
+  }
+  ctx.drawImage(image, 0, 0, width, height);
+  display(false);
+}
+
 async function receive({data}) {
+  if (typeof globalThis.VideoFrame !== 'undefined' && data instanceof globalThis.VideoFrame) {
+    frameEpoch++;
+    nextFrame = undefined;
+    try { paint(data); }
+    finally { data.close(); }
+    return;
+  }
   if (closed) return;
   if (typeof data === 'string') {
     const msg = JSON.parse(data);
@@ -155,6 +206,7 @@ async function receive({data}) {
       document.title = msg.title + ' | SoftN Stream';
       get('#title').textContent = dialog ? dialog.getAttribute('aria-label') || msg.title : msg.title;
       get('#home').hidden = !msg.home || top !== self;
+      viewport = msg;
       canvas.width = msg.width;
       canvas.height = msg.height;
       fit();
@@ -162,8 +214,15 @@ async function receive({data}) {
     if (msg.type === 'ready' && !ready) {
       ready = true;
       bindInput(surface, send, lifetime.signal, keyboard);
+      resized();
       if (hasFrame) display(playing);
       else detail.textContent = 'Waiting for the first frame…';
+    }
+    if (secure && msg.type === 'resize') {
+      frameEpoch++;
+      viewport = msg;
+      nextFrame = undefined;
+      surface.classList.toggle('resizing', canvas.width !== msg.width || canvas.height !== msg.height);
     }
     // Only the local host negotiates a peer connection.
     if (!secure && msg.type === 'offer' && !pc) negotiate(msg.sdp).catch(() => fallback());
@@ -177,14 +236,11 @@ async function receive({data}) {
   try {
     // If decoding falls behind, skip stale images but keep the newest frame.
     while (nextFrame && !playing && !closed) {
-      const frame = nextFrame;
+      const frame = nextFrame, epoch = frameEpoch;
       nextFrame = undefined;
       const image = await createImageBitmap(frame);
       try {
-        if (!playing && !closed) {
-          ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-          display(false);
-        }
+        if (epoch === frameEpoch) paint(image);
       } finally { image.close(); }
     }
   } finally { decoding = false; }
@@ -196,6 +252,10 @@ function disconnect() {
   lifetime.abort();
   pollInput = undefined;
   clearTimeout(deadline);
+  clearTimeout(resizeTimer);
+  clearTimeout(hideTimer);
+  if (expanded) exitView();
+  full.disabled = true;
   resize.disconnect();
   nextFrame = undefined;
   if (socket) {
@@ -241,14 +301,61 @@ retry.onclick = () => {
   retry.disabled = true;
   location.reload();
 };
-full.hidden = !document.fullscreenEnabled;
-document.addEventListener('fullscreenchange', () => {
-  full.setAttribute('aria-pressed', String(Boolean(document.fullscreenElement)));
-});
-full.onclick = () => {
-  const action = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
-  action.catch(() => {});
+function showControls() {
+  clearTimeout(hideTimer);
+  controls.classList.remove('tucked');
+  reveal.hidden = true;
+  if (!expanded || closed) return;
+  hideTimer = setTimeout(() => {
+    if (controls.querySelector(':focus-visible, input:focus')) return;
+    controls.classList.add('tucked');
+    reveal.hidden = false;
+  }, 2500);
+}
+function setView(active) {
+  expanded = active;
+  document.body.classList.toggle('expanded', active);
+  const native = active ? document.fullscreenElement : document.fullscreenEnabled;
+  const label = active ? (native ? 'Exit fullscreen' : 'Exit expanded view')
+    : (native ? 'Enter fullscreen' : 'Expand viewer');
+  full.setAttribute('aria-pressed', String(active));
+  full.setAttribute('aria-label', label);
+  full.title = active ? label + ' (Esc)' : label;
+  if (active && !surface.hidden) surface.focus({ preventScroll:true });
+  showControls();
+}
+function exitView() {
+  if (document.fullscreenElement) document.exitFullscreen().catch(showControls);
+  else setView(false);
+}
+full.onclick = async () => {
+  if (expanded) return exitView();
+  if (document.fullscreenEnabled) {
+    try {
+      await document.documentElement.requestFullscreen();
+      return;
+    } catch { /* The embedding page or browser may block fullscreen. */ }
+  }
+  if (!closed) setView(true);
 };
+setView(false);
+document.addEventListener('fullscreenchange', () => {
+  setView(Boolean(document.fullscreenElement));
+  if (closed && expanded) exitView();
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !expanded) return;
+  event.preventDefault();
+  event.stopPropagation();
+  exitView();
+}, true);
+reveal.onclick = event => {
+  showControls();
+  if (!event.detail) full.focus({ preventScroll:true });
+};
+for (const event of ['focusout', 'pointermove', 'pointerleave']) {
+  controls.addEventListener(event, () => { if (expanded && reveal.hidden) showControls(); });
+}
 dialog?.addEventListener('close', disconnect, { signal: lifetime.signal });
 window.addEventListener('pagehide', disconnect, { once: true });
 window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });

@@ -112,8 +112,8 @@ test('only configured views enter the guest path, with bounded even viewport dim
     assert.equal(guest.archivePath, config.archivePath);
   }
   for (const [query, w, h] of [
-    ['w=801&h=601', 802, 602], ['w=1&h=1', 320, 300],
-    ['w=9999&h=9999', 1600, 1080], ['w=-1&h=invalid', 1280, 720],
+    ['w=801&h=601', 802, 602], ['w=1&h=1', 320, 320],
+    ['w=9999&h=9999', 1080, 1080], ['w=-1&h=invalid', 1280, 720],
   ]) {
     const { width, height } = settings(query);
     assert.deepEqual([width, height], [w, h]);

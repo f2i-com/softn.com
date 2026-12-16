@@ -23,7 +23,8 @@ function wheelDelta(value) {
 }
 
 /** Translate a decoded JSON input message into a fixed set of guest-page actions. */
-export function createInput(page, { width, height }) {
+export function createInput(page, viewport) {
+  const { width, height } = viewport;
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) {
     throw new RangeError('Guest viewport dimensions must be positive integers');
   }
@@ -31,6 +32,8 @@ export function createInput(page, { width, height }) {
   let touching = false;
 
   return async function apply(message) {
+    // Preserve the current touch contact and its CDP session across resizes.
+    const { width, height } = viewport;
     if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
     const proto = Object.getPrototypeOf(message);
     if (proto !== Object.prototype && proto !== null) return false;
