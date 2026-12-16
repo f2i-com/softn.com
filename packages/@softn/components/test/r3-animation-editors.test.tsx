@@ -622,6 +622,117 @@ describe('Marquee', () => {
 // --- Draggable --------------------------------------------------------------------
 
 describe('Draggable', () => {
+  function dragArea(props: Partial<React.ComponentProps<typeof Draggable>> = {}, withObserver = true) {
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    let resize!: () => void;
+    vi.stubGlobal('ResizeObserver', withObserver ? class {
+      constructor(callback: () => void) { resize = callback; }
+      observe = observe;
+      disconnect = disconnect;
+    } : undefined);
+    const onDragStart = vi.fn();
+    const onDrag = vi.fn();
+    const onDragEnd = vi.fn();
+    const { container, rerender } = view(
+      <Draggable bounds="parent" onDragStart={onDragStart} onDrag={onDrag} onDragEnd={onDragEnd} {...props}>
+        card
+      </Draggable>
+    );
+    const el = container.firstElementChild as HTMLElement;
+    // jsdom has no layout. Model unequal borders and an initial offset of
+    // 10px, 8px inside them. The tile's rect includes its current transform.
+    const size = { width: 300, height: 180, tileWidth: 64, tileHeight: 42 };
+    Object.defineProperties(container, {
+      clientLeft: { value: 2 }, clientTop: { value: 4 },
+      clientWidth: { get: () => size.width }, clientHeight: { get: () => size.height },
+    });
+    vi.spyOn(container, 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(20, 30, size.width + 8, size.height + 12)
+    );
+    vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => {
+      const [x, y] = el.style.transform.match(/-?[\d.]+/g)?.map(Number) ?? [0, 0];
+      return new DOMRect(32 + x, 42 + y, size.tileWidth, size.tileHeight);
+    });
+    return { el, container, size, rerender, observe, disconnect, resize: () => act(resize), onDragStart, onDrag, onDragEnd };
+  }
+
+  it('cancels native momentum on the active drag surface only', () => {
+    const { container, el, rerender } = dragArea();
+    const scroll = (target: HTMLElement) => target.dispatchEvent(new Event('touchmove', { bubbles: true, cancelable: true }));
+    expect(scroll(el)).toBe(false);
+    expect(scroll(container)).toBe(true);
+    rerender(<Draggable disabled>card</Draggable>);
+    expect(scroll(el)).toBe(true);
+    rerender(<Draggable style={{ touchAction: 'pan-y' }}>card</Draggable>);
+    expect(scroll(el)).toBe(true);
+  });
+
+  it('keeps a released tile inside changing parent borders without synthesizing a drag', () => {
+    const area = dragArea({ grid: 20 });
+    const { el, size, resize } = area;
+    expect(area.observe).toHaveBeenCalledWith(area.container);
+    expect(area.observe).toHaveBeenCalledWith(el, { box: 'border-box' });
+    pointer(el, 'pointerdown', { buttons: 1 });
+    pointer(document, 'pointermove', { buttons: 1, clientX: 600, clientY: 600 });
+    pointer(document, 'pointerup');
+    expect(el.style.transform).toBe('translate(226px, 130px)');
+    size.width = 185;
+    size.height = 120;
+    resize();
+    expect(el.style.transform).toBe('translate(111px, 70px)');
+    size.tileWidth = 82;
+    size.tileHeight = 52;
+    resize();
+    expect(el.style.transform).toBe('translate(93px, 60px)');
+    size.width = 300;
+    resize();
+    expect(el.style.transform).toBe('translate(93px, 60px)');
+    expect(area.onDragStart).toHaveBeenCalledTimes(1);
+    expect(area.onDrag).toHaveBeenCalledTimes(1);
+    expect(area.onDragEnd).toHaveBeenCalledTimes(1);
+    pointer(el, 'pointerdown', { buttons: 1 });
+    pointer(document, 'pointermove', { buttons: 1, clientX: -500, clientY: -500 });
+    pointer(document, 'pointerup');
+    expect(area.onDragEnd).toHaveBeenLastCalledWith({ x: -10, y: -8 });
+    area.rerender(<div />);
+    expect(area.disconnect).toHaveBeenCalledOnce();
+  });
+
+  it('continues an active drag from a resized edge and stops observing for fixed bounds', () => {
+    const area = dragArea({ axis: 'x' });
+    const { el } = area;
+    pointer(el, 'pointerdown', { buttons: 1, clientX: 80 });
+    pointer(document, 'pointermove', { buttons: 1, clientX: 500, clientY: 200 });
+    area.size.width = 185;
+    area.resize();
+    expect(el.style.transform).toBe('translate(111px, 0px)');
+    expect(area.onDrag).toHaveBeenCalledTimes(1);
+    expect(area.onDragEnd).not.toHaveBeenCalled();
+    pointer(document, 'pointermove', { buttons: 1, clientX: 495 });
+    pointer(document, 'pointerup');
+    expect(area.onDragEnd).toHaveBeenCalledWith({ x: 106, y: 0 });
+    area.rerender(<Draggable bounds={{ left: 0, top: 0, right: 20, bottom: 30 }}>card</Draggable>);
+    expect(area.disconnect).toHaveBeenCalledOnce();
+    pointer(el, 'pointerdown', { buttons: 1 });
+    pointer(document, 'pointermove', { buttons: 1, clientX: 90, clientY: 40 });
+    pointer(document, 'pointerup');
+    expect(el.style.transform).toBe('translate(20px, 30px)');
+  });
+
+  it('falls back to window resize when ResizeObserver is unavailable', () => {
+    const { el, size, onDragEnd } = dragArea({}, false);
+    pointer(el, 'pointerdown', { buttons: 1 });
+    pointer(document, 'pointermove', { buttons: 1, clientX: 200 });
+    pointer(document, 'pointerup');
+    size.width = 140;
+    window.dispatchEvent(new Event('resize'));
+    expect(el.style.transform).toBe('translate(66px, 0px)');
+    pointer(el, 'pointerdown', { buttons: 1 });
+    pointer(document, 'pointerup');
+    expect(onDragEnd).toHaveBeenLastCalledWith({ x: 66, y: 0 });
+  });
+
   it('is not dragged by a right-click', () => {
     const onDragStart = vi.fn();
     const onDrag = vi.fn();

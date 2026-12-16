@@ -373,6 +373,7 @@ dialog {
   user-select: none;
 }
 .softn-sortable-item[data-dragging="true"] {
+  transition: none;
   border-color: #6366f1;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
   z-index: 20;
@@ -426,6 +427,16 @@ dialog {
   }
 }
 @media (pointer: coarse) {
+  .softn-sortable-item {
+    gap: 0.4rem;
+    padding: 0.5rem;
+  }
+  .softn-sortable-item .softn-btn {
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0;
+    font-size: 1rem;
+  }
   .softn-drag-handle {
     width: 40px;
     height: 40px;

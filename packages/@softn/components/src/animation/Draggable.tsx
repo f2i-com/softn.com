@@ -70,9 +70,22 @@ export function Draggable({
   const [isDragging, setIsDragging] = React.useState(false);
   const activeListenersRef = React.useRef<{
     pointerId: number;
+    pointer: DragPosition;
     move: (e: PointerEvent) => void;
     up: (e?: PointerEvent) => void;
   } | null>(null);
+
+  // Chrome can swallow the next tap to stop a fast fling. Cancel native
+  // momentum only on the draggable, leaving the surrounding page scrollable.
+  React.useEffect(() => {
+    const el = elementRef.current;
+    if (!el || disabled || el.style.touchAction !== 'none') return;
+    const preventFling = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    el.addEventListener('touchmove', preventFling, { passive: false });
+    return () => el.removeEventListener('touchmove', preventFling);
+  }, [disabled, style?.touchAction]);
 
   // Clean up document listeners on unmount
   React.useEffect(() => {
@@ -113,23 +126,68 @@ export function Draggable({
       const el = elementRef.current;
       if (!el || !el.parentElement) return null;
 
-      const parentRect = el.parentElement.getBoundingClientRect();
+      const parent = el.parentElement;
+      const parentRect = parent.getBoundingClientRect();
       const elRect = el.getBoundingClientRect();
       const currentPos = positionRef.current;
 
       const elBaseLeft = elRect.left - currentPos.x;
       const elBaseTop = elRect.top - currentPos.y;
+      // Keep the tile inside the border and any scrollbars. The element's
+      // untranslated origin may itself be offset by padding or alignment.
+      const left = parentRect.left + parent.clientLeft - elBaseLeft;
+      const top = parentRect.top + parent.clientTop - elBaseTop;
 
       return {
-        left: parentRect.left - elBaseLeft,
-        top: parentRect.top - elBaseTop,
-        right: parentRect.right - (elBaseLeft + elRect.width),
-        bottom: parentRect.bottom - (elBaseTop + elRect.height),
+        left,
+        top,
+        right: left + parent.clientWidth - elRect.width,
+        bottom: top + parent.clientHeight - elRect.height,
       };
     }
 
     return b;
   }, []);
+
+  React.useEffect(() => {
+    const el = elementRef.current;
+    const parent = el?.parentElement;
+    if (bounds !== 'parent' || !el || !parent) return;
+
+    const reclamp = () => {
+      const b = getBounds();
+      if (!b) return;
+      const pos = positionRef.current;
+      // A resize isn't a drag. Only correct overflow: a tile resting at a
+      // non-grid edge should stay put if the parent grows.
+      const x = clampVal(pos.x, b.left, b.right);
+      const y = clampVal(pos.y, b.top, b.bottom);
+      if (x === pos.x && y === pos.y) return;
+      const active = activeListenersRef.current;
+      if (active) {
+        // Continue from the adjusted edge on the next pointer movement.
+        // Leave any sub-grid movement on the other axis intact.
+        if (x !== pos.x) {
+          startPointerRef.current.x = active.pointer.x;
+          startPositionRef.current.x = x;
+        }
+        if (y !== pos.y) {
+          startPointerRef.current.y = active.pointer.y;
+          startPositionRef.current.y = y;
+        }
+      }
+      positionRef.current = { x, y };
+      applyTransform(positionRef.current);
+    };
+    if (typeof ResizeObserver !== 'function') {
+      window.addEventListener('resize', reclamp);
+      return () => window.removeEventListener('resize', reclamp);
+    }
+    const observer = new ResizeObserver(reclamp);
+    observer.observe(parent);
+    observer.observe(el, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [bounds, getBounds, applyTransform]);
 
   const constrainPosition = React.useCallback(
     (pos: DragPosition): DragPosition => {
@@ -181,6 +239,7 @@ export function Draggable({
 
       startPointerRef.current = { x: e.clientX, y: e.clientY };
       startPositionRef.current = { ...positionRef.current };
+      const pointer = { ...startPointerRef.current };
 
       onDragStart?.(constrainPosition(positionRef.current));
 
@@ -197,8 +256,10 @@ export function Draggable({
         }
         ev.preventDefault();
 
-        const dx = ev.clientX - startPointerRef.current.x;
-        const dy = ev.clientY - startPointerRef.current.y;
+        pointer.x = ev.clientX;
+        pointer.y = ev.clientY;
+        const dx = pointer.x - startPointerRef.current.x;
+        const dy = pointer.y - startPointerRef.current.y;
 
         const rawPos: DragPosition = {
           x: startPositionRef.current.x + dx,
@@ -227,7 +288,7 @@ export function Draggable({
       document.addEventListener('pointermove', handleMove);
       document.addEventListener('pointerup', handleUp);
       document.addEventListener('pointercancel', handleUp);
-      activeListenersRef.current = { pointerId, move: handleMove, up: handleUp };
+      activeListenersRef.current = { pointerId, pointer, move: handleMove, up: handleUp };
     },
     [disabled, constrainPosition, applyTransform, onDragStart]
   );

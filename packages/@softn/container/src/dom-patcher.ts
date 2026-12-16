@@ -186,6 +186,13 @@ const CAPTURE_ONLY_EVENTS = new Set([
 
 const PASSIVE_EVENTS = new Set(['scroll', 'touchstart', 'touchmove']);
 
+// Chrome can consume the next tap to stop a fling, even with touch-action:
+// none. Only a drag surface can cancel that gesture, synchronously on the
+// host. The rest of the page keeps its passive listeners and native scrolling.
+function preventDragFling(event: Event) {
+  if (event.cancelable) event.preventDefault();
+}
+
 /** Live container DOM patchers on this page, used to scope global `window` keyboard forwarding cleanly. */
 const ACTIVE_PATCHERS = new Set<HostDomPatcher>();
 
@@ -1782,6 +1789,13 @@ export class HostDomPatcher {
     } catch {
       // Ignore invalid attribute names
     }
+    if (lowerName === 'class') {
+      if (el.classList.contains('softn-drag-surface')) {
+        el.addEventListener('touchmove', preventDragFling, { passive: false });
+      } else {
+        el.removeEventListener('touchmove', preventDragFling);
+      }
+    }
     if (isLinkElement(lowerTag)) this.holdLink(el);
   }
 
@@ -3290,6 +3304,8 @@ export class HostDomPatcher {
       return false;
     };
     const onInternalPointerDown = (e: Event) => {
+      const pointer = e as PointerEvent;
+      if (pointer.isPrimary === false || pointer.button > 0) return;
       const targetEl = this.originOf(e);
       const dragEl = targetEl?.closest?.('.softn-draggable, .softn-sortable-item, [data-softn-drag]');
       if (dragEl && this.owns(dragEl)) {
@@ -4181,12 +4197,21 @@ function serializeDomEvent(
       const dragItem = targetEl.closest?.('.softn-draggable, .softn-sortable-item');
       if (dragItem) {
         const dr = dragItem.getBoundingClientRect();
-        out.dragRect = { left: dr.left, top: dr.top, width: dr.width, height: dr.height };
+        // Use the same app-relative frame as clientX/Y. A child may be
+        // translated already and its parent can be deep in a scroll view.
+        out.dragRect = { left: dr.left - origin.left, top: dr.top - origin.top, width: dr.width, height: dr.height };
         out.itemHeight = dr.height;
         const parent = dragItem.parentElement;
         if (parent) {
           const pr = parent.getBoundingClientRect();
-          out.parentRect = { left: pr.left, top: pr.top, width: pr.width, height: pr.height };
+          out.parentRect = { left: pr.left - origin.left, top: pr.top - origin.top, width: pr.width, height: pr.height };
+          if (e.type === 'pointerdown' && dragItem.classList.contains('softn-sortable-item')) {
+            // The stride for a one-row drag includes the CSS gap.
+            const next = dragItem.nextElementSibling;
+            const prev = dragItem.previousElementSibling;
+            if (next) out.itemStride = next.getBoundingClientRect().top - dr.top;
+            else if (prev) out.itemStride = dr.top - prev.getBoundingClientRect().top;
+          }
         }
       }
     }

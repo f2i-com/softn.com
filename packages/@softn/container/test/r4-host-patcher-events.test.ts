@@ -107,6 +107,63 @@ describe('what the page tells the app of an event (round 4)', () => {
     archive.dispose();
   });
 
+  it('leaves native scrolling alone outside a drag surface and after removing its class', async () => {
+    const { made, viewportEl, archive } = await patcher();
+    made.applyOps([
+      ['e', 10, 'div', { class: 'softn-drag-surface' }],
+      ['e', 11, 'span', {}], ['c', 10, [11]], ['c', 1, [10]],
+    ] as ShellOp[]);
+    const label = viewportEl.querySelector('span')!;
+    const scroll = (target: Element) => target.dispatchEvent(new Event('touchmove', { bubbles: true, cancelable: true }));
+    expect(scroll(label)).toBe(false);
+    expect(scroll(viewportEl)).toBe(true);
+    made.applyOps([['a', 10, 'class', 'disabled']] as ShellOp[]);
+    expect(scroll(label)).toBe(true);
+    made.dispose();
+    archive.dispose();
+  });
+
+  it('reports drag rectangles from the app origin and measures sortable row stride on pointerdown', async () => {
+    const { made, viewportEl, docRootEl, archive, heard } = await patcher();
+    made.applyOps([
+      ['e', 10, 'div', { class: 'softn-sortable' }],
+      ['e', 11, 'div', { class: 'softn-sortable-item' }],
+      ['e', 12, 'span', { class: 'softn-drag-handle' }],
+      ['e', 13, 'div', { class: 'softn-sortable-item' }],
+      ['e', 14, 'span', { class: 'softn-drag-handle' }],
+      ['c', 11, [12]], ['c', 13, [14]], ['c', 10, [11, 13]], ['c', 1, [10]],
+      ['l', 'pointerdown'], ['l', 'pointerup'],
+    ] as ShellOp[]);
+    // The app has scrolled. Only pageY includes that scroll, and the row
+    // stride includes the 8px gap whether measured forward or backward.
+    docRootEl.getBoundingClientRect = () => new DOMRect(40, 25, 400, 300);
+    docRootEl.scrollTop = 145;
+    const list = viewportEl.querySelector('.softn-sortable')!;
+    list.getBoundingClientRect = () => new DOMRect(70, 95, 320, 132);
+    const rows = list.querySelectorAll('.softn-sortable-item');
+    rows.forEach((row, i) => { row.getBoundingClientRect = () => new DOMRect(80, 105 + i * 60, 300, 52); });
+    rows.forEach((row, i) => {
+      const handle = row.querySelector('.softn-drag-handle')!;
+      for (const type of ['pointerdown', 'pointerup']) {
+        const event = new MouseEvent(type, { bubbles: true, composed: true, clientX: 90, clientY: 120 + i * 60 });
+        Object.assign(event, { pointerId: 7, pointerType: 'touch', isPrimary: true });
+        handle.dispatchEvent(event);
+      }
+      expect(heard[2 * i]).toMatchObject({
+        nodeId: 12 + i * 2, type: 'pointerdown',
+        props: {
+          clientX: 50, clientY: 95 + i * 60, pageY: 240 + i * 60,
+          dragRect: { left: 40, top: 80 + i * 60, width: 300, height: 52 },
+          parentRect: { left: 30, top: 70, width: 320, height: 132 },
+          itemHeight: 52, itemStride: 60,
+        },
+      });
+      expect(heard[2 * i + 1].props).not.toHaveProperty('itemStride');
+    });
+    made.dispose();
+    archive.dispose();
+  });
+
   it('tells a move’s movementX/movementY and a key’s keyCode, which, charCode and location', async () => {
     const { made, viewportEl, archive, heard } = await patcher();
     made.applyOps([['e', 10, 'div', { id: 'pad' }], ['c', 1, [10]], ['l', 'mousemove'], ['l', 'keydown']] as ShellOp[]);
