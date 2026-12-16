@@ -75,8 +75,12 @@ export function SessionInfo({session}: {session: EditSession}) {
       {session.idleExpires < session.expires && <>
         <dt>Idle cutoff</dt><dd>{new Date(session.idleExpires * 1000).toLocaleTimeString()}</dd>
       </>}
-      <dt>Apps</dt><dd>{session.apps === '*' ? 'All apps' : session.apps.join(', ') || 'New apps only'}</dd>
-      <dt>Access</dt><dd>{session.purpose === 'studio' ? 'Submit one new game' : session.scopes.map(scope => permissions[scope]).join(' · ')}</dd>
+      {session.project ? <><dt>Project</dt><dd><bdi>{session.project.name}</bdi> · {session.project.id.slice(0,8)}</dd></> :
+        <><dt>Apps</dt><dd>{session.apps === '*' ? 'All apps' : session.apps.join(', ') || 'New apps only'}</dd></>}
+      <dt>Access</dt><dd>{session.purpose === 'checkpoint' ? 'Read source and save checkpoints' :
+        session.purpose === 'studio-app' ? 'Submit one new app with custom code' :
+        session.purpose === 'studio-game' ? 'Submit one new scripted game' :
+        session.purpose === 'studio' ? 'Submit one new game' : session.scopes.map(scope => permissions[scope]).join(' · ')}</dd>
       <dt>Live changes</dt><dd className={session.autonomous ? 'ea-danger' : ''}>
         {!session.scopes.some(s => ['publish', 'listing', 'unpublish'].includes(s)) ? 'None permitted' :
           session.autonomous ? 'Delegated to the agent' : 'Owner approval required'}</dd>

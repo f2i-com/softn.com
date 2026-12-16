@@ -6,8 +6,12 @@
  */
 declare(strict_types=1);
 
+require_once __DIR__ . '/agent_bundles.php';
+
 final class AgentApps
 {
+    use AgentBundles;
+
     private const MAX_DRAFTS = 4;
     private const MAX_CHANGES = 128;
     private const DRAFT_BYTES = 16 * 1024 * 1024;
@@ -48,9 +52,9 @@ final class AgentApps
         ];
         // A paired Studio never gets the general file editor, even though
         // creating its reviewed listing requires create and publish scopes.
-        if (($session['purpose'] ?? null) === 'studio') {
+        if (AgentAccess::studioGrant($session)) {
             $version['expectedVersion']['maximum'] = 0;
-            return ['publish_version' => $tool('publish', 'Request owner review of this Game Studio draft. Repeat only after approval.',
+            return ['publish_version' => $tool('publish', 'Request owner review of this Studio draft. Repeat only after approval.',
                 $version + ['digest' => $hex])];
         }
         return [
@@ -232,8 +236,8 @@ final class AgentApps
         if ($name === 'list_apps') return self::listings($session, $args['offset'] ?? 0);
         $slug = $args['slug'];
         $draft = $session['drafts'][$slug] ?? null;
-        if (($session['purpose'] ?? null) === 'studio' && (!$draft || $draft['version'] !== 0 || $session['autonomous']))
-            throw new ApiError(403, 'Only the staged new game can be submitted for review.');
+        if (AgentAccess::studioGrant($session) && (!$draft || $draft['version'] !== 0 || $session['autonomous']))
+            throw new ApiError(403, 'Only the staged new project can be submitted for review.');
         $creating = $name === 'create_app';
         $new = $creating || ($draft !== null && $draft['version'] === 0);
         if ($creating && $draft !== null) throw new ApiError(409, 'A draft already exists. Use edit_files instead.');
@@ -338,7 +342,7 @@ final class AgentApps
     }
 
     /** Apps checks these again at commit. Never show a key in a draft diff or listing change. */
-    private static function refuseKeys(array $matches): void
+    public static function refuseKeys(array $matches): void
     {
         if (!$matches) return;
         $keys = [];
@@ -467,23 +471,24 @@ final class AgentApps
      * inspection, owner download and publication. */
     public static function stageStudio(string $path, array $listing, array &$session, #[SensitiveParameter] string $token): array
     {
-        if (($session['purpose'] ?? null) !== 'studio' || $session['autonomous']
-            || array_diff(['create', 'publish'], $session['scopes'])) throw new ApiError(403, 'Game submission not granted.');
+        if (!AgentAccess::studioGrant($session) || $session['autonomous']
+            || array_diff(['create', 'publish'], $session['scopes'])) throw new ApiError(403, 'Studio submission not granted.');
         AgentAccess::checkLive($session);
         $schema = self::tools()['create_app']['inputSchema'];
-        $schema['properties'] = array_intersect_key($schema['properties'], array_flip(['slug', 'name', 'author', 'description']));
         $schema['required'] = ['slug', 'name'];
+        if ($session['purpose'] === 'studio-app') $schema['required'][] = 'category';
+        $schema['properties'] = array_intersect_key($schema['properties'], array_flip([...$schema['required'], 'author', 'description']));
         self::validate($listing, $schema);
-        if (Text::clean($listing['name'], 64) === '') throw new ApiError(400, 'A game name is required.');
-        $listing['category'] = 'games';
+        if (Text::clean($listing['name'], 64) === '') throw new ApiError(400, 'A project name is required.');
+        $listing['category'] ??= 'games';
         ksort($listing);
         $revision = self::digest($listing);
-        // Repeated delivery cannot replace a pending or rejected game, or
-        // create another game once the original draft has been published.
+        // Repeated delivery cannot replace a pending or rejected project, or
+        // create another listing once the original draft has been published.
         if (isset($session['studioDraft'])) {
             $receipt = $session['studioDraft'];
             if ($receipt['revision'] !== $revision || $receipt['sha256'] !== hash_file('sha256', $path))
-                throw new ApiError(409, 'This grant is already bound to one game and listing.');
+                throw new ApiError(409, 'This grant is already bound to one project and listing.');
             return $receipt + ['replayed' => true];
         }
         self::available($listing);
@@ -515,28 +520,24 @@ final class AgentApps
         }
     }
 
-    private static function studioManifest(array $info, string $name, bool $cover): void
+    private static function studioManifest(array $info, string $name, bool $cover, bool $backend = false): void
     {
         $manifest = $info['manifest'];
         $agent = $manifest['agent'] ?? null;
+        $allowed = ['name', 'version', 'engine', 'main', 'theme', 'thumbnail', 'agent'];
+        if ($backend) array_push($allowed, 'backend', 'databases');
         if (($manifest['name'] ?? null) !== $name || ($manifest['engine'] ?? null) !== 2 || ($manifest['main'] ?? null) !== 'index.html'
-            || array_diff(array_keys($manifest), ['name', 'version', 'engine', 'main', 'theme', 'thumbnail', 'agent'])
+            || array_diff(array_keys($manifest), $allowed)
             || ($manifest['thumbnail'] ?? null) !== ($cover ? 'cover.jpg' : null)
-            || ($cover && ($info['thumbnail'][1] ?? null) !== 'image/jpeg') || $info['capabilities'] || $info['backendRuntime'])
-            throw new ApiError(400, 'Expected a Game Studio export matching this listing with no backend or extra permissions.');
-        if (!is_array($agent) || array_diff(array_keys($agent), ['version', 'mode', 'scopes', 'actions', 'fields'])
+            || ($cover && ($info['thumbnail'][1] ?? null) !== 'image/jpeg') || $info['capabilities'] || (!$backend && $info['backendRuntime']))
+            throw new ApiError(400, 'Expected a Game Studio export matching this listing and grant.');
+        if (!is_array($agent) || array_diff(array_keys($agent), ['version', 'mode', 'scopes', 'actions', 'fields'], $backend ? ['backend'] : [])
             || ($agent['version'] ?? null) !== 1 || ($agent['mode'] ?? null) !== 'headless'
             || ($agent['scopes'] ?? null) !== ['observe', 'act', 'simulate', 'reset'] || ($agent['actions'] ?? null) !== ['game.interact']
             || !is_array($agent['fields'] ?? null) || !array_is_list($agent['fields']) || count($agent['fields']) > 100
             || !in_array('terminal', $agent['fields'], true))
             throw new ApiError(400, 'Expected the headless Game Studio agent declaration.');
-        // Mirror the public field ID grammar in @softn/bundle-format/agent.
-        $seen = ['constructor' => true, 'prototype' => true];
-        foreach ($agent['fields'] as $field) {
-            if (!is_string($field) || !preg_match('/^[A-Za-z][A-Za-z0-9_.-]{0,95}$/D', $field) || isset($seen[$field]))
-                throw new ApiError(400, 'Invalid or duplicate game observation field.');
-            $seen[$field] = true;
-        }
+        self::agentIds($agent['fields']);
     }
 
     private static function stage(array $args, array $app, array $listing, ?string $live, ?string $previous, array &$session,
@@ -555,16 +556,21 @@ final class AgentApps
         $old = $session['drafts'][$slug] ?? null;
         try {
             if ($studio !== null) {
-                if (!copy($studio, $tmp)) throw new ApiError(503, 'Cannot copy the game draft.');
-                $changed = self::studioFiles($tmp, $listing['name']);
+                if (!copy($studio, $tmp)) throw new ApiError(503, 'Cannot copy the Studio draft.');
+                if (AgentAccess::projectGrant($session)) {
+                    [$changed, $info] = self::inspectProject($tmp, $listing, $session['purpose'], $credentials);
+                } else {
+                    $changed = self::studioFiles($tmp, $listing['name']);
+                    $info = self::inspect($tmp, $credentials);
+                    self::studioManifest($info, $listing['name'], in_array('cover.jpg', $changed, true));
+                }
             } else {
                 $changed = self::patch($tmp, $source, $args['files']);
             }
             if ($previous) $changed = array_values(array_unique(array_merge($old['changed'], $changed)));
             if (count($changed) > self::MAX_CHANGES) throw new ApiError(413, 'Too many changed files in the draft.');
             sort($changed, SORT_STRING);
-            $info = self::inspect($tmp, $credentials);
-            if ($studio !== null) self::studioManifest($info, $listing['name'], in_array('cover.jpg', $changed, true));
+            $info ??= self::inspect($tmp, $credentials);
             // One large existing app may be edited in place. All additional
             // draft copies together have a 16 MiB budget, including new apps.
             $size = $info['size'];
@@ -748,8 +754,19 @@ final class AgentApps
         $slug = $draft['slug'];
         $notes = $args['notes'] ?? '';
         self::checkText($notes, $credentials);
-        $info = self::inspect($path, $credentials);
+        if (AgentAccess::projectGrant($session)) {
+            [, $info] = self::inspectProject($path, $draft['listing'], $session['purpose'], $credentials);
+        } else {
+            $info = self::inspect($path, $credentials);
+        }
         $review = self::review($draft, $live, $path, $credentials, $info);
+        if (AgentAccess::projectGrant($session)) {
+            $review['warnings'][] = 'Untrusted custom code. Download the exact draft and inspect every script and embedded level before approval. The server does not run or test this project.';
+            if ($info['backendRuntime']) {
+                $language = $info['backendRuntime'] === 'typescript' ? 'TypeScript' : 'JavaScript';
+                $review['warnings'][] = "Untrusted local $language backend. Review its code and any SQLite schema. Normal users may save persistent data outside temporary agent sessions.";
+            }
+        }
         if (($session['purpose'] ?? null) === 'studio')
             $review['warnings'][] = 'Game Studio submission. Inspect the scripts before approval. The server checks the format and cannot verify a playthrough.';
         $diff = "Bundle SHA-256 " . $info['sha256'] . "\nNotes: " . self::json([$notes]) . "\n";
@@ -783,7 +800,7 @@ final class AgentApps
             AgentAccess::checkLive($session);
             // The edit key is intentionally discarded, never stored or handed to the agent.
             Apps::create($path, $draft['listing'] + ['notes' => $notes], 'api', null, $info, false);
-            if ($session['apps'] !== '*' && ($session['purpose'] ?? null) !== 'studio') $session['apps'][] = $slug;
+            if ($session['apps'] !== '*' && !AgentAccess::studioGrant($session)) $session['apps'][] = $slug;
             if ($info['thumbnail']) {
                 try {
                     Apps::setThumbnail($slug, $info['thumbnail']);

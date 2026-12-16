@@ -28,7 +28,7 @@ The parser accepts one key per line, paired quotes and literal dollar signs. Put
 
 ## Pair a browser agent
 
-To receive just one original game from Game Studio, use [Studio agent](STUDIO_AGENT.md) instead of a general editing grant. The owner console recognises the Studio pairing code and offers only that permission.
+For a new game or web app, use [Studio agent](STUDIO_AGENT.md). Review allows one new listing and binds publication to a separate approval. Private checkpoint access uses another code. Choose the exact project when resuming, or name a new project. This shares its source and history with the requesting browser and lets it append checkpoints. It cannot change published apps. Neither Studio credential works as a general remote MCP token.
 
 1. Give the agent `https://softn.com/agent?connect=1` after deploying your build. Ask it to choose **Request access** and tell you its pairing code and request ID.
 2. Open `https://softn.com/agent` in a trusted browser or separate profile that the agent cannot control. Sign in yourself. Enter the eight-character code and compare the request ID. The request expires in two minutes.

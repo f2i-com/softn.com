@@ -7,17 +7,23 @@ export const permissions = {
   unpublish: 'Unpublish and restore apps',
 };
 export type Scope = keyof typeof permissions;
-export interface Pairing { id: string; code: string; client: string; expires: number; granted?: boolean; purpose?: 'studio' }
+export type StudioPurpose = 'studio' | 'studio-game' | 'studio-app';
+export interface ProjectInfo { id:string; name:string; mode:StudioPurpose; latest:string }
+export interface Pairing {
+  id: string; code: string; client: string; expires: number; granted?: boolean;
+  purpose?: StudioPurpose | 'checkpoint'; mode?: StudioPurpose;
+}
 export interface Proposal {
   operation: string; slug: string; version: number; digest: string; diff: string; warnings?: string[]; thumbnail?: string;
 }
 export interface EditSession {
-  purpose?: 'studio';
+  purpose?: Pairing['purpose']; project?: ProjectInfo;
   id: string; client: string; transport: 'webmcp' | 'mcp'; expires: number; idleExpires: number; autonomous: boolean;
   oauthClientId?: string; apps: '*' | string[]; scopes: Scope[]; pending: Proposal[];
   activity: { time: number; name: string; slug?: string | null; version?: number; status: string }[];
 }
 export interface Dashboard {
+  projects?: ProjectInfo[];
   requests: Pairing[]; sessions: EditSession[]; apps: { slug: string; name: string; hidden: boolean }[];
   recent?: (Pick<EditSession, 'id' | 'client' | 'transport' | 'activity'> & {ended: number})[];
 }
@@ -99,12 +105,12 @@ export async function login(password: string, signal: AbortSignal) {
 function base64url(bytes: Uint8Array) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
-export async function pair(signal: AbortSignal, show: (pending: Pairing) => void, purpose?: 'studio') {
+export async function pair(signal: AbortSignal, show: (pending: Pairing) => void, purpose?: Pairing['purpose'], mode?: StudioPurpose) {
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const proof = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
-  const pending = await post<Pairing>('pair', { challenge: base64url(new Uint8Array(proof)), purpose }, signal);
-  if (purpose && pending.purpose !== purpose) {
-    throw new AccessError(409, 'This directory does not support Game Studio review yet.');
+  const pending = await post<Pairing>('pair', { challenge: base64url(new Uint8Array(proof)), purpose, mode }, signal);
+  if (pending.purpose !== purpose || pending.mode !== mode) {
+    throw new AccessError(409, 'This directory does not support the requested Studio session.');
   }
   show(pending);
   while (Date.now() < pending.expires * 1000) {
@@ -115,19 +121,24 @@ export async function pair(signal: AbortSignal, show: (pending: Pairing) => void
     });
     signal.throwIfAborted();
     if (Date.now() >= pending.expires * 1000) break;
-    const claim = await post<{ waiting: true } | (Access & { token: string })>('claim', { id: pending.id, verifier }, signal);
+    const claim = await post<{ waiting: true } | (Access & { token: string; categories?: string[] })>('claim', { id: pending.id, verifier }, signal);
     if ('waiting' in claim && claim.waiting) continue;
     if ('token' in claim) {
       const session = claim.session;
-      if (purpose && (session.purpose !== purpose || session.autonomous !== false ||
-          !Array.isArray(session.apps) || session.apps.length !== 0 || session.scopes.length !== 2 ||
-          !session.scopes.includes('create') || !session.scopes.includes('publish'))) {
+      const invalidScopes = purpose === 'checkpoint' ?
+        !mode || session.project?.mode !== mode || session.scopes.length !== 0 || claim.tools.length !== 0 :
+        session.scopes.length !== 2 || !session.scopes.includes('create') || !session.scopes.includes('publish');
+      if (session.purpose !== purpose || (purpose && (session.autonomous !== false ||
+          (purpose === 'studio-app' && (!Array.isArray(claim.categories) || !claim.categories.length ||
+            claim.categories.some(id => typeof id !== 'string' || id.length > 80))) ||
+          !Array.isArray(session.apps) || session.apps.length !== 0 || invalidScopes))) {
         void post('stop', {}, undefined, { 'X-SoftN-Session': claim.token }, true).catch(() => {});
         throw new AccessError(403, 'Expected a restricted Game Studio grant. Pair again.');
       }
       return {
         connection: authority(false, claim.token, session.expires, signal),
         access: { session, tools: claim.tools },
+        categories: purpose === 'studio-app' ? claim.categories : undefined,
       };
     }
   }

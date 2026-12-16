@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/agent_checkpoints.php';
 
 /**
  * Temporary grants are a separate credential domain. Nothing here changes
@@ -131,7 +132,23 @@ final class AgentAccess
         return $apps;
     }
 
-    private static function grant(array $input, bool $studio = false): array
+    private const STUDIO_CLIENTS = [
+        'studio' => 'Game Studio',
+        'studio-game' => 'Game Studio with custom code and optional local backend',
+        'studio-app' => 'App Studio with custom code and optional local backend',
+    ];
+
+    public static function studioGrant(array $session): bool
+    {
+        return isset(self::STUDIO_CLIENTS[$session['purpose'] ?? '']);
+    }
+
+    public static function projectGrant(array $session): bool
+    {
+        return self::studioGrant($session) && $session['purpose'] !== 'studio';
+    }
+
+    private static function grant(array $input, ?string $purpose = null): array
     {
         $scopes = $input['scopes'] ?? null;
         $apps = $input['apps'] ?? null;
@@ -154,10 +171,11 @@ final class AgentAccess
             $apps = array_values(array_unique($apps));
         }
         $selection = compact('apps', 'scopes', 'minutes', 'autonomous');
-        if ($studio) {
+        if ($purpose !== null) {
+            if (!isset(self::STUDIO_CLIENTS[$purpose])) throw new ApiError(400, 'Unknown pairing purpose.');
             if ($apps !== [] || $minutes !== 15 || $autonomous || count($scopes) !== 2 || array_diff(['create', 'publish'], $scopes))
-                throw new ApiError(400, 'Game Studio requires a 15-minute grant for one new game with owner review.');
-            $selection['purpose'] = 'studio';
+                throw new ApiError(400, 'Studio requires a 15-minute grant for one new project with owner review.');
+            $selection['purpose'] = $purpose;
         }
         return $selection;
     }
@@ -166,7 +184,12 @@ final class AgentAccess
     public static function issue(array &$state, string $client, array $grant, string $transport, string $binding = '', string $oauthClientId = ''): array
     {
         if (count($state['sessions']) >= self::MAX_SESSIONS) throw new ApiError(429, 'End another session before starting a new one.');
-        $selection = self::grant($grant, ($grant['purpose'] ?? null) === 'studio');
+        if (($grant['purpose'] ?? null) === 'checkpoint' && $transport === 'webmcp' && isset($grant['project'])) {
+            $selection = ['purpose'=>'checkpoint', 'project'=>$grant['project'], 'apps'=>[], 'scopes'=>[],
+                'minutes'=>60, 'autonomous'=>false];
+        } else {
+            $selection = self::grant($grant, $grant['purpose'] ?? null);
+        }
         $token = self::secret();
         $id = bin2hex(random_bytes(16));
         $session = $selection + [
@@ -182,6 +205,7 @@ final class AgentAccess
     private static function view(array $session, bool $owner = false): array
     {
         $view = array_intersect_key($session, array_flip(['id', 'client', 'purpose', 'oauthClientId', 'transport', 'expires', 'apps', 'scopes', 'autonomous', 'activity']));
+        if (isset($session['project'])) $view['project'] = $session['project'];
         $view['idleExpires'] = min($session['expires'], $session['last'] + self::IDLE);
         $view['pending'] = $owner ? array_values($session['pending']) : [];
         return $view;
@@ -289,31 +313,61 @@ final class AgentAccess
      * draft. A separate publish_version claim binds the owner's review. */
     private static function studio(Request $req): array
     {
-        if ($req->contentType() !== 'multipart/form-data') throw new ApiError(400, 'Use a multipart game submission.');
+        if ($req->contentType() !== 'multipart/form-data') throw new ApiError(400, 'Use a multipart Studio submission.');
         $req->admitForm();
         if (array_keys($_FILES) !== ['bundle'] || !is_string($_FILES['bundle']['name'] ?? null))
-            throw new ApiError(400, 'Supply one Game Studio bundle.');
+            throw new ApiError(400, 'Supply one Studio bundle.');
         $file = $req->bundleFile();
-        if (!$file || filesize($file) > Limits::STUDIO_BUNDLE) throw new ApiError(413, 'Submit a game of at most 2 MiB.');
+        if (!$file || filesize($file) > Limits::PROJECT_BUNDLE) throw new ApiError(413, 'Submit a project of at most 12 MiB.');
         $token = $req->header('x-softn-session') ?? '';
         $result = self::locked(static function (array &$state) use ($token, $file) {
             $id = self::identify($state, $token, 'webmcp', '');
             $session = &$state['sessions'][$id];
-            if (($session['purpose'] ?? null) !== 'studio') throw new ApiError(403, 'Pair Game Studio before submitting a game.');
+            if (!self::studioGrant($session)) throw new ApiError(403, 'Pair Studio before submitting a project.');
+            if (!self::projectGrant($session) && filesize($file) > Limits::STUDIO_BUNDLE)
+                throw new ApiError(413, 'Submit a game of at most 2 MiB.');
             $session['uploads'] = ($session['uploads'] ?? 0) + 1;
-            if ($session['uploads'] > 16) throw new ApiError(429, 'Game upload limit reached.');
+            if ($session['uploads'] > 16) throw new ApiError(429, 'Studio upload limit reached.');
+            $operation = $session['purpose'] === 'studio-app' ? 'stage_app' : 'stage_game';
             try {
                 $receipt = AgentApps::stageStudio($file, $_POST, $session, $token);
             } catch (ApiError $error) {
-                self::record($session, 'stage_game', 'refused');
+                self::record($session, $operation, 'refused');
                 return $error;
             }
-            self::record($session, 'stage_game', 'completed', $receipt['slug'], 0);
+            self::record($session, $operation, 'completed', $receipt['slug'], 0);
             $session['last'] = time();
             return $receipt;
         });
         if ($result instanceof ApiError) throw $result;
         return $result;
+    }
+
+    private static function projectSession(array $state, #[SensitiveParameter] string $token): string
+    {
+        $id = self::identify($state, $token, 'webmcp', '');
+        if (($state['sessions'][$id]['purpose'] ?? null) !== 'checkpoint')
+            throw new ApiError(403, 'Pair with a private project first.');
+        return $id;
+    }
+
+    private static function checkpoint(Request $req): array
+    {
+        // Reject unpaired clients before decoding project data. Check again under
+        // the journal lock so revocation during an upload takes effect immediately.
+        $token = $req->header('x-softn-session') ?? '';
+        self::locked(static fn(array $state) => self::projectSession($state, $token));
+        self::limit($req, 'checkpoints', 90, 60);
+        $body = $req->json();
+        return self::locked(static function (array &$state) use ($token, $body) {
+            $id = self::projectSession($state, $token);
+            $session = &$state['sessions'][$id];
+            $result = AgentCheckpoints::run($session['project'], $body, $token);
+            $session['last'] = time();
+            $session['project']['latest'] = $result['latest'];
+            self::record($session, 'checkpoint_' . $body['op'], 'completed');
+            return $result;
+        });
     }
 
     private static function browser(Request $req): array|Response
@@ -324,6 +378,7 @@ final class AgentAccess
         $action = substr($req->path, strlen('/admin/agent/'));
         if ($action === 'studio') return self::studio($req);
         if ($req->contentType() !== 'application/json') throw new ApiError(400, 'Use a JSON POST.');
+        if ($action === 'checkpoint') return self::checkpoint($req);
         $body = $req->json();
         if ($action === 'login') {
             self::authenticate($req, is_string($body['password'] ?? null) ? $body['password'] : '');
@@ -338,19 +393,28 @@ final class AgentAccess
         if ($action === 'pair') {
             self::limit($req, 'pair', 20, 120);
             $purpose = $body['purpose'] ?? null;
-            if ($purpose !== null && $purpose !== 'studio') throw new ApiError(400, 'Unknown pairing purpose.');
+            $mode = $body['mode'] ?? null;
+            if ($purpose === 'checkpoint') {
+                if (!is_string($mode) || !isset(self::STUDIO_CLIENTS[$mode])) throw new ApiError(400, 'Choose a valid project type.');
+            } elseif ($mode !== null || ($purpose !== null && (!is_string($purpose) || !self::studioGrant($body)))) {
+                throw new ApiError(400, 'Unknown pairing purpose.');
+            }
             $challenge = $body['challenge'] ?? '';
             if (!is_string($challenge) || !preg_match('/^[A-Za-z0-9_-]{43}$/D', $challenge))
                 throw new ApiError(400, 'Invalid pairing challenge.');
-            return self::locked(static function (array &$state) use ($challenge, $purpose) {
+            return self::locked(static function (array &$state) use ($challenge, $purpose, $mode) {
                 if (count($state['pairs']) >= 64) throw new ApiError(429, 'Too many pairing requests.');
                 $id = bin2hex(random_bytes(16));
                 do { $code = strtoupper(bin2hex(random_bytes(4))); }
                 while (in_array($code, array_column($state['pairs'], 'code'), true));
                 $expires = time() + 120;
                 $pair = compact('id', 'code', 'expires');
-                if ($purpose === 'studio') $pair['purpose'] = $purpose;
-                $client = ($purpose === 'studio' ? 'Game Studio · ' : 'WebMCP · ') . $code;
+                if ($purpose !== null) $pair['purpose'] = $purpose;
+                $client = (self::STUDIO_CLIENTS[$purpose] ?? 'WebMCP') . ' · ' . $code;
+                if ($purpose === 'checkpoint') {
+                    $pair['mode'] = $mode;
+                    $client = 'Private checkpoints · ' . self::STUDIO_CLIENTS[$mode] . ' · ' . $code;
+                }
                 $state['pairs'][$id] = $pair + compact('challenge', 'client');
                 return $pair;
             });
@@ -365,6 +429,7 @@ final class AgentAccess
                 if (!isset($pair['grant'])) return ['waiting' => true];
                 $grant = self::issue($state, $pair['client'], $pair['grant'], 'webmcp');
                 unset($state['pairs'][$id]);
+                if (($pair['purpose'] ?? null) === 'studio-app') $grant['categories'] = array_column(Categories::all(), 'id');
                 return $grant + ['tools' => self::descriptors($grant['session'])];
             });
         }
@@ -395,16 +460,27 @@ final class AgentAccess
                 case 'manage':
                     $requests = [];
                     foreach ($state['pairs'] as $pair) {
-                        $requests[] = array_intersect_key($pair, array_flip(['id', 'code', 'client', 'purpose', 'expires'])) + ['granted' => isset($pair['grant'])];
+                        $requests[] = array_intersect_key($pair, array_flip(['id', 'code', 'client', 'purpose', 'mode', 'expires'])) + ['granted' => isset($pair['grant'])];
                     }
-                    return ['requests' => $requests, 'apps' => self::apps(), 'recent' => array_reverse($state['recent']),
+                    return ['requests' => $requests, 'apps' => self::apps(), 'projects' => AgentCheckpoints::projects(), 'recent' => array_reverse($state['recent']),
                         'sessions' => array_values(array_map(static fn($s) => self::view($s, true), $state['sessions']))];
                 case 'grant':
                     $pair = $state['pairs'][$id] ?? null;
                     if (!$pair || !is_string($body['code'] ?? null) || !hash_equals($pair['code'], $body['code']))
                         throw new ApiError(400, 'Check the pairing code and try again.');
                     if (isset($pair['grant'])) throw new ApiError(409, 'This request already has a grant.');
-                    $state['pairs'][$id]['grant'] = self::grant($body, ($pair['purpose'] ?? null) === 'studio');
+                    if (($pair['purpose'] ?? null) === 'checkpoint') {
+                        if (($body['purpose'] ?? null) !== 'checkpoint' || ($body['mode'] ?? null) !== $pair['mode']
+                            || array_diff(array_keys($body), ['id','code','purpose','mode','projectId','projectName']))
+                            throw new ApiError(400, 'Select one private project of the requested type.');
+                        $project = AgentCheckpoints::grant($body, $pair['mode']);
+                        $state['pairs'][$id]['grant'] = ['purpose'=>'checkpoint', 'project'=>$project];
+                        return [];
+                    }
+                    // A console predating custom-code grants must never authorise one silently.
+                    if ((self::projectGrant($pair) || isset($body['purpose'])) && ($body['purpose'] ?? null) !== ($pair['purpose'] ?? null))
+                        throw new ApiError(400, 'Check the requested Studio project type before granting access.');
+                    $state['pairs'][$id]['grant'] = self::grant($body, $pair['purpose'] ?? null);
                     return [];
                 case 'download':
                 case 'reject':

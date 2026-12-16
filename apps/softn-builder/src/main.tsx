@@ -40,8 +40,11 @@ if (isHostedEditor()) {
 
 // Prepare the empty workspace before React can mount a classic canvas. A link
 // or a restored project can then replace it with the format in its manifest.
+const agentRequested = !isHostedEditor() && !import.meta.env.TAURI_ENV_PLATFORM && window.top === window &&
+  new URLSearchParams(location.search).get('agent') === '1';
+const BuilderAgent = React.lazy(() => import('./BuilderAgent'));
 const initialProject = useProjectStore.getState();
-if (!isHostedEditor() && initialProject.revision === 0 && !initialProject.isDirty && initialProject.projectFormat === 'ui') {
+if (!agentRequested && !isHostedEditor() && initialProject.revision === 0 && !initialProject.isDirty && initialProject.projectFormat === 'ui') {
   startNewProject({
     name: 'Untitled App', description: '', theme: 'system', template: 'blank',
     format: 'web', language: 'javascript', pythonPackages: [],
@@ -54,7 +57,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <DndProvider backend={HTML5Backend}>
       <AppBoundary>
-        <App />
+        {agentRequested ? <React.Suspense fallback={null}><BuilderAgent/></React.Suspense> : <App />}
       </AppBoundary>
     </DndProvider>
   </React.StrictMode>

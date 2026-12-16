@@ -1,0 +1,24 @@
+{
+  "name": "Work orders",
+  "version": "1.0.0",
+  "engine": 2,
+  "main": "index.html",
+  "theme": "light",
+  "agent": {
+    "version": 1,
+    "mode": "app",
+    "scopes": ["observe", "act", "reset"],
+    "fields": ["orders", "open", "total"],
+    "actions": ["orders.add", "orders.rename", "orders.toggle", "orders.remove"],
+    "backend": "temporary"
+  },
+  "backend": {
+    "runtime": "typescript",
+    "entry": "backend/index.ts",
+    "mode": "api",
+    "routes": ["/api/"]
+  },
+  "databases": [
+    {"name":"app", "engine":"sqlite", "file":"app.db", "persist":true, "seedSql":"backend/schema.sql"}
+  ]
+}

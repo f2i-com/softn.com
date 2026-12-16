@@ -4,6 +4,35 @@ import { Activity, errorText, Expiry, SessionInfo, useLive } from './session';
 
 type OwnerAction = (verb: 'grant' | 'approve' | 'reject' | 'revoke', body: object) => Promise<void>;
 
+function ProjectGrant({ request, projects = [], busy, act }: {
+  request: Pairing; projects: Dashboard['projects']; busy: boolean; act: OwnerAction;
+}) {
+  const [projectId, select] = useState('');
+  const [name, setName] = useState('');
+  const [confirmed, confirm] = useState(false);
+  const choices = projects.filter(p => p.mode === request.mode);
+  const valid = confirmed && !busy && (projectId ? choices.some(p => p.id === projectId) : name.trim().length > 0);
+  return <form className="ea-grant" onSubmit={event => {
+    event.preventDefault();
+    if (valid && Date.now() < request.expires * 1000)
+      void act('grant', { id:request.id, code:request.code, purpose:'checkpoint', mode:request.mode,
+        ...(projectId ? {projectId} : {projectName:name.trim()}) });
+  }}>
+    <div className="ea-row"><strong>{request.client}</strong><Expiry expires={request.expires} /></div>
+    <code>{request.id}</code>
+    <p>Allow reading source and saving checkpoints for one hour, ending after 15 minutes idle.
+      The server keeps the last 10 checkpoints. Publishing requires separate approval.</p>
+    <label>Private project<select value={projectId} onChange={e => { select(e.target.value); confirm(false); }}>
+      <option value="">Create a new project</option>
+      {choices.map(p => <option key={p.id} value={p.id}>{p.name} · {p.id.slice(0,8)}</option>)}
+    </select></label>
+    {!projectId && <label>Project name<input value={name} maxLength={64} onChange={e => setName(e.target.value)} /></label>}
+    <label className="ea-check"><input type="checkbox" checked={confirmed} onChange={e => confirm(e.target.checked)} />
+      I checked the request ID and want to share this project’s source with this agent.</label>
+    <button className="cta cta-primary" disabled={!valid}>Allow project access</button>
+  </form>;
+}
+
 function GrantForm({ request, apps, busy, act }: {
   request: Pairing; apps: Dashboard['apps']; busy: boolean; act: OwnerAction;
 }) {
@@ -18,13 +47,14 @@ function GrantForm({ request, apps, busy, act }: {
   const selectedApps = selected.filter(slug => apps.some(app => app.slug === slug));
   const needsRead = (values: Scope[]) => values.some(item => ['draft', 'listing', 'unpublish'].includes(item));
   const canChange = scopes.some(item => ['publish', 'listing', 'unpublish'].includes(item));
-  const studio = request.purpose === 'studio';
+  const studio = !!request.purpose;
+  const product = request.purpose === 'studio-app' ? 'app' : 'game';
   const valid = confirmed && (studio || scopes.length && (all ? allConfirmed : selectedApps.length || scopes.includes('create')));
   const choices = apps.filter(app => (app.name + ' ' + app.slug).toLowerCase().includes(search.trim().toLowerCase()));
   return <form className="ea-grant" onSubmit={event => {
     event.preventDefault();
     if (valid && !busy && Date.now() < request.expires * 1000) {
-      void act('grant', studio ? { id: request.id, code: request.code, apps: [], minutes: 15,
+      void act('grant', studio ? { id: request.id, code: request.code, purpose:request.purpose, apps: [], minutes: 15,
         scopes: ['create', 'publish'], autonomous: false } : { id: request.id, code: request.code, apps: all ? '*' : selectedApps,
         minutes, scopes, autonomous: canChange && autonomous });
     }
@@ -33,8 +63,12 @@ function GrantForm({ request, apps, busy, act }: {
     <code>{request.id}</code>
     <label className="ea-check"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
       I checked this client and request ID with the agent.</label>
-    {studio ? <p>Allow Game Studio to send one new game for review within 15 minutes.
-      Existing apps stay private. You must approve the exact bundle separately before publication.</p> : <>
+    {studio ? <>
+      <p>Allow {product === 'app' ? 'Builder' : 'Game Studio'} to send one new {product} for review within 15 minutes.
+        Existing apps stay private. You must approve the exact bundle separately before publication.</p>
+      {request.purpose !== 'studio' && <p className="ea-danger">This {product} can contain custom JavaScript or TypeScript,
+        an embedded backend and a database schema. Inspect the code, assets and data before approval.</p>}
+    </> : <>
     <fieldset>
       <legend>Apps</legend>
       <p className="ea-note">Only local browser apps are eligible. Linked, trusted and server-hosted apps and those with withheld backends are excluded. Publish Git-managed code through Git.</p>
@@ -183,7 +217,9 @@ export function OwnerPanel({client, end}: {client: Authority; end: (reason: stri
         <label>Pairing code<input className="ea-pair" type="text" value={code} placeholder="8 characters"
           autoComplete="off" autoCapitalize="characters" maxLength={8} spellCheck={false}
           onChange={e => setCode(e.target.value.trim().toUpperCase())} /></label>
-        {request && snapshot ? <GrantForm key={request.id} request={request} apps={snapshot.apps} busy={busy || Boolean(error)} act={act} /> :
+        {request?.purpose === 'checkpoint' && snapshot ?
+          <ProjectGrant key={request.id} request={request} projects={snapshot.projects} busy={busy || Boolean(error)} act={act} /> :
+          request && snapshot ? <GrantForm key={request.id} request={request} apps={snapshot.apps} busy={busy || Boolean(error)} act={act} /> :
           <p role="status">{code.length === 8 ? 'No active request matches this code.' : 'Enter the code from the agent’s browser. Requests expire after two minutes.'}</p>}
         <p className="ea-note">Browser agent link</p><code>{location.origin}/agent?connect=1</code>
       </section>

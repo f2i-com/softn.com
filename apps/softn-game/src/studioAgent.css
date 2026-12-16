@@ -1,11 +1,14 @@
-.studio-dialog.studio-agent { width: min(930px, 97vw); height: min(730px, 94dvh) }
+.studio-dialog.studio-agent { width: min(930px, 97vw); height: min(730px, 94dvh); margin: auto }
 .studio-agent:has(.sa-consent) { width: min(500px, 96vw); height: fit-content; max-height: 94dvh }
 .studio-agent section { padding: 24px; overflow: auto; overflow-wrap: anywhere; line-height: 1.55 }
 .studio-agent section > h2 { font-size: 20px; line-height: 1.3; margin-bottom: 8px }
 .studio-agent p { margin: 0 0 14px; color: var(--muted) }
 .studio-agent .sa-tag { display: block; font-weight: 600; color: var(--accent); margin: 0 0 10px }
 .sa-consent label { display: flex; gap: 8px; align-items: center; margin: 18px 0 }
-.sa-consent input { accent-color: var(--accent) }
+.sa-consent input { accent-color: var(--accent); flex: none; width: 17px; height: 17px }
+.sa-consent select { background: var(--field); border-radius: 6px; padding: 7px; flex: 1; min-width: 0 }
+.sa-preview { flex: none; padding: 6px 14px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border) }
+.sa-preview > div { margin-top: 6px; height: min(34dvh, 360px); overflow: auto; contain: strict; isolation: isolate; position: relative; background: white; color-scheme: light }
 .sa-consent .play { font-size: 14px; height: 40px; width: 100%; margin-bottom: 12px }
 .sa-consent p:last-child { margin: 0; font-size: 12px }
 .sa-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; flex: 1 }

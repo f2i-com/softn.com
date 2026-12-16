@@ -1,12 +1,13 @@
-import { AccessError, pair, type Access, type Authority, type Pairing } from '@softn/runtime-shell/agentAccess';
+import { AccessError, pair, type Access, type Authority, type Pairing, type StudioPurpose } from '@softn/runtime-shell/agentAccess';
 
-export type Listing = { slug: string; description: string; author: string };
+export type Listing = { slug: string; description: string; author: string; category?: string };
 type Review = {
   phase?: 'pairing' | 'paired' | 'staged' | 'pending_approval' | 'approved' | 'rejected' | 'published' | 'expired';
   pairing?: Pick<Pairing, 'code' | 'id' | 'expires'>;
   expires?: number;
   digest?: string;
   listing?: Listing;
+  categories?: string[];
   message?: string;
   url?: string;
   version?: number;
@@ -17,7 +18,7 @@ const sha = /^[a-f0-9]{64}$/;
 
 // Only this transport knows the directory credential and the draft digest.
 // The proposal digest, bytes and listing are immutable once queued.
-export function studioReview(lifetime: AbortSignal, changed: () => void) {
+export function studioReview(lifetime: AbortSignal, changed: () => void, purpose: StudioPurpose = 'studio') {
   let access: Authority | undefined;
   let state: Review = {};
   let staged: Staged | undefined;
@@ -42,10 +43,10 @@ export function studioReview(lifetime: AbortSignal, changed: () => void) {
         abort?.removeEventListener('abort', cancel);
         update({phase:'pairing', pairing:{code, id, expires}});
         resolve();
-      }, 'studio').then(({connection}) => {
+      }, purpose).then(({connection, categories}) => {
         if (lifetime.aborted) return;
         access = connection;
-        update({phase:'paired', expires:connection.expires});
+        update({phase:'paired', expires:connection.expires, ...(categories && {categories})});
         timer = setTimeout(() => {
           if (state.phase !== 'published' && state.phase !== 'rejected')
             update({...state, phase:'expired', message:'Review access expired. Start a new session.'});
@@ -82,7 +83,7 @@ export function studioReview(lifetime: AbortSignal, changed: () => void) {
     if (!access) throw new AccessError(403, 'Wait for the owner to grant access.');
     if (!staged) {
       const body = new FormData();
-      body.append('bundle', new Blob([new Uint8Array(bytes)], {type:'application/octet-stream'}), 'game.softn');
+      body.append('bundle', new Blob([new Uint8Array(bytes)], {type:'application/octet-stream'}), 'project.softn');
       for (const [key, value] of Object.entries({...listing, name})) body.append(key, value);
       const receipt = await access.post<Staged>('studio', body, abort);
       lifetime.throwIfAborted();

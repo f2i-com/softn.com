@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest';
+import { openBundleArchive } from '@softn/bundle-format';
+import { makeNode } from '@softn/game';
+import { campaignStarter, compileCampaign } from '../src/agentCampaign';
+import { bundleGame } from '../src/bundle';
+import { projectFromBundle } from '../src/restore';
+
+const design = JSON.stringify({name: 'Pass', pickups: [{id:'stone', x:0, z:-3}]});
+const simple = () => new Map([['design.json', design]]);
+const rawScene = () => JSON.parse(campaignStarter('Pass').get('scene.game.json')!);
+
+describe('Studio source campaigns', () => {
+  it('uses the ordinary exporter and importer with one temporary database and an embedded JavaScript level', () => {
+    const files = campaignStarter('Pass');
+    const project = compileCampaign(files);
+    expect(project).toMatchObject({agent:true, language:'ts', name:'Pass', levelMenu:false});
+    expect(project.code).toContain('game.travel(destination');
+    expect(project.code).toContain("const destination: string = 'summit'");
+    const bytes = bundleGame(project);
+    const archive = openBundleArchive(bytes);
+    const read = (path:string) => new TextDecoder().decode(archive.read(path));
+    try {
+      expect(JSON.parse(read('manifest.json'))).toMatchObject({
+        engine:2, agent:{mode:'headless', backend:'temporary'},
+        backend:{entry:'backend/index.ts', runtime:'typescript'},
+        databases:[{name:'game', seedSql:'backend/schema.sql'}],
+      });
+      expect(read('backend/index.ts')).toBe(files.get('backend/main.ts'));
+      expect(read('backend/schema.sql')).toBe(files.get('backend/schema.sql'));
+      expect(archive.has('permission.json')).toBe(false);
+      expect(JSON.parse(read('studio-levels.json')).levels).toEqual([{id:'summit', name:'Moonlit Summit'}]);
+      const child = projectFromBundle(archive.read('levels/summit.softn')!);
+      expect(child).toMatchObject({agent:true, language:'js', code:files.get('levels/summit/game.js')});
+      expect(child.levels).toBeUndefined();
+      expect(child.backend).toBeUndefined();
+      expect(child.nodes.some(n => n.id === 'moonstone' && n.role === 'pickup')).toBe(true);
+    } finally { archive.release(); }
+    expect(projectFromBundle(bytes)).toMatchObject(project);
+  });
+
+  it('supports inline hooks, unmodified designs, and a sorted collection of guest fragments', () => {
+    const inline = {...rawScene(), language:'ts', code:'export function start() {}'};
+    const files = new Map([['pass.game.json', JSON.stringify(inline)]]);
+    expect(compileCampaign(files)).toMatchObject(inline);
+    expect(compileCampaign(simple()).code).toBeTruthy();
+    const sources = simple().set('src/b.js','const b = a + 1;').set('src/a.js','const a = 2;')
+      .set('game.js','throw Error("Guest only");').set('backend/main.js','function handleRequest() {}')
+      .set('backend/schema.sql','CREATE TABLE passes(id INTEGER PRIMARY KEY);');
+    const project = compileCampaign(sources);
+    expect(project.code).toBe('const a = 2;\n;\nconst b = a + 1;\n;\nthrow Error("Guest only");');
+    expect(project.backend?.language).toBe('js');
+    expect(project.levels).toBeUndefined();
+    expect(compileCampaign(new Map([...sources].reverse()))).toEqual(project);
+  });
+
+  it.each(['../game.js', 'levels/../design.json', 'levels/home/design.json', 'levels/A/design.json',
+    'manifest.json', 'levels/summit.softn', 'src/../main.js', 'levels/exit/backend/main.ts',
+    'permission.json', 'https://example.org/game.js'])('rejects %s', path => {
+    expect(() => compileCampaign(simple().set(path, design))).toThrow();
+  });
+
+  it('rejects missing or ambiguous inputs', () => {
+    expect(() => compileCampaign(new Map())).toThrow(/exactly one/);
+    expect(() => compileCampaign(simple().set('pass.game.json','{}'))).toThrow(/exactly one/);
+    expect(() => compileCampaign(simple().set('src/test.ts','1'))).toThrow(/game.ts/);
+    expect(() => compileCampaign(simple().set('game.js','2').set('src/test.ts','1'))).toThrow(/same language/);
+    expect(() => compileCampaign(simple().set('backend/main.ts','1'))).toThrow(/schema/);
+    const files = campaignStarter('Pass');
+    expect(() => compileCampaign(files.set('backend/main.js','1'))).toThrow(/main/);
+    files.set('scene.game.json', JSON.stringify({...rawScene(), code:'1'}));
+    expect(() => compileCampaign(files)).toThrow(/separate game script/);
+  });
+
+  it('requires editable sources with agent access, inline assets and no supplied archives', () => {
+    const scene = rawScene();
+    const load = (properties: object) => compileCampaign(new Map([['pass.game.json', JSON.stringify({...scene, ...properties})]]));
+    for (const field of ['backend','worldCells','levels']) expect(() => load({[field]:[]})).toThrow(/Omit/);
+    expect(() => load({agent:false})).toThrow(/disables/);
+    const source = JSON.stringify({asset:{version:'2.0'}, buffers:[{uri:'https://example.org/asset.bin'}]});
+    const model = makeNode('gltf', 'asset', {model:{source, size:[1,1,1], clips:[], bones:[]}});
+    expect(() => load({nodes:[...scene.nodes, model]})).toThrow(/data URLs/);
+    expect(() => load({prefabs:[{id:'group', name:'Group', nodes:[model]}]})).toThrow(/data URLs/);
+  });
+
+  it('resolves shared virtual glTF across levels, with the same checks as inline models', () => {
+    const scene = rawScene();
+    const path = 'assets/gate.gltf';
+    const asset = makeNode('gltf', 'gateAsset', {model:{source:path, size:[1,1,1], clips:[], bones:[]}});
+    scene.nodes.push(asset);
+    const json = JSON.stringify(scene);
+    const files = new Map([['gate.game.json',json], ['levels/end/exit.game.json', json]]);
+    expect(() => compileCampaign(files)).toThrow(/Missing shared model/);
+    files.set(path, JSON.stringify({asset:{version:'2.0'}, images:[{uri:'//elsewhere.test/x.jpg'}]}));
+    expect(() => compileCampaign(files)).toThrow(/data URLs/);
+    const source = JSON.stringify({asset:{version:'2.0'}, scenes:[{nodes:[]}]});
+    const game = compileCampaign(files.set(path, source));
+    expect(game.nodes.at(-1)?.model?.source).toBe(source);
+    expect(() => compileCampaign(files.set('assets/unused.gltf',source))).toThrow(/Unused/);
+    scene.nodes = Array.from({length:33}, (_, index) => ({...asset, id:'gate' + index}));
+    expect(() => compileCampaign(new Map([['home.game.json', JSON.stringify(scene)],
+      [path, source + ' '.repeat(1024 * 1024)]]))).toThrow(/32 MiB/);
+  });
+
+  it('rejects ambiguous JSON and excessive sources before exporting', () => {
+    const check = (json:string) => compileCampaign(simple().set('design.json', json));
+    expect(() => check('{')).toThrow(/Invalid JSON/);
+    expect(() => check('{"size":1e500}')).toThrow(/finite/);
+    expect(() => check('{"__proto__":{}}')).toThrow(/Reserved/);
+    expect(() => check('['.repeat(50) + ']'.repeat(50))).toThrow(/nesting/);
+    expect(() => compileCampaign(simple().set('game.js', 'x'.repeat(100001)))).toThrow(/100,000/);
+    const files = simple();
+    for (let i=0; i<25; i++) files.set('levels/l'+i+'/design.json', design);
+    expect(() => compileCampaign(files)).toThrow(/24 destinations/);
+    for (let i=0; i<128; i++) files.set('src/s'+i+'.ts', '1');
+    expect(() => compileCampaign(files)).toThrow(/128/);
+  });
+});

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Work orders</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand"><span aria-hidden="true">✓</span> SERVICE DESK</div>
+      <h1>Work orders</h1>
+      <div id="summary" aria-live="polite">Loading orders…</div>
+    </header>
+    <section>
+      <label for="title" id="label">New work order</label>
+      <div class="row">
+        <input type="text" maxlength="80" id="title" placeholder="What needs doing?" autocomplete="off">
+        <button type="button" id="save" disabled>Add order</button>
+        <button type="button" id="cancel" hidden>Cancel</button>
+      </div>
+      <div id="status" role="alert"></div>
+      <ul id="orders" aria-label="Work orders"></ul>
+    </section>
+  </main>
+  <script type="module" src="./orders.ts"></script>
+</body>
+</html>

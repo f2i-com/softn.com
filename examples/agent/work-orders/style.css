@@ -1,0 +1,31 @@
+* { box-sizing: border-box }
+body { margin: 0; background: #f1f4f3; color: #17302d; font: 15px/1.5 system-ui, sans-serif }
+main { max-width: 750px; padding: 36px 16px; margin: 0 auto }
+header { background: #124d43; color: #fff; border-radius: 18px 18px 0 0; padding: 28px }
+.brand { font-size: 12px; letter-spacing: 2px; font-weight: 700; color: #c7efd2 }
+.brand span { display: inline-block; padding: 1px 6px; margin-right: 6px; font-size: 16px; background: #cfef91; color: #124d43; border-radius: 8px }
+h1 { font-size: 32px; line-height: 1.15; margin: 20px 0 10px; overflow-wrap: anywhere }
+#summary { color: #c7efd2 }
+section { background: #fff; padding: 24px; border-radius: 0 0 18px 18px; box-shadow: 0 8px 24px #124d4310 }
+label { display: block; font-weight: 650; margin-bottom: 8px }
+.row, li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+input, button { font: inherit; color: inherit; min-height: 44px; border-radius: 9px; padding: 8px 12px }
+input { flex: 1 1 125px; min-width: 0; border: 1px solid #aac3be; background: #fff }
+button { cursor: pointer; font-weight: 600; background: #e9f3f0; border: 0 }
+button:hover { filter: brightness(.95) }
+button:disabled { opacity: .5 }
+#save { color: white; background: #076953 }
+#status, .remove { color: #a03726 }
+#status:not(:empty) { padding-top: 12px }
+ul { list-style: none; padding: 0; margin: 20px 0 0 }
+li { border-top: 1px solid #d4e1de; padding: 14px 0 }
+li span { flex: 1; min-width: 90px; overflow-wrap: anywhere; font-weight: 550 }
+li .done { text-decoration: line-through; color: #56716b }
+li button { font-size: 13px; padding: 8px }
+@media (max-width: 520px) {
+  main { padding: 12px }
+  header, section { padding: 18px }
+  h1 { font-size: 27px }
+  li span { flex-basis: 100% }
+  li button { flex: 1 }
+}

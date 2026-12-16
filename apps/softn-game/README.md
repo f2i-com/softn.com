@@ -6,6 +6,8 @@ Game Studio can run an opted-in game with manual time in the same isolated ZIPP 
 
 Choose **Project menu → Studio agent** or open `/game/?agent=1` in a top-level tab. Explicitly enable WebMCP for a new private design. The agent can test the exported game, adjust its design and repeat. The optional owner review flow sends one completed game to the directory with a generated cover. See [the walkthrough](../../docs/engineering/STUDIO_AGENT.md) and run `npm run test:studio-agent` from the repository root.
 
+Choose **Campaign** or open `/game/?agent=1&mode=campaign` for multiple levels, shared glTF models, JavaScript or TypeScript gameplay and a local API. **Allow private project checkpoints** lets an owner select a server project for source saves and restores. The source ZIP includes optional `STUDIO.md` handoff notes and the original script fragments. The playable export excludes the notes. Run `node --test apps/softn-game/scripts/check-skybound-sources.mjs` for an independent round trip with the actual Skybound and Bellspire projects.
+
 ## Skybound and mobile graphics
 
 Open `/game/?example=skybound` to edit Driftwood. On a touch-first device the editor uses WebGL 2 at one pixel per CSS pixel. It skips multisampling, shadow maps, environment lighting, reflected views, post-processing and the extra renderer for asset thumbnails. Automatic animations run at up to 30 frames per second. Edits and camera gestures request a draw immediately.

@@ -374,6 +374,11 @@ function NewProjectForm({ onClose, onCreate, onDesigner, onGame }: Omit<NewProje
                 setup fields so a late response cannot move the framework
                 choices out from under a tap. */}
             {starter && !isHostedEditor() && onDesigner && <DesignerChoices name={name ?? undefined} start={onDesigner} />}
+            {!game && !isHostedEditor() && !import.meta.env.TAURI_ENV_PLATFORM && window.top === window &&
+              <p className="bl-choice-detail">
+                <a href="?agent=1" target="_blank" rel="noopener noreferrer">Build with a WebMCP agent</a>
+                {' '}in a separate private workspace.
+              </p>}
             {error && <p ref={errorMessage} tabIndex={-1} role="alert" className="bl-create-error">{error}</p>}
           </div>
 

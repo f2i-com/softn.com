@@ -162,9 +162,9 @@ An app can opt into a small public model and named actions. The player asks for 
 
 After `npm ci` and `npm run build:packages`, run `npm run e2e:install`, `npm run test:agent` and `npm run dev -w @softn/web`. Follow the [author and testing guide](docs/engineering/AGENT_BRIDGE.md) to open the real Component Showcase, the TypeScript counter and [Sinder on the Quay](examples/game-studio/sinder/). See [Game Studio](apps/softn-game/README.md) for export settings and the [verification report](docs/engineering/AGENT_BRIDGE_REPORT.md) for tested browsers and limitations.
 
-### Build and playtest a new game with WebMCP
+### Create games and apps with WebMCP
 
-Open `/game/?agent=1` and choose **Enable Studio agent**. A browser agent can create a private Game Studio level, test it without graphics, revise the design and play through the new export. To receive the finished game on a separate device, enable **Allow requests for owner review** before starting. Follow the [Game Studio walkthrough](docs/engineering/STUDIO_AGENT.md) for a sample prompt, owner approval and the Lantern Crossing example.
+Open `/game/?agent=1` for a single level, `/game/?agent=1&mode=campaign` for scripted games with linked levels, or `/builder/?agent=1` for web apps. The [Studio walkthrough](docs/engineering/STUDIO_AGENT.md) shows how to build, test and repair a project, save private checkpoints across conversations, and request owner approval. The campaign and [Work Orders](examples/agent/work-orders) starters use local TypeScript APIs and temporary SQLite test data. Each capability needs explicit permission.
 
 ### Give an agent temporary editing access
 

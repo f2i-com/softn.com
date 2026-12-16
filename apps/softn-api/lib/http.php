@@ -51,6 +51,7 @@ final class Limits
 {
     /** Game Studio submits a single generated scene with a bundled SDK and optional cover. */
     public const STUDIO_BUNDLE = 2 * 1024 * 1024;
+    public const PROJECT_BUNDLE = 12 * 1024 * 1024;
 
     /** Overhead of base64 on `$bytes`, with room for a data: URL prefix. */
     public static function base64Of(int $bytes): int
@@ -110,7 +111,8 @@ final class Limits
      */
     public static function bodyLimit(string $method, string $path): int
     {
-        if ($method === 'POST' && $path === '/admin/agent/studio') return min(self::STUDIO_BUNDLE, self::bundle()) + 16384;
+        if ($method === 'POST' && $path === '/admin/agent/studio') return min(self::PROJECT_BUNDLE, self::bundle()) + 16384;
+        if ($method === 'POST' && $path === '/admin/agent/checkpoint') return min(24 * 1024 * 1024, self::bundleEnvelope());
         if (preg_match('#^/apps/[^/]+/backend(?:/.*)?$#', $path)) return self::backend();
         if ($method === 'POST' && preg_match('#^/apps(?:/[^/]+/(?:versions|remix))?$#', $path)) return self::bundleEnvelope();
         if ($method === 'POST' && preg_match('#^/git/[^/]+/git-receive-pack$#', $path)) return self::bundleEnvelope();
