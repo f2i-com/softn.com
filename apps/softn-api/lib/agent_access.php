@@ -410,7 +410,7 @@ final class AgentAccess
                 $expires = time() + 120;
                 $pair = compact('id', 'code', 'expires');
                 if ($purpose !== null) $pair['purpose'] = $purpose;
-                $client = (self::STUDIO_CLIENTS[$purpose] ?? 'WebMCP') . ' · ' . $code;
+                $client = (self::STUDIO_CLIENTS[$purpose ?? ''] ?? 'WebMCP') . ' · ' . $code;
                 if ($purpose === 'checkpoint') {
                     $pair['mode'] = $mode;
                     $client = 'Private checkpoints · ' . self::STUDIO_CLIENTS[$mode] . ' · ' . $code;

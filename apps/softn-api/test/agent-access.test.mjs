@@ -37,6 +37,8 @@ async function grant(s, selection = {}) {
   assert.equal((await s.post('claim', { id, verifier: randomBytes(32).toString('base64url') })).status, 403);
   const issued = await s.post('claim', { id, verifier });
   assert.equal(issued.status, 200, issued.text);
+  assert.equal(issued.json.session.client, 'WebMCP · ' + code);
+  assert.equal(issued.json.session.purpose, undefined);
   assert.equal((await s.post('claim', { id, verifier })).status, 403);
   return { ...issued.json, admin, agent: credential(issued.json.token), verifier };
 }
