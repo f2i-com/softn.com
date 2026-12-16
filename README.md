@@ -160,6 +160,10 @@ An app can opt into a small public model and named actions. The player asks for 
 
 After `npm ci` and `npm run build:packages`, run `npm run e2e:install`, `npm run test:agent` and `npm run dev -w @softn/web`. Follow the [author and testing guide](docs/engineering/AGENT_BRIDGE.md) to open the real Component Showcase, the TypeScript counter and [Sinder on the Quay](examples/game-studio/sinder/). See [Game Studio](apps/softn-game/README.md) for export settings and the [verification report](docs/engineering/AGENT_BRIDGE_REPORT.md) for tested browsers and limitations.
 
+### Give an agent temporary editing access
+
+The PHP directory can delegate app source edits, version publishing, listing changes, thumbnails and reversible unpublishing. The feature starts disabled. Configure the private password and origin, then use `/agent` to manage grants, review changes and revoke access. A browser agent pairs at `/agent?connect=1`. Remote MCP clients use OAuth at `/api/admin/mcp`. See [temporary agent editing](docs/engineering/AGENT_EDITING.md) for setup, permissions and local tests.
+
 ### Submit an app to the directory
 
 Ask SoftN Agent to prepare a publication, then choose **Review publishing**. For a WebMCP client, open `/publish?agent=1` on your directory and choose **Enable agent submission**. A browser agent can propose one new listing with a thumbnail. You inspect and approve it before upload. This is a separate permission from testing an app.

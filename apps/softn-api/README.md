@@ -7,6 +7,12 @@ comment on and remix, plus a small server-side database for each app that asks
 for one. No daemon, no accounts, no MySQL — it runs on shared hosting that
 takes a zip upload.
 
+## Temporary agent editing
+
+The optional [owner console and MCP service](../../docs/engineering/AGENT_EDITING.md) use a separate owner password. Configure `SOFTN_AGENT_ORIGIN` and either `SOFTN_AGENT_PASSWORD_HASH` or `SOFTN_AGENT_PASSWORD` in the server's private `data/.env` or a file specified by `SOFTN_AGENT_ENV_FILE`. Keep the master credential out of the public build. The API refuses grant issuance until configured.
+
+The owner uses `/agent`. Browser pairing uses `/agent?connect=1`. Remote clients use `/api/admin/mcp` and the OAuth discovery routes under `/.well-known/`. Deploy the updated root rewrites along with the API. The directory's backup command excludes temporary grants, drafts and the local `.env`. Provision the credential separately on a restored site.
+
 ## Requirements
 
 - PHP 8.1 or newer with `zip`, `zlib` and `mbstring`; `pdo_sqlite` is needed only for legacy migration and apps that use server-side storage, and `dom` for SVG icons (without it every SVG icon is dropped). `GET /api/health` lists all five under `extensions` and names any that is missing under `warnings`. `zlib` is needed since the bundle checks under "What a bundle has to be"; nearly every PHP build has it, and without it nothing is published or listed

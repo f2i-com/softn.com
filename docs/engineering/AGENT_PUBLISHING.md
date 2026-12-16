@@ -1,5 +1,7 @@
 # Publish a SoftN app with an agent
 
+For a site owner's time-limited grant to edit existing apps, create drafts, update artwork or unpublish a listing, see [temporary editing via WebMCP and remote MCP](AGENT_EDITING.md). This page describes the independent submission and publisher workflows.
+
 An app-testing grant never authorises a directory upload. The
 [runtime bridge](AGENT_BRIDGE.md) works with an isolated application
 session. Its `publish()` method refreshes observed state. A manifest,
@@ -49,7 +51,7 @@ server to the internet or put credentials in an agent conversation.
 5. Check the public receipt. End agent access before copying or revealing
    the edit key. Keep a backup outside the app and its repository.
 
-No WebMCP tool approves, reveals keys, updates an existing listing, deletes
+No WebMCP tool on the submission page approves, reveals keys, updates an existing listing, deletes
 or runs Git. The UI checks for a trusted click. Browser automation can
 simulate user input, so retain control during approval. A client with
 independent mouse, keyboard or filesystem access requires separate trust.

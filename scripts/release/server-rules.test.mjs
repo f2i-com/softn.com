@@ -52,7 +52,9 @@ function found(...candidates) {
 }
 const APACHE_MODULES = '/usr/lib/apache2/modules';
 const apache = fs.existsSync(APACHE_MODULES) ? found('apache2', '/usr/sbin/apache2') : null;
-const nginx = fs.existsSync('/etc/nginx/mime.types') ? found('nginx', '/usr/sbin/nginx') : null;
+// Allow a locally extracted nginx installation on a developer workstation.
+const nginxConfigDir = process.env.SOFTN_TEST_NGINX_CONFIG_DIR || '/etc/nginx';
+const nginx = fs.existsSync(path.join(nginxConfigDir, 'mime.types')) ? found('nginx', '/usr/sbin/nginx') : null;
 
 const WASM_HEADER = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 const FILES = [
@@ -130,8 +132,11 @@ const SITE_PRIVATE = [...STRAY, 'data/config.json', 'data/categories.json', 'dat
 const SPELLINGS = ['/data%2Fconfig.json', '//data/config.json', '/web/../data/config.json', '/web/%2e%2e/data/config.json', '/data/./config.json', '/data', '/data/'];
 /** A certificate's challenge is a dot folder that is meant to be served. */
 const CHALLENGE = '.well-known/acme-challenge/token';
-/** Addresses in the runtime: a reload of each is the runtime's page, whatever it looks like. */
-/** What `git push` asks for, and git-lfs before it. */
+/** Agent pages and discovery must reach PHP even with the dotfile rules. */
+const EDIT_ROUTES = [
+  '/agent', '/agent?connect=1', '/api/admin/agent/login', '/api/admin/mcp', '/api/admin/oauth/authorize',
+  '/.well-known/oauth-protected-resource/api/admin/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server',
+];
 const GIT_ROUTES = ['/api/git/my-app.git/info/refs?service=git-receive-pack', '/api/git/my-app.git/git-receive-pack', '/api/git/my-app.git/info/lfs/objects/batch'];
 const APP_ADDRESSES = ['/web/app/~Plain%20App', '/web/app/~Notes%20v1.2', '/web/app/~Dr.%20Mario', '/web/app/~..', '/web/app/~...', '/web/app/~.hidden', '/web/app/~Report.softn', '/web/app/~engine.wasm', '/web/app/~x.js', '/web/app/~Backup.zip', '/web/app/~config.json', '/web/app/~My~2FApp', '/web/app/notes/page.v2'];
 
@@ -300,6 +305,7 @@ async function withApache(dir, root, port, check) {
 /** nginx on the `server { }` block given, for as long as `check` runs. */
 async function withNginx(dir, port, server, check) {
   const conf = path.join(dir, 'nginx.conf');
+  server = server.replaceAll('include /etc/nginx/', 'include ' + nginxConfigDir + '/');
   const temp = ['client_body', 'proxy', 'fastcgi', 'uwsgi', 'scgi'].map((kind) => `  ${kind}_temp_path ${dir}/${kind};`).join('\n');
   fs.writeFileSync(conf, `daemon off;\nworker_processes 1;\npid ${dir}/nginx.pid;\nerror_log ${dir}/error.log;\nevents {}\nhttp {\n  access_log off;\n${temp}\n${server}\n}\n`);
   const args = ['-p', `${dir}/`, '-c', conf];
@@ -328,10 +334,15 @@ test('Apache serves each twin under its original type, through the shipped .htac
     // rewrite is what is being looked at, and it lands on this file.
     plant(root, ['api/index.php'], 'the API');
     fs.copyFileSync(new URL('../../apps/softn-api/.htaccess', import.meta.url), path.join(root, 'api/.htaccess'));
-    for (const route of GIT_ROUTES) {
+    for (const route of [...GIT_ROUTES, ...EDIT_ROUTES]) {
       const answer = await get(port, route);
       assert.equal(answer.status, 200, route);
       assert.equal(answer.body.toString(), 'the API', route);
+      // The fixture is a plain file. On a live site PHP supplies stricter
+      // values for the agent routes without conflicting Apache defaults.
+      const editing = EDIT_ROUTES.includes(route);
+      assert.equal(answer.headers['x-frame-options'], editing ? undefined : 'SAMEORIGIN', route);
+      assert.equal(answer.headers['referrer-policy'], editing ? undefined : 'strict-origin-when-cross-origin', route);
     }
   });
 });
@@ -351,7 +362,7 @@ test('nginx starts on the shipped config without ngx_brotli, and serves each .gz
     await checkPrivate(port);
     await checkAddresses(port);
     // The API's addresses are routes. PHP-FPM is not here: a 502 is one that reached the location for it.
-    for (const route of ['/api/apps', '/api/x/config.json', '/api/x/export.zip', '/api/.user.ini', ...GIT_ROUTES]) assert.equal((await get(port, route)).status, 502, route);
+    for (const route of ['/api/apps', '/api/x/config.json', '/api/x/export.zip', '/api/.user.ini', ...GIT_ROUTES, ...EDIT_ROUTES]) assert.equal((await get(port, route)).status, 502, route);
   });
 });
 

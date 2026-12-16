@@ -52,6 +52,7 @@
     "dev:game": "npm run dev -w @softn/game-editor",
     "publish:app": "node scripts/publish/app.mjs",
     "test:publish": "node --test --test-concurrency=1 scripts/publish/app.test.mjs examples/agent/submission.mjs",
+    "test:agent-editing": "node --test apps/softn-api/test/agent-*.test.mjs && npm test -w @softn/site -- edit-sessions && node apps/softn-site/scripts/check-agent-editing.mjs",
     "test:game-mobile": "node --test apps/softn-game/scripts/check-mobile.mjs",
     "agent:examples": "npm run fetch:demos && node apps/softn-game/scripts/build-agent-game.mjs && node examples/agent/build.mjs",
     "test:agent": "npm run agent:examples && npm test -w @softn/bundle-format -- agent.test && npm test -w @softn/container -- agent-session && npm test -w @softn/web -- webmcp && npm test -w @softn/game -- session.test && npm test -w @softn/game-editor -- agent.test && node --expose-gc --test --test-concurrency=1 examples/game-studio/sinder/verify.mjs examples/agent/browser.mjs apps/softn-game/scripts/check-agent-preview.mjs packages/@softn/single-shell/scripts/check-agent-play.mjs",

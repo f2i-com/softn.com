@@ -355,6 +355,10 @@ final class Request
         if (isset($_SERVER['CONTENT_LENGTH']) && is_string($_SERVER['CONTENT_LENGTH'])) {
             $r->headers['content-length'] = $_SERVER['CONTENT_LENGTH'];
         }
+        if (in_array($r->path, ['/admin/mcp', '/admin/oauth/token'], true)
+            && !isset($r->headers['authorization']) && is_string($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? null)) {
+            $r->headers['authorization'] = $_SERVER['REDIRECT_HTTP_AUTHORIZATION'];
+        }
         $r->ip = self::clientIp();
         $r->bodyLimit = Limits::bodyLimit($r->method, $r->path);
         return $r;

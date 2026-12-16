@@ -173,6 +173,20 @@ try {
         exit;
     }
 
+    // The optional editor is a separate authority. Its tokens are never
+    // considered by ordinary publisher, Git, storage or administration routes.
+    if (in_array($req->path, ['/agent', '/admin/mcp', '/.well-known/oauth-authorization-server',
+            '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/api/admin/mcp'], true)
+        || str_starts_with($req->path, '/admin/agent/') || str_starts_with($req->path, '/admin/oauth/')) {
+        require_once __DIR__ . '/lib/agent_config.php';
+        require_once __DIR__ . '/lib/agent_access.php';
+        require_once __DIR__ . '/lib/agent_apps.php';
+        $response = AgentAccess::handle($req);
+        Catalog::release();
+        $response->send();
+        exit;
+    }
+
     // A browser navigation to /apps, /publish, /app/<slug>, /play/<slug>, or
     // /sitemap-apps.xml lands here through the rewrite in .htaccess / router.php.
     $decodedPage = Request::rawDecodedPath();

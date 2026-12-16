@@ -11,6 +11,11 @@ import '@softn/brand/bar.css';
 import './styles.css';
 import App from './App';
 
+// Management must be a direct navigation with the server's private-page
+// headers. Never enter it via the public SPA router or a forwarded 404 URL.
+const management = /^\/agent\/?$/.test(window.location.pathname);
+const AgentPage = React.lazy(() => import('./pages/AgentPage'));
+
 function sameOriginPath(value: string | null): string | null {
   if (!value) return null;
   let url: URL;
@@ -28,6 +33,7 @@ function sameOriginPath(value: string | null): string | null {
 // Restore the original path when a static host (e.g. GitHub Pages 404.html)
 // forwards deep links like /apps, /app/<slug>, or /publish via ?softn-restore=.
 (function restoreForwardedPath() {
+  if (management) return;
   const params = new URLSearchParams(window.location.search);
   const forwarded = sameOriginPath(params.get('softn-restore'));
   if (!forwarded) return;
@@ -49,6 +55,6 @@ if (ssrKind) {
 
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
-    <App />
+    {management ? <React.Suspense fallback={null}><AgentPage /></React.Suspense> : <App />}
   </React.StrictMode>
 );

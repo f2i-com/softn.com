@@ -1,0 +1,77 @@
+.ea { min-width: 0; overflow-wrap: anywhere }
+.ea-head, .ea-body { width: min(calc(100% - 2 * var(--gutter)), 71rem); margin: 0 auto }
+.ea-head {
+  display: flex; align-items: center; gap: 1rem; min-height: 4.5rem;
+  border-bottom: 1px solid var(--line); font-size: .9rem; color: var(--dim);
+}
+.ea-head a { display: flex; gap: .55rem; align-items: center; font: 730 1.3rem var(--display); color: var(--paper) }
+.ea-head span { padding-left: 1rem; border-left: 1px solid var(--line-strong) }
+.ea-head button { margin-left: auto }
+.ea-body { padding: clamp(2rem, 6vh, 5rem) 0 5rem; display: grid; gap: 1.65rem; grid-template-columns: minmax(0,1fr) }
+.ea h1, .ea h2, .ea h3 { font-family: var(--display); text-wrap: balance; margin: 0; line-height: 1.15 }
+.ea h1 { font-size: clamp(2.35rem, 5vw, 3.65rem); font-weight: 680; letter-spacing: -.045em }
+.ea h2 { font-size: 1.55rem; letter-spacing: -.025em }
+.ea h3 { font-size: 1.13rem }
+.ea p { margin: 0; color: var(--dim); line-height: 1.52 }
+.ea .ea-note { font-size: .9rem }
+.ea code, .ea pre, .ea textarea { font: .875rem/1.55 var(--mono); overflow-wrap: anywhere }
+.ea code { user-select: all }
+.ea pre { max-height: 24rem; overflow: auto; white-space: pre-wrap; padding: 1rem; border-radius: .6rem; background: var(--ink); border: 1px solid var(--line) }
+.ea-grid { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr); align-items: start }
+.ea-stack, .ea-card, .ea form, .ea fieldset { display: grid; gap: 1.1rem; grid-template-columns: minmax(0,1fr); min-width: 0 }
+.ea-card { border: 1px solid var(--line-strong); border-radius: 1rem; padding: clamp(1rem, 2.8vw, 1.8rem); background: var(--ink-2) }
+.ea-card h2, .ea-stack h2 { display: flex; align-items: center; gap: .7rem }
+.ea-card > .cta, .ea-card form > .cta { justify-self: start; min-width: 8rem; justify-content: center }
+.ea .cta { min-height: 44px; line-height: 1.25 }
+.ea-guide { background: transparent; border-color: var(--line) }
+.ea-guide ol { padding-left: 1.5rem; display: grid; gap: .8rem }
+.ea-guide li { padding-left: .4rem }
+.ea-guide li::marker { color: var(--coral); font: .88rem var(--mono) }
+.ea-address { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem }
+.ea-address code { flex: 1 1 12rem }
+.ea-address .cta { font-size: .875rem; padding-inline: .8rem }
+.ea details { border-top: 1px solid var(--line); padding-top: .9rem }
+.ea summary { cursor: pointer; font-weight: 550 }
+.ea summary:hover { text-decoration: underline; text-underline-offset: .25rem }
+.ea details > :not(summary) { margin-top: .85rem }
+.ea details > code { display: block }
+.ea-review img { display: block; max-height: 14rem; max-width: 100%; object-fit: contain; border-radius: .5rem }
+.ea label, .ea legend { font-size: .94rem; font-weight: 550 }
+.ea fieldset { border: 0; padding-top: .65rem; gap: .55rem }
+.ea input:not([type=checkbox],[type=radio]), .ea select, .ea textarea {
+  display: block; color: var(--paper); background: var(--ink); margin-top: .4rem;
+  width: 100%; padding: .7rem .8rem; border: 1px solid var(--line-strong); border-radius: .55rem;
+  min-height: 44px; font-size: 1rem; font-family: var(--body); line-height: 1.45; resize: vertical;
+}
+.ea textarea { font-family: var(--mono); font-size: .9rem }
+.ea label.ea-check { display: flex; gap: .65rem; line-height: 1.5; align-items: flex-start; cursor: pointer; font-weight: 400 }
+.ea-check input { flex-shrink: 0; width: 1.05rem; height: 1.05rem; margin-top: .18rem; accent-color: var(--coral) }
+.ea-check code { color: var(--dim); margin-left: .45rem }
+.ea-choices { max-height: 14rem; overflow-y: auto; scrollbar-gutter: stable }
+.ea-choices label { padding: .45rem .2rem }
+.ea-choices label:hover { background: var(--ink-3) }
+.ea .ea-code { font: 600 clamp(1.8rem,5vw,2.7rem)/1 var(--mono); color: var(--coral); letter-spacing: .13em; user-select: all }
+.ea .ea-pair { text-transform: uppercase; letter-spacing: .12em }
+.ea .ea-pair::placeholder { text-transform: none; letter-spacing: 0 }
+.ea-row { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center }
+.ea-row .cta, .ea-time { margin-left: auto }
+.ea .ea-code + .ea-time { margin-left: 0 }
+.ea .ea-chip, .ea-time, .ea-log time { color: var(--dim); font: .83rem var(--mono) }
+.ea .ea-chip { border: 1px solid var(--line-strong); padding: .35rem .6rem; border-radius: 1rem }
+.ea .ea-danger, .ea [role=alert] { color: var(--danger) }
+.ea .ea-notice { background: var(--ink-2); border-left: 3px solid var(--coral); color: var(--paper); padding: .75rem 1rem }
+.ea .ea-live { color: var(--mint); display: inline-flex; align-items: center; gap: .6rem }
+.ea-live::before { content: ''; width: .5rem; height: .5rem; background: var(--mint); border-radius: 100%; box-shadow: 0 0 0 4px var(--mint-glow) }
+.ea-table { display: grid; gap: .5rem 1rem; grid-template-columns: auto minmax(0,1fr); font-size: .925rem }
+.ea-table dt { color: var(--dim) }
+.ea-log { max-height: 11rem; overflow: auto; list-style: none; font-size: .9rem }
+.ea-log li { padding-block: .3rem }
+@media (max-width: 800px) {
+  .ea-grid { grid-template-columns: minmax(0,1fr) }
+  .ea-head { gap: .65rem }
+  .ea-head span { padding-left: .65rem }
+  .ea-head button { padding-inline: .75rem }
+  .ea-body { gap: 1.25rem }
+  .ea textarea { font-size: 1rem }
+  .ea label.ea-check { padding-block: .4rem }
+}

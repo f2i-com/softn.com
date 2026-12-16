@@ -252,6 +252,8 @@ final class Backup
         // could change one between its being listed and its being copied.
         if (in_array($rel, ['ratelimits.json', 'ratelimits.lock', 'seed.lock', 'seeded', '.auto-thumb.lock'], true)) return true;
         if ($name === '.auto-thumb.json') return true;
+        // Never restore old authorisations, drafts, or local deployment credentials.
+        if ($rel === '.env' || $rel === 'agent-access') return true;
         if ($rel === 'ratelimits' && $isDir) return true;
         if ($rel === 'cache' && $isDir) return true;
         if ($rel === 'tmp' && $isDir) return true;

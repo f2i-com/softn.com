@@ -49,7 +49,8 @@ if (str_contains($path, ':')) {
 // /apps, /publish, /app/<slug>, /sitemap-apps.xml and /play/<slug>[/<subpath>]
 // are rendered by the API with full per-page SEO metadata and View-Source SSR HTML
 // — unless /play/<name> names a real file in the shell's directory (/play/GLTFLoader-….js).
-if (preg_match('#^/api(/|$)#', $path) || preg_match('#^/(?:apps|publish)/?$#', $path)
+if (preg_match('#^/api(/|$)#', $path) || preg_match('#^/(?:apps|publish|agent)/?$#', $path)
+    || preg_match('#^/\.well-known/(?:oauth-authorization-server|oauth-protected-resource(?:/api/admin/mcp)?)$#D', $path)
     || preg_match('#^/app/[^/]+/?$#', $path)
     || $path === '/sitemap-apps.xml'
     || (preg_match('#^/play/(?!assets(?:/|$))[^/]+(?:/.*)?$#', $path)

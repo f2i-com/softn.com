@@ -245,7 +245,13 @@ export async function startServer({ config = {}, ini = {}, env = {}, demos = fal
     port = await freePort();
     base = `http://127.0.0.1:${port}`;
     const args = ['-S', `127.0.0.1:${port}`, ...iniArgs(tmp, ini), '-t', root, path.join(root, 'api/router.php')];
-    server = spawn('php', args, { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ...env } });
+    // A developer testing a deployment may already have pointed PHP at a
+    // directory. Only an explicit fixture override may replace our scratch data.
+    const sandbox = { ...process.env };
+    for (const key of Object.keys(sandbox)) {
+      if (/^SOFTN_(DATA_DIR$|AGENT_)/i.test(key)) delete sandbox[key];
+    }
+    server = spawn('php', args, { stdio: ['ignore', 'ignore', 'pipe'], env: { ...sandbox, ...env } });
     let bindFailure = '';
     server.stderr.on('data', (d) => {
       for (const line of String(d).split('\n')) {

@@ -134,8 +134,10 @@ ErrorDocument 404 /index.html
 
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"
-  Header always set Referrer-Policy "strict-origin-when-cross-origin"
-  Header always set X-Frame-Options "SAMEORIGIN"
+  # Temporary editing pages set stricter policies in PHP. THE_REQUEST
+  # retains the public path after the internal rewrite to api/index.php.
+  Header always set Referrer-Policy "strict-origin-when-cross-origin" "expr=%{THE_REQUEST} !~ m#\s/+(?:agent|api/(?:agent|admin/(?:agent|oauth|mcp))|\.well-known/oauth-[a-z-]+)(?:[/\s?]|$)#"
+  Header always set X-Frame-Options "SAMEORIGIN" "expr=%{THE_REQUEST} !~ m#\s/+(?:agent|api/(?:agent|admin/(?:agent|oauth|mcp))|\.well-known/oauth-[a-z-]+)(?:[/\s?]|$)#"
 
   # Cross-origin isolation, on every response. It puts the page in a process
   # of its own and makes SharedArrayBuffer available, which nothing shipped
@@ -223,6 +225,8 @@ ErrorDocument 404 /index.html
   # alike (including clients sending Accept: */* or no Accept header).
   RewriteRule ^apps/?$ api/index.php [QSA,L]
   RewriteRule ^publish/?$ api/index.php [L]
+  RewriteRule ^agent/?$ api/index.php [L]
+  RewriteRule ^\.well-known/(?:oauth-authorization-server|oauth-protected-resource(?:/api/admin/mcp)?)$ api/index.php [L]
   RewriteRule ^app/[^/]+/?$ api/index.php [L]
 
   # Dynamic XML sitemap of published public apps.
@@ -337,12 +341,23 @@ map $uri $softn_site_page {
     ~^/(?:apps|app/[^/]+|publish)?/?$   1;
 }
 
+# Keep the policies supplied by PHP for the owner and OAuth pages.
+map $upstream_http_referrer_policy $softn_referrer_policy {
+    "" "strict-origin-when-cross-origin";
+    default "";
+}
+map $upstream_http_x_frame_options $softn_frame_options {
+    "" "SAMEORIGIN";
+    default "";
+}
+
 map "$sent_http_content_type|$uri" $softn_cache_control {
     default                                                        "public, max-age=3600";
     ~\|/zipp-updates/catalogue\.json$                              "no-store";
     # Dynamic PHP-FPM routes set their own Cache-Control; empty value suppresses Nginx add_header duplication.
     # Match HTML documents on /play/<slug> rather than static JS/WASM assets under /play/.
     ~\|/(?:api(?:/|$)|apps/?$|publish/?$|app/[^/]+/?$|sitemap-apps\.xml$) "";
+    ~\|/(?:agent/?$|\.well-known/oauth-) "";
     ~^text/html\|/play/(?!assets(?:/|$))[^/]+(?:/.*)?$             "";
     ~^text/html                                                    "no-cache, max-age=0, must-revalidate";
     ~^application/(?:json|manifest\+json)                          "no-cache, max-age=0, must-revalidate";
@@ -373,8 +388,8 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header Cross-Origin-Opener-Policy "same-origin" always;
     add_header Cross-Origin-Embedder-Policy "credentialless" always;
-    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy $softn_referrer_policy always;
+    add_header X-Frame-Options $softn_frame_options always;
     add_header Cache-Control $softn_cache_control;
 
     # A 404 carries the site as its body, which renders its not-found page;
@@ -416,6 +431,13 @@ server {
         fastcgi_param SCRIPT_FILENAME $document_root/api/index.php;
         include fastcgi_params;
     }
+    # Temporary agent access and MCP authorization discovery.
+    location ~ ^/(?:agent/?|\.well-known/(?:oauth-authorization-server|oauth-protected-resource(?:/api/admin/mcp)?))$ {
+        fastcgi_pass unix:/run/php/php-fpm.sock;
+        fastcgi_param SCRIPT_FILENAME $document_root/api/index.php;
+        include fastcgi_params;
+    }
+
     # Directory, publish and app pages come through the API for SEO and View-Source SSR.
     location ~ ^/(?:apps|publish)/?$ {
         fastcgi_pass unix:/run/php/php-fpm.sock;
@@ -1124,7 +1146,7 @@ function copyDirectoryApi() {
   fs.mkdirSync(apiDest, { recursive: true });
   for (const entry of fs.readdirSync(apiSrc, { withFileTypes: true })) {
     // bench/ holds development benchmarks and their results, not the API.
-    if (['test', 'node_modules', 'package.json', 'data', 'bench'].includes(entry.name)) continue;
+    if (['test', 'node_modules', 'package.json', 'data', 'bench'].includes(entry.name) || /^\.env(?:\.|$)/i.test(entry.name)) continue;
     if (!extendedSite && entry.name === 'update-zipp.php') continue;
     const src = path.join(apiSrc, entry.name);
     const dest = path.join(apiDest, entry.name);
