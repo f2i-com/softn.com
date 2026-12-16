@@ -131,6 +131,12 @@ describe('the bundle inspector', () => {
     'unknown capability': zip({ 'manifest.json': manifest({}), 'ui/main.ui': '<App/>', 'permission.json': JSON.stringify({ permissions: { network: { enabled: true } } }) }),
     'bad policy': zip({ 'manifest.json': manifest({}), 'ui/main.ui': '<App/>', 'permission.json': JSON.stringify({ permissions: { storage: { enabled: true, collections: { notes: 'nope' } } } }) }),
     'no description or icon': zip({ 'manifest.json': manifest({ description: '' }), 'ui/main.ui': '<App/>' }),
+    'thumbnail missing': zip({ 'manifest.json': manifest({ thumbnail: 'card.png' }), 'ui/main.ui': '<App/>' }),
+    'thumbnail present': zip({
+      'manifest.json': manifest({ thumbnail: 'assets/card.gif' }),
+      'ui/main.ui': '<App/>',
+      'assets/card.gif': atob('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='),
+    }),
     'icon missing': zip({ 'manifest.json': manifest({ icon: 'assets/icon.png' }), 'ui/main.ui': '<App/>' }),
     'icon present': zip({ 'manifest.json': manifest({ icon: 'assets/icon.svg' }), 'ui/main.ui': '<App/>', 'assets/icon.svg': '<svg/>' }),
     'worker': zip({ 'manifest.json': manifest({ config: { execution: 'worker' } }), 'ui/main.ui': '<App/>' }),

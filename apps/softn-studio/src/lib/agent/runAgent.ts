@@ -42,6 +42,7 @@ import { projectContainerMode } from '../sourceKinds';
 import { takePreviewFaults } from '../previewFaults';
 import { saveForRun } from '../projectSession';
 import { stageAgentGame, type PendingPlayerFiles } from './gamePlayer';
+import { offerPublishReview, type PublishReviewFiles } from './publishReview';
 import {
   canStream,
   encodeText,
@@ -135,6 +136,8 @@ interface LiveState {
 
 interface RunController {
   id: string;
+  /** The exact revision checked by prepare_publish. Never put this in the conversation. */
+  publishFiles?: PublishReviewFiles;
   messageId: string;
   provider: ProviderConfig;
   kind: 'build' | 'edit';
@@ -805,6 +808,9 @@ async function finishRun(ctl: RunController, summary: string, playerFiles?: Pend
     await stageAgentGame(ctl.id, playerFiles);
     if (!ctl.alive || activeRunId !== ctl.id) return;
   }
+  if (ctl.publishFiles === useVFSStore.getState().files && !ctl.failingCheck && !ctl.toldConflicts.size && !saved.conflicts.length) {
+    offerPublishReview(ctl.id, ctl.publishFiles);
+  }
   publishStatus(ctl, 'finished');
   ctl.abort = null;
 }
@@ -1054,6 +1060,7 @@ function checkSignature(report: CheckReport): string {
 /** Run one call: the timeline row, the tool, the result. */
 async function runOneCall(ctl: RunController, call: AgentToolCall, step: number, confirmed = false): Promise<ToolOutcome | null> {
   const pending = ctl.pending!;
+  const publishFiles = call.name === 'prepare_publish' ? useVFSStore.getState().files : undefined;
   const entryId = confirmed ? `${call.id}-run` : call.id;
   const subjectGuess = String(call.input.path ?? call.input.from ?? call.input.name ?? call.input.page ?? call.input.topic ?? '');
   addEntry(ctl, { kind: 'tool', id: entryId, name: call.name, subject: subjectGuess, status: 'running', result: '', at: Date.now() });
@@ -1083,9 +1090,12 @@ async function runOneCall(ctl: RunController, call: AgentToolCall, step: number,
     ws.addConsoleOutput(`[AI] ${outcome.content.split('\n')[0]}`);
     if (call.name === 'write_file' && ws.mode === 'describe') ws.setMode('design');
   }
-  if (call.name === 'check_app') pending.checkedAfterWrite = true;
+  if (call.name === 'check_app' || (call.name === 'prepare_publish' && outcome.check)) pending.checkedAfterWrite = true;
   // The model's own check counts as the run's last one, as the automatic check does.
-  if (call.name === 'check_app' && outcome.check) ctl.failingCheck = outcome.check.ok ? null : outcome.check;
+  if ((call.name === 'check_app' || call.name === 'prepare_publish') && outcome.check) ctl.failingCheck = outcome.check.ok ? null : outcome.check;
+  if (outcome.control?.kind === 'prepare_publish' && ctl.pending === pending && publishFiles === useVFSStore.getState().files) {
+    ctl.publishFiles = publishFiles;
+  }
   if (outcome.control?.kind === 'plan') patch(ctl, (run) => ({ ...run, plan: outcome.control && outcome.control.kind === 'plan' ? outcome.control.items : run.plan }));
   if (outcome.control?.kind === 'finish') {
     pending.finishSummary = outcome.control.summary;

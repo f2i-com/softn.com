@@ -8,6 +8,35 @@ Builder and Studio share these project and workspace tools.
   include their own local production library. The editors build those
   libraries with `starterVendorsPlugin()` and cache them for offline creation.
 
+## Publishing from Agent and Builder
+
+Both editors use `PublishModal` to check the generated archive and submit a
+new listing or a version through `directPublish`. The trusted editor sends
+requests only to its own directory API and refuses redirects. Edit keys stay
+in the browser's directory key store and are hidden by default. Keep a backup
+outside the project, especially if the browser cannot save the key.
+
+In Agent, ask to publish the current app to SoftN. The `prepare_publish` tool
+takes no arguments and checks the current project. Once the run finishes,
+choose **Review publishing** in chat. The offer expires if the files change.
+Select the listing and confirm the public upload in the dialog. The tool
+receives no credentials and cannot submit the form. FormLogic-hosted editors
+keep their own save workflow.
+
+Choose a PNG, JPEG, WebP or GIF for **Listing thumbnail**. An explicit selection
+overrides the preview from `manifest.thumbnail`. On an existing listing,
+**Update thumbnail only** changes the image without creating another version.
+If a new listing succeeds but its picture fails to save, **Retry thumbnail only**
+keeps the listing and edit key intact.
+
+The Git instructions appear after publication and when choosing an existing
+listing. Copy the setup into a repository with `manifest.json` at its root.
+Check the remote and committed files before running `git push softn`. Use
+the edit key at Git's password prompt. A committed thumbnail can be named in
+the manifest with `"thumbnail": "assets/card.png"`.
+
+## Other shared tools
+
 - `handoff` — staging a bundle for the runtime or the publish page and
   handing back the address that claims it (desktop builds export instead;
   another-origin receivers are refused before staging).

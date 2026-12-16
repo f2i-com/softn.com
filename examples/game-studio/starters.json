@@ -1,5 +1,14 @@
 [
   {
+    "id": "skybound",
+    "file": "Skybound",
+    "name": "Skybound",
+    "title": "Skybound — The Shattered Isles",
+    "topic": "Third-person adventure",
+    "description": "A lighthouse has gone dark. With Sinder the cat at your heels, mend your airship, follow the wind to Bellspire and ring the bells that guide the supply ship home.",
+    "source": "Skybound-Source.zip"
+  },
+  {
     "id": "maple-shrine",
     "file": "Maple-Shrine",
     "name": "Maple Shrine",

@@ -1281,7 +1281,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         var mirrors = obj.userData && Number.isInteger(obj.userData.softnReflectionPlanes) ? obj.userData.softnReflectionPlanes : 4;
         var lens = obj.userData && obj.userData.softnLens;
         var optics = lens ? { exposure:lens.exposure, saturation:lens.saturation, contrast:lens.contrast,
-          warmth:lens.warmth, vignette:lens.vignette, filmic:lens.filmic, antialias:lens.antialias,
+          warmth:lens.warmth, vignette:lens.vignette, filmic:lens.filmic, antialias:lens.antialias, supersample:lens.supersample,
           aperture:lens.aperture, focusDistance:lens.focusDistance, focusRange:lens.focusRange,
           reflections:lens.reflections, reflectionDistance:lens.reflectionDistance, reflectionHeight:lens.reflectionHeight,
           occlusionRadius:lens.occlusionRadius, mist:lens.mist, mistColor:lens.mistColor, mistHeight:lens.mistHeight,

@@ -40,7 +40,8 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { thumb, take: takeThumb, clear: clearThumb } = useThumbnail(setError);
+  const [includePicture, setIncludePicture] = useState(false);
+  const { thumb, preparing, take: takeThumb, clear: clearThumb } = useThumbnail(setError);
   const [done, setDone] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   /** The saved key was refused: offer to forget it, rather than doing so unasked. */
@@ -392,6 +393,13 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
             A new version <span className="section-count">v{app.version + 1}</span>
           </h2>
           <BundleDrop item={single} onFiles={(files) => void takeFile(files[0])} />
+          {single?.info?.thumbnailDataUrl && !includePicture && <p className="thumb-preview">
+            <img src={single.info.thumbnailDataUrl} alt="Bundled thumbnail" /> This version will replace the directory thumbnail.
+          </p>}
+          {thumb ? <label className="check">
+            <input type="checkbox" checked={includePicture} onChange={e => setIncludePicture(e.target.checked)} />
+            Include the selected thumbnail with this version
+          </label> : <a href="#thumbnail">Choose a thumbnail for this version</a>}
           <label className="field">
             <span className="field-label">What changed</span>
             <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={400} placeholder="Shown under the version on the app page" />
@@ -399,12 +407,14 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
           <button
             type="button"
             className="cta cta-primary"
-            disabled={!keyOk || single?.status !== 'ready' || busy !== null}
+            disabled={!keyOk || single?.status !== 'ready' || busy !== null || preparing}
             onClick={() =>
               withKey('version', async (k) => {
                 const chosen = singleItem(selector.state());
                 if (!chosen || chosen.status !== 'ready') return;
-                const a = await addVersion(slug, k, chosen.file, notes.trim());
+                const picture = includePicture ? thumb?.blob : undefined;
+                const a = await addVersion(slug, k, chosen.file, notes.trim(), picture);
+                if (picture) { clearThumb(); setIncludePicture(false); }
                 setApp(a);
                 selector.clear();
                 setNotes('');
@@ -435,7 +445,7 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
         </section>
 
         <section className="update-section">
-          <h2 className="section-title">The picture</h2>
+          <h2 className="section-title" id="thumbnail">The picture</h2>
           <div className="update-thumb-row">
             <div className="update-thumb">
               <Thumb app={app} />
@@ -448,7 +458,7 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
                   accept="image/png,image/jpeg,image/webp,image/gif"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) void takeThumb(f);
+                    if (f) { setIncludePicture(false); void takeThumb(f); }
                   }}
                 />
                 {thumb && (
@@ -460,7 +470,7 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
               <button
                 type="button"
                 className="cta cta-primary"
-                disabled={!keyOk || !thumb || busy !== null}
+                disabled={!keyOk || !thumb || preparing || busy !== null}
                 onClick={() =>
                   withKey('thumb', async (k) => {
                     if (!thumb) return;
@@ -475,6 +485,7 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
                         : prev
                     );
                     clearThumb();
+                    setIncludePicture(false);
                     setDone('The screenshot is replaced.');
                   })
                 }

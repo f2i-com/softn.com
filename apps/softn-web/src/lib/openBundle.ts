@@ -67,6 +67,8 @@ export interface OpenTab {
   appId?: string;
   /** The exact running bundle stays downloadable even when browser caching fails. */
   bundleData?: Uint8Array;
+  /** Only a live player tab can present this declaration. Consent is per mount. */
+  agentOffer?: { declaration: unknown; publisher?: string; requested: boolean; prepareNormal?: () => Promise<void> };
   /** The manifest's version, to tell two open tabs with one name apart. */
   version?: string;
   source: string; // empty string = skeleton tab (loading)
@@ -360,6 +362,7 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
     // manifest without `files` opens, as it always did in core, and what
     // cannot run is refused in the inspector's words.
     let manifest: BundleManifest & { theme?: unknown };
+    let agentOffer: OpenTab['agentOffer'];
     if (containerCheck.inferredManifest) {
       manifest = containerCheck.inferredManifest;
     } else {
@@ -371,6 +374,15 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
           const parsedRaw = JSON.parse(rawText.replace(/^\uFEFF/, '')) as unknown;
           if (parsedRaw && typeof parsedRaw === 'object' && !Array.isArray(parsedRaw)) {
             rawObj = parsedRaw as Record<string, unknown>;
+            if (rawObj.agent !== undefined &&
+                (import.meta as {env?: Record<string, string>}).env?.VITE_SOFTN_AGENT !== '0' &&
+                typeof window !== 'undefined' && window.top === window) {
+              agentOffer = {
+                declaration: rawObj.agent,
+                publisher: typeof rawObj.author === 'string' ? rawObj.author.slice(0, 128) : undefined,
+                requested: new URLSearchParams(window.location.search).get('agent') === '1',
+              };
+            }
             if (typeof rawObj.frontendRoot === 'string') {
               rawFeRoot = rawObj.frontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
             }
@@ -533,12 +545,24 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
       if (placeholderClosed()) return null;
       live = existingTab?.live ?? createLiveApp();
       preloadRememberedFirstDraw(appOrigin);
-      mark('softn:xdb-seed:start');
-      try {
-        await loadXDBData(textFiles, manifest, appOrigin);
-      } finally {
-        mark('softn:xdb-seed:end');
-      }
+      const seedNormal = async () => {
+        mark('softn:xdb-seed:start');
+        try {
+          await loadXDBData(textFiles, manifest, appOrigin);
+        } finally {
+          mark('softn:xdb-seed:end');
+        }
+      };
+      // Opening an isolated copy must not seed the human player's database.
+      // Unsupported declarations still start normally, with their usual data.
+      if (!edited && agentOffer?.requested &&
+          (await import('@softn/bundle-format/agent')).inspectAgent(agentOffer.declaration).agent) {
+        let seeded: Promise<void> | undefined;
+        agentOffer.prepareNormal = () => seeded ??= seedNormal().catch(error => {
+          seeded = undefined;
+          throw error;
+        });
+      } else await seedNormal();
       if (placeholderClosed()) return null;
 
       let composed: ReturnType<typeof processBundle>;
@@ -738,6 +762,7 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
       backTo: request.backTo,
       appId: appOrigin,
       bundleData: data,
+      ...(agentOffer && !edited ? { agentOffer } : {}),
       version: typeof manifest.version === 'string' ? manifest.version : undefined,
       source,
       icon: icon || undefined,

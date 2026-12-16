@@ -15,6 +15,7 @@ export interface ToolSpec {
     type: 'object';
     properties: Record<string, { type: string; description: string; items?: unknown; enum?: string[]; properties?: Record<string, unknown>; required?: string[]; minLength?: number; maxLength?: number }>;
     required: string[];
+    additionalProperties?: boolean;
   };
 }
 
@@ -286,6 +287,11 @@ export const AGENT_TOOLS: ToolSpec[] = [
     description:
       'Pause and ask the person one short question when you cannot proceed without their decision. The run waits; their answer comes back as this tool\'s result. Do not ask about things you can decide sensibly yourself.',
     inputSchema: { type: 'object', properties: { question: str('The question, in one or two sentences.') }, required: ['question'] },
+  },
+  {
+    name: 'prepare_publish',
+    description: 'When asked to publish to SoftN, check the final project and offer the person a private review in chat after finish. Only the person can select the listing and submit it. Never ask for an edit key or claim the app is live.',
+    inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
   },
   {
     name: 'finish',

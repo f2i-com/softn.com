@@ -533,7 +533,18 @@ copyFirstExisting(
     }
     return text.slice(0, start) + body + text.slice(end);
   };
-  const instances = patchClass(safe, 'class InstanceNode extends Node {', [
+  // r170 visits an analytic light for every receiving material. Turning
+  // shadow casting off must release its map only once and invalidate the
+  // multiplied colour node, or a later toggle reuses a disposed texture.
+  const shadow = patchClass(safe, 'class ShadowNode extends Node {', [
+    ['this.shadowMap.dispose();', 'this.shadowMap?.dispose();'],
+  ]);
+  const lights = patchClass(shadow, 'class AnalyticLightNode extends LightingNode {', [
+    ['this.shadowNode.dispose();', `this.shadowNode.dispose();
+      this.shadowNode = null;
+      this.shadowColorNode = null;`],
+  ]);
+  const instances = patchClass(lights, 'class InstanceNode extends Node {', [
     // Match the SDK's minimum batch capacity, including streamed LODs. Their
     // ordinary direct draws (including shadows) keep the original stream.
     ['instanceMesh.count <= 1000', 'instanceAttribute.count <= 1000 && !( instanceAttribute.count >= 4 && instanceMesh.material.isMeshStandardMaterial )'],

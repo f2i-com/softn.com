@@ -1,6 +1,6 @@
 import type { Camera, Scene, WebGLRenderer } from 'three';
 import { atmosphereShader, atmosphereUniforms } from './atmosphere';
-import { lensShader, type GameLens } from './lens';
+import { lensScale, lensShader, type GameLens } from './lens';
 
 type Three = typeof import('three');
 
@@ -110,7 +110,7 @@ export class BloomPass {
   render(renderer: WebGLRenderer, scene: Scene, camera: Camera, amount: number, viewport: import('three').Vector2, ao=0, lens:GameLens={}) {
     const {x,y} = renderer.getDrawingBufferSize(this.size);
     if (x < 1 || y < 1) return false;
-    const scale = Math.min(1, 3072/Math.max(x,y), Math.sqrt(2097152/(x*y)));
+    const scale = lensScale(x,y,lens,scene.userData.softnFast);
     const w = Math.max(1,Math.floor(scale*x)), h = Math.max(1,Math.floor(scale*y));
     // Reserve for RGBA16F, 32-bit depth and the lower-resolution colour levels.
     if (this.reserve && !this.reserve(w*h*16)) return false;

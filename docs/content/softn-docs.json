@@ -7379,7 +7379,7 @@
         "title": "Publish and share a SoftN app | SoftN Docs",
         "description": "Publish or share a SoftN app. Understand project saves, bundle exports, directory publishing, app descriptions and release checks."
       },
-      "updatedAt": "2026-11-21",
+      "updatedAt": "2026-12-16",
       "sourceIds": [
         "softn-readme",
         "softn-bundle-format",
@@ -7472,6 +7472,20 @@
           ]
         },
         {
+          "id": "listing-thumbnail",
+          "title": "Add a directory thumbnail",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "In Agent or Builder, choose Publish and select a listing thumbnail. On the directory Publish page you can choose a picture when creating an app, include it with a new version, or use the picture section on the update page to change only the thumbnail. A 16:10 image works well. Remove private image metadata before sharing."
+            },
+            {
+              "type": "paragraph",
+              "text": "For repeatable uploads and Git pushes, include an image in the app and add `\"thumbnail\": \"assets/cover.png\"` to the root of manifest.json. Use an exact path from the bundle root. PNG, JPEG, GIF and WebP files are supported up to 2 MiB, 8,192 pixels per side and 16 million pixels in total on the default directory. An explicitly selected picture takes precedence. Any declared file still needs to pass validation. Omit both to preserve the current picture on an update."
+            }
+          ]
+        },
+        {
           "id": "push-with-git",
           "title": "Publish new versions with git",
           "blocks": [
@@ -7533,7 +7547,7 @@
       "id": "ai-publishing",
       "slug": "ai-publishing",
       "title": "Publish with your AI agent",
-      "summary": "Have an AI agent build an app and prepare it for the directory, through a FormLogic site’s MCP server, with you approving before anything is public.",
+      "summary": "Ask SoftN Agent, a WebMCP browser agent or a local coding agent to prepare an app for the directory. Review the files before publication.",
       "kind": "guide",
       "audience": [
         "app creators",
@@ -7542,26 +7556,44 @@
       "groupId": "hosting",
       "seo": {
         "title": "Publish with your AI agent | SoftN Docs",
-        "description": "An AI agent builds a SoftN app on a FormLogic site, prepares a draft for the directory and hands you an approval link. What is public, what is not."
+        "description": "Prepare and review a SoftN directory listing in Agent, a WebMCP browser, a local checkout or FormLogic. Add a thumbnail and protect your edit key."
       },
-      "updatedAt": "2026-11-03",
+      "updatedAt": "2026-12-16",
       "sourceIds": [
         "softn-readme"
       ],
       "sections": [
         {
           "id": "two-ways",
-          "title": "Two ways an AI can help",
+          "title": "Choose a publishing workflow",
           "blocks": [
             {
               "type": "paragraph",
-              "text": "Agent writes and changes an app with the AI you connect, in your browser; publishing it is your step, on the Publish page. An AI agent can also work through a FormLogic site’s MCP server: it builds the app there as a hosted SoftN app, prepares a draft for a SoftN directory, and gives you a link. Nothing is public until you approve it on that link."
+              "text": "In SoftN Agent, ask the assistant to check the current project and prepare it for publishing. Choose Review publishing, check the listing and thumbnail, and confirm the upload yourself. Edit the project again and you will need a fresh review. Builder also has a Publish dialog."
+            },
+            {
+              "type": "paragraph",
+              "text": "A browser agent can propose one new public app. At /publish?agent=1, select your bundle and picture first if you have them. Choose Enable agent submission. Keep the page open. Ask the agent to call softn_submission_status, then softn_submit_app with the returned ID and a category. It can also supply an HTML app or a bundle and picture. Inspect the actual files, permissions and preview before choosing Approve and publish. Stop agent closes access. Keep the edit key private."
+            },
+            {
+              "type": "paragraph",
+              "text": "A coding agent working in the SoftN repository can run the command below for a local review without uploading. Check the destination, all public files, thumbnail and listing. Only after you approve this exact plan may the agent repeat it with `--approve` and the returned approvalId. The ID expires after 15 minutes. See scripts/publish/README.md for credentials and updates."
+            },
+            {
+              "type": "code",
+              "language": "sh",
+              "code": "npm run --silent publish:app -- --site https://softn.com --source ./dist/app.softn --thumbnail ./cover.png",
+              "caption": "Prepare a dry run with an optional directory picture. Run this in the SoftN checkout."
+            },
+            {
+              "type": "paragraph",
+              "text": "For a FormLogic site, use its MCP server to prepare a hosted app and receive a private approval link. The steps below cover that workflow."
             }
           ]
         },
         {
           "id": "steps",
-          "title": "How it goes",
+          "title": "Publish through FormLogic",
           "blocks": [
             {
               "type": "steps",

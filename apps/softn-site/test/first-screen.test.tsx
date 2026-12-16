@@ -138,12 +138,20 @@ describe('the front page', () => {
       expect(container.querySelector(link.hash)).not.toBeNull();
     }
     expect(container.querySelector('#how')).not.toBeNull();
-    expect(container.querySelectorAll('#games .game-poster')).toHaveLength(3);
+    expect(container.querySelectorAll('#games .game-poster')).toHaveLength(4);
+    const skybound = container.querySelector('#game-skybound')!;
+    const play = skybound.querySelector<HTMLAnchorElement>('.game-poster')!;
+    expect(play.textContent).toContain('Play Game');
+    expect(new URL(play.href).searchParams.get('open')).toBe('/examples/Skybound.softn');
+    const edit = skybound.querySelector<HTMLAnchorElement>('.game-links .cta')!;
+    expect(edit.textContent).toContain('Open in Game Studio');
+    expect(new URL(edit.href).searchParams.get('example')).toBe('skybound');
+    expect(skybound.querySelector('a[download="Skybound-Source.zip"]')?.getAttribute('href')).toBe('/examples/Skybound-Source.zip');
     const create = container.querySelector<HTMLAnchorElement>('#games .game-start-actions .cta-primary')!;
     expect(create.textContent).toContain('Create a game with AI');
     expect(new URL(create.href).searchParams.get('create')).toBe('game');
     expect(container.querySelector('#games .game-guide-link')?.getAttribute('href')).toBe('/docs/game-studio/');
-    const game = container.querySelector('#games article')!;
+    const game = container.querySelector('#game-maple-shrine')!;
     expect(game.querySelector('a[aria-label="Edit Maple Shrine in Game Studio"]')?.textContent).toContain('Edit in Game Studio');
     const agent = game.querySelector<HTMLAnchorElement>('a[aria-label="Open Maple Shrine in Agent"]')!;
     expect(agent.textContent).toBe('Open in Agent');

@@ -49,6 +49,7 @@ const TOOL_LABEL: Record<string, { done: string; doing: string; failed: string; 
   sqlite_query: { done: 'Queried SQLite', doing: 'Querying SQLite', failed: 'SQLite query failed', icon: 'database' },
   sqlite_execute: { done: 'Updated SQLite', doing: 'Updating SQLite', failed: 'SQLite update failed', icon: 'database' },
   check_app: { done: 'Checked', doing: 'Checking', failed: 'Did not check', icon: 'zap' },
+  prepare_publish: { done: 'Checked for publishing', doing: 'Checking for publishing', failed: 'Could not prepare listing', icon: 'upload' },
   inspect_preview: { done: 'Inspected', doing: 'Inspecting', failed: 'Could not inspect', icon: 'eye' },
   run_app_function: { done: 'Ran', doing: 'Running', failed: 'Could not run', icon: 'play' },
   lookup_components: { done: 'Looked up', doing: 'Looking up', failed: 'Did not find', icon: 'components' },

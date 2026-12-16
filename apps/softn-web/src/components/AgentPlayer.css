@@ -1,0 +1,50 @@
+.agent-panel {
+  flex: none;
+  z-index: 1;
+  padding: 8px 16px;
+  max-height: 48%;
+  overflow: auto;
+  color: #f1f5f9;
+  background: #142236;
+  font: 14px/1.5 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.agent-panel:only-child, .agent-panel:has(+ .agent-copy[hidden]) { max-height: 100%; }
+.agent-panel .agent-bar, .agent-panel form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.agent-panel .agent-bar:first-child { position: sticky; top: -8px; padding: 6px 0; background: #142236; }
+.agent-panel [role=status] { flex: 1; color: #acecd8; }
+.agent-panel label { display: inline-flex; gap: 6px; align-items: center; margin-right: 10px; }
+.agent-panel form { margin-block: 10px; }
+.agent-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-block: 8px; }
+.agent-tools pre {
+  max-height: 29vh;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  background: #091526;
+  border-radius: 6px;
+}
+.agent-panel:has(+ .agent-copy[hidden]) .agent-tools pre { max-height: 68vh; }
+.agent-panel summary { cursor: pointer; }
+@media (max-width: 750px) { .agent-tools { grid-template-columns: 1fr; } }
+.agent-panel input:not([type=checkbox]), .agent-panel select { width: 8em; padding: 5px; color: #111827; background: white; }
+.agent-panel button {
+  background: #254364;
+  border: 1px solid #6d92b4;
+  border-radius: 6px;
+  color: inherit;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.agent-panel button:hover { background: #2d5279; }
+.agent-panel button:disabled { opacity: .6; cursor: default; }
+.agent-panel .agent-stop { background: #902831; border-color: #fb9e9e; }
+.agent-panel :focus-visible { outline: 3px solid #ffdf86; outline-offset: 1px; }
+.agent-panel pre { white-space: pre-wrap; font-size: 13px; color: #cfe8ff; }
+.agent-copy { contain: layout paint; flex: 1; min-height: 0; }
+.agent-copy > div { height: 100%; width: 100%; }

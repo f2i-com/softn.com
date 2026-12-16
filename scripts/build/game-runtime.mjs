@@ -14,14 +14,26 @@ export function gameRuntimePlugin() {
     resolveId(id) { if (id === name) return '\0' + name; },
     async load(id) {
       if (id !== '\0' + name) return;
-      const result = await build({
+      const compile = agent => build({
         absWorkingDir: root,
         entryPoints: ['apps/softn-game/src/guest.ts'], write: false, bundle: true,
         format: 'esm', target: 'es2020', external: ['three'], alias: { '@softn/game': gameSdk },
-        define: { __SOFTN_GAME_GUEST__: 'true' }, metafile: true,
+        define: { __SOFTN_GAME_GUEST__: 'true', __SOFTN_GAME_AGENT__: String(agent) }, metafile: true,
       });
-      for (const input of Object.keys(result.metafile.inputs)) this.addWatchFile(resolve(root, input));
-      return 'export default ' + JSON.stringify(result.outputFiles[0].text);
+      // Leave the manual clock and guest adapter out of ordinary exports.
+      // Keep one copy of the shared SDK source in the editor's JS chunk.
+      const [normal, agent] = await Promise.all([compile(false), compile(true)]);
+      for (const input of Object.keys(agent.metafile.inputs)) this.addWatchFile(resolve(root, input));
+      const main = normal.outputFiles[0].text;
+      const extra = agent.outputFiles[0].text;
+      let shared = 0;
+      while (shared < main.length && main[shared] === extra[shared]) shared++;
+      // A plain string concatenation gets constant-folded into two copies
+      // of the entire SDK by the production minifier.
+      return 'const shared = ' + JSON.stringify(main.slice(0, shared)) +
+        '; export default [shared,' + JSON.stringify(main.slice(shared)) + '].join("")' +
+        '; let agentSDK; export function agentRuntime() { return agentSDK ??= [shared,' +
+        JSON.stringify(extra.slice(shared)) + '].join(""); }';
     },
   };
 }

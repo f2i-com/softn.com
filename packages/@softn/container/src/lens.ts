@@ -9,6 +9,8 @@ export interface GameLens {
   warmth?: number;
   vignette?: number;
   antialias?: boolean;
+  /** Resolve a larger linear-light image on small canvases at full quality. */
+  supersample?: boolean;
   /** Maximum defocus radius in pixels at 1080p. */
   aperture?: number;
   /** Distance along the camera's viewing axis, in world units. */
@@ -37,6 +39,7 @@ export function validLens(value:unknown):value is GameLens {
   const v=value as GameLens;
   return (v.filmic===undefined || typeof v.filmic==='boolean') &&
     (v.antialias===undefined || typeof v.antialias==='boolean') &&
+    (v.supersample===undefined || typeof v.supersample==='boolean') &&
     between(v.exposure,-6,6) && between(v.saturation,0,2) && between(v.contrast,0,2) &&
     between(v.warmth,-1,1) && between(v.vignette,0,1) && between(v.aperture,0,24) &&
     between(v.focusDistance,.01,10000) && between(v.focusRange,0,10000) &&
@@ -45,6 +48,13 @@ export function validLens(value:unknown):value is GameLens {
     between(v.mist,0,2) && between(v.mistHeight,-10000,10000) && between(v.mistFalloff,0,10) &&
     between(v.mistDistance,.1,1000) && between(v.scattering,0,5) &&
     (v.mistColor===undefined || typeof v.mistColor==='string' && /^#[0-9a-f]{6}$/i.test(v.mistColor));
+}
+
+// The caps bound both the allocation and read bandwidth on the worker.
+// Never supersample a dynamic performance downgrade.
+export function lensScale(width:number,height:number,lens:GameLens|undefined,fast:boolean) {
+  const wanted=lens?.supersample && !fast ? 1.5 : 1;
+  return Math.min(wanted,3072/Math.max(width,height),Math.sqrt(2097152/(width*height)));
 }
 
 // Sample the unmodified linear colour target. Both camera projections use

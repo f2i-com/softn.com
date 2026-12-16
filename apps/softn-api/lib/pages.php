@@ -52,7 +52,7 @@ final class Pages
         // a browser resolves and a scraper that cannot will ignore; the
         // canonical address and og:url are left out rather than guessed
         // from a Host header a request may carry anything in.
-        $image = ($origin ?? '') . "/api/apps/$slug/thumbnail?v=" . (int) ($row['updated_at'] ?? 0);
+        $image = ($origin ?? '') . Apps::thumbnailUrl($row);
         $url = $origin === null ? null : "$origin/app/$slug";
         $e = fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
@@ -535,7 +535,7 @@ final class Pages
         $html = self::replaceOnce('#<title>.*?</title>#s', fn() => '<title>' . $e($pageTitle) . '</title>', $html);
         // JSON_HEX_TAG has turned every < and > into \u003C and \u003E, so
         // nothing in a name or a description can close this element early.
-        $image = ($origin ?? '') . "/api/apps/$slug/thumbnail?v=" . (int) ($row['updated_at'] ?? 0);
+        $image = ($origin ?? '') . Apps::thumbnailUrl($row);
         $playPagePath = $isSubPage ? ($linkBase . $virtualPath) : $linkBase;
         $playPageUrl = $origin === null ? null : ($origin . $playPagePath);
         // Sub-pages and multi-page websites are self-canonical at their live URL;
@@ -723,7 +723,7 @@ final class Pages
             $urls[] = [
                 'loc' => "$origin/app/$slug",
                 'lastmod' => $lastmod,
-                'image' => "$origin/api/apps/$slug/thumbnail?v=$updated",
+                'image' => $origin . Apps::thumbnailUrl($row),
                 'title' => (string) ($row['name'] ?? $slug),
             ];
             if ($item['ver'] !== null && is_string($item['appDir'])) {

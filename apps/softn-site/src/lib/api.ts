@@ -199,7 +199,10 @@ export class ApiError extends Error {
 }
 
 async function call<T>(route: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`/api${route}`, { credentials: 'same-origin', ...init });
+  // Never forward an upload, owner key or administrative credential through a redirect.
+  const res = await fetch(`/api${route}`, { credentials: 'same-origin', ...init,
+    ...(init.method && init.method !== 'GET' && { mode: 'same-origin', redirect: 'error' }),
+  });
   if (res.status === 204) return {} as T;
   const text = await res.text();
   let json: (Record<string, unknown> & { ok?: boolean; error?: string; retryAfter?: number }) | null = null;
@@ -311,7 +314,7 @@ export interface Published {
   warning?: string;
 }
 
-export async function publish(fields: PublishFields): Promise<Published> {
+export async function publish(fields: PublishFields, signal?: AbortSignal): Promise<Published> {
   const fd = new FormData();
   fd.append('bundle', fields.bundle, fields.bundle.name || 'app.softn');
   for (const key of ['name', 'description', 'author', 'category', 'subcategory', 'tags', 'notes', 'parent', 'website', 'hosting', 'backendUrl'] as const) {
@@ -322,7 +325,7 @@ export async function publish(fields: PublishFields): Promise<Published> {
   if (fields.thumbnail) fd.append('thumbnail', fields.thumbnail, 'thumbnail.png');
   const headers: Record<string, string> = {};
   if (fields.adminKey && fields.adminKey.trim() !== '') headers['X-Admin-Key'] = fields.adminKey.trim();
-  return call<Published>('/apps', { method: 'POST', body: fd, headers });
+  return call<Published>('/apps', { method: 'POST', body: fd, headers, signal });
 }
 
 // ── Updating an app you published ─────────────────────────────────────────
@@ -348,10 +351,11 @@ export async function updateListing(slug: string, editKey: string, fields: Listi
   return (await call<{ app: AppDetail }>(`/apps/${encodeURIComponent(slug)}`, jsonBody(fields, 'PATCH', { 'X-Edit-Key': editKey }))).app;
 }
 
-export async function addVersion(slug: string, editKey: string, bundle: File, notes: string): Promise<AppDetail> {
+export async function addVersion(slug: string, editKey: string, bundle: File, notes: string, thumbnail?: Blob): Promise<AppDetail> {
   const fd = new FormData();
   fd.append('bundle', bundle, bundle.name || 'app.softn');
   if (notes) fd.append('notes', notes);
+  if (thumbnail) fd.append('thumbnail', thumbnail, 'thumbnail.png');
   return (await call<{ app: AppDetail }>(`/apps/${encodeURIComponent(slug)}/versions`, { method: 'POST', body: fd, headers: { 'X-Edit-Key': editKey } })).app;
 }
 

@@ -12,6 +12,7 @@
  */
 
 import { classifyAsset, pythonModuleName } from '@softn/core/authoring';
+import { isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { keptAsBytes } from '../fileKinds';
 import { databaseFiles, designDatabase } from '../designDatabase';
 import type { Blueprint, VFSFile } from '../../types/studio';
@@ -54,6 +55,7 @@ export interface ToolContext {
 export type ToolControl =
   | { kind: 'plan'; items: PlanItem[] }
   | { kind: 'ask'; question: string }
+  | { kind: 'prepare_publish' }
   | { kind: 'finish'; summary: string; preparePlayer?: boolean };
 
 export interface ToolOutcome {
@@ -651,6 +653,22 @@ export async function executeTool(call: AgentToolCall, ctx: ToolContext): Promis
         subject: `${from.path} → ${to.path}`,
         changed: true,
         transactionId,
+      };
+    }
+
+    case 'prepare_publish': {
+      const subject = 'SoftN directory';
+      if (isHostedEditor()) return fail(subject, 'Directory publishing is unavailable inside a hosted editor.');
+      if (Object.keys(input).length) return fail(subject, 'prepare_publish takes no arguments. The person chooses the listing in the editor.');
+      if (!files.size || ctx.isCurrent?.() === false) return fail(subject, 'No current project to prepare.');
+      const check = await ctx.env.checkApp(files, { blueprint: ctx.blueprint });
+      if (ctx.isCurrent?.() === false || useVFSStore.getState().files !== files) {
+        return fail(subject, 'The project changed or the run stopped. Check the final revision again.');
+      }
+      if (!check.ok) return { ...fail(subject, formatCheckReport(check)), check };
+      return {
+        subject, isError: false, check, control: { kind: 'prepare_publish' },
+        content: 'Checks passed. Call finish. The person can then choose Review publishing in chat for this revision. Nothing has been uploaded.',
       };
     }
 

@@ -2,7 +2,8 @@ import { openBundleArchive } from '@softn/bundle-format';
 import { archiveScene, gameBackendFiles, maxLevelBytes, maxTextureAssets, packedTextureMarker, studioRenderSettings, textureAssetPath,
   type GameProject, type LevelLink, type ShaderTexture } from '@softn/game';
 import { strToU8, zipSync } from 'fflate';
-import runtime from 'virtual:game-runtime';
+import runtime, { agentRuntime } from 'virtual:game-runtime';
+import { agentBlocker, gameAgent, replayWarning } from './agentProject';
 
 export const starterCode = `// Hooks run inside ZIPP. Press Play to try changes.
 export function start(game) {
@@ -105,10 +106,12 @@ export function embeddedLevel(id:string,bytes:Uint8Array):LevelLink {
   return {id,name,bundle:btoa(raw)};
 }
 
-function launcher(language:string,linked:boolean,breakpoints?:string[]) {
+function launcher(language:string,linked:boolean,breakpoints?:string[],replayable?:boolean) {
   const args=linked ? ', '+(JSON.stringify(breakpoints)??'undefined')+', links' :
     breakpoints ? ', '+JSON.stringify(breakpoints) : '';
-  const boot="fetch('./scene.json').then(response => response.json()).then(scene => play(scene, script"+args+"))";
+  const options=replayable===undefined ? args :
+    ', '+(JSON.stringify(breakpoints)??'undefined')+', '+(linked?'links':'undefined')+', '+replayable;
+  const boot="fetch('./scene.json').then(response => response.json()).then(scene => play(scene, script"+options+"))";
   return `import { play } from './sdk.js';
 import * as script from './game.${language}';
 ${linked ? `fetch('./studio-levels.json').then(r=>r.json()).then(links=>
@@ -150,6 +153,10 @@ function packTextureAssets(scene: GameProject, assets: Record<string, string>) {
 
 export function gameFiles(project: GameProject, breakpoints?: string[], options?: BundleOptions) {
   const { code = starterCode, language = 'js', assets, scene } = archiveScene(project);
+  const agent=project.agent && !agentBlocker(project) ? gameAgent : undefined;
+  const sdk=agent ? agentRuntime() : runtime;
+  // Scripts in imported levels can differ from those of the home project.
+  const replayable=agent ? !replayWarning(code) && !project.levels?.length : undefined;
   if (options?.packTextures !== false) packTextureAssets(scene, assets);
   const backend = gameBackendFiles(project.backend);
   // Preserve only the authoring data archiveScene strips. The runtime still
@@ -168,20 +175,20 @@ export function gameFiles(project: GameProject, breakpoints?: string[], options?
   assets['studio-render.json']=JSON.stringify(studioRenderSettings(project));
   if(levels.length) {
     assets['studio-levels.json']=JSON.stringify({version:1,id:'home',menu:project.levelMenu,levels:levels.map(({id,name,url,sha256})=>({id,name,url,sha256}))});
-    assets['level-game.js']=launcher('js',true);
-    assets['level-game.ts']=launcher('ts',true);
+    assets['level-game.js']=launcher('js',true,undefined,replayable);
+    assets['level-game.ts']=launcher('ts',true,undefined,replayable);
     const hosts=Array.from(new Set(levels.flatMap(link=>link.url ? [new URL(link.url).hostname] : [])));
     if(hosts.length)assets['permission.json']=JSON.stringify({permissions:{net:{enabled:true,allowed_hosts:hosts}}});
   }
   return {
     ...assets,
     ...backend.files,
-    'manifest.json': JSON.stringify({ name: scene.name, version: '1.0.0', engine: 2, main: 'index.html', theme: 'dark', ...backend.manifest }),
+    'manifest.json': JSON.stringify({ name: scene.name, version: '1.0.0', engine: 2, main: 'index.html', theme: 'dark', ...backend.manifest, agent }),
     'index.html': breakpoints ? debugHtml : html,
     'scene.json': JSON.stringify(scene),
-    'sdk.js': options?.packTextures === false ? runtime : packedTextureMarker + runtime,
+    'sdk.js': options?.packTextures === false ? sdk : packedTextureMarker + sdk,
     ['game.' + language]: code,
-    'main.js': launcher(language,!!levels.length,breakpoints),
+    'main.js': launcher(language,!!levels.length,breakpoints,replayable),
   };
 }
 

@@ -6,16 +6,19 @@ import { partColors } from './ColliderFields';
 import { navigationOverlay } from './NavigationFields';
 import { updateMotionPreview } from './motionPreview';
 import { viewportFrames } from './viewportFrames';
+import { initialProfile, retryProfile, startViewport, type Failure, type ViewportLifetime } from './viewportGraphics';
+import { SceneMap } from './SceneMap';
 import { createGameCamera } from '@softn/game';
 import type { LightHandle } from './LightingFields';
-import { applyTransform, createRenderer, disposeObject, frameCamera, GameScene, meshGeometry, polygonAt,
-  sculptTerrain, terrainHeight, updateTerrain, renderGameFrame, disposeGameRenderer,
+import { applyTransform, disposeObject, frameCamera, GameScene, meshGeometry, polygonAt,
+  sculptTerrain, terrainHeight, updateTerrain, renderGameFrame,
   type GameNode, type GameProject, type TerrainBrush, type TerrainData, type Vec3 } from '@softn/game';
 
 export type Tool = 'select' | 'translate' | 'rotate' | 'scale';
 export type View = 'Perspective' | 'Top' | 'Front' | 'Right' | 'Focus' | 'Game camera' | 'Save camera';
 interface Props {
   project: GameProject;
+  onMapChange(active: boolean): void;
   selected?: GameNode;
   onSelect: (id?: string) => void;
   onTransform: (change: Partial<GameNode>) => void;
@@ -84,9 +87,13 @@ function groundGrid() {
 }
 
 // Static scenes draw only on changes. Animated assets request the next frame.
-function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>, compass: SVGSVGElement) {
-  const renderer = createRenderer(canvas);
-  const frames = viewportFrames(draw);
+function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>, compass: SVGSVGElement,
+  { renderer, cleanup, fail }: ViewportLifetime) {
+  const frames = viewportFrames(now => {
+    try { return draw(now); }
+    catch (error) { fail('frame', error); return false; }
+  });
+  cleanup(frames.dispose);
   const render = frames.request;
   let startTime = performance.now();
   let previousAnimation = props.current.selected?.animation;
@@ -94,12 +101,18 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
   let previousLayers = props.current.project.motionLayers;
   let previousEmitters = new Map(props.current.project.nodes.map(n => [n.id,n.particles]));
   const world = new GameScene(props.current.project, update);
+  cleanup(() => world.dispose());
   const { scene, objects } = world;
   let camera = createGameCamera();
   let lastCamera = props.current.project.camera;
   const controls = new TransformControls(camera, canvas);
+  cleanup(() => {
+    controls.getHelper().removeFromParent();
+    controls.dispose();
+  });
   controls.setSize(0.83);
   const orbit = new OrbitControls(camera, canvas);
+  cleanup(() => orbit.dispose());
   orbit.minDistance = 0.6;
   orbit.maxDistance = 150;
   orbit.zoomToCursor = true;
@@ -170,6 +183,8 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     render();
   }
   props.current.view.current = view;
+  const viewRef = props.current.view;
+  cleanup(() => { viewRef.current = null; });
   function resize() {
     const { clientWidth: w, clientHeight: h } = canvas;
     if (w < 1 || h < 1) return;
@@ -183,7 +198,11 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     if (!manual) view('Perspective');
     render();
   }
-  const observer = new ResizeObserver(resize);
+  const observer = new ResizeObserver(() => {
+    try { resize(); }
+    catch (error) { fail('frame', error); }
+  });
+  cleanup(() => observer.disconnect());
   observer.observe(canvas);
   orbit.addEventListener('change', render);
   orbit.addEventListener('start', () => { manual = true; });
@@ -331,9 +350,23 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
   canvas.addEventListener('lostpointercapture', finishStroke);
   canvas.addEventListener('pointerdown', down);
   canvas.addEventListener('pointerup', up);
+  cleanup(() => {
+    canvas.removeEventListener('pointerdown', paint, true);
+    canvas.removeEventListener('pointermove', paint);
+    canvas.removeEventListener('pointerleave', hideBrush);
+    canvas.removeEventListener('pointerup', finishStroke);
+    canvas.removeEventListener('pointercancel', finishStroke);
+    canvas.removeEventListener('lostpointercapture', finishStroke);
+    canvas.removeEventListener('pointerdown', down);
+    canvas.removeEventListener('pointerup', up);
+  });
 
   let priorView: { position: THREE.Vector3; target: THREE.Vector3; manual: boolean } | undefined;
   function update() {
+    try { syncScene(); }
+    catch (error) { fail('scene', error); }
+  }
+  function syncScene() {
     const { project, selected, tool, face, brush, grid: showGrid, snap } = props.current;
     if (selected?.animation !== previousAnimation || project.motion !== previousMotion || project.motionLayers !== previousLayers ||
         project.nodes.some(n => previousEmitters.get(n.id) !== n.particles)) {
@@ -446,51 +479,64 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     render();
   }
 
-  resize();
+  try { resize(); }
+  catch (error) { fail('frame', error); }
   if (lastCamera) { view('Game camera'); props.current.onViewCamera(); }
-  const viewRef = props.current.view;
-  return {
-    update,
-    dispose() {
-      frames.dispose();
-      viewRef.current = null;
-      observer.disconnect();
-      canvas.removeEventListener('pointerdown', paint, true);
-      canvas.removeEventListener('pointermove', paint);
-      canvas.removeEventListener('pointerleave', hideBrush);
-      canvas.removeEventListener('pointerup', finishStroke);
-      canvas.removeEventListener('pointercancel', finishStroke);
-      canvas.removeEventListener('lostpointercapture', finishStroke);
-      canvas.removeEventListener('pointerdown', down);
-      canvas.removeEventListener('pointerup', up);
-      orbit.dispose();
-      controls.getHelper().removeFromParent();
-      controls.dispose();
-      world.dispose();
-      disposeGameRenderer(renderer);
-    },
-  };
+  return { update };
 }
+
+const failureTitle: Record<Failure['stage'], string> = {
+  context: 'WebGL 2 did not start.',
+  renderer: '3D renderer setup failed.',
+  scene: '3D scene setup failed.',
+  frame: 'Drawing the 3D scene failed.',
+  lost: 'The WebGL 2 context was lost.',
+};
 
 export function Viewport(props: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const compass = useRef<SVGSVGElement>(null);
   const current = useRef(props);
   const viewport = useRef<ReturnType<typeof mountViewport>>();
-  const [failed, setFailed] = useState(false);
+  const [profile, setProfile] = useState(initialProfile);
+  const [failure, setFailure] = useState<Failure>();
   useLayoutEffect(() => {
-    try { viewport.current = mountViewport(canvas.current!, current, compass.current!); }
-    catch { setFailed(true); }
-    return () => viewport.current?.dispose();
-  }, []);
+    if (failure) return;
+    const dispose = startViewport(canvas.current!, profile, lifetime => {
+      viewport.current = mountViewport(canvas.current!, current, compass.current!, lifetime);
+    }, error => {
+      const retry = retryProfile(profile, error);
+      if (retry) setProfile(retry);
+      else setFailure(error);
+    });
+    return () => {
+      viewport.current = undefined;
+      dispose();
+    };
+  }, [profile, failure]);
   useLayoutEffect(() => {
     current.current = props;
     viewport.current?.update();
-  }, [props]);
+  }, [props, profile, failure]);
+
+  const { onMapChange } = props;
+  useLayoutEffect(() => onMapChange(!!failure), [onMapChange, failure]);
+
+  if (failure) return <>
+    <SceneMap project={props.project} selected={props.selected} onSelect={props.onSelect}/>
+    <div className="viewport-error" role="alert">
+      <div>{failureTitle[failure.stage]}
+        <details><summary>Details</summary>
+          {failure.detail && <div>{failure.detail}</div>}
+          {failure.stage !== 'scene' && <div>Close other 3D tabs and try again.</div>}
+        </details>
+      </div>
+      <button onClick={() => { setProfile(initialProfile()); setFailure(undefined); }}>Retry 3D</button>
+    </div>
+  </>;
 
   return <>
-    <canvas className="viewport" aria-label="3D scene" ref={canvas}/>
-    {failed && <div role="alert">Unable to start the 3D view. Check that WebGL 2 is available.</div>}
+    <canvas key={profile} className="viewport" data-profile={profile} aria-label="3D scene" ref={canvas}/>
     <svg className="compass" viewBox="-40 -40 80 80" ref={compass} aria-hidden="true">
       {['#fb7184','#74d59a','#72afff'].map((color, index) => <g key={color} fill={color}>
         <line x1="0" y1="0" stroke={color} strokeWidth="2" />

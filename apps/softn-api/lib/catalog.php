@@ -1338,7 +1338,10 @@ final class Catalog
             $foundIcon = self::findImageFile($dir, 'icon');
             if ($foundIcon !== null) $doc['app']['icon'] = $foundIcon;
         }
-        if ($doc['app']['thumb'] !== null && !is_file("$dir/" . $doc['app']['thumb'])) $doc['app']['thumb'] = null;
+        if ($doc['app']['thumb'] !== null && !is_file("$dir/" . $doc['app']['thumb'])) {
+            $doc['app']['thumb'] = null;
+            unset($doc['app']['thumb_revision']);
+        }
         if ($doc['app']['thumb'] === null) {
             $foundThumb = self::findImageFile($dir, 'thumb');
             if ($foundThumb !== null) $doc['app']['thumb'] = $foundThumb;

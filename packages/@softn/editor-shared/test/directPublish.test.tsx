@@ -12,11 +12,13 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
+import { gitCommands } from '@softn/bundle-format/publish';
 import {
   AUTHOR_STORAGE_KEY,
   EDIT_KEYS_STORAGE_KEY,
   inferCategorySuggestion,
   savedEditorEditKeys,
+  updateThumbnailDirect,
   type DirectoryCategory,
 } from '../src/directPublish';
 import { PublishModal } from '../src/PublishModal';
@@ -122,7 +124,145 @@ describe('PublishModal', () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     globalThis.fetch = origFetch;
+  });
+
+  function button(label: string): HTMLButtonElement {
+    const el = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === label);
+    expect(el, label).toBeDefined();
+    return el!;
+  }
+
+  function mockImages() {
+    const create = vi.fn(() => 'blob:test-preview');
+    const revoke = vi.fn();
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = create;
+      static revokeObjectURL = revoke;
+    });
+    const close = vi.fn();
+    const drawImage = vi.fn();
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ width: 2560, height: 1600, close }));
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as ReturnType<HTMLCanvasElement['getContext']>);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback, type) => callback(new Blob(['resized'], { type })));
+    return { create, revoke, close, drawImage };
+  }
+
+  async function chooseImage(type = 'image/jpeg') {
+    const field = host.querySelector<HTMLInputElement>('input[type=file]')!;
+    Object.defineProperty(field, 'files', { configurable: true, value: [new File(['picture'], 'private-filename.jpg', { type })] });
+    await act(async () => { field.dispatchEvent(new Event('change', { bubbles: true })); });
+  }
+
+  const app = { slug: 'test-app', name: 'Test app', category: 'tools', version: 1, urls: { page: '/app/test-app', run: '/play/test-app' } };
+
+  async function open(manifest = {}, extraFiles = {}) {
+    const bytes = makeBundle({ category: 'tools', ...manifest }, extraFiles);
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: true, categories: CATEGORIES }));
+    await act(async () => root.render(
+      <PublishModal isOpen onClose={() => {}} projectName="Test app" buildBundle={() => ({ bytes, fileName: 'test.softn' })} />,
+    ));
+  }
+
+  it('fits, previews and clears a thumbnail, then retries a storage failure without creating a second app', async () => {
+    const { close, drawImage, revoke } = mockImages();
+    await open();
+    await chooseImage();
+    expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 1280, 800);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('img[alt="Thumbnail preview"]')?.getAttribute('src')).toBe('blob:test-preview');
+    act(() => button('Clear selection').click());
+    expect(revoke).toHaveBeenCalledWith('blob:test-preview');
+    expect(host.querySelector('img[alt="Thumbnail preview"]')).toBeNull();
+    await chooseImage();
+    const editKey = '1'.repeat(40);
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: true, app, editKey, warning: 'Could not store the picture.' }));
+    await act(async () => button('Publish app').click());
+    const upload = fetchMock.mock.calls[1][1].body as FormData;
+    expect(upload.get('thumbnail')).toMatchObject({ type: 'image/jpeg', name: 'thumbnail.jpeg', size: 7 });
+    expect(host.textContent).not.toContain(editKey);
+    expect(host.textContent).toContain('Could not store the picture.');
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: true, app }));
+    await act(async () => button('Retry thumbnail only').click());
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(['/api/categories', '/api/apps', '/api/apps/test-app/thumbnail']);
+    const retry = fetchMock.mock.calls[2][1];
+    expect(retry).toMatchObject({ method: 'POST', headers: { 'X-Edit-Key': editKey }, redirect: 'error', mode: 'same-origin' });
+    expect([...retry.body.keys()]).toEqual(['thumbnail']);
+    expect(host.textContent).toContain('Thumbnail saved.');
+  });
+
+  it('uploads only the picture when requested and includes a replacement on a version push', async () => {
+    mockImages();
+    const editKey = '2'.repeat(40);
+    localStorage.setItem(EDIT_KEYS_STORAGE_KEY, JSON.stringify({ [app.slug]: editKey }));
+    await open();
+    await chooseImage();
+    act(() => button('Push new version').click());
+    expect(host.querySelector('img[alt="Thumbnail preview"]')).toBeNull();
+    expect(host.textContent).not.toContain(editKey);
+    expect(host.textContent).toContain('git push softn');
+    await chooseImage();
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: true, app }));
+    await act(async () => button('Update thumbnail only').click());
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/apps/test-app/thumbnail');
+    expect([...fetchMock.mock.calls[1][1].body.keys()]).toEqual(['thumbnail']);
+    expect(host.textContent).toContain('The app version is unchanged');
+    await chooseImage('image/webp');
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: true, app: { ...app, version: 2 } }));
+    await act(async () => button('Publish new version').click());
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/apps/test-app/versions');
+    const version = fetchMock.mock.calls[2][1];
+    expect(version).toMatchObject({ headers: { 'X-Edit-Key': editKey }, redirect: 'error' });
+    expect([...version.body.keys()]).toEqual(['bundle', 'thumbnail']);
+    expect(version.body.get('thumbnail')).toMatchObject({ type: 'image/png', name: 'thumbnail.png' });
+    expect(host.textContent).toContain('Test app v2 is live');
+  });
+
+  it('shows an embedded thumbnail, blocks broken selections, and restores the manifest preview when cleared', async () => {
+    mockImages();
+    const gif = atob('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==');
+    await open({ thumbnail: 'assets/thumb.gif' }, { 'assets/thumb.gif': gif });
+    expect(host.querySelector('img[alt="Thumbnail from manifest.json"]')?.getAttribute('src')).toMatch(/^data:image\/gif;base64,/);
+    await chooseImage('image/svg+xml');
+    expect(host.textContent).toContain('Choose a PNG');
+    expect(button('Publish app').disabled).toBe(true);
+    vi.mocked(createImageBitmap).mockRejectedValueOnce(new Error('invalid'));
+    await chooseImage('image/jpeg');
+    expect(host.textContent).toContain('Could not read this image');
+    expect(button('Publish app').disabled).toBe(true);
+    act(() => button('Clear selection').click());
+    expect(button('Publish app').disabled).toBe(false);
+    expect(host.querySelector('img[alt="Thumbnail from manifest.json"]')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Git commands free of shell fragments and insecure remote credentials', () => {
+    expect(gitCommands('demo', 'https://softn.com')).toContain('https://demo@softn.com/api/git/demo.git');
+    for (const origin of ['https://user:key@softn.com', 'http://softn.com', 'https://bad;echo', 'https://x&x', 'file:///test', 'null']) {
+      expect(gitCommands('demo', origin)).toBe('');
+    }
+    expect(gitCommands('$(echo)', 'https://softn.com')).toBe('');
+  });
+
+  it('ignores a replaced image that finishes decoding late and blocks malformed listing paths before sending an edit key', async () => {
+    const { create } = mockImages();
+    let finish!: (value: ImageBitmap) => void;
+    vi.mocked(createImageBitmap).mockReturnValueOnce(new Promise<ImageBitmap>(resolve => { finish = resolve; }));
+    await open();
+    await chooseImage('image/jpeg');
+    expect(button('Publish app').disabled).toBe(true);
+    await chooseImage('image/png');
+    expect(button('Publish app').disabled).toBe(false);
+    const close = vi.fn();
+    await act(async () => finish({ width: 80, height: 40, close } as unknown as ImageBitmap));
+    expect(close).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ type: 'image/png' }));
+    const picture = new Blob(['card'], { type: 'image/png' });
+    await expect(updateThumbnailDirect('..', 'secret', picture)).rejects.toThrow('Choose a valid listing.');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('packages the bundle, publishes a new app directly, saves edit key, and auto-selects update on reopen', async () => {
@@ -208,7 +348,12 @@ describe('PublishModal', () => {
 
     expect(host.textContent).toContain('Star Hopper is live!');
     expect(host.textContent).toContain('/app/star-hopper');
+    expect(host.textContent).not.toContain(editKey);
+    act(() => button('Reveal edit key').click());
     expect(host.textContent).toContain(editKey);
+    expect(host.querySelector('pre')?.textContent).not.toContain(editKey);
+    act(() => button('Hide key').click());
+    expect(host.textContent).not.toContain(editKey);
     expect(savedEditorEditKeys()['star-hopper']).toBe(editKey);
     expect(localStorage.getItem(AUTHOR_STORAGE_KEY)).toBe('Alex');
     expect(JSON.parse(localStorage.getItem(EDIT_KEYS_STORAGE_KEY) ?? '{}')['star-hopper']).toBe(editKey);
@@ -293,6 +438,8 @@ describe('PublishModal', () => {
       }), { status: 201 }));
     });
     await settle();
+    expect(host.textContent).not.toContain(editKey);
+    act(() => button('Reveal edit key').click());
     expect(host.textContent).toContain(editKey);
     // Once it is up, Escape closes as before.
     act(() => {

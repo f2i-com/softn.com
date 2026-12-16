@@ -88,6 +88,14 @@ test('keyboard navigation and undo keep each example’s backend with its own pr
     await page.keyboard.press('Control+k');
     const search = page.getByLabel('Search examples');
     await search.fill(term);
+    if (term === 'xdb') {
+      // Both projects now save to XDB. Enter opens only an unambiguous result.
+      await expect(page.getByRole('button', { name: 'Open Skybound', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Open Amber Run', exact: true })).toBeVisible();
+      await search.press('Enter');
+      await expect(search).toBeFocused();
+      await search.fill('xdb amber');
+    }
     await search.press('Enter');
     await expect(menu).toContainText(title);
     await backend.click();

@@ -23,6 +23,9 @@ export function GameCanvas({ project, hooks, ...props }: GameCanvasProps) {
       start: game => latest.current?.start?.(game),
       update: (game, delta) => latest.current?.update?.(game, delta),
       collect: (game, node) => latest.current?.collect?.(game, node),
+      interact: (game, node) => latest.current?.interact?.(game,node),
+      get interactions(){return latest.current?.interactions;},
+      get use(){return latest.current?.use;},
       contact: (game, contact) => latest.current?.contact?.(game, contact),
       win: game => latest.current?.win?.(game),
     });

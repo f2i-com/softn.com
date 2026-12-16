@@ -463,7 +463,14 @@ describe('Zero-React Rust/WASM Legacy v1 .ui Execution', () => {
       expect(createdAudios[0].volume).toBeCloseTo(0.5);
       ctrl.setVolume(0.5);
       expect(createdAudios[0].volume).toBeCloseTo(0.25);
+      expect(ctrl.setGain(r1.handle!, 0.3)).toEqual({ changed: true });
+      expect(createdAudios[0].volume).toBeCloseTo(0.15);
+      expect(ctrl.setGain(r1.handle!, Infinity)).toEqual({ changed: false });
+      expect(createdAudios[0].volume).toBeCloseTo(0.15);
+      ctrl.setGain(r1.handle!, 2);
+      expect(createdAudios[0].volume).toBeCloseTo(0.5);
       ctrl.stop(r1.handle);
+      expect(ctrl.setGain(r1.handle!, 1)).toEqual({ changed: false });
       expect(createdAudios[0].paused).toBe(true);
       ctrl.dispose();
 
@@ -487,6 +494,7 @@ describe('Zero-React Rust/WASM Legacy v1 .ui Execution', () => {
             function playBeep() {
               softn.audio.play('assets/sfx/beep.wav', { volume: 0.6 }, function(res) {
                 playedHandle = res && res.played ? res.handle : 'err';
+                softn.audio.setGain(playedHandle, 0.35);
               });
             }
             function onStreamReady(rate) {
@@ -512,7 +520,7 @@ describe('Zero-React Rust/WASM Legacy v1 .ui Execution', () => {
 
       expect(createdAudios.length).toBeGreaterThanOrEqual(1);
       expect(createdAudios[0].playCalls).toBe(1);
-      expect(createdAudios[0].volume).toBeCloseTo(0.6);
+      expect(createdAudios[0].volume).toBeCloseTo(0.35);
       expect(createdBufferSources).toBeGreaterThanOrEqual(1);
       expect(handle.shadowRoot.querySelector('#audio-status')?.textContent).toBe('snd-1:48000');
 

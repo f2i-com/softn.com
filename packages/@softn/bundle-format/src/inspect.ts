@@ -17,6 +17,8 @@
 
 import { isUnsafeEntryName, openBundleArchive } from './zip';
 import { inspectDeclaration, CAPABILITIES, STORAGE_POLICIES } from './capabilities';
+import { thumbnailMime } from './thumbnail';
+import { inspectAgent } from './agent';
 
 export interface BundleReportLine {
   level: 'error' | 'warn';
@@ -37,6 +39,8 @@ export interface BundleInspection {
   /** The Python packages `config.python.packages` asks the runtime for, e.g. `['torch']`. */
   pythonPackages: string[];
   iconDataUrl: string | null;
+  /** A bundled raster thumbnail approved for the directory card. */
+  thumbnailDataUrl?: string;
   /** Optional embedded container backend runtime (e.g. 'php', 'js', 'python', 'rust'). */
   backendRuntime?: string | null;
   /** Optional sibling ZIPP runtime extension declaration (e.g. 'zipp-dotnet', 'zipp-flash', 'zipp-android', 'zipp-ios', 'zipp-bi', 'zipp-office'). */
@@ -527,11 +531,13 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
   const decoder = new TextDecoder();
   const manifestBytes = resolved.get('manifest.json');
   let manifest: {
+    agent?: unknown;
     name?: unknown;
     version?: unknown;
     description?: unknown;
     main?: unknown;
     icon?: unknown;
+    thumbnail?: unknown;
     frontendRoot?: unknown;
     engine?: unknown;
     container?: unknown;
@@ -581,6 +587,9 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
     }
   }
 
+  // A future protocol version must never prevent ordinary launch.
+  const agentCheck = inspectAgent(manifest.agent);
+  if (agentCheck.reason) warn(agentCheck.reason);
   const appRuntimeCheck = readApplicationRuntime(manifest, resolved);
   for (const err of appRuntimeCheck.errors) error(err);
   for (const w of appRuntimeCheck.warnings) warn(w);
@@ -614,7 +623,7 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
   const fromRoot = (path: string): string | null => (frontendRoot !== '' ? `${frontendRoot}/${path.replace(/^\/+/, '')}` : null);
   if (!main && manifest.applicationRuntime === undefined) error('The manifest names no entry file (main).');
   else if (main && !resolved.has(main) && !resolved.has(fromRoot(main) ?? '')) error(`The manifest's entry file is not in the bundle: ${main}`);
-  if (!description) warn('No description: the card will say "No description yet".');
+  if (!description) warn('No description in the bundle. You can add one to the listing.');
 
   // Files the manifest promises must be there; the runtime resolves them by
   // these paths, and the directory checks the archive against them.
@@ -707,6 +716,19 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
     }
   }
 
+  let thumbnailDataUrl: string | undefined;
+  if (manifest.thumbnail !== undefined) {
+    const path = manifest.thumbnail;
+    if (typeof path !== 'string' || isUnsafeEntryName(path) || /[\\:?#\p{Cc}]/u.test(path)) {
+      error('manifest.thumbnail must be a relative path from the bundle root.');
+    } else {
+      const bytes = resolved.get(path);
+      const mime = bytes && thumbnailMime(bytes);
+      if (!bytes) error('manifest.thumbnail names a missing file.');
+      else if (!mime) error('Use a PNG, JPEG, GIF or WebP thumbnail up to 2 MiB, 8,192 pixels per side and 16 megapixels.');
+      else thumbnailDataUrl = 'data:' + mime + ';base64,' + toBase64(bytes);
+    }
+  }
   let iconDataUrl: string | null = null;
   const iconToDataUrl = (filePath: string, bytes: Uint8Array): string | null => {
     const ext = filePath.split('.').pop()?.toLowerCase();
@@ -729,7 +751,7 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
         if (iconDataUrl) break;
       }
     }
-    if (!iconDataUrl) warn('No icon: the card will show the first letter of the name.');
+    if (!thumbnailDataUrl && !iconDataUrl) warn('No icon in the bundle. Without a thumbnail the card uses the first letter of the name.');
   }
 
   const backendObj = manifest.backend && typeof manifest.backend === 'object' ? (manifest.backend as Record<string, unknown>) : null;
@@ -765,6 +787,7 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
     execution,
     pythonPackages,
     iconDataUrl,
+    ...(thumbnailDataUrl && { thumbnailDataUrl }),
     backendRuntime,
     applicationRuntime: appRuntimeCheck.runtime,
     manifestAuthor,

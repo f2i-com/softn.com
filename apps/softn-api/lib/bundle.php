@@ -89,7 +89,7 @@ final class Bundle
      * @return array{
      *   manifest: array<string, mixed>, name: string, version: string, description: string,
      *   capabilities: string[], storagePolicies: array<string, string>, execution: string, icon: array{0: string, 1: string}|null,
-     *   size: int, sha256: string, entries: int, keyLike?: array<string, string>
+     *   size: int, sha256: string, entries: int, keyLike?: array<string, string>, thumbnail?: array{0: string, 1: string}|null
      * }
      */
     public static function inspect(string $path, ?Secrets $secrets = null): array
@@ -366,6 +366,26 @@ final class Bundle
             $config = is_array($manifest['config'] ?? null) ? $manifest['config'] : [];
             if (($config['execution'] ?? null) === 'worker' || $isV2) $execution = 'worker';
 
+            // Only submissions (including Git) opt in. Re-indexing a folder
+            // must neither change its listing nor cache raw thumbnail bytes.
+            // The complete archive has already passed the credential scan.
+            $thumbnail = null;
+            if ($secrets !== null && array_key_exists('thumbnail', $manifest)) {
+                $pathInBundle = $manifest['thumbnail'];
+                if (!is_string($pathInBundle) || self::unsafeName($pathInBundle) || str_ends_with($pathInBundle, '/')
+                    || preg_match('/[:?#\p{Cc}]/u', $pathInBundle)) {
+                    throw new ApiError(400, 'manifest.thumbnail must be a relative path to a picture in the bundle.');
+                }
+                if (!isset($files[$pathInBundle])) throw new ApiError(400, 'The picture named in manifest.thumbnail is missing from the bundle.');
+                $entry = $files[$pathInBundle];
+                if ($entry['size'] > Limits::thumbnail()) throw new ApiError(413, 'The picture named in manifest.thumbnail exceeds the thumbnail byte limit.');
+                $bytes = (string) self::readEntry($handle, $entry, true);
+                $mime = Images::sniff($bytes);
+                if ($mime === null) throw new ApiError(400, 'The picture named in manifest.thumbnail must be a PNG, JPEG, WebP or GIF.');
+                Images::checkBudget(@getimagesizefromstring($bytes));
+                $thumbnail = [$bytes, $mime];
+            }
+
             $icon = null;
             $iconCandidates = [];
             $declaredIcon = is_string($manifest['icon'] ?? null) ? trim(str_replace('\\', '/', $manifest['icon']), '/') : '';
@@ -428,7 +448,7 @@ final class Bundle
             'entries' => $count,
             // For a bundle a person is publishing: what in it is shaped like an edit key, hashed, by file. Compared
             // with the keys the directory knows once the catalogue is open (Apps::refuseKeysOf).
-        ] + ($secrets !== null ? ['keyLike' => $secrets->keyLike()] : []);
+        ] + ($secrets !== null ? ['keyLike' => $secrets->keyLike(), 'thumbnail' => $thumbnail] : []);
     }
 
     /**

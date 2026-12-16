@@ -1,0 +1,8 @@
+.submission { display: grid; gap: 1.2rem; overflow-wrap: anywhere; }
+.submission .page-title, .submission p, .submission h2 { margin: 0; }
+.submission-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+.submission-bar [role=status] { flex: 1 1 12rem; color: var(--mint); }
+.submission-card { display: grid; gap: .8rem; padding: 1.25rem; background: var(--ink-2); border: 1px solid var(--line-soft); border-radius: 12px; }
+.submission-card img { max-width: 100%; max-height: 260px; object-fit: contain; border-radius: 8px; }
+.submission-card code { font-size: .85rem; }
+.submission .check { display: flex; gap: .6rem; align-items: baseline; }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, getApp, getCategories, isPublicServerHostingAllowed, publish, suggestCategory, type AppCard, type Category, type HostingMode, type Published } from '../../lib/api';
 import { rememberKey, savedKeys, type KeyStoreResult } from '../../lib/keyStore';
 import { copyText } from '../../lib/share';
@@ -14,6 +14,8 @@ import { BundleDrop } from './BundleDrop';
 import { KeyBackupDownload, KeyKeptNotice, PushWithGit } from './keys';
 import { YourApps } from './YourApps';
 import { AUTHOR_KEY, PrepublishReport, errorText, singleItem, useDroppedBundles, useSelection, useThumbnail, type CategoriesStatus } from './shared';
+
+const AgentSubmission = lazy(() => import('./AgentSubmission'));
 
 /**
  * One bundle of several dropped together, and what became of it. `info` is
@@ -127,10 +129,13 @@ export function NewAppPage({
   const [suggestAsSub, setSuggestAsSub] = useState(false);
   const [newCat, setNewCat] = useState({ name: '', emoji: '', description: '' });
   const [suggestError, setSuggestError] = useState<string | null>(null);
+  // The SPA can move between two /publish URLs without unmounting this
+  // form. A route change (including Back) must never restore an old grant.
+  const [agentRoute, setAgentRoute] = useState<Route>();
   const [showMore, setShowMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { thumb, take: takeThumb, clear: clearThumb } = useThumbnail(setError);
+  const { thumb, preparing, take: takeThumb, clear: clearThumb } = useThumbnail(setError);
   const [result, setResult] = useState<Published | null>(null);
   const [keyKept, setKeyKept] = useState<KeyStoreResult>('stored');
   const [copied, setCopied] = useState(false);
@@ -318,7 +323,7 @@ export function NewAppPage({
     // The file and the metadata the visitor has been looking at are one
     // item; only a fully inspected one is sent.
     const chosen = singleItem(selector.state());
-    if (!chosen || chosen.status !== 'ready' || busy) return;
+    if (!chosen || chosen.status !== 'ready' || busyRef.current || preparing) return;
     working(true);
     setError(null);
     try {
@@ -502,6 +507,13 @@ export function NewAppPage({
   const selectedCategory = categories.find((c) => c.id === category) ?? null;
   const selectedSubcategories = selectedCategory?.subcategories ?? [];
   const selectedSubcategory = selectedSubcategories.find((s) => s.slug === subcategory) ?? null;
+
+  if (agentRoute === route && !remixOf && !parentSlug) return (
+    <Suspense fallback={<main id="main" className="publish" role="status">Opening agent submission…</main>}>
+      <AgentSubmission selected={single?.status === 'ready' ? single.file : undefined} picture={thumb?.blob}
+        categories={categories} onExit={() => setAgentRoute(undefined)} />
+    </Suspense>
+  );
 
   if (batch) {
     const ready = batch.filter((b) => b.status === 'pending').length;
@@ -876,6 +888,22 @@ export function NewAppPage({
 
         <CategoriesNotice error={categoriesError} onRetry={onRetryCategories} what="so there is none to choose yet" />
 
+        {!parentSlug && !remixOf && typeof window !== 'undefined' && window.top === window && import.meta.env.VITE_SOFTN_AGENT !== '0' && (
+          <details className="publish-more" open={route.query.get('agent') === '1'}>
+            <summary className="publish-more-summary"><span className="publish-more-title">Submit with a browser agent</span></summary>
+            <div className="publish-more-body">
+              <p>Allow a WebMCP agent to propose one new public listing. You review the files and approve the upload.
+                The agent cannot edit existing apps or see your edit key.</p>
+              <p className="muted">{single ? 'The bundle selected below will be used.' : 'Select a bundle below or let the agent supply one.'}
+                {thumb ? ' Your selected thumbnail will be included.' : ' The agent can include a thumbnail.'}</p>
+              <button type="button" className="cta" disabled={busy || preparing || !categories.length ||
+                selection.mode === 'batch' || (!!single && single.status !== 'ready')}
+                onClick={event => { if (event.isTrusted && !document.hidden) setAgentRoute(route); }}>
+                Enable agent submission
+              </button>
+            </div>
+          </details>
+        )}
         <form className="publish-form" onSubmit={submit}>
           <BundleDrop item={single} onFiles={(files) => void takeFiles(files)} />
           {selection.mode === 'batch' && !isSettled(selection) && (
@@ -901,6 +929,8 @@ export function NewAppPage({
               <div className="publish-preview-thumb">
                 {thumb ? (
                   <img src={thumb.url} alt="" />
+                ) : info.thumbnailDataUrl ? (
+                  <img src={info.thumbnailDataUrl} alt="Bundled thumbnail" />
                 ) : info.iconDataUrl ? (
                   <img className="publish-preview-icon" src={info.iconDataUrl} alt="" />
                 ) : (
@@ -1098,7 +1128,7 @@ export function NewAppPage({
                 <input type="text" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="arcade, two-player, retro — up to eight, comma separated" />
               </label>
               <label className="field">
-                <span className="field-label">Custom screenshot (optional)</span>
+                <span className="field-label">Thumbnail image (optional)</span>
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/gif"
@@ -1109,7 +1139,7 @@ export function NewAppPage({
                   }}
                 />
                 <span className="muted" id="screenshot-hint">
-                  Leave blank and SoftN automatically captures a screenshot from your live app — or upload your own 16:10 image.
+                  Use a 16:10 image. A selected picture overrides the thumbnail bundled with your app.
                 </span>
                 {thumb && (
                   <span className="thumb-preview">
@@ -1139,7 +1169,7 @@ export function NewAppPage({
             <p className="muted">
               Published apps are public, downloaded to each visitor&rsquo;s browser, and always run locally inside the SoftN browser sandbox.
             </p>
-            <button type="submit" className="cta cta-primary" disabled={single?.status !== 'ready' || !category || busy}>
+            <button type="submit" className="cta cta-primary" disabled={single?.status !== 'ready' || !category || busy || preparing}>
               {busy ? 'Publishing…' : parentSlug ? 'Publish remix' : 'Publish'}
             </button>
           </div>

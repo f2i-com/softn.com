@@ -1200,7 +1200,7 @@ export class LocalBackendTransport implements BackendTransport {
           ? LOCAL_ENCODER.encode(req.body)
           : req.body;
 
-    return new Promise<BackendHttpResponse>((resolve, reject) => {
+    const response = await new Promise<BackendHttpResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this.pendingFetch.delete(reqId)) {
           reject(new Error(`Local backend request timed out after ${DEFAULT_LOCAL_FETCH_TIMEOUT_MS}ms`));
@@ -1226,6 +1226,13 @@ export class LocalBackendTransport implements BackendTransport {
         bodyBytes,
       });
     });
+    // The worker normally answers before exporting dirty databases. A local
+    // backend can explicitly wait for storage before a critical transition.
+    if (this.persistStorage && response.status >= 200 && response.status < 300 &&
+        response.headers.some(([name, value]) => name.toLowerCase() === 'x-softn-flush' && value === 'sqlite')) {
+      await this.flushAndAck();
+    }
+    return response;
   }
 
   private registerPendingRpc(

@@ -28,6 +28,9 @@ export function LensFields({project,change}:{
     </div>
     <label className="field"><input type="checkbox" checked={!!lens.antialias}
       onChange={e=>set({antialias:e.target.checked})}/>Edge smoothing</label>
+    <label className="field" title="Render at up to 150% per axis, within the post-processing pixel budget. Disabled in Performance mode.">
+      <input type="checkbox" checked={!!lens.supersample}
+        onChange={e=>set({supersample:e.target.checked})}/>Supersampling</label>
     <label className="field"><input type="checkbox" checked={!!lens.filmic}
       onChange={e=>set({filmic:e.target.checked})}/>Filmic highlights</label>
     <Slider label="Exposure" min={-6} max={6} step={.05} value={lens.exposure ?? 0} change={exposure=>set({exposure})}/>

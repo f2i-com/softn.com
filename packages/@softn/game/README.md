@@ -14,6 +14,38 @@ npm run dev:game
 
 Open [Game Studio on localhost](http://localhost:1425/game/). The combined `npm run dev` gateway also serves `/game/`. The first visit opens **Maple Shrine**. Select **Play**, then hold W to run through the gate and collect your first coin. Collect all five to win. Use WASD or the arrows to move, Space to jump and R to restart. Touch devices have on-screen controls. **Stop** returns to the original scene.
 
+## Agent simulation and manual play
+
+Ordinary `mountGame(canvas, project, hooks)` and React `GameCanvas` still run in real time. To opt in, open **Agent simulation** and enable simulation in exports. The player must also grant each scope. Use disposable local state only. A live backend or a remotely linked level makes this preview unavailable. The [Sinder project and replay](../../../examples/game-studio/sinder/) show the complete flow.
+
+For a local SDK test, run this ES module from the repository root after building the packages.
+
+```js
+import { createGameSession, replayGame } from '@softn/game'
+import project from './examples/game-studio/sinder/Sinder.game.json' with { type: 'json' }
+
+const session = createGameSession(project, {}, { mode: 'headless', clock: 'manual', seed: 42 })
+try {
+  await session.ready
+  const move = await session.advance(60, ['forward'])
+  if (move.state.nearby.some(n => n.id === 'sinder' && n.available)) {
+    await session.perform('game.interact', { target: 'sinder' })
+  }
+  const recording = session.recording()
+  console.log((await replayGame(session, recording)).objectives)
+} finally {
+  session.dispose()
+}
+```
+
+The two manual modes run the same `Game` and hooks. Supply `{mode: 'rendered', clock: 'manual', canvas}` to draw after each command or `{mode: 'rendered', clock: 'realtime', canvas}` to follow the display. The headless mode requires manual time. It uses CPU transforms, authored glTF bind bounds, physics, navigation and scripts, skipping renderer construction, model draw meshes, particle drawing, terrain tiles, visual post-processing and automatic input. Set `requires` in session options for known dependencies on `gpu-readback`, `unmanaged-dom` or missing `collision-data`. These fail headless startup with `UNSUPPORTED_FEATURE`. Use the sandboxed player for untrusted code. This SDK accepts trusted hook functions and treats source in a project as inert data.
+
+* Await `ready` for the initial script, physics and required scenery. An advance accepts 1–600 integer ticks at 60 Hz. Movement is camera-relative with `forward`, `backward`, `left` and `right`. `jump` fires once per command. The coordinate system is right-handed, Y up, in project units. Player rotation is XYZ Euler angles in radians.
+* Read `ticksApplied`, `cancelled` and `state` after every command. A transition, terminal pickup or restart can stop a batch early. Level travel delegates to the existing `LevelSession`. The old run stops at `loading` and the host mounts the next level. Observe its new run before issuing commands.
+* Use `session.pause()`, `session.resume()` or pass an `AbortSignal` as the third argument to `advance`. A batch yields every 30 ticks, releases input on every exit and runs no animation frames. A fresh `reset(seed)` constructs a new game. Pass a hook factory instead of an object to recreate script closures at reset. In Studio export `createHooks()` from the game script to supply the same factory.
+* Add `interaction: {radius: 1.5, objective: 'meet_sinder', message: 'Welcome!'}` to a scenery node. An optional `requires` names a prerequisite objective. Normal play uses **E** and the same availability check as `game.interact(targetId)`. For custom controllers implement `interactions(game)`, `use(game, targetId)` and `publicState(game)` to expose visible targets and a small, public JSON summary. Keep these reads pure. See the [Skybound controller](../../../examples/game-studio/skybound/src/game.ts).
+* Use `game.random()`, `game.after(seconds, callback)` and `game.temporary` for seeded choices, simulated timers and disposable data. A session's recording contains up to 1,024 commands and their SHA-256 public state hashes. It excludes run IDs and wall time from comparison. Supply a verified `projectDigest` and `runtimeBuild` for a packaged script. Set `replayable: false` for uncontrolled inputs, external time or remote data. Script analysis is advisory. Manual replay verifies the project, build and each command's resulting tick and hash. Use `onTick` for per-tick differential testing.
+
 ## Explore the workspace
 
 Open **Project menu → Browse examples** or press **Ctrl+K** (**⌘K** on Mac) from the scene. Search by name or feature. Try `cloth` for a soft body or `XDB` for a game that saves scores. Opening an example replaces the current scene. **Undo** restores your previous project.
@@ -54,6 +86,21 @@ export async function win(game) {
 The SDK exports `createGameBackend('ts')` for `project.backend`. Game Studio packages the handler at `backend/index.ts` or `backend/index.js`, the SQL seed and the persistent `game.db` declaration. The player's first run creates its own database. Test scores are excluded. Linked levels use the home game's API and storage.
 
 Local games store results per installation. A shared public leaderboard needs a hosted backend with authenticated players and server-side scoring. Downloadable games contain the backend source and seed, so keep secrets and private data out of them. The frontend accesses the API through ZIPP and cannot fetch the private handler or seed as assets.
+
+For a checkpoint before travel, return `{ status: 200, headers: { 'X-SoftN-Flush': 'sqlite' }, json: { record } }` from the local backend after committing the transaction. The web container's persistent local transport waits for SQLite storage acknowledgement before resolving that successful response. Handle both a rejected fetch and a non-OK response before reporting success. A storage failure can leave the new revision in memory, so re-read before retrying. Normal responses keep asynchronous persistence. Ephemeral hosts, older players and remote servers provide no such storage guarantee. This option grants the frontend no database access.
+
+## Play local sounds
+
+Store short clips in `project.sounds`, a map of up to 64 stable IDs to base64 audio data URLs (WAV, MPEG, Ogg, MP4 or WebM, 2 MiB total encoded text). Start each ID with a letter, then use letters, digits, underscores or hyphens up to 64 characters. Check format support on your target browser. The clips travel with the editable JSON, Play and linked exports. In a ZIPP hook:
+
+```js
+const audio = globalThis.softn.audio
+audio.play(game.project.sounds.harbour, { loop: true, volume: 0.4 }).then(({ handle }) => {
+  if (handle) audio.setGain?.(handle, 0.2)
+})
+```
+
+Use `setGain(handle, value)` for one active sound and `setVolume(value)` for the master. Each clamps to 0–1. Older players can omit `setGain`. Blocked loops wait for the first key or pointer gesture. Call `audio.stop(handle)` to silence a loop without waiting for page teardown.
 
 ## Play two linked levels
 
@@ -209,6 +256,8 @@ game.focusOn('Tug')
 
 `game.setLens({ exposure: 0.5 })` changes the running scene. Pass `null` to bypass the effects. Restart restores the saved lens. Exposure is in stops and aperture sets a maximum blur radius of 0–24 pixels at 1080p. Blur and edge smoothing operate on the same linear colour and depth buffers as bloom. Depth comes from the visible surface, so transparent objects and occluded detail can blur differently from a path-traced render. On a GPU reservation failure, rendering falls back to the direct view.
 
+**Supersampling** in the lens panel renders the scene at up to 1.5 times the canvas resolution per axis. The linear colour pass resolves fine details like cables and foliage back to the original size. Set `project.lens.supersample = true` to opt in. Edge smoothing works independently. WebGPU and WebGL 2 keep the existing 3,072 pixel side and 2,097,152 total pixel limits, so large canvases see little or no increase. Performance mode and automatic performance downgrades bypass supersampling. On smaller screens this can cost up to 2.25 times as many shaded pixels. Compare frame times with F3 before enabling it.
+
 ### Volumetric fog and screen reflections
 
 Try [Lantern Vale](../../../examples/game-studio/Lantern-Vale.ts). Under **Scene settings → Lens and colour**, increase **Mist density** to scatter light along each camera ray. Set **Layer height** and **Height falloff** to keep mist near the ground. Zero falloff fills the volume uniformly. **Mist distance** limits integration in world units. **Scattering** controls the first three visible, active point or spot lights. The pass uses 16 steps and does not sample shadow maps.
@@ -228,6 +277,8 @@ game.setLens({
 Choose **Project menu → Load Mirror Lake → Play**. Use WASD or arrows to sail through the three turquoise stars. In the editor select **Lake → Material** and compare **Reflection**, **Clarity** and **Strength**. These control the reflected image, how much of the scene shows through, and ripple distortion. The [scene source](../../../examples/game-studio/Mirror-Lake.ts) shows the complete setup.
 
 In **Scene settings → Environment**, try Alpine, Studio, Night or Sunset. **Show sky** switches the background independently of the light on objects. **Sky rotation** moves the light around the scene. **Occlusion** adds screen-space contact shadows based on the depth buffer. It can miss offscreen geometry. Start low and compare corners, feet and props.
+
+WebGPU and WebGL 2 fade contact shadows as the projected **Occlusion radius** shrinks from six to three pixels in the scene texture. This prevents depth rounding from producing dark speckles on distant surfaces. The radius depends on the camera projection and render resolution. An orthographic camera keeps the same projected radius at every distance.
 
 **Import HDR sky** reads a 2∶1 Radiance `.hdr` panorama up to 8192 × 4096 and 32 MB, with standard `-Y +X` orientation. Studio resamples in linear light to 512 × 256 RGBE. Keep the original for higher resolution. A playable export places the panorama in `environment.rgbe` for the ZIPP renderer. The editable project embeds the image. Presets are procedural. No environment downloads are needed.
 
@@ -652,6 +703,8 @@ The worker also keeps up to 48 generated shader modules per device, with a total
 
 ## Checking frame time
 
+An exported Studio script may define `export function frameTiming(frame)` for individual samples in Play and SoftN Web. Intervals are in milliseconds. F3 toggles the built-in overlay independently of the script callback. Omit the hook in a release that does not collect timings.
+
 Press **F3** in Play or a freshly exported game to show or hide frame statistics. Each sample covers at least half a second. **p95** is the frame interval that 95% of updates meet or beat. **Peak** is the longest interval in that sample. **Over 25 ms** counts how many intervals exceeded 1.5 frames at a 60 Hz target. **Busiest tick** shows the largest sum of Update and Submit in that window, with its two components. The interval ends when a tick starts, so the longest interval and the busiest CPU tick can occur at different times. Resuming from a Studio pause or restarting the game excludes the gap from both game time and the measurements. **Update** includes scripts and simulation, including the **Physics** figure. **Submit** measures CPU time preparing and issuing draw commands. On the next line, **Cull** shows CPU visibility checks, **Draw list** includes level of detail and batching, and **Renderer** covers the renderer call, including ZIPP synchronisation. The SDK exposes these portions as `drawTiming.cull`, `drawTiming.list` and `drawTiming.renderer` on each frame timing sample. Restoring temporary draw state and rounding can cause small differences from the total. GPU rendering, presentation and scheduling can add time to the frame. In JavaScript or React, use the optional `frameTiming` game hook for individual samples in milliseconds. **Reused** counts updates for which the ZIPP renderer could keep the existing image on screen. FPS counts game updates including those frames.
 
 **Scene settings → Environment → Play resolution** defaults to Automatic. Four consecutive slow frames or sustained uneven frame times reduce the drawing-buffer dimensions to 75% or 50%. Recovery tolerates occasional jitter. If a higher resolution immediately slows the game again, the player waits longer before retrying. Resuming play or restarting clears old timing samples. The camera framing, HTML controls and editor viewport keep their size. When the canvas itself changes size, the player preserves a scripted camera’s pose, field of view and zoom. Orthographic views keep their vertical span and horizontal centre. An untouched default camera still backs up in portrait mode. Choose Full, 75% or 50% to lock the scale, or set `project.renderScale` between 0.5 and 1.
@@ -949,6 +1002,10 @@ In **Logic**, try a sprint graph or load an existing graph. Click the breakpoint
 
 ## Script a game
 
+For a custom controller set `game.manualPlayer = true` in `start`. This leaves the Player object and key sampling available and suppresses automatic movement, facing, height correction and jump. Physics bodies still simulate. Use a Player without a rigid body when setting its transform directly.
+
+Set `game.paused = true` for a menu. Simulation time, motion, weather and physics stop advancing. The update hook still runs with delta zero so it can read keys and resume. Call `game.clearInput()` when changing modes. Restart clears both flags before calling `start`.
+
 The Script tab accepts an ES module. Each exported hook is optional. A selected object's stable ID appears at the bottom of the Script view. Object names can change independently.
 
 ```js
@@ -1024,6 +1081,15 @@ In **Scene settings → Environment**, enable **Share primitive geometry** or se
 For a custom editor, `new GameScene(project, render)` creates a Three.js graph and calls `render` when a model loads. Call `sync(nextProject)` with immutable updates and `updateEffects(seconds)` on animation frames. For headless gameplay, use `new Game(project, hooks)`, call `restart()`, advance with `step(seconds)` and end with `dispose()`. Construct another Game when the set of roles changes. For modeling, combine `primitiveMesh`, `extrudeFace`, `insetFace`, `moveFace`, `moveVertex` and `meshGeometry`. Polygon indices are zero-based in the SDK.
 
 An editor or browser application can load an embedded glTF with `const model = await inspectModel(source)`, then add `makeNode('gltf', 'hero', { model, animation: createAnimation(model) })`. Use `createTerrain`, `sculptTerrain`, `sampleTerrainHeight` and `createShader` for procedural scenes. In a custom ZIPP build use `const { scene, assets } = archiveScene(project)` at build time. Include the returned asset path and text pairs alongside `scene.json`, pass that scene to the SDK, keep `three` external and set the esbuild define `__SOFTN_GAME_GUEST__` to `'true'`. This keeps the glTF loader, texture decoding and skinning in the worker renderer.
+
+## Constrained editor viewports
+
+A host that has negotiated a WebGL 2 context for a specific canvas can pass
+`createRenderer(canvas, false, { context, pixelRatio: 1 })`. Game Studio uses
+this on touch devices. With no working context the editor can still show
+object positions on a 2D map and run an opted-in agent simulation. See
+[mobile recovery](../../../apps/softn-game/README.md#if-a-phone-cannot-start-3d).
+The headless session never calls this renderer factory.
 
 ## Execution boundary
 

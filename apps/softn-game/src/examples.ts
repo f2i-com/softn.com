@@ -21,9 +21,21 @@ async function linkedTrail() {
   return { ...wildlightTrail(), levels: [embeddedLevel('ridge', bundleGame(wildlightRidge()))] };
 }
 
+const islands = import.meta.glob<string>('../../../examples/game-studio/skybound/projects/*.game.json',
+  { query: '?raw', import: 'default' });
+async function island(name: 'Driftwood' | 'Bellspire') {
+  const read = islands['../../../examples/game-studio/skybound/projects/' + name + '.game.json'];
+  if (!read) throw new Error('Missing Skybound project ' + name);
+  return validateProject(JSON.parse(await read()));
+}
+
 export const examples = [
   example('Maple Shrine', 'Gameplay', 'Player controls and collectibles',
     async () => createGrove()),
+  example('Skybound', 'Gameplay', 'Repair an airship and restore the beacon with Sinder',
+    () => island('Driftwood')),
+  example('Bellspire', 'Worlds', 'Skybound’s second island and bell chamber puzzle',
+    () => island('Bellspire')),
   example('Amber Run', 'Gameplay', 'Timed run with a saved XDB score',
     async () => (await import('../../../examples/game-studio/Amber-Run')).amberRun()),
   example('Wildlight Trail', 'Worlds', 'Linked levels and player progress',
@@ -79,6 +91,8 @@ export const examples = [
 // Let players search by what they remember doing as well as SDK terminology.
 const topics: Record<string, string> = {
   'Maple Shrine': 'fox coins jumping',
+  'Skybound': 'adventure driftwood quay cat companion linked levels saves xdb sqlite music airship flight',
+  'Bellspire': 'adventure bells dungeon linked level lighthouse',
   'Amber Run': 'fox coins time trial leaderboard sqlite backend',
   'Manta School': 'mantra swimming reef ocean underwater coral animated characters distance skeletal lod',
   'Snowcap Sprint': 'fox gates snow mountains slalom',

@@ -25,6 +25,7 @@ export * from './validation';
 export * from './builder';
 export * from './handoff';
 export * from './capabilities';
+export * from './agent';
 export * from './url';
 // sha256Hex comes through ./handoff.
 export { randomUUID } from './crypto';

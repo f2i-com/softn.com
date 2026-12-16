@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import { keepShadowRoots, textIn } from '../helpers/container';
 
-test('the landing page loops silent game footage without starting three games', async ({ page, request }) => {
+test('the landing page loops silent game footage without starting the games', async ({ page, request }) => {
   const fetched: string[] = [];
   page.on('request', req => {
     const path = new URL(req.url()).pathname;
@@ -13,7 +13,7 @@ test('the landing page loops silent game footage without starting three games', 
   await page.locator('#top').getByRole('link', { name: /3D games/ }).click();
   await expect(page.locator('#games')).toBeInViewport();
   const cards = page.locator('#games article');
-  await expect(cards).toHaveCount(3);
+  await expect(cards).toHaveCount(4);
   for (const card of await cards.all()) {
     const name = await card.getByRole('heading').innerText();
     const bundle = (await card.getByRole('link', { name: 'Download ' + name }).getAttribute('href'))!;
@@ -30,8 +30,14 @@ test('the landing page loops silent game footage without starting three games', 
       expect(url.searchParams.get('open')).toBe(bundle);
     }
   }
+  const source = await page.getByRole('link', { name: 'Download Project', exact: true }).getAttribute('href');
+  expect(source).toBe('/examples/Skybound-Source.zip');
+  const projects = unzipSync(await (await request.get(source!)).body());
+  expect(projects['skybound/projects/Driftwood.game.json']).toBeDefined();
+  expect(projects['skybound/projects/Bellspire.game.json']).toBeDefined();
+  expect(Object.keys(projects).some(name => name.endsWith('.db'))).toBe(false);
   const clips = cards.locator('video');
-  await expect(clips).toHaveCount(3);
+  await expect(clips).toHaveCount(4);
   await expect.poll(() => clips.evaluateAll(items => items.every(el => {
     const video = el as HTMLVideoElement;
     return video.muted && video.loop && !video.paused && video.currentTime > 0;
@@ -40,7 +46,7 @@ test('the landing page loops silent game footage without starting three games', 
   await expect.poll(() => clips.evaluateAll(items => items.every(el => (el as HTMLVideoElement).paused))).toBe(true);
   await page.getByRole('button', { name: 'Resume previews' }).click();
   await expect.poll(() => clips.first().evaluate(el => (el as HTMLVideoElement).paused)).toBe(false);
-  expect(fetched.filter(path => /Maple-Shrine|Amber-Run|Manta-School/.test(path))).toEqual([]);
+  expect(fetched.filter(path => /Maple-Shrine|Amber-Run|Manta-School|Skybound/.test(path))).toEqual([]);
 });
 
 test('reduced motion leaves demos idle until requested', async ({ page }) => {

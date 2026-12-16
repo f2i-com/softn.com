@@ -58,6 +58,41 @@ function NameField({ value, change, maxLength = 80 }: { value: string; change: (
     onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} onBlur={() => setEmpty(false)} />;
 }
 
+function InteractionFields({ node, project, patch }: Pick<InspectorProps, 'project'|'patch'> & {node: GameNode}) {
+  const action = node.interaction;
+  const objectives = new Set(project.nodes.flatMap(n => n.interaction && n !== node ? [n.interaction.objective] : []));
+  if (action?.requires) objectives.add(action.requires);
+  function field(key: 'message'|'objective', title: string) {
+    if (!action) return;
+    return <label className="field"><span>{title}</span>
+      <input type="text" key={action[key]} maxLength={80} defaultValue={action[key]}
+        onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+        onBlur={e => {
+          const value = e.target.value.trim();
+          if (value !== action[key] && !patch({ interaction: { ...action, [key]: value } })) e.target.value = action[key];
+        }}/>
+    </label>;
+  }
+  return <>
+    <label className="field"><span>Interaction</span><input type="checkbox" checked={!!action}
+      onChange={e => patch({ interaction: e.target.checked ?
+        { radius: 1.5, objective: ('meet_' + node.id).slice(0,80), message: 'Hello!' } : undefined })}/></label>
+    {action && <>
+      {field('objective','Objective ID')}
+      {field('message','Message')}
+      <label className="field"><span>Requires</span>
+        <select value={action.requires ?? ''} onChange={e=>patch({interaction:{...action,requires:e.target.value || undefined}})}>
+          <option value="">None</option>
+          {[...objectives].sort().map(id=><option key={id}>{id}</option>)}
+        </select>
+      </label>
+      <Slider label="Interaction radius" value={action.radius} min={0.01} max={50}
+        change={radius=>patch({interaction:{...action,radius}},'interaction-radius')}/>
+      <p>Press E in range to complete this objective once. Agents use the same interaction with target <code>{node.id}</code>.</p>
+    </>}
+  </>;
+}
+
 function MeshFields({ node, nodes, face, setFace, patch, fail }: {
   nodes: GameNode[];
   node: GameNode; face: number; setFace: InspectorProps['setFace'];
@@ -178,7 +213,7 @@ export function Inspector(props: InspectorProps) {
       </Section>}
       {!node.terrain && <Section title="Gameplay" icon={<Gamepad2/>}>
         <label className="field"><span>Role</span>
-          <select value={node.role} disabled={!!node.softBody} onChange={e => patch({ role: e.target.value as Role })}>
+          <select value={node.role} disabled={!!node.softBody || !!node.interaction} onChange={e => patch({ role: e.target.value as Role })}>
             {roles.map(r => <option key={r} value={r}>{r[0].toUpperCase() + r.slice(1)}</option>)}
           </select>
         </label>
@@ -189,6 +224,7 @@ export function Inspector(props: InspectorProps) {
           <label className="field"><span>Keep full detail</span><input type="checkbox" checked={!!node.fixedDetail}
             onChange={e=>patch({fixedDetail:e.target.checked})}/></label>}
         {node.role === 'player' && speed}
+        {node.role === 'scenery' && <InteractionFields node={node} project={project} patch={patch}/>}
         <p>{{
           player: 'Move with WASD or the arrow keys. Press Space to jump.',
           pickup: 'Touch to collect. Collect every pickup to win.',

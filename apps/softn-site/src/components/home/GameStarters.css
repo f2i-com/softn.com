@@ -69,6 +69,13 @@
   text-decoration: underline; text-underline-offset: .23rem;
 }
 .game-links a:hover { color: var(--paper); }
+.game-feature .game-info h3 { font-size: clamp(1.6rem, 2.3vw, 2rem); }
+@media (min-width: 941px) {
+  .game-examples .game-feature { grid-column: 1 / -1; display: grid; grid-template-columns: 52% 1fr; }
+  .game-feature .game-info { align-self: center; padding: clamp(1.5rem, 3vw, 2.75rem); }
+  .game-feature .game-poster { border-radius: 15px 0 0 15px; }
+  .game-feature .game-poster img { height: 100%; }
+}
 @media (max-width: 940px) {
   .game-examples { grid-template-columns: 1fr; }
   .game-examples article { display: grid; grid-template-columns: 42% 1fr; }

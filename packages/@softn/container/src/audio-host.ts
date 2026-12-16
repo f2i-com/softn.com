@@ -2,7 +2,7 @@
  * Sandboxed Host Audio & Gapless Web Audio PCM Stream Engine.
  *
  * Implements:
- * 1. `softn.audio.*` (`play`, `stop`, `stopAll`, `setVolume`, `whenEnded`) with:
+ * 1. `softn.audio.*` (`play`, `stop`, `stopAll`, `setVolume`, `setGain`, `whenEnded`) with:
  *    - Zero-network VFS blob URL resolution for bundled `.wav` / `.mp3` / `.ogg` / `.m4a` assets
  *    - Strictly allowlisted `data:audio/*` support for synthesized WAV/audio data URLs
  *    - Egress-checked remote audio (requires `net` + `allowed_hosts`, never targets embedding host)
@@ -439,6 +439,15 @@ export class HostAudioController {
       this.applyStreamGain(st);
     }
     return { volume: this.masterVolume };
+  }
+
+  /** Update one sound without interrupting playback or changing the master mix. */
+  setGain(handle: string, value: unknown): { changed: boolean } {
+    const sound = this.playing.get(handle);
+    if (!sound || typeof value !== 'number' || !Number.isFinite(value)) return { changed: false };
+    sound.volume = Math.max(0, Math.min(1, value));
+    sound.el.volume = sound.volume * this.masterVolume;
+    return { changed: true };
   }
 
   whenEnded(handle: string): Promise<AudioEndOutcome> {

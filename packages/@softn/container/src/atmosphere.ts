@@ -44,6 +44,11 @@ export function atmosphereUniforms(T:Three) {
   return {uniforms,update};
 }
 
+// Below a few pixels, the minimum sampling footprint and rounded depth
+// differences can darken a flat surface. Both shading languages accept the
+// same expression. Evaluate it before clamping either pass's sample radius.
+export const occlusionFade='smoothstep(3.,6.,projectedRadius)';
+
 export const atmosphereShader=`
 uniform mat4 toClip,toWorld;
 uniform vec4 sheen,haze,emitter[3],radiance[3],cone[3];
@@ -62,7 +67,10 @@ vec3 surfaceNormal(vec2 uv,vec3 p) {
 float visibility(vec2 uv,vec3 p,vec3 n) {
   vec2 px=1./vec2(textureSize(depths,0));
   float projected=.5*toClip[1][1]/max(.001,toClip[3][3]-p.z*toClip[2][3]);
-  float radius=clamp(reach*projected/px.y,3.,90.);
+  float projectedRadius=reach*projected/px.y;
+  float fade=${occlusionFade};
+  if(fade<=0.)return 1.;
+  float radius=clamp(projectedRadius,3.,90.);
   vec2 dir=vec2(.7071,.7071);
   float sum=0.,weight=0.;
   int samples=fastEffects ? 10 : 20;
@@ -77,7 +85,7 @@ float visibility(vec2 uv,vec3 p,vec3 n) {
     sum+=facing*(1.-smoothstep(.08,1.,dist/reach));
     weight+=1.;
   }
-  return clamp(1.-sum*occlusion*3.4/max(1.,weight),.25,1.);
+  return mix(1.,clamp(1.-sum*occlusion*3.4/max(1.,weight),.25,1.),fade);
 }
 
 vec2 projectPoint(vec3 p) {

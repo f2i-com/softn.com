@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { expect, it, vi } from 'vitest';
 import { SceneColorPass } from '../src/scene-color';
+import { lensScale,validLens } from '../src/lens';
 
 function setup(allow = true) {
   const reserve = vi.fn((bytes:number) => allow || !bytes);
@@ -72,6 +73,23 @@ it('uses the existing depth pass and updates the first three visible scattering 
   expect(u.sourceCount.value).toBe(0);
   expect(u.haze.value.x).toBe(0);
   expect(u.sheen.value.x).toBe(0);
+});
+
+it('resolves supersampling only on request and keeps both post-processing caps', () => {
+  const {scene,size,draw,reserve}=setup();
+  const lens={supersample:true};
+  expect(validLens(lens)).toBe(true);
+  expect(validLens({supersample:1})).toBe(false);
+  expect(lensScale(1280,720,{},false)).toBe(1);
+  expect(lensScale(4096,384,lens,false)).toBe(.75);
+  expect(lensScale(4096,2048,lens,false)).toBe(.5);
+  size.set(1280,720);
+  scene.userData.softnLens=lens;
+  draw();
+  expect(reserve).toHaveBeenCalledWith(1920*1080*16);
+  scene.userData.softnFast=true;
+  draw();
+  expect(reserve).toHaveBeenCalledWith(1280*720*16);
 });
 
 it('draws directly if the worker cannot reserve memory', () => {

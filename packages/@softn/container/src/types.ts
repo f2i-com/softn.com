@@ -908,8 +908,12 @@ export interface SoftNContainerOptions {
 
 /** Messages posted from Host (`<softn-app>`) to Worker (`container-worker.js`). */
 export type HostToWorkerMsg =
+  | { type: 'agent-command'; seq: number; operation: 'perform' | 'advance' | 'reset'; command: import('@softn/bundle-format/agent').AgentCommand }
+  | { type: 'agent-cancel'; seq: number }
   | {
       type: 'init';
+      /** Issued only by a dedicated, disposable host mount. Never inferred by the worker. */
+      agent?: { mode: 'headless' | 'app'; digest: string; seed?: number; run: number };
       appId: string;
       /** Host-selected identity for the renderer, never supplied by the archive. */
       modelCacheScope?: string;
@@ -1003,6 +1007,7 @@ export type HostToWorkerMsg =
 
 /** Messages posted from Worker (`container-worker.js`) to Host (`<softn-app>`). */
 export type WorkerToHostMsg =
+  | { type: 'agent-report'; json: string }
   | { type: 'ready' }
   | { type: 'ops'; ops: ShellOp[]; turnId?: number; eventBits?: number; wantsRaf?: boolean; rafReply?: boolean }
   /** Zero-copy GPU WebGL/WebGL2 frame rendered on an OffscreenCanvas in the container Worker. */

@@ -195,8 +195,8 @@ export class LogicDebugger {
 
 /** Interpret data only. Each event follows one path per entry in document order.
  * Movement is per second on update paths, and a single step on other paths. */
-export function createGraphHooks(graph?: GameGraph, debug?: LogicDebugger): GameHooks {
-  if (graph === undefined) return {};
+export function createGraphHooks(graph?: GameGraph, debug?: LogicDebugger): GameHooks & {clearKeys():void} {
+  if (graph === undefined) return {clearKeys(){}};
   validateGraph(graph);
   const nodes = new Map(graph.nodes.map(n => [n.id, n]));
   const events = graph.nodes.filter(n => isEvent(n.kind));
@@ -302,6 +302,7 @@ export function createGraphHooks(graph?: GameGraph, debug?: LogicDebugger): Game
     }
   }
   return {
+    clearKeys(){down.clear();},
     start(game) {
       down.clear();
       for (const node of events) if (node.kind === 'start') run(game, node);

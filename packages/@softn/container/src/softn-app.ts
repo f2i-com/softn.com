@@ -9,6 +9,7 @@
  *   on-demand `<softn-*>` Custom Elements, and multi-page HTML navigation!
  */
 
+import { agentChannels } from './agent-channel';
 import { inspectDeclaration, type Capability } from '@softn/bundle-format/capabilities';
 import { MAX_ZIP_INPUT_BYTES, openBundleArchive, sha256Hex, validateBundleBytes } from '@softn/bundle-format';
 import { base64ToBytes, bytesToBase64, ContainerArchive, VIRTUAL_ORIGIN } from './archive';
@@ -944,6 +945,15 @@ export async function mountSoftNContainer(
   }
   const rawSource = await loadArchiveSource(options.source, externalMountSignal);
   let archive = await ContainerArchive.open(rawSource, undefined, options.precomputedDigest);
+  const agent = agentChannels.get(options);
+  if (agent) {
+    try {
+      agent.open(archive.manifest, archive.digest);
+    } catch (error) {
+      archive.dispose();
+      throw error;
+    }
+  }
   let compiledLegacyManifest: ContainerManifest | null = null;
   emitStatus({
     phase: 'opening',
@@ -2078,6 +2088,7 @@ export async function mountSoftNContainer(
   let frameOwed = false;
 
   const scheduleNextRaf = () => {
+    if (agent?.mode === 'headless') return;
     if (paused) {
       frameOwed = true;
       return;
@@ -2825,6 +2836,8 @@ export async function mountSoftNContainer(
   let navSeq = 0;
 
   const navigateTo = async (rawTarget: string, pushHistory = true, fromRoot = false): Promise<void> => {
+    // Agent sessions can change levels only through the validated Studio router.
+    if (agent) return;
     const seq = ++navSeq;
     const base = fromRoot
       ? `${VIRTUAL_ORIGIN}/`
@@ -2958,6 +2971,7 @@ export async function mountSoftNContainer(
      * start this page of it again. Once, however many ways the stop is heard of.
      */
     const showStopped = (reason: string) => {
+      if (agent) { agent.stop(); return; }
       // The session is over: what it held across tabs is let go of (once what it wrote is
       // kept), and what comes for it goes nowhere. (A stopped app kept its databases held, and
       // the same app in every other tab waited for them for good.)
@@ -3137,7 +3151,7 @@ export async function mountSoftNContainer(
       else docRootEl.style.removeProperty('--softn-vh');
     };
     syncViewportCssVars();
-    if (typeof ResizeObserver === 'function') {
+    if (agent?.mode !== 'headless' && typeof ResizeObserver === 'function') {
       viewportResizeObserver = new ResizeObserver(syncViewportCssVars);
       viewportResizeObserver.observe(boxEl);
     }
@@ -3176,6 +3190,7 @@ export async function mountSoftNContainer(
       canvasId: number,
       ops: ThreeSceneOp[]
     ) => {
+      if (agent?.mode === 'headless') return;
       let host = threeHost;
       if (!host) {
         if (!threeHostPromise) {
@@ -3750,6 +3765,12 @@ export async function mountSoftNContainer(
           return;
         }
         switch (msg.type) {
+          case 'agent-report':
+            if (agent && currentTransport) agent.report(msg.json, (command) => {
+              if (!currentTransport || disposed || !owns() || currentPatcher !== patcher) throw new Error('REVOKED');
+              currentTransport.post(command);
+            });
+            break;
           case 'ready':
             clearInitWatchdog();
             if (!settledReady) {
@@ -3855,7 +3876,7 @@ export async function mountSoftNContainer(
             break;
 
           case 'audio-stream':
-            if (!currentTransport) break;
+            if (agent || !currentTransport) break;
             if (msg.cmd === 'push') {
               audioHost.pushStream(msg.streamId, msg.payload as AudioStreamBlock);
             } else if (msg.cmd === 'update') {
@@ -4027,6 +4048,11 @@ export async function mountSoftNContainer(
             break;
 
           case 'host-request': {
+            // No ambient backend, credentials, device, database or host effects.
+            if (agent && !(msg.kind === 'apps.op' && msg.payload?.op === 'studio_level' && agent.mode === 'headless')) {
+              currentTransport?.post({ type: 'host-reply', requestId: msg.requestId, ok: false, error: 'DENIED' });
+              break;
+            }
             if (msg.kind === 'backend.call') {
               void replyToRequest(msg);
               break;
@@ -5094,6 +5120,7 @@ export async function mountSoftNContainer(
                 if (op === 'stop') return audioHost.stop(typeof msg.payload?.handle === 'string' ? msg.payload.handle : undefined);
                 if (op === 'stopAll') return audioHost.stopAll();
                 if (op === 'setVolume') return audioHost.setVolume(msg.payload?.volume);
+                if (op === 'setGain') return audioHost.setGain(String(msg.payload?.handle ?? ''), msg.payload?.volume);
                 if (op === 'whenEnded') return audioHost.whenEnded(String(msg.payload?.handle ?? ''));
                 return { played: false, reason: `Unknown audio op: ${op}` };
               })().then(
@@ -5117,6 +5144,7 @@ export async function mountSoftNContainer(
           }
 
           case 'error': {
+            if (agent && msg.fatal) agent.stop();
             const loc = msg.file
               ? `${msg.file}${msg.line !== undefined ? `:${msg.line}` : ''}${msg.column !== undefined ? `:${msg.column}` : ''}`
               : '';
@@ -5295,6 +5323,7 @@ export async function mountSoftNContainer(
             : Object.assign(Object.create(null) as Record<string, string>, liveSession.localStorage);
         const initMsg: HostToWorkerMsg = {
           type: 'init',
+          ...(agent ? { agent: { mode: agent.mode, digest: agent.digest, seed: agent.seed, run: agent.nextRun() } } : {}),
           appId,
           modelCacheScope: nested || options.modelCacheScope === false ? undefined
             : options.modelCacheScope ? 'preview:' + options.modelCacheScope
@@ -5320,7 +5349,7 @@ export async function mountSoftNContainer(
           initialIdb,
           idbApart: idbBacking?.kind === 'indexeddb',
           ...(backendRouting ? { backendRouting } : {}),
-          hasSqlite: !archive.manifest.backend && !options.backendTransport && !options.backendUrl,
+          hasSqlite: !agent && !archive.manifest.backend && !options.backendTransport && !options.backendUrl,
           hasSqliteWorkspace: grantedCaps.has('sqlite-workspace'),
           hasDirectoryStorage: Boolean(options.hasDirectoryStorage),
           hasHostNetFetch: Boolean(options.netFetchHandler),
@@ -5346,7 +5375,7 @@ export async function mountSoftNContainer(
             },
           };
           clearInitWatchdog();
-          const initTimeoutMs = Math.max(limits.turnTimeoutMs * 2, 15_000);
+          const initTimeoutMs = agent ? 30000 : Math.max(limits.turnTimeoutMs * 2, 15_000);
           initWatchdog = setTimeout(() => {
             initWatchdog = null;
             if (settledReady || disposed || !owns() || currentPatcher !== patcher) return;

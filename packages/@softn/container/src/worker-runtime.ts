@@ -279,7 +279,7 @@ const BUILTIN_MODULES = [
   'softn:notifications',
 ];
 
-const ALLOWED_AUDIO_OPS = new Set(['play', 'stop', 'stopAll', 'setVolume', 'whenEnded']);
+const ALLOWED_AUDIO_OPS = new Set(['play', 'stop', 'stopAll', 'setVolume', 'setGain', 'whenEnded']);
 const MAX_AUDIO_STREAM_PAYLOAD_CHARS = 3 * 1024 * 1024;
 const MAX_PENDING_HOST_REQS = 256;
 
@@ -914,6 +914,10 @@ export class ContainerWorkerSession {
       case 'init':
         await this.handleInit(msg);
         break;
+      case 'agent-command':
+      case 'agent-cancel':
+        if (this.agentMode) this.queueTurn(() => this.toApp('__softnContainerAgent', [JSON.stringify(msg)]), null);
+        break;
       case 'event':
         this.queueTurn(() => this.handleEvent(msg.turnId, msg.nodeId, msg.eventType, msg.props, msg.syncChanges), this.pictureLoading(msg.eventType, msg.nodeId, msg.props));
         break;
@@ -1012,10 +1016,15 @@ export class ContainerWorkerSession {
     }
   }
 
+  private agentMode?: 'app' | 'headless';
+  private agentReports = 0;
+  private agentWindow = 0;
+
   private async handleInit(msg: Extract<HostToWorkerMsg, { type: 'init' }>): Promise<void> {
     // No prototype: a file may be called `constructor`, and `in` below asks about the app's files alone.
     this.textFiles = Object.assign(Object.create(null), msg.textFiles);
     this.binaryFiles = Object.assign(Object.create(null), msg.binaryFiles);
+    this.agentMode = msg.agent?.mode;
     this.importMap = { ...msg.manifest.importMap };
     this.vendorModules = { ...(msg.vendorModules ?? {}) };
     this.runtimeUrl = msg.runtimeUrl || '/runtime/';
@@ -1160,8 +1169,8 @@ export class ContainerWorkerSession {
       }
       const preloadOptional: Array<Promise<unknown>> = [];
       if (needsJsx) preloadOptional.push(this.ensureJsxTransform());
-      if (needsBundledThree) preloadOptional.push(this.ensureThreeNative(), this.ensureThreeHost());
-      if (needsWebgl) preloadOptional.push(this.ensureWebGLHost(), this.ensureWebGLGuestSource());
+      if (this.agentMode !== 'headless' && needsBundledThree) preloadOptional.push(this.ensureThreeNative(), this.ensureThreeHost());
+      if (this.agentMode !== 'headless' && needsWebgl) preloadOptional.push(this.ensureWebGLHost(), this.ensureWebGLGuestSource());
       if (needsIndexedDb) preloadOptional.push(this.ensureIndexedDbSource());
       if (needsLegacyV1) preloadOptional.push(this.ensureLegacyV1Source());
       if (needsReactVendor) preloadOptional.push(this.ensureReactVendorSource());
@@ -1243,7 +1252,8 @@ export class ContainerWorkerSession {
         (this.bundledThreeDetected ||
           Object.values(this.textFiles).some((t) => hasBundledThree(t)) ||
           msg.scripts.some((s) => typeof s.code === 'string' && hasBundledThree(s.code)));
-      const studioRenderer=this.textFiles['studio-render.json'] ?? (
+      const headless = this.agentMode === 'headless';
+      const studioRenderer=headless ? undefined : this.textFiles['studio-render.json'] ?? (
         this.textFiles['sdk.js'] && this.textFiles['scene.json'] && (this.textFiles['game.js'] || this.textFiles['game.ts'])
           ? '{"api":"auto"}' : undefined);
       // Texture jobs run in parallel with device and vendor initialization.
@@ -1257,16 +1267,16 @@ export class ContainerWorkerSession {
         ]);
         return loaded;
       };
-      if (importsThreeVendor && typeof OffscreenCanvas === 'function') {
+      if (importsThreeVendor && (headless || typeof OffscreenCanvas === 'function')) {
         // Prepare the worker renderer while downloading the guest library. A Studio
         // game can use WebGPU without changing its synchronous Three.js API in ZIPP.
         const [nativeLoaded, , threeVendorSource] = await Promise.all([
-          this.ensureThreeHost().then(prepareThree),
-          this.ensureThreeNative(),
+          headless ? true : this.ensureThreeHost().then(prepareThree),
+          headless ? undefined : this.ensureThreeNative(),
           this.fetchExternalVendorModuleSource('three'),
         ]);
         if (nativeLoaded && threeVendorSource && !this.disposed) {
-          this.mirrorCanvases = true;
+          this.mirrorCanvases = !headless;
           this.externalThreeLoaded = true;
           const transformedThree = transformEsModule(threeVendorSource, 'softn-vendor:three');
           const closingIdx = transformedThree.factoryCode.lastIndexOf('});');
@@ -1287,7 +1297,7 @@ export class ContainerWorkerSession {
             for (const [idx, url] of shifted) onDemand.set(idx, url);
           }
         }
-      } else if (hasBundledThreeApp && typeof OffscreenCanvas === 'function') {
+      } else if (!headless && hasBundledThreeApp && typeof OffscreenCanvas === 'function') {
         const [threeHost] = await Promise.all([this.ensureThreeHost(), this.ensureThreeNative()]);
         const nativeLoaded = await prepareThree(threeHost);
         if (nativeLoaded && !this.disposed) {
@@ -1399,7 +1409,8 @@ export class ContainerWorkerSession {
         }
       }
 
-      const webglGuestSource = (needsWebgl || this.externalThreeLoaded || this.bundledThreeDetected)
+      const agentSource = msg.agent ? (await import('./guest-agent')).guestAgentSource(msg.agent) : '';
+      const webglGuestSource = !headless && (needsWebgl || this.externalThreeLoaded || this.bundledThreeDetected)
         ? await this.ensureWebGLGuestSource()
         : '';
       if (webglGuestSource && !this.webglHost) await this.ensureWebGLHost();
@@ -1455,6 +1466,7 @@ export class ContainerWorkerSession {
               legacyV1Source,
             ]
           : []),
+        ...(agentSource ? [agentSource] : []),
         // What the page told while the program was being made (its size, the boxes it measured,
         // what was typed into a field): the document has it before any of the app's scripts
         // run, which they do as the program is compiled.
@@ -4208,6 +4220,22 @@ export class ContainerWorkerSession {
     const appCall = (kindRaw: unknown, argsRaw: unknown) => {
         const kind = String(kindRaw ?? '');
         const args = Array.isArray(argsRaw) ? argsRaw : [];
+        if (kind === 'session' && args[0] === 'agent-report' && this.agentMode) {
+          const json = args[1];
+          const now = performance.now();
+          if (now - this.agentWindow >= 1000) {
+            this.agentWindow = now;
+            this.agentReports = 0;
+          }
+          // Bound the untrusted stream before crossing the worker boundary.
+          if (++this.agentReports <= 64 && typeof json === 'string' && json.length <= 66000 && utf8Length(json) <= 66000) {
+            this.postToHost({ type: 'agent-report', json });
+          } else if (this.agentReports <= 65) {
+            this.postToHost({ type: 'agent-report', json: '{"error":"INVALID_INPUT"}' });
+          }
+          return null;
+        }
+        if (this.agentMode === 'headless' && (kind === 'webgl' || kind === 'three')) return null;
         if (kind === 'xdb.watch') {
           const name = String(args[0] ?? '');
           if (args[1] === '1') this.watchedCollections.add(name);

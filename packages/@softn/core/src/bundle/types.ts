@@ -5,6 +5,8 @@
  * A .softn bundle is a ZIP archive containing UI, logic, and data files.
  */
 
+import type { AgentManifest } from '@softn/bundle-format/agent';
+
 // ============================================================================
 // Manifest Types
 // ============================================================================
@@ -54,6 +56,12 @@ export interface SoftNManifest {
 
   /** Permissions required by the app */
   permissions?: AppPermissions;
+
+  /** Optional agent declaration. Hosts must check it with inspectAgent before granting access. */
+  agent?: AgentManifest;
+
+  /** Optional directory thumbnail, relative to the bundle root. */
+  thumbnail?: string;
 }
 
 export interface AuthorInfo {

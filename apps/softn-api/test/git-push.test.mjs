@@ -15,7 +15,8 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
-import { startServer, HAVE_PHP, NO_PHP_REASON } from './helpers/harness.mjs';
+import { gitCommands } from '@softn/bundle-format/publish';
+import { startServer, HAVE_PHP, NO_PHP_REASON, PNG_1x1 } from './helpers/harness.mjs';
 
 const require = createRequire(import.meta.url);
 const { unzipSync, zipSync } = require('fflate');
@@ -83,14 +84,10 @@ const push = (dir, slug, key, ref = 'HEAD:main', extra = []) => git(dir, ['push'
 
 /**
  * The lines the site gives a publisher, all but the last (`git push softn`), each as git's arguments: read from the
- * site's own source, so what is run here is what a person is given, and not a copy of it that can fall behind.
+ * shared command generator used by the site, so the test runs exactly what a publisher is given.
  */
 function siteCommands(slug) {
-  const source = fs.readFileSync(new URL('../../softn-site/src/components/publish/keys.tsx', import.meta.url), 'utf8');
-  const body = source.match(/export function gitCommands\([^)]*\): string \{[\s\S]*?return \[([\s\S]*?)\]\.join\('\\n'\);/);
-  assert.ok(body, 'the site’s gitCommands was not found');
-  const origin = new URL(s.base);
-  const lines = [...body[1].matchAll(/^\s*(?:`([^`]*)`|'([^']*)'),?\s*$/gm)].map((m) => (m[1] ?? m[2]).replaceAll('${site.protocol}', origin.protocol).replaceAll('${site.host}', origin.host).replaceAll('${slug}', slug));
+  const lines = gitCommands(slug, s.base).split('\n');
   assert.ok(lines.length >= 5 && lines.every((line) => line.startsWith('git ') && !/[`$"'\\^%!]/.test(line)), `plain lines, the same in any shell: ${lines.join(' | ')}`);
   assert.equal(lines.at(-1), 'git push softn');
   return lines.slice(0, -1).map((line) => line.split(' ').slice(1));
@@ -142,6 +139,39 @@ test('the way the guide gives: a project in git, its first bundle by git archive
     const done = git(dir, quiet);
     assert.equal(done.status, 0, `${quiet.join(' ')}: ${done.out}`);
   }
+});
+
+test('git push uses only a declared local thumbnail and refuses unsafe replacements before publishing', skip, async () => {
+  const { app: { slug }, editKey } = await published('artwork');
+  const asset = 'assets/cover.png';
+  const dir = project({ 'manifest.json': JSON.stringify({ ...MANIFEST, thumbnail: asset }), [asset]: PNG_1x1 });
+  const picture = async () => Buffer.from(await (await fetch(s.base + '/api/apps/' + slug + '/thumbnail')).arrayBuffer());
+  const first = push(dir, slug, editKey);
+  assert.equal(first.status, 0, first.out);
+  assert.match(first.out, /Published version 2/);
+  assert.deepEqual(await picture(), PNG_1x1);
+  assert.equal(push(dir, slug, editKey).status, 0);
+  assert.equal((await versions(slug)).length, 2, 'an identical push is still a no-op');
+
+  for (const [bytes, reason] of [
+    ['<svg/>', /manifest\.thumbnail/],
+    [Buffer.concat([PNG_1x1, Buffer.from(editKey)]), /edit key/i],
+  ]) {
+    write(dir, { [asset]: bytes });
+    commit(dir, 'Invalid cover');
+    const refused = push(dir, slug, editKey);
+    assert.notEqual(refused.status, 0);
+    assert.ok(!refused.out.includes(editKey));
+    assert.match(refused.out, reason);
+    assert.equal((await versions(slug)).length, 2);
+    assert.deepEqual(await picture(), PNG_1x1);
+  }
+  write(dir, { 'manifest.json': JSON.stringify(MANIFEST), [asset]: 'now ordinary project data' });
+  commit(dir, 'Leave the image alone');
+  const next = push(dir, slug, editKey);
+  assert.equal(next.status, 0, next.out);
+  assert.match(next.out, /Published version 3/);
+  assert.deepEqual(await picture(), PNG_1x1);
 });
 
 test('an app that plays on its own site has no bundle here for a push to replace', skip, async () => {

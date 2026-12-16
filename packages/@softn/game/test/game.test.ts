@@ -19,6 +19,27 @@ function level(...nodes: GameNode[]) {
 }
 
 describe('project format', () => {
+  it('supports a scripted controller and paused menu ticks until restart', () => {
+    const update = vi.fn();
+    const game = new Game(level(), { update });
+    game.restart();
+    game.manualPlayer = true;
+    game.player!.position.y = 4;
+    game.setKey('d', true);
+    game.jump();
+    game.step(.1);
+    expect(game.player!.position.toArray()).toEqual([0,4,0]);
+    game.paused = true;
+    game.step(.1);
+    expect(update).toHaveBeenLastCalledWith(game, 0);
+    expect(game.time).toBe(.1);
+    game.restart();
+    expect(game.manualPlayer || game.paused).toBe(false);
+    game.setKey('d', true);
+    game.step(.1);
+    expect(game.player!.position.x).toBeGreaterThan(0);
+    game.dispose();
+  });
   it('round-trips the starter and treats guest source as data in the host SDK', () => {
     const project = createGrove();
     project.code = 'throw new Error("Guest only")';
@@ -581,6 +602,20 @@ describe('scene and canvas lifecycle', () => {
     window.dispatchEvent(new Event('resize'));
     expect(game.keys.has('a')).toBe(false);
     expect(renderer.setSize).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports the live effect quality when a script changes it without resizing',()=>{
+    const {canvas,request}=browser();
+    const frames:string[]=[];
+    const session=mountGame(canvas,level(),{frameTiming:t=>frames.push(t.quality)});
+    request.mock.calls[0][0](0);
+    request.mock.calls[1][0](17);
+    session.game.setPlayQuality('performance');
+    request.mock.calls[2][0](34);
+    session.game.setPlayQuality('full');
+    request.mock.calls[3][0](51);
+    expect(frames).toEqual(['full','performance','full']);
+    session.dispose();
   });
 
   it.each([100,2660])('keeps scripted cameras and reflection planes when %i ms frames trigger scaling',interval=>{

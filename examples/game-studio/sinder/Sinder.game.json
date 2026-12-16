@@ -1,0 +1,581 @@
+{
+  "version": 1,
+  "name": "Sinder on the Quay",
+  "agent": true,
+  "background": "#a8d9e6",
+  "sun": 2.48,
+  "speed": 2,
+  "radius": 5,
+  "camera": {
+    "position": [
+      0,
+      5.2,
+      5.5
+    ],
+    "target": [
+      0,
+      0.4,
+      -1.65
+    ],
+    "fov": 38
+  },
+  "physics": {
+    "floor": 0,
+    "tickRate": 120
+  },
+  "nodes": [
+    {
+      "id": "courier",
+      "kind": "fox",
+      "name": "Courier",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        0.68,
+        0.68,
+        0.68
+      ],
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "color": "#e8742e",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "player",
+      "body": {
+        "type": "dynamic",
+        "friction": 0,
+        "lockRotation": true,
+        "colliders": [
+          {
+            "shape": "capsule",
+            "radius": 0.215,
+            "height": 0.86,
+            "offset": [
+              0,
+              0.43,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "sinder",
+      "kind": "fox",
+      "name": "Sinder",
+      "position": [
+        0,
+        0,
+        -3
+      ],
+      "scale": [
+        0.64,
+        0.64,
+        0.64
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#47445c",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery",
+      "interaction": {
+        "radius": 1.5,
+        "objective": "meet_sinder",
+        "message": "Welcome to the quay!"
+      }
+    },
+    {
+      "id": "rail",
+      "kind": "box",
+      "name": "Rail",
+      "position": [
+        0,
+        0.375,
+        -4.2
+      ],
+      "scale": [
+        3.7,
+        0.75,
+        0.16
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#704036",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "solid",
+      "body": {
+        "type": "static"
+      }
+    },
+    {
+      "id": "island",
+      "kind": "island",
+      "name": "Island",
+      "position": [
+        0,
+        -0.26,
+        -1.45
+      ],
+      "scale": [
+        0.82,
+        0.8,
+        0.84
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#83ad65",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "plank_0",
+      "kind": "box",
+      "name": "Plank_0",
+      "position": [
+        0,
+        -0.09,
+        1.25
+      ],
+      "scale": [
+        3.65,
+        0.18,
+        0.507
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#ce875a",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "plank_1",
+      "kind": "box",
+      "name": "Plank_1",
+      "position": [
+        0,
+        -0.09,
+        0.73
+      ],
+      "scale": [
+        3.65,
+        0.18,
+        0.507
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#d99d69",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "plank_2",
+      "kind": "box",
+      "name": "Plank_2",
+      "position": [
+        0,
+        -0.09,
+        0.20999999999999996
+      ],
+      "scale": [
+        3.65,
+        0.18,
+        0.507
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#d59361",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "plank_3",
+      "kind": "box",
+      "name": "Plank_3",
+      "position": [
+        0,
+        -0.09,
+        -0.31000000000000005
+      ],
+      "scale": [
+        3.65,
+        0.18,
+        0.507
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#ce875a",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "plank_4",
+      "kind": "box",
+      "name": "Plank_4",
+      "position": [
+        0,
+        -0.09,
+        -0.8300000000000001
+      ],
+      "scale": [
+        3.65,
+        0.18,
+        0.507
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#d99d69",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "plank_5",
+      "kind": "box",
+      "name": "Plank_5",
+      "position": [
+        0,
+        -0.09,
+        -1.35
+      ],
+      "scale": [
+        3.65,
+        0.18,
+        0.507
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#d59361",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "plank_6",
+      "kind": "box",
+      "name": "Plank_6",
+      "position": [
+        0,
+        -0.09,
+        -1.87
+      ],
+      "scale": [
+        3.65,
+        0.18,
+        0.507
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#ce875a",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "plank_7",
+      "kind": "box",
+      "name": "Plank_7",
+      "position": [
+        0,
+        -0.09,
+        -2.39
+      ],
+      "scale": [
+        3.65,
+        0.18,
+        0.507
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#d99d69",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "plank_8",
+      "kind": "box",
+      "name": "Plank_8",
+      "position": [
+        0,
+        -0.09,
+        -2.91
+      ],
+      "scale": [
+        3.65,
+        0.18,
+        0.507
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#d59361",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "plank_9",
+      "kind": "box",
+      "name": "Plank_9",
+      "position": [
+        0,
+        -0.09,
+        -3.4299999999999997
+      ],
+      "scale": [
+        3.65,
+        0.18,
+        0.507
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#ce875a",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "plank_10",
+      "kind": "box",
+      "name": "Plank_10",
+      "position": [
+        0,
+        -0.09,
+        -3.95
+      ],
+      "scale": [
+        3.65,
+        0.18,
+        0.507
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#d99d69",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "plank_11",
+      "kind": "box",
+      "name": "Plank_11",
+      "position": [
+        0,
+        -0.09,
+        -4.470000000000001
+      ],
+      "scale": [
+        3.65,
+        0.18,
+        0.507
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#d59361",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "post_0",
+      "kind": "cylinder",
+      "name": "Post_0",
+      "position": [
+        1.68,
+        0.3,
+        -4.2
+      ],
+      "scale": [
+        0.29,
+        1.22,
+        0.29
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#57383b",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "lantern_0",
+      "kind": "lantern",
+      "name": "Lantern_0",
+      "position": [
+        1.68,
+        0.91,
+        -4.2
+      ],
+      "scale": [
+        0.54,
+        0.54,
+        0.54
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#565572",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "tree_0",
+      "kind": "maple",
+      "name": "Tree_0",
+      "position": [
+        2.72,
+        -0.2,
+        -2.4
+      ],
+      "scale": [
+        0.7,
+        0.7,
+        0.7
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#d95337",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "post_1",
+      "kind": "cylinder",
+      "name": "Post_1",
+      "position": [
+        -1.68,
+        0.3,
+        -4.2
+      ],
+      "scale": [
+        0.29,
+        1.22,
+        0.29
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#57383b",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "lantern_1",
+      "kind": "lantern",
+      "name": "Lantern_1",
+      "position": [
+        -1.68,
+        0.91,
+        -4.2
+      ],
+      "scale": [
+        0.54,
+        0.54,
+        0.54
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#565572",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    },
+    {
+      "id": "tree_1",
+      "kind": "maple",
+      "name": "Tree_1",
+      "position": [
+        -2.72,
+        -0.2,
+        -2.4
+      ],
+      "scale": [
+        0.7,
+        0.7,
+        0.7
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "color": "#f3a536",
+      "metalness": 0,
+      "roughness": 0.72,
+      "role": "scenery"
+    }
+  ]
+}

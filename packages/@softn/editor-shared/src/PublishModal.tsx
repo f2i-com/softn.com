@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { inspectBundle, type BundleInspection } from '@softn/bundle-format/inspect';
+import { fitImage, gitCommands } from '@softn/bundle-format/publish';
+import { MAX_THUMBNAIL_BYTES } from '@softn/bundle-format/thumbnail';
 import { useModalFocus } from './useModalFocus';
 import {
   DirectPublishError,
@@ -12,6 +14,7 @@ import {
   savedEditorEditKeys,
   savedProjectPublishedSlug,
   suggestDirectoryCategory,
+  updateThumbnailDirect,
   type DirectoryCategory,
   type DirectPublishResult,
   type HostingMode,
@@ -53,6 +56,37 @@ async function copyToClipboard(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+function GitInstructions({ slug }: { slug: string }): React.ReactElement | null {
+  const [copied, setCopied] = useState(false);
+  const commands = gitCommands(slug, window.location.origin);
+  if (!commands) return null;
+  const setup = commands.slice(0, commands.lastIndexOf('\n'));
+  return (
+    <details style={{ ...st.details, textAlign: 'left', marginTop: 12 }}>
+      <summary style={st.summary}>Publish future versions with Git</summary>
+      <p style={st.mutedSmall}>
+        In a repository with manifest.json at the root, run these setup commands once.
+        If a remote named softn already exists, check its address before pushing.
+      </p>
+      <pre style={{ ...st.keyCode, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><code>{setup}</code></pre>
+      <button type="button" style={st.btnSmall} onClick={async () => setCopied(await copyToClipboard(setup))}>
+        {copied ? 'Setup copied' : 'Copy Git setup'}
+      </button>
+      <p style={st.mutedSmall}>
+        <code>git push softn</code> publishes the current commit. All its files become public.
+        Keep secrets and key backups outside the repository. Use the edit key only at Git’s password prompt.
+        Set <code>thumbnail</code> in manifest.json to an image path in the repository to update the listing image on push.
+      </p>
+    </details>
+  );
+}
+
+/** Only an inspector-validated, embedded image is used for a thumbnail-only retry. */
+function embeddedThumbnail(url: string): Blob {
+  const [header, encoded] = url.split(',', 2);
+  return new Blob([Uint8Array.from(atob(encoded), c => c.charCodeAt(0))], { type: header.slice(5, -7) });
 }
 
 export function PublishModal({
@@ -97,7 +131,10 @@ export function PublishModal({
   const [hosting, setHosting] = useState<HostingMode>('browser');
   const [withholdBackend, setWithholdBackend] = useState(false);
   const [thumbFile, setThumbFile] = useState<File | null>(null);
-  const [thumbPreview, setThumbPreview] = useState<string | null>(null);
+  const [thumb, setThumb] = useState<{ file: File; blob: Blob; url: string } | null>(null);
+  const [thumbError, setThumbError] = useState('');
+  const [thumbSaved, setThumbSaved] = useState(false);
+  const thumbInput = useRef<HTMLInputElement>(null);
 
   const [suggesting, setSuggesting] = useState(false);
   const [suggestName, setSuggestName] = useState('');
@@ -114,24 +151,55 @@ export function PublishModal({
   } | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
+  const [showKey, setShowKey] = useState(false);
 
   const buildRef = useRef(buildBundle);
   buildRef.current = buildBundle;
 
-  // Clean up object URL for thumbnail preview
+  // Keep a slow decode from replacing the user's next choice. The image and
+  // its object URL belong to one open dialog and one selected file.
   useEffect(() => {
-    if (!thumbFile) {
-      setThumbPreview(null);
+    setThumb(null);
+    setThumbError('');
+    setThumbSaved(false);
+    if (!isOpen || !thumbFile) return;
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(thumbFile.type) || !thumbFile.size) {
+      setThumbError('Choose a PNG, JPEG, WebP or GIF image.');
       return;
     }
-    const url = URL.createObjectURL(thumbFile);
-    setThumbPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [thumbFile]);
+    let disposed = false;
+    let url = '';
+    void fitImage(thumbFile).then(blob => {
+      if (disposed) return;
+      if (blob.size > MAX_THUMBNAIL_BYTES) {
+        setThumbError('The resized thumbnail exceeds 2 MiB. Try a smaller image or a JPEG.');
+        return;
+      }
+      url = URL.createObjectURL(blob);
+      setThumb({ file: thumbFile, blob, url });
+    }).catch(() => {
+      if (!disposed) setThumbError('Could not read this image. Choose a different file.');
+    });
+    return () => {
+      disposed = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [thumbFile, isOpen]);
+
+  function clearThumbnail() {
+    setThumbFile(null);
+    setThumbSaved(false);
+    if (thumbInput.current) thumbInput.current.value = '';
+  }
 
   // Reset & prepare bundle + fetch categories whenever the modal opens
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setShowKey(false);
+      setPublished(null);
+      setThumbFile(null);
+      return;
+    }
     const ac = new AbortController();
     setPublished(null);
     setSubmitError(null);
@@ -144,6 +212,7 @@ export function PublishModal({
     setAuthor(savedAuthorName());
     setCopiedLink(false);
     setCopiedKey(false);
+    setShowKey(false);
 
     const keys = savedEditorEditKeys();
     setOwnedKeys(keys);
@@ -233,6 +302,25 @@ export function PublishModal({
   const ownedSlugs = useMemo(() => Object.keys(ownedKeys), [ownedKeys]);
   const hasBackend = Boolean(inspection?.backendRuntime);
   const bundleBlocked = Boolean(buildError || inspection?.problem);
+  const selectedThumb = thumb?.file === thumbFile ? thumb : null;
+  const thumbBlocked = !!thumbFile && !selectedThumb;
+  const thumbPreview = thumbFile ? selectedThumb?.url : inspection?.thumbnailDataUrl;
+
+  async function saveThumbnailOnly() {
+    const slug = published?.result.app.slug ?? targetSlug;
+    const key = published ? published.result.editKey : ownedKeys[slug];
+    if (submitting || thumbBlocked || !key || !slug || !thumbPreview) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      await updateThumbnailDirect(slug, key, selectedThumb?.blob ?? embeddedThumbnail(thumbPreview));
+      setThumbSaved(true);
+    } catch (error) {
+      setSubmitError(error instanceof DirectPublishError ? error.message : 'Could not save the thumbnail.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   const handleSuggest = useCallback(async () => {
     setSuggestError(null);
@@ -264,17 +352,19 @@ export function PublishModal({
   const handleSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
-      if (!bundle || bundleBlocked || submitting) return;
+      if (!bundle || bundleBlocked || thumbBlocked || submitting) return;
       setSubmitting(true);
       setSubmitError(null);
       try {
-        if (mode === 'update' && targetSlug && ownedKeys[targetSlug]) {
+        if (mode === 'update') {
+          if (!targetSlug || !ownedKeys[targetSlug]) return;
           const res = await publishVersionDirect({
             slug: targetSlug,
             editKey: ownedKeys[targetSlug],
             bytes: bundle.bytes,
             fileName: bundle.fileName,
             notes,
+            thumbnail: selectedThumb?.blob,
             projectKey,
           });
           setPublished({
@@ -295,7 +385,7 @@ export function PublishModal({
             notes,
             hosting: allowPublicServerHosting && hasBackend ? hosting : 'browser',
             withholdBackend: allowPublicServerHosting && hasBackend && hosting === 'server' && withholdBackend,
-            thumbnail: thumbFile,
+            thumbnail: selectedThumb?.blob,
             projectKey,
           });
           setPublished({ result: res, isUpdate: false });
@@ -332,7 +422,8 @@ export function PublishModal({
       allowPublicServerHosting,
       hosting,
       withholdBackend,
-      thumbFile,
+      selectedThumb,
+      thumbBlocked,
     ],
   );
 
@@ -362,7 +453,7 @@ export function PublishModal({
             </h2>
             {!published && (
               <p style={st.subtitle}>
-                Share directly to the SoftN directory right from here — no extra steps.
+                Review your listing before publishing. Anyone can download the public bundle.
               </p>
             )}
           </div>
@@ -391,7 +482,15 @@ export function PublishModal({
                 </a>
               </p>
               {'warning' in published.result && published.result.warning && (
-                <div style={st.warnBox} role="status">{published.result.warning}</div>
+                <div style={st.warnBox} role="status">
+                  {thumbSaved ? 'Thumbnail saved.' : published.result.warning}
+                  {!thumbSaved && thumbPreview && published.result.editKey && (
+                    <button type="button" style={st.btnSmall} disabled={submitting} onClick={() => void saveThumbnailOnly()}>
+                      Retry thumbnail only
+                    </button>
+                  )}
+                  {submitError && <div role="alert">{submitError}</div>}
+                </div>
               )}
 
               <div style={st.actionRow}>
@@ -437,7 +536,10 @@ export function PublishModal({
                     </span>
                   </div>
                   <div style={st.keyRow}>
-                    <code style={st.keyCode}>{published.result.editKey}</code>
+                    {showKey && <code style={{ ...st.keyCode, overflowWrap: 'anywhere' }}>{published.result.editKey}</code>}
+                    <button type="button" style={st.btnSmall} aria-expanded={showKey} onClick={() => setShowKey(!showKey)}>
+                      {showKey ? 'Hide key' : 'Reveal edit key'}
+                    </button>
                     <button
                       type="button"
                       style={st.btnSmall}
@@ -449,11 +551,12 @@ export function PublishModal({
                         }
                       }}
                     >
-                      {copiedKey ? 'Copied ✓' : 'Copy'}
+                      {copiedKey ? 'Copied ✓' : 'Copy edit key'}
                     </button>
                   </div>
                 </div>
               )}
+              <GitInstructions slug={published.result.app.slug} />
             </div>
           ) : (
             <form id="softn-direct-publish-form" onSubmit={(e) => void handleSubmit(e)}>
@@ -506,6 +609,7 @@ export function PublishModal({
                       {' '}
                       <button
                         type="button"
+                        disabled={submitting}
                         style={st.linkBtn}
                         onClick={() => {
                           onClose();
@@ -527,7 +631,8 @@ export function PublishModal({
                     role="tab"
                     aria-selected={mode === 'new'}
                     style={mode === 'new' ? st.modeBtnActive : st.modeBtn}
-                    onClick={() => setMode('new')}
+                    disabled={submitting}
+                    onClick={() => { if (mode !== 'new') clearThumbnail(); setMode('new'); }}
                   >
                     Publish new app
                   </button>
@@ -535,8 +640,10 @@ export function PublishModal({
                     type="button"
                     role="tab"
                     aria-selected={mode === 'update'}
+                    disabled={submitting}
                     style={mode === 'update' ? st.modeBtnActive : st.modeBtn}
                     onClick={() => {
+                      if (mode !== 'update') clearThumbnail();
                       setMode('update');
                       if (!targetSlug && ownedSlugs[0]) setTargetSlug(ownedSlugs[0]);
                     }}
@@ -552,7 +659,8 @@ export function PublishModal({
                     <span style={st.label}>App to update</span>
                     <select
                       value={targetSlug}
-                      onChange={(e) => setTargetSlug(e.target.value)}
+                      disabled={submitting}
+                      onChange={(e) => { clearThumbnail(); setTargetSlug(e.target.value); }}
                       style={st.input}
                       required
                     >
@@ -762,7 +870,7 @@ export function PublishModal({
                   )}
 
                   <details style={st.details}>
-                    <summary style={st.summary}>Optional details (tags, custom screenshot, notes)</summary>
+                    <summary style={st.summary}>Optional tags and version notes</summary>
                     <div style={{ paddingTop: 10 }}>
                       <label style={st.field}>
                         <span style={st.label}>Tags (comma separated)</span>
@@ -773,19 +881,6 @@ export function PublishModal({
                           placeholder="arcade, offline, productivity"
                           style={st.input}
                         />
-                      </label>
-                      <label style={st.field}>
-                        <span style={st.label}>Custom screenshot</span>
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp,image/gif"
-                          onChange={(e) => setThumbFile(e.target.files?.[0] ?? null)}
-                          style={{ fontSize: 12, color: 'var(--dim, #8b94a2)' }}
-                        />
-                        <span style={st.mutedSmall}>
-                          Leave blank and SoftN automatically captures a screenshot from your live app.
-                        </span>
-                        {thumbPreview && <img src={thumbPreview} alt="Thumbnail preview" style={st.thumbPreview} />}
                       </label>
                       <label style={st.field}>
                         <span style={st.label}>Version notes</span>
@@ -803,6 +898,40 @@ export function PublishModal({
                 </>
               )}
 
+              <div style={{ ...st.field, ...st.details, marginTop: 12 }}>
+                <label style={{ ...st.field, marginBottom: 0 }}>
+                  <span style={st.label}>Listing thumbnail (optional)</span>
+                  <input
+                    type="file"
+                    ref={thumbInput}
+                    disabled={submitting}
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={(e) => setThumbFile(e.target.files?.[0] ?? null)}
+                    style={{ ...st.mutedSmall, maxWidth: '100%' }}
+                  />
+                </label>
+                <span style={st.mutedSmall}>
+                  PNG, JPEG, WebP or GIF. The editor fits your image to 1280 × 800.{' '}
+                  {inspection?.thumbnailDataUrl
+                    ? 'Your selection overrides the image in manifest.json.'
+                    : mode === 'update' ? 'Leave blank to keep the current thumbnail.' : 'Leave blank to use the app icon or initial.'}
+                </span>
+                {thumbError && <span style={st.errorBox} role="alert">{thumbError}</span>}
+                {thumbBlocked && !thumbError && <span role="status" style={st.mutedSmall}>Preparing thumbnail…</span>}
+                {thumbPreview && <img src={thumbPreview} alt={thumbFile ? 'Thumbnail preview' : 'Thumbnail from manifest.json'} style={st.thumbPreview} />}
+                <div style={st.row}>
+                  {thumbFile && (
+                    <button type="button" style={st.linkBtn} disabled={submitting} onClick={clearThumbnail}>Clear selection</button>
+                  )}
+                  {mode === 'update' && thumbPreview && (
+                    <button type="button" style={st.btnSmall} disabled={submitting || thumbSaved} onClick={() => void saveThumbnailOnly()}>
+                      Update thumbnail only
+                    </button>
+                  )}
+                </div>
+                {thumbSaved && <span role="status" style={st.mutedSmall}>Thumbnail updated. The app version is unchanged.</span>}
+              </div>
+              {mode === 'update' && <GitInstructions key={targetSlug} slug={targetSlug} />}
               {submitError && (
                 <div style={st.errorBox} role="alert">{submitError}</div>
               )}
@@ -812,7 +941,7 @@ export function PublishModal({
 
         <div style={st.footer}>
           {published ? (
-            <button type="button" style={st.btnPrimary} onClick={onClose}>
+            <button type="button" style={st.btnPrimary} disabled={submitting} onClick={onClose}>
               Keep editing
             </button>
           ) : (
@@ -821,6 +950,7 @@ export function PublishModal({
                 <button
                   type="button"
                   style={{ ...st.linkBtn, marginRight: 'auto' }}
+                  disabled={submitting}
                   onClick={() => {
                     onClose();
                     onOpenFullPublishPage();
@@ -840,6 +970,7 @@ export function PublishModal({
                   building ||
                   submitting ||
                   bundleBlocked ||
+                  thumbBlocked ||
                   !bundle ||
                   (mode === 'new' && (!name.trim() || !category)) ||
                   (mode === 'update' && !targetSlug)

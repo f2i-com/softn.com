@@ -426,7 +426,7 @@ function handle(string $handler, array $args, Request $req): Response
                     'GET /api/apps/{slug}/rating',
                     'GET /api/categories',
                     'POST /api/apps  (multipart bundle=@file, or raw zip body, or JSON {bundleBase64}; fields: name, description, author, category, tags, notes, primary, parent, thumbnail; X-Admin-Key lifts the hourly limit)',
-                    'POST /api/apps/{slug}/versions  (X-Edit-Key)',
+                    'POST /api/apps/{slug}/versions  (X-Edit-Key; bundle, optional notes and thumbnail)',
                     'git push https://{slug}@…/api/git/{slug}.git HEAD:refs/heads/main  (the edit key as the password)',
                     'PATCH /api/apps/{slug}  (X-Edit-Key; JSON fields)',
                     'POST /api/apps/{slug}/thumbnail  (X-Edit-Key)',
@@ -556,7 +556,7 @@ function handle(string $handler, array $args, Request $req): Response
             // 400 for a publish that had already happened: the app was
             // listed, its edit key was never sent to anyone, and the retry
             // published a second one.
-            $image = $req->imageUpload();
+            $image = Apps::uploadedThumbnail($req, presented_keys($req));
             // The bundle is checked before the parent is looked up: finding
             // the parent takes the catalogue lock, and the check reads every
             // file in the bundle, which held every other request meanwhile.
@@ -571,7 +571,7 @@ function handle(string $handler, array $args, Request $req): Response
                 'backendUrl' => $req->field('backendUrl') ?? $req->field('backend_url'),
                 'withholdBackend' => $req->field('withholdBackend') ?? $req->field('withhold_backend'),
             ], $parentSlug !== null ? 'remix' : ($req->contentType() === 'multipart/form-data' ? 'upload' : 'api'), $parentSlug, $info, $isAdmin);
-            return Apps::created($result, $image);
+            return Apps::created($result, $image ?? $info['thumbnail']);
         }
 
         case 'appDetail': {
@@ -685,7 +685,7 @@ function handle(string $handler, array $args, Request $req): Response
         case 'setThumbnail': {
             // The upload is read before the catalogue is opened, as a new
             // version's is: see addVersion.
-            $image = $req->imageUpload();
+            $image = Apps::uploadedThumbnail($req, presented_keys($req));
             $slug = Apps::resolveSlug($args[0]);
             Apps::requireOwner($req, $slug);
             if ($image === null) throw new ApiError(400, 'No image was sent: use the multipart field "thumbnail" or JSON {"thumbnailBase64"}.');
@@ -822,6 +822,7 @@ function handle(string $handler, array $args, Request $req): Response
             // With the key it came with: a bundle that holds its own app's
             // edit key would hand the app to whoever reads the source.
             $info = Bundle::inspectUpload($file, presented_keys($req));
+            $info['thumbnail'] = Apps::uploadedThumbnail($req, presented_keys($req)) ?? $info['thumbnail'];
             $slug = Apps::resolveSlug($args[0]);
             Apps::requireOwner($req, $slug);
             // A linked app takes no bundle: remove play_url from its app.json first.
@@ -861,7 +862,7 @@ function handle(string $handler, array $args, Request $req): Response
             // Read before the catalogue is opened; see addVersion. The
             // picture too, and before the remix exists: see publish.
             $file = $req->bundleFile();
-            $image = $req->imageUpload();
+            $image = Apps::uploadedThumbnail($req, presented_keys($req));
             // And checked before it, as on the publish route; with no bundle
             // sent, the parent's is copied and checked instead (remix_source).
             $info = $file === null ? null : Bundle::inspectUpload($file, presented_keys($req));
@@ -892,7 +893,7 @@ function handle(string $handler, array $args, Request $req): Response
                 'notes' => $req->field('notes') ?: ($copied ? 'Remixed from ' . $parent['name'] : ''),
                 'primary' => $req->field('primary') ?: $parent['primary_color'],
             ], 'remix', $parentSlug, $info);
-            return Apps::created($result, $image);
+            return Apps::created($result, $image ?? $info['thumbnail'] ?? null);
         }
 
         case 'comments': {

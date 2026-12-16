@@ -130,6 +130,17 @@ svg.icon-coin { color: #f3c762 }
 .stage { display: flex; flex-direction: column; min-height: 0; min-width: 0 }
 .canvas-frame { flex: 1; min-height: 0; position: relative; background: #252a35 }
 .viewport { width: 100%; height: 100%; display: block; touch-action: none }
+.canvas-frame .viewport-error {
+  top: 10px; left: 10px; z-index: 1; transform: none; max-width: calc(100% - 20px);
+  display: flex; gap: 12px; align-items: center; padding: 6px 10px; font-size: 12px;
+}
+.viewport-error button { flex: none; min-height: 38px; padding: 0 10px; background: #31414c; color: white }
+.viewport-error details { border: none }
+.viewport-error summary { height: 28px; padding: 0; color: #c3cdd8; text-decoration: underline }
+.viewport-error details[open] { max-width: 25em }
+@media (max-height: 520px) {
+  .canvas-frame .viewport-error { max-width: max(206px, 39%); gap: 6px }
+}
 .compass, .view-bar, .toolbox, .expand, .edit-mode { position: absolute }
 .compass { top: 12px; right: 14px; width: 76px; pointer-events: none }
 .view-bar { top: 15px; left: 16px; display: flex; gap: 8px; z-index: 2 }

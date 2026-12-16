@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useAIStore, useVFSStore, useWorkspaceStore } from '../../stores';
 import { Icon } from '../common/Icon';
 import { runAgentTurn } from '../../lib/agentOrchestrator';
@@ -10,10 +11,32 @@ import { sessionUse } from '../../lib/agent/sessionUse';
 import { hasGameFiles } from '../../lib/sourceKinds';
 import { HANDOFF_TTL_MS } from '@softn/bundle-format/handoff';
 import { dismissPlayerOffer, playerOffer, type PendingPlayerFiles } from '../../lib/agent/gamePlayer';
+import { canReviewPublish, dismissPublishReview, type PublishReviewFiles } from '../../lib/agent/publishReview';
+import { StudioPublishDialog } from '../common/StudioPublishDialog';
 import type { ChatMessage } from '../../types/studio';
 import { AIStatusPill, openSetupFor, useAIReadiness } from './AIStatusPill';
 import { isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { randomUUID } from '@softn/bundle-format/crypto';
+
+function PublishReview({ runId, files }: { runId: string; files: PublishReviewFiles }) {
+  const [open, setOpen] = useState(false);
+  const available = useWorkspaceStore(() => canReviewPublish(runId, files));
+  const blocked = useWorkspaceStore(state => state.errors.some(e => e.level === 'error'));
+  if (!available) return null;
+  if (open) {
+    return createPortal(
+      <StudioPublishDialog isOpen onClose={() => { dismissPublishReview(files); setOpen(false); }} />,
+      document.body,
+    );
+  }
+  return (
+    <button type="button" aria-haspopup="dialog" className="st-btn st-btn-primary"
+      disabled={blocked} title={blocked ? 'Resolve the errors in Problems first' : 'Review the public listing before submitting'}
+      onClick={() => setOpen(true)}>
+      <Icon name="upload" size={14} /> Review publishing
+    </button>
+  );
+}
 
 function PlayerLink({ runId, files }: { runId: string; files: PendingPlayerFiles }) {
   const name = useWorkspaceStore(s => s.projectName);
@@ -442,7 +465,10 @@ export const AIChat: React.FC<{
         ))}
 
         {agentState === 'idle' && lastRun?.status === 'finished' && !lastRun.reverted && (
-          <PlayerLink key={lastRun.id} runId={lastRun.id} files={files} />
+          <React.Fragment key={lastRun.id}>
+            <PlayerLink runId={lastRun.id} files={files} />
+            <PublishReview runId={lastRun.id} files={files} />
+          </React.Fragment>
         )}
         {isGame && messages.length === 1 && messages[0].role === 'assistant' && !messages[0].run && (
           <div style={styles.suggestions}>

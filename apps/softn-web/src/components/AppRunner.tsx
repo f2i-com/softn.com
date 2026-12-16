@@ -11,7 +11,11 @@ import { getLoadedUiAppSurface, preloadUiAppSurface, type LoadedUiAppSurface } f
 import { SlowOpen } from './SlowOpen';
 import './AppRunner.css';
 
+const AgentPlayer = React.lazy(() => import('./AgentPlayer'));
+
 interface AppRunnerProps {
+  agentOffer?: import('../lib/openBundle').OpenTab['agentOffer'];
+  bundleVersion?: string;
   /** The shell's id for this tab, so the shell can move focus into it. */
   tabId?: string;
   source: string;
@@ -174,7 +178,7 @@ class RunnerErrorBoundary extends Component<
   }
 }
 
-export function AppRunner({ tabId, source, appName, appId, active, initialPage, permissions, importResolver, assetResolver, logicBasePath, preIncludedLogicPaths, python, textFiles, parseProblem, executionPreference, themeMode, permissionConfig, consent, onPageChange, onReady, onCancelOpen, serverUrl, serverToken, serverCollections, storageEndpoint, live, onUpdate, editMarks, onShownPage, webContainer, bundleData, backendUrl }: AppRunnerProps): React.ReactElement {
+export function AppRunner({ tabId, source, appName, appId, active, initialPage, permissions, importResolver, assetResolver, logicBasePath, preIncludedLogicPaths, python, textFiles, parseProblem, executionPreference, themeMode, permissionConfig, consent, onPageChange, onReady, onCancelOpen, serverUrl, serverToken, serverCollections, storageEndpoint, live, onUpdate, editMarks, onShownPage, webContainer, bundleData, backendUrl, agentOffer, bundleVersion }: AppRunnerProps): React.ReactElement {
   const [barHeight, setBarHeight] = useState(0);
   // What the app is waiting on the permission bar for, and whether allowing
   // will start it again, as its renderer says: the bar says both before it
@@ -397,6 +401,8 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
     return buildRunnerInitialState({ initialPage, savedRoom });
   }, [initialPage, runtimeAppId]);
 
+  const [graphicsFailure, setGraphicsFailure] = useState<Uint8Array>();
+
   // Skeleton tab (source not yet loaded) — show loading inside the tab
   if (!source) {
     return (
@@ -468,59 +474,7 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
     </div>
   );
 
-  return (
-    <div
-      ref={hostRef}
-      data-softn-tab={tabId}
-      // Allow unmounts the bar mid-click, so there has to be somewhere for
-      // focus to land other than <body>.
-      tabIndex={-1}
-      className={barsHeight > 0 ? 'softn-runner-host softn-runner-host--barred' : undefined}
-      style={{
-        position: 'absolute',
-        inset: 0,
-        overflow: 'hidden',
-        display: active ? 'flex' : 'none',
-        flexDirection: 'column',
-        outline: 'none',
-        ...(barsHeight > 0
-          ? ({ '--softn-runner-bars-height': `${barsHeight}px` } as React.CSSProperties)
-          : null),
-      }}
-    >
-      {/* Outside ThemeProvider, and above the error boundary, so it cannot be
-          mistaken for the app's own UI: the bundle picks its theme and would
-          otherwise paint this bar in it. */}
-      {consent && (
-        // `previous` included: the comparison with the build opened before
-        // this one was worked out by App and then dropped here, so an update
-        // that added a capability read exactly like the request before it.
-        <PermissionBar
-          {...consent}
-          waiting={consentStatus.waiting}
-          restartOnAllow={consentStatus.restartOnAllow}
-          onHeightChange={handleBarHeight}
-          appRootRef={hostRef}
-        />
-      )}
-      {/* Nothing in this shell says it is saving, so a record that is not kept
-          is the news: a browser that refuses site data, a full budget. Here,
-          for the reason the bar above is: the app cannot paint or hide it. */}
-      <div ref={noticeRef}>
-        {!webContainer && uiSurface && <uiSurface.XDBStorageNotice appId={runtimeAppId} problemsOnly />}
-      </div>
-      {/* The app's own box, below the bar and never over it. Without
-          containment a bundle's `position: fixed` element was positioned
-          against the viewport: a full-screen overlay painted over the consent
-          bar and could put its own "Allow" where the real one was, or hide the
-          bar and the capabilities it lists. `contain: paint` makes this box
-          the containing block for fixed descendants and clips everything the
-          app draws to it, and the stacking context it creates keeps any
-          z-index the app picks inside it — the bar, a sibling painted outside,
-          stays whole. A full-screen app still fills the whole of its tab: the
-          box is the area it was always meant to occupy. (Markup that would
-          reach the browser's top layer, which no containment clips, is refused
-          by the renderer.) */}
+  const normalPlayer = (
       <div className="softn-runner-app" style={APP_BOX_STYLE} data-softn-theme-box={themeBox}>
         <RunnerErrorBoundary>
           {webContainer && containerSource && (bundleData || textFiles) ? (
@@ -544,6 +498,13 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
               // A tab behind another draws no frames and runs no timers until it is in front.
               active={active}
               theme={themeMode === 'dark' || themeMode === 'light' ? themeMode : hostSiteTheme}
+              onConsole={agentOffer ? (level, text) => {
+                if (level === 'error' && /Graphics startup failed|WebGL.*context|context.*WebGL/i.test(text)) {
+                  setGraphicsFailure(bundleData);
+                }
+                // eslint-disable-next-line no-console -- preserve the container's normal diagnostics
+                console[level]('[SoftN app]', text);
+              } : undefined}
               onReady={onReady}
               loading={(status) => {
                 const pct = typeof status?.percent === 'number' ? Math.max(4, Math.min(100, status.percent)) : 8;
@@ -644,6 +605,68 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
           )}
         </RunnerErrorBoundary>
       </div>
+  );
+
+  return (
+    <div
+      ref={hostRef}
+      data-softn-tab={tabId}
+      // Allow unmounts the bar mid-click, so there has to be somewhere for
+      // focus to land other than <body>.
+      tabIndex={-1}
+      className={barsHeight > 0 ? 'softn-runner-host softn-runner-host--barred' : undefined}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        overflow: 'hidden',
+        display: active ? 'flex' : 'none',
+        flexDirection: 'column',
+        outline: 'none',
+        ...(barsHeight > 0
+          ? ({ '--softn-runner-bars-height': `${barsHeight}px` } as React.CSSProperties)
+          : null),
+      }}
+    >
+      {/* Outside ThemeProvider, and above the error boundary, so it cannot be
+          mistaken for the app's own UI: the bundle picks its theme and would
+          otherwise paint this bar in it. */}
+      {consent && (
+        // `previous` included: the comparison with the build opened before
+        // this one was worked out by App and then dropped here, so an update
+        // that added a capability read exactly like the request before it.
+        <PermissionBar
+          {...consent}
+          waiting={consentStatus.waiting}
+          restartOnAllow={consentStatus.restartOnAllow}
+          onHeightChange={handleBarHeight}
+          appRootRef={hostRef}
+        />
+      )}
+      {/* Nothing in this shell says it is saving, so a record that is not kept
+          is the news: a browser that refuses site data, a full budget. Here,
+          for the reason the bar above is: the app cannot paint or hide it. */}
+      <div ref={noticeRef}>
+        {!webContainer && uiSurface && <uiSurface.XDBStorageNotice appId={runtimeAppId} problemsOnly />}
+      </div>
+      {/* The app's own box, below the bar and never over it. Without
+          containment a bundle's `position: fixed` element was positioned
+          against the viewport: a full-screen overlay painted over the consent
+          bar and could put its own "Allow" where the real one was, or hide the
+          bar and the capabilities it lists. `contain: paint` makes this box
+          the containing block for fixed descendants and clips everything the
+          app draws to it, and the stacking context it creates keeps any
+          z-index the app picks inside it — the bar, a sibling painted outside,
+          stays whole. A full-screen app still fills the whole of its tab: the
+          box is the area it was always meant to occupy. (Markup that would
+          reach the browser's top layer, which no containment clips, is refused
+          by the renderer.) */}
+      {agentOffer && bundleData && appId && !editMarks ? (
+        <React.Suspense fallback={startingScreen(false)}>
+          <AgentPlayer key={appId} name={appName} version={bundleVersion} digest={appId} offer={agentOffer}
+            bytes={bundleData} active={active} normal={normalPlayer} graphicsFailure={graphicsFailure === bundleData}
+            clearFailure={() => setGraphicsFailure(undefined)} />
+        </React.Suspense>
+      ) : normalPlayer}
       {/* What is still arriving once the app is drawn (on a first visit, the
           script engine its taps wait for; later, a page's 3D): a thin line
           over the top of the app, under the permission bar. Drawn after the

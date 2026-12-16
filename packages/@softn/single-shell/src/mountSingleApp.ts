@@ -742,6 +742,47 @@ export function mountApplication(
   backendCall?: HostBackendCall,
   runtimeBase?: string
 ): () => void {
+  // Only a top-level archive has a verified immutable identity. Embedded
+  // previews and private source packs cannot request browser control.
+  const normal = (target: HTMLElement, graphicsFailure?: () => void) =>
+    mountNormal(target, app, backendCall, runtimeBase, graphicsFailure);
+  const { bundleData, bundleDigest } = app;
+  if (!bundleData || !bundleDigest || !app.config.bundle ||
+      (import.meta as {env?: Record<string, string>}).env?.VITE_SOFTN_AGENT === '0' ||
+      typeof window === 'undefined' || window.top !== window) return normal(root);
+  let manifest: Record<string, unknown>;
+  try {
+    if (new URL(app.config.bundle, location.href).origin !== location.origin) return normal(root);
+    manifest = JSON.parse((app.textFiles.get('manifest.json') ?? '{}').replace(/^\uFEFF/, ''));
+  } catch { return normal(root); }
+  if (manifest?.agent === undefined) return normal(root);
+  const requested = new URLSearchParams(location.search).get('agent') === '1';
+  let disposed = false, release: (() => void) | undefined;
+  void import('./agentPanel').then(({ mountAgentPanel }) => {
+    if (disposed) return;
+    release = mountAgentPanel(root, { bytes: bundleData, digest: bundleDigest, manifest,
+      title: app.config.title, requested, normal, runtimeBase,
+      requiresBackend: !!(backendCall || app.config.backendUrl) });
+  }).catch(() => {
+    if (disposed) return;
+    if (!requested) release = normal(root);
+    else {
+      const play = document.createElement('button');
+      play.textContent = 'Agent controls unavailable. Start normal play';
+      play.onclick = () => { if (!disposed) release = normal(root); };
+      root.replaceChildren(play);
+    }
+  });
+  return () => { disposed = true; release?.(); };
+}
+
+function mountNormal(
+  root: HTMLElement,
+  app: RunnableApplication,
+  backendCall?: HostBackendCall,
+  runtimeBase?: string,
+  graphicsFailure?: () => void
+): () => void {
   let disposed = false;
   let containerHandle: SoftNContainerHandle | null = null;
 
@@ -1060,6 +1101,9 @@ export function mountApplication(
     app.bundleData ?? app.containerFiles ?? Object.fromEntries(app.textFiles);
   const mountAbort = new AbortController();
   const isDirectoryPlay = Boolean(app.config.directory);
+  const checkGraphics = (message: string) => {
+    if (/Graphics startup failed|WebGL.*context|context.*WebGL/i.test(message)) graphicsFailure?.();
+  };
 
   void mountSoftNContainer(containerHostEl, {
     ...singleContainerOptions(undefined, runtimeBase),
@@ -1096,7 +1140,10 @@ export function mountApplication(
     },
     onConsole: (level, ...args) => {
       if (disposed) return;
-      if (level === 'error') console.error('[SoftN App]', ...args);
+      if (level === 'error') {
+        console.error('[SoftN App]', ...args);
+        checkGraphics(args.join(' '));
+      }
       else if (level === 'warn') console.warn('[SoftN App]', ...args);
     },
     onReady,
@@ -1110,6 +1157,8 @@ export function mountApplication(
       if (disposed) return;
       console.error('[SoftN Container Error]', err);
       const msg = err instanceof Error ? err.message : String(err);
+      checkGraphics(msg);
+      if (disposed) return;
       if (/storage.*(?:blocked|denied|unavailable|disabled)|localStorage.*(?:denied|blocked)|NS_ERROR_DOM_SECURITY_ERR/i.test(msg)) {
         showStorageNotice();
       } else if (/This app has stopped|Container terminated:|exceeded .* time limit/i.test(msg)) {
@@ -1133,6 +1182,8 @@ export function mountApplication(
       }
     })
     .catch((err) => {
+      if (disposed) return;
+      checkGraphics(String(err));
       if (disposed) return;
       failureNoticeEl?.remove();
       failureNoticeEl = null;

@@ -164,7 +164,8 @@ export function rememberProjectPublishedSlug(projectKey: string | undefined, slu
 async function apiJson<T>(route: string, init: RequestInit = {}): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`/api${route}`, { credentials: 'same-origin', ...init });
+    // Never forward a bundle or the X-Edit-Key header across a redirect.
+    res = await fetch(`/api${route}`, { ...init, credentials: 'same-origin', mode: 'same-origin', redirect: 'error' });
   } catch {
     throw new DirectPublishError(0, 'Could not reach the SoftN directory API from this host.');
   }
@@ -239,6 +240,31 @@ export interface DirectPublishInput {
   projectKey?: string;
 }
 
+function appendThumbnail(fd: FormData, thumbnail?: Blob | null): void {
+  if (!thumbnail) return;
+  const extension = /^image\/(png|jpeg|webp|gif)$/.exec(thumbnail.type)?.[1];
+  if (!extension || !thumbnail.size) throw new DirectPublishError(400, 'Choose a PNG, JPEG, WebP or GIF image.');
+  fd.append('thumbnail', thumbnail, 'thumbnail.' + extension);
+}
+
+function ownedAppRoute(slug: string, action: 'thumbnail' | 'versions'): string {
+  // Edit-key storage is local input. Even encodeURIComponent leaves ".." as a path segment.
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(slug)) throw new DirectPublishError(400, 'Choose a valid listing.');
+  return `/apps/${slug}/${action}`;
+}
+
+/** Replace just the listing image, including after a partial create. Never retry the publish itself. */
+export async function updateThumbnailDirect(slug: string, editKey: string, image: Blob): Promise<PublishedAppSummary> {
+  const body = new FormData();
+  appendThumbnail(body, image);
+  const result = await apiJson<{ app: PublishedAppSummary }>(ownedAppRoute(slug, 'thumbnail'), {
+    method: 'POST',
+    headers: { 'X-Edit-Key': editKey },
+    body,
+  });
+  return result.app;
+}
+
 export async function publishBundleDirect(input: DirectPublishInput): Promise<DirectPublishResult> {
   const fd = new FormData();
   const blob = new Blob([input.bytes as BlobPart], { type: 'application/zip' });
@@ -258,7 +284,7 @@ export async function publishBundleDirect(input: DirectPublishInput): Promise<Di
     if (typeof v === 'string' && v !== '') fd.append(k, v);
   }
   if (input.hosting === 'server' && input.withholdBackend) fd.append('withholdBackend', '1');
-  if (input.thumbnail) fd.append('thumbnail', input.thumbnail, 'thumbnail.png');
+  appendThumbnail(fd, input.thumbnail);
 
   const r = await apiJson<{ app: PublishedAppSummary; editKey: string | null; page: string; warning?: string }>('/apps', {
     method: 'POST',
@@ -277,14 +303,16 @@ export async function publishVersionDirect(input: {
   bytes: Uint8Array;
   fileName: string;
   notes?: string;
+  thumbnail?: Blob | null;
   projectKey?: string;
 }): Promise<DirectVersionResult> {
   const fd = new FormData();
   const blob = new Blob([input.bytes as BlobPart], { type: 'application/zip' });
   fd.append('bundle', blob, input.fileName || 'app.softn');
   if (input.notes?.trim()) fd.append('notes', input.notes.trim());
+  appendThumbnail(fd, input.thumbnail);
 
-  const r = await apiJson<{ app: PublishedAppSummary }>(`/apps/${encodeURIComponent(input.slug)}/versions`, {
+  const r = await apiJson<{ app: PublishedAppSummary }>(ownedAppRoute(input.slug, 'versions'), {
     method: 'POST',
     body: fd,
     headers: { 'X-Edit-Key': input.editKey },

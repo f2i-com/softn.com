@@ -1,6 +1,7 @@
 import { packedTextureMarker, type GameProject } from '@softn/game';
 import { playFiles } from '../softn-game/src/bundle';
 import type { ProjectFiles } from '../softn-game/src/restore';
+import { isGameAgent } from '../softn-game/src/agentProject';
 
 type Content = string | Uint8Array;
 type GameChange = { path: string; op: 'create' | 'update' | 'delete'; content?: Content };
@@ -55,6 +56,13 @@ export function gameFileChanges(files: ProjectFiles, before: GameProject, after:
       const next = JSON.parse(current);
       const target = JSON.parse(String(content));
       if (before.name !== after.name) next.name = after.name;
+      if (!!JSON.parse(String(old)).agent !== !!target.agent) {
+        if (next.agent !== undefined && !isGameAgent(next.agent)) {
+          throw new Error('Review the custom agent declaration in manifest.json before changing simulation settings.');
+        }
+        if (target.agent) next.agent = target.agent;
+        else delete next.agent;
+      }
       if (before.backend?.language !== after.backend?.language) {
         if (!before.backend && (next.backend || files.has('game.db') ||
             next.databases?.some((db: { name: string; file: string }) => db.name === 'game' || db.file === 'game.db'))) {

@@ -154,6 +154,22 @@ npm run demo:container   # builds @softn/container + showcase and serves http://
 
 ---
 
+## Agent Bridge and headless games
+
+An app can opt into a small public model and named actions. The player asks for permission and starts an isolated local copy with temporary data. The same controls are available through browser WebMCP tools and a keyboard-accessible panel. Game Studio can advance a seeded game without a canvas or GPU and replay the run.
+
+After `npm ci` and `npm run build:packages`, run `npm run e2e:install`, `npm run test:agent` and `npm run dev -w @softn/web`. Follow the [author and testing guide](docs/engineering/AGENT_BRIDGE.md) to open the real Component Showcase, the TypeScript counter and [Sinder on the Quay](examples/game-studio/sinder/). See [Game Studio](apps/softn-game/README.md) for export settings and the [verification report](docs/engineering/AGENT_BRIDGE_REPORT.md) for tested browsers and limitations.
+
+### Submit an app to the directory
+
+Ask SoftN Agent to prepare a publication, then choose **Review publishing**. For a WebMCP client, open `/publish?agent=1` on your directory and choose **Enable agent submission**. A browser agent can propose one new listing with a thumbnail. You inspect and approve it before upload. This is a separate permission from testing an app.
+
+For a local coding agent, start with the offline review below. See [agent publishing](docs/engineering/AGENT_PUBLISHING.md) for approval, version updates and Git pushes.
+
+```sh
+npm run --silent publish:app -- --site https://softn.com --source ./dist/app.softn --thumbnail ./cover.png
+```
+
 ## Optional ZIPP Runtime Extensions
 
 SoftN containers can optionally mount signed compiled WebAssembly runtime extensions published at [`f2i-com/zipp-extensions`](https://github.com/f2i-com/zipp-extensions) and pinned with Ed25519 signatures + SHA-256 digests in [`extensions.lock.json`](extensions.lock.json):

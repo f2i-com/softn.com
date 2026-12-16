@@ -105,6 +105,50 @@ describe('r4 host: status text', () => {
   });
 });
 
+describe('local SQLite response acknowledgement', () => {
+  it.each([true, false])('waits for storage only when the handler opts in (quota failure: %s)', async fail => {
+    const writes: string[] = [];
+    const t = new LocalBackendTransport({
+      appId: 'ack-test',
+      storagePrefix: 'ack-test-' + fail + ':',
+      persistStorage: true,
+      storage: {
+        length: 0,
+        clear() {},
+        getItem: () => null,
+        key: () => null,
+        removeItem() {},
+        setItem(key) {
+          if (fail) throw new Error('QuotaExceededError');
+          writes.push(key);
+        },
+      },
+      backend: { runtime: 'javascript', entry: 'save.js', mode: 'api', routes: ['/api/'] },
+      databases: [{ name: 'app', file: 'app.db', seedSql: 'CREATE TABLE saves (n);' }],
+      textFiles: { 'save.js': `function handleRequest(req) {
+        sqlite.open('app.db').execute('INSERT INTO saves VALUES (1)');
+        return { status: 200, headers: req.path === '/api/save' ? {'X-SoftN-Flush':'sqlite'} : {}, body: 'ok' };
+      }` },
+      binaryFiles: {},
+      runtimeUrl: '/runtime/',
+      isolation: 'inline',
+    });
+    try {
+      const request = t.fetch({ method: 'POST', path: '/api/save' });
+      if (fail) await expect(request).rejects.toThrow(/quota/i);
+      else {
+        expect((await request).status).toBe(200);
+        expect(writes.some(k => k.endsWith('sqlite:app.db'))).toBe(true);
+      }
+      // A frontend request header cannot change the backend's response semantics.
+      const ordinary = await t.fetch({ method: 'POST', path: '/api/other', headers: { 'X-SoftN-Flush': 'sqlite' } });
+      expect(ordinary.status).toBe(200);
+    } finally {
+      t.dispose();
+    }
+  });
+});
+
 describe('r4 host: a database too large to keep', () => {
   it('says so once, instead of dropping its changes without a word', async () => {
     const said: string[] = [];

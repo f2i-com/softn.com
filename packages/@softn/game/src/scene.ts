@@ -46,10 +46,12 @@ export function createModel(node: GameNode, onChange?: () => void) {
 }
 
 type PrimitivePool = Map<string,THREE.BufferGeometry>;
-function instantiate(node: GameNode, onChange?: () => void, pool?: PrimitivePool, streamed=false, prepared?:THREE.BufferGeometry) {
+function instantiate(node: GameNode, onChange?: () => void, pool?: PrimitivePool, streamed=false, prepared?:THREE.BufferGeometry, headless=false) {
   const shape = () => {
     switch (node.kind) {
-      case 'gltf': return modelObject(node, onChange);
+      // Bodies use the authored bind-pose bounds. Skeletons and clips are
+      // sampled from node.model. The glTF draw meshes never enter physics.
+      case 'gltf': return headless ? new THREE.Group() : modelObject(node, onChange);
       case 'box': return node.shader?.style === 'Water' ? new THREE.BoxGeometry(1, 1, 1, 32, 1, 32) : new THREE.BoxGeometry();
       case 'terrain': return buildTerrain(node);
       case 'sphere': return new THREE.SphereGeometry(0.5, 32, 20);
@@ -74,7 +76,7 @@ function instantiate(node: GameNode, onChange?: () => void, pool?: PrimitivePool
       part.material.metalness = node.metalness;
       part.material.roughness = node.roughness;
       part.castShadow = part.receiveShadow = true;
-      if (node.shader) {
+      if (node.shader && !headless) {
         const base = part.material;
         part.material = shaderMaterial(node.shader, base);
         base.dispose();
@@ -112,11 +114,14 @@ function releaseObject(root: THREE.Object3D, pool?: PrimitivePool) {
   root.removeFromParent();
 }
 
-export function createRenderer(canvas: HTMLCanvasElement, postProcessing=false) {
+/** Hosts with a constrained viewport may negotiate their own WebGL 2 context. */
+export function createRenderer(canvas: HTMLCanvasElement, postProcessing=false,
+  viewport?: { context: WebGL2RenderingContext; pixelRatio?: number }) {
   // Post-processing draws the scene to a texture. MSAA on the final
   // full-screen triangle pair only adds a resolve of the same image.
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !postProcessing, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !postProcessing, alpha: true,
+    ...(viewport && { context: viewport.context }) });
+  renderer.setPixelRatio(Math.min(viewport?.pixelRatio || window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   return renderer;
@@ -304,7 +309,7 @@ export class GameScene {
   readonly sun = new THREE.DirectionalLight(0xffefd6);
   private readonly rim = new THREE.DirectionalLight(0xffdbb8, 1.1);
   private readonly sky = new THREE.HemisphereLight(0xfffaff, 0xc3bde5, 1.65);
-  private readonly climate=new WeatherSystem(this.scene,this.sun,this.rim,this.sky);
+  private readonly climate:WeatherSystem;
   private readonly landscape=new TerrainStream(this.scene);
   private readonly animationLOD=new AnimationLOD();
   private definitions = new Map<string, GameNode>();
@@ -323,7 +328,8 @@ export class GameScene {
   readonly frameBudget?:FrameBudget;
 
   constructor(project: GameProject, private readonly onChange?: () => void, private readonly playMode = false,
-    private readonly loadWorldCell?:WorldLoader, adaptive=false, deferWorld=false) {
+    private readonly loadWorldCell?:WorldLoader, adaptive=false, deferWorld=false, readonly headless=false) {
+    this.climate=new WeatherSystem(this.scene,this.sun,this.rim,this.sky,!headless);
     if(adaptive)this.frameBudget=new FrameBudget();
     const key = this.sun;
     key.position.set(-6, 10, 5);
@@ -389,21 +395,21 @@ export class GameScene {
     }
     for (const node of project.nodes) {
       if (this.objects.has(node.id)) continue;
-      const object = instantiate(node, this.onChange, this.primitives);
+      const object = instantiate(node, this.onChange, this.primitives,false,undefined,this.headless);
       this.scene.add(object);
       this.objects.set(node.id, object);
     }
     this.definitions = next;
-    if (this.playMode && project.instancing !== false && (plan || project.nodes.length >= 4)) {
+    if (!this.headless && this.playMode && project.instancing !== false && (plan || project.nodes.length >= 4)) {
       const batches = new InstanceBatches(project, this.objects);
       if (plan || batches.active) instanceBatches.set(this.scene, batches);
     }
-    if(this.playMode && (project.autoLOD ?? !!plan)) {
+    if(!this.headless && this.playMode && (project.autoLOD ?? !!plan)) {
       const detail=new DetailLevels(project.lodBias ?? 1,this.frameBudget);
       detail.add(project.nodes,this.objects);
       levels.set(this.scene,detail);
     }
-    if(this.playMode && (project.occlusionCulling ?? !!plan)) {
+    if(!this.headless && this.playMode && (project.occlusionCulling ?? !!plan)) {
       cullers.set(this.scene,new OcclusionCuller(project,this.objects,instanceBatches.get(this.scene)));
     }
     if(plan) {
@@ -427,15 +433,16 @@ export class GameScene {
       this.motions.set(layer.id,new MotionPlayer(layer.graph,project.nodes,this.objects,stack,layer.id));
     }
     this.effectNodes=Array.from(next.values()).filter(node=>node.model || animatedShader(node.shader));
-    this.landscape.sync(project,this.objects);
+    // PhysicsWorld samples its own CPU landscapeField. Tiles and foliage are visual only.
+    if(!this.headless)this.landscape.sync(project,this.objects);
     this.animationLOD.sync(this.effectNodes,this.playMode && (project.animationLOD ?? project.autoLOD ?? !!plan),project.animationRates,project.lodBias);
-    this.particles.sync(project.nodes);
+    if(!this.headless)this.particles.sync(project.nodes);
     this.advanceEffects(0,undefined,!deferWorld);
   }
 
   private prepareCell(nodes:GameNode[],prepared?:Map<GameNode,THREE.BufferGeometry>):CellStage {
     const parts:THREE.Object3D[]=[];
-    const streamed=typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__;
+    const streamed=!this.headless && typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__;
     let registration:ReturnType<typeof cellRegistration>|undefined;
     let counted=0,bytes=0,queued=0;
     return {
@@ -451,7 +458,7 @@ export class GameScene {
         const deadline=limit===Infinity ? Infinity : Math.min(performance.now()+2,until ?? Infinity);
         while(parts.length<end) {
           const node=nodes[parts.length];
-          parts.push(instantiate(node,this.onChange,this.primitives,streamed,prepared?.get(node)));
+          parts.push(instantiate(node,this.onChange,this.primitives,streamed,prepared?.get(node),this.headless));
           if(deadline!==Infinity && performance.now()>=deadline)break;
         }
         return parts.length;
@@ -791,6 +798,7 @@ export class GameScene {
     this.updateMotion(seconds);
     this.climate.update(seconds,this.camera);
     if(updateWorld)this.updateWorld(previewCamera);
+    if(this.headless)return;
     this.animationLOD.begin(this.camera,seconds);
     this.particles.update(seconds,this.objects);
     for (const node of this.effectNodes) {

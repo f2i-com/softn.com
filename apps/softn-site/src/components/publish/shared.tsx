@@ -1,3 +1,4 @@
+import { fitImage } from '@softn/bundle-format/publish';
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ApiError } from '../../lib/api';
 import type { Inspection } from '../../lib/inspectBundle';
@@ -80,28 +81,6 @@ export function PrepublishReport({ info, extra = [] }: { info: Inspection | null
   );
 }
 
-/** A screenshot resized to fit the card, as a PNG (or JPEG when it came in as one). */
-async function fitImage(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file);
-  try {
-    const maxW = 1280;
-    const maxH = 800;
-    const scale = Math.min(1, maxW / bitmap.width, maxH / bitmap.height);
-    const w = Math.max(1, Math.round(bitmap.width * scale));
-    const h = Math.max(1, Math.round(bitmap.height * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return file;
-    ctx.drawImage(bitmap, 0, 0, w, h);
-    const type = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
-    return await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b ?? file), type, 0.9));
-  } finally {
-    bitmap.close();
-  }
-}
-
 /**
  * The chosen screenshot, fitted, or null with `say` told why not. A file
  * that is not the image its name and type claim makes the decode throw, and
@@ -129,10 +108,11 @@ export interface ChosenThumbnail {
 /**
  * The screenshot chosen for the card, fitted in this browser. `take` fits a
  * picked file and replaces the one before it; a file that is not a picture
- * is reported through `say` and changes nothing. `clear` lets it go.
+ * is reported through `say` and leaves the selection empty. `clear` lets it go.
  */
-export function useThumbnail(say: (problem: string) => void): { thumb: ChosenThumbnail | null; take: (f: File) => Promise<void>; clear: () => void } {
+export function useThumbnail(say: (problem: string) => void): { thumb: ChosenThumbnail | null; preparing: boolean; take: (f: File) => Promise<void>; clear: () => void } {
   const [thumb, setThumb] = useState<ChosenThumbnail | null>(null);
+  const [preparing, setPreparing] = useState(false);
   const activeUrlRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
   const reqIdRef = useRef(0);
@@ -147,8 +127,13 @@ export function useThumbnail(say: (problem: string) => void): { thumb: ChosenThu
     };
   }, []);
   const take = async (f: File) => {
-    const reqId = ++reqIdRef.current;
-    const blob = await fitChosenImage(f, say);
+    clear(); // A failed replacement must not silently attach the previous picture.
+    const reqId = reqIdRef.current;
+    setPreparing(true);
+    const blob = await fitChosenImage(f, problem => {
+      if (mountedRef.current && reqId === reqIdRef.current) say(problem);
+    });
+    if (mountedRef.current && reqId === reqIdRef.current) setPreparing(false);
     if (!blob || !mountedRef.current || reqId !== reqIdRef.current) return;
     if (activeUrlRef.current) URL.revokeObjectURL(activeUrlRef.current);
     const nextUrl = URL.createObjectURL(blob);
@@ -157,11 +142,12 @@ export function useThumbnail(say: (problem: string) => void): { thumb: ChosenThu
   };
   const clear = () => {
     reqIdRef.current++;
+    setPreparing(false);
     if (activeUrlRef.current) {
       URL.revokeObjectURL(activeUrlRef.current);
       activeUrlRef.current = null;
     }
     setThumb(null);
   };
-  return { thumb, take, clear };
+  return { thumb, preparing, take, clear };
 }

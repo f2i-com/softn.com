@@ -686,6 +686,51 @@ limits and one rating per person per app. An IPv6 address counts as its /64
 for both, since a subscriber picks a fresh address in their prefix at will.
 Nothing else about a visitor is kept.
 
+## Publishing a listing thumbnail
+
+To give an app a public directory picture on upload and on every new Git
+version, put the image in the bundle and name its path in `manifest.json`.
+Commit both files for Git publishing. For example, a bundle containing
+`index.html` and `assets/card.png` can use this manifest.
+
+```json
+{
+  "name": "Notebook",
+  "version": "1.0.0",
+  "engine": 2,
+  "main": "index.html",
+  "thumbnail": "assets/card.png"
+}
+```
+
+The path is case-sensitive, relative to the bundle root and uses forward
+slashes. Include the frontend directory in the path if the picture is in
+one. Absolute paths, URLs, query strings, fragments, control characters,
+empty segments and traversal are refused. The server reads only the named
+archive entry. A filename alone never opts a project into thumbnail updates.
+
+For `POST /api/apps` and `POST /api/apps/{slug}/versions`, a separate
+multipart `thumbnail` file or JSON `thumbnailBase64` overrides the picture
+for that submission. Keep the declared picture valid even with an override.
+Omit both sources on a new version to preserve the current picture.
+Pushing identical files to Git remains a no-op. To change just the image
+use `POST /api/apps/{slug}/thumbnail`. Both update routes require the
+owner's edit key in `X-Edit-Key`. Authorise publishing separately from
+any permissions an agent holds inside the running app. Keep keys out of
+the bundle, repository, URL and screenshots.
+
+The directory checks PNG, JPEG, GIF and WebP headers and uses its configured
+thumbnail budget. The defaults allow 2,097,152 bytes, 8,192 pixels per side
+and 16,000,000 pixels in total. Images are public, including any embedded
+metadata, and pass through the credential checks. Invalid declarations,
+missing files and invalid images are refused before a version is accepted.
+Read the returned app's `thumbnail` URL after an update. Its cache key
+changes even if two replacements arrive within the same second.
+
+Run `node --test test/publishing-integrity.test.mjs test/git-push.test.mjs`
+from this directory with PHP and Git on PATH. The tests use temporary
+repositories and a local PHP server with disposable app keys.
+
 ## Publishing with git
 
 An app with an edit key is a git remote that takes pushes:
@@ -954,12 +999,12 @@ push can be here.
 | `GET /api/apps` | Search and browse. `q=`, `category=`, `tag=`, `author=`, `cap=nonet\|none\|storage\|worker`, `sort=trending\|newest\|top\|remixed\|runs\|name`, `page=`, `perPage=` |
 | `GET /api/apps/{slug}` | One listing, with its versions |
 | `GET /api/apps/{slug}/bundle.softn` | The bundle. `v=` picks a version, `sha256=` pins its digest (a 404 when the version's bytes are no longer those), `download=1` sends it as an attachment. Carries an `ETag` and answers `If-None-Match` with a 304; `HEAD` gives the headers alone. See "Caching a bundle" |
-| `GET /api/apps/{slug}/thumbnail`, `/icon` | Pictures. The URLs the API hands out carry `?v=<updated_at>` because pictures are cached for ten minutes. Served, like every bundle, with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and `X-Content-Type-Options: nosniff`: they are publishers' bytes on the site's own origin, and an SVG opened as a page must run nothing there |
+| `GET /api/apps/{slug}/thumbnail`, `/icon` | Pictures. The URLs carry an opaque `?v=` cache key because pictures are cached for ten minutes. The server sends `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and `X-Content-Type-Options: nosniff` to prevent active content on the site's origin. |
 | `GET /api/apps/{slug}/source` | The bundle's source files, for the app page's viewer |
 | `GET /api/apps/{slug}/comments`, `/rating` | Comments (paged) and the rating summary |
 | `GET /api/categories` | Categories with counts. The site-owned ones (Games, Examples, …) are refreshed on every request so renamed core categories reach existing directories |
 | `POST /api/apps` | Publish. The bundle goes as a multipart field named `bundle`, as the raw request body, or as `bundleBase64` in JSON; other fields are `name`, `description`, `author`, `category`, `tags`, `notes`, `primary`, `parent`, `thumbnail`. `parent` is the slug of the app remixed, or its name when exactly one app has it. Answers with the listing and its `editKey` |
-| `POST /api/apps/{slug}/versions` | A new version of the bundle (`X-Edit-Key`) |
+| `POST /api/apps/{slug}/versions` | A new version of the bundle (`X-Edit-Key`), with optional `notes` and `thumbnail` or `thumbnailBase64`. See [Publishing a listing thumbnail](#publishing-a-listing-thumbnail). |
 | `GET /api/git/{slug}.git/info/refs`, `POST /api/git/{slug}.git/git-receive-pack` | `git push`, with the edit key as the password. See "Publishing with git" |
 | `POST /api/git/{slug}.git/info/lfs/objects/batch` | Always 404 with a `message` that git-lfs shows: files kept in LFS are not taken. See "Publishing with git" |
 | `PATCH /api/apps/{slug}` | Change the listing's fields (`X-Edit-Key`). `hiddenRemixes`, a list of the app's remixes, takes those off its page and out of its remix count (in trending too) without changing `updated_at`; it is the whole list, and a name in it that is not a remix of the app is dropped. The page's detail names them as `hiddenRemixes`, so the owner can put them back. In the categorized layout a new `category` or `subcategory` moves the app's folder, and answers `409` with nothing changed when the folder cannot move there |

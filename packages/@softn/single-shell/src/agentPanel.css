@@ -1,0 +1,31 @@
+.single-agent-shell { display: flex; flex-direction: column; height: 100dvh }
+.single-agent-shell > div { flex: 1; min-height: 0; position: relative; contain: layout paint }
+.single-agent-shell > div > div { height: 100% }
+.single-agent-shell > [hidden], .single-agent-panel [hidden] { display: none }
+.single-agent-panel {
+  background: #142236; color: #f6f9ff; font: 14px/1.45 system-ui, sans-serif;
+  overflow: auto; max-height: 46dvh; overflow-wrap: anywhere;
+  padding: 0 12px 5px; isolation: isolate; z-index: 3;
+}
+.single-agent-panel:has(+ [hidden]) { max-height: 100dvh }
+.single-agent-panel > div:first-child {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  position: sticky; top: 0; padding-block: 6px; background: #142236;
+}
+.single-agent-panel [role=status] { color: #acecd8; flex: 1 }
+.single-agent-panel p { margin: 6px 0 }
+.single-agent-panel form { margin-block: 6px }
+.single-agent-panel fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
+.single-agent-panel label { display: inline-flex; align-items: center; gap: 6px; margin-right: 10px }
+.single-agent-panel button, .single-agent-panel input:not([type=checkbox]), .single-agent-panel select {
+  color: inherit; background: #233955; border: 1px solid #71859b; border-radius: 6px;
+  padding: 6px 10px; margin: 2px 6px 2px 0; font: inherit;
+}
+.single-agent-panel input:not([type=checkbox]) { width: 9em }
+.single-agent-panel button { cursor: pointer }
+.single-agent-panel button:hover { background: #31557e }
+.single-agent-panel .single-agent-stop { background: #902831; border-color: #fb9e9e }
+.single-agent-panel :disabled { opacity: .62; cursor: default }
+.single-agent-panel :focus-visible { outline: 3px solid #ffdf86; outline-offset: 1px }
+.single-agent-panel pre { white-space: pre-wrap; font-size: 13px }
+.layout-page .single-agent-shell > div { overflow: auto }

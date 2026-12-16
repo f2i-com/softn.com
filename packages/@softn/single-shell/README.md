@@ -36,3 +36,9 @@ theme-color and color-scheme metas into the document.
 The container host options, consent storage, and failure wording are shared with
 `@softn/runtime-shell` so standalone, web, and desktop hosts handle bundles
 consistently.
+
+## Agent access
+
+On a top-level, same-origin bundle with a supported `manifest.agent`, the shell lazy-loads the consent panel. Append `?agent=1` to request the panel before normal startup. The player requires fresh consent and keeps the worker, grants and results local to this mount. Hosted backends and private source packs are ineligible. Set `VITE_SOFTN_AGENT=0` at build time to disable the host feature.
+
+See the [host and protocol guide](../../../docs/engineering/AGENT_BRIDGE.md). After building packages and running `npm run agent:examples`, use `node --test packages/@softn/single-shell/scripts/check-agent-play.mjs` for a native Chromium check.

@@ -8,7 +8,7 @@ import { Arrow } from '../glyphs';
 import './GameStarters.css';
 
 // Real game footage recorded in Runtime by scripts/build/capture-game-previews.mjs.
-const previews = import.meta.glob<string>('../../../../softn-game/src/previews/{Maple-Shrine,Amber-Run,Manta-School}.jpg',
+const previews = import.meta.glob<string>('../../../../softn-game/src/previews/{Maple-Shrine,Amber-Run,Manta-School,Skybound}.jpg',
   { eager: true, import: 'default', query: '?url' });
 const clips = import.meta.glob<string>('../../previews/*.mp4', { eager: true, import: 'default', query: '?url' });
 
@@ -29,9 +29,9 @@ function GamePreview({ file, name, runtime, enabled }: { file: string; name: str
     <a ref={stageRef} className="game-poster" href={runtime} aria-label={'Play ' + name}>
       <img src={previews['../../../../softn-game/src/previews/' + file + '.jpg']}
         loading="lazy" decoding="async" width="512" height="288" alt="" />
-      <video ref={video} muted loop playsInline preload="none" aria-hidden="true"
-        onPlaying={() => setShowClip(true)} onError={() => setShowClip(false)} data-ready={showClip} />
-      <span>Open game <Arrow /></span>
+      {clip && <video ref={video} muted loop playsInline preload="none" aria-hidden="true"
+        onPlaying={() => setShowClip(true)} onError={() => setShowClip(false)} data-ready={showClip} />}
+      <span>Play Game <Arrow /></span>
     </a>
   );
 }
@@ -64,21 +64,23 @@ export function GameStarters() {
           </div>
         </div>
         <div className="game-examples">
-          {starters.map(({ id, name, file, topic, description }) => {
+          {starters.map(({ id, name, title = name, file, topic, description, source }) => {
             const bundle = '/examples/' + file + '.softn';
             const { runtime, studio } = exampleLinks(bundle, '/#game-' + id);
             return (
-              <article key={id} id={'game-' + id} aria-labelledby={'name-' + id}>
-                <GamePreview file={file} name={name} runtime={runtime} enabled={enabled} />
+              <article key={id} id={'game-' + id} className={source ? 'game-feature' : undefined} aria-labelledby={'name-' + id}>
+                <GamePreview file={file} name={title} runtime={runtime} enabled={enabled} />
                 <div className="game-info">
                   <p className="game-topic">{topic}</p>
-                  <h3 id={'name-' + id}>{name}</h3>
+                  <h3 id={'name-' + id}>{title}</h3>
                   <p>{description}</p>
                   <div className="game-links">
                     <a className="cta cta-small" href={GAME_HREF + '?example=' + id}
-                      aria-label={'Edit ' + name + ' in Game Studio'}>Edit in Game Studio <Arrow /></a>
-                    <a href={studio} aria-label={'Open ' + name + ' in Agent'}>Open in Agent</a>
-                    <a href={bundle} download={file + '.softn'} aria-label={'Download ' + name}>Download .softn</a>
+                      aria-label={(source ? 'Open ' : 'Edit ') + title + ' in Game Studio'}>
+                      {source ? 'Open in Game Studio' : 'Edit in Game Studio'} <Arrow /></a>
+                    {source && <a href={'/examples/' + source} download={source}>Download Project</a>}
+                    <a href={studio} aria-label={'Open ' + title + ' in Agent'}>Open in Agent</a>
+                    <a href={bundle} download={file + '.softn'} aria-label={'Download ' + title}>Download .softn</a>
                   </div>
                 </div>
               </article>

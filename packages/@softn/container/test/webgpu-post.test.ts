@@ -3,6 +3,7 @@ import * as T from 'three';
 import * as G from 'three/webgpu';
 import { postSettings } from '../src/webgpu-lens';
 import { WebGPUPost,composite,reduce } from '../src/webgpu-post';
+import { atmosphereShader,atmosphereUniforms,occlusionFade } from '../src/atmosphere';
 
 function postFixture(cached:boolean) {
   vi.stubGlobal('GPUBufferUsage',{UNIFORM:64,COPY_DST:8});
@@ -109,6 +110,39 @@ describe('WebGPU post-processing resources',()=>{
 });
 
 describe('WebGPU composite uniforms',()=>{
+  it('fades undersampled contact shadows on both backends without fading nearby or orthographic surfaces',()=>{
+    const scene=new T.Scene();
+    const lens={occlusionRadius:.72};
+    scene.userData.softnLens=lens;
+    const gl=atmosphereUniforms(T),gpu=postSettings(G);
+    for(const shader of [atmosphereShader,composite]){
+      expect(shader).toContain('fade='+occlusionFade);
+      expect(shader).toContain('return mix(1.');
+      expect(shader.indexOf('if(fade<=0.)')).toBeGreaterThan(shader.indexOf(occlusionFade));
+    }
+    expect(occlusionFade).toBe('smoothstep(3.,6.,projectedRadius)');
+    const perspective=new T.PerspectiveCamera(55,16/9,.05,500);
+    const ortho=new T.OrthographicCamera(-32,32,18,-18,.05,500);
+    for(const camera of [perspective,ortho]){
+      gl.update(lens,scene,camera);
+      camera.coordinateSystem=T.WebGPUCoordinateSystem;
+      camera.updateProjectionMatrix();
+      gpu.update(scene,camera,1280,720);
+      const m=gpu.values.subarray(48,64);
+      const reach=gpu.values[14],height=gpu.values[13];
+      for(const z of [10,110,220]){
+        const glRadius=.5*720*new T.Vector3(0,gl.uniforms.reach.value,-z)
+          .applyMatrix4(gl.uniforms.toClip.value).y;
+        const gpuRadius=.5*reach*height*m[5]/(m[15]-z*m[11]);
+        expect(gpuRadius).toBeCloseTo(glRadius,4);
+        const weight=T.MathUtils.smoothstep(gpuRadius,3,6);
+        if(camera===ortho||z===10)expect(weight).toBe(1);
+        else if(z===220)expect(weight).toBe(0);
+        else expect(weight).toBeCloseTo(.5,1);
+      }
+    }
+  });
+
   it('reconstructs camera depth for both projections and updates world-space matrices',()=>{
     const scene=new T.Scene();
     const {values,update}=postSettings(G);

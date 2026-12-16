@@ -624,6 +624,122 @@ test('the demo sync keeps what the operator set on a demo, and still brings its 
   assert.equal(await category('twenty48'), 'tools');
 });
 
+function picturedBundle(thumbnail, picture = PNG_1x1) {
+  const manifest = { name: 'Gallery', main: 'ui/main.ui', version: '1.0.0', thumbnail };
+  return Buffer.from(makeBundle(manifest.name, { extra: {
+    'manifest.json': Buffer.from(JSON.stringify(manifest)),
+    'assets/card.png': picture,
+  } }));
+}
+
+test('thumbnail declarations and explicit uploads apply to new listings and versions, with fresh picture URLs', skip, async () => {
+  const s = await server();
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+  const card = 'assets/card.png';
+  const bundle = picturedBundle(card);
+  const picture = async (app) => {
+    const response = await fetch(s.base + app.thumbnail);
+    assert.match(response.headers.get('content-security-policy'), /sandbox/);
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    return Buffer.from(await response.arrayBuffer());
+  };
+  const first = await s.api('POST', '/api/apps', { body: { bundleBase64: bundle.toString('base64'), category: 'tools' } });
+  assert.equal(first.status, 201, first.text);
+  const { app, editKey } = first.json;
+  assert.equal(app.thumbnailKind, 'image');
+  assert.deepEqual(await picture(app), PNG_1x1);
+  const route = '/api/apps/' + app.slug;
+  const headers = { 'X-Edit-Key': editKey };
+  const form = new FormData();
+  form.append('bundle', new Blob([bundle]), 'gallery.softn');
+  form.append('thumbnail', new Blob([gif]), 'override.gif');
+  const denied = await s.api('POST', route + '/versions', { body: form });
+  assert.equal(denied.status, 403);
+  assert.deepEqual(await picture(app), PNG_1x1);
+  const second = await s.api('POST', route + '/versions', { body: form, headers });
+  assert.equal(second.status, 201, second.text);
+  assert.notEqual(second.json.app.thumbnail, app.thumbnail);
+  assert.deepEqual(await picture(second.json.app), gif);
+  const current = (await s.api('GET', route)).json.app;
+  assert.equal(current.thumbnail, second.json.app.thumbnail);
+  const page = await (await fetch(s.base + '/app/' + app.slug)).text();
+  assert.ok(page.includes(current.thumbnail), 'the Open Graph picture uses the same revision');
+  const omitted = await s.api('POST', route + '/versions', { body: { bundleBase64: picturedBundle(undefined).toString('base64') }, headers });
+  assert.equal(omitted.status, 201, omitted.text);
+  assert.equal(omitted.json.app.thumbnail, current.thumbnail);
+  assert.deepEqual(await picture(omitted.json.app), gif);
+  const replaced = await s.api('POST', route + '/versions', { body: { bundleBase64: bundle.toString('base64') }, headers });
+  assert.equal(replaced.status, 201, replaced.text);
+  assert.notEqual(replaced.json.app.thumbnail, omitted.json.app.thumbnail);
+  assert.deepEqual(await picture(replaced.json.app), PNG_1x1);
+  const override = { bundleBase64: bundle.toString('base64'), thumbnailBase64: gif.toString('base64'), category: 'tools' };
+  for (const [url, auth] of [['/api/apps', {}], [route + '/versions', headers]]) {
+    const result = await s.api('POST', url, { body: override, headers: auth });
+    assert.equal(result.status, 201, result.text);
+    assert.deepEqual(await picture(result.json.app), gif);
+  }
+});
+
+test('a failed thumbnail write or later version failure preserves the live picture and bundle', skip, async () => {
+  const s = await server();
+  const { app, editKey } = await s.publish('Protected');
+  const route = '/api/apps/' + app.slug;
+  const dir = path.join(s.dataDir, 'apps', app.slug);
+  const headers = { 'X-Edit-Key': editKey };
+  const current = await s.api('POST', route + '/thumbnail', { headers, body: { thumbnailBase64: PNG_1x1.toString('base64') } });
+  assert.equal(current.status, 200, current.text);
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+  const body = {
+    bundleBase64: Buffer.from(makeBundle('Protected', { icon: { path: 'assets/icon.png', bytes: PNG_1x1 } })).toString('base64'),
+    thumbnailBase64: gif.toString('base64'),
+  };
+  for (const [blocked, status] of [['thumb.gif', 503], ['icon.png', 500]]) {
+    fs.mkdirSync(path.join(dir, blocked));
+    const failure = await s.api('POST', route + '/versions', { headers, body });
+    assert.equal(failure.status, status, failure.text);
+    fs.rmdirSync(path.join(dir, blocked));
+    const latest = (await s.api('GET', route)).json.app;
+    assert.equal(latest.version, 1);
+    assert.equal(latest.thumbnail, current.json.app.thumbnail);
+    assert.deepEqual(Buffer.from(await (await fetch(s.base + latest.thumbnail)).arrayBuffer()), PNG_1x1);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['app.json', 'thumb.png', 'v1.softn']);
+  }
+});
+
+test('invalid thumbnail declarations, oversized images and credentials never replace a live version', skip, async () => {
+  const s = await server({ config: { maxThumbnailBytes: 1024, limits: { version: [100, 3600] } } });
+  const post = (url, bytes, headers = {}, extra = {}) => s.api('POST', url, {
+    headers, body: { bundleBase64: bytes.toString('base64'), category: 'tools', ...extra },
+  });
+  const card = 'assets/card.png';
+  const bad = await post('/api/apps', picturedBundle('missing.png'));
+  assert.equal(bad.status, 400, bad.text);
+  assert.equal((await s.api('GET', '/api/apps')).json.total, 0);
+  const { app, editKey } = (await post('/api/apps', picturedBundle(card))).json;
+  const route = '/api/apps/' + app.slug;
+  const headers = { 'X-Edit-Key': editKey };
+  const credential = Buffer.concat([PNG_1x1, Buffer.from(editKey)]);
+  for (const [path, image, status, extra] of [
+    ...[null, false, {}, '', '../card.png', './assets/card.png', '/assets/card.png', 'assets//card.png',
+      'assets\\card.png', 'https://example.test/image', 'missing.png'].map((path) => [path, PNG_1x1, 400]),
+    [card, Buffer.from('<svg/>'), 400],
+    [card, Buffer.concat([PNG_1x1, Buffer.alloc(1024)]), 413],
+    [card, pngDeclaring(8193, 1), 422],
+    [card, pngDeclaring(5000, 5000), 422],
+    [card, credential, 400],
+    [card, PNG_1x1, 400, { thumbnailBase64: credential.toString('base64') }],
+    [card, PNG_1x1, 400, { thumbnailBase64: 'invalid!' }],
+  ]) {
+    const rejected = await post(route + '/versions', picturedBundle(path, image), headers, extra);
+    assert.equal(rejected.status, status, rejected.text);
+    assert.ok(!rejected.text.includes(editKey));
+  }
+  const latest = (await s.api('GET', route)).json.app;
+  assert.equal(latest.version, 1);
+  assert.equal(latest.thumbnail, app.thumbnail);
+  assert.deepEqual(Buffer.from(await (await fetch(s.base + latest.thumbnail)).arrayBuffer()), PNG_1x1);
+});
+
 test('a picture the client already holds is answered 304', skip, async () => {
   const s = await server();
   const pub = await s.publish('Pictured', { icon: { path: 'assets/icon.png', bytes: PNG_1x1 } });

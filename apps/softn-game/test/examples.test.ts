@@ -1,9 +1,13 @@
 import { expect, it, vi } from 'vitest';
 import { validateProject } from '@softn/game';
 import { examples, findExamples } from '../src/examples';
+import { bundleGame } from '../src/bundle';
+import { projectFromBundle } from '../src/restore';
 
 it('finds editable scenes by category, partial title and gameplay feature', () => {
-  expect(findExamples(' xDb ').map(item => item.name)).toEqual(['Amber Run']);
+  expect(findExamples(' xDb ').map(item => item.name)).toEqual(['Skybound', 'Amber Run']);
+  expect(findExamples('cat flight', 'Gameplay').map(item => item.name)).toEqual(['Skybound']);
+  expect(findExamples('linked dungeon', 'Worlds').map(item => item.name)).toEqual(['Bellspire']);
   expect(findExamples('cloth', 'Physics').map(item => item.name)).toEqual(['Silk Sky']);
   expect(findExamples('water REFLECTIONS', 'Rendering').map(item => item.name)).toContain('Mirror Lake');
   expect(findExamples('swimming pearls', 'Animation').map(item => item.name)).toEqual(['Manta School']);
@@ -25,4 +29,22 @@ it('opens every listed scene as a valid editable project', async ({ onTestFinish
     expect(scene.nodes.length, item.name).toBeGreaterThan(0);
     expect(new Set(scene.nodes.map(node => node.id)).size, item.name).toBe(scene.nodes.length);
   }
+}, 30000);
+
+it('restores both Skybound sound banks, scripts and linked data on an editor re-import', async () => {
+  const home = await examples.find(item => item.name === 'Skybound')!.load();
+  const child = await examples.find(item => item.name === 'Bellspire')!.load();
+  for (const scene of [home, child]) {
+    const restored = projectFromBundle(bundleGame(scene));
+    expect(restored.sounds?.meow?.startsWith('data:audio/mpeg;base64,')).toBe(true);
+    expect(restored.sounds).toEqual(scene.sounds);
+    expect(restored.code).toBe(scene.code);
+    expect(restored.backend).toEqual(scene.backend);
+    expect(restored.levels).toEqual(scene.levels);
+    expect(restored.nodes.map(n => n.id)).toEqual(scene.nodes.map(n => n.id));
+  }
+  expect(home.levels?.map(link => link.id)).toEqual(['bellspire']);
+  const linked = projectFromBundle(Buffer.from(home.levels![0].bundle!, 'base64'));
+  expect(linked.sounds).toEqual(child.sounds);
+  expect(linked.nodes.find(n => n.id === 'bell_feather')?.position).toEqual(child.nodes.find(n => n.id === 'bell_feather')?.position);
 }, 30000);

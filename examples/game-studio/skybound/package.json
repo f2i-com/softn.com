@@ -1,0 +1,11 @@
+{
+  "name": "skybound-shattered-isles",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "tsc -p tsconfig.json && node --test tests/*.test.mjs",
+    "build": "node tools/build.mjs && node tools/package.mjs",
+    "author": "node tools/build.mjs --author",
+    "walk": "node tests/walk.mjs"
+  }
+}

@@ -4,6 +4,7 @@ import { Menu } from './Menu';
 import * as THREE from 'three';
 import { createModel, disposeModel, disposeObject, makeNode, models, parseModel, primitives, type GameNode, type GameProject, type NodeKind } from '@softn/game';
 import { butterflySource } from './butterfly';
+import { initialProfile } from './viewportGraphics';
 import { Timeline, type TimelineProps } from './Timeline';
 import { Box, Cat, ChevronDown, ChevronRight, Circle, CircleDollarSign, Cone, Cylinder, Eye, EyeOff, Globe2,
   Check, ChevronUp, Filter, Lamp, Landmark, Layers, Leaf, Mountain, Plus, Search, Settings2, Shapes, Upload, Waypoints } from 'lucide-react';
@@ -31,9 +32,24 @@ export const assets: Asset[] = [...gallery, ...shapes];
 let thumbnails: ReturnType<typeof makeThumbnails> | undefined;
 async function makeThumbnails() {
   const images: Partial<Record<Asset, string>> = {};
+  // The built-in icons already identify every model. Avoid competing with
+  // the scene for a second GPU context when opening Studio on a phone.
+  if (initialProfile() === 'mobile') return images;
   const canvas = document.createElement('canvas');
-  if (!canvas.getContext('webgl2', { antialias: true, alpha: true })) return images;
-  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+  const context = canvas.getContext('webgl2', { antialias: true, alpha: true });
+  if (!context) return images;
+  let renderer: THREE.WebGLRenderer | undefined;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, context });
+    await drawThumbnails(renderer, images);
+    return images;
+  } finally {
+    renderer?.dispose();
+    context.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+}
+
+async function drawThumbnails(renderer: THREE.WebGLRenderer, images: Partial<Record<Asset, string>>) {
   renderer.setSize(192, 152);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(26, 192 / 152, 0.01, 200);
@@ -51,14 +67,14 @@ async function makeThumbnails() {
     camera.position.set(kind === 'gate' || kind === 'gltf' ? 0.18 : 0.57,
       kind === 'island' || kind === 'terrain' ? 0.85 : 0.4, 1).setLength(extent * 2.62).add(center);
     camera.lookAt(center);
-    renderer.render(scene, camera);
-    images[kind] = canvas.toDataURL();
-    if (kind === 'gltf') { scene.remove(model); disposeModel(model); }
-    else disposeObject(model);
+    try {
+      renderer.render(scene, camera);
+      images[kind] = renderer.domElement.toDataURL();
+    } finally {
+      if (kind === 'gltf') { scene.remove(model); disposeModel(model); }
+      else disposeObject(model);
+    }
   }
-  renderer.dispose();
-  renderer.forceContextLoss();
-  return images;
 }
 
 export function AssetLibrary({ add, importFile, selected, patch, bone, selectBone }: TimelineProps & {

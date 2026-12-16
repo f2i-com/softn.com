@@ -2,6 +2,7 @@ import { openBundleArchive } from '@softn/bundle-format';
 import { cellPath, levelIdPattern, maxTextureAssets, shaderSamplers, textureAssetPath, validateProject,
   type GameNode, type GameProject, type ShaderTexture } from '@softn/game';
 import { embeddedLevel } from './bundle';
+import { agentBlocker, isGameAgent } from './agentProject';
 
 type Content = string | Uint8Array;
 export type ProjectFiles = ReadonlyMap<string, { content: Content }>;
@@ -135,6 +136,7 @@ function restore(files: Reader): GameProject {
       project.nodes.sort((a,b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
     }
   }
+  if (project.agent && (!isGameAgent(manifest.agent) || agentBlocker(project))) delete project.agent;
   return validateProject(project);
 }
 

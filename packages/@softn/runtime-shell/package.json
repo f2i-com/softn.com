@@ -6,6 +6,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./webmcp": "./src/webmcp.ts",
     "./classicAssets": "./src/classicAssets.ts",
     ".": "./src/index.ts",
     "./bundleFiles": "./src/bundleFiles.ts",

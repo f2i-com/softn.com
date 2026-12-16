@@ -1,6 +1,8 @@
 // Run against a local build that includes /web/ and /examples/.
 // SOFTN_E2E_URL=http://127.0.0.1:1420 node scripts/build/capture-game-previews.mjs [Maple-Shrine ...]
 // Requires Playwright Chromium and ffmpeg on PATH. Regular site builds use the checked-in clips.
+// For the recorded Skybound journey, run this script with the Skybound argument.
+// Review the five cuts below before replacing the clip with a different playthrough.
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -9,15 +11,36 @@ import { fileURLToPath } from 'node:url';
 const origin = process.env.SOFTN_E2E_URL || 'http://127.0.0.1:1420';
 const output = fileURLToPath(new URL('../../apps/softn-site/src/previews/', import.meta.url));
 mkdirSync(output, { recursive: true });
+if (process.argv.slice(2).includes('Skybound')) {
+  const walk = fileURLToPath(new URL('../../examples/game-studio/skybound/dist/Skybound-playthrough.webm', import.meta.url));
+  // The real 1280 x 720 run includes the player's top bar, captions and prompts.
+  // Sinder turns to the quay, the ship approaches Bellspire, then the courier
+  // crosses its hanging bridge and reveals the restored beacon.
+  const cuts = [
+    [6.96, 7.68, '992:558:144:54'],
+    [9.44, 11.04, '992:558:144:54'],
+    [64.36, 66.76, '992:558:136:126'],
+    [69.28, 71.12, '928:522:176:198'],
+    [83.92, 85.44, '992:558:144:54'],
+  ];
+  const shots = cuts.map(([start, end, box], i) =>
+    `[0:v]trim=start=${start}:end=${end},setpts=PTS-STARTPTS,crop=${box},scale=512:288[shot${i}]`);
+  const join = cuts.map((_, i) => `[shot${i}]`).join('') + `concat=n=${cuts.length}:v=1:a=0,fps=24`;
+  const result = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', walk, '-an', '-filter_complex',
+    [...shots, join].join(';'), '-c:v', 'libx264', '-preset', 'slow', '-crf', '24', '-pix_fmt', 'yuv420p',
+    '-movflags', '+faststart', output + 'Skybound.mp4']);
+  if (result.status !== 0) throw result.error ?? new Error(String(result.stderr));
+  console.log('Captured Skybound');
+}
 const paths = {
   'Maple-Shrine': [['', 350], ['ds', 520], ['d ', 480], ['w', 660], ['wa', 540], ['a', 730], ['s', 480], ['', 440]],
   'Amber-Run': [['', 350], ['w', 1560], ['d', 1000], ['', 730]],
   'Manta-School': [['w', 1500], ['wa', 850], ['w', 1250], ['wd', 1150], ['w', 500]],
 };
-const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+const chosen = Object.entries(paths).filter(([file]) => process.argv.length === 2 || process.argv.slice(2).includes(file));
+const browser = chosen.length ? await chromium.launch({ args: ['--enable-unsafe-swiftshader'] }) : null;
 try {
-  for (const [file, moves] of Object.entries(paths)) {
-    if (process.argv.length > 2 && !process.argv.slice(2).includes(file)) continue;
+  for (const [file, moves] of chosen) {
     const page = await browser.newPage({ viewport: { width: 640, height: 408 } });
     await page.addInitScript(() => {
       const attach = Element.prototype.attachShadow;
@@ -66,5 +89,5 @@ try {
     await page.close();
   }
 } finally {
-  await browser.close();
+  await browser?.close();
 }

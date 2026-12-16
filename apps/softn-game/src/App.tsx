@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Mark } from '@softn/brand';
 import { BookOpen, Box, CheckCheck, ChevronDown, Code2, Database, Download, FilePlus2, Focus, FolderOpen, Gamepad2, House, RotateCcw,
   Grid2x2, Keyboard, Magnet, Maximize, Minimize, MousePointer2, Move, Orbit, Pause, Pencil, Play, Plus,
@@ -26,6 +26,8 @@ import { Player } from './Player';
 import type { LightHandle } from './LightingFields';
 import { Inspector } from './Inspector';
 import { ProjectImport, type ImportChoice } from './ProjectImport';
+
+const AgentPreview = lazy(() => import('./AgentPreview'));
 
 const tools = [
   ['select', MousePointer2, 'Select (Q)'], ['translate', Move, 'Move (W)'],
@@ -91,11 +93,13 @@ export function App({ initial, connection, example }: {
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState<ImportChoice>();
   const [prefabs, showPrefabs] = useState(false);
+  const [simulation, showSimulation] = useState(false);
   // A gallery preview is a temporary play session, outside the undo stack,
   // autosave and any Builder/Agent connection until the user chooses Edit.
   const [session, setSession] = useState<{ sample?: GameProject; paused: boolean }>();
   const playing = !!session;
   const [backend,setBackend]=useState('');
+  const [mapActive, setMapActive] = useState(false);
   const [expanded, expand] = useState(false);
   const [faceId, setFace] = useState<number | null>(null);
   const cage = selected?.modifiers?.control;
@@ -375,6 +379,7 @@ export function App({ initial, connection, example }: {
         <button onClick={() => setImporting({ kind: 'Blender' })}><Box/>Import Blender</button>
         <button onClick={() => setImporting({ kind: 'Godot' })}><Gamepad2/>Import Godot</button>
         <button onClick={() => showPrefabs(true)}><Box/>Prefabs</button>
+        <button onClick={() => showSimulation(true)}><Gamepad2/>Agent simulation</button>
         <hr/>
         <button onClick={() => setShortcuts(true)}><Keyboard/>Shortcuts<kbd>?</kbd></button>
         {!connection && <>
@@ -428,7 +433,7 @@ export function App({ initial, connection, example }: {
       <section className="stage">
         {tab === 'Script' ? <Script project={project} change={commit}/> : tab === 'Logic' ? <GraphEditor key={previewId} project={project} change={commit}/> : <>
           <div className="canvas-frame">
-            <Viewport project={viewport} selected={editing ?? selected} tool={tool} grid={grid} snap={snap} brush={brush} onSelect={choose} onCamera={camera => commit({ camera })}
+            <Viewport onMapChange={setMapActive} project={viewport} selected={editing ?? selected} tool={tool} grid={grid} snap={snap} brush={brush} onSelect={choose} onCamera={camera => commit({ camera })}
               handle={handle} moveLight={(lamp,v) => commit({lights:project.lights?.map(l => l.id === lamp.id ? {...l,[lamp.part]:v} : l)})}
               onViewCamera={() => setAngle('Game camera')}
               onTransform={patchSelected} view={view} face={face} setFace={setFace}/>
@@ -472,12 +477,16 @@ export function App({ initial, connection, example }: {
       <div className="save-state">{session?.sample ? 'Example preview' : connection ? 'Apply changes to save in ' + connection.host : saved === undefined ? 'Saving…' :
         saved ? <><CheckCheck/>{example ? 'Example draft saved' : 'Saved locally'}</> : <button onClick={save}><Download/>Save a copy to keep edits</button>}</div>
       {playing ? <span>F3 for performance · Esc to stop</span> : tab === 'Backend' ? <span>Web Container</span> : tab !== 'Scene' ? <span>{selected ? 'Selected ID    ' + selected.id : 'Choose an object to see its ID'}</span> :
+        mapActive ? <span>Select objects on the map and edit in Inspector</span> :
         <button className="hints" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setShortcuts(true)}><Keyboard/><span>Drag <b>Orbit</b></span><span>Right drag <b>Pan</b></span><span>Scroll <b>Zoom</b></span><span>F <b>Focus</b></span></button>}
-      <span className="engine"><i/>{session?.paused ? 'Paused' : playing ? 'Running in ZIPP' : 'ZIPP'}<b>{playing ? backend || 'Starting…' : tab === 'Backend' ? 'XDB SQLite' : 'WebGL 2'}</b></span>
+      <span className="engine"><i/>{session?.paused ? 'Paused' : playing ? 'Running in ZIPP' : 'ZIPP'}<b>{playing ? backend || 'Starting…' : tab === 'Backend' ? 'XDB SQLite' : mapActive && tab === 'Scene' ? '2D map' : 'WebGL 2'}</b></span>
     </footer>
     {exampleQuery !== undefined && <ExamplesPanel initialSearch={exampleQuery} load={openExample} preview={startPlay}
       playing={playing} cancel={() => setExampleQuery(undefined)}/>}
     {shortcuts && <Shortcuts cancel={() => setShortcuts(false)}/>}
+    {simulation && <Suspense fallback={<div className="asset-loading">Opening simulation…</div>}>
+      <AgentPreview project={project} change={commit} cancel={() => showSimulation(false)}/>
+    </Suspense>}
     {prefabs && <PrefabLibrary project={project} selected={selected} change={commit}
       choose={id=>{choose(id);setTab('Scene');}} cancel={()=>showPrefabs(false)}/>}
     {importing && <ProjectImport choice={importing} cancel={() => setImporting(undefined)}

@@ -23,6 +23,8 @@ import type { ToolProtocol } from './types';
 
 const QUESTION_WORKFLOW = 'For a question or conversation, use finish to give the actual answer. Read project files only when the answer depends on them. Plan, edit or run checks when the person asks for that work. Describe changes only if your tools made them during this run.';
 
+const PUBLISH_WORKFLOW = 'Only when the person asks to publish to SoftN, call prepare_publish after the last edit and then finish. The person chooses Review publishing in chat and confirms the public listing. They can pick a thumbnail there or you can set manifest.thumbnail to a project PNG, JPEG, WebP or GIF. Never ask for or store edit keys. Preparing the review does not publish the app.';
+
 const WORKFLOW = `You are SoftN Agent. You build and change SoftN apps in the person's project by calling tools, one step at a time, until what they asked for works. The person watches each step in a timeline and sees the app's preview update as you write.
 
 ## How you work
@@ -97,6 +99,7 @@ export function buildAgentSystemPrompt(protocol: ToolProtocol): string {
     return [
       CONTAINER_WORKFLOW,
       QUESTION_WORKFLOW,
+      PUBLISH_WORKFLOW,
       `## Flash Studio and .NET Visual Studio
 For Flash/ActionScript or .NET WinForms requests use the installed visual designers. Read each public starter file before create_designer_project. Use flash for Flash Studio (as3 or as2) and mqvb for .NET Visual Studio (csharp or vb). On an existing project start with inspect_designer_project. Use edit_designer_project to update existing fields with JSON pointers and JSON-encoded values. This compiles atomically. Check diagnostics and re-inspect after a successful change. To run the app set preparePlayer true on finish.
 Flash movies have /bgColor, /fps, /scenes/0/layers/0/keyframes/0/script and elements. .NET Visual Studio uses /forms/0/text, /forms/0/controls and source under userSources. Escape a slash in a field name with ~1, e.g. /userSources/src~1Form1.cs. Preserve control IDs and event handler names. Do not directly write generated binaries or replace an existing project.`,
@@ -112,6 +115,7 @@ Flash movies have /bgColor, /fps, /scenes/0/layers/0/keyframes/0/script and elem
   return [
     WORKFLOW,
     QUESTION_WORKFLOW,
+    PUBLISH_WORKFLOW,
     buildGuide({ python, torch, backend, containerBackend, style: ws.brief?.style || 'clean' }),
     `## Components\nEvery component SoftN registers, by group. Use lookup_components for exact props and events.\n${componentIndexText()}`,
     `## Guides (read_docs)\n${docIndexText(python)}`,

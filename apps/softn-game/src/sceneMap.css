@@ -1,0 +1,17 @@
+.scene-map {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  padding: 94px 12px 10px; background: #202731;
+}
+.scene-map-plan { flex: 1; min-height: 0; overflow: hidden }
+.scene-map svg { display: block }
+.map-marker { cursor: pointer; touch-action: manipulation }
+.scene-map-choice { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; padding-right: 44px; }
+.scene-map-choice label { display: flex; align-items: center; gap: 8px; color: var(--accent); font-weight: 600 }
+.scene-map-choice select { max-width: min(48vw, 230px); background: var(--shell); border: 1px solid var(--track); border-radius: 6px; padding: 7px; color: var(--text); }
+.scene-map-choice span { color: var(--muted); font: 11px var(--mono); overflow-wrap: anywhere }
+.canvas-frame:has(.scene-map) :is(.view-bar, .toolbox, .edit-mode, .compass) { display: none }
+@media (max-height: 520px) {
+  .scene-map { padding: 8px 8px 8px max(226px, 42%) }
+  .scene-map-choice span { display: none }
+  .scene-map-choice select { max-width: min(28vw, 180px) }
+}

@@ -3,6 +3,8 @@ import type { WebGPURenderer } from 'three/webgpu';
 import type { Reserve } from './studio-webgpu';
 import type { WebGPUShaderCache } from './webgpu-shader-cache';
 import { lensWGSL,postSettings } from './webgpu-lens';
+import { lensScale } from './lens';
+import { occlusionFade } from './atmosphere';
 
 // Composite directly to the canvas. HDR colour and scene depth never leave the device.
 // Three's WebGPU backend owns the main target. Only the four bloom levels are external.
@@ -44,6 +46,11 @@ fn visibility(uv:vec2f)->f32 {
   let z=distanceAt(p);
   if(z<=0. || z>=settings.dims.w*.9999){return 1.;}
   let reach=settings.dims.z;
+  let clip=settings.toClip;
+  let clipW=max(.001,clip[3][3]-z*clip[2][3]);
+  let projectedRadius=.5*reach*settings.dims.y*clip[1][1]/clipW;
+  let fade=${occlusionFade};
+  if(fade<=0.){return 1.;}
   let pixels=clamp(reach*settings.dims.y/max(z,1.)*.4,2.,18.);
   var sum=0.;
   var step=vec2f(1.,0.);
@@ -56,7 +63,7 @@ fn visibility(uv:vec2f)->f32 {
     sum+=occlusion;
     step=vec2f(step.x-step.y,step.y+step.x)*.70710678;
   }
-  return max(.24,1.-.15*settings.effects.y*sum);
+  return mix(1.,max(.24,1.-.15*settings.effects.y*sum),fade);
 }
 
 @fragment fn fragment(in:Vertex)->@location(0) vec4f {
@@ -187,7 +194,7 @@ export class WebGPUPost {
 
   render(renderer:WebGPURenderer,scene:Scene,camera:Camera,reserve:Reserve) {
     const surface=this.context.getCurrentTexture();
-    const scale=Math.min(1,3072/Math.max(surface.width,surface.height),Math.sqrt(2097152/(surface.width*surface.height)));
+    const scale=lensScale(surface.width,surface.height,scene.userData.softnLens,scene.userData.softnFast);
     const w=Math.max(1,Math.floor(surface.width*scale)),h=Math.max(1,Math.floor(surface.height*scale));
     const bloom=scene.userData.softnBloom>0;
     let bytes=w*h*12; // HDR colour plus depth

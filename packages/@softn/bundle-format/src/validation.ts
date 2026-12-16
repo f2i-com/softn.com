@@ -8,6 +8,7 @@
 
 import { inspectBundle, inspectEntries, unwrapSingleContainerRoot, type BundleInspection } from './inspect';
 import { isUnsafeEntryName, openBundleArchive } from './zip';
+import { inspectAgent } from './agent';
 
 const FATAL_UTF8_ENCODER = new TextEncoder();
 
@@ -159,6 +160,8 @@ function extraManifestChecks(rawEntries: ReadonlyMap<string, Uint8Array>): { err
   } catch {
     return { errors, warnings };
   }
+  const agentCheck = inspectAgent(parsed.agent);
+  if (agentCheck.reason) errors.push(agentCheck.reason);
   if (parsed.backend !== undefined) {
     if (!parsed.backend || typeof parsed.backend !== 'object' || Array.isArray(parsed.backend)) {
       errors.push('manifest.backend must be an object.');

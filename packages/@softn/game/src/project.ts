@@ -52,6 +52,8 @@ export interface GameNode {
   rotation: Vec3;
   scale: Vec3;
   role: Role;
+  /** Complete an objective once, by walking within range and using the object. */
+  interaction?: { radius:number; objective:string; message:string; requires?:string };
   navigation?:NavigationRole;
   roughness: number;
   metalness: number;
@@ -106,6 +108,8 @@ export interface CameraPose {
 
 export interface GameProject {
   version: 1;
+  /** Request an isolated agent preview in supporting players. Never grants access. */
+  agent?: boolean;
   name: string;
   background: string;
   sun: number;
@@ -162,6 +166,8 @@ export interface GameProject {
   /** Optional source text for the SoftN guest. The JS SDK never evaluates project data. */
   code?: string;
   language?: 'js' | 'ts';
+  /** Short local audio clips as base64 data URLs, keyed by stable ID. */
+  sounds?: Record<string, string>;
   /** Optional ZIPP container API and XDB SQLite seed, kept outside the frontend scene. */
   backend?: GameBackend;
 }
@@ -201,6 +207,7 @@ export function validateProject(value: unknown): GameProject {
   if (!p || p.version !== 1 || !text(p.name) || !color(p.background) ||
       !numberIn(p.sun, 0, 8) || !numberIn(p.speed, 0, 30) || !numberIn(p.radius, 0.1, 500) ||
       !Array.isArray(p.nodes) || p.nodes.length > maxNodes ||
+      (p.agent !== undefined && typeof p.agent !== 'boolean') ||
       (p.sharePrimitives !== undefined && typeof p.sharePrimitives !== 'boolean') ||
       (p.instancing !== undefined && typeof p.instancing !== 'boolean') ||
       (p.gpuCulling !== undefined && typeof p.gpuCulling !== 'boolean') ||
@@ -210,6 +217,19 @@ export function validateProject(value: unknown): GameProject {
   }
   const ids = new Set<string>();
   if (p.backend !== undefined) validateGameBackend(p.backend);
+  if (p.sounds !== undefined) {
+    if (!p.sounds || typeof p.sounds !== 'object' || Array.isArray(p.sounds) || Object.keys(p.sounds).length > 64) {
+      throw new Error('Use up to 64 named sound clips.');
+    }
+    let remaining = 2 * 1024 * 1024;
+    for (const [id, value] of Object.entries(p.sounds)) {
+      if (!/^[a-zA-Z][\w-]{0,63}$/.test(id) || typeof value !== 'string' || (remaining -= value.length) < 0 ||
+          !/^data:audio\/(?:wav|mpeg|ogg|mp4|webm);base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ||
+          (value.length - value.indexOf(',') - 1) % 4 !== 0) {
+        throw new Error('Use named base64 audio data URLs up to 2 MiB total.');
+      }
+    }
+  }
   if(p.levelMenu!==undefined && typeof p.levelMenu!=='boolean')throw new Error('Invalid level menu setting.');
   if(p.levels!==undefined) validateLevels(p.levels);
   if(p.landscape!==undefined) validateLandscape(p.landscape);
@@ -275,6 +295,14 @@ export function validateProject(value: unknown): GameProject {
       throw new Error('Invalid scene object at index ' + ids.size + '.');
     }
     ids.add(node.id);
+    if (node.interaction !== undefined) {
+      const action=node.interaction;
+      const objective=(id:string)=>text(id) && /^[a-zA-Z][\w-]*$/.test(id);
+      if (!action || node.role!=='scenery' || !numberIn(action.radius,0.01,50) ||
+          !objective(action.objective) || !text(action.message) ||
+          (action.requires!==undefined && (!objective(action.requires) || action.requires===action.objective)))
+        throw new Error('Use a scenery object, a positive interaction radius, an objective ID and a short message.');
+    }
     if(node.particles!==undefined) {
       validateParticles(node.particles);
       particleCount+=node.particles.count;

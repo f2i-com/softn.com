@@ -9,6 +9,7 @@
  */
 
 import { zipSync } from 'fflate';
+import type { AgentManifest } from './agent';
 import { sha256Hex } from './crypto';
 import { inspectBundle, type BundleInspection } from './inspect';
 import {
@@ -56,6 +57,8 @@ export interface BundleBuilderOptions {
   main?: string;
   frontendRoot?: string;
   icon?: string;
+  /** Image at this archive path becomes the public listing thumbnail. */
+  thumbnail?: string;
   theme?: 'light' | 'dark' | 'auto';
   author?: string;
   category?: string;
@@ -65,6 +68,7 @@ export interface BundleBuilderOptions {
   databases?: BundleBuilderDatabaseConfig[];
   imports?: Record<string, string>;
   permissions?: Record<string, unknown>;
+  agent?: AgentManifest;
   /** Optional nested manifest block accepted as an ergonomic alias for top-level fields. */
   manifest?: Record<string, unknown>;
   /** Optional extra manifest fields merged into generated `manifest.json`. */
@@ -230,6 +234,7 @@ export class BundleBuilder {
       engine: this.options.engine ?? 2,
       main,
       ...(frontendRoot ? { frontendRoot } : {}),
+      ...(this.options.thumbnail !== undefined ? { thumbnail: this.options.thumbnail } : {}),
       ...(this.options.icon ? { icon: this.options.icon } : {}),
       ...(this.options.theme ? { theme: this.options.theme } : {}),
       ...(this.options.author ? { author: this.options.author } : {}),
@@ -238,6 +243,7 @@ export class BundleBuilder {
       ...(this.options.tags && this.options.tags.length > 0 ? { tags: this.options.tags } : {}),
       ...(this.options.imports ? { imports: this.options.imports } : {}),
       ...(this.options.backend ? { backend: this.options.backend } : {}),
+      ...(this.options.agent !== undefined ? { agent: this.options.agent } : {}),
       ...(this.options.databases && this.options.databases.length > 0 ? { databases: this.options.databases } : {}),
     };
     return manifest;

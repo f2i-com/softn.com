@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "projectDigest": "f98917b7609980827ac2da2bd0e59b04e25c1bf213582efd19875f57647a7481",
+  "runtimeBuild": "@softn/game@0.0.61",
+  "tickRate": 60,
+  "seed": 42,
+  "replayable": true,
+  "commands": [
+    {
+      "ticks": 60,
+      "inputs": [
+        "forward"
+      ],
+      "tick": 60,
+      "hash": "2981d88809cc6f316b1b8837b232f6cd8c1e6c4368e374d8036df65c9ece301c"
+    },
+    {
+      "target": "sinder",
+      "tick": 60,
+      "hash": "dc3c35cd1d9d2ad34b9e77147904fc0e72fe668110526d40b5d0012a1462e020"
+    }
+  ]
+}

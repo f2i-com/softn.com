@@ -46,7 +46,7 @@ export default defineConfig({
     // Nor public/business-demos/, an optional local folder of bundles (ignored by git)
     // that scripts/demos/manage-data.mjs may read from the checkout: nothing the runtime
     // serves asks for it, and where it exists a build carried its bundles to /web/business-demos/.
-    devOnlyPublicPlugin(['demos', 'business-demos']),
+    devOnlyPublicPlugin(['demos', 'business-demos', 'agent-examples']),
     softnPwa({
       registerType: 'autoUpdate',
       // Nothing is named here on purpose. Everything in public/ is copied into
@@ -133,6 +133,9 @@ export default defineConfig({
           // Load the project packer only to open editable .game.json files.
           // Saved library copies are regular .softn archives.
           '**/assets/gameProject-*.js',
+          // Agent sessions are opt-in. Cache these only after a user opens the panel.
+          '**/assets/AgentPlayer-*',
+          '**/assets/agent-*.js',
           // Same-origin file transfers share their reader with the live editor.
           // Fetch these on a handoff or Edit and let the hashed asset route keep them.
           '**/assets/openHandoff-*.js',

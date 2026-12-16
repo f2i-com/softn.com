@@ -1,10 +1,27 @@
 // Runs inside ZIPP in both the editor preview and the downloaded .softn file.
 import { type LevelSession, type LevelState, LogicDebugger, mountGame, type GameHooks, type FrameTiming, type Game, type GameProject } from '@softn/game';
+import { simulate, type GameScript, type GuestAgent } from './guestSimulation';
 
 type Campaign=Pick<LevelSession,'id'|'levels'|'state'> & {menu?:boolean;failed?:boolean};
-type SoftNHost={softn?:{apps?:{openLevel?(id:string,state:LevelState):Promise<void>}}};
+type SoftNHost={softn?:{agent?:GuestAgent;apps?:{openLevel?(id:string,state:LevelState):Promise<void>}}};
 
-export function play(project: GameProject, script: GameHooks, breakpoints?: string[], links?:Campaign) {
+export function play(project: GameProject, module: GameScript, breakpoints?: string[], links?:Campaign, replayable=false) {
+  if (typeof __SOFTN_GAME_AGENT__ !== 'undefined' && __SOFTN_GAME_AGENT__) {
+    const host=(globalThis as SoftNHost).softn;
+    if(host?.agent?.mode==='headless') {
+      return simulate(host.agent, project, module, replayable, links && {
+        ...links,
+        async open(id,state) {
+          if(!host.apps?.openLevel)throw new Error('Level changes are unavailable.');
+          // The host replaces this worker. Deliver the loading receipt first.
+          await new Promise(resolve=>setTimeout(resolve,0));
+          await host.apps.openLevel(id,state);
+        },
+        error(){host.agent?.fail('NOT_READY');},
+      });
+    }
+  }
+  const script=project.agent && module.createHooks ? module.createHooks() : module;
   const canvas = document.getElementById('view') as HTMLCanvasElement;
   const message = document.getElementById('message')!;
   const score = document.getElementById('score')!;
@@ -37,22 +54,40 @@ export function play(project: GameProject, script: GameHooks, breakpoints?: stri
     start(game) {
       showScore(game);
       const controls = touch ? 'Hold an arrow to move' : 'WASD / Arrows   ·   Space to jump   ·   R to restart';
-      message.textContent = game.player ? controls : 'Scene preview';
-      script.start?.(game);
+      message.textContent = game.player ? controls+(project.nodes.some(n=>n.interaction)?'   ·   E to interact':'') : 'Scene preview';
+      return script.start?.(game);
     },
     collect(game, node) {
       showScore(game);
       script.collect?.(game, node);
     },
+    interact(game, node) {
+      message.textContent = node.interaction!.message;
+      script.interact?.(game, node);
+    },
+    interactions: script.interactions,
+    use: script.use,
+    publicState: script.publicState,
     win(game) {
       message.textContent = 'All collected!   ·   Restart to play again';
       script.win?.(game);
     },
     update: script.update,
+    frameTiming: script.frameTiming,
     contact: script.contact,
     motionEvent: script.motionEvent,
   };
-  const session=mountGame(canvas,project,hooks);
+  let session: ReturnType<typeof mountGame>;
+  try {
+    session=mountGame(canvas,project,hooks);
+  } catch (error) {
+    // Renderer creation precedes play. The launcher reports this stable
+    // stage to host chrome, even if the app's script has already loaded.
+    if (/webgl|webgpu|graphics context/i.test(String(error))) {
+      throw new Error('Graphics startup failed. WebGL 2 or WebGPU is unavailable.');
+    }
+    throw error;
+  }
   if(links?.failed)document.getElementById('level-error')!.textContent='Level startup failed. Returned home.';
   if(links && links.menu!==false) {
     const toggle=document.getElementById('levels')!;
@@ -73,15 +108,21 @@ export function play(project: GameProject, script: GameHooks, breakpoints?: stri
     }
   }
   const stats=document.getElementById('frame-times')!;
+  let metering=false;
   const toggle=(event:KeyboardEvent)=>{
     if(event.key!=='F3' || event.repeat || event.ctrlKey || event.altKey || event.metaKey)return;
     event.preventDefault();
-    if(hooks.frameTiming){
-      hooks.frameTiming=undefined;
+    metering=!metering;
+    if(!metering){
+      hooks.frameTiming=script.frameTiming;
       stats.textContent='';
     }else{
       stats.textContent='Measuring frames…';
-      hooks.frameTiming=frameMeter(stats);
+      const meter=frameMeter(stats);
+      hooks.frameTiming=frame=>{
+        script.frameTiming?.(frame);
+        meter(frame);
+      };
     }
   };
   window.addEventListener('keydown',toggle);

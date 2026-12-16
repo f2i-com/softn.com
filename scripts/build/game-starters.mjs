@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { gameRuntimePlugin, gameSdk } from './game-runtime.mjs';
+import { skyboundSource } from '../../examples/game-studio/skybound/tools/package.mjs';
 
 const site = new URL('../../apps/softn-site/public/examples/', import.meta.url);
 const catalog = new URL('../../examples/game-studio/starters.json', import.meta.url);
@@ -22,10 +23,11 @@ export async function gameStarters() {
     const { examples } = await server.ssrLoadModule('/src/examples.ts');
     const { bundleGame } = await server.ssrLoadModule('/src/bundle.ts');
     const files = new Map();
-    for (const { name, file } of starters) {
+    for (const { name, file, source } of starters) {
       const item = examples.find(example => example.name === name);
       if (!item) throw new Error('Missing Game Studio example ' + name);
       files.set(file + '.softn', bundleGame(await item.load()));
+      if (source === 'Skybound-Source.zip') files.set(source, skyboundSource());
     }
     return files;
   } finally {
@@ -54,7 +56,7 @@ export function localExamplesPlugin() {
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        const match = /^\/examples\/([a-zA-Z0-9_-]+\.softn)$/.exec(req.url?.split('?')[0] ?? '');
+        const match = /^\/examples\/([a-zA-Z0-9_-]+\.softn|Skybound-Source\.zip)$/.exec(req.url?.split('?')[0] ?? '');
         if (!match || !['GET', 'HEAD'].includes(req.method)) return next();
         try {
           const file = match[1];
@@ -64,11 +66,11 @@ export function localExamplesPlugin() {
           } catch (err) {
             if (err.code !== 'ENOENT') throw err;
             const starters = JSON.parse(await readFile(catalog, 'utf8'));
-            if (!starters.some(item => item.file + '.softn' === file)) return next();
+            if (!starters.some(item => item.file + '.softn' === file || item.source === file)) return next();
             games ??= gameStarters().catch(error => { games = undefined; throw error; });
             data = (await games).get(file);
           }
-          res.setHeader('Content-Type', 'application/octet-stream');
+          res.setHeader('Content-Type', file.endsWith('.zip') ? 'application/zip' : 'application/octet-stream');
           res.setHeader('Content-Length', data.byteLength);
           res.end(req.method === 'HEAD' ? undefined : data);
         } catch (error) { next(error); }

@@ -1,0 +1,14 @@
+{
+  "Bellspire": {
+    "bytes": 2841646,
+    "sha256": "2b4e28a35c7bbfc403fa862763a54563c43c6e4d824c70cf0f2824e8fe99989c",
+    "nodes": 95,
+    "script": 70723
+  },
+  "Skybound": {
+    "bytes": 6365883,
+    "sha256": "13e2d03ee6a66fa35e4eaa202391b4115e84972682164c885df5df0cdf963221",
+    "nodes": 142,
+    "script": 70723
+  }
+}

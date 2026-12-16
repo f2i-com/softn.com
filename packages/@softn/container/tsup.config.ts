@@ -88,6 +88,7 @@ export default defineConfig([
     entry: {
       index: 'src/index.ts',
       mount: 'src/mount.ts',
+      agent: 'src/agent.ts',
       archive: 'src/archive.ts',
       'esm-linker': 'src/esm-linker.ts',
       backend: 'src/backend-entry.ts',

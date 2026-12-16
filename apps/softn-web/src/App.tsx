@@ -147,6 +147,8 @@ const TabRunner = React.memo(function TabRunner({ tab, active, host }: { tab: Op
       storageEndpoint={tab.directorySlug ? `/api/apps/${encodeURIComponent(tab.directorySlug)}/storage` : undefined}
       webContainer={tab.webContainer}
       bundleData={tab.bundleData}
+      agentOffer={tab.agentOffer}
+      bundleVersion={tab.version}
       backendUrl={tab.backendUrl}
     />
   );

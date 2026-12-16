@@ -379,6 +379,18 @@ final class Apps
     // ── Presentation ───────────────────────────────────────────────────────
 
     /**
+     * Picture URLs are cached for ten minutes. A replacement can land
+     * within the same second as the last one, including on a Git push.
+     * @param array<string, mixed> $row
+     */
+    public static function thumbnailUrl(array $row): string
+    {
+        $stamp = (string) (int) ($row['updated_at'] ?? 0);
+        if (!empty($row['thumb']) && isset($row['thumb_revision'])) $stamp = (string) (int) $row['thumb_revision'];
+        return "/api/apps/{$row['slug']}/thumbnail?v=$stamp";
+    }
+
+    /**
      * @param array<string, mixed> $row
      * @param array<string, array<string, mixed>>|null $rows the catalogue by slug, when the caller
      *   already has it (a listing hands the same map to every card); Catalog::all() otherwise
@@ -428,7 +440,7 @@ final class Apps
             'primary' => $row['primary_color'] ?: null,
             // Versioned by the last update, so a replaced picture is never the
             // cached one: the images are served with a ten-minute max-age.
-            'thumbnail' => "/api/apps/$slug/thumbnail?v=" . (int) $row['updated_at'],
+            'thumbnail' => self::thumbnailUrl($row),
             'thumbnailKind' => $row['thumb'] ? 'image' : ($row['icon'] ? 'icon' : 'placeholder'),
             'icon' => $row['icon'] ? "/api/apps/$slug/icon?v=" . (int) $row['updated_at'] : null,
             'runs' => (int) $row['runs'],
@@ -915,10 +927,13 @@ final class Apps
         if(!$byAdmin&&$promised!==null)self::refuseChangedPolicies($promised,$info);
         $dir=self::dir($slug);$file="v$next.softn";
         $staged=self::stageBundle($bundlePath,$dir);
-        // The icon is written before the record, so a version that fails to be
-        // recorded puts back the icon it replaced: it served the failed one.
-        $icons=self::iconFiles($dir);
+        // The pictures are written before the record. Put them back if
+        // recording or installing this version fails. When neither a
+        // declaration nor an upload supplies a thumbnail, leave it alone.
+        $image = $info['thumbnail'] ?? null;
+        $pictures = self::pictureFiles($dir, $image !== null);
         try {
+            if ($image !== null) $doc['app'] = array_replace($doc['app'], self::storeThumbnail($dir, $image));
             $icon=self::storeIcon($dir,$info['icon'])??$row['icon'];$now=time();
             $verEntry=['slug'=>$slug,'version'=>$next,'file'=>$file,'size'=>$info['size'],'sha256'=>$info['sha256'],'manifest_version'=>$info['version'],'notes'=>Text::clean($notes,400,true),'created_at'=>$now];
             if($pushed!==null){$verEntry['commit']=$pushed['commit'];$verEntry['tree']=$pushed['tree'];}
@@ -944,7 +959,7 @@ final class Apps
                 throw $e;
             }
         } catch (Throwable $e) {
-            self::restoreIcons($dir,$icons);
+            self::restorePictures($dir, $pictures, $image !== null);
             throw $e;
         } finally {
             if(is_file($staged))@unlink($staged);
@@ -1182,25 +1197,58 @@ final class Apps
         return Response::json($body + ['app' => $result['app'], 'editKey' => $result['editKey'], 'page' => $result['app']['urls']['page']], 201);
     }
 
+    /**
+     * A separately sent picture is public too. Inspect it just like a
+     * file in the archive, including any keys pasted into its metadata.
+     * @param array<string, string|null> $presented
+     * @return array{0: string, 1: string}|null
+     */
+    public static function uploadedThumbnail(Request $req, array $presented): ?array
+    {
+        $image = $req->imageUpload();
+        if ($image === null) return null;
+        $secrets = new Secrets($presented);
+        try {
+            $secrets->open('thumbnail');
+            $secrets->feed($image[0]);
+            $secrets->close();
+        } catch (SecretFound $e) {
+            throw new ApiError(400, $e->words('bundle'));
+        }
+        self::refuseKeysOf(['keyLike' => $secrets->keyLike()], 'bundle');
+        return $image;
+    }
+
     /** @param array{0: string, 1: string} $image */
     public static function setThumbnail(string $slug, array $image): void
     {
-        self::row($slug,true);
+        self::row($slug, true);
+        $fields = self::storeThumbnail(self::dir($slug), $image);
+        Catalog::patch($slug, $fields + ['updated_at' => time()]);
+    }
+
+    /**
+     * @param array{0: string, 1: string} $image
+     * @return array{thumb: string, thumb_revision: int}
+     */
+    private static function storeThumbnail(string $dir, array $image): array
+    {
         [$bytes, $mime] = $image;
-        $dir = self::dir($slug);
         $file = 'thumb.' . Images::extension($mime);
         // The new picture is complete on disk before the old one goes: a full
         // disk or a killed request leaves the app with the picture it had,
         // not with none (or half of one).
-        $tmp = tempnam($dir, '.upload-');
+        $tmp = @tempnam($dir, '.upload-');
         if ($tmp === false) throw new ApiError(503, 'Could not store the thumbnail.');
         try {
-            if (file_put_contents($tmp, $bytes) !== strlen($bytes) || !rename($tmp, "$dir/$file")) throw new ApiError(503, 'Could not store the thumbnail.');
+            if (@file_put_contents($tmp, $bytes) !== strlen($bytes) || !@rename($tmp, "$dir/$file")) throw new ApiError(503, 'Could not store the thumbnail.');
         } finally {
             if (is_file($tmp)) @unlink($tmp);
         }
         foreach (glob("$dir/thumb.*") ?: [] as $old) if (basename($old) !== $file) @unlink($old);
-        Catalog::patch($slug,['thumb'=>$file,'updated_at'=>time()]);
+        // Keep v= numeric, stable across catalogue refreshes and specific
+        // to the picture even if a slug is retired and later re-used.
+        return ['thumb' => $file, 'thumb_revision' => (int) hexdec(substr(hash('sha256', $bytes), 0, 13))];
     }
 
     public static function remove(string $slug): void { Catalog::remove($slug);
@@ -1279,25 +1327,34 @@ final class Apps
         return preg_match('/^#[0-9a-fA-F]{6}$/', $value) ? strtolower($value) : null;
     }
 
-    /** @param array{0: string, 1: string}|null $icon */
-    /** @return array<string, string> The icon files an app's folder holds, by path, with their bytes (restoreIcons). */
-    private static function iconFiles(string $dir): array
+    /** @return list<string> Pictures a version may replace. */
+    private static function picturePaths(string $dir, bool $includeThumbnail): array
+    {
+        $paths = glob("$dir/icon.*") ?: [];
+        if ($includeThumbnail) $paths = array_merge($paths, glob("$dir/thumb.*") ?: []);
+        return $paths;
+    }
+
+    /** @return array<string, string> Pictures by path, for restorePictures. */
+    private static function pictureFiles(string $dir, bool $includeThumbnail): array
     {
         $files = [];
-        foreach (glob("$dir/icon.*") ?: [] as $file) {
+        foreach (self::picturePaths($dir, $includeThumbnail) as $file) {
+            if (!is_file($file) || is_link($file)) continue;
             $bytes = @file_get_contents($file);
             if ($bytes !== false) $files[$file] = $bytes;
         }
         return $files;
     }
 
-    /** @param array<string, string> $files The icon files as iconFiles found them, put back. */
-    private static function restoreIcons(string $dir, array $files): void
+    /** @param array<string, string> $files Pictures as pictureFiles found them. */
+    private static function restorePictures(string $dir, array $files, bool $includeThumbnail): void
     {
-        foreach (glob("$dir/icon.*") ?: [] as $file) if (!isset($files[$file])) @unlink($file);
+        foreach (self::picturePaths($dir, $includeThumbnail) as $file) if (!isset($files[$file])) @unlink($file);
         foreach ($files as $file => $bytes) @file_put_contents($file, $bytes, LOCK_EX);
     }
 
+    /** @param array{0: string, 1: string}|null $icon */
     private static function storeIcon(string $dir, ?array $icon): ?string
     {
         if ($icon === null) return null;

@@ -127,7 +127,7 @@ function interpolate(p:Frame,a:Frame,b:Frame,t:number) {
 /** The clock is sampled directly. Seeking or replaying a weather cycle never
  * depends on frame rate, wall time, timer callbacks or random state. */
 export class WeatherSystem {
-  private readonly clouds:WeatherClouds;
+  private readonly clouds?:WeatherClouds;
   private readonly current=frame({});
   private readonly drift:Vec3=[0,0,0];
   private readonly origin:Vec3=[0,0,0];
@@ -147,8 +147,8 @@ export class WeatherSystem {
   readonly wind:Vec3=[0,0,0];
 
   constructor(private scene:THREE.Scene, private sun:THREE.DirectionalLight,
-              private rim:THREE.DirectionalLight,private sky:THREE.HemisphereLight) {
-    this.clouds=new WeatherClouds(scene);
+              private rim:THREE.DirectionalLight,private sky:THREE.HemisphereLight,draw=true) {
+    if(draw)this.clouds=new WeatherClouds(scene);
   }
 
   sync(project:GameProject) {
@@ -197,7 +197,7 @@ export class WeatherSystem {
 
   get active(){return this.enabled && (!!this.cycle || this.transitioning || this.liveCount>0 ||
     this.current.gusts>0 && this.wind.some(n=>n!==0));}
-  get liveCount(){return this.clouds.count;}
+  get liveCount(){return this.clouds?.count ?? 0;}
 
   state():WeatherState {
     return {...snapshot(this.current),wind:[...this.wind],enabled:this.enabled,
@@ -253,12 +253,12 @@ export class WeatherSystem {
     this.mist.color.copy(p.fog);
     this.mist.density=p.fogDensity;
     this.scene.fog=this.mist;
-    this.clouds.update(seconds,p.rain,p.snow,this.wind,this.drift,p.wind,gustTravel,p.seed);
+    this.clouds?.update(seconds,p.rain,p.snow,this.wind,this.drift,p.wind,gustTravel,p.seed);
     if(this.clearing && t===1){
       this.enabled=false;
       sun.position.set(-6,10,5);
       if(!p.fogDensity)this.scene.fog=null;
     }
   }
-  dispose(){ this.clouds.dispose(); }
+  dispose(){ this.clouds?.dispose(); }
 }

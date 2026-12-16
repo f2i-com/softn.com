@@ -1,0 +1,20 @@
+.studio-dialog.agent-preview { width: min(900px, 96vw); height: min(690px, 93dvh) }
+.simulation-body { min-height: 0; display: grid; flex: 1; grid-template-columns: 1fr 1fr }
+.simulation-body section {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 12px;
+  overflow: auto; padding: 20px; overflow-wrap: anywhere;
+}
+.simulation-body section + section { background: #11151a; border-left: 1px solid var(--border) }
+.simulation-body section > * { max-width: 100%; flex-shrink: 0 }
+.simulation-body label { display: flex; gap: 6px; align-items: center }
+.simulation-body .actions { flex-wrap: wrap }
+.simulation-body .actions button { flex: none }
+.simulation-body input[type=number] { background: var(--field); border-radius: 5px; padding: 6px; width: 70px }
+.simulation-body ol { margin: 0; padding-left: 22px; color: var(--muted); line-height: 1.75 }
+.simulation-body pre { white-space: pre-wrap; font: 12px/1.5 var(--mono); margin: 0; color: var(--accent) }
+.simulation-body [role=status] { color: var(--accent) }
+@media (max-width: 700px) {
+  .simulation-body { display: block; overflow: auto }
+  .simulation-body section { padding: 12px }
+  .simulation-body ol { max-height: 120px; overflow: auto }
+}
