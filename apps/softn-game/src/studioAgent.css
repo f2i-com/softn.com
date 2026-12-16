@@ -1,0 +1,35 @@
+.studio-dialog.studio-agent { width: min(930px, 97vw); height: min(730px, 94dvh) }
+.studio-agent:has(.sa-consent) { width: min(500px, 96vw); height: fit-content; max-height: 94dvh }
+.studio-agent section { padding: 24px; overflow: auto; overflow-wrap: anywhere; line-height: 1.55 }
+.studio-agent section > h2 { font-size: 20px; line-height: 1.3; margin-bottom: 8px }
+.studio-agent p { margin: 0 0 14px; color: var(--muted) }
+.studio-agent .sa-tag { display: block; font-weight: 600; color: var(--accent); margin: 0 0 10px }
+.sa-consent label { display: flex; gap: 8px; align-items: center; margin: 18px 0 }
+.sa-consent input { accent-color: var(--accent) }
+.sa-consent .play { font-size: 14px; height: 40px; width: 100%; margin-bottom: 12px }
+.sa-consent p:last-child { margin: 0; font-size: 12px }
+.sa-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; flex: 1 }
+.sa-grid section + section { background: #11151a; border-left: 1px solid var(--border) }
+.sa-grid img { width: 100%; border-radius: 9px; margin-bottom: 12px }
+.sa-grid summary { cursor: pointer; font-weight: 500; padding: 10px 0 }
+.sa-grid summary::before { content: '▸'; color: var(--accent) }
+.sa-grid details[open] > summary::before { content: '▾' }
+.sa-grid .actions { flex-wrap: wrap; margin-bottom: 8px }
+.sa-grid code, .sa-grid pre { white-space: pre-wrap; font: 12px/1.55 var(--mono); color: var(--accent) }
+.sa-grid pre { max-height: 320px; overflow: auto; margin-top: 0 }
+.sa-grid ol { padding-left: 22px; margin-top: 8px; color: var(--muted) }
+.sa-grid a { color: var(--accent) }
+.sa-pair { background: var(--tint); border-radius: 10px; padding: 14px; margin-bottom: 12px }
+.sa-pair strong { display: block; font: 24px var(--mono); letter-spacing: .18em }
+.sa-manual { margin: 16px 0; border-block: 1px solid var(--border) }
+.sa-manual textarea, .sa-manual select {
+  display: block; width: 100%; padding: 8px; border-radius: 6px; background: var(--field);
+  margin: 6px 0 10px; font: 12px/1.5 var(--mono); resize: vertical;
+}
+.sa-manual textarea:focus-visible { outline: 1px solid var(--accent) }
+@media (max-width: 700px) {
+  .studio-dialog.studio-agent:not(:has(.sa-consent)) { width: 100%; height: 100dvh }
+  .sa-grid { display: block; overflow: auto }
+  .sa-grid section { padding: 15px }
+  .sa-grid ol { max-height: 94px; overflow: auto }
+}

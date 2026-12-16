@@ -78,6 +78,25 @@ describe('temporary editing transport', () => {
     expect(directory.mock.calls[4][0]).toBe('/api/admin/agent/stop');
   });
 
+  it('refuses an older server or a general editing grant when requesting Studio review', async () => {
+    vi.useFakeTimers();
+    const pending = {code:'0123ABCD', id:'test', expires:Date.now()/1000 + 120};
+    const show = vi.fn();
+    const {signal} = new AbortController();
+    directory.mockResolvedValueOnce(json(pending))
+      .mockResolvedValueOnce(json({...pending, purpose:'studio'}))
+      .mockResolvedValueOnce(json({token:'other', ...access()}))
+      .mockResolvedValueOnce(json({}));
+    await expect(pair(signal, show, 'studio')).rejects.toThrow(/does not support/);
+    expect(show).not.toHaveBeenCalled();
+    const refused = expect(pair(signal, show, 'studio')).rejects.toThrow(/restricted Game Studio grant/);
+    await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(2100);
+    await refused;
+    expect(directory.mock.calls[3][0]).toEqual('/api/admin/agent/stop');
+    expect(directory.mock.calls[3][1].headers).toEqual({'Content-Type':'application/json', 'X-SoftN-Session':'other'});
+  });
+
   it('filters scopes and refuses hidden, cancelled, oversized, malformed, expired and revoked requests before transport', async () => {
     const post = vi.fn();
     const controller = new AbortController();

@@ -131,7 +131,7 @@ final class AgentAccess
         return $apps;
     }
 
-    private static function grant(array $input): array
+    private static function grant(array $input, bool $studio = false): array
     {
         $scopes = $input['scopes'] ?? null;
         $apps = $input['apps'] ?? null;
@@ -153,14 +153,20 @@ final class AgentAccess
             }
             $apps = array_values(array_unique($apps));
         }
-        return compact('apps', 'scopes', 'minutes', 'autonomous');
+        $selection = compact('apps', 'scopes', 'minutes', 'autonomous');
+        if ($studio) {
+            if ($apps !== [] || $minutes !== 15 || $autonomous || count($scopes) !== 2 || array_diff(['create', 'publish'], $scopes))
+                throw new ApiError(400, 'Game Studio requires a 15-minute grant for one new game with owner review.');
+            $selection['purpose'] = 'studio';
+        }
+        return $selection;
     }
 
     /** Called only inside locked(), after proof of possession. */
     public static function issue(array &$state, string $client, array $grant, string $transport, string $binding = '', string $oauthClientId = ''): array
     {
         if (count($state['sessions']) >= self::MAX_SESSIONS) throw new ApiError(429, 'End another session before starting a new one.');
-        $selection = self::grant($grant);
+        $selection = self::grant($grant, ($grant['purpose'] ?? null) === 'studio');
         $token = self::secret();
         $id = bin2hex(random_bytes(16));
         $session = $selection + [
@@ -175,7 +181,7 @@ final class AgentAccess
 
     private static function view(array $session, bool $owner = false): array
     {
-        $view = array_intersect_key($session, array_flip(['id', 'client', 'oauthClientId', 'transport', 'expires', 'apps', 'scopes', 'autonomous', 'activity']));
+        $view = array_intersect_key($session, array_flip(['id', 'client', 'purpose', 'oauthClientId', 'transport', 'expires', 'apps', 'scopes', 'autonomous', 'activity']));
         $view['idleExpires'] = min($session['expires'], $session['last'] + self::IDLE);
         $view['pending'] = $owner ? array_values($session['pending']) : [];
         return $view;
@@ -198,7 +204,7 @@ final class AgentAccess
     private static function descriptors(array $session): array
     {
         $tools = [];
-        foreach (AgentApps::tools() as $name => $tool) {
+        foreach (AgentApps::tools($session) as $name => $tool) {
             if (!in_array($tool['scope'], $session['scopes'], true)) continue;
             unset($tool['scope']);
             $tools[] = ['name' => $name] + $tool;
@@ -230,7 +236,7 @@ final class AgentAccess
         $result = self::locked(static function (array &$state) use ($token, $transport, $binding, $name, $arguments, $requestId) {
             $id = self::identify($state, $token, $transport, $binding);
             $session = &$state['sessions'][$id];
-            $scope = AgentApps::tools()[$name]['scope'] ?? null;
+            $scope = AgentApps::tools($session)[$name]['scope'] ?? null;
             if (!$scope || !in_array($scope, $session['scopes'], true)) throw new ApiError(403, 'That operation was not granted.');
             $writing = $scope !== 'read' && $name !== 'review_changes';
             $encoded = json_encode([$name, $arguments], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -279,14 +285,46 @@ final class AgentAccess
         return $result;
     }
 
+    /** The one binary upload in this protocol. It only stages a private
+     * draft. A separate publish_version claim binds the owner's review. */
+    private static function studio(Request $req): array
+    {
+        if ($req->contentType() !== 'multipart/form-data') throw new ApiError(400, 'Use a multipart game submission.');
+        $req->admitForm();
+        if (array_keys($_FILES) !== ['bundle'] || !is_string($_FILES['bundle']['name'] ?? null))
+            throw new ApiError(400, 'Supply one Game Studio bundle.');
+        $file = $req->bundleFile();
+        if (!$file || filesize($file) > Limits::STUDIO_BUNDLE) throw new ApiError(413, 'Submit a game of at most 2 MiB.');
+        $token = $req->header('x-softn-session') ?? '';
+        $result = self::locked(static function (array &$state) use ($token, $file) {
+            $id = self::identify($state, $token, 'webmcp', '');
+            $session = &$state['sessions'][$id];
+            if (($session['purpose'] ?? null) !== 'studio') throw new ApiError(403, 'Pair Game Studio before submitting a game.');
+            $session['uploads'] = ($session['uploads'] ?? 0) + 1;
+            if ($session['uploads'] > 16) throw new ApiError(429, 'Game upload limit reached.');
+            try {
+                $receipt = AgentApps::stageStudio($file, $_POST, $session, $token);
+            } catch (ApiError $error) {
+                self::record($session, 'stage_game', 'refused');
+                return $error;
+            }
+            self::record($session, 'stage_game', 'completed', $receipt['slug'], 0);
+            $session['last'] = time();
+            return $receipt;
+        });
+        if ($result instanceof ApiError) throw $result;
+        return $result;
+    }
+
     private static function browser(Request $req): array|Response
     {
-        if ($req->method !== 'POST' || $req->contentType() !== 'application/json' || $req->query)
-            throw new ApiError(400, 'Use a JSON POST without a query string.');
+        if ($req->method !== 'POST' || $req->query) throw new ApiError(400, 'Use a POST without a query string.');
         if ($req->header('origin') !== self::origin() || !in_array($req->header('sec-fetch-site'), [null, 'same-origin'], true))
             throw new ApiError(403, 'Use the owner or agent page on this site.');
-        $body = $req->json();
         $action = substr($req->path, strlen('/admin/agent/'));
+        if ($action === 'studio') return self::studio($req);
+        if ($req->contentType() !== 'application/json') throw new ApiError(400, 'Use a JSON POST.');
+        $body = $req->json();
         if ($action === 'login') {
             self::authenticate($req, is_string($body['password'] ?? null) ? $body['password'] : '');
             return self::locked(static function (array &$state) {
@@ -299,17 +337,22 @@ final class AgentAccess
         }
         if ($action === 'pair') {
             self::limit($req, 'pair', 20, 120);
+            $purpose = $body['purpose'] ?? null;
+            if ($purpose !== null && $purpose !== 'studio') throw new ApiError(400, 'Unknown pairing purpose.');
             $challenge = $body['challenge'] ?? '';
             if (!is_string($challenge) || !preg_match('/^[A-Za-z0-9_-]{43}$/D', $challenge))
                 throw new ApiError(400, 'Invalid pairing challenge.');
-            return self::locked(static function (array &$state) use ($challenge) {
+            return self::locked(static function (array &$state) use ($challenge, $purpose) {
                 if (count($state['pairs']) >= 64) throw new ApiError(429, 'Too many pairing requests.');
                 $id = bin2hex(random_bytes(16));
                 do { $code = strtoupper(bin2hex(random_bytes(4))); }
                 while (in_array($code, array_column($state['pairs'], 'code'), true));
                 $expires = time() + 120;
-                $state['pairs'][$id] = compact('challenge', 'id', 'code', 'expires') + ['client' => 'WebMCP · ' . $code];
-                return compact('id', 'code', 'expires');
+                $pair = compact('id', 'code', 'expires');
+                if ($purpose === 'studio') $pair['purpose'] = $purpose;
+                $client = ($purpose === 'studio' ? 'Game Studio · ' : 'WebMCP · ') . $code;
+                $state['pairs'][$id] = $pair + compact('challenge', 'client');
+                return $pair;
             });
         }
         $id = is_string($body['id'] ?? null) ? $body['id'] : '';
@@ -352,7 +395,7 @@ final class AgentAccess
                 case 'manage':
                     $requests = [];
                     foreach ($state['pairs'] as $pair) {
-                        $requests[] = array_intersect_key($pair, array_flip(['id', 'code', 'client', 'expires'])) + ['granted' => isset($pair['grant'])];
+                        $requests[] = array_intersect_key($pair, array_flip(['id', 'code', 'client', 'purpose', 'expires'])) + ['granted' => isset($pair['grant'])];
                     }
                     return ['requests' => $requests, 'apps' => self::apps(), 'recent' => array_reverse($state['recent']),
                         'sessions' => array_values(array_map(static fn($s) => self::view($s, true), $state['sessions']))];
@@ -361,7 +404,7 @@ final class AgentAccess
                     if (!$pair || !is_string($body['code'] ?? null) || !hash_equals($pair['code'], $body['code']))
                         throw new ApiError(400, 'Check the pairing code and try again.');
                     if (isset($pair['grant'])) throw new ApiError(409, 'This request already has a grant.');
-                    $state['pairs'][$id]['grant'] = self::grant($body);
+                    $state['pairs'][$id]['grant'] = self::grant($body, ($pair['purpose'] ?? null) === 'studio');
                     return [];
                 case 'download':
                 case 'reject':

@@ -76,7 +76,7 @@ export function SessionInfo({session}: {session: EditSession}) {
         <dt>Idle cutoff</dt><dd>{new Date(session.idleExpires * 1000).toLocaleTimeString()}</dd>
       </>}
       <dt>Apps</dt><dd>{session.apps === '*' ? 'All apps' : session.apps.join(', ') || 'New apps only'}</dd>
-      <dt>Access</dt><dd>{session.scopes.map(scope => permissions[scope]).join(' · ')}</dd>
+      <dt>Access</dt><dd>{session.purpose === 'studio' ? 'Submit one new game' : session.scopes.map(scope => permissions[scope]).join(' · ')}</dd>
       <dt>Live changes</dt><dd className={session.autonomous ? 'ea-danger' : ''}>
         {!session.scopes.some(s => ['publish', 'listing', 'unpublish'].includes(s)) ? 'None permitted' :
           session.autonomous ? 'Delegated to the agent' : 'Owner approval required'}</dd>

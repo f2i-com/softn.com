@@ -28,6 +28,8 @@ The parser accepts one key per line, paired quotes and literal dollar signs. Put
 
 ## Pair a browser agent
 
+To receive just one original game from Game Studio, use [Studio agent](STUDIO_AGENT.md) instead of a general editing grant. The owner console recognises the Studio pairing code and offers only that permission.
+
 1. Give the agent `https://softn.com/agent?connect=1` after deploying your build. Ask it to choose **Request access** and tell you its pairing code and request ID.
 2. Open `https://softn.com/agent` in a trusted browser or separate profile that the agent cannot control. Sign in yourself. Enter the eight-character code and compare the request ID. The request expires in two minutes.
 3. Select exact apps or explicitly confirm all eligible apps, including future apps. Select permissions and a duration. Start with inspection and draft editing. Add publishing only if needed. Leave autonomous changes off for owner review.

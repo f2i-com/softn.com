@@ -207,13 +207,18 @@ export function playFiles(project:GameProject,breakpoints?:string[],options?:Bun
   return files;
 }
 
-export function bundleGame(project: GameProject) {
-  const files = Object.entries(playFiles(project)).map(([name, source]) => {
+export function bundleGame(project: GameProject, cover?: Uint8Array) {
+  const entries = playFiles(project);
+  if (cover) {
+    entries['manifest.json'] = JSON.stringify({ ...JSON.parse(String(entries['manifest.json'])), thumbnail: 'cover.jpg' });
+  }
+  const files = Object.entries(entries).map(([name, source]) => {
     if(typeof source==='string')return [name,strToU8(source)];
     inspectLevel(source);
     // Embedded levels are already ZIPs. Store them intact for direct reads.
     return [name,[source,{level:0}]];
   });
+  if (cover) files.push(['cover.jpg', [cover, {level:0}]]);
   // A repeated export of the same files must not invalidate a pinned level URL.
   return zipSync(Object.fromEntries(files), { level: 6, mtime:new Date(2000,0,1) });
 }

@@ -2,6 +2,10 @@
 
 Game Studio can run an opted-in game with manual time in the same isolated ZIPP runtime used by the web player. Ordinary **Play** still starts a rendered game.
 
+## Create a game with a browser agent
+
+Choose **Project menu → Studio agent** or open `/game/?agent=1` in a top-level tab. Explicitly enable WebMCP for a new private design. The agent can test the exported game, adjust its design and repeat. The optional owner review flow sends one completed game to the directory with a generated cover. See [the walkthrough](../../docs/engineering/STUDIO_AGENT.md) and run `npm run test:studio-agent` from the repository root.
+
 ## Skybound and mobile graphics
 
 Open `/game/?example=skybound` to edit Driftwood. On a touch-first device the editor uses WebGL 2 at one pixel per CSS pixel. It skips multisampling, shadow maps, environment lighting, reflected views, post-processing and the extra renderer for asset thumbnails. Automatic animations run at up to 30 frames per second. Edits and camera gestures request a draw immediately.
@@ -34,7 +38,7 @@ npm run dev:game
 3. Keep **forward** selected and click **Advance** with 60 ticks. The player moves to about −1.975 on Z. Time remains fixed between commands.
 4. Click **Interact with sinder**. The public objective list gains `meet_sinder`, and the greeting appears once in the event list. Click **Replay 2** to restart at seed 42 and compare both receipts against their public state hashes.
 5. **Save replay** writes a JSON recording with the bundle digest, runtime build, seed, tick rate, commands and hashes. **Stop simulation** discards temporary data. Closing the dialog or hiding the page also stops the preview.
-6. Click **Export** to download the playable `.softn`. Open the file in the standard SoftN player and explicitly grant the requested access. Studio previews never register WebMCP tools.
+6. Click **Export** to download the playable `.softn`. Open the file in the standard SoftN player and explicitly grant the requested access. The manual **Agent simulation** dialog never registers WebMCP tools. **Studio agent** has its own grant and separate draft.
 
 ## Adapt an existing project
 

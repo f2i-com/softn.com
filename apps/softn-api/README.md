@@ -13,6 +13,8 @@ The optional [owner console and MCP service](../../docs/engineering/AGENT_EDITIN
 
 The owner uses `/agent`. Browser pairing uses `/agent?connect=1`. Remote clients use `/api/admin/mcp` and the OAuth discovery routes under `/.well-known/`. Deploy the updated root rewrites along with the API. The directory's backup command excludes temporary grants, drafts and the local `.env`. Provision the credential separately on a restored site.
 
+Game Studio uses the same owner console with a [restricted one-game grant](../../docs/engineering/STUDIO_AGENT.md). A pairing with `purpose: "studio"` accepts only a 15-minute grant with no existing apps, create and publish scopes, and mandatory owner review. Only that session may stage a multipart archive at `POST /api/admin/agent/studio`. The server pins the first accepted file and listing. Only the matching new-game proposal can be completed after approval.
+
 ## Requirements
 
 - PHP 8.1 or newer with `zip`, `zlib` and `mbstring`; `pdo_sqlite` is needed only for legacy migration and apps that use server-side storage, and `dom` for SVG icons (without it every SVG icon is dropped). `GET /api/health` lists all five under `extensions` and names any that is missing under `warnings`. `zlib` is needed since the bundle checks under "What a bundle has to be"; nearly every PHP build has it, and without it nothing is published or listed

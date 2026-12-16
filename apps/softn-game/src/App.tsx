@@ -29,6 +29,7 @@ import { Inspector } from './Inspector';
 import { ProjectImport, type ImportChoice } from './ProjectImport';
 
 const AgentPreview = lazy(() => import('./AgentPreview'));
+const StudioAgent = lazy(() => import('./StudioAgent'));
 
 const tools = [
   ['select', MousePointer2, 'Select (Q)'], ['translate', Move, 'Move (W)'],
@@ -95,6 +96,8 @@ export function App({ initial, connection, example }: {
   const [importing, setImporting] = useState<ImportChoice>();
   const [prefabs, showPrefabs] = useState(false);
   const [simulation, showSimulation] = useState(false);
+  const [authoring, showAuthoring] = useState(() => !connection && window.top === window &&
+    new URLSearchParams(location.search).get('agent') === '1');
   // A gallery preview is a temporary play session, outside the undo stack,
   // autosave and any Builder/Agent connection until the user chooses Edit.
   const [session, setSession] = useState<{ sample?: GameProject; paused: boolean }>();
@@ -384,6 +387,7 @@ export function App({ initial, connection, example }: {
         <button onClick={() => setImporting({ kind: 'Godot' })}><Gamepad2/>Import Godot</button>
         <button onClick={() => showPrefabs(true)}><Box/>Prefabs</button>
         <button onClick={() => showSimulation(true)}><Gamepad2/>Agent simulation</button>
+        {!connection && <button onClick={() => showAuthoring(true)}><Code2/>Studio agent</button>}
         <hr/>
         <button onClick={() => setShortcuts(true)}><Keyboard/>Shortcuts<kbd>?</kbd></button>
         {!connection && <>
@@ -499,6 +503,14 @@ export function App({ initial, connection, example }: {
     {exampleQuery !== undefined && <ExamplesPanel initialSearch={exampleQuery} load={openExample} preview={startPlay}
       playing={playing} cancel={() => setExampleQuery(undefined)}/>}
     {shortcuts && <Shortcuts cancel={() => setShortcuts(false)}/>}
+    {authoring && <Suspense fallback={<div className="asset-loading">Opening Studio agent…</div>}>
+      <StudioAgent cancel={() => showAuthoring(false)} open={draft => {
+        replace(draft);
+        choose(draft.nodes.find(node => node.role === 'player')?.id);
+        switchTab('Scene');
+        showAuthoring(false);
+      }}/>
+    </Suspense>}
     {simulation && <Suspense fallback={<div className="asset-loading">Opening simulation…</div>}>
       <AgentPreview project={project} change={commit} cancel={() => showSimulation(false)}/>
     </Suspense>}

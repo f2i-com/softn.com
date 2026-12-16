@@ -93,13 +93,18 @@ export async function registerHostTools(
 
 
 /** The application bridge is limited to the active session's granted operations. */
-export function registerWebMCP(session: AgentSession, dispatch: Dispatch, signal: AbortSignal, available = providers()): Promise<string> {
-  return registerHostTools(session.operations.map(op => {
+export function sessionTools(session: AgentSession, dispatch: Dispatch): HostTool[] {
+  return session.operations.map(op => {
     const [name, description] = tools[op];
     return {
       name, description, inputSchema: toolSchema(op, session.actions),
       readOnly: ['observe', 'listActions', 'describe'].includes(op),
       execute: (input, abort) => dispatch(op, input, abort),
     };
-  }), signal, available, () => ({ok:false, code:'REVOKED', mount:session.mount, revision:session.revision}));
+  });
+}
+
+export function registerWebMCP(session: AgentSession, dispatch: Dispatch, signal: AbortSignal, available = providers()): Promise<string> {
+  return registerHostTools(sessionTools(session, dispatch), signal, available,
+    () => ({ok:false, code:'REVOKED', mount:session.mount, revision:session.revision}));
 }

@@ -18,12 +18,14 @@ function GrantForm({ request, apps, busy, act }: {
   const selectedApps = selected.filter(slug => apps.some(app => app.slug === slug));
   const needsRead = (values: Scope[]) => values.some(item => ['draft', 'listing', 'unpublish'].includes(item));
   const canChange = scopes.some(item => ['publish', 'listing', 'unpublish'].includes(item));
-  const valid = confirmed && scopes.length && (all ? allConfirmed : selectedApps.length || scopes.includes('create'));
+  const studio = request.purpose === 'studio';
+  const valid = confirmed && (studio || scopes.length && (all ? allConfirmed : selectedApps.length || scopes.includes('create')));
   const choices = apps.filter(app => (app.name + ' ' + app.slug).toLowerCase().includes(search.trim().toLowerCase()));
   return <form className="ea-grant" onSubmit={event => {
     event.preventDefault();
     if (valid && !busy && Date.now() < request.expires * 1000) {
-      void act('grant', { id: request.id, code: request.code, apps: all ? '*' : selectedApps,
+      void act('grant', studio ? { id: request.id, code: request.code, apps: [], minutes: 15,
+        scopes: ['create', 'publish'], autonomous: false } : { id: request.id, code: request.code, apps: all ? '*' : selectedApps,
         minutes, scopes, autonomous: canChange && autonomous });
     }
   }}>
@@ -31,6 +33,8 @@ function GrantForm({ request, apps, busy, act }: {
     <code>{request.id}</code>
     <label className="ea-check"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
       I checked this client and request ID with the agent.</label>
+    {studio ? <p>Allow Game Studio to send one new game for review within 15 minutes.
+      Existing apps stay private. You must approve the exact bundle separately before publication.</p> : <>
     <fieldset>
       <legend>Apps</legend>
       <p className="ea-note">Only local browser apps are eligible. Linked, trusted and server-hosted apps and those with withheld backends are excluded. Publish Git-managed code through Git.</p>
@@ -77,6 +81,7 @@ function GrantForm({ request, apps, busy, act }: {
         Allow changes without further review</label>
       {autonomous && <p className="ea-danger">The agent may affect live users immediately. Some changes still require review.</p>}
     </fieldset>}
+    </>}
     <button className="cta cta-primary" disabled={!valid || busy}>
       {canChange && autonomous ? 'Grant autonomous access' : 'Grant access'}
     </button>

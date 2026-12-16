@@ -1,5 +1,7 @@
 # Publish a SoftN app with an agent
 
+For a game designed and tested by a browser agent, see [Game Studio owner review](STUDIO_AGENT.md). It uses separate pairing and approval on the owner's device.
+
 For a site owner's time-limited grant to edit existing apps, create drafts, update artwork or unpublish a listing, see [temporary editing via WebMCP and remote MCP](AGENT_EDITING.md). This page describes the independent submission and publisher workflows.
 
 An app-testing grant never authorises a directory upload. The
