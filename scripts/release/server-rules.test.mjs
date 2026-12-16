@@ -281,8 +281,9 @@ test('coi.js is asked for as sw.js is: sw.js loads it, and a stale copy outlives
 });
 
 /** Apache on `root`, reading its .htaccess files, for as long as `check` runs. */
-async function withApache(dir, root, port, check) {
-  const modules = ['mpm_prefork', 'authz_core', 'mime', 'dir', 'rewrite', 'headers', 'filter', 'deflate', 'alias'];
+async function withApache(dir, root, port, check, rewrite = true) {
+  const modules = ['mpm_prefork', 'authz_core', 'mime', 'dir', 'headers', 'filter', 'deflate', 'alias'];
+  if (rewrite) modules.push('rewrite');
   const conf = path.join(dir, 'httpd.conf');
   fs.writeFileSync(conf, [
     `ServerRoot "${dir}"`,
@@ -314,6 +315,26 @@ async function withNginx(dir, port, server, check) {
   assert.equal(tested.status, 0, `nginx -t: ${tested.stderr}`);
   await withServer(nginx, args, port, path.join(dir, 'error.log'), check);
 }
+
+test('Apache denies existing .env files even without mod_rewrite', { skip: apache ? false : 'apache2 is not installed' }, async (t) => {
+  const { dir, root } = fixture(t);
+  const port = await freePort();
+  const names = ['.env', '.env.local', 'data/.env', 'web/.ENV', 'web/nested/.env.production', 'api/.env', 'api/lib/.env.bak'];
+  plant(root, names);
+  const api = path.join(root, 'api/.htaccess');
+  fs.copyFileSync(new URL('../../apps/softn-api/.htaccess', import.meta.url), api);
+  await withApache(dir, root, port, async () => {
+    // First verify a standalone API without relying on a parent rule.
+    assert.equal((await get(port, '/api/.env')).status, 403);
+    fs.writeFileSync(path.join(root, '.htaccess'), rawBlock('APACHE_CONFIG'));
+    for (const url of [...names.map(name => '/' + name), '/%2eenv', '/data/.env?test=1']) {
+      const answer = await get(port, url);
+      assert.equal(answer.status, 403, url);
+      assert.ok(!answer.body.includes(NOT_FOR_VISITORS), url);
+    }
+    assert.equal((await get(port, '/' + CHALLENGE)).status, 200);
+  }, false);
+});
 
 test('Apache serves each twin under its original type, through the shipped .htaccess', { skip: apache ? false : 'apache2 is not installed' }, async (t) => {
   const { dir, root, files } = fixture(t);

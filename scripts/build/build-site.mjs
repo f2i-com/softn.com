@@ -115,6 +115,12 @@ const APACHE_CONFIG = String.raw`# SoftN static deployment for Apache 2.4+
 
 DirectoryIndex index.html
 Options -Indexes
+# Deny .env and its variants in every directory, even without mod_rewrite
+# or where a child .htaccess supplies its own rewrite rules.
+<FilesMatch "(?i)^\.env">
+  Require all denied
+</FilesMatch>
+
 # A 404 carries the site as its body: the site renders its not-found page for
 # a path it has no page for, and the status is what a crawler, a link checker
 # and a browser's history act on. The rewrite rules at the end decide which

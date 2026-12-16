@@ -36,3 +36,13 @@ Options -Indexes
     Deny from all
   </IfModule>
 </FilesMatch>
+
+# Keep environment files private when the API is deployed on its own.
+<FilesMatch "(?i)^\.env">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Deny from all
+  </IfModule>
+</FilesMatch>
