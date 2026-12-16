@@ -113,7 +113,7 @@ Compiled web apps routinely `fetch('./data/items.json')`, load `.wasm` files via
 | **Guest `WebAssembly` & `Worker`** | Bundled `.wasm` modules instantiated by guest JS run inside SoftN's memory-capped WASM sandbox ([wasm-worker.ts](file:///e:/repos/softn_redesign/softn.com/packages/@softn/core/src/runtime/wasm/wasm-worker.ts)); `new Worker('./worker.js')` spawns a child ZIPP Worker bound to the same archive VFS and capability grants. |
 
 > [!NOTE]
-> **Honest Boundary on Raw `canvas.getContext('webgl2')`:** Proxying 150+ low-level stateful WebGL2 calls (`gl.shaderSource`, `gl.texImage2D`, `gl.readPixels`) from arbitrary compiled engines (like raw Unity/Godot WebGL exports) over a Worker boundary has shader/GPU security implications and readback stalls. For 3D, SoftN provides **Hosted Split-Realm `three`** (`import * as THREE from 'three'`), `<softn-scene3d>`, and `<softn-wasm-app>` (software/pixel/WASI framebuffers). Raw WebGL2 command proxying can be explored later as an opt-in capability (`"gpu": true`).
+> **Raw WebGL in v2 apps.** ZIPP loads a WebGL proxy on demand. It batches graphics calls against an `OffscreenCanvas` in the worker and transfers frames to the host canvas. Try `canvas.getContext('webgl2')`, then `'webgl'`, then `'2d'` if both return `null`. The first successful request fixes that canvas's context type. No `gpu` manifest flag is required. [Prism](../../examples/webgl/) demonstrates all three paths. Synchronous reads such as `gl.readPixels` can stall rendering. Test compiled engines individually, particularly if they need context restoration or canvas image export. Hosted `three` is also available via `import * as THREE from 'three'`.
 
 ---
 

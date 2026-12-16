@@ -1,6 +1,11 @@
+.viewport-recovery { flex: none; display: grid; gap: 4px }
+.viewport-recovery button { font-size: 12px }
+.canvas-frame .viewport-recovery button:first-of-type { background: #225949 }
+.software-label { padding: 6px; color: var(--accent); font-size: 12px; align-self: center }
+.view-bar .map-toggle { padding: 0 12px; font-size: 12px }
 .scene-map {
   position: absolute; inset: 0; display: flex; flex-direction: column;
-  padding: 94px 12px 10px; background: #202731;
+  padding: 110px 12px 10px; background: #202731;
 }
 .scene-map-plan { flex: 1; min-height: 0; overflow: hidden }
 .scene-map svg { display: block }
@@ -12,6 +17,9 @@
 .canvas-frame:has(.scene-map) :is(.view-bar, .toolbox, .edit-mode, .compass) { display: none }
 @media (max-height: 520px) {
   .scene-map { padding: 8px 8px 8px max(226px, 42%) }
+  .canvas-frame .viewport-error { flex-wrap: wrap }
+  .viewport-recovery { display: flex; flex-wrap: wrap; flex: auto }
+  .canvas-frame .viewport-error button { padding: 0 7px }
   .scene-map-choice span { display: none }
   .scene-map-choice select { max-width: min(28vw, 180px) }
 }

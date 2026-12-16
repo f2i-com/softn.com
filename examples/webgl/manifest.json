@@ -1,0 +1,8 @@
+{
+  "engine": 2,
+  "name": "Prism",
+  "version": "1.0.0",
+  "description": "A WebGL triangle with a Canvas 2D fallback.",
+  "main": "index.html",
+  "theme": "dark"
+}

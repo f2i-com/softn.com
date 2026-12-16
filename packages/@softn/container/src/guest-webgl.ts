@@ -174,8 +174,6 @@ export const GUEST_WEBGL_SOURCE = String.raw`
 
   var __glContexts = [];
   var __hasWeakRef = typeof g.WeakRef === 'function';
-  var __glWiredProto = false;
-  var __glConstantsInstalled = false;
 
   function WebGLRenderingContext(canvas, info) {
     this.canvas = canvas;
@@ -329,20 +327,20 @@ export const GUEST_WEBGL_SOURCE = String.raw`
   g.WebGL2RenderingContext = WebGL2RenderingContext;
 
   function installGlSurface(info) {
-    if (info.constants && (!__glConstantsInstalled || info.isWebGL2)) {
+    // Keep feature probes on a WebGL 1 canvas stable when another canvas opens WebGL 2.
+    var Context = info.isWebGL2 ? WebGL2RenderingContext : WebGLRenderingContext;
+    var proto = Context.prototype;
+    if (info.constants) {
       for (var ck in info.constants) {
         var cv = info.constants[ck];
-        WebGLRenderingContext[ck] = cv;
-        WebGLRenderingContext.prototype[ck] = cv;
-        WebGL2RenderingContext[ck] = cv;
-        WebGL2RenderingContext.prototype[ck] = cv;
+        Context[ck] = cv;
+        proto[ck] = cv;
       }
-      if (info.isWebGL2) __glConstantsInstalled = true;
     }
     var methods = info.methods || [];
     for (var i = 0; i < methods.length; i++) {
       var m = methods[i];
-      if (WebGLRenderingContext.prototype[m] && WebGL2RenderingContext.prototype[m]) continue;
+      if (proto[m]) continue;
       (function (mname) {
         var fn;
         if (GL_CREATE_CTORS[mname]) {
@@ -390,11 +388,9 @@ export const GUEST_WEBGL_SOURCE = String.raw`
             } else if (this._q.length >= 2000 || this._qBytes >= 400000) this._flush();
           };
         }
-        if (!WebGLRenderingContext.prototype[mname]) WebGLRenderingContext.prototype[mname] = fn;
-        if (!WebGL2RenderingContext.prototype[mname]) WebGL2RenderingContext.prototype[mname] = fn;
+        proto[mname] = fn;
       })(m);
     }
-    __glWiredProto = true;
   }
 
   function createGuestWebGLContext(canvas, kind, attrs) {

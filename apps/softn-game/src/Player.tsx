@@ -1,9 +1,11 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Play } from 'lucide-react';
 import { hostedContainerOptions } from '@softn/runtime-shell/containerHost';
 import type { GameProject, LogicSnapshot } from '@softn/game';
 import { playFiles } from './bundle';
+import { previewGraphics } from './previewGraphics';
 import { PreviewId, previewStorage } from './projectState';
+import { initialProfile } from './viewportGraphics';
 
 export interface LogicPreview {
   breakpoints: string[];
@@ -18,6 +20,20 @@ interface PlayerProps {
   temporary?: boolean;
   paused?: boolean;
   resume?: () => void;
+}
+
+// Automatic resolution can only react after the first frames. Start mobile
+// previews at the SDK's lower limit, before the worker allocates targets.
+// Only rendering settings on this temporary copy change. The editor keeps
+// the original document for saving, exporting and desktop play.
+function playPreview(project: GameProject): GameProject {
+  if (typeof matchMedia !== 'function' || initialProfile() !== 'mobile') return project;
+  return {
+    ...previewGraphics(project),
+    playQuality: 'performance',
+    renderScale: 0.5,
+    lights: project.lights?.map(light => light.shadow ? { ...light, shadow: false } : light),
+  };
 }
 
 export function Player({ project, debug, onRenderer, temporary, paused = false, resume }: PlayerProps) {
@@ -40,7 +56,9 @@ export function Player({ project, debug, onRenderer, temporary, paused = false, 
     if (!paused) target.current?.focus({ preventScroll: true });
     return () => document.removeEventListener('visibilitychange', update);
   }, [paused]);
-  useEffect(() => {
+  // Release Play's worker and GPU before the editing viewport requests a
+  // fresh context in its own layout effect, including on a mid-boot Stop.
+  useLayoutEffect(() => {
     setError('');
     setLoading(true);
     setPhase('Starting ZIPP…');
@@ -49,13 +67,16 @@ export function Player({ project, debug, onRenderer, temporary, paused = false, 
     const signal = controller.signal;
     let dispose: (() => void) | undefined;
     const fail = (error: unknown) => {
-      if (!signal.aborted) setError(String(error));
+      if (signal.aborted) return;
+      const text = String(error);
+      const graphics = /WebGL 2 or WebGPU is unavailable|Error creating WebGL(?: ?2)? context|WebGL(?: ?2)? context (?:was )?lost|context loss and was blocked/i.test(text);
+      setError(graphics ? text + '\nPlay requires WebGL 2 or WebGPU. Press Stop to return to the editor. Software 3D supports editing only.' : text);
     };
     async function start() {
       const { mountSoftNContainer } = await import('@softn/container/mount');
       if (signal.aborted) return;
       const handle = await mountSoftNContainer(node, {
-        ...hostedContainerOptions(), source: playFiles(project, debug?.breakpoints), isolation: 'worker',
+        ...hostedContainerOptions(), source: playFiles(playPreview(project), debug?.breakpoints), isolation: 'worker',
         permissionMode: project.levels?.some(link=>link.url) ? 'prompt' : 'deny', frames: 'deny',
         ...(project.backend && !temporary ? previewStorage(previewId) : { persistStorage: false }),
         modelCacheScope: temporary || !previewId ? false : previewId,
@@ -68,6 +89,13 @@ export function Player({ project, debug, onRenderer, temporary, paused = false, 
       });
       if (signal.aborted) handle.dispose();
       else {
+        let timer: number | undefined;
+        const updateRenderer = () => {
+          const api=handle.shadowRoot.getElementById('view')?.getAttribute('data-game-renderer');
+          onRenderer?.(api==='webgpu'?'WebGPU':api==='webgl2'?'WebGL 2':'');
+        };
+        const observer = onRenderer && new MutationObserver(updateRenderer);
+        dispose = () => { observer?.disconnect(); window.clearInterval(timer); if (debug) delete debug.send; handle.dispose(); };
         setActive.current = active => {
           // A key or touch released on the pause overlay never reaches the
           // canvas. Clear those inputs before the worker goes to sleep.
@@ -75,7 +103,6 @@ export function Player({ project, debug, onRenderer, temporary, paused = false, 
           handle.setActive(active);
         };
         if (pausedRef.current || document.hidden) setActive.current(false);
-        let timer: number | undefined;
         if (debug) {
           const root = handle.shadowRoot;
           const ids = new Set(project.graph?.nodes.map(n => n.id));
@@ -108,14 +135,8 @@ export function Player({ project, debug, onRenderer, temporary, paused = false, 
             } catch { /* Ignore incomplete or invalid snapshots. */ }
           }, 80);
         }
-        const updateRenderer=()=>{
-          const api=handle.shadowRoot.getElementById('view')?.getAttribute('data-game-renderer');
-          onRenderer?.(api==='webgpu'?'WebGPU':api==='webgl2'?'WebGL 2':'');
-        };
-        const observer=onRenderer && new MutationObserver(updateRenderer);
         observer?.observe(handle.shadowRoot,{subtree:true,childList:true,attributes:true,attributeFilter:['data-game-renderer']});
         updateRenderer();
-        dispose = () => { observer?.disconnect();window.clearInterval(timer); if (debug) delete debug.send; handle.dispose(); };
         setLoading(false);
       }
     }

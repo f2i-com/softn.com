@@ -4,7 +4,7 @@
  * it finishes reflections and shadow maps. Give input and layout a turn
  * before drawing again. A change from the editor always takes priority.
  */
-export function viewportFrames(draw: (now: number) => boolean) {
+export function viewportFrames(draw: (now: number) => boolean, minInterval = 0) {
   let frame: number | undefined;
   let wake: ReturnType<typeof setTimeout> | undefined;
   let started: number | undefined;
@@ -28,6 +28,12 @@ export function viewportFrames(draw: (now: number) => boolean) {
     if (elapsed > 150) {
       started = undefined;
       wake = setTimeout(request, Math.min(1000, elapsed));
+      return;
+    }
+    // Keep idle animation from saturating a high-refresh phone display.
+    // Input requests clear started and bypass the cap. Allow frame jitter.
+    if (started !== undefined && elapsed + 1 < minInterval) {
+      frame = requestAnimationFrame(tick);
       return;
     }
     const animated = draw(now);

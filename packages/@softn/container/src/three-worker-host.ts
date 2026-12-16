@@ -753,6 +753,7 @@ export class ThreeWorkerHost {
       }
     }
 
+    let drawFailed = false;
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i];
       if (!Array.isArray(op) || op.length === 0) continue;
@@ -769,6 +770,8 @@ export class ThreeWorkerHost {
             const maxCssSide = Math.floor(4096 / dpr);
             const w = Math.max(1, Math.min(maxCssSide, canvasSide(Number(op[1])) || 1));
             const h = Math.max(1, Math.min(maxCssSide, canvasSide(Number(op[2])) || 1));
+            // A pending draw from before this resize no longer exists.
+            entry.dirty = false;
             entry.renderer.setPixelRatio(dpr);
             entry.renderer.setSize(w, h, false);
             break;
@@ -1116,6 +1119,13 @@ export class ThreeWorkerHost {
               const walls=entry.gpu && f32 && Number.isInteger(offset) && offset>=0 &&
                 Number.isInteger(length) && length>=40 && length<=436 && offset+length<=f32.length
                 ? f32.subarray(offset,offset+length) : undefined;
+              // Three silently skips rendering on a lost WebGL context. Do not
+              // mark an empty surface as presented or let the guest reuse it.
+              entry.dirty = false;
+              if (!entry.gpu && entry.renderer.getContext().isContextLost?.()) {
+                drawFailed = true;
+                break;
+              }
               this.draw(entry, sc, cam, walls);
               entry.dirty = true;
             }
@@ -1123,10 +1133,12 @@ export class ThreeWorkerHost {
           }
         }
       } catch {
-        // Isolate malformed scene ops without crashing Worker
+        // Isolate malformed scene ops. Retry a failed render on the next
+        // script frame even for a static scene with no more changes.
+        if (code === 'render') drawFailed = true;
       }
     }
-    return true;
+    return !drawFailed;
   }
 
   private ensureScenePass(THREE: ThreeNamespace, entry: NativeThreeRendererEntry) {
@@ -1916,6 +1928,8 @@ export class ThreeWorkerHost {
       if (entry.canvas.width <= 0 || entry.canvas.height <= 0) continue;
       if (typeof entry.canvas.transferToImageBitmap !== 'function') continue;
       try {
+        // Loss may have happened after submission, including async asset draws.
+        if (!entry.gpu && entry.renderer.getContext().isContextLost?.()) continue;
         const bitmap = entry.canvas.transferToImageBitmap();
         out.push({
           canvasId: entry.canvasId,

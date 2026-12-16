@@ -627,7 +627,8 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       }
       if (type === 'webgl2' || type === 'webgl' || type === 'experimental-webgl') {
         if (this.__ctx2d) return null;
-        if (this.__ctxGl) return this.__ctxGl;
+        // A canvas keeps the first successful context type. 'experimental-webgl' aliases WebGL 1.
+        if (this.__ctxGl) return this.__ctxGl._isWebGL2 === (type === 'webgl2') ? this.__ctxGl : null;
         return typeof g.__softnCreateWebGLContext === 'function' ? g.__softnCreateWebGLContext(this, type, attrs) : null;
       }
       return null;

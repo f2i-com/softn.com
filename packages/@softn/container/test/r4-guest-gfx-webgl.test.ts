@@ -232,6 +232,7 @@ describe('the WebGL contexts the Worker keeps', () => {
       width: number;
       height: number;
       constructor(w: number, h: number) { this.width = w; this.height = h; }
+      transferToImageBitmap() { return {}; }
       getContext() {
         const state = { lost: false };
         contexts.push(state);
@@ -262,6 +263,9 @@ describe('the WebGL contexts the Worker keeps', () => {
       host.getExtension(ids[3], 'WEBGL_lose_context');
       host.exec(ids[3], [['x', 'WEBGL_lose_context', 'loseContext']], null);
       expect(contexts[3].lost).toBe(true);
+      const frames = host.takeDirtyFrames();
+      expect(frames).toHaveLength(15);
+      expect(frames.some(frame => frame.canvasId === 103)).toBe(false);
       const next = host.init(201, 'webgl', 4, 4);
       expect(next).not.toBeNull();
       // It was the lost one that was let go of; the others are there still.

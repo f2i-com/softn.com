@@ -4,7 +4,7 @@ import { Menu } from './Menu';
 import * as THREE from 'three';
 import { createModel, disposeModel, disposeObject, makeNode, models, parseModel, primitives, type GameNode, type GameProject, type NodeKind } from '@softn/game';
 import { butterflySource } from './butterfly';
-import { initialProfile } from './viewportGraphics';
+import { initialGraphics } from './viewportGraphics';
 import { Timeline, type TimelineProps } from './Timeline';
 import { Box, Cat, ChevronDown, ChevronRight, Circle, CircleDollarSign, Cone, Cylinder, Eye, EyeOff, Globe2,
   Check, ChevronUp, Filter, Lamp, Landmark, Layers, Leaf, Mountain, Plus, Search, Settings2, Shapes, Upload, Waypoints } from 'lucide-react';
@@ -34,7 +34,8 @@ async function makeThumbnails() {
   const images: Partial<Record<Asset, string>> = {};
   // The built-in icons already identify every model. Avoid competing with
   // the scene for a second GPU context when opening Studio on a phone.
-  if (initialProfile() === 'mobile') return images;
+  const graphics = initialGraphics();
+  if (graphics.mode !== 'webgl' || graphics.profile !== 'standard') return images;
   const canvas = document.createElement('canvas');
   const context = canvas.getContext('webgl2', { antialias: true, alpha: true });
   if (!context) return images;

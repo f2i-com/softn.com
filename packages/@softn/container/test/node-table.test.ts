@@ -37,6 +37,33 @@ async function patcher(sweepNodesEvery: number, warnings: string[] = []) {
   return { made, viewportEl, host, archive };
 }
 
+describe('worker canvas presentation', () => {
+  it.each([true, false])('defers Three backing resizes until presentation (bitmaprenderer %s)', async direct => {
+    const { made, host, archive } = await patcher(50);
+    try {
+      made.applyOps([['e', 10, 'canvas', { 'data-game-renderer': 'webgl2' }], ['c', 1, [10]]]);
+      const canvas = made.nodes.get(10) as HTMLCanvasElement;
+      const presented: number[][] = [];
+      const draw = () => presented.push([canvas.width, canvas.height]);
+      Object.defineProperty(canvas, 'getContext', { value: (kind: string) =>
+        kind === 'bitmaprenderer' ? (direct ? { transferFromImageBitmap: draw } : null) : { drawImage: draw }
+      });
+      const frame = { close() {} } as ImageBitmap;
+      made.presentWebGLFrame(10, frame, 50, 25);
+      made.applyOps([['a', 10, 'width', '25'], ['a', 10, 'height', '50']]);
+      expect([canvas.width, canvas.height]).toEqual([50, 25]);
+      made.presentWebGLFrame(10, frame, 25, 50);
+      expect(presented).toEqual([[50, 25], [25, 50]]);
+      made.applyOps([['e', 11, 'canvas', {}], ['a', 11, 'width', '81']]);
+      expect((made.nodes.get(11) as HTMLCanvasElement).width).toBe(81);
+    } finally {
+      made.dispose();
+      archive.dispose();
+      host.remove();
+    }
+  });
+});
+
 describe('the nodes the page keeps for an app', () => {
   afterEach(() => {
     document.body.innerHTML = '';

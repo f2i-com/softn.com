@@ -1,16 +1,23 @@
 # Game Studio agent simulation
 
-Game Studio can run an opted-in game with manual time in the same isolated ZIPP runtime used by the web player. Ordinary **Play** still starts a rendered game. The 3D editor uses WebGL 2. On a phone, the editor requests a smaller drawing buffer at one pixel per CSS pixel and skips multisampling and the separate 3D thumbnail renderer. The editor tries one fresh, low-power context with shadows off if graphics startup or drawing fails or the graphics context is lost.
+Game Studio can run an opted-in game with manual time in the same isolated ZIPP runtime used by the web player. Ordinary **Play** still starts a rendered game.
 
-## If a phone cannot start 3D
+## Skybound and mobile graphics
 
-1. Open **Details** for the startup stage and any reason the browser provided. A scene setup exception can occur even with working WebGL.
-2. Use the **2D map** to tap an object or choose it from the list. Its coordinates and selection come from the current project. Switch to **Inspector** to edit it. The list includes hidden and overlapping objects. Save a copy or export as usual.
-3. Close other graphics-heavy tabs and choose **Retry 3D**. This keeps the current edits. If the browser still denies WebGL 2, use the map and the project menu. For opted-in games, **Agent simulation** can exercise gameplay without graphics.
+Open `/game/?example=skybound` to edit Driftwood. On a touch-first device the editor uses WebGL 2 at one pixel per CSS pixel. It skips multisampling, shadow maps, environment lighting, reflected views, post-processing and the extra renderer for asset thumbnails. Automatic animations run at up to 30 frames per second. Edits and camera gestures request a draw immediately.
 
-The map plots object origins on X and Z. Meshes, lighting, surface tools and rendered **Play** need working graphics. To report a persistent failure, include the phone model, Chrome version, the text under Details and whether it happens in the starter scene. No project or device details are uploaded automatically.
+Mobile **Play** and example previews start the first scene at half the usual width and height in performance mode. That reduces the load before adaptive quality can react. These settings affect the preview copy only. The saved project, desktop view and export keep the authored settings. Scripts can still change effects at runtime and linked levels use their own settings.
 
-After installing Chromium with `npm run e2e:install`, run `npm run test:game-mobile` at the repository root. This uses touch and high-density viewport emulation, real software WebGL 2 context loss and injected context denials. Verify again on the target Android device for hardware and driver behavior.
+### If Chrome blocks WebGL
+
+1. Choose **Software 3D** above the map. If the tab closes during startup, open `/game/?example=skybound&graphics=software` directly. This skips WebGL initialization, including thumbnails. The camera menu also offers **Software 3D** while WebGL is working.
+2. Drag to orbit, pinch to zoom and tap a model to select it. Use **Inspector** for edits. The CPU draws the real scene geometry on demand with simple lighting. Textures, custom shaders, transparency, animated skin deformation and interactive transform handles are unavailable. Large scenes may show only part of the geometry because each frame has pixel and triangle limits.
+3. The **2D map** shows object origins on X and Z. The list lets you select hidden or overlapping objects. **Retry 3D** requests WebGL again without discarding edits. Save a copy before reloading or closing the tab, especially for large examples that exceed local storage.
+4. **Play** needs a working WebGL 2 or WebGPU renderer. For opted-in games, **Project menu → Agent simulation** can run the gameplay without graphics.
+
+**Details** shows the startup stage and browser message. The editor makes at most one automatic low-power retry for a transient graphics failure. If the browser explicitly blocks WebGL, Studio stops requesting new editor contexts until you choose to retry. Switching tabs in Studio preserves the chosen fallback.
+
+After installing Chromium with `npm run e2e:install`, run `npm run test:game-mobile` at the repository root. It launches Skybound in high-density phone emulation, taps **New Game**, checks the first objective and tests rotation and recovery. It covers actual SwiftShader context loss, an injected browser block and a separate Chromium process with GPU acceleration and WebGL disabled. Use a physical Android device to check its driver behavior.
 
 ## Try the Sinder example
 

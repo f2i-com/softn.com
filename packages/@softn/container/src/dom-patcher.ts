@@ -368,7 +368,8 @@ export class HostDomPatcher {
   private readonly drawnLately = new Map<number, true>();
   /** The canvases the page made for the app's canvases that are on no page, by id. */
   private readonly offPage2d = new Map<number, HTMLCanvasElement>();
-  private readonly bitmapContexts = new WeakMap<HTMLCanvasElement, ImageBitmapRenderingContext>();
+  // A null entry means a worker frame was presented through the 2D fallback.
+  private readonly bitmapContexts = new WeakMap<HTMLCanvasElement, ImageBitmapRenderingContext | null>();
   private warnedOffPage = false;
   private readonly sweepNodesEvery: number;
   /** Canvases with a picture from the network drawn into them, which are not the app's to read back. */
@@ -1643,6 +1644,14 @@ export class HostDomPatcher {
     const lowerName = name.toLowerCase();
     if (lowerName === NODE_ID_ATTR) return;
 
+    // Three sends backing dimensions in the DOM batch before its bitmap arrives.
+    // Even reassigning the same width clears a 2D surface. Keep the old picture
+    // until presentWebGLFrame can resize and draw in one task. CSS sizing and
+    // regular canvas attribute updates (including Canvas2D resets) stay immediate.
+    if (lowerTag === 'canvas' && (lowerName === 'width' || lowerName === 'height') &&
+        val !== null && el instanceof HTMLCanvasElement && this.bitmapContexts.has(el) &&
+        el.hasAttribute('data-game-renderer')) return;
+
     // A `<link>`: only what decides which sheet it is. The `<style>` standing in for it
     // takes `media` as a link does; nothing else of a link means anything here.
     const link = this.links.get(el);
@@ -2736,7 +2745,7 @@ export class HostDomPatcher {
     if (w > 0 && node.width !== w) node.width = w;
     if (h > 0 && node.height !== h) node.height = h;
     let br = this.bitmapContexts.get(node);
-    if (!br && typeof node.getContext === 'function') {
+    if (br === undefined && typeof node.getContext === 'function') {
       try {
         br = node.getContext('bitmaprenderer') ?? undefined;
         if (br) this.bitmapContexts.set(node, br);
@@ -2755,8 +2764,16 @@ export class HostDomPatcher {
     try {
       const ctx2d = node.getContext('2d');
       if (ctx2d) {
-        ctx2d.clearRect(0, 0, node.width, node.height);
-        ctx2d.drawImage(bitmap, 0, 0, node.width, node.height);
+        // Replace transparent pixels too, without a separate clear that would
+        // erase the previous frame if the incoming bitmap cannot be drawn.
+        const operation = ctx2d.globalCompositeOperation;
+        try {
+          ctx2d.globalCompositeOperation = 'copy';
+          ctx2d.drawImage(bitmap, 0, 0, node.width, node.height);
+          this.bitmapContexts.set(node, null);
+        } finally {
+          ctx2d.globalCompositeOperation = operation;
+        }
       }
     } catch {
       // ignore

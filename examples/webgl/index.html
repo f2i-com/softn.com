@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prism</title>
+  <style>
+    body { background: #080e1d; color: #eff5ff; margin: 0; font: 16px system-ui, sans-serif; }
+    main { margin: 5vh auto; max-width: 480px; padding: 16px; }
+    header, nav { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+    h1 { margin: 0 auto 0 0; font-size: 24px; }
+    output { color: #8de7ff; }
+    canvas { display: block; width: 100%; height: auto; margin: 20px 0; border-radius: 14px; }
+    a { color: #c7d9ff; text-underline-offset: 4px; }
+  </style>
+</head>
+<body>
+  <main>
+    <header><h1>Prism</h1><output id="status">Choosing a renderer…</output></header>
+    <canvas id="scene" width="480" height="300" role="img" aria-label="A triangle shaded from cyan to violet"></canvas>
+    <nav aria-label="Renderer preference">
+      <a href="./index.html">Automatic</a>
+      <a href="./index.html?version=1">Try WebGL 1</a>
+      <a href="./index.html?version=2d">Use Canvas 2D</a>
+    </nav>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

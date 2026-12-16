@@ -33,5 +33,5 @@ export function props(scene:GameProject,bell:boolean){
   scene.nodes.push(box.node('lens_case',[x-1.58,y,z+.446],{name:'Lens case',resident:true}))
   const [a,b,c]=scene.nodes.find(n=>n.id==='destination')!.position
   scene.nodes.push(makeNode('sphere','dim_beacon',{name:'Distant beacon',position:[a,b+39,c+3],scale:[8,7,8],
-    shader:{...createShader('Custom'),expression:'base * 12'},color:'#fff5a3',hidden:true,resident:true}))
+    shader:{...createShader('Custom'),expression:'base * 12.0'},color:'#fff5a3',hidden:true,resident:true}))
 }

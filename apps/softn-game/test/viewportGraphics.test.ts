@@ -26,7 +26,7 @@ describe('editor graphics setup and recovery', () => {
     const { canvas, getContext, context, release } = surface();
     const failure = vi.fn();
     const dispose = startViewport(canvas, initialProfile(), ({ renderer }) => {
-      expect(renderer.shadowMap.enabled).toBe(true);
+      expect(renderer).toMatchObject({ shadowMap: { enabled: !mobile } });
     }, failure);
     expect(getContext).toHaveBeenCalledExactlyOnceWith('webgl2', expect.objectContaining({
       antialias: !mobile, alpha: true, failIfMajorPerformanceCaveat: false,
@@ -39,7 +39,7 @@ describe('editor graphics setup and recovery', () => {
     expect(failure).not.toHaveBeenCalled();
   });
 
-  it('preserves the browser error, retries once with an opaque surface and disables shadow targets only there', () => {
+  it('preserves the browser error, retries once with an opaque surface and keeps shadow targets disabled', () => {
     const first = surface(), second = surface();
     const failure = vi.fn<(error: Failure) => void>();
     first.getContext.mockImplementation(() => {
@@ -55,12 +55,26 @@ describe('editor graphics setup and recovery', () => {
     expect(next).toBe('compatibility');
     expect(retryProfile(next, error)).toBeUndefined();
     startViewport(second.canvas, next, ({ renderer }) => {
-      expect(renderer.shadowMap.enabled).toBe(false);
+      expect(renderer).toMatchObject({ shadowMap: { enabled: false } });
     }, failure)();
     expect(second.getContext).toHaveBeenCalledWith('webgl2', expect.objectContaining({
       antialias: false, alpha: false, powerPreference: 'low-power',
     }));
     expect(failure).toHaveBeenCalledOnce();
+  });
+
+  it('does not request another context when the browser blocks this page', () => {
+    const detail = 'Web page caused context loss and was blocked';
+    const { canvas, getContext } = surface();
+    getContext.mockImplementation(() => {
+      canvas.dispatchEvent(Object.assign(new Event('webglcontextcreationerror'), { statusMessage: detail }));
+      return null;
+    });
+    const failure = vi.fn<(error: Failure) => void>();
+    startViewport(canvas, 'mobile', vi.fn(), failure)();
+    const error = failure.mock.calls[0][0];
+    expect(error).toEqual({ stage: 'context', detail });
+    expect(retryProfile('mobile', error)).toBeUndefined();
   });
 
   it('releases the context when renderer initialization throws', () => {

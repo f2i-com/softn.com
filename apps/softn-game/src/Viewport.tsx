@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useLayoutEffect, useRef, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
@@ -6,7 +6,8 @@ import { partColors } from './ColliderFields';
 import { navigationOverlay } from './NavigationFields';
 import { updateMotionPreview } from './motionPreview';
 import { viewportFrames } from './viewportFrames';
-import { initialProfile, retryProfile, startViewport, type Failure, type ViewportLifetime } from './viewportGraphics';
+import { browserBlocked, initialProfile, retryProfile, startViewport, type Failure, type GraphicsState, type ViewportLifetime } from './viewportGraphics';
+import { previewGraphics } from './previewGraphics';
 import { SceneMap } from './SceneMap';
 import { createGameCamera } from '@softn/game';
 import type { LightHandle } from './LightingFields';
@@ -18,7 +19,8 @@ export type Tool = 'select' | 'translate' | 'rotate' | 'scale';
 export type View = 'Perspective' | 'Top' | 'Front' | 'Right' | 'Focus' | 'Game camera' | 'Save camera';
 interface Props {
   project: GameProject;
-  onMapChange(active: boolean): void;
+  graphics: GraphicsState;
+  setGraphics(state: GraphicsState): void;
   selected?: GameNode;
   onSelect: (id?: string) => void;
   onTransform: (change: Partial<GameNode>) => void;
@@ -88,11 +90,11 @@ function groundGrid() {
 
 // Static scenes draw only on changes. Animated assets request the next frame.
 function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>, compass: SVGSVGElement,
-  { renderer, cleanup, fail }: ViewportLifetime) {
+  { renderer, profile, cleanup, fail }: ViewportLifetime) {
   const frames = viewportFrames(now => {
     try { return draw(now); }
     catch (error) { fail('frame', error); return false; }
-  });
+  }, profile === 'standard' ? 0 : 1000 / 30);
   cleanup(frames.dispose);
   const render = frames.request;
   let startTime = performance.now();
@@ -100,7 +102,14 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
   let previousMotion = props.current.project.motion;
   let previousLayers = props.current.project.motionLayers;
   let previousEmitters = new Map(props.current.project.nodes.map(n => [n.id,n.particles]));
-  const world = new GameScene(props.current.project, update);
+  const preview = (project: GameProject) => profile === 'standard' ? project : previewGraphics(project);
+  // A large glTF scene can resolve hundreds of models together. Recompute
+  // selection bounds once before drawing, not once for every model.
+  let modelsChanged = false;
+  const world = new GameScene(preview(props.current.project), () => {
+    modelsChanged = true;
+    render();
+  });
   cleanup(() => world.dispose());
   const { scene, objects } = world;
   let camera = createGameCamera();
@@ -133,12 +142,17 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     });
   };
   function draw(now: number) {
+    if (modelsChanged) syncScene();
     drawCompass();
-    world.updateEffects(Math.max(0, now - startTime) / 1000,camera);
+    world.updateEffects(profile === 'software' ? 0 : Math.max(0, now - startTime) / 1000,camera);
     const motion = props.current.project.motion;
     if (motion) updateMotionPreview(world,motion);
     for (const { id,graph } of props.current.project.motionLayers ?? []) {
       updateMotionPreview(world,graph,id);
+    }
+    if (profile === 'software') {
+      renderer.render(scene, camera);
+      return false;
     }
     renderGameFrame(renderer, scene, camera);
     return world.animated;
@@ -367,6 +381,7 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     catch (error) { fail('scene', error); }
   }
   function syncScene() {
+    modelsChanged = false;
     const { project, selected, tool, face, brush, grid: showGrid, snap } = props.current;
     if (selected?.animation !== previousAnimation || project.motion !== previousMotion || project.motionLayers !== previousLayers ||
         project.nodes.some(n => previousEmitters.get(n.id) !== n.particles)) {
@@ -389,7 +404,7 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
       const object = objects.get(node.id);
       if (object) object.visible = !node.hidden;
     }
-    world.sync(face!==null && selected?.mesh && project.landscape ? {...project,landscape:undefined} : project);
+    world.sync(preview(face!==null && selected?.mesh && project.landscape ? {...project,landscape:undefined} : project));
     if (lastCamera !== project.camera) {
       lastCamera = project.camera;
       if (lastCamera) { view('Game camera'); props.current.onViewCamera(); }
@@ -491,6 +506,7 @@ const failureTitle: Record<Failure['stage'], string> = {
   scene: '3D scene setup failed.',
   frame: 'Drawing the 3D scene failed.',
   lost: 'The WebGL 2 context was lost.',
+  software: 'Software 3D could not start.',
 };
 
 export function Viewport(props: Props) {
@@ -498,42 +514,48 @@ export function Viewport(props: Props) {
   const compass = useRef<SVGSVGElement>(null);
   const current = useRef(props);
   const viewport = useRef<ReturnType<typeof mountViewport>>();
-  const [profile, setProfile] = useState(initialProfile);
-  const [failure, setFailure] = useState<Failure>();
+  const { graphics, setGraphics } = props;
+  const profile = graphics.mode === 'webgl' ? graphics.profile : graphics.mode;
   useLayoutEffect(() => {
-    if (failure) return;
+    if (profile === 'map') return;
     const dispose = startViewport(canvas.current!, profile, lifetime => {
       viewport.current = mountViewport(canvas.current!, current, compass.current!, lifetime);
-    }, error => {
-      const retry = retryProfile(profile, error);
-      if (retry) setProfile(retry);
-      else setFailure(error);
+      // The optional software renderer mounts after its chunk arrives.
+      if (profile === 'software') viewport.current.update();
+    }, failure => {
+      const retry = profile !== 'software' && retryProfile(profile, failure);
+      setGraphics(retry ? { mode: 'webgl', profile: retry } : { mode: 'map', failure });
     });
     return () => {
       viewport.current = undefined;
       dispose();
     };
-  }, [profile, failure]);
+  }, [profile, setGraphics]);
   useLayoutEffect(() => {
     current.current = props;
     viewport.current?.update();
-  }, [props, profile, failure]);
+  }, [props]);
 
-  const { onMapChange } = props;
-  useLayoutEffect(() => onMapChange(!!failure), [onMapChange, failure]);
-
-  if (failure) return <>
-    <SceneMap project={props.project} selected={props.selected} onSelect={props.onSelect}/>
-    <div className="viewport-error" role="alert">
-      <div>{failureTitle[failure.stage]}
-        <details><summary>Details</summary>
-          {failure.detail && <div>{failure.detail}</div>}
-          {failure.stage !== 'scene' && <div>Close other 3D tabs and try again.</div>}
-        </details>
+  if (graphics.mode === 'map') {
+    const { failure } = graphics;
+    const blocked = browserBlocked(failure);
+    return <>
+      <SceneMap project={props.project} selected={props.selected} onSelect={props.onSelect}/>
+      <div className="viewport-error" role="alert">
+        <div>{blocked ? 'Browser blocked WebGL after a graphics reset.' : failureTitle[failure.stage]}
+          <details><summary>Details</summary>
+            {failure.detail && <div>{failure.detail}</div>}
+            {blocked && <div>Use Software 3D to view models without WebGL. Save a copy before reopening this tab.</div>}
+          </details>
+        </div>
+        <div className="viewport-recovery">
+          {failure.stage !== 'scene' && failure.stage !== 'software' &&
+            <button onClick={() => setGraphics({ mode: 'software', failure })}>Software 3D</button>}
+          <button onClick={() => setGraphics({ mode: 'webgl', profile: initialProfile() })}>Retry 3D</button>
+        </div>
       </div>
-      <button onClick={() => { setProfile(initialProfile()); setFailure(undefined); }}>Retry 3D</button>
-    </div>
-  </>;
+    </>;
+  }
 
   return <>
     <canvas key={profile} className="viewport" data-profile={profile} aria-label="3D scene" ref={canvas}/>

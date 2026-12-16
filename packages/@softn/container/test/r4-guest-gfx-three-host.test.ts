@@ -152,6 +152,37 @@ function hostWithRenderer() {
   return { host, entry, THREE };
 }
 
+describe('ThreeWorkerHost frame delivery', () => {
+  it('keeps the previous image until a fresh successful draw after loss, failure or resize', () => {
+    const { host, entry } = hostWithRenderer();
+    let lost = false;
+    let transfers = 0;
+    entry.renderer.getContext = () => ({ isContextLost: () => lost });
+    Object.assign(entry.canvas, { transferToImageBitmap: () => ++transfers });
+    entry.objects.set(1, {});
+    entry.objects.set(2, {});
+    const draw = () => host.frame(1, [['render', 1, 2]], '');
+    expect(draw()).toBe(true);
+    expect(host.takeDirtyFrames()).toHaveLength(1);
+    expect(draw()).toBe(true);
+    lost = true;
+    expect(host.takeDirtyFrames()).toHaveLength(0);
+    expect(draw()).toBe(false);
+    lost = false;
+    expect(host.takeDirtyFrames()).toHaveLength(0);
+    expect(draw()).toBe(true);
+    host.frame(1, [['rs', 24, 24, 1]], '');
+    expect(host.takeDirtyFrames()).toHaveLength(0);
+    entry.renderer.render = () => { throw Error('draw failed'); };
+    expect(draw()).toBe(false);
+    expect(host.takeDirtyFrames()).toHaveLength(0);
+    entry.renderer.render = () => {};
+    expect(draw()).toBe(true);
+    expect(host.takeDirtyFrames()).toHaveLength(1);
+    expect(transfers).toBe(2);
+  });
+});
+
 describe('ThreeWorkerHost weather', () => {
   it('keeps WebGPU fog references stable until the scene changes fog model or clears it', () => {
     const { host, entry, THREE } = hostWithRenderer();

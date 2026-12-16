@@ -733,6 +733,8 @@ export class WebGLWorkerHost {
       if (entry.canvas.width <= 0 || entry.canvas.height <= 0) continue;
       if (typeof entry.canvas.transferToImageBitmap !== 'function') continue;
       try {
+        // A lost WebGL context can transfer an empty surface without throwing.
+        if (entry.gl.isContextLost()) continue;
         const bitmap = entry.canvas.transferToImageBitmap();
         out.push({
           canvasId: entry.canvasId,

@@ -22,6 +22,7 @@ import { download, PreviewId, useProject } from './projectState';
 import { BackendEditor } from './BackendEditor';
 import { SourceEditor } from './SourceEditor';
 import { Viewport, type Tool, type View } from './Viewport';
+import { initialGraphics, initialProfile, type GraphicsState } from './viewportGraphics';
 import { Player } from './Player';
 import type { LightHandle } from './LightingFields';
 import { Inspector } from './Inspector';
@@ -99,7 +100,10 @@ export function App({ initial, connection, example }: {
   const [session, setSession] = useState<{ sample?: GameProject; paused: boolean }>();
   const playing = !!session;
   const [backend,setBackend]=useState('');
-  const [mapActive, setMapActive] = useState(false);
+  // A browser block or user-selected software view survives tab and Play
+  // changes. Only an explicit retry should request a new context then.
+  const [graphics, setGraphics] = useState<GraphicsState>(initialGraphics);
+  const software = graphics.mode === 'software';
   const [expanded, expand] = useState(false);
   const [faceId, setFace] = useState<number | null>(null);
   const cage = selected?.modifiers?.control;
@@ -433,10 +437,11 @@ export function App({ initial, connection, example }: {
       <section className="stage">
         {tab === 'Script' ? <Script project={project} change={commit}/> : tab === 'Logic' ? <GraphEditor key={previewId} project={project} change={commit}/> : <>
           <div className="canvas-frame">
-            <Viewport onMapChange={setMapActive} project={viewport} selected={editing ?? selected} tool={tool} grid={grid} snap={snap} brush={brush} onSelect={choose} onCamera={camera => commit({ camera })}
-              handle={handle} moveLight={(lamp,v) => commit({lights:project.lights?.map(l => l.id === lamp.id ? {...l,[lamp.part]:v} : l)})}
+            <Viewport graphics={graphics} setGraphics={setGraphics} project={software ? project : viewport} selected={software ? selected : editing ?? selected}
+              tool={software ? 'select' : tool} grid={!software && grid} snap={snap} brush={software ? null : brush} onSelect={choose} onCamera={camera => commit({ camera })}
+              handle={software ? undefined : handle} moveLight={(lamp,v) => commit({lights:project.lights?.map(l => l.id === lamp.id ? {...l,[lamp.part]:v} : l)})}
               onViewCamera={() => setAngle('Game camera')}
-              onTransform={patchSelected} view={view} face={face} setFace={setFace}/>
+              onTransform={patchSelected} view={view} face={software ? null : face} setFace={setFace}/>
             <div className="view-bar">
               <Menu className="camera" title="Camera view" label={<><Orbit/>{angle}<ChevronDown/></>}>
                 {(['Perspective', 'Top', 'Front', 'Right'] as const).map(name =>
@@ -447,22 +452,31 @@ export function App({ initial, connection, example }: {
                   <button onClick={() => { setAngle('Game camera'); view.current?.('Game camera'); }}>Show game camera</button>
                   <button onClick={() => { commit({ camera: undefined }); setAngle('Perspective'); view.current?.('Perspective'); }}>Reset game camera</button>
                 </>}
+                {graphics.mode === 'webgl' && <>
+                  <hr/>
+                  <button onClick={() => setGraphics({ mode: 'software' })}>Software 3D</button>
+                </>}
               </Menu>
-              <div className="tools glass">
-                <button className="icon" title="Grid (G)" aria-pressed={grid} onClick={() => setGrid(!grid)}><Grid2x2/></button>
-                <button className="icon" title="Snap transforms" aria-pressed={snap} onClick={() => setSnap(!snap)}><Magnet/></button>
-              </div>
+              {graphics.mode === 'software' ?
+                <button className="glass map-toggle" onClick={() => setGraphics(graphics.failure ?
+                  { mode: 'map', failure: graphics.failure } : { mode: 'webgl', profile: initialProfile() })}>
+                  {graphics.failure ? '2D map' : 'WebGL 2'}
+                </button> :
+                <div className="tools glass">
+                  <button className="icon" title="Grid (G)" aria-pressed={grid} onClick={() => setGrid(!grid)}><Grid2x2/></button>
+                  <button className="icon" title="Snap transforms" aria-pressed={snap} onClick={() => setSnap(!snap)}><Magnet/></button>
+                </div>}
             </div>
             <div className="toolbox glass">
-              {tools.map(([name, Icon, title]) => <button key={name} className="icon" title={title} aria-pressed={tool === name && face === null && !brush}
+              {software ? <span className="software-label">Software 3D</span> : tools.map(([name, Icon, title]) => <button key={name} className="icon" title={title} aria-pressed={tool === name && face === null && !brush}
                 onClick={() => selectTool(name)}><Icon /></button>)}
               <hr/><button className="icon" title="Frame selection (F)" onClick={focus}><Focus/></button>
             </div>
             <button className="icon glass expand" title={expanded ? 'Restore panels' : 'Maximize viewport'} onClick={() => expand(!expanded)}>
               {expanded ? <Minimize/> : <Maximize/>}
             </button>
-            {face !== null && <span className="edit-mode">{editing ? 'Control mesh · Face ' : 'Editing face '}{face + 1}</span>}
-            {brush && selected?.terrain && <span className="edit-mode">Sculpt · {brush.mode}</span>}
+            {!software && face !== null && <span className="edit-mode">{editing ? 'Control mesh · Face ' : 'Editing face '}{face + 1}</span>}
+            {!software && brush && selected?.terrain && <span className="edit-mode">Sculpt · {brush.mode}</span>}
           </div>
           <AssetLibrary add={addKind} importFile={() => open('.obj,.gltf,.glb,.bin,.jpg,.jpeg,.webp,.png,.blend,.zip,.godot,.tscn,.escn,.scn,.res,.tres,.gd,.gdshader,.shader')}
             selected={selected} patch={patchSelected} bone={activeBone} selectBone={selectBone}/>
@@ -477,9 +491,10 @@ export function App({ initial, connection, example }: {
       <div className="save-state">{session?.sample ? 'Example preview' : connection ? 'Apply changes to save in ' + connection.host : saved === undefined ? 'Saving…' :
         saved ? <><CheckCheck/>{example ? 'Example draft saved' : 'Saved locally'}</> : <button onClick={save}><Download/>Save a copy to keep edits</button>}</div>
       {playing ? <span>F3 for performance · Esc to stop</span> : tab === 'Backend' ? <span>Web Container</span> : tab !== 'Scene' ? <span>{selected ? 'Selected ID    ' + selected.id : 'Choose an object to see its ID'}</span> :
-        mapActive ? <span>Select objects on the map and edit in Inspector</span> :
+        graphics.mode === 'map' ? <span>Select objects on the map and edit in Inspector</span> :
+        software ? <span>Orbit, select a model and edit in Inspector</span> :
         <button className="hints" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setShortcuts(true)}><Keyboard/><span>Drag <b>Orbit</b></span><span>Right drag <b>Pan</b></span><span>Scroll <b>Zoom</b></span><span>F <b>Focus</b></span></button>}
-      <span className="engine"><i/>{session?.paused ? 'Paused' : playing ? 'Running in ZIPP' : 'ZIPP'}<b>{playing ? backend || 'Starting…' : tab === 'Backend' ? 'XDB SQLite' : mapActive && tab === 'Scene' ? '2D map' : 'WebGL 2'}</b></span>
+      <span className="engine"><i/>{session?.paused ? 'Paused' : playing ? 'Running in ZIPP' : 'ZIPP'}<b>{playing ? backend || 'Starting…' : tab === 'Backend' ? 'XDB SQLite' : graphics.mode === 'map' && tab === 'Scene' ? '2D map' : software && tab === 'Scene' ? 'Software 3D' : 'WebGL 2'}</b></span>
     </footer>
     {exampleQuery !== undefined && <ExamplesPanel initialSearch={exampleQuery} load={openExample} preview={startPlay}
       playing={playing} cancel={() => setExampleQuery(undefined)}/>}

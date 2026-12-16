@@ -35,6 +35,19 @@ describe('game editor preview scheduling', () => {
     expect(draw).toHaveBeenLastCalledWith(9000);
   });
 
+  it('caps background animation on high refresh displays without delaying edits', () => {
+    const draw = vi.fn(() => true);
+    const loop = viewportFrames(draw, 1000 / 30);
+    loop.request();
+    for (const now of [0, 8, 17, 25, 33, 42]) frame(now);
+    expect(draw.mock.calls).toEqual([[0], [33]]);
+    loop.request();
+    frame(50);
+    expect(draw).toHaveBeenLastCalledWith(50);
+    loop.dispose();
+    expect(frames.size).toBe(0);
+  });
+
   it('allows interaction after a slow GPU frame and resumes with the current animation time', () => {
     const draw = vi.fn(() => true);
     const loop = viewportFrames(draw);
