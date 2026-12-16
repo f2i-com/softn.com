@@ -1,0 +1,12 @@
+{
+  "name": "deep-shift",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "author": "node tools/build.mjs --author",
+    "build": "node tools/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "smoke": "node tests/play.mjs",
+    "handoff": "node tools/handoff.mjs"
+  }
+}
