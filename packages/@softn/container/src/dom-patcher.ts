@@ -3067,11 +3067,16 @@ export class HostDomPatcher {
   private submitOnEnter(event: Event): void {
     const key = event as KeyboardEvent;
     const field = this.originOf(event);
-    if (key.key !== 'Enter' || key.isComposing || key.keyCode === 229 || key.defaultPrevented ||
-        !(field instanceof HTMLInputElement) || !IMPLICIT_SUBMISSION_FIELDS.has(field.type) || !field.form) return;
+    if (key.key !== 'Enter' || key.isComposing || key.keyCode === 229 || key.defaultPrevented) return;
+    // A worker cannot cancel a textarea's native newline after its keydown has
+    // crossed the bridge. Let chat forms opt in to the same held submit as inputs.
+    if (field instanceof HTMLTextAreaElement) {
+      if (!field.hasAttribute('data-softn-enter-submit') || key.shiftKey) return;
+    } else if (!(field instanceof HTMLInputElement) || !IMPLICIT_SUBMISSION_FIELDS.has(field.type)) return;
     const form = field.form;
-    if (!this.owns(form)) return;
+    if (!form || !this.owns(form)) return;
     event.preventDefault();
+    if (field instanceof HTMLTextAreaElement && key.repeat) return;
     this.afterGuestEvent(event, () => {
       if (field.form !== form || !this.owns(field)) return;
       // form.elements omits image submit buttons. Search the form's own tree in document
@@ -3087,7 +3092,7 @@ export class HostDomPatcher {
         }
         if (control instanceof HTMLInputElement && IMPLICIT_SUBMISSION_FIELDS.has(control.type)) blockingFields++;
       }
-      if (blockingFields === 1) this.submitForm(form, null);
+      if (field instanceof HTMLTextAreaElement || blockingFields === 1) this.submitForm(form, null);
     });
   }
 

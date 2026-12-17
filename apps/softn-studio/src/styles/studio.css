@@ -78,6 +78,24 @@
 
 /* ── Base ──────────────────────────────────────────────────────── */
 
+:root[data-narrator-inline] {
+  --studio-bg: #fff;
+  --studio-bg-elevated: #faf9ff;
+  --studio-bg-muted: #f3f2f8;
+  --studio-panel-strong: #faf9ff;
+  --studio-border: #e1deeb;
+  --studio-border-strong: #c8c3d7;
+  --studio-border-subtle: #ebe9f2;
+  --studio-text: #211f2e;
+  --studio-text-muted: #605c70;
+  --studio-text-dim: #706e80;
+  --studio-accent: #6541c9;
+  --studio-on-accent: #fff;
+  --studio-accent-soft: #eeebfc;
+  --studio-live: #247059;
+  --studio-focus: #8966de;
+}
+
 body {
   font-family: var(--studio-body);
   background: var(--studio-bg);

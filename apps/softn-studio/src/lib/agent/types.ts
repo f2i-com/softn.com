@@ -150,6 +150,8 @@ export interface RunTokens {
 export interface AgentRunRecord {
   id: string;
   status: RunStatus;
+  role?: 'planner' | 'coder' | 'repair';
+  messages?: Array<{ id: string; text: string; status: 'queued' | 'delivered' }>;
   /** Why the run is in its current state, for stopped/failed/paused. */
   reason?: string;
   plan: PlanItem[];

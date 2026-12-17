@@ -24,10 +24,11 @@ type Wire = Record<string, unknown> & { kind?: string; id?: string };
 type Opened = { name: string; options: { brief: unknown } };
 
 /** Connect an editor to a host that announces `agentRuns` (or not), and collect what the editor sends. */
-function session(mod: Mod, options: { hostAgentRuns?: number; editorAgentRuns?: boolean }) {
+function session(mod: Mod, options: { hostAgentRuns?: number; editorAgentRuns?: boolean; prompt?: Parameters<Mod['connectHostedEditor']>[0]['prompt']; control?: Parameters<Mod['connectHostedEditor']>[0]['control'] }) {
   const opened: Opened[] = [];
   const dispose = mod.connectHostedEditor(
-    { open: async (_bytes, name, openOptions) => { opened.push({ name, options: openOptions }); }, export: () => new Uint8Array([1]) },
+    { open: async (_bytes, name, openOptions) => { opened.push({ name, options: openOptions }); }, export: () => new Uint8Array([1]),
+      progress: () => null, message: () => ({status: 'queued'}), prompt: options.prompt, control: options.control },
     { agentRuns: options.editorAgentRuns ?? true },
   );
   const channel = new MessageChannel();
@@ -41,7 +42,7 @@ function session(mod: Mod, options: { hostAgentRuns?: number; editorAgentRuns?: 
     ports: [channel.port1],
   }));
   const open = (extra: Record<string, unknown>) => channel.port2.postMessage({ id: 'open-1', method: 'open', bytes: new Uint8Array([80, 75]), name: 'Notes', ...extra });
-  return { dispose, opened, received, open };
+  return { dispose, opened, received, open, send: (data: Wire) => channel.port2.postMessage(data) };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -50,6 +51,42 @@ const statuses = (received: Wire[]) => received.filter((m) => m.kind === 'agent-
 afterEach(() => { vi.useRealTimers(); });
 
 describe('hosted agent runs: capability', () => {
+  it('delivers explicit runner decisions only over the negotiated control protocol', async () => {
+    for (const version of [2, 3]) {
+      hostedLocation();
+      const mod = await loadModule();
+      const control = vi.fn(() => ({ accepted: true as const }));
+      const s = session(mod, { hostAgentRuns: version, control });
+      s.open({});
+      await vi.waitFor(() => expect(s.received.some(m => m.id === 'open-1')).toBe(true));
+      s.send({ id: 'decision', method: 'agent-control', runId: 'run', command: 'decline', questionId: 'question' });
+      await vi.waitFor(() => expect(s.received.find(m => m.id === 'decision')).toMatchObject({ ok: version === 3 }));
+      if (version === 3) expect(control).toHaveBeenCalledWith('run', 'decline', 'question');
+      else expect(control).not.toHaveBeenCalled();
+      s.dispose();
+    }
+  });
+
+  it('delivers public output only to the active request and acknowledges run-scoped chat over v2', async () => {
+    hostedLocation();
+    const mod = await loadModule();
+    const s = session(mod, {hostAgentRuns: 2});
+    s.open({});
+    await vi.waitFor(() => expect(s.opened).toHaveLength(1));
+    const onProgress = vi.fn();
+    const result = mod.requestHostedAI([{role: 'user', content: 'Build it'}], undefined, { onProgress });
+    await vi.waitFor(() => expect(s.received.some(m => m.kind === 'ai-request')).toBe(true));
+    const id = s.received.find(m => m.kind === 'ai-request')!.id;
+    s.send({kind: 'ai-delta', id: 'unrelated', text: 'wrong'});
+    s.send({kind: 'ai-delta', id, text: 'Writing the header'});
+    s.send({kind: 'ai-response', id, ok: true, value: 'Done'});
+    await expect(result).resolves.toBe('Done');
+    s.send({kind: 'ai-delta', id, text: 'late'});
+    s.send({id: 'msg', method: 'agent-message', runId: 'run-1', messageId: 'chat-1', text: 'Use blue'});
+    await vi.waitFor(() => expect(s.received).toContainEqual({id: 'msg', ok: true, value: {status: 'queued'}}));
+    expect(onProgress.mock.calls).toEqual([['Writing the header']]);
+    s.dispose();
+  });
   it('an editor with an agent announces agentRuns beside aiTools; one without does not', async () => {
     hostedLocation();
     let mod = await loadModule();
@@ -88,6 +125,29 @@ describe('hosted agent runs: capability', () => {
 });
 
 describe('hosted agent runs: the brief', () => {
+  it('starts follow-up prompts only on an opened v2 channel and acknowledges retries without another run', async () => {
+    hostedLocation();
+    const prompt = vi.fn(() => ({accepted: true as const, runId: 'run-1'}));
+    const start = {method: 'agent-prompt', messageId: 'first', text: ' Build a catalogue ', kind: 'build'};
+    for (const version of [1, 2]) {
+      const s = session(await loadModule(), {hostAgentRuns: version, prompt});
+      s.send({...start, id: 'before'});
+      await vi.waitFor(() => expect(s.received).toContainEqual(expect.objectContaining({id: 'before', ok: false})));
+      s.open({});
+      await vi.waitFor(() => expect(s.opened).toHaveLength(1));
+      s.send({...start, id: 'new'});
+      await vi.waitFor(() => expect(s.received).toContainEqual(expect.objectContaining({id: 'new', ok: version === 2})));
+      if (version === 2) {
+        s.send({...start, kind: 'edit', id: 'retry'});
+        await vi.waitFor(() => expect(s.received).toContainEqual({id: 'retry', ok: true, value: {accepted: true, runId: 'run-1'}}));
+        s.send({...start, text: 'A different project', id: 'conflict'});
+        await vi.waitFor(() => expect(s.received).toContainEqual(expect.objectContaining({id: 'conflict', ok: false})));
+      }
+      s.dispose();
+    }
+    expect(prompt.mock.calls).toEqual([[{kind: 'build', prompt: 'Build a catalogue'}]]);
+  });
+
   it('reaches the editor\'s open handler from a host that speaks agentRuns, trimmed and with its kind', async () => {
     hostedLocation();
     const mod = await loadModule();

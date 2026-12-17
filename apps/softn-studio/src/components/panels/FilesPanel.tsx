@@ -165,7 +165,7 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export const FilesPanel: React.FC = () => {
+export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }) => {
   const [projectTool, setProjectTool] = useState<'backend' | 'database' | null>(null);
   function openProjectTool(button: HTMLButtonElement, tool: 'backend' | 'database') {
     // WebKit does not focus a button on pointer activation. Give the modal a return target.
@@ -345,6 +345,7 @@ export const FilesPanel: React.FC = () => {
     // saved is asked about first.
     if (!confirmShowing(path)) return;
     setActiveFilePath(path);
+    onOpenFile?.();
   };
 
   const toggle = (row: TreeRow) => setMemory((was) => withFolder(was, row.path, !row.open));
@@ -995,7 +996,7 @@ export const FilesPanel: React.FC = () => {
         }}
       />
       {bar}
-      {files.has('manifest.json') && <div className="st-files-project-tools" role="group" aria-label="Project tools">
+      {!onOpenFile && files.has('manifest.json') && <div className="st-files-project-tools" role="group" aria-label="Project tools">
         <button type="button" className="st-btn st-btn-sm" aria-haspopup="dialog" disabled={busy} onClick={e => openProjectTool(e.currentTarget, 'database')}>Database</button>
         <button type="button" className="st-btn st-btn-sm" aria-haspopup="dialog" disabled={busy} onClick={e => openProjectTool(e.currentTarget, 'backend')}>Backend</button>
       </div>}

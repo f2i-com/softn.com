@@ -26,6 +26,18 @@ against the engine's own profile, not against anyone's records.
 `features` for later runtime capabilities), read straight from `src/engineInit.ts` so the
 manifest and these announcements cannot drift apart.
 
+## Narrator workspace
+
+The web frame advertises `narratorHost: 1` in `formlogic:ready`. FormLogic enables the
+adapter by sending the same flag in the approved workspace's `formlogic:init`. Narrator can
+then start and stop browser dictation and speech through FormLogic. The parent keeps the
+microphone stream and audio models. The workspace receives the transcript and playback levels.
+
+For a preview, the workspace supplies a project ID or a candidate turn ID. The frame reads the
+page through that app's authenticated API and mounts its HTML in a separate SoftN worker with
+empty permissions and transient storage. A candidate check reports startup errors before
+Narrator saves the version. An accepted page stays interactive in the workspace's preview panel.
+
 ## While the app opens
 
 The frame shows a wheel and no words (core's `LoadingIndicator`, labelled for screen readers)

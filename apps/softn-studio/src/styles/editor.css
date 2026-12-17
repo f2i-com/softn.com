@@ -570,9 +570,53 @@
   .st-preview-expanded-bar button {
     min-height: 2.75rem !important;
   }
+  /* The embedded studio shares a phone's width with Narrator's gutters.
+     Keep Files, Preview, Code and all three tools within thumb reach. */
+  @container preview-header (max-width: 19rem) {
+    :root[data-narrator-inline] .st-preview-chrome > :last-child {
+      max-width: 100%;
+      gap: 0.125rem !important;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    :root[data-narrator-inline] .st-preview-chrome .st-btn-sm {
+      padding-inline: 0.375rem;
+    }
+    :root[data-narrator-inline] .st-preview-chrome .st-view-switch button {
+      min-width: 2.5rem;
+    }
+    :root[data-narrator-inline] .st-preview-tools .st-icon-btn {
+      width: 2.5rem;
+    }
+  }
 }
 
 /* Mint because it is the machine: the app in the frame is actually running. */
+.st-artifact-page { position: relative; }
+.st-preview-pending {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--studio-text-muted);
+  background: var(--studio-bg);
+  font-size: 13px;
+  pointer-events: none;
+}
+.st-preview-pending > span {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--studio-border);
+  border-radius: 10px;
+  background: var(--studio-accent-soft);
+  color: var(--studio-accent);
+}
+
 .st-live {
   display: inline-flex;
   align-items: center;
@@ -1487,6 +1531,7 @@ button.st-status-item[aria-expanded='true'] {
   gap: 0.5rem;
   flex-wrap: wrap;
 }
+.st-run-text.is-live { max-height: 22rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 
 .st-run-state {
   font-family: var(--studio-display);

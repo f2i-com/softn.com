@@ -5,11 +5,11 @@
  * and holds its own "review" and "close" while a run writes.
  */
 
-import { reportHostedAgentStatus, type HostedAgentStatus, type HostedBrief } from '@softn/editor-shared/hostedEditor';
+import { hostedAgentRunsVersion, reportHostedAgentProgress, reportHostedAgentStatus, type HostedAgentProgress, type HostedAgentStatus, type HostedBrief, type HostedRunCommand } from '@softn/editor-shared/hostedEditor';
 import { useAIStore } from '../../stores/aiStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
-import type { AgentRunRecord } from './types';
-import { startAgentRun } from './runAgent';
+import type { AgentRunRecord, PendingQuestion } from './types';
+import { activeAgentRunId, answerAgentQuestion, continueAgentRun, isRunLive, startAgentRun, stopAgentRun } from './runAgent';
 import { randomUUID } from '@softn/bundle-format/crypto';
 
 /**
@@ -17,7 +17,7 @@ import { randomUUID } from '@softn/bundle-format/crypto';
  * for it, with the chat open so the run shows. Returns the run, or null (and
  * does nothing) while a run is already going.
  */
-export function startRunFromBrief(brief: HostedBrief): Promise<void> | null {
+export function startRunFromBrief(brief: HostedBrief, showChat = true): Promise<void> | null {
   const ai = useAIStore.getState();
   if (ai.agentState === 'building') return null;
   ai.addMessage({
@@ -28,7 +28,7 @@ export function startRunFromBrief(brief: HostedBrief): Promise<void> | null {
   });
   const ws = useWorkspaceStore.getState();
   // setLeftPanel toggles a panel that is already open, so it is only called when the chat is not showing.
-  if (ws.leftPanel !== 'ai' || !ws.leftPanelExpanded) ws.setLeftPanel('ai');
+  if (showChat && (ws.leftPanel !== 'ai' || !ws.leftPanelExpanded)) ws.setLeftPanel('ai');
   return startAgentRun({ kind: brief.kind });
 }
 
@@ -40,6 +40,45 @@ function latestRun(): AgentRunRecord | undefined {
     if (run) return run;
   }
   return undefined;
+}
+
+const questionIds = new WeakMap<PendingQuestion, string>();
+function confirmationId(question?: PendingQuestion): string | undefined {
+  if (!question?.confirm) return undefined;
+  let id = questionIds.get(question);
+  if (!id) { id = randomUUID(); questionIds.set(question, id); }
+  return id;
+}
+
+/** Acknowledge the actual controller action immediately. Inference continues asynchronously. */
+export function controlHostedRun(runId: string, command: HostedRunCommand, questionId?: string): { accepted: true } {
+  const run = latestRun();
+  if (!run || run.id !== runId || activeAgentRunId() !== runId || !isRunLive(runId)) throw new Error('This Studio run is no longer active.');
+  if (command === 'stop' && ['running', 'waiting', 'paused'].includes(run.status)) {
+    stopAgentRun(runId);
+  } else if (command === 'continue' && ['paused', 'stopped', 'failed'].includes(run.status) && useAIStore.getState().agentState !== 'building') {
+    void continueAgentRun(runId);
+  } else if ((command === 'confirm' || command === 'decline') && run.status === 'waiting' && run.question?.confirm &&
+      questionId === confirmationId(run.question)) {
+    void answerAgentQuestion(runId, command === 'confirm');
+  } else {
+    throw new Error('This run has changed. Check its current status before trying again.');
+  }
+  return { accepted: true };
+}
+
+/** Start from Narrator's composer, acknowledging once Studio has created its run. */
+export function startHostedPrompt(brief: HostedBrief): { accepted: true; runId: string } {
+  const previous = latestRun();
+  if (['running', 'paused', 'waiting'].includes(currentAgentStatus().state)) {
+    throw new Error('Send this message to the current run.');
+  }
+  void startRunFromBrief(brief, false);
+  const started = latestRun();
+  if (!started || started.id === previous?.id) {
+    throw new Error(useAIStore.getState().lastFailure?.message || 'Studio could not start this request.');
+  }
+  return { accepted: true, runId: started.id };
 }
 
 /** Where the agent is, as the host hears it. */
@@ -57,6 +96,28 @@ export function currentAgentStatus(): HostedAgentStatus {
   };
 }
 
+/** A bounded public view. Tool arguments, provider reasoning and transport data stay out of the bridge. */
+export function currentAgentProgress(): HostedAgentProgress | null {
+  const run = latestRun();
+  if (!run) return null;
+  const status = currentAgentStatus();
+  return {
+    ...status, summary: status.summary?.slice(0, 2000), reason: status.reason?.slice(0, 1000),
+    runId: run.id, role: run.role ?? (run.kind === 'build' && !run.steps ? 'planner' : 'coder'),
+    steps: run.steps, prompt: run.request?.slice(0, 8000),
+    plan: run.plan.slice(0, 32).map(p => ({...p, text: p.text.slice(0, 400)})),
+    entries: run.entries.slice(-50).map(e => e.kind === 'text'
+      ? {id: e.id, kind: e.kind, at: e.at, text: e.text.slice(0, 2000)}
+      : {id: e.id, kind: e.kind, at: e.at, text: e.name, status: e.status, subject: e.subject.slice(0, 300),
+        changed: e.status === 'ok' && !!e.transactionId && !e.undone,
+        result: (e.changeSummary ?? (e.check ? (e.check.ok ? 'Check passed' : e.check.errors.join('\n')) : e.status === 'error' ? e.result : '')).slice(0, 800)}),
+    messages: (run.messages ?? []).slice(-32).map(m => ({...m, text: m.text.slice(0, 8000)})),
+    live: run.live?.text.slice(-12000), question: run.question?.question.slice(0, 1000),
+    confirm: Boolean(run.question?.confirm), questionId: confirmationId(run.question),
+    canContinue: isRunLive(run.id) && ['paused', 'stopped', 'failed'].includes(run.status),
+  };
+}
+
 /**
  * Report the agent's status to the host whenever it changes, until the
  * returned function is called. Step text changes quickly while a run works,
@@ -66,11 +127,18 @@ export function currentAgentStatus(): HostedAgentStatus {
 export function reportAgentStatusToHost(): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastState = '';
+  let lastProgress = '';
   const send = () => {
     timer = null;
     const status = currentAgentStatus();
     lastState = status.state;
     reportHostedAgentStatus(status);
+    if (hostedAgentRunsVersion() >= 2) {
+      const progress = currentAgentProgress();
+      const key = JSON.stringify(progress);
+      if (progress && key !== lastProgress) reportHostedAgentProgress(progress);
+      lastProgress = key;
+    }
   };
   const unsubscribe = useAIStore.subscribe(() => {
     const state = currentAgentStatus().state;

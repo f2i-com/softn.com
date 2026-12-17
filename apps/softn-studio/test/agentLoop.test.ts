@@ -10,6 +10,7 @@ import { buildFromBrief, canBuildFromBrief } from '../src/lib/agent/buildFromBri
 import {
   answerAgentQuestion,
   continueAgentRun,
+  messageAgentRun,
   revertAgentRun,
   runRevertState,
   setAgentEnvironment,
@@ -34,6 +35,37 @@ afterEach(() => {
 });
 
 const toolEntries = () => lastRun().run.entries.filter((e) => e.kind === 'tool') as Array<Extract<ReturnType<typeof lastRun>['run']['entries'][number], { kind: 'tool' }>>;
+
+it('steers the same running request, skips obsolete writes and finish, and delivers each direction once', async () => {
+  seedApp();
+  const provider = fakeProvider('anthropic', [
+    {calls: [{name: 'write_file', input: {path: 'old.txt', content: 'stale'}}, {name: 'finish', input: {summary: 'Done'}}]},
+    body => {
+      const messages = JSON.stringify(body.messages);
+      expect(messages.match(/Use the new heading/g)).toHaveLength(1);
+      expect(messages).toContain('Keep the blue links');
+      expect(resultsIn(body)).toContain('Skipped because a new user message arrived');
+      return {calls: [{name: 'write_file', input: {path: 'new.txt', content: 'new heading with blue links'}}, {name: 'finish', input: {summary: 'Updated'}}]};
+    },
+  ]);
+  const wait = provider.hold();
+  say('Build a page');
+  const building = startAgentRun({kind: 'build'});
+  const id = lastRun().run.id;
+  expect(messageAgentRun(id, 'chat-1', 'Use the new heading')).toEqual({status: 'queued'});
+  expect(messageAgentRun(id, 'chat-1', 'Use the new heading')).toEqual({status: 'queued'});
+  expect(() => messageAgentRun(id, 'chat-1', 'Replace the first direction')).toThrow();
+  expect(() => messageAgentRun('another-run', 'chat-2', 'Ignore my first message')).toThrow();
+  messageAgentRun(id, 'chat-2', 'Keep the blue links');
+  wait.release();
+  await building;
+  expect(lastRun().run).toMatchObject({id, status: 'finished', role: 'coder', messages: [
+    {id: 'chat-1', status: 'delivered'}, {id: 'chat-2', status: 'delivered'},
+  ]});
+  expect(useVFSStore.getState().files.has('old.txt')).toBe(false);
+  expect(text('new.txt')).toContain('new heading');
+  expect(messageAgentRun(id, 'chat-1', 'Use the new heading')).toEqual({status: 'delivered'});
+});
 
 describe('building a new app (Anthropic tool_use)', () => {
   it('plans, writes, is checked after each write, and finishes — every result paired with its tool_use in one message', async () => {

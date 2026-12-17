@@ -13,6 +13,7 @@
 import {
   HostedAIError,
   hostedAIToolsVersion,
+  hostedAgentRunsVersion,
   isHostedEditor,
   requestHostedAI,
   requestHostedAIReply,
@@ -44,6 +45,8 @@ export interface AgentRequest {
   maxOutputTokens: number;
   /** Default `legacy-ui`. Filters `.ui`-only tools when `web`. */
   appMode?: AgentAppMode;
+  /** The hosted planner hands its plan to a separate coder turn before an edit is allowed. */
+  planning?: boolean;
   /** Default `off`. */
   stream?: StreamMode;
   /** Where a streamed reply's pieces go as they arrive. */
@@ -91,9 +94,9 @@ export function nativeProtocol(provider: Pick<ProviderConfig, 'type' | 'id'>): T
   return provider.type === 'anthropic' ? 'anthropic' : 'openai';
 }
 
-/** Whether a reply can stream at all on this provider: the hosted bridge answers whole. */
+/** Older hosts only return the completed reply. */
 export function canStream(provider: Pick<ProviderConfig, 'id'>): boolean {
-  return !isHosted(provider);
+  return !isHosted(provider) || hostedAgentRunsVersion() >= 2;
 }
 
 /**
@@ -228,17 +231,18 @@ async function sendHosted(request: AgentRequest): Promise<AgentReply> {
       const content = await requestHostedAI(
         [{ role: 'system', content: request.system }, ...encodeText(request.turns)],
         request.signal,
-        { maxOutputTokens: request.maxOutputTokens },
+        { maxOutputTokens: request.maxOutputTokens, onProgress: request.sink?.snapshot },
       );
       return withTextCalls({ text: content, calls: [], status: content.trim() ? 'complete' : 'empty', stopReason: null, usage: { inputTokens: 0, outputTokens: 0 } });
     }
     const reply = await requestHostedAIReply(
       {
         messages: [{ role: 'system', content: request.system }, ...encodeHosted(request.turns)],
-        tools: agentToolsForMode(request.appMode).map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
+        tools: agentToolsForMode(request.appMode).filter(t => !request.planning || t.name === 'update_plan').map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
         maxOutputTokens: request.maxOutputTokens,
       },
       request.signal,
+      request.sink?.snapshot,
     );
     // A plain string back means the host passed the request on without its
     // tools: say so the way a provider would, and the run carries on in text.

@@ -86,6 +86,11 @@ const StudioWebContainerPreview: React.FC<{
   const hostRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<import('@softn/container/mount').SoftNContainerHandle | null>(null);
   const [bootStatus, setBootStatus] = useState<string | null>(null);
+  // The initial HTML can appear before the worker has installed its event handlers.
+  // Keep both pointer and keyboard input out until the startup overlay clears.
+  useEffect(() => {
+    if (hostRef.current) hostRef.current.inert = !!bootStatus;
+  }, [bootStatus]);
 
   const vfsSource = useMemo(() => containerSource(files), [files]);
   useEffect(() => gameEditorOpen.subscribe(open => handleRef.current?.setActive(!open)), []);
@@ -205,7 +210,7 @@ const StudioWebContainerPreview: React.FC<{
             opacity: 0.92,
             color: 'var(--studio-text-dim, #94a3b8)',
             fontSize: 13,
-            pointerEvents: 'none',
+            cursor: 'progress',
           }}
         >
           {bootStatus}
@@ -346,6 +351,8 @@ export function ViewSwitch({ mode, onChange }: { mode: CanvasViewMode; onChange:
 }
 
 interface VisualCanvasProps {
+  /** The Narrator artifact panel has its own Files view and an external composer. */
+  onShowFiles?: () => void;
   onStartBrief?: () => void;
   /** Bring the chat into view, where the canvas and the chat are not on screen together (a phone). */
   onShowChat?: () => void;
@@ -469,7 +476,7 @@ export function StablePreviewSurface({
   );
 }
 
-export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShowChat }) => {
+export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShowChat, onShowFiles }) => {
   // Each field on its own: taken as the whole store, every line of the log drew the canvas and
   // the running app again, and an app that prints, or a run that works, writes to it all the time.
   const brief = useWorkspaceStore((s) => s.brief);
@@ -492,14 +499,15 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   // (lib/previewRestart.ts): the running app would keep the state of the files it began with.
   useEffect(() => onPreviewRestart(() => setRefreshKey((k) => k + 1)), []);
   const [isExpandedPreview, setIsExpandedPreview] = useState(false);
-  const [viewMode, setViewModeState] = useState<CanvasViewMode>(readCanvasViewMode);
+  const artifactsOnly = Boolean(onShowFiles);
+  const [viewMode, setViewModeState] = useState<CanvasViewMode>(() => artifactsOnly ? 'preview' : readCanvasViewMode());
   const setViewMode = useCallback((mode: CanvasViewMode) => {
     // Leaving the code view leaves the editor that may be open in it: a draft that is not
     // saved is asked about first, and the view stays where it is when the answer is no.
     if (mode !== 'code' && !confirmLeaveDraft()) return;
     setViewModeState(mode);
-    writeCanvasViewMode(mode);
-  }, []);
+    if (!artifactsOnly) writeCanvasViewMode(mode);
+  }, [artifactsOnly]);
   const [PreviewComponent, setPreviewComponent] =
     useState<React.ComponentType<SoftNRendererProps> | null>(null);
   const [ThemeProviderComponent, setThemeProviderComponent] =
@@ -944,6 +952,12 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   const brokenBy = useMemo(() => previewBrokenBy(checkProblems, files, isSoftNUIFile ? activeVFSFile : null), [checkProblems, files, isSoftNUIFile, activeVFSFile]);
   /** The app is actually rendering in the frame as written, and answering: the one thing the chrome marks as live. */
   const isLive = Boolean((appMounted || containerMounted) && !showCode && !stoppedBecause && !brokenBy);
+  // Narrator starts with a real, empty HTML page. Keep its preview mounted and
+  // distinguish it from a broken canvas while Studio is writing the first edit.
+  const waitingForFirstPage = artifactsOnly && agentWriting && !showCode && !stoppedBecause && !brokenBy &&
+    activeVFSFile === webEntry && files.size === 2 && files.has('manifest.json') && !!previewFileContent &&
+    /<body>\s*<main>\s*<\/main>\s*<\/body>/i.test(previewFileContent) &&
+    !/<(?:link|style|script)\b|\s(?:style|on\w+)\s*=/i.test(previewFileContent);
 
   // An .html file of the project is shown from its text (`srcdoc`), never
   // from an address. It was a blob: URL, which has Studio's origin: the
@@ -1021,7 +1035,7 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
             <strong>Container error.</strong> {stoppedBecause}
           </p>
           <div className="st-preview-stop-actions">
-            {aiConnected && (
+            {aiConnected && !artifactsOnly && (
               <button
                 type="button"
                 className="st-btn st-btn-sm st-btn-primary"
@@ -1207,7 +1221,7 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
           </p>
           <div className="st-preview-stop-actions">
             {/* Where a provider is connected: the reason, sent as the request the person would have typed. */}
-            {aiConnected && (
+            {aiConnected && !artifactsOnly && (
               <button
                 type="button"
                 className="st-btn st-btn-sm st-btn-primary"
@@ -1410,7 +1424,7 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
                     )}
                     {selectedSurfaceLabel}
                   </span>
-                  {isLive && <span className="st-live">Running</span>}
+                  {isLive && !waitingForFirstPage && <span className="st-live">Running</span>}
                   {!showCode && entryScript && !handEditRefusal(entryScript, files.get(entryScript)) && (
                     <button type="button" className="st-btn st-btn-sm st-preview-script" title={`Edit ${entryScript}`}
                       onClick={() => { if (beginHandEdit(entryScript) === null) setActiveFilePath(entryScript); }}>
@@ -1427,6 +1441,7 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
                 <div style={styles.chromeRight}>
                 {/* A phone draws the page at its own width, whichever is chosen: no switch there. */}
                 {(isSoftNUIFile || isHtmlFile) && !showCode && !isMobile && <DeviceSwitch preset={devicePreset} onChange={setDevicePreset} />}
+                {onShowFiles && <button type="button" className="st-btn st-btn-sm" onClick={onShowFiles}>Files</button>}
                 {canSwitchView && <ViewSwitch mode={viewMode} onChange={setViewMode} />}
                 {!canSwitchView && previewWebApp && (
                   <button type="button" className="st-btn st-btn-sm" onClick={previewWebApp}>Preview app</button>
@@ -1462,12 +1477,20 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
             <div
               style={!isMobile && !isExpandedPreview && !showCode && devicePreset !== 'desktop' ? { ...styles.surfaceColumn, ...styles.deviceColumn, width: previewWidth } : styles.surfaceColumn}
               data-device={devicePreset}
+              className={artifactsOnly ? 'st-artifact-page' : undefined}
             >
               {renderPreviewContent()}
+              {waitingForFirstPage && <div role="status" className="st-preview-pending">
+                <span aria-hidden="true"><Icon name="layout" size={19} /></span>
+                Building the first preview…
+              </div>}
             </div>
           </StablePreviewSurface>
         ) : (
-          <div style={styles.emptyCanvas}>
+          onShowFiles ? <div style={styles.emptyCanvas}>
+            <p style={styles.emptyDesc}>Your preview will appear when the first page is ready.</p>
+            <button type="button" className="st-btn st-btn-sm" onClick={onShowFiles}>Files</button>
+          </div> : <div style={styles.emptyCanvas}>
             <div style={styles.emptyGraphic}>
               <div style={styles.emptyPhone}>
                 <div style={styles.emptyPhoneScreen}>

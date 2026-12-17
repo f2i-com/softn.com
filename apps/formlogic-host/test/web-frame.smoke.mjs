@@ -120,6 +120,7 @@ try {
   console.log(`The ${browserName} frame rendered the backend response and saved the record using the lite engine.`);
   await checkWebPages(browser, page.url());
   await checkHostContainerBackend(browser, page.url());
+  await checkNarratorFrame(browser, page.url());
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));
@@ -128,6 +129,153 @@ try {
     assert.match(path.basename(temporary), /^softn-formlogic-browser-[a-zA-Z0-9]+$/);
     await rm(temporary, { recursive: true, force: true });
   }
+}
+
+/** The operator's init flag enables speech RPC and a separate guest for generated pages. */
+async function checkNarratorFrame(browser, origin) {
+  const page = await browser.newPage();
+  try {
+    await keepTestRoots(page);
+    await page.addInitScript(() => {
+      const failedProbe = 'softn:narrator-check-t_21234567890123456789';
+      window.Worker = class extends Worker {
+        constructor(url, options) {
+          super(url, options);
+          this.failing = options?.name === failedProbe;
+        }
+        postMessage(message, ...rest) {
+          if (this.failing && message.type === 'init') {
+            this.dispatchEvent(new ErrorEvent('error', {message: 'Worker startup failed'}));
+          } else super.postMessage(message, ...rest);
+        }
+        terminate() {
+          if (this.failing) window.failedProbeTerminated = true;
+          super.terminate();
+        }
+      };
+    });
+    for (const enabled of [false, true]) {
+      await page.goto(origin);
+      await page.evaluate(enabled => {
+        const frame = document.createElement('iframe');
+        frame.setAttribute('sandbox', 'allow-scripts');
+        window.calls = [];
+        window.addEventListener('message', event => {
+          if (event.source !== frame.contentWindow || event.data?.type !== 'formlogic:ready') return;
+          if (event.data.narratorHost !== 1) throw new Error('Missing workspace bridge.');
+          const channel = new MessageChannel();
+          const generated = `<button id="increment">0</button><p id="inner-backend"></p>
+            <script type="module">
+              import {backend} from 'softn:backend';
+              document.getElementById('increment').onclick = function () { this.textContent = '1'; };
+              backend.call('echo', {}).then(reply => {
+                document.getElementById('inner-backend').textContent = reply.error || 'connected';
+              });
+            </script>`;
+          channel.port1.onmessage = ({ data }) => {
+            if (data.type !== 'call') return;
+            window.calls.push(data);
+            let result;
+            switch (data.action) {
+              case 'narratorCapabilities': result = { speech: true, dictation: true }; break;
+              case 'narratorListen': result = { state: 'asking' }; break;
+              case 'narratorListenStatus': result = { state: 'listening', level: 0.2 }; break;
+              case 'narratorFinish': result = { text: 'hello' }; break;
+              case 'narratorSpeak': result = { id: 7, speaking: true }; break;
+              case 'narratorSpeechStatus': result = { speaking: false }; break;
+              case 'narratorStudioOpen':
+              case 'narratorStudioSave': result = { open: true, projectId: data.input.projectId, ready: true }; break;
+              case 'narratorStudioLayout': result = true; break;
+              case 'narratorCompanionLayout': result = data.input.layout !== null; break;
+              case 'nativeRequest': {
+                const candidate = data.input.url.endsWith('t_11234567890123456789')
+                  ? '<script>throw new Error("Missing counter");</script>' : generated;
+                const payload = data.input.url.startsWith('/api/turn?')
+                  ? { turn: { stage: 'try', candidate: { html: candidate } } }
+                  : { kind: 'page', files: { 'manifest.json': '{"engine":2,"name":"Preview","main":"views/index.html"}', 'views/index.html': generated } };
+                result = { status: 200, body: { ok: true, data: payload } };
+                break;
+              }
+              default: throw new Error('Unexpected host call ' + data.action);
+            }
+            channel.port1.postMessage({ id: data.id, result: { result } });
+          };
+          frame.contentWindow.postMessage({ type: 'formlogic:init', native: true, engine: 'web-container', appId: 'test-workspace',
+            ...(enabled ? { narratorHost: 1 } : {}),
+            client: {
+              'manifest.json': '{"engine":2,"main":"index.html"}',
+              'index.html': '<div style="width:140px;height:40px;overflow:hidden"><div id="narrator-studio-slot" data-project-id="p_01234567890123456789" style="width:200px;height:70px"></div></div><span id="narrator-companion-slot" data-companion="aria" data-mode="thinking" style="display:block;width:38px;height:38px"></span><main id="stage"></main><p id="result"></p><script type="module" src="./app.js"></script>',
+              'app.js': `import { backend } from 'softn:backend';
+                async function run() {
+                  const result = document.getElementById('result');
+                  const caps = await backend.call('narratorCapabilities', {});
+                  if (caps.error) { result.textContent = 'unavailable'; return; }
+                  if (!caps.result.preview || !caps.result.speech) throw new Error('Missing capabilities.');
+                  const heard = await backend.call('narratorListen', {});
+                  const words = await backend.call('narratorFinish', {});
+                  const spoken = await backend.call('narratorSpeak', {text:'hello'});
+                  const trial = await backend.call('narratorTryPage', {turnId:'t_01234567890123456789'});
+                  const broken = await backend.call('narratorTryPage', {turnId:'t_11234567890123456789'});
+                  if (broken.result.ok || !broken.result.problem.includes('Missing counter')) throw new Error('A broken page passed its startup check.');
+                  const crashed = await backend.call('narratorTryPage', {turnId:'t_21234567890123456789'});
+                  if (crashed.result.ok || !crashed.result.problem.includes('Worker startup failed')) throw new Error('A failed worker passed its startup check.');
+                  const shown = await backend.call('narratorPreview', {projectId:'p_01234567890123456789'});
+                  const projectId = 'p_01234567890123456789';
+                  const editor = await backend.call('narratorStudioOpen', {projectId,layout:{width:9999}});
+                  const save = await backend.call('narratorStudioSave', {projectId});
+                  const spoof = await backend.call('narratorStudioLayout', {projectId,layout:{width:9999}});
+                  const portrait = await backend.call('narratorCompanionLayout', {companion:'aria',layout:{width:9999}});
+                  if (!portrait.error) throw new Error('Only the host may measure the companion slot.');
+                  if (!editor.result.open || !save.result.ready || !spoof.error) throw new Error('Inline designer commands failed.');
+                  if (!heard.result.active || words.result.text !== 'hello' || !spoken.result || !trial.result.ok || !shown.result) throw new Error('Host integration failed.');
+                  result.textContent = 'complete';
+                }
+                run().catch(err => {document.getElementById('result').textContent = err.message;});`,
+            },
+          }, '*', [channel.port2]);
+        });
+        frame.src = '/hosted-runtime/index.html?format=web';
+        document.body.appendChild(frame);
+      }, enabled);
+      const frame = page.frames()[1];
+      await frame.waitForFunction(() => window.testRoots?.some(root => root.querySelector('#result')?.textContent));
+      const state = await frame.evaluate(() => window.testRoots.map(root => root.querySelector('#result')?.textContent).find(Boolean));
+      assert.equal(state, enabled ? 'complete' : 'unavailable');
+      const calls = await page.evaluate(() => window.calls);
+      if (enabled) {
+        const companion = calls.find(c => c.action === 'narratorCompanionLayout')?.input;
+        assert.equal(companion?.layout.width, 38);
+        assert.equal(companion?.mode, 'thinking');
+        assert.equal(companion?.companion, 'aria');
+        const geometry = calls.find(c => c.action === 'narratorStudioOpen').input.layout;
+        assert.equal(geometry.width, 200);
+        assert.equal(geometry.height, 70);
+        assert.equal(geometry.clipRight, 60);
+        assert.equal(geometry.clipBottom, 30);
+        await frame.evaluate(() => {
+          const slot = window.testRoots.map(r => r.querySelector('#narrator-studio-slot')).find(Boolean);
+          slot.dataset.studioObscured = 'true';
+        });
+        await page.waitForFunction(() => window.calls.some(c => c.action === 'narratorStudioLayout' && c.input.layout === null));
+        await frame.evaluate(() => {
+          const slot = window.testRoots.map(r => r.querySelector('#narrator-studio-slot')).find(Boolean);
+          delete slot.dataset.studioObscured;
+        });
+        await page.waitForFunction(() => window.calls.some(c => c.action === 'narratorStudioLayout' && c.input.layout?.width === 200));
+        assert.deepEqual(calls.filter(c => c.action === 'nativeRequest').map(c => c.input.url),
+          ['/api/turn?id=t_01234567890123456789', '/api/turn?id=t_11234567890123456789', '/api/turn?id=t_21234567890123456789', '/api/files?id=p_01234567890123456789']);
+        assert.ok(await frame.evaluate(() => window.failedProbeTerminated), 'A failed preview worker should be released.');
+        const button = await frame.waitForFunction(() => window.testRoots.map(root => root.querySelector('#increment')).find(node => node?.isConnected));
+        await button.asElement().click();
+        await frame.waitForFunction(() => window.testRoots.some(root => root.querySelector('#increment')?.textContent === '1'));
+        await frame.waitForFunction(() => window.testRoots.some(root => {
+          const node = root.querySelector('#inner-backend');
+          return node?.isConnected && node.textContent.includes('no connected backend');
+        }));
+      } else assert.equal(calls.length, 0);
+    }
+    console.log('Narrator opt-in, speech actions, candidate check and interactive generated preview passed.');
+  } finally { await page.close(); }
 }
 
 /** Keep the host's closed roots in the test so Playwright can select a file and click links. */

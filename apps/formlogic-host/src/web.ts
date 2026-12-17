@@ -24,6 +24,7 @@ const target = document.getElementById('root')!;
 let port: MessagePort | undefined;
 let container: SoftNContainerHandle | undefined;
 let hostBackend: ContainerBackendTransport | undefined;
+let narrator: ReturnType<typeof import('./narratorHost').narratorHost> | undefined;
 let store: ReturnType<typeof installAppStorage> | undefined;
 let closed = false;
 const mountAbort = new AbortController();
@@ -36,6 +37,7 @@ function close() {
   if (closed) return;
   closed = true;
   mountAbort.abort();
+  narrator?.dispose();
   container?.dispose();
   container = undefined;
   hostBackend?.dispose();
@@ -243,6 +245,15 @@ window.addEventListener('message', async event => {
       ...(typeof rawExt?.requireLicenseAcceptance === 'boolean' ? { requireLicenseAcceptance: rawExt.requireLicenseAcceptance } : {}),
       ...(typeof rawExt?.preAcceptedLicense === 'boolean' ? { preAcceptedLicense: rawExt.preAcceptedLicense } : {}),
     };
+    if (data.narratorHost === 1) {
+      const { narratorHost } = await import('./narratorHost');
+      if (closed) return;
+      narrator = narratorHost(calls, () => container, runtimeUrl, fullEngine);
+    }
+    const backendCall = frameBackendCall((action, input) => calls.call(action, input), {
+      allowOfferBundle: false,
+      allowOfferStatus: permissions.permissions?.['app-deploy']?.enabled === true,
+    });
     container = await mountSoftNContainer(target, {
       source, signal: mountAbort.signal, appId: data.appId, runtimeUrl, storage: store.storage,
       hostName: 'formlogic',
@@ -299,10 +310,8 @@ window.addEventListener('message', async event => {
       // Uploads, the app's own routes and FormLogic's page calls (wallet, listening).
       // Direct `formlogicOfferBundle` offers are blocked here so every deployment goes through
       // `@softn/container`'s `onOfferApp` path (enforcing `app-deploy`, ZIP validation, and real SHA-256).
-      backendCall: frameBackendCall((action, input) => calls.call(action, input), {
-        allowOfferBundle: false,
-        allowOfferStatus: permissions.permissions?.['app-deploy']?.enabled === true,
-      }),
+      backendCall: (action, input) => narrator && action.startsWith('narrator')
+        ? narrator.call(action, input) : backendCall(action, input),
       onStatus: (status) => {
         if (!closed && status.phase === 'awaiting-license') {
           post({
@@ -338,6 +347,7 @@ window.addEventListener('message', async event => {
       },
     });
     if (closed) { container.dispose(); return; }
+    narrator?.mounted();
     shown = true;
     post({ type: 'shown' });
     if (pendingPlace !== null) {
@@ -370,4 +380,4 @@ window.addEventListener('message', async event => {
   }
 });
 
-parent.postMessage({ type: 'formlogic:ready', nativeProtocol: 1, webContainer: 1, containerBackend: 1, places: 1, navigate: 1, links: 1, shown: 1, mediaBytes: 1, binaryAppOffer: 1, dynamicPreview: 1, storageProtocol: STORAGE_PROTOCOL }, '*');
+parent.postMessage({ type: 'formlogic:ready', nativeProtocol: 1, webContainer: 1, narratorHost: 1, containerBackend: 1, places: 1, navigate: 1, links: 1, shown: 1, mediaBytes: 1, binaryAppOffer: 1, dynamicPreview: 1, storageProtocol: STORAGE_PROTOCOL }, '*');

@@ -13,6 +13,7 @@ import './styles/editor.css';
 import './styles/ai-setup.css';
 
 import App from './App';
+import { isNarratorInline } from './lib/narratorInline';
 import { AppBoundary } from './components/common/AppBoundary';
 import { PWAPrompt } from './components/common/PWAPrompt';
 import { awaitZippGlue, awaitZippWasmSource, cacheUncontrolledZippEngine, configureZippTorchSource } from '@softn/core/authoring';
@@ -25,7 +26,13 @@ import zippSource from '../../../packages/@softn/core/wasm-zipp/SOURCE.json';
 // the site's own ZIPP where FormLogic serves one, so Studio runs the ZIPP the
 // site has, which may be newer than the one it was built with.
 if (isHostedEditor()) {
-  document.title = "FormLogic · Agent";
+  if (isNarratorInline()) {
+    document.documentElement.setAttribute('data-narrator-inline', '');
+    document.documentElement.setAttribute('data-theme', 'light');
+    document.title = 'Narrator project designer';
+  } else {
+    document.title = 'FormLogic · Agent';
+  }
   awaitZippWasmSource(hostedEngineSource(zippSource));
   // The site's torch package with its glue: the one built for its engine.
   awaitZippGlue(hostedGlueSource().then(site => {

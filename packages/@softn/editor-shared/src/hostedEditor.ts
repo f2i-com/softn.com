@@ -4,7 +4,7 @@ export const isHostedEditor = () => typeof window !== 'undefined' && window.pare
 /** FormLogic sets this when its installed runtime can preview and host HTML/ES module projects. */
 export const hostedWebContainersEnabled = () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('webContainers') === '1';
 let currentPort: MessagePort | null = null;
-const hostRequests = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
+const hostRequests = new Map<string, { resolve(value: unknown): void; reject(error: Error): void; onProgress?: (text: string) => void }>();
 const pendingSaves = new Map<string, { resolve(value: HostedSaveResult): void; timer: ReturnType<typeof setTimeout> | null }>();
 /**
  * How long FormLogic gets to take a save up (audit SN-04): to ask for the
@@ -99,7 +99,10 @@ export function hostedAIToolsVersion(): number { return currentPort ? hostAITool
  * only to a host that announced it back; a host that did not simply never
  * sends a brief. Like `aiTools`, it is optional on both sides.
  */
-export const HOSTED_AGENT_RUNS_VERSION = 1;
+// Version 2 adds live public output, snapshots of the plan and tools, and in-run steering.
+// Version 3 adds commands for the active run and binds approvals to the displayed question.
+export const HOSTED_AGENT_RUNS_VERSION = 3;
+export type HostedRunCommand = 'stop' | 'continue' | 'confirm' | 'decline';
 
 /** A request the host asks the editor's agent to carry out as soon as the project is open. */
 export interface HostedBrief { prompt: string; kind: 'build' | 'edit' }
@@ -127,6 +130,25 @@ export interface HostedAgentStatus {
   summary?: string;
   /** Why a run paused, stopped or failed. */
   reason?: string;
+}
+
+export interface HostedAgentProgress extends HostedAgentStatus {
+  runId: string;
+  role: 'planner' | 'coder' | 'repair';
+  prompt?: string;
+  steps: number;
+  plan: Array<{ text: string; status: 'pending' | 'active' | 'done' }>;
+  entries: Array<{ id: string; kind: 'text' | 'tool'; text: string; subject?: string; result?: string; status?: 'running' | 'ok' | 'error'; changed?: boolean; at: number }>;
+  live?: string;
+  messages: Array<{ id: string; text: string; status: 'queued' | 'delivered' }>;
+  question?: string;
+  confirm?: boolean;
+  questionId?: string;
+  canContinue?: boolean;
+}
+
+export function reportHostedAgentProgress(progress: HostedAgentProgress): void {
+  if (hostedAgentRunsVersion() >= 2) currentPort!.postMessage({kind: 'agent-progress', ...progress});
 }
 
 let hostAgentRuns = 0;
@@ -228,7 +250,7 @@ export function reportHostedAgentStatus(status: HostedAgentStatus): void {
  */
 export const HOSTED_AI_TIMEOUT_MS = 630_000;
 
-function sendAIRequest(payload: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
+function sendAIRequest(payload: Record<string, unknown>, signal?: AbortSignal, onProgress?: (text: string) => void): Promise<unknown> {
   if (!currentPort) return Promise.reject(new Error('FormLogic is not connected.'));
   // Cancelled before it was asked: the host is told nothing. A cancel for an
   // id it never saw still clears its "the AI is editing" mark, which another
@@ -239,7 +261,7 @@ function sendAIRequest(payload: Record<string, unknown>, signal?: AbortSignal): 
     const finish = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); hostRequests.delete(id); };
     const abort = () => { currentPort?.postMessage({ kind: 'ai-cancel', id }); finish(); reject(new DOMException('AI request cancelled.', 'AbortError')); };
     const timer = setTimeout(() => { currentPort?.postMessage({ kind: 'ai-cancel', id }); finish(); reject(new Error('AI request timed out.')); }, HOSTED_AI_TIMEOUT_MS);
-    hostRequests.set(id, { resolve: value => { finish(); resolve(value); }, reject: error => { finish(); reject(error); } });
+    hostRequests.set(id, { resolve: value => { finish(); resolve(value); }, reject: error => { finish(); reject(error); }, onProgress });
     signal?.addEventListener('abort', abort, { once: true });
     try {
       currentPort!.postMessage({ kind: 'ai-request', id, ...payload });
@@ -254,7 +276,7 @@ function sendAIRequest(payload: Record<string, unknown>, signal?: AbortSignal): 
 export function requestHostedAI(
   messages: { role: string; content: string }[],
   signal?: AbortSignal,
-  options?: { maxOutputTokens?: number },
+  options?: { maxOutputTokens?: number; onProgress?: (text: string) => void },
 ): Promise<string> {
   return sendAIRequest(
     {
@@ -262,6 +284,7 @@ export function requestHostedAI(
       ...(options?.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}),
     },
     signal,
+    options?.onProgress,
   ).then(value => {
     if (typeof value !== 'string') throw new Error('Invalid AI response.');
     return value;
@@ -293,14 +316,14 @@ export function readHostedAIReply(value: unknown): HostedAIReply {
  * `tools` are only sent to a host that announced `aiTools`; asking without
  * that is refused here rather than sent to a host that would reject it.
  */
-export function requestHostedAIReply(request: HostedAIRequest, signal?: AbortSignal): Promise<HostedAIReply> {
+export function requestHostedAIReply(request: HostedAIRequest, signal?: AbortSignal, onProgress?: (text: string) => void): Promise<HostedAIReply> {
   if (currentPort && hostAITools < 1) return Promise.reject(new Error('FormLogic did not announce AI tool calls.'));
   return sendAIRequest({
     aiTools: HOSTED_AI_TOOLS_VERSION,
     messages: request.messages,
     ...(request.tools?.length ? { tools: request.tools } : {}),
     ...(request.maxOutputTokens ? { maxOutputTokens: request.maxOutputTokens } : {}),
-  }, signal).then(readHostedAIReply);
+  }, signal, onProgress).then(readHostedAIReply);
 }
 
 export function requestHostedSave(): HostedSaveOutcome {
@@ -415,12 +438,20 @@ export interface HostedOpenOptions { brief: HostedBrief | null; preview?: boolea
  * `agentRuns`: whether this editor runs an AI agent that can take a brief and
  * report its status (Studio does; the Builder does not, so it does not announce it).
  */
-export function connectHostedEditor(handlers: { open(bytes: Uint8Array, name: string, options: HostedOpenOptions): Promise<void>; export(): Promise<Uint8Array> | Uint8Array }, capabilities: { agentRuns?: boolean; projectZip?: boolean } = {}): () => void {
+export function connectHostedEditor(handlers: {
+  open(bytes: Uint8Array, name: string, options: HostedOpenOptions): Promise<void>;
+  export(options: { saveHandDraft: boolean }): Promise<Uint8Array> | Uint8Array;
+  progress?(): HostedAgentProgress | null;
+  message?(runId: string, messageId: string, text: string): { status: 'queued' | 'delivered' };
+  control?(runId: string, command: HostedRunCommand, questionId?: string): { accepted: true };
+  prompt?(brief: HostedBrief): { accepted: true; runId: string };
+}, capabilities: { agentRuns?: boolean; projectZip?: boolean } = {}): () => void {
   if (!isHostedEditor()) return () => {};
   let port: MessagePort | null = null;
   let disposed = false;
   let loaded = false;
   let busy = false;
+  const prompts = new Map<string, { brief: HostedBrief; result: { accepted: true; runId: string } }>();
   const ready = () => { if (!port) window.parent.postMessage({ kind: 'formlogic-editor-ready', protocol: 1, aiTools: HOSTED_AI_TOOLS_VERSION, ...(capabilities.projectZip ? { projectZip: true } : {}), ...(capabilities.agentRuns ? { agentRuns: HOSTED_AGENT_RUNS_VERSION } : {}), ...(engineBuild && settleEngine ? { engine: HOSTED_ENGINE_VERSION, zipp: engineBuild, ...(settleGlue ? { glue: HOSTED_GLUE_VERSION } : {}) } : {}) }, location.origin); };
   const receive = (event: MessageEvent) => {
     if (event.source !== window.parent || event.origin !== location.origin || event.data?.kind !== 'formlogic-editor-connect' || event.data?.protocol !== 1 || port || !event.ports[0]) return;
@@ -445,6 +476,10 @@ export function connectHostedEditor(handlers: { open(bytes: Uint8Array, name: st
     lastAgentStatus = '';
     port.onmessage = async ({ data }) => {
       if (disposed || typeof data?.id !== 'string') return;
+      if (data.kind === 'ai-delta') {
+        if (hostAgentRuns >= 2 && typeof data.text === 'string') hostRequests.get(data.id)?.onProgress?.(data.text.slice(-12000));
+        return;
+      }
       if (data.kind === 'ai-response') {
         const waiting = hostRequests.get(data.id);
         if (data.ok) waiting?.resolve(data.value); else waiting?.reject(new HostedAIError(typeof data.error === 'string' && data.error ? data.error : 'FormLogic AI request failed.', typeof data.code === 'string' ? data.code : undefined));
@@ -479,10 +514,33 @@ export function connectHostedEditor(handlers: { open(bytes: Uint8Array, name: st
             ...(data.preview === true ? { preview: true } : {}),
           });
           if (!disposed) { loaded = true; reply({ opened: true }); }
+        } else if (loaded && hostAgentRuns >= 2 && data.method === 'agent-progress' && handlers.progress) {
+          reply(handlers.progress());
+        } else if (loaded && hostAgentRuns >= 2 && data.method === 'agent-message' && handlers.message) {
+          if (typeof data.runId !== 'string' || typeof data.messageId !== 'string' || typeof data.text !== 'string') throw new Error('Invalid runner message.');
+          reply(handlers.message(data.runId, data.messageId, data.text));
+        } else if (loaded && hostAgentRuns >= 3 && data.method === 'agent-control' && handlers.control) {
+          if (typeof data.runId !== 'string' || !data.runId || data.runId.length > 150 ||
+              !['stop', 'continue', 'confirm', 'decline'].includes(data.command) ||
+              (data.questionId !== undefined && (typeof data.questionId !== 'string' || data.questionId.length > 100))) {
+            throw new Error('Invalid runner command.');
+          }
+          reply(handlers.control(data.runId, data.command, data.questionId));
+        } else if (loaded && hostAgentRuns >= 2 && data.method === 'agent-prompt' && handlers.prompt) {
+          if (typeof data.messageId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(data.messageId) ||
+              typeof data.text !== 'string' || !data.text.trim() || data.text.length > HOSTED_BRIEF_MAX_CHARS) {
+            throw new Error('Enter a message of up to 8,000 characters.');
+          }
+          const brief: HostedBrief = { kind: data.kind === 'build' ? 'build' : 'edit', prompt: data.text.trim() };
+          const previous = prompts.get(data.messageId);
+          if (previous && previous.brief.prompt !== brief.prompt) throw new Error('This message ID has already been used.');
+          const result = previous?.result ?? handlers.prompt(brief);
+          if (!previous) prompts.set(data.messageId, { brief, result });
+          reply(result);
         } else if (data.method === 'export' && loaded) {
           // How FormLogic starts a save; it answers the save itself when done.
           takeUpPendingSaves();
-          const bytes = await handlers.export();
+          const bytes = await handlers.export({ saveHandDraft: data.saveHandDraft === true });
           if (bytes.byteLength > HOSTED_ARCHIVE_MAX_BYTES) throw new Error('This app exceeds the hosted editor archive limit.');
           reply(bytes);
         } else throw new Error('The editor has not opened this app yet.');

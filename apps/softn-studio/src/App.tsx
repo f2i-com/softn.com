@@ -24,7 +24,8 @@ import { ProjectNameControl } from './components/common/ProjectName';
 import { exportCurrentProject } from './components/common/ProjectActions';
 import { Deferred } from './components/Deferred';
 import { openImportedInStores } from './lib/importedProject';
-import { confirmLeaveDraft } from './lib/handEdit';
+import { confirmLeaveDraft, saveHandEdit } from './lib/handEdit';
+import { hasUnsavedDraft } from './stores/editStore';
 import { beginReplacingProject } from './lib/replaceProject';
 import { stopRunToLeave } from './lib/leaveRun';
 import { describeReturn, readBuilderReturn, takeBuilderReturn, useBuilderReturnNotice, type BuilderReturn } from './lib/builderFlip';
@@ -34,7 +35,9 @@ import { useProjectCheck } from './lib/projectCheck';
 import { openExampleInStores, type ExampleProject } from './examples';
 import { abortAgentTurn } from './lib/agentOrchestrator';
 import { buildFromBrief } from './lib/agent/buildFromBrief';
-import { reportAgentStatusToHost, startRunFromBrief } from './lib/agent/hostedAgent';
+import { controlHostedRun, currentAgentProgress, reportAgentStatusToHost, startHostedPrompt, startRunFromBrief } from './lib/agent/hostedAgent';
+import { isNarratorInline } from './lib/narratorInline';
+import { messageAgentRun } from './lib/agent/runAgent';
 import { rememberAppliedMigrations } from './lib/agent/appliedMigrations';
 import { exportAsBundle, buildRunnableBundle } from './lib/exportBundle';
 import { connectHostedEditor, hostedAiLabel, isHostedEditor } from '@softn/editor-shared/hostedEditor';
@@ -121,6 +124,7 @@ function SkipToMain(): React.ReactElement {
 }
 
 const App: React.FC = () => {
+  const inline = isNarratorInline();
   const [view, setView] = useState<View>('dashboard');
   const [startGame, setStartGame] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
@@ -140,7 +144,9 @@ const App: React.FC = () => {
   // On a phone the canvas and the panels take turns: a file or page chosen in Files or Pages is
   // shown, as choosing one on a desktop shows it beside the panel. A file that is showing and is
   // renamed or moved in Files was not chosen, and the panel stays (lib/shownFile.ts).
-  useFileChosen(() => setMobilePanel((panel) => (panel === 'files' || panel === 'pages' ? 'canvas' : panel)));
+  useFileChosen(() => {
+    if (!inline) setMobilePanel((panel) => (panel === 'files' || panel === 'pages' ? 'canvas' : panel));
+  });
   const [recentProjects, setRecentProjects] = useState<RecentEntry[]>([]);
   /**
    * How many projects the recent list named when the page opened. The list
@@ -369,6 +375,10 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!isHostedEditor()) return;
     const disconnect = connectHostedEditor({
+      progress: currentAgentProgress,
+      message: messageAgentRun,
+      prompt: isNarratorInline() ? startHostedPrompt : undefined,
+      control: isNarratorInline() ? controlHostedRun : undefined,
       open: async (bytes, name, { brief }) => {
         // The host opens the app under its own name for it, which stays the project's name
         // here whatever the bundle's manifest calls the app.
@@ -384,10 +394,17 @@ const App: React.FC = () => {
         useAIStore.setState({ providers: [{ id: 'formlogic', type: 'custom', name: 'FormLogic AI', apiKey: '', modelId: hostAi }], activeProviderId: 'formlogic', modelProfile: { architect: hostAi, builder: hostAi, repair: hostAi, vision: hostAi } });
         // The host brought the person here to have the agent carry out a request: start it
         // once the open is answered, so the host is not kept waiting for the whole run.
-        if (brief) setTimeout(() => { void startRunFromBrief(brief); }, 0);
+        if (brief) {
+          setTimeout(() => { void startRunFromBrief(brief, !isNarratorInline()); }, 0);
+        }
       },
-      export: () => {
+      export: ({ saveHandDraft }) => {
         if (useAIStore.getState().agentState === 'building') throw new Error('Wait for the AI to finish, or stop generating before reviewing changes.');
+        if (isNarratorInline() && hasUnsavedDraft()) {
+          if (!saveHandDraft) throw new Error('Choose Save changes to include the file you are editing.');
+          const saved = saveHandEdit();
+          if (!saved.ok) throw new Error(saved.message);
+        }
         return buildRunnableBundle(useVFSStore.getState().getSnapshot());
       },
     }, { agentRuns: true, projectZip: true });
@@ -630,6 +647,23 @@ const App: React.FC = () => {
         </div>
       </div>
     );
+  }
+
+  // Narrator owns the chat, project navigation and runner. Its artifact stays
+  // mounted while files are browsed, preserving the running app and hand edits.
+  if (inline) {
+    const filesOpen = mobilePanel === 'files';
+    return <main style={styles.root} aria-label="Project artifacts">
+      {view === 'dashboard' ? <div role="status" style={styles.fill}>Opening your project…</div> : <>
+        <div style={{ ...styles.mobilePanel, display: filesOpen ? 'none' : 'flex' }}>
+          <VisualCanvas onShowFiles={() => setMobilePanel('files')} />
+        </div>
+        {filesOpen && <section className="st-panel-body" style={styles.mobilePanel} aria-label="Project files">
+          <div><button type="button" className="st-btn st-btn-sm" onClick={() => setMobilePanel('canvas')}>Back to canvas</button></div>
+          <FilesPanel onOpenFile={() => setMobilePanel('canvas')} />
+        </section>}
+      </>}
+    </main>;
   }
 
   // Dashboard

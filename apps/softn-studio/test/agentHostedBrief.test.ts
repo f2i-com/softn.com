@@ -6,10 +6,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HostedAgentStatus, HostedAIReply, HostedAIRequest } from '@softn/editor-shared/hostedEditor';
+import type { HostedAgentProgress, HostedAgentStatus, HostedAIReply, HostedAIRequest } from '@softn/editor-shared/hostedEditor';
 
 const host = vi.hoisted(() => ({
   replies: [] as Array<unknown>,
+  version: 1,
+  progress: [] as HostedAgentProgress[],
   statuses: [] as Array<{ state: string; step?: string; summary?: string; reason?: string }>,
 }));
 
@@ -19,17 +21,18 @@ vi.mock('@softn/editor-shared/hostedEditor', async (importOriginal) => {
     ...actual,
     isHostedEditor: () => true,
     hostedAIToolsVersion: () => 1,
-    hostedAgentRunsVersion: () => 1,
-    requestHostedAIReply: async (_request: HostedAIRequest): Promise<HostedAIReply> => {
+    hostedAgentRunsVersion: () => host.version,
+    reportHostedAgentProgress: (progress: HostedAgentProgress) => host.progress.push(progress),
+    requestHostedAIReply: async (request: HostedAIRequest, _signal?: AbortSignal, progress?: (text: string) => void): Promise<HostedAIReply> => {
       const reply = host.replies.shift();
       if (reply === undefined) throw new Error('The scripted host has no reply left.');
-      return actual.readHostedAIReply(reply);
+      return actual.readHostedAIReply(typeof reply === 'function' ? await reply(request, progress) : reply);
     },
     reportHostedAgentStatus: (status: HostedAgentStatus) => { host.statuses.push({ ...status }); },
   };
 });
 
-const { currentAgentStatus, reportAgentStatusToHost, startRunFromBrief } = await import('../src/lib/agent/hostedAgent');
+const { controlHostedRun, currentAgentProgress, currentAgentStatus, reportAgentStatusToHost, startRunFromBrief } = await import('../src/lib/agent/hostedAgent');
 const { useAIStore } = await import('../src/stores/aiStore');
 const { useWorkspaceStore } = await import('../src/stores/workspaceStore');
 const { assertScriptsPassed, lastRun, resetAgent, seedApp, text } = await import('./helpers/agentHarness');
@@ -40,6 +43,8 @@ beforeEach(() => {
   resetAgent(FORMLOGIC);
   seedApp();
   host.replies = [];
+  host.version = 1;
+  host.progress = [];
   host.statuses = [];
 });
 afterEach(() => {
@@ -48,6 +53,83 @@ afterEach(() => {
 });
 
 describe('a run started from the host\'s brief', () => {
+  it('stops and continues the same live run from Narrator', async () => {
+    host.version = 3;
+    host.replies = [{ toolCalls: [{ id: 'ask', name: 'ask_user', arguments: { question: 'Which color?' } }] }];
+    await startRunFromBrief({ prompt: 'Choose a color', kind: 'edit' });
+    const { runId } = currentAgentProgress()!;
+    expect(currentAgentProgress()).toMatchObject({ state: 'waiting', confirm: false });
+    expect(() => controlHostedRun(runId, 'confirm')).toThrow();
+    expect(() => controlHostedRun('another-run', 'stop')).toThrow();
+    expect(controlHostedRun(runId, 'stop')).toEqual({ accepted: true });
+    expect(currentAgentProgress()).toMatchObject({ state: 'stopped', canContinue: true });
+    host.replies = [{ toolCalls: [{ id: 'finish', name: 'finish', arguments: { summary: 'Completed the color review.' } }] }];
+    expect(controlHostedRun(runId, 'continue')).toEqual({ accepted: true });
+    await vi.waitFor(() => expect(currentAgentProgress()).toMatchObject({ runId, state: 'finished', canContinue: false }));
+    expect(() => controlHostedRun(runId, 'continue')).toThrow();
+  });
+
+  it('binds destructive approval to the question shown, including successive deletions in one run', async () => {
+    host.version = 3;
+    const { useVFSStore } = await import('../src/stores/vfsStore');
+    const files = ['a', 'b', 'c', 'd', 'e'].map(name => 'ui/' + name + '.ui');
+    for (const path of files) useVFSStore.getState().createFile(path, '<App/>');
+    host.replies = [
+      { toolCalls: files.map((path, i) => ({ id: 'delete-' + i, name: 'delete_file', arguments: { path } })) },
+      { toolCalls: [{ id: 'done', name: 'finish', arguments: { summary: 'Cleaned the project.' } }] },
+    ];
+    await startRunFromBrief({ prompt: 'Clean the project', kind: 'edit' });
+    const first = currentAgentProgress()!;
+    expect(first).toMatchObject({ state: 'waiting', confirm: true, question: expect.stringContaining('ui/d.ui') });
+    expect(() => controlHostedRun(first.runId, 'confirm')).toThrow();
+    controlHostedRun(first.runId, 'decline', first.questionId);
+    await vi.waitFor(() => expect(currentAgentProgress()?.question).toContain('ui/e.ui'));
+    const second = currentAgentProgress()!;
+    expect(() => controlHostedRun(second.runId, 'confirm', first.questionId)).toThrow();
+    controlHostedRun(second.runId, 'confirm', second.questionId);
+    await vi.waitFor(() => expect(currentAgentProgress()?.state).toBe('finished'));
+    expect(useVFSStore.getState().files.has('ui/d.ui')).toBe(true);
+    expect(useVFSStore.getState().files.has('ui/e.ui')).toBe(false);
+  });
+
+  it('streams the public planner and coder views while the provider is still working', async () => {
+    host.version = 2;
+    useAIStore.setState({modelProfile: {architect: 'host', builder: 'host', repair: 'host', vision: 'host'}});
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    host.replies = [
+      async (request: HostedAIRequest, progress: (text: string) => void) => {
+        expect(request.tools?.map(t => t.name)).toEqual(['update_plan']);
+        expect(request.messages[0].content).toContain('You are the Planner.');
+        progress('Planning the page');
+        await gate;
+        return {toolCalls: [{id: 'plan', name: 'update_plan', arguments: {items: [{text: 'Write a header', status: 'active'}]}}]};
+      },
+      (request: HostedAIRequest) => {
+        expect(request.messages[0].content).toContain('You are the Coder.');
+        expect(request.tools?.some(t => t.name === 'write_file')).toBe(true);
+        return {toolCalls: [{id: 'write', name: 'write_file', arguments: {path: 'banner.txt', content: 'Greetings'}}]};
+      },
+      {toolCalls: [{id: 'done', name: 'finish', arguments: {summary: 'Created the banner'}}]},
+    ];
+    const stop = reportAgentStatusToHost();
+    const completion = startRunFromBrief({prompt: 'Create a banner', kind: 'build'});
+    try {
+      await vi.waitFor(() => expect(host.progress.some(s => s.state === 'running' && s.role === 'planner' && s.live === 'Planning the page')).toBe(true));
+    } finally { release(); await completion; stop(); }
+    expect(host.progress.at(-1)).toMatchObject({state: 'finished', role: 'coder', prompt: 'Create a banner', plan: [{text: 'Write a header'}]});
+  });
+
+  it('keeps the planner stage when a response omits the plan and rejects premature writes', async () => {
+    host.version = 2;
+    host.replies = [
+      {toolCalls: [{id: 'early', name: 'write_file', arguments: {path: 'early.txt', content: 'before a plan'}}]},
+      {text: 'No plan yet', toolCalls: []},
+    ];
+    await startRunFromBrief({prompt: 'Make a reader', kind: 'build'});
+    expect(lastRun().run).toMatchObject({status: 'paused', role: 'planner', plan: [], transactions: []});
+    expect(lastRun().run.reason).toContain('did not return a usable plan');
+  });
   it('puts the brief in the chat as the person\'s request, opens the chat, and builds what it asks', async () => {
     host.replies = [
       { text: 'Reading the page.', toolCalls: [{ id: 'h1', name: 'read_file', arguments: { path: 'ui/main.ui' } }], stopReason: 'tool_use' },

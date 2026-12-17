@@ -23,6 +23,7 @@
  */
 
 import { randomUUID } from '@softn/bundle-format/crypto';
+import { hostedAgentRunsVersion } from '@softn/editor-shared/hostedEditor';
 import { AIProviderError, resolveModel } from '../aiProvider';
 import { kindForStatus } from '../providerConnection';
 import { useAIStore } from '../../stores/aiStore';
@@ -113,6 +114,7 @@ export function setAgentSleep(fn: ((ms: number, signal?: AbortSignal) => Promise
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 4);
 
 interface PendingCalls {
+  planning?: boolean;
   calls: AgentToolCall[];
   index: number;
   results: Array<AgentToolResult & { step: number }>;
@@ -150,6 +152,7 @@ interface RunController {
   /** False once the run was discarded (project switch): nothing it does after that may land. */
   alive: boolean;
   requests: number;
+  planMisses: number;
   deletes: number;
   approvedDeletes: number;
   nudged: boolean;
@@ -205,6 +208,42 @@ export function isRunLive(runId: string): boolean {
 
 export function activeAgentRunId(): string | null {
   return activeRunId;
+}
+
+/** Accept steering on this run, including while an earlier inference, check or save is in flight. */
+export function messageAgentRun(runId: string, messageId: string, input: string): {status: 'queued' | 'delivered'} {
+  const ctl = controllers.get(runId);
+  const run = ctl && record(ctl);
+  if (!ctl?.alive || !run || runId !== activeRunId) throw new Error('This run is no longer active.');
+  const text = input.trim();
+  if (!text || text.length > 8000 || !/^[\w-]{1,100}$/.test(messageId)) throw new Error('Use a message of 1 to 8,000 characters.');
+  const messages = run.messages ?? [];
+  const prior = messages.find(m => m.id === messageId);
+  if (prior) {
+    if (prior.text !== text) throw new Error('This message ID was already used.');
+    return {status: prior.status};
+  }
+  if (!['running', 'waiting', 'paused'].includes(run.status) && !(run.status === 'finished' && useAIStore.getState().agentState === 'building')) throw new Error('This run has ended.');
+  if (run.status === 'waiting' && run.question && !run.question.confirm) {
+    void answerAgentQuestion(runId, text, messageId);
+    return {status: 'delivered'};
+  }
+  patch(ctl, r => ({...r, messages: [...(r.messages ?? []), {id: messageId, text, status: 'queued'}]}));
+  if (run.status === 'paused') void continueAgentRun(runId);
+  return {status: 'queued'};
+}
+
+function hasNewDirections(ctl: RunController): boolean {
+  return record(ctl)?.messages?.some(m => m.status === 'queued') === true;
+}
+
+function deliverDirections(ctl: RunController): void {
+  const queued = record(ctl)?.messages?.filter(m => m.status === 'queued');
+  if (!queued?.length) return;
+  for (const message of queued) ctl.turns.push({role: 'user', text: message.text});
+  ctl.answer = undefined;
+  ctl.nudged = false;
+  patch(ctl, r => ({...r, messages: r.messages?.map(m => m.status === 'queued' ? {...m, status: 'delivered'} : m)}));
 }
 
 // ---------------------------------------------------------------------------
@@ -285,6 +324,7 @@ function openingTurns(): AgentTurn[] {
   const messages = useAIStore.getState().messages.filter((m) => m.role === 'user' || m.role === 'assistant').slice(-12);
   const turns: AgentTurn[] = [];
   for (const m of messages) {
+    for (const direction of m.run?.messages ?? []) turns.push({role: 'user', text: direction.text});
     const text = (m.run?.summary ?? m.content ?? '').trim();
     if (!text) continue;
     if (m.role === 'user') turns.push({ role: 'user', text });
@@ -398,6 +438,7 @@ export function continuationNote(run: AgentRunRecord): string {
     `This continues a run that stopped when the page reloaded, after ${run.steps} step(s); everything it wrote is kept.`,
     `The request was: ${run.request ?? '(see the conversation above)'}`,
     plan,
+    ...(run.messages?.length ? ['Additional requests sent during the run:\n' + run.messages.map(m => '- ' + m.text).join('\n')] : []),
     tools.length > 0 ? `What it did${tools.length > shown.length ? ` (the last ${shown.length} of ${tools.length} steps)` : ''}:\n${steps.join('\n')}` : 'It had not changed anything yet.',
     `${question}\nThe project as it is now is in the first message. Read what you need, check the app, finish what is left of the plan, and call finish.`.trim(),
   ].join('\n\n');
@@ -524,6 +565,7 @@ export async function startAgentRun(options: StartOptions = {}): Promise<void> {
     abort: null,
     alive: true,
     requests: 0,
+    planMisses: 0,
     deletes: 0,
     approvedDeletes: 0,
     nudged: false,
@@ -660,6 +702,7 @@ export async function continueAgentRun(runId: string): Promise<void> {
     ...(wasReverted ? { reverted: false } : {}),
   }));
   ctl.sameCheckFailures = 0;
+  ctl.planMisses = 0;
   ctl.finishRefusals = 0;
   ctl.sameToolErrors = 0;
   ctl.truncations = 0;
@@ -691,7 +734,7 @@ export async function continueAgentRun(runId: string): Promise<void> {
 }
 
 /** The person's answer to ask_user, or their decision on a confirmation. */
-export async function answerAgentQuestion(runId: string, answer: string | boolean): Promise<void> {
+export async function answerAgentQuestion(runId: string, answer: string | boolean, messageId = newId()): Promise<void> {
   const ctl = controllers.get(runId);
   const run = ctl ? record(ctl) : undefined;
   if (!ctl || !run || run.status !== 'waiting' || !run.question || !ctl.pending) return;
@@ -718,6 +761,7 @@ export async function answerAgentQuestion(runId: string, answer: string | boolea
     }
   } else {
     const text = typeof answer === 'string' ? answer.trim() : answer ? 'Yes.' : 'No.';
+    if (text) patch(ctl, r => ({...r, messages: [...(r.messages ?? []), {id: messageId, text, status: 'delivered'}]}));
     pending.results.push({ id: call.id, name: call.name, content: `The person answered: ${text || '(no answer)'}`, isError: false, step });
     // A finish refused over a failed check tells the model to ask the person. They have been
     // asked and have answered: what to do about the error is theirs to say, so the next
@@ -795,24 +839,30 @@ function failRun(ctl: RunController, reason: string, summary?: string, failure: 
 
 /** A write checkpoint can still say "running". Commit the completed message itself before
  * releasing the page or announcing completion to the editor and its host. */
-async function finishRun(ctl: RunController, summary: string, playerFiles?: PendingPlayerFiles): Promise<void> {
+async function finishRun(ctl: RunController, summary: string, playerFiles?: PendingPlayerFiles): Promise<boolean> {
+  if (hasNewDirections(ctl)) return false;
   useAIStore.getState().setCurrentStep('Saving the result…');
   recordStatus(ctl, 'finished', undefined, { summary });
   const saved = await saveForRun(ctl.messageId);
-  if (!ctl.alive || activeRunId !== ctl.id) return;
+  if (!ctl.alive || activeRunId !== ctl.id) return true;
   if (saved.failed) {
     failRun(ctl, `SoftN Agent could not save the completed conversation. ${saved.failed.message}\n\n${summary}`, summary, null);
-    return;
+    return true;
+  }
+  if (hasNewDirections(ctl)) {
+    recordStatus(ctl, 'running', undefined, { summary: undefined });
+    return false;
   }
   if (playerFiles && playerFiles === useVFSStore.getState().files) {
     await stageAgentGame(ctl.id, playerFiles);
-    if (!ctl.alive || activeRunId !== ctl.id) return;
+    if (!ctl.alive || activeRunId !== ctl.id) return true;
   }
   if (ctl.publishFiles === useVFSStore.getState().files && !ctl.failingCheck && !ctl.toldConflicts.size && !saved.conflicts.length) {
     offerPublishReview(ctl.id, ctl.publishFiles);
   }
   publishStatus(ctl, 'finished');
   ctl.abort = null;
+  return true;
 }
 
 /** A run stopped by a limit set in Settings. */
@@ -836,10 +886,17 @@ function requestEstimate(ctl: RunController, size: number): number {
 
 function modelFor(ctl: RunController): { model: string; role: 'architect' | 'builder' | 'repair' } {
   const profile = useAIStore.getState().modelProfile;
-  if (ctl.requests === 0 && ctl.kind === 'build' && profile.architect.trim()) return { model: resolveModel(ctl.provider, profile.architect), role: 'architect' };
+  if (needsHostedPlan(ctl) || (ctl.requests === 0 && ctl.kind === 'build' && profile.architect.trim())) return { model: resolveModel(ctl.provider, profile.architect), role: 'architect' };
   if (ctl.repairNext && profile.repair.trim()) return { model: resolveModel(ctl.provider, profile.repair), role: 'repair' };
   return { model: resolveModel(ctl.provider, profile.builder), role: 'builder' };
 }
+
+function needsHostedPlan(ctl: RunController): boolean {
+  return ctl.kind === 'build' && ctl.provider.id === 'formlogic' && hostedAgentRunsVersion() >= 2 && !record(ctl)?.plan.length;
+}
+
+const PLANNER_HANDOFF = 'You are the Planner. For this turn your only job is to call update_plan with a short, concrete plan for the requested app. Give the Coder actionable steps in the items array, mark the first active and the rest pending. Return the plan now. The next model turn implements it.';
+const CODER_HANDOFF = 'You are the Coder. Implement the plan in the conversation. Apply new requests from the person, update the plan as steps finish, and check the working result before finishing.';
 
 // ---------------------------------------------------------------------------
 // The live reply
@@ -884,6 +941,7 @@ function startLive(ctl: RunController, protocol: ToolProtocol): StreamSink {
       live.raw += delta;
       changed();
     },
+    snapshot: text => { live.raw = text; changed(); },
     thinking: (delta) => {
       live.thinking = true;
       live.thinkingChars += delta.length;
@@ -928,7 +986,7 @@ function settlePartial(ctl: RunController, system: string, live: LiveState, stop
   if (stopped && text) addEntry(ctl, { kind: 'text', id: newId(), text: `${text} …`, at: Date.now() });
 }
 
-async function request(ctl: RunController, system: string, model: string, protocol: ToolProtocol): Promise<AgentReply> {
+async function request(ctl: RunController, system: string, model: string, protocol: ToolProtocol, planning = false): Promise<AgentReply> {
   const settings = useAIStore.getState();
   const key = protocolKey(ctl.provider, model);
   let stream: StreamMode = canStream(ctl.provider) ? (settings.streamModes[key] ?? 'on') : 'off';
@@ -948,6 +1006,7 @@ async function request(ctl: RunController, system: string, model: string, protoc
         system,
         turns,
         protocol,
+        planning,
         model,
         appMode: projectContainerMode(useVFSStore.getState().files, useWorkspaceStore.getState().brief),
         signal: ctl.abort.signal,
@@ -1142,6 +1201,16 @@ async function processCalls(ctl: RunController): Promise<boolean> {
     const call = pending.calls[pending.index];
     const run = record(ctl);
     if (!run) return true;
+    if (hasNewDirections(ctl)) {
+      pending.results.push({ id: call.id, name: call.name, content: 'Skipped because a new user message arrived. Consider it before taking further action.', isError: true, step: run.steps });
+      pending.index++;
+      continue;
+    }
+    if (pending.planning && call.name !== 'update_plan') {
+      pending.results.push({id: call.id, name: call.name, content: 'Only update_plan is available to the Planner. The Coder will implement it in the next turn.', isError: true, step: run.steps});
+      pending.index++;
+      continue;
+    }
     if (pending.finishSummary !== undefined) {
       pending.results.push({ id: call.id, name: call.name, content: 'Not run: finish ended the run.', isError: true, step: run.steps });
       pending.index++;
@@ -1343,8 +1412,7 @@ async function finishCalls(ctl: RunController): Promise<boolean> {
   if (summary !== undefined) {
     const answer = completedSummary(ctl, summary);
     const conflict = conflictingFiles.length ? `Changes to ${conflictingFiles.join(', ')} are only in this tab because another tab saved a different version.` : '';
-    await finishRun(ctl, [answer, conflict].filter(Boolean).join('\n\n'), conflict ? undefined : pending.playerFiles);
-    return true;
+    return finishRun(ctl, [answer, conflict].filter(Boolean).join('\n\n'), conflict ? undefined : pending.playerFiles);
   }
   return false;
 }
@@ -1397,8 +1465,17 @@ async function drive(ctl: RunController): Promise<void> {
     }
 
     const { model, role } = modelFor(ctl);
+    const planning = needsHostedPlan(ctl);
+    if (planning && ctl.planMisses >= 2) {
+      setStatus(ctl, 'paused', 'The planner did not return a usable plan. Send it a message or resume to try again.');
+      return;
+    }
+    const displayRole = role === 'architect' ? 'planner' : role === 'repair' ? 'repair' : 'coder';
+    if (run.role !== displayRole) patch(ctl, r => ({...r, role: displayRole}));
     let protocol: ToolProtocol = ctl.textForRun.has(protocolKey(ctl.provider, model)) ? 'text' : protocolFor(ctl.provider, model);
     let system = (ctl.systems[protocol] ??= buildAgentSystemPrompt(protocol));
+    const handoff = planning ? PLANNER_HANDOFF : ctl.provider.id === 'formlogic' && ctl.kind === 'build' && hostedAgentRunsVersion() >= 2 ? CODER_HANDOFF : '';
+    if (handoff) system += '\n\n' + handoff;
     // A file whose text the conversation no longer holds is no longer counted as read whole:
     // the model may still edit it as it is, and reads it again before replacing it.
     const forget = (paths: Set<string>) => {
@@ -1416,7 +1493,8 @@ async function drive(ctl: RunController): Promise<void> {
     }
 
     // Reserve before sending: the request as it stands, and a reply as long as a reply may be.
-    const estimate = requestEstimate(ctl, contextSize(ctl, system)) + outputAllowance(ctl.provider, model);
+    const pendingTokens = (run.messages ?? []).reduce((count, m) => count + (m.status === 'queued' ? estimateTokens(m.text) : 0), 0);
+    const estimate = requestEstimate(ctl, contextSize(ctl, system) + pendingTokens) + outputAllowance(ctl.provider, model);
     const spent = runEffective(run.tokens);
     if (spent + estimate > run.tokenBudget) {
       failRun(ctl, `The run's token budget would be exceeded: ${spent.toLocaleString()} of ${run.tokenBudget.toLocaleString()} tokens used, and the next request needs about ${estimate.toLocaleString()}. Continue to allow another ${ai.agentSettings.runTokenBudget.toLocaleString()}, or raise the per-run budget in Settings.`, undefined, A_LIMIT);
@@ -1428,11 +1506,12 @@ async function drive(ctl: RunController): Promise<void> {
       return;
     }
 
+    deliverDirections(ctl);
     ai.setCurrentStep(role === 'architect' ? 'Planning the app…' : role === 'repair' ? 'Working out the fix…' : 'Thinking…');
     let reply: AgentReply;
     try {
       try {
-        reply = await request(ctl, system, model, protocol);
+        reply = await request(ctl, system, model, protocol, planning);
       } catch (err) {
         if (protocol !== 'text' && isToolsRejection(err)) {
           // The provider or model does not take `tools`: carry on in text. A definite refusal is
@@ -1448,6 +1527,7 @@ async function drive(ctl: RunController): Promise<void> {
           else ctl.textForRun.add(key);
           protocol = 'text';
           system = ctl.systems[protocol] ??= buildAgentSystemPrompt(protocol);
+          if (handoff) system += '\n\n' + handoff;
           patch(ctl, (r) => ({ ...r, protocol }));
           addEntry(ctl, {
             kind: 'text',
@@ -1459,7 +1539,7 @@ async function drive(ctl: RunController): Promise<void> {
                 : 'The provider’s server failed on a request with tool calls, in words that read as if it does not take them. This run continues with the text protocol; the next run tries tool calls again.',
             at: Date.now(),
           });
-          reply = await request(ctl, system, model, protocol);
+          reply = await request(ctl, system, model, protocol, planning);
         } else {
           throw err;
         }
@@ -1585,16 +1665,22 @@ async function drive(ctl: RunController): Promise<void> {
         );
         return;
       }
-      await finishRun(ctl, completedSummary(ctl, ctl.answer || 'The agent stopped without a summary.'));
-      return;
+      if (await finishRun(ctl, completedSummary(ctl, ctl.answer || 'The agent stopped without a summary.'))) return;
+      continue;
     }
     ctl.emptyReplies = 0;
 
     reply = withUniqueCallIds(reply, ctl.turns);
     ctl.turns.push({ role: 'assistant', text: reply.text, calls: reply.calls, anthropicContent: protocol === 'anthropic' ? reply.anthropicContent : undefined });
     if (reply.text.trim()) addEntry(ctl, { kind: 'text', id: newId(), text: reply.text.trim(), at: Date.now() });
+    if (planning && !hasNewDirections(ctl)) ctl.planMisses++;
 
     if (reply.calls.length === 0) {
+      if (hasNewDirections(ctl)) continue;
+      if (planning) {
+        ctl.turns.push({role: 'user', text: 'Please submit the plan using update_plan now so the Coder can start.'});
+        continue;
+      }
       // A protocol nudge often gets a generic “Done” after a perfectly good answer.
       // Keep the answer unless the next turn actually starts doing more work.
       if (reply.text.trim() && !(protocol === 'text' && /<tool_call\b/i.test(reply.text))) {
@@ -1629,13 +1715,13 @@ async function drive(ctl: RunController): Promise<void> {
         failRun(ctl, 'The model stopped without building anything: it answered in text and never called the tools that write files. Smaller models often cannot drive tool calls. Continue to let it try again, or choose a larger model in AI setup.', undefined, { kind: 'empty', fix: 'provider' });
         return;
       }
-      await finishRun(ctl, completedSummary(ctl, reply.text.trim() || 'The agent stopped without a summary.'));
-      return;
+      if (await finishRun(ctl, completedSummary(ctl, reply.text.trim() || 'The agent stopped without a summary.'))) return;
+      continue;
     }
     ctl.answer = reply.calls.every((call) => call.name === 'finish') ? ctl.answer || reply.text.trim() : undefined;
     ctl.nudged = false;
 
-    ctl.pending = { calls: reply.calls, index: 0, results: [], wrote: false, checkedAfterWrite: false };
+    ctl.pending = { calls: reply.calls, index: 0, results: [], wrote: false, checkedAfterWrite: false, planning };
     const paused = await processCalls(ctl);
     if (paused || !ctl.alive || controllerStopped(ctl)) return;
     if (await finishCalls(ctl)) return;

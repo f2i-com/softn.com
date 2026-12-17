@@ -19,6 +19,8 @@ import { AIProviderError, isRecord, type SSEEvent } from '../aiProvider';
 /** Where a streamed reply's pieces go as they arrive. */
 export interface StreamSink {
   text(delta: string): void;
+  /** A host may send a bounded, cumulative view of the public reply as it is written. */
+  snapshot?(text: string): void;
   /** Reasoning the model shows (a thinking block, `reasoning_content`): not part of the reply's text. */
   thinking?(delta: string): void;
   /** A tool call began: its name is known. */
