@@ -106,8 +106,13 @@ export function trackCompanionSlot(root: ShadowRoot, publish: (input: Record<str
     const companion = slot?.dataset.companion;
     if (!slot || (companion !== 'aria' && companion !== 'nova' && companion !== 'custom') || slot.dataset.companionObscured === 'true') return null;
     const layout = measure(slot);
-    return layout ? { layout, companion, mode: slot.dataset.mode || 'idle', compact: slot.dataset.compact === 'true',
-      ...(companion === 'custom' ? {seed: slot.dataset.seed} : {}) } : null;
+    if (!layout) return null;
+    const state = { layout, companion, mode: slot.dataset.mode || 'idle', compact: slot.dataset.compact === 'true' };
+    if (companion !== 'custom') return state;
+    // Send only the portrait, never the full bot export or both kinds of custom character.
+    const { avatar, seed } = slot.dataset;
+    if (avatar) return !seed && avatar.length <= 8192 ? { ...state, avatar } : null;
+    return seed && seed.length === 36 ? { ...state, seed } : null;
   }
   return trackSlot(root, '#narrator-companion-slot', read, async (state, slot) => {
     const ready = await publish(state ?? { layout: null }).catch(() => false);

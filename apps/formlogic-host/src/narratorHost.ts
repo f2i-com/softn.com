@@ -182,6 +182,10 @@ export function narratorHost(calls: Pick<BackendQueue, 'call'>, workspace: () =>
         if (typeof settings.preset === 'string' && settings.preset.length <= 32) profile.preset = settings.preset;
         if (typeof settings.speed === 'number' && Number.isFinite(settings.speed)) profile.speed = settings.speed;
         if (typeof settings.pitchHz === 'number' && Number.isFinite(settings.pitchHz)) profile.pitchHz = settings.pitchHz;
+        // The speech worker validates each numeric control before applying it.
+        if (companion === 'custom' && typeof settings.tuning === 'string' && settings.tuning.length <= 4096) {
+          profile.tuning = settings.tuning;
+        }
         voice.settings = profile;
       }
       const started = await parentCall('narratorSpeak', voice);

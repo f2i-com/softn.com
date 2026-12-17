@@ -213,7 +213,8 @@ async function checkNarratorFrame(browser, origin) {
                   if (!caps.result.preview || !caps.result.speech) throw new Error('Missing capabilities.');
                   const heard = await backend.call('narratorListen', {});
                   const words = await backend.call('narratorFinish', {});
-                  const spoken = await backend.call('narratorSpeak', {text:'hello'});
+                  const spoken = await backend.call('narratorSpeak', {text:'hello', companion:'custom',
+                    settings:{preset:'soft', tuning:JSON.stringify({expressiveness:1.1}), unrelated:'ignored'}});
                   const trial = await backend.call('narratorTryPage', {turnId:'t_01234567890123456789'});
                   const broken = await backend.call('narratorTryPage', {turnId:'t_11234567890123456789'});
                   if (broken.result.ok || !broken.result.problem.includes('Missing counter')) throw new Error('A broken page passed its startup check.');
@@ -243,10 +244,27 @@ async function checkNarratorFrame(browser, origin) {
       assert.equal(state, enabled ? 'complete' : 'unavailable');
       const calls = await page.evaluate(() => window.calls);
       if (enabled) {
+        assert.deepEqual(calls.find(c => c.action === 'narratorSpeak')?.input, {
+          text: 'hello', companion: 'custom', settings: { preset: 'soft', tuning: JSON.stringify({expressiveness: 1.1}) },
+        });
         const companion = calls.find(c => c.action === 'narratorCompanionLayout')?.input;
         assert.equal(companion?.layout.width, 38);
         assert.equal(companion?.mode, 'thinking');
         assert.equal(companion?.companion, 'aria');
+        const changePortrait = dataset => frame.evaluate(data => {
+          const slot = window.testRoots.map(r => r.querySelector('#narrator-companion-slot')).find(Boolean);
+          Object.assign(slot.dataset, data);
+        }, dataset);
+        const avatar = JSON.stringify({ hairStyle: 'pixie', eyeSize: 1.05 });
+        await changePortrait({ companion: 'custom', avatar, seed: '' });
+        await page.waitForFunction(value => window.calls.some(c => c.action === 'narratorCompanionLayout' &&
+          c.input.companion === 'custom' && c.input.avatar === value && !c.input.seed), avatar);
+        const seed = '12345678-1234-1234-1234-123456789abc';
+        await changePortrait({ seed });
+        await page.waitForFunction(() => window.calls.filter(c => c.action === 'narratorCompanionLayout').at(-1)?.input.layout === null);
+        await changePortrait({ avatar: '' });
+        await page.waitForFunction(value => window.calls.some(c => c.action === 'narratorCompanionLayout' &&
+          c.input.companion === 'custom' && c.input.seed === value && !c.input.avatar), seed);
         const geometry = calls.find(c => c.action === 'narratorStudioOpen').input.layout;
         assert.equal(geometry.width, 200);
         assert.equal(geometry.height, 70);
