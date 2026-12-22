@@ -1,0 +1,306 @@
+/* ── The Apps page ─────────────────────────────────────────────────────────
+   Three short rows and then the list: the heading with the search beside it,
+   the categories with Filters and the order at their end, and what the list
+   under them holds. The card itself is in styles.css, because the front page
+   draws it too. */
+.directory-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem 2.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+}
+.directory-intro {
+  flex: 1 1 22rem;
+  min-width: 0;
+}
+.directory-intro .page-title {
+  margin-bottom: 0;
+}
+.directory-lede {
+  margin-top: 0.25rem;
+  color: var(--dim);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.directory-lede a {
+  color: var(--paper);
+  text-decoration: underline;
+  text-decoration-color: var(--dimmer);
+  text-underline-offset: 3px;
+}
+.directory-lede a:hover {
+  text-decoration-color: var(--paper);
+}
+.directory-top .search {
+  flex: 1 1 20rem;
+  max-width: 30rem;
+  min-width: 0;
+}
+
+/* The categories and the two controls share a row, and the subcategories have
+   the width of the page under both. */
+.directory-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 1.5rem;
+}
+.directory-categories {
+  display: contents;
+}
+.directory-categories .pills-sub {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+/* The row the categories will take, so that the list does not drop when they arrive. */
+.directory-categories-wait {
+  display: block;
+  min-height: 2.25rem;
+}
+.directory-tools-end {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  grid-column: 2;
+  grid-row: 1;
+}
+.directory-filter-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--ink-2);
+  color: var(--paper);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+.directory-filter-button:hover {
+  border-color: var(--dimmer);
+}
+.directory-filter-button svg {
+  color: var(--dim);
+  transition: transform 160ms var(--ease);
+}
+.directory-filter-button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.directory-filter-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.25rem;
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.directory-tools-end .sort select {
+  height: 2.25rem;
+  padding-block: 0;
+}
+/* A subcategory is a choice within the black one above it. */
+.directory-categories .pill-sub.on {
+  background: var(--ink-3);
+  border-color: var(--dimmer);
+  color: var(--paper);
+}
+
+.directory-panel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2.5rem;
+  margin-top: 0.875rem;
+  padding-block: 1rem;
+  border-block: 1px solid var(--line-soft);
+}
+.directory-panel-label {
+  display: block;
+  margin-bottom: 0.5rem;
+  color: var(--dim);
+  font-size: 0.8125rem;
+}
+
+.directory-active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.875rem;
+}
+.directory-filter-remove {
+  max-width: 100%;
+  color: var(--paper);
+  border-color: var(--dimmer);
+  gap: 0.5rem;
+}
+.directory-filter-remove span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.directory-filter-remove span:last-child {
+  flex-shrink: 0;
+  font-size: 1rem;
+  line-height: 1;
+}
+.directory-clear-filters {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0 0.5rem;
+  font-size: 0.8125rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.directory-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  flex-wrap: wrap;
+  margin-top: 1.25rem;
+}
+.directory-section-title {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.125rem;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.directory-count {
+  margin: 0;
+  color: var(--dim);
+  font-size: 0.8125rem;
+}
+
+.directory-all .app-grid {
+  margin-top: 0.875rem;
+}
+
+@media (pointer: coarse) {
+  .directory-filter-button,
+  .directory-filter-remove,
+  .directory-clear-filters {
+    min-height: 44px;
+  }
+  .directory-tools-end .sort select {
+    height: 44px;
+  }
+  .directory-categories-wait {
+    min-height: 48px;
+  }
+}
+
+@media (max-width: 860px) {
+  .directory-top .search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+
+/* A phone: the search, one row of categories that scrolls, and one line with
+   Filters, the count and the order. The count is the heading's in the page's
+   order and is only drawn on that line. */
+@media (max-width: 640px) {
+  .directory-top {
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+  .directory-intro {
+    flex-basis: 100%;
+  }
+  /* What the list under it shows for itself. */
+  .directory-lede-plain {
+    display: none;
+  }
+  .directory-all {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0.5rem;
+  }
+  .directory-all > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .directory-tools,
+  .directory-tools-end,
+  .directory-section-head {
+    display: contents;
+  }
+  .directory-categories {
+    display: block;
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .directory-filter-button {
+    grid-column: 1;
+    grid-row: 2;
+    margin-top: 0.375rem;
+  }
+  .directory-count {
+    grid-column: 2;
+    grid-row: 2;
+    margin-top: 0.375rem;
+  }
+  .directory-tools-end .sort {
+    grid-column: 3;
+    grid-row: 2;
+    margin-top: 0.375rem;
+  }
+  /* The smallest phones have no room between the two: "Nothing matches." was written there a letter to a line. */
+  @media (max-width: 360px) {
+    .directory-count {
+      grid-column: 1 / -1;
+      grid-row: 3;
+    }
+  }
+  .directory-tools-end .sort-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  /* What the list holds is said by the row that is black, the search or the
+     filter above it: on a phone the heading is for a screen reader. */
+  .directory-section-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .directory-all .app-grid {
+    margin-top: 0.625rem;
+  }
+}
+/* A finger moves the row sideways. A mouse has no such gesture, so in a narrow
+   window with one the row wraps as it does in a wide one. */
+@media (max-width: 640px) and (pointer: coarse) {
+  .directory-categories .pills {
+    flex-wrap: nowrap;
+    margin-inline: calc(var(--gutter) * -1);
+    padding: 2px var(--gutter);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    /* The row goes on past the edge of the screen. */
+    mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+  }
+  .directory-categories .pills::-webkit-scrollbar {
+    display: none;
+  }
+  .directory-categories .pill {
+    flex: none;
+    white-space: nowrap;
+  }
+}

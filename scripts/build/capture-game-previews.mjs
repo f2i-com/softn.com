@@ -11,6 +11,20 @@ import { fileURLToPath } from 'node:url';
 const origin = process.env.SOFTN_E2E_URL || 'http://127.0.0.1:1420';
 const output = fileURLToPath(new URL('../../apps/softn-site/src/previews/', import.meta.url));
 mkdirSync(output, { recursive: true });
+// The still that stands where each clip will play. Needs no browser:
+// node scripts/build/capture-game-previews.mjs --stills [path to Skybound-quay.png]
+if (process.argv.slice(2).includes('--stills')) {
+  const small = (file) => [file, fileURLToPath(new URL(`../../apps/softn-game/src/previews/${file}.jpg`, import.meta.url)), 'null'];
+  // The big card's is a picture the recorded Skybound journey leaves in its dist, without the player's bar and the game's prompts.
+  const quay = process.argv.find((arg) => arg.endsWith('Skybound-quay.png'))
+    ?? fileURLToPath(new URL('../../examples/game-studio/skybound/dist/Skybound-quay.png', import.meta.url));
+  for (const [file, picture, filter] of [['Skybound', quay, 'crop=960:540:232:78'], ...['Maple-Shrine', 'Amber-Run', 'Manta-School'].map(small)]) {
+    const result = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', picture, '-vf', filter,
+      '-c:v', 'libwebp', '-quality', file === 'Skybound' ? '58' : '74', '-compression_level', '6', output + file + '.webp']);
+    if (result.status !== 0) throw result.error ?? new Error(String(result.stderr));
+  }
+  console.log('Made the four stills');
+}
 if (process.argv.slice(2).includes('Skybound')) {
   const walk = fileURLToPath(new URL('../../examples/game-studio/skybound/dist/Skybound-playthrough.webm', import.meta.url));
   // The real 1280 x 720 run includes the player's top bar, captions and prompts.

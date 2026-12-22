@@ -145,10 +145,8 @@ describe('PublishPage UX', () => {
     expect([field('Your name').value, field('Tags').value]).toEqual(['Sam', 'mine']);
   });
 
-  it('auto-fills manifest metadata, renders live preview card, and syncs quick-pick category/subcategory pills', async () => {
+  it('fills the form from the manifest, draws the card it will be, and keeps the chips and the list on the same choice', async () => {
     mount();
-    expect(container.querySelector('.publish-create-strip')).not.toBeNull();
-
     pick([makeBundle('Neon Runner', { author: 'Kai', category: 'games', subcategory: 'arcade', tags: ['retro', 'neon'] })]);
     await settle();
 
@@ -157,27 +155,23 @@ describe('PublishPage UX', () => {
     expect(preview).not.toBeNull();
     expect(preview?.textContent).toContain('Neon Runner');
     expect(preview?.textContent).toContain('Games · Arcade');
-    expect(preview?.textContent).toContain('by Kai');
+    expect(preview?.textContent).toContain('Kai');
 
     // Category select & subcategory select reflect manifest
     const selects = container.querySelectorAll<HTMLSelectElement>('form.publish-form select');
     expect(selects[0].value).toBe('games');
     expect(selects[1].value).toBe('arcade');
 
-    // Clicking the Puzzle subcategory pill updates the subcategory select & live preview
-    const puzzlePill = [...container.querySelectorAll<HTMLButtonElement>('.publish-quick-subs button')].find((b) =>
-      b.textContent?.includes('Puzzle'),
-    )!;
-    act(() => puzzlePill.click());
+    const chip = (label: string) => [...container.querySelectorAll<HTMLLabelElement>('.publish-choice-chips label')].find((l) => l.textContent?.includes(label))!.querySelector('input')!;
+    expect(chip('Arcade').checked).toBe(true);
+    act(() => chip('Puzzle').click());
     expect(selects[1].value).toBe('puzzle');
     expect(container.querySelector('.publish-preview')?.textContent).toContain('Games · Puzzle');
 
-    // Clicking the Tools quick category pill switches category & clears subcategory
-    const toolsPill = [...container.querySelectorAll<HTMLButtonElement>('.publish-quick-cats button')].find((b) =>
-      b.textContent?.includes('Tools'),
-    )!;
-    act(() => toolsPill.click());
+    // Another category has other parts, or none.
+    act(() => chip('Tools').click());
     expect(selects[0].value).toBe('tools');
+    expect(container.querySelector('.publish-preview')?.textContent).not.toContain('Puzzle');
   });
 
   it('shows a 1-click update link when the browser already holds an edit key for the matching slug', async () => {

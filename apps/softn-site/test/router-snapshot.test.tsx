@@ -1,5 +1,6 @@
 import { act, useLayoutEffect } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { navigate, useRoute } from '../src/lib/router';
 import { SortSelect } from '../src/components/directory/Controls';
@@ -36,6 +37,19 @@ it('catches navigation between the initial render and subscription', () => {
   act(() => root.render(<Harness immediate />));
   expect(window.location.search).toBe('?q=snake&sort=trending');
   expect(container.querySelector('select')!.value).toBe('trending');
+});
+
+it('draws the front page once when it takes over the one the build drew', () => {
+  window.history.replaceState({}, '', '/');
+  const drawn = vi.fn();
+  const Page = () => { drawn(useRoute().path); return null; };
+  const sent = document.createElement('div');
+  sent.innerHTML = renderToString(<Page />);
+  drawn.mockClear();
+  let page: Root;
+  act(() => { page = hydrateRoot(sent, <Page />); });
+  expect(drawn.mock.calls).toEqual([['/']]);
+  act(() => page.unmount());
 });
 
 it('keeps select values aligned with pushes, history events and fragments', () => {

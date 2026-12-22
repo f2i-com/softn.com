@@ -8,7 +8,7 @@
  * had the filters as five rows. When the directory was down the page said so
  * twice, once for the categories and once for the list, with a Retry each.
  *
- * Pinned here: one bar; the hero's own three places; a list that leaves out
+ * Pinned here: one bar; the hero's box and its two places; the shelf's own choice; a list that leaves out
  * what the shelf shows; no shelf request on the Apps page; a Play link on
  * every row; the filters as fields; one notice for one failure.
  */
@@ -26,11 +26,10 @@ vi.mock('../src/lib/api', async () => {
 });
 
 import App from '../src/App';
-import { BUILDER_HREF, GAME_HREF, STUDIO_HREF, WEB_HREF } from '../src/lib/appUrls';
+import { STUDIO_HREF, WEB_HREF } from '../src/lib/appUrls';
 import { HomePage } from '../src/pages/HomePage';
-import { OfflineExamples } from '../src/components/home/OfflineExamples';
 import { DirectoryPage } from '../src/pages/DirectoryPage';
-import { shelfApps, Thumb } from '../src/components/directory/AppCard';
+import { chooseShelf, shelfApps, Thumb } from '../src/components/directory/AppCard';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -113,73 +112,28 @@ describe('the front page', () => {
     expect(container.querySelector('img')?.getAttribute('src')).toBe('/new.png');
   });
 
-  it('has one bar and direct paths to the directory, starters, instructions and games', async () => {
+  it('has one bar, and the first screen’s own places to go', async () => {
     listApps.mockResolvedValue(reply([]));
     window.history.replaceState({}, '', '/');
     act(() => root.render(<App />));
     await settle();
 
     expect(container.querySelectorAll('nav[aria-label="SoftN"]')).toHaveLength(1);
-    expect(container.querySelector('nav[aria-label="On this page"]')).toBeNull();
     const hero = container.querySelector('#top')!;
-    const places = [...hero.querySelectorAll<HTMLAnchorElement>('.hero-cta a, .hero-tools a[href^="#"]')].map((a) => [a.textContent, a.getAttribute('href')]);
-    expect(places).toEqual([
-      ['Explore all apps', '/apps'],
-      ['Create an app', '#create'],
-      ['How it works', '#how'],
-      ['3D games', '#games'],
+    expect([...hero.querySelectorAll<HTMLAnchorElement>('.hero-copy :is(a, button)')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['Build it', STUDIO_HREF],
+      ['Packing list', null],
+      ['Invoice maker', null],
+      ['Lantern game', null],
+      ['Browse apps', '/apps'],
+      ['Open a file', WEB_HREF],
     ]);
-    // Each place the hero names is on the page.
-    const workspaces = [...container.querySelectorAll<HTMLAnchorElement>('#create .start-tool')];
-    expect(workspaces.map(a => [a.querySelector('strong')?.textContent, a.getAttribute('href')])).toEqual([
-      ['Agent', STUDIO_HREF], ['Builder', BUILDER_HREF], ['Game Studio', GAME_HREF], ['Runtime', WEB_HREF],
-    ]);
-    for (const link of container.querySelectorAll<HTMLAnchorElement>('#create a[href^="#"]')) {
-      expect(container.querySelector(link.hash)).not.toBeNull();
+    // Each place on the page that a link names is there.
+    for (const link of container.querySelectorAll<HTMLAnchorElement>('#main a[href^="#"]')) {
+      expect(container.querySelector(link.hash), link.hash).not.toBeNull();
     }
-    expect(container.querySelector('#how')).not.toBeNull();
-    expect(container.querySelectorAll('#games .game-poster')).toHaveLength(4);
-    const skybound = container.querySelector('#game-skybound')!;
-    const play = skybound.querySelector<HTMLAnchorElement>('.game-poster')!;
-    expect(play.textContent).toContain('Play Game');
-    expect(new URL(play.href).searchParams.get('open')).toBe('/examples/Skybound.softn');
-    const edit = skybound.querySelector<HTMLAnchorElement>('.game-links .cta')!;
-    expect(edit.textContent).toContain('Open in Game Studio');
-    expect(new URL(edit.href).searchParams.get('example')).toBe('skybound');
-    expect(skybound.querySelector('a[download="Skybound-Source.zip"]')?.getAttribute('href')).toBe('/examples/Skybound-Source.zip');
-    const create = container.querySelector<HTMLAnchorElement>('#games .game-start-actions .cta-primary')!;
-    expect(create.textContent).toContain('Create a game with AI');
-    expect(new URL(create.href).searchParams.get('create')).toBe('game');
-    expect(container.querySelector('#games .game-guide-link')?.getAttribute('href')).toBe('/docs/game-studio/');
-    const game = container.querySelector('#game-maple-shrine')!;
-    expect(game.querySelector('a[aria-label="Edit Maple Shrine in Game Studio"]')?.textContent).toContain('Edit in Game Studio');
-    const agent = game.querySelector<HTMLAnchorElement>('a[aria-label="Open Maple Shrine in Agent"]')!;
-    expect(agent.textContent).toBe('Open in Agent');
-    expect(new URL(agent.href).searchParams.get('open')).toBe('/examples/Maple-Shrine.softn');
-    expect(agent.href.split('?')[0]).toBe(create.href.split('?')[0]);
-  });
-
-  it('keeps framework links and previews aligned across reloads and browser history without moving focus', () => {
-    window.history.replaceState({}, '', '/?starter=vue&ref=demo#create');
-    act(() => root.render(<OfflineExamples />));
-    const card = () => container.querySelector('.starter-overview a[aria-label^=Run]')?.getAttribute('aria-label');
-    expect(card()).toBe('Run Swatchbook');
-    const react = container.querySelectorAll<HTMLInputElement>('[name="starter-framework"]')[1];
-    react.focus();
-    act(() => react.click());
-    expect(window.location.search).toBe('?starter=react&ref=demo');
-    expect(window.location.hash).toBe('#create');
-    expect(document.activeElement).toBe(react);
-    expect(window.scrollTo).not.toHaveBeenCalled();
-    act(() => root.render(null));
-    act(() => root.render(<OfflineExamples />));
-    expect(card()).toBe('Run Ratio Bar');
-    expect(container.querySelector('.starter-preview img')?.getAttribute('src')).toBe('/examples/RatioBar.webp');
-    act(() => {
-      window.history.replaceState({}, '', '/?starter=vanilla#create');
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    });
-    expect(card()).toBe('Run Trail Pack');
+    // With no shelf to show, a game that comes with the site stands in its place.
+    expect(hero.querySelector('.hero-shelf .game-poster')?.getAttribute('aria-label')).toBe('Play Skybound');
   });
 
   it('lists more apps under the shelf, not the shelf’s own again', async () => {
@@ -188,13 +142,65 @@ describe('the front page', () => {
     await settle();
 
     const onShelf = [...container.querySelectorAll('.hero-shelf a.featured-name')].map((a) => a.textContent);
-    expect(container.querySelector('.hero-shelf a[href="#directory"]')).toBeTruthy();
-    expect(container.querySelector('#directory a[href="#top"]')).toBeTruthy();
     expect(onShelf).toEqual(['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon']);
     expect(listed()).toEqual(['Zeta', 'Eta', 'Theta', 'Iota']);
     // Asked for enough that the list is still full once the shelf's apps are out of it.
     const asked = listApps.mock.calls.map(([params]) => params as { sort?: string; perPage?: number }).find((p) => p.sort === 'trending');
-    expect(asked?.perPage).toBe(17);
+    expect(asked?.perPage).toBe(9);
+  });
+
+  it('leads with apps chosen by hand, of different kinds, and ranks the rest', () => {
+    const directory = ['alpha', 'customer-service', 'beta', 'outerstead', 'gamma', 'potato-peeler'].map((slug, i) => card(slug, { runs: 60 - i * 10 }));
+    expect(chooseShelf(directory).map((a) => a.slug)).toEqual(['outerstead', 'potato-peeler', 'customer-service', 'alpha', 'beta']);
+    // A directory of somebody's own has none of them, and is ranked as it was.
+    expect(chooseShelf(others.concat(shelf)).map((a) => a.slug)).toEqual(['alpha', 'beta', 'gamma', 'delta', 'epsilon']);
+  });
+
+  it('says what an app is under its name, and not who made it', async () => {
+    const listed = [
+      card('outerstead', { description: 'Turnkey' }), card('customer-service'),
+      card('alpha', { runs: 5, subcategory: 'arcade' }), card('beta', { runs: 4 }), card('gamma', { runs: 3, category: 'gone' }),
+    ];
+    listApps.mockImplementation(async () => reply(listed));
+    const kinds: Category = { ...GAMES, emoji: '🎮', subcategories: [{ id: 'games/arcade', slug: 'arcade', parent: 'games', name: 'Arcade', description: '', emoji: '🕹️', status: 'core', suggested: false, apps: 1 }] };
+    act(() => root.render(<HomePage categories={[kinds]} categoriesError={null} onRetryCategories={() => {}} />));
+    await settle();
+    expect([...container.querySelectorAll('.hero-shelf .featured-body')].map((body) => [...body.children].map((line) => line.textContent))).toEqual([
+      ['Outerstead', 'A strategy game: keep four settlers alive on a far world'],
+      ['Customer-service', 'Support tickets'],
+      ['Alpha', 'Arcade'],
+      ['Beta', 'Games'],
+      ['Gamma', ''],
+    ]);
+    expect(container.querySelector('.hero-shelf')!.textContent).not.toContain('SoftN');
+    expect(container.querySelector('#main, .hero')!.parentElement!.textContent).not.toMatch(/\p{Extended_Pictographic}/u);
+  });
+
+  it('names the author in a list only where there is more than one', async () => {
+    const authors = () => [...container.querySelectorAll('.app-grid .app-card-author')].map((a) => a.textContent);
+    const show = async (list: AppCard[]) => {
+      listApps.mockImplementation(async (params: { sort?: string }) => reply(params.sort === 'runs' ? shelf : list));
+      act(() => root.unmount());
+      root = createRoot(container);
+      act(() => root.render(<HomePage categories={[]} categoriesError={null} onRetryCategories={() => {}} />));
+      await settle();
+    };
+    await show(others);
+    expect(authors()).toEqual([]);
+    await show([...others.slice(0, 3), card('kappa', { author: 'Sam' })]);
+    expect(authors()).toEqual(['SoftN', 'SoftN', 'SoftN', 'Sam']);
+    // One app is a list whose authors are all the same, too, and there the name says something.
+    await show([card('kappa', { author: 'Sam' })]);
+    expect(authors()).toEqual(['Sam']);
+  });
+
+  it('is one row, with the Apps page for the rest: no tabs to sort it and no categories', async () => {
+    listApps.mockImplementation(async () => reply([...shelf, ...others, card('lambda'), card('mu'), card('nu')]));
+    act(() => root.render(<HomePage categories={[GAMES]} categoriesError={null} onRetryCategories={() => {}} />));
+    await settle();
+    expect(listed()).toHaveLength(4);
+    expect(container.querySelector('#directory :is(.tabs, .pills)')).toBeNull();
+    expect(container.querySelector('#directory .band-head-row a')!.getAttribute('href')).toBe('/apps');
   });
 
   it('keeps the list whole in a directory too small to have three more', async () => {
@@ -218,7 +224,10 @@ describe('the front page', () => {
     const retries = [...container.querySelectorAll('button')].filter((b) => b.textContent === 'Retry');
     expect(retries).toHaveLength(1);
     const calls = listApps.mock.calls.length;
+    retries[0].focus();
     act(() => retries[0].click());
+    // The notice and its button are gone while it asks again; a keyboard goes on from the list's heading.
+    expect(document.activeElement?.id).toBe('directory-heading');
     await settle();
     expect(onRetryCategories).toHaveBeenCalledTimes(1);
     expect(listApps.mock.calls.length).toBeGreaterThan(calls);
@@ -259,32 +268,51 @@ describe('the Apps page', () => {
     expect(rows[0].querySelector('.app-card-meta')?.textContent).toContain('3 runs');
     expect(rows[1].querySelector('.app-card-meta')?.textContent).not.toMatch(/\b0\b/);
     expect(rows[1].querySelector('.app-card-meta')?.textContent).toContain('Sam');
-    expect(rows[1].querySelector('.app-card-official')).toBeNull();
     // An app that ships with the site and is by SoftN says SoftN once.
     expect(rows[0].querySelector('.app-card-author')?.textContent?.trim()).toBe('SoftN');
   });
 
-  it('has what an app can reach as a field too, for a phone, and it filters the same list', async () => {
+  it('keeps what an app asks for behind one button, in plain words, and it filters the same list', async () => {
     listApps.mockResolvedValue(reply([card('alpha')]));
     mount();
     await settle();
 
-    const reach = container.querySelector<HTMLSelectElement>('select[aria-label="Filter apps by what they can reach"]')!;
-    expect([...reach.options].map((o) => o.value)).toEqual(['', 'nonet', 'none', 'storage', 'worker']);
-    expect(reach.value).toBe('');
-    act(() => {
-      reach.value = 'storage';
-      reach.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    const button = container.querySelector<HTMLButtonElement>('.directory-filter-button')!;
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('.pill-cap')).toBeNull();
+    act(() => button.click());
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    const offered = [...container.querySelectorAll<HTMLButtonElement>('.directory-panel button')];
+    expect(offered.map((b) => b.textContent)).toEqual([
+      'Runs on your device', 'Has its own server', 'Asks for no permissions', 'Does not ask for the internet', 'Shares scores or notes',
+    ]);
+    act(() => offered[4].click());
     expect(window.location.search).toBe('?cap=storage');
   });
 
-  it('shows the field with the filter that is on', async () => {
+  it('says how many filters are on without the panel open, and names each with a way to remove it', async () => {
     listApps.mockResolvedValue(reply([card('alpha')]));
-    mount('?cap=nonet');
+    mount('?cap=nonet&hosting=browser');
     await settle();
-    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Filter apps by what they can reach"]')?.value).toBe('nonet');
-    expect(container.querySelector('.pill-cap.on')?.textContent).toBe('No general network');
+    const button = container.querySelector<HTMLButtonElement>('.directory-filter-button')!;
+    expect(button.textContent).toBe('Filters2 on');
+    expect([...container.querySelectorAll('[aria-label="Active filters"] a[aria-label]')].map((a) => a.getAttribute('aria-label'))).toEqual([
+      'Remove Runs on your device', 'Remove Does not ask for the internet',
+    ]);
+    act(() => button.click());
+    expect(container.querySelector('.pill-cap.on')?.textContent).toBe('Does not ask for the internet');
+  });
+
+  it.each([
+    ['cap=worker', { cap: 'worker' }, 'Runs its script in the background'],
+    ['hosting=hybrid', { hosting: 'hybrid' }, 'Runs on a server or your device'],
+    ['hosting=backend', { hosting: 'backend' }, 'Includes a backend'],
+  ])('still answers an address with %s, which no button offers', async (query, asked, name) => {
+    listApps.mockResolvedValue(reply([card('alpha')]));
+    mount(`?${query}`);
+    await settle();
+    expect(listApps.mock.lastCall?.[0]).toMatchObject(asked);
+    expect(container.querySelector(`[aria-label="Remove ${name}"]`)?.getAttribute('href')).toBe('/apps');
   });
 
   it('says one thing, with one Retry for both, when the directory is down', async () => {

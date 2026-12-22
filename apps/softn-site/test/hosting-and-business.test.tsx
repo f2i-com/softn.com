@@ -103,7 +103,7 @@ describe('Business Apps category & flexible hosting UI', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('HomePage shows Business Apps as a directory category pill and never fetches /business-demos/', async () => {
+  it('HomePage shows what the directory lists and never fetches /business-demos/', async () => {
     const requestedUrls: string[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -117,9 +117,6 @@ describe('Business Apps category & flexible hosting UI', () => {
     act(() => root.render(<HomePage categories={CATEGORIES} categoriesError={null} onRetryCategories={() => {}} />));
     await settle();
 
-    const bizPill = [...container.querySelectorAll<HTMLAnchorElement>('.hero-pills a')].find((a) => a.getAttribute('href') === '/apps?category=business');
-    expect(bizPill).toBeTruthy();
-    expect(bizPill?.textContent).toContain('Business Apps');
     expect(container.textContent).toContain('BrewDesk');
     expect(requestedUrls.some((u) => u.includes('business-demos'))).toBe(false);
   });
@@ -147,13 +144,14 @@ describe('Business Apps category & flexible hosting UI', () => {
     );
     await settle();
 
+    act(() => container.querySelector<HTMLButtonElement>('.directory-filter-button')!.click());
     const buttons = [...container.querySelectorAll<HTMLButtonElement>('button.pill-hosting')];
-    expect(buttons.map((b) => b.textContent)).toEqual(['Runs in browser', 'Hosted on SoftN', 'Hosted + Local', 'Includes backend']);
+    expect(buttons.map((b) => b.textContent)).toEqual(['Runs on your device', 'Has its own server']);
     expect(buttons[1].getAttribute('aria-pressed')).toBe('true');
     expect(requestedUrls.some((u) => u.includes('category=business') && u.includes('hosting=server'))).toBe(true);
   });
 
-  it('AppPage shows Play hosted + Run locally in browser for hybrid apps', async () => {
+  it('AppPage shows Play, and Play on this device beside it, for hybrid apps', async () => {
     const app = makeApp();
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -166,11 +164,14 @@ describe('Business Apps category & flexible hosting UI', () => {
     act(() => root.render(<AppPage slug={app.slug} categories={CATEGORIES} route={{ path: `/app/${app.slug}`, query: new URLSearchParams() }} />));
     await settle();
 
-    const playLink = [...container.querySelectorAll<HTMLAnchorElement>('a')].find((a) => /Play hosted/i.test(a.textContent ?? ''));
+    const playLink = container.querySelector<HTMLAnchorElement>('.app-play');
+    expect(playLink?.textContent).toBe('Play');
     expect(playLink?.getAttribute('href')).toContain(app.slug);
-    const localLink = [...container.querySelectorAll<HTMLAnchorElement>('a')].find((a) => /Run locally in browser/i.test(a.textContent ?? ''));
+    const localLink = [...container.querySelectorAll<HTMLAnchorElement>('a')].find((a) => a.textContent === 'Play on this device');
     expect(localLink?.getAttribute('href')).toContain('mode=local');
+    expect(container.querySelector('.app-trust')?.textContent).toMatch(/^Runs partly on a SoftN server, or all on your device\./);
     expect(container.textContent).toContain('How it runs');
+    expect(container.textContent).not.toContain('Nothing runs on a server');
   });
 
   it('AppPage shows browser sandbox details for browser-hosted apps', async () => {
@@ -196,8 +197,8 @@ describe('Business Apps category & flexible hosting UI', () => {
     act(() => root.render(<AppPage slug={app.slug} categories={CATEGORIES} route={{ path: `/app/${app.slug}`, query: new URLSearchParams() }} />));
     await settle();
 
-    expect(container.textContent).toContain('Browser sandbox · PHP');
-    expect(container.textContent).not.toContain('Run locally in browser');
-    expect(container.textContent).toContain('nothing executes on the server');
+    expect(container.querySelector('.app-trust')?.textContent).toMatch(/^Runs in a sandbox on your device\./);
+    expect(container.textContent).toContain('with its PHP backend and database. Nothing runs on a server.');
+    expect(container.textContent).not.toContain('Play on this device');
   });
 });

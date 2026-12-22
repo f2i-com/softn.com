@@ -10,10 +10,11 @@ import { selectPage, useLinkInterception, useRoute } from './lib/router';
 import { getCategories, type Category } from './lib/api';
 import { applyMeta, HOME_TITLE, metaFor } from './lib/meta';
 
-// An app's page and the publish page load the first time they are visited:
-// the landing page and the directory use neither, and the publish page alone
-// is some 70 KB with the bundle checks it runs in the browser.
+// These load the first time they are visited: the landing page and the
+// directory use none of them, and the publish page alone is some 70 KB with
+// the bundle checks it runs in the browser.
 const AppPage = lazy(() => import('./pages/AppPage').then((m) => ({ default: m.AppPage })));
+const RuntimesPage = lazy(() => import('./pages/RuntimesPage').then((m) => ({ default: m.RuntimesPage })));
 const PublishPage = lazy(() => import('./pages/PublishPage').then((m) => ({ default: m.PublishPage })));
 
 /**
@@ -48,7 +49,7 @@ function Arrived({ onArrive, children }: { onArrive: () => void; children: React
 }
 
 /**
- * Four pages on one bundle, and a fifth for paths that are none of them.
+ * Five pages on one bundle, and a sixth for paths that are none of them.
  * The directory API is asked for the categories once; if that does not
  * answer, every page still renders — and still asks for its apps. The
  * categories are labels on the cards and chips to filter by, not a
@@ -65,6 +66,9 @@ export default function App(): React.ReactElement {
   // useLayoutEffect so there is zero extra frame delay when styles are ready.
   useLayoutEffect(() => {
     const html = document.documentElement;
+    // The page as the server sent it says that no script has drawn it yet, for
+    // the notice that takes its place if none can (scripts/build/script-policy.mjs).
+    document.getElementById('boot')?.removeAttribute('id');
     if (!html.hasAttribute('data-softn-booting')) return;
 
     const isStyled = () =>
@@ -174,7 +178,7 @@ export default function App(): React.ReactElement {
       if (
         (pageNow.kind === 'app' && Boolean(document.head.querySelector('meta[name="softn:app"]'))) ||
         (pageNow.kind === 'directory' && ssrKind === 'directory') ||
-        (pageNow.kind === 'publish' && ssrKind === 'publish')
+        ((pageNow.kind === 'publish' || pageNow.kind === 'runtimes') && ssrKind === pageNow.kind)
       ) {
         lastAppliedMetaKey.current = metaKey;
         return;
@@ -195,7 +199,11 @@ export default function App(): React.ReactElement {
     const frame = requestAnimationFrame(() => {
       const target = document.getElementById(id);
       if (!target) return;
-      if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
+      // Something that takes focus by itself, as the box on the front page does, keeps its place in the tab order.
+      if (target.tabIndex < 0) target.tabIndex = -1;
+      // The front page leaves its lower sections undrawn, at a guessed height, which would move this place once
+      // they are drawn. From here on it is laid out whole (home-sections.css).
+      document.documentElement.dataset.whole = '';
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: 'start' });
     });
@@ -236,6 +244,9 @@ export default function App(): React.ReactElement {
     case 'publish':
       page = <Arrived onArrive={arrive}><PublishPage route={route} categories={categories} onCategories={setCategories} categoriesError={categoriesError} onRetryCategories={retryCategories} /></Arrived>;
       break;
+    case 'runtimes':
+      page = <Arrived onArrive={arrive}><RuntimesPage /></Arrived>;
+      break;
     case 'not-found':
       page = <NotFoundPage path={route.path} />;
       break;
@@ -244,6 +255,8 @@ export default function App(): React.ReactElement {
       break;
   }
 
+  // While a page loads, its room is kept (.page-loading), so that the footer
+  // does not come up under the bar and go down again.
   // The page's boundaries are keyed by the kind of page. Left unkeyed, the
   // page being left stayed mounted, hidden, while the next one loaded, so
   // focus went to its main; and two pages that load on demand, one after the
@@ -253,7 +266,7 @@ export default function App(): React.ReactElement {
       <SkipLink />
       <Nav />
       <PageBoundary key={selected.kind}>
-        {selected.kind === 'home' ? <main id="main">{page}</main> : <Suspense fallback={null}>{page}</Suspense>}
+        {selected.kind === 'home' ? <main id="main">{page}</main> : <Suspense fallback={<div className="page-loading" />}>{page}</Suspense>}
       </PageBoundary>
       <Footer />
       <DropAnywhere onPublishPage={selected.kind === 'publish'} />

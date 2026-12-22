@@ -10,6 +10,7 @@ import '@softn/brand/bar.css';
 
 import './styles.css';
 import App from './App';
+import { movedAddress } from './lib/router';
 
 // Management must be a direct navigation with the server's private-page
 // headers. Never enter it via the public SPA router or a forwarded 404 URL.
@@ -44,6 +45,10 @@ function sameOriginPath(value: string | null): string | null {
   }
 })();
 
+// Before anything reads the address: a demo that has moved to a page of its own.
+const moved = movedAddress(new URL(window.location.href));
+if (moved) window.history.replaceState(window.history.state, '', moved);
+
 const root = document.getElementById('root');
 if (!root) throw new Error('#root is missing from index.html');
 
@@ -53,8 +58,17 @@ if (ssrKind) {
   document.documentElement.dataset.softnSsr = ssrKind;
 }
 
-ReactDOM.createRoot(root).render(
+const page = (
   <React.StrictMode>
     {management ? <React.Suspense fallback={null}><AgentPage /></React.Suspense> : <App />}
   </React.StrictMode>
 );
+
+// The site's build draws the front page into index.html (scripts/build/prerender-home.mjs), so that it can be read and
+// used before this file has arrived; there, React takes over what is on the page. Every other address is served the
+// same file, or one with that page's text in it, and draws itself.
+if (document.documentElement.hasAttribute('data-softn-prerendered') && window.location.pathname === '/') {
+  ReactDOM.hydrateRoot(root, page);
+} else {
+  ReactDOM.createRoot(root).render(page);
+}

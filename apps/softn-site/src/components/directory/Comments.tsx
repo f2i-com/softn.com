@@ -22,6 +22,7 @@ export function Comments({ slug, onCount }: { slug: string; onCount?: (n: number
     }
   });
   const [body, setBody] = useState('');
+  const [writing, setWriting] = useState(false);
   const [website, setWebsite] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -81,28 +82,41 @@ export function Comments({ slug, onCount }: { slug: string; onCount?: (n: number
   return (
     <section className="comments" id="comments">
       <h2 className="section-title">
-        Comments <span className="section-count">{total}</span>
+        Comments {total > 0 && <span className="section-count">{total}</span>}
       </h2>
-      <form className="comment-form" onSubmit={submit}>
-        <div className="comment-form-row">
-          <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name (optional)" maxLength={40} aria-label="Your name" />
-          {/* A field no person sees or fills in; a form-filling script does. */}
-          <input type="text" name="website" value={website} onChange={(e) => setWebsite(e.target.value)} className="comment-hp" tabIndex={-1} autoComplete="off" aria-hidden="true" />
-        </div>
-        <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="What did you think? Tips for other players, ideas for a remix…" rows={3} maxLength={2000} aria-label="Your comment" required minLength={2} />
-        <div className="comment-form-foot">
-          <span className="comment-form-note">No account needed. Be kind; the site owner can remove what is not.</span>
-          <button type="submit" className="cta cta-primary" disabled={sending || body.trim().length < 2}>
-            {sending ? 'Posting…' : 'Post comment'}
-          </button>
-        </div>
+      {/* One line until somebody means to write. It is the same field that opens, so the press that opened it is where the typing goes. */}
+      <form className={`comment-form${writing ? ' comment-form-open' : ''}`} onSubmit={submit}>
+        <textarea
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          onFocus={() => setWriting(true)}
+          placeholder="Say something about this app"
+          rows={writing ? 3 : 1}
+          maxLength={2000}
+          aria-label="Your comment"
+          required
+          minLength={2}
+        />
+        {/* A field no person sees or fills in; a form-filling script does. */}
+        <input type="text" name="website" value={website} onChange={(e) => setWebsite(e.target.value)} className="comment-hp" tabIndex={-1} autoComplete="off" aria-hidden="true" />
+        {writing && (
+          <>
+            <div className="comment-form-foot">
+              <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name (optional)" maxLength={40} aria-label="Your name" />
+              <button type="submit" className="cta cta-primary" disabled={sending || body.trim().length < 2}>
+                {sending ? 'Posting…' : 'Post comment'}
+              </button>
+            </div>
+            <span className="comment-form-note">No account needed. Be kind; the site owner can remove what is not.</span>
+          </>
+        )}
         {sendError && <p className="form-error">{sendError}</p>}
       </form>
       {error && <p className="form-error">{error}</p>}
       {loading && items.length === 0 ? (
         <p className="muted">Loading comments…</p>
       ) : items.length === 0 ? (
-        <p className="muted">Nobody has said anything yet. Be the first.</p>
+        <p className="muted">No comments yet.</p>
       ) : (
         <ul className="comment-list">
           {items.map((c) => (

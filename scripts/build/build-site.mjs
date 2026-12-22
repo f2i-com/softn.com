@@ -229,11 +229,12 @@ ErrorDocument 404 /index.html
   RewriteCond %{REQUEST_FILENAME} -f
   RewriteRule (?:(?:^|/)config\.json|\.(?:bak|old|orig|save|sql|(?:sqlite3?|db)(?:-wal|-shm|-journal)?|tar|tar\.gz|tgz|zip))(?:\.(?:br|gz))?$ - [R=404,L,NC]
 
-  # Directory, publish and app pages come through the API so <meta> tags,
+  # Directory, publish, other-formats and app pages come through the API so <meta> tags,
   # JSON-LD and pre-rendered semantic HTML reach browsers, unfurlers and crawlers
   # alike (including clients sending Accept: */* or no Accept header).
   RewriteRule ^apps/?$ api/index.php [QSA,L]
   RewriteRule ^publish/?$ api/index.php [L]
+  RewriteRule ^runtimes/?$ api/index.php [L]
   RewriteRule ^agent/?$ api/index.php [L]
   RewriteRule ^\.well-known/(?:oauth-authorization-server|oauth-protected-resource(?:/api/admin/mcp)?)$ api/index.php [L]
   RewriteRule ^app/[^/]+/?$ api/index.php [L]
@@ -324,13 +325,13 @@ ErrorDocument 404 /index.html
   RewriteRule ^game(?:/.*)?$ game/index.html [END]
 
   # The site's own pages, and only those: the front door, the directory, an
-  # app's page and the publish form, with or without a trailing slash (the
-  # query is not part of the match). Every other path is a 404 — with the
+  # app's page, the publish form and the page of other formats, with or without
+  # a trailing slash (the query is not part of the match). Every other path is a 404 — with the
   # site as its body, per the ErrorDocument above, so the visitor sees the
   # not-found page and the response says not found. Until this rule named
   # the pages, every unknown path was a 200 that only looked like one.
   RewriteCond %{HTTP_ACCEPT} text/html [NC]
-  RewriteRule ^(?:apps|app/[^/]+|publish)?/?$ index.html [END]
+  RewriteRule ^(?:apps|app/[^/]+|publish|runtimes)?/?$ index.html [END]
 
   RewriteRule ^ - [R=404,L]
 </IfModule>
@@ -344,12 +345,12 @@ map $http_accept $softn_html_navigation {
     ~*text/html  1;
 }
 
-# The site's own pages: the front door, the directory, an app's page and the
-# publish form, with or without a trailing slash ($uri carries no query).
+# The site's own pages: the front door, the directory, an app's page, the
+# publish form and the page of other formats, with or without a trailing slash ($uri carries no query).
 # Anything else the site has no page for, and answers 404.
 map $uri $softn_site_page {
-    default                             0;
-    ~^/(?:apps|app/[^/]+|publish)?/?$   1;
+    default                                      0;
+    ~^/(?:apps|app/[^/]+|publish|runtimes)?/?$   1;
 }
 
 # Keep the policies supplied by PHP for the owner and OAuth pages.
@@ -452,8 +453,8 @@ server {
         include fastcgi_params;
     }
 
-    # Directory, publish and app pages come through the API for SEO and View-Source SSR.
-    location ~ ^/(?:apps|publish)/?$ {
+    # Directory, publish, other-formats and app pages come through the API for SEO and View-Source SSR.
+    location ~ ^/(?:apps|publish|runtimes)/?$ {
         fastcgi_pass unix:/run/php/php-fpm.sock;
         fastcgi_param SCRIPT_FILENAME $document_root/api/index.php;
         include fastcgi_params;
@@ -750,7 +751,7 @@ After upload, open each app and refresh a deep link. A request for a nonexistent
 asset such as \`/shared/assets/missing.js\` must return 404, not an HTML page. A
 path the site has no page for, such as \`/nothing-here\`, must answer 404 too —
 with the site's own not-found page as the body; only \`/\`, \`/apps\`,
-\`/app/<slug>\` and \`/publish\` are the site's pages. Some demo networking or AI
+\`/app/<slug>\`, \`/publish\` and \`/runtimes\` are the site's pages. Some demo networking or AI
 features may need their separately configured service or provider, but the
 website and browser apps themselves are static.
 
@@ -958,6 +959,7 @@ async function writeDocumentation() {
       `- [SoftN Agent](${result.origin}/studio/): Code & AI workspace for authoring .softn bundles.`,
       `- [Game Studio](${result.origin}/game/) for modelling and testing 3D .softn games.`,
       `- [Publish](${result.origin}/publish): Publish a .softn bundle to the directory.`,
+      `- [Other formats](${result.origin}/runtimes): Flash, Excel, Access, .NET and Android files running in the browser.`,
       '',
       '## Machine-Readable Indexes',
       `- Docs sitemap: ${result.origin}/sitemap-docs.xml`,
@@ -1040,24 +1042,27 @@ for (const app of [...APPS, PLAY]) {
   });
 }
 
-// The documentation is generated twice: once here, so the card data the
-// site's front door imports (docs/generated/landing.json) is current before
-// the site build, and again below into dist/ once the site's own files are
-// in place. Both runs validate the content, so a broken guide fails the
-// build before anything is uploaded.
-console.log('\n> docs (validate, refresh landing data)');
+// The guides come first: this checks their content before the site, which links to them, is built. They are
+// generated again below, into the finished site.
+console.log('\n> docs (validate)');
 await buildDocs({ outDir: path.join(root, 'docs/dist') });
 
 // The site links to the apps by path, not by localhost port. Its fonts and
 // React are the apps' own, so what it builds goes to the shared folder too.
-run(['run', 'build', '-w', '@softn/site'], {
+const SITE_ENV = {
   VITE_WEB_URL: '/web',
   VITE_BUILDER_URL: '/builder',
   VITE_STUDIO_URL: '/studio',
   VITE_GAME_URL: '/game',
   SOFTN_SHARED_ASSETS: SHARED_ASSETS,
   SOFTN_SHARED_CONTAINER_RUNTIME: SHARED_CONTAINER_RUNTIME,
-});
+};
+run(['run', 'build', '-w', '@softn/site'], SITE_ENV);
+
+// The front page is drawn into index.html, so that it is there before its script is. In the same
+// environment: its links and its pictures' addresses are the ones the build above gave them.
+console.log('\n> front page (draw it into index.html)');
+execFileSync(process.execPath, [path.join(root, 'scripts/build/prerender-home.mjs')], { cwd: root, stdio: 'inherit', env: { ...process.env, ...SITE_ENV } });
 
 if (!outputArg) {
   const state = path.join(outDir, 'data');
@@ -1202,7 +1207,7 @@ function writeDeepLinkFallbacks() {
 
   fs.writeFileSync(
     path.join(outDir, '_redirects'),
-    `${apps.map((a) => `/${a}/*  /${a}/index.html  200`).join('\n')}\n/api/*  /api/index.php  200\n/apps  /index.html  200\n/app/:slug  /index.html  200\n/publish  /index.html  200\n/*  /index.html  404\n`,
+    `${apps.map((a) => `/${a}/*  /${a}/index.html  200`).join('\n')}\n/api/*  /api/index.php  200\n/apps  /index.html  200\n/app/:slug  /index.html  200\n/publish  /index.html  200\n/runtimes  /index.html  200\n/*  /index.html  404\n`,
   );
 
   // GitHub Pages hands this file the original URL, so it forwards the path to

@@ -59,11 +59,10 @@ test('the integrated gateway keeps guide navigation on its own origin', async (t
     VITE_GAME_URL: '/game', VITE_STUDIO_URL: '/studio', VITE_WEB_URL: '/web', VITE_BUILDER_URL: '/builder',
   });
   const { body } = await request('/docs/getting-started/');
-  // Game Studio has a direct guide action. Its workspace lives inside Builder.
   assert.match(body, /href="\/game\/"[^>]*>Open Game Studio<\/a>/);
-  assert.equal(body.split('href="/game/"').length - 1, 1);
-  for (const path of ['/studio/', '/web/', '/builder/']) {
-    assert.equal(body.split('href="' + path + '"').length - 1, 2);
+  // Each is in the bar, in the menu a phone has in its place, and in the guide.
+  for (const path of ['/studio/', '/web/', '/builder/', '/game/']) {
+    assert.equal(body.split('href="' + path + '"').length - 1, 3, path);
   }
 });
 

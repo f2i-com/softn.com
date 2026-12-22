@@ -151,8 +151,8 @@ describe('a batch stopped part way', () => {
     await act(async () => finishers[0](published('one')));
     await settle();
     expect(publish).toHaveBeenCalledTimes(1);
-    expect(statuses()).toEqual(['live', 'not published', 'not published']);
-    expect(container.querySelector('h1')?.textContent).toBe('1 app is live.');
+    expect(statuses()).toEqual(['published', 'not published', 'not published']);
+    expect(container.querySelector('h1')?.textContent).toBe('1 app is published.');
     const rows = [...container.querySelectorAll('.batch-item')];
     expect(rows[0].textContent).toContain('/app/one');
     expect(rows[0].textContent).toContain(published('one').editKey);
@@ -175,7 +175,7 @@ describe('a batch stopped part way', () => {
     await act(async () => finishers[2](published('three')));
     await settle();
     expect(publish).toHaveBeenCalledTimes(3);
-    expect(statuses()).toEqual(['live', 'live', 'live']);
+    expect(statuses()).toEqual(['published', 'published', 'published']);
   });
 
   it('does not let a drop on the page replace the rows a publish is reporting into', async () => {
@@ -188,7 +188,7 @@ describe('a batch stopped part way', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/not taken/);
     await act(async () => finishers[0](published('one')));
     await settle();
-    expect(statuses()).toEqual(['live', 'publishing…', 'ready']);
+    expect(statuses()).toEqual(['published', 'publishing…', 'ready']);
   });
 });
 
@@ -231,6 +231,7 @@ describe('the category a bundle asks for', () => {
   // The subcategory went in on its own: filed under Tools, with Games' "arcade" sent beside it and nothing on screen to say so.
   it('is left alone, subcategory and all, when the visitor chose another', async () => {
     mount();
+    act(() => (button('Fill in by hand') as HTMLButtonElement).click());
     choose(category(), 'tools');
     pick([bundleFile('Snake', { category: 'games', subcategory: 'arcade' })]);
     await settle();
@@ -300,18 +301,19 @@ describe('Publish another', () => {
     await settle();
     expect(publish).toHaveBeenCalledTimes(1);
     expect((publish.mock.calls[0][0] as PublishFields).parent).toBe('parent');
-    expect(container.querySelector('h1')?.textContent).toBe('alpha is live.');
+    expect(container.querySelector('h1')?.textContent).toBe('alpha is published.');
     // The category is named, not given by its id.
     expect(container.querySelector('.band-sub')?.textContent).toContain('under Games,');
 
     await act(async () => (button('Publish another') as HTMLAnchorElement).click());
     await settle();
     expect(window.location.pathname + window.location.search).toBe('/publish');
-    expect(container.querySelector('h1')?.textContent).toBe('Put an app in the directory');
+    expect(container.querySelector('h1')?.textContent).toBe('Publish an app');
+    expect(container.querySelector('.dropzone')?.textContent).toContain('Drop your .softn file here');
+    act(() => (button('Fill in by hand') as HTMLButtonElement).click());
     expect(nameField().value).toBe('');
     expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('');
     expect(container.querySelector<HTMLSelectElement>('form.publish-form select')?.value).toBe('');
-    expect(container.querySelector('.dropzone')?.textContent).toContain('Drop .softn files here');
     expect(container.textContent).not.toContain('Remix of');
     expect(submit().disabled).toBe(true);
     expect(publish).toHaveBeenCalledTimes(1);

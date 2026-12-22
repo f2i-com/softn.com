@@ -60,6 +60,11 @@ describe('Comments', () => {
     await settle();
     expect(container.querySelectorAll('.comments li, .comment').length).toBeGreaterThan(0);
     const textarea = container.querySelector('textarea')!;
+    // One line until somebody means to write; the same field opens, so focus is where the typing goes.
+    expect(container.querySelector('[aria-label="Your name"]')).toBeNull();
+    act(() => textarea.focus());
+    expect(container.querySelector('[aria-label="Your name"]')).not.toBeNull();
+    expect(document.activeElement).toBe(textarea);
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
     act(() => {
       setter.call(textarea, 'a new one');

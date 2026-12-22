@@ -164,10 +164,11 @@ final class Pages
         $slice = $page <= $totalPages && is_array($listed['apps'] ?? null) ? $listed['apps'] : [];
         $rows = $allVisible;
 
+        $categoryNames = self::categoryNames();
         $labelParts = [];
         if ($category !== '') $labelParts[] = ucfirst($category);
         if ($subcategory !== '') $labelParts[] = ucfirst(str_replace('-', ' ', $subcategory));
-        $headingLabel = $labelParts !== [] ? implode(' · ', $labelParts) . ' Apps' : 'SoftN Apps Directory';
+        $headingLabel = $category === '' ? 'Apps' : implode(' · ', array_replace($labelParts, [$categoryNames[$category] ?? $labelParts[0]]));
         $title = ($labelParts !== [] ? implode(' — ', $labelParts) . ' Apps' : 'Apps Directory')
             . ($page > 1 ? " (Page $page)" : '') . ' — SoftN';
         $desc = $category !== ''
@@ -283,7 +284,7 @@ final class Pages
         if ($catCounts !== []) {
             $catLinks = ['<a href="/apps">All (' . count($rows) . ')</a>'];
             foreach (array_slice($catCounts, 0, 16, true) as $catId => $cnt) {
-                $catLinks[] = '<a href="/apps?category=' . $e(rawurlencode($catId)) . '">' . $e($catId) . ' (' . $cnt . ')</a>';
+                $catLinks[] = '<a href="/apps?category=' . $e(rawurlencode((string) $catId)) . '">' . $e($categoryNames[$catId] ?? (string) $catId) . ' (' . $cnt . ')</a>';
             }
             $lines[] = '          <nav aria-label="Categories">' . implode(' · ', $catLinks) . '</nav>';
         }
@@ -298,7 +299,7 @@ final class Pages
             $lines[] = '          <article>';
             $lines[] = '            <h2><a href="' . $e("/app/$slug") . '">' . $e($rName) . '</a></h2>';
             if ($rDesc !== '') $lines[] = '            <p>' . $e($rDesc) . '</p>';
-            $meta = $rCat !== '' ? $e($rCat) . ' · ' : '';
+            $meta = $rCat !== '' ? $e($categoryNames[strtolower($rCat)] ?? $rCat) . ' · ' : '';
             $lines[] = '            <p>' . $meta . '<a href="' . $e("/play/$slug") . '">Play ' . $e($rName) . '</a></p>';
             $lines[] = '          </article>';
         }
@@ -321,17 +322,65 @@ final class Pages
      */
     public static function publishPage(): Response
     {
+        $isParameterizedPublish = (is_string($_GET['remix'] ?? null) && trim($_GET['remix']) !== '')
+            || (is_string($_GET['update'] ?? null) && trim($_GET['update']) !== '');
+        $desc = 'Publish a .softn file to the SoftN directory. No account needed: you get an edit key with it, for changing the app later.';
+        return self::sitePage(
+            'publish',
+            'Publish an app — SoftN',
+            $desc,
+            'Publish an app on SoftN',
+            [
+                '        <h1>Publish an app</h1>',
+                '        <p>' . $desc . '</p>',
+                '        <p>No file yet? Make one in <a href="/studio/">Agent</a>, <a href="/builder/">Builder</a> or <a href="/game/">Game Studio</a>.</p>',
+                '        <nav><a href="/apps">Browse apps</a> · <a href="/docs/publishing/">How publishing works</a></nav>',
+            ],
+            !$isParameterizedPublish
+        );
+    }
+
+    /**
+     * Server-rendered page of other formats (`/runtimes`): what the demos on it are, for a
+     * reader that does not run them.
+     */
+    public static function runtimesPage(): Response
+    {
+        return self::sitePage(
+            'runtimes',
+            'Open Flash, Excel, Access, .NET and Android files — SoftN',
+            'Play old Flash games, change an Excel sheet, open an Access database, and run small Windows and Android apps in your browser. Nothing to install.',
+            'Files from other systems running in SoftN',
+            [
+                '        <h1>Open older and other formats</h1>',
+                '        <p>Flash games, Excel sheets, Access databases, and Windows and Android apps, running in your browser in the same sandbox as every other app. Nothing to install.</p>',
+                '        <h2>Old Flash games run again</h2>',
+                '        <p>Four .swf files: two games, a clock and an animation.</p>',
+                '        <h2>Open Excel and Access files</h2>',
+                '        <p>An invoice in an Excel sheet, a customer list in an Access database, and a sales dashboard.</p>',
+                '        <h2>Run Windows and Android apps</h2>',
+                '        <p>Small programs, opened from the .exe and .apk files they were built as. iPhone apps are an early experiment.</p>',
+                '        <p>These add-ons are free for personal use and learning. Commercial use and public hosting need <a href="/docs/web-containers/#section-runtime-extensions">a licence</a>.</p>',
+                '        <nav><a href="/apps">Browse apps</a> · <a href="/docs/">Guides</a></nav>',
+            ]
+        );
+    }
+
+    /**
+     * One of the site's own pages, whose words do not come from the catalogue: index.html with this page's head,
+     * and its text where the front page's was.
+     *
+     * @param list<string> $lines The page's markup, already HTML.
+     */
+    private static function sitePage(string $name, string $title, string $desc, string $imageAlt, array $lines, bool $indexed = true): Response
+    {
         $index = dirname(__DIR__, 2) . '/index.html';
         if (!is_file($index)) return Response::html('<!doctype html><title>SoftN</title><p>The site is not built.</p>', 500);
         $html = self::stripStaticHomeHead((string) file_get_contents($index));
         $e = fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $origin = self::origin();
-        $isParameterizedPublish = (is_string($_GET['remix'] ?? null) && trim($_GET['remix']) !== '')
-            || (is_string($_GET['update'] ?? null) && trim($_GET['update']) !== '');
-        $title = 'Publish a SoftN App — SoftN';
-        $desc = 'Publish a .softn app bundle to the SoftN directory. No account required: publishing returns an edit key for updates.';
-        $url = ($origin === null || $isParameterizedPublish) ? null : "$origin/publish";
-        $robots = $isParameterizedPublish ? 'noindex,follow' : 'index,follow';
+        $url = ($origin === null || !$indexed) ? null : "$origin/$name";
+        $robots = $indexed ? 'index,follow' : 'noindex,follow';
 
         $ogImg = $origin !== null ? "$origin/og.png" : null;
         $html = self::replaceOnce('#<title>.*?</title>#s', fn() => '<title>' . $e($title) . '</title>', $html);
@@ -355,18 +404,11 @@ final class Pages
         $extraHead = '<meta name="robots" content="' . $e($robots) . '" />' . "\n"
             . '    <meta name="twitter:title" content="' . $e($title) . '" />' . "\n"
             . '    <meta name="twitter:description" content="' . $e($desc) . '" />' . "\n"
-            . ($ogImg !== null ? '    <meta name="twitter:image" content="' . $e($ogImg) . '" />' . "\n" . '    <meta name="twitter:image:alt" content="Publish a SoftN app" />' . "\n" : '')
+            . ($ogImg !== null ? '    <meta name="twitter:image" content="' . $e($ogImg) . '" />' . "\n" . '    <meta name="twitter:image:alt" content="' . $e($imageAlt) . '" />' . "\n" : '')
             . '  </head>';
         $html = str_replace('</head>', $extraHead, $html);
 
-        $body = implode("\n", [
-            '      <main id="boot" data-softn-ssr="publish">',
-            '        <h1>Publish a SoftN App</h1>',
-            '        <p>' . $e($desc) . '</p>',
-            '        <nav><a href="/apps">Browse Apps Directory</a> · <a href="/docs/">Read Documentation</a></nav>',
-            '      </main>',
-        ]);
-        $html = self::injectRootSsr($html, $body);
+        $html = self::injectRootSsr($html, implode("\n", ['      <main id="boot" data-softn-ssr="' . $name . '">', ...$lines, '      </main>']));
         return self::conditionalResponse($html, 'text/html; charset=utf-8', 'no-cache');
     }
 
@@ -632,7 +674,7 @@ final class Pages
     }
 
     /**
-     * Dynamic XML sitemap covering the site root, directory, publish page and
+     * Dynamic XML sitemap covering the site root, directory, publish page, page of other formats and
      * every public app's `/app/<slug>` share page.
      */
     public static function sitemap(): Response
@@ -651,7 +693,8 @@ final class Pages
 
         // Compute a lightweight fingerprint over the visible catalogue so warm sitemap requests
         // serve directly from disk cache (~1 ms) without touching per-app bundles.
-        $fpParts = [$origin, 'v' . Prerender::VERSION, (string) count($rows)];
+        // 'pages2': the site's own pages the list below begins with; a copy kept from before one was added is not reused.
+        $fpParts = [$origin, 'pages2', 'v' . Prerender::VERSION, (string) count($rows)];
         foreach (array_slice($rows, 0, 49900) as $r) {
             $fpParts[] = ((string) ($r['slug'] ?? '')) . ':' . ((int) ($r['updated_at'] ?? 0)) . ':' . ((string) ($r['category'] ?? '')) . '/' . ((string) ($r['subcategory'] ?? ''));
         }
@@ -687,6 +730,7 @@ final class Pages
             ['loc' => "$origin/", 'lastmod' => null, 'image' => null, 'title' => null],
             ['loc' => "$origin/apps", 'lastmod' => null, 'image' => null, 'title' => null],
             ['loc' => "$origin/publish", 'lastmod' => null, 'image' => null, 'title' => null],
+            ['loc' => "$origin/runtimes", 'lastmod' => null, 'image' => null, 'title' => null],
         ];
         $seenCats = [];
         $seenSubs = [];
@@ -1223,6 +1267,8 @@ final class Pages
     {
         $html = preg_replace('#<script\s+type="application/ld\+json"\s+id="softn-ld-json"[^>]*>[\s\S]*?</script>\s*#i', '', $html) ?? $html;
         $html = preg_replace('#<meta\s+name="(?:twitter:(?:title|description|image|image:alt)|robots)"[^>]*>\s*#i', '', $html) ?? $html;
+        // What only the front page asks for ahead of its script (scripts/build/prerender-home.mjs).
+        $html = preg_replace('#<link\s[^>]*data-softn-home[^>]*>\s*#i', '', $html) ?? $html;
         return $html;
     }
 
@@ -1244,6 +1290,32 @@ final class Pages
         );
     }
 
+    /** @return array<string, string> The categories' names, by id. */
+    private static function categoryNames(): array
+    {
+        return array_column(Categories::all(), 'name', 'id');
+    }
+
+    /**
+     * The first half of the line over Play (trustLine in apps/softn-site/src/lib/trust.ts): where the app runs, and
+     * that it asks for nothing when that is so. What it does ask for has its words in the browser's copy only: a second
+     * list of them here would come to say something else.
+     *
+     * @param array<string, mixed> $card
+     */
+    private static function whereItRuns(array $card): string
+    {
+        if ($card['external'] !== null) return 'Plays on ' . $card['external']['host'] . ', in a new tab. That site runs it, not SoftN.';
+        $own = is_string($card['hosting']['backendUrl']) ? (string) parse_url($card['hosting']['backendUrl'], PHP_URL_HOST) : '';
+        $where = match (true) {
+            empty($card['hosting']['serverHosted']) => 'Runs in a sandbox on your device.',
+            $own !== '' => "Part of it runs on $own, a server its publisher chose.",
+            $card['hosting']['mode'] === 'hybrid' => 'Runs partly on a SoftN server, or all on your device.',
+            default => 'Part of it runs on a SoftN server, where its data is kept.',
+        };
+        return $card['capabilities'] === [] ? "$where Asks for no permissions." : $where;
+    }
+
     /**
      * Semantic View-Source SSR HTML for `/app/<slug>`.
      *
@@ -1253,33 +1325,35 @@ final class Pages
     private static function renderAppBody(string $slug, array $row, ?array $ver, string $desc, ?string $playUrl, string $previewHtml): string
     {
         $e = fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $name = (string) $row['name'];
-        $author = trim((string) ($row['author'] ?? ''));
-        $category = trim((string) ($row['category'] ?? ''));
-        $tags = json_decode((string) ($row['tags'] ?? '[]'), true);
-        $metaParts = [];
-        if ($author !== '') $metaParts[] = 'By ' . $e($author);
-        if ($category !== '') $metaParts[] = 'Category: ' . $e($category);
-        if (is_array($ver) && !empty($ver['version'])) $metaParts[] = 'v' . $e((string) $ver['version']);
-        $playHref = $playUrl ?? "/play/$slug";
+        $link = fn(string $href, string $text): string => '<a href="' . $e($href) . '">' . $e($text) . '</a>';
+        $card = Apps::card($row);
+        $name = $card['name'];
+        $author = trim($card['author']);
+        $category = trim($card['category']);
+        // The order of the page the browser draws: what it is and who made it, what it can reach, Play, and then what it does.
+        $crumbs = [$link('/apps', 'Apps')];
+        if ($category !== '') $crumbs[] = $link('/apps?category=' . rawurlencode($category), self::categoryNames()[$category] ?? ucfirst($category));
+        $byline = [];
+        if ($author !== '') $byline[] = 'By ' . $link('/apps?author=' . rawurlencode($author), $author);
+        if ($card['parent'] !== null) $byline[] = 'Remix of ' . $link('/app/' . $card['parent']['slug'], $card['parent']['name']);
         $lines = [
             '      <main id="boot" data-softn-ssr="app">',
+            '        <nav aria-label="Breadcrumb">' . implode(' › ', $crumbs) . '</nav>',
             '        <header>',
             '          <h1>' . $e($name) . '</h1>',
-            '          <p>' . $e($desc) . '</p>',
         ];
-        if ($metaParts !== []) {
-            $lines[] = '          <p>' . implode(' · ', $metaParts) . '</p>';
-        }
-        if (is_array($tags) && $tags !== []) {
-            $tagHtml = [];
-            foreach ($tags as $t) {
-                if (is_string($t) && $t !== '') $tagHtml[] = '<li>' . $e($t) . '</li>';
-            }
-            if ($tagHtml !== []) $lines[] = '          <ul>' . implode('', $tagHtml) . '</ul>';
-        }
-        $lines[] = '          <nav><a href="' . $e($playHref) . '">Open ' . $e($name) . '</a> · <a href="/apps">Browse SoftN directory</a></nav>';
+        if ($byline !== []) $lines[] = '          <p>' . implode(' · ', $byline) . '</p>';
+        $lines[] = '          <p>' . $e(self::whereItRuns($card)) . '</p>';
+        $lines[] = '          <p>' . $link($playUrl ?? "/play/$slug", 'Play ' . $name) . '</p>';
         $lines[] = '        </header>';
+        $lines[] = '        <section>';
+        $lines[] = '          <h2>About</h2>';
+        $lines[] = '          <p>' . $e($desc) . '</p>';
+        $tags = array_filter($card['tags'], static fn($t): bool => is_string($t) && $t !== '');
+        if ($tags !== []) {
+            $lines[] = '          <ul>' . implode('', array_map(static fn(string $t): string => '<li>' . $link('/apps?tag=' . rawurlencode($t), $t) . '</li>', $tags)) . '</ul>';
+        }
+        $lines[] = '        </section>';
         if ($previewHtml !== '') {
             $indented = implode("\n", array_map(static fn(string $l): string => '          ' . $l, explode("\n", $previewHtml)));
             $lines[] = '        <section data-softn-preview="rendered" aria-label="Rendered application preview">';

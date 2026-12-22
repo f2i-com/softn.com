@@ -26,7 +26,9 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const css = readFileSync(resolve(__dirname, '../src/styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const sheets = ['styles.css', 'pages/directory.css', 'pages/app-detail.css', 'pages/publish.css'];
+
+const css = sheets.map((name) => readFileSync(resolve(__dirname, '../src', name), 'utf8')).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
 
 /** Every `selector { declarations }` in the sheet, media rules flattened, with the media query it sits in. */
 function rules(): Array<{ selectors: string[]; body: string; media: string }> {
@@ -64,7 +66,7 @@ describe('a long word in text the site did not write', () => {
       expect(declares(page, /overflow-wrap:\s*anywhere/), page).toBe(true);
     }
     // The home page shows the same cards, shelf and category pills.
-    for (const box of ['.app-card', '.featured-card', '.pill']) {
+    for (const box of ['.app-card', '.featured', '.pill']) {
       expect(declares(box, /overflow-wrap:\s*anywhere/), box).toBe(true);
     }
   });

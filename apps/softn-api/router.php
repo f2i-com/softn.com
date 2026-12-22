@@ -46,10 +46,10 @@ if (str_contains($path, ':')) {
     return true;
 }
 
-// /apps, /publish, /app/<slug>, /sitemap-apps.xml and /play/<slug>[/<subpath>]
+// /apps, /publish, /runtimes, /app/<slug>, /sitemap-apps.xml and /play/<slug>[/<subpath>]
 // are rendered by the API with full per-page SEO metadata and View-Source SSR HTML
 // — unless /play/<name> names a real file in the shell's directory (/play/GLTFLoader-….js).
-if (preg_match('#^/api(/|$)#', $path) || preg_match('#^/(?:apps|publish|agent)/?$#', $path)
+if (preg_match('#^/api(/|$)#', $path) || preg_match('#^/(?:apps|publish|runtimes|agent)/?$#', $path)
     || preg_match('#^/\.well-known/(?:oauth-authorization-server|oauth-protected-resource(?:/api/admin/mcp)?)$#D', $path)
     || preg_match('#^/app/[^/]+/?$#', $path)
     || $path === '/sitemap-apps.xml'
@@ -194,13 +194,13 @@ if (preg_match('#\.[a-z0-9]+$#i', $path)) {
     echo 'Not found';
     return true;
 }
-// The site's own pages — the front door, the directory, an app's page and
-// the publish form, a trailing slash allowed — are the single-page app at
+// The site's own pages — the front door, the directory, an app's page, the
+// publish form and the page of other formats, a trailing slash allowed — are the single-page app at
 // 200. Any other path is a 404 with the site as its body, so the visitor
 // sees its not-found page and the response says not found: the same
 // arrangement as the deployed .htaccess (ErrorDocument 404 /index.html)
 // and nginx config (error_page 404 /index.html).
-if (!preg_match('#^/(?:apps|app/[^/]+|publish)?/?$#', $path)) {
+if (!preg_match('#^/(?:apps|app/[^/]+|publish|runtimes)?/?$#', $path)) {
     http_response_code(404);
 }
 header('Content-Type: text/html; charset=utf-8');

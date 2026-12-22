@@ -303,7 +303,8 @@ describe('the publish page', () => {
     pick([b]);
     await settle();
     expect(container.querySelector('.dropzone')?.textContent).toContain('beta.softn');
-    expect(submitButton().disabled).toBe(true);
+    // Nothing to publish yet, and no form that says there is.
+    expect(submitButton()).toBeUndefined();
 
     await act(() => reads.finish(b));
     await settle();
@@ -338,7 +339,7 @@ describe('the publish page', () => {
     const files = [bundleFile('One'), new File([strToU8('not a zip', true) as BlobPart], 'two.softn'), bundleFile('Three')];
     pick(files);
     await settle();
-    expect(container.textContent).toContain('Reading 3 bundles');
+    expect(container.textContent).toContain('Reading 3 files');
     for (const f of files) {
       await act(() => reads.finish(f));
     }
@@ -374,7 +375,7 @@ describe('the publish page', () => {
     expect(nameField().value).toBe('Chosen');
   });
 
-  it.each([true, false])('fills the listing picture from the tool that handed the app over, when it is a picture: %s', async (real) => {
+  it.each([true, false])('takes the listing picture from the tool that handed the app over as it came, when it is a picture: %s', async (real) => {
     const createObjectURL = vi.fn(() => 'blob:cover');
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL: () => {} }));
     const hand = async (picture?: Uint8Array) => {
@@ -389,10 +390,9 @@ describe('the publish page', () => {
     const webp = strToU8('RIFF\0\0\0\0WEBPVP8 \0\0\0\0\0\0\0\x9d\x01\x2a\x00\x05\x20\x03', true);
     await hand(real ? webp : strToU8('<!doctype html><title>Not a picture</title>', true));
     expect(nameField().value).toBe('Handed');
-    expect(fitImage).toHaveBeenCalledTimes(real ? 1 : 0);
-    if (!real) return expect(container.querySelector('.publish-preview-thumb img')).toBeNull();
-    expect(fitImage.mock.calls[0][0].type).toBe('image/webp');
-    expect(container.querySelector('.publish-preview-thumb img')?.getAttribute('src')).toBe('blob:cover');
+    // It is as the directory takes them already (its kind and its size are looked at), so nothing draws it again.
+    expect(fitImage).not.toHaveBeenCalled();
+    expect(container.querySelector('.publish-preview img')?.getAttribute('src')).toBe(real ? 'blob:cover' : undefined);
   });
 
   // The batch view's per-row retry. The controller had retry() from the
@@ -468,7 +468,7 @@ describe('the publish page', () => {
     await settle();
     await act(() => reads.finish(files[1]));
     await settle();
-    expect(container.textContent).toContain('Reading 2 bundles');
+    expect(container.textContent).toContain('Reading 2 files');
     expect(container.querySelector('.batch-list')).toBeNull();
     expect(container.textContent).not.toContain('Two');
 

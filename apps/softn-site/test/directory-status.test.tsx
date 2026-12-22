@@ -102,20 +102,9 @@ describe('the front page with the categories request failed', () => {
     expect(container.textContent).toContain('Snake');
     const plays = [...container.querySelectorAll('#directory a[aria-label^="Play "]')];
     expect(plays.length).toBe(2);
-    // The failure is a notice about categories, with a retry — not "the directory is not answering".
-    expect(container.textContent).toContain('Categories could not be loaded');
+    // Without the categories the cards only go without their labels: there is nothing here to press for them.
+    expect(container.textContent).not.toContain('Categories could not be loaded');
     expect(container.textContent).not.toContain('The directory is not answering');
-  });
-
-  it('offers to retry the categories in place', async () => {
-    listApps.mockImplementation(async () => page([card('notes')]));
-    const onRetryCategories = vi.fn();
-    mount({ categoriesError: 'boom', onRetryCategories });
-    await settle();
-    const retry = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Retry' && b.closest('[role="status"]')?.textContent?.includes('Categories'));
-    expect(retry).toBeDefined();
-    act(() => retry!.click());
-    expect(onRetryCategories).toHaveBeenCalledTimes(1);
   });
 });
 

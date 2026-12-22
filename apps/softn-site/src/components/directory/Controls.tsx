@@ -1,6 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { CapabilityFilter, Category, HostingFilter } from '../../lib/api';
-import { navigate } from '../../lib/router';
 
 export const SORTS: Array<{ id: string; name: string }> = [
   { id: 'trending', name: 'Trending' },
@@ -11,18 +10,31 @@ export const SORTS: Array<{ id: string; name: string }> = [
   { id: 'name', name: 'A to Z' },
 ];
 
-export const CAP_FILTERS: Array<{ id: CapabilityFilter; name: string; hint: string }> = [
-  { id: 'nonet', name: 'No general network', hint: 'Makes no network requests of its own; server storage, sync and AI are declared separately' },
-  { id: 'none', name: 'No capabilities', hint: 'Asks for nothing beyond the sandbox' },
-  { id: 'storage', name: 'Server storage', hint: 'Keeps records on this site — scoreboards, shared notes' },
-  { id: 'worker', name: 'Off-main-thread', hint: 'Runs its script in a worker' },
+/**
+ * What a list can be narrowed to. Every one works from an address; the ones
+ * marked `offered` have a button on the page. The others answer a developer's
+ * question, and are named here so that a shared address still says what it did.
+ */
+export interface FilterOption<Id extends string> {
+  id: Id;
+  name: string;
+  hint: string;
+  offered?: boolean;
+}
+
+export const CAP_FILTERS: Array<FilterOption<CapabilityFilter>> = [
+  { id: 'none', name: 'Asks for no permissions', hint: 'Asks for nothing beyond its own sandbox', offered: true },
+  // Not "never uses the internet": storage on this site, sync and AI models are asked for by their own names.
+  { id: 'nonet', name: 'Does not ask for the internet', hint: 'Does not ask to contact other websites. Shared storage, sync and AI are asked for separately', offered: true },
+  { id: 'storage', name: 'Shares scores or notes', hint: 'Keeps records on this site, which others who use the app may see', offered: true },
+  { id: 'worker', name: 'Runs its script in the background', hint: 'Runs its script in a worker, off the main thread' },
 ];
 
-export const HOSTING_FILTERS: Array<{ id: HostingFilter; name: string; hint: string }> = [
-  { id: 'browser', name: 'Runs in browser', hint: 'Downloads the .softn file and runs completely inside your browser sandbox' },
-  { id: 'server', name: 'Hosted on SoftN', hint: 'Multi-user backend hosted on SoftN inside ZIPP safe-sandbox' },
-  { id: 'hybrid', name: 'Hosted + Local', hint: 'Runs hosted on SoftN or locally in your browser sandbox' },
-  { id: 'backend', name: 'Includes backend', hint: 'Full-stack bundle with an embedded PHP, JS/TS, Rust, or Python backend' },
+export const HOSTING_FILTERS: Array<FilterOption<HostingFilter>> = [
+  { id: 'browser', name: 'Runs on your device', hint: 'The .softn file is downloaded and runs in your browser', offered: true },
+  { id: 'server', name: 'Has its own server', hint: 'Part of the app runs on a SoftN server, and its data can be shared between people', offered: true },
+  { id: 'hybrid', name: 'Runs on a server or your device', hint: 'You choose where the app runs' },
+  { id: 'backend', name: 'Includes a backend', hint: 'The .softn file holds a PHP, JavaScript, TypeScript, Rust or Python backend' },
 ];
 
 /**
@@ -43,30 +55,52 @@ export function CategoriesNotice({ error, onRetry, what }: { error: string | nul
   );
 }
 
-/** The search box. Submitting goes to the directory with the words. */
-export function SearchBox({
-  initial = '',
-  autoFocus = false,
-  onSearch,
-  placeholder = 'Search apps',
-}: {
-  initial?: string;
-  autoFocus?: boolean;
-  onSearch?: (q: string) => void;
-  placeholder?: string;
-}): React.ReactElement {
+/** How long typing has to rest before the list is asked for. */
+export const SEARCH_DELAY = 250;
+
+/**
+ * The search box. The list follows the typing once it rests; Enter asks at
+ * once. `initial` is the search the address holds.
+ */
+export function SearchBox({ initial = '', onSearch, placeholder = 'Search apps' }: { initial?: string; onSearch: (q: string) => void; placeholder?: string }): React.ReactElement {
   const input = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState(initial);
-  useEffect(() => setValue(initial), [initial]);
+  // The words this box last gave the address. When the address comes back with
+  // them, more may have been typed since, and that stays; any other change of
+  // address (Back, a filter removed) is what the box has to show.
+  const sent = useRef(initial);
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  // A filter pressed while a search waits belongs in that search's address.
+  const latest = useRef(onSearch);
+  latest.current = onSearch;
+  useEffect(() => {
+    if (initial === sent.current) return;
+    sent.current = initial;
+    clearTimeout(timer.current);
+    setValue(initial);
+  }, [initial]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const send = (text: string) => {
+    clearTimeout(timer.current);
+    const q = text.trim();
+    if (q === sent.current) return;
+    sent.current = q;
+    latest.current(q);
+  };
+  const sendSoon = (text: string) => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => send(text), SEARCH_DELAY);
+  };
   return (
     <form
       className="search"
       role="search"
       onSubmit={(e) => {
         e.preventDefault();
-        const q = value.trim();
-        if (onSearch) onSearch(q);
-        else navigate(q ? `/apps?q=${encodeURIComponent(q)}` : '/apps');
+        send(value);
+        // On a phone the keyboard covers the list that was asked for.
+        if (window.matchMedia?.('(pointer: coarse)').matches) input.current?.blur();
       }}
     >
       <svg className="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
@@ -77,20 +111,21 @@ export function SearchBox({
         ref={input}
         type="search"
         value={value}
-        onChange={(e) => setValue(e.target.value)}
+        onChange={(e) => {
+          setValue(e.target.value);
+          // Half a word in an input method is not a search yet.
+          if (!(e.nativeEvent as InputEvent).isComposing) sendSoon(e.target.value);
+        }}
+        onCompositionEnd={(e) => sendSoon(e.currentTarget.value)}
         placeholder={placeholder}
         aria-label="Search apps"
-        autoFocus={autoFocus}
         autoComplete="off"
         enterKeyHint="search"
       />
       {(value || initial) && (
         <button type="button" className="search-clear" aria-label="Clear search" onClick={() => {
           setValue('');
-          if (initial) {
-            if (onSearch) onSearch('');
-            else navigate('/apps');
-          }
+          send('');
           input.current?.focus();
         }}>
           <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
@@ -98,9 +133,6 @@ export function SearchBox({
           </svg>
         </button>
       )}
-      <button type="submit" className="search-go">
-        Search
-      </button>
     </form>
   );
 }
@@ -121,6 +153,17 @@ export function CategoryChips({
   limit?: number;
   collapseEmpty?: boolean;
 }): React.ReactElement {
+  const row = useRef<HTMLDivElement>(null);
+  // A phone draws the row on one line and scrolls it. The chosen category is
+  // brought into view, by the row alone: the page stays where it is.
+  useLayoutEffect(() => {
+    const pills = row.current;
+    const on = pills?.querySelector('.pill.on');
+    if (!pills || !on || pills.scrollWidth <= pills.clientWidth) return;
+    const outer = pills.getBoundingClientRect();
+    const inner = on.getBoundingClientRect();
+    pills.scrollLeft += inner.left - outer.left - (outer.width - inner.width) / 2;
+  }, [selected, categories.length]);
   const [showEmpty, setShowEmpty] = useState(false);
   const allShown = limit ? categories.filter((c) => !c.suggested || c.apps > 0).slice(0, limit) : categories;
   const populated = collapseEmpty ? allShown.filter((c) => c.apps > 0 || c.id === selected) : allShown;
@@ -147,12 +190,12 @@ export function CategoryChips({
     </a>
   );
   return (
-    <div className="pills">
+    <div className="pills" ref={row}>
       {pill('all', 'All')}
       {shown.map((c) =>
         pill(
           c.id,
-          `${c.emoji ? `${c.emoji} ` : ''}${c.name}${c.apps ? ` · ${c.apps}` : ''}`,
+          `${c.name}${c.apps ? ` · ${c.apps}` : ''}`,
           [c.suggested ? 'pill-suggested' : '', c.apps === 0 ? 'pill-empty' : ''].filter(Boolean).join(' ') || undefined,
         ),
       )}
@@ -211,55 +254,68 @@ export function SubcategoryChips({
 
   return (
     <div className="pills pills-sub" role="group" aria-label={`Subcategories in ${parent.name}`}>
-      <span className="pills-sub-label" aria-hidden="true">
-        {parent.emoji} {parent.name}:
-      </span>
       {pill('', `All ${parent.name}${parent.apps ? ` · ${parent.apps}` : ''}`)}
       {shown.map((s) =>
-        pill(s.slug, `${s.emoji ? `${s.emoji} ` : ''}${s.name}${s.apps ? ` · ${s.apps}` : ''}`, s.suggested ? 'pill-suggested' : undefined),
+        pill(s.slug, `${s.name}${s.apps ? ` · ${s.apps}` : ''}`, s.suggested ? 'pill-suggested' : undefined),
       )}
     </div>
   );
 }
 
-/** What an app may reach, as a second row of pills. One at a time; the same pill again clears it. */
-export function CapabilityChips({ selected, onSelect }: { selected: CapabilityFilter | ''; onSelect: (id: CapabilityFilter | '') => void }): React.ReactElement {
+/** One question about an app and its answers. One at a time; the same answer again clears it. */
+function FilterGroup<Id extends string>({
+  label,
+  className,
+  options,
+  selected,
+  onSelect,
+}: {
+  label: string;
+  className: string;
+  options: Array<FilterOption<Id>>;
+  selected: Id | '';
+  onSelect: (id: Id | '') => void;
+}): React.ReactElement {
+  const labelId = useId();
   return (
-    <div className="pills pills-caps" role="group" aria-label="Filter by what the app can reach">
-      <span className="pills-group-label" aria-hidden="true">Sandbox</span>
-      {CAP_FILTERS.map((f) => (
-        <button
-          key={f.id}
-          type="button"
-          className={`pill pill-cap ${selected === f.id ? 'on' : ''}`}
-          title={f.hint}
-          aria-pressed={selected === f.id}
-          onClick={() => onSelect(selected === f.id ? '' : f.id)}
-        >
-          {f.name}
-        </button>
-      ))}
+    <div className="directory-panel-group" role="group" aria-labelledby={labelId}>
+      <span id={labelId} className="directory-panel-label">{label}</span>
+      <div className="pills">
+        {options.filter((f) => f.offered).map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            className={`pill ${className} ${selected === f.id ? 'on' : ''}`}
+            title={f.hint}
+            aria-pressed={selected === f.id}
+            onClick={() => onSelect(selected === f.id ? '' : f.id)}
+          >
+            {f.name}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
 
-/** How the app is hosted — browser sandbox vs SoftN ZIPP safe-sandbox server. */
-export function HostingChips({ selected, onSelect }: { selected: HostingFilter | ''; onSelect: (id: HostingFilter | '') => void }): React.ReactElement {
+/** What the Filters button opens: where an app runs, and what it asks for. */
+export function FilterPanel({
+  id,
+  hosting,
+  cap,
+  onHosting,
+  onCap,
+}: {
+  id: string;
+  hosting: HostingFilter | '';
+  cap: CapabilityFilter | '';
+  onHosting: (id: HostingFilter | '') => void;
+  onCap: (id: CapabilityFilter | '') => void;
+}): React.ReactElement {
   return (
-    <div className="pills pills-caps pills-hosting" role="group" aria-label="Filter by hosting mode">
-      <span className="pills-group-label" aria-hidden="true">Hosting</span>
-      {HOSTING_FILTERS.map((f) => (
-        <button
-          key={f.id}
-          type="button"
-          className={`pill pill-hosting ${selected === f.id ? 'on' : ''}`}
-          title={f.hint}
-          aria-pressed={selected === f.id}
-          onClick={() => onSelect(selected === f.id ? '' : f.id)}
-        >
-          {f.name}
-        </button>
-      ))}
+    <div id={id} className="directory-panel">
+      <FilterGroup label="Where it runs" className="pill-hosting" options={HOSTING_FILTERS} selected={hosting} onSelect={onHosting} />
+      <FilterGroup label="What it asks for" className="pill-cap" options={CAP_FILTERS} selected={cap} onSelect={onCap} />
     </div>
   );
 }

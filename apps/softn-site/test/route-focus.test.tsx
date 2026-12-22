@@ -58,7 +58,8 @@ afterEach(() => {
 describe('focus on navigation', () => {
   it('resolves a cross-page fragment after the destination renders', async () => {
     const frames: FrameRequestCallback[] = [];
-    const scroll = vi.fn();
+    const scroll = vi.fn(() => expect(document.documentElement.dataset.whole, 'laid out before it is measured').toBe(''));
+    delete document.documentElement.dataset.whole;
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
     vi.stubGlobal('cancelAnimationFrame', vi.fn());
     const original = HTMLElement.prototype.scrollIntoView;
@@ -66,6 +67,7 @@ describe('focus on navigation', () => {
     try {
       act(() => navigate('/apps'));
       await settle();
+      expect(document.documentElement.dataset.whole).toBeUndefined();
       act(() => navigate('/#how'));
       await settle();
       act(() => frames.forEach((callback) => callback(0)));
@@ -108,6 +110,7 @@ describe('focus on navigation', () => {
 
     // A filter chip is a navigation to the same path with another query,
     // which refreshes the list; the visitor's focus is not taken from them.
+    act(() => container.querySelector<HTMLButtonElement>('.directory-filter-button')!.click());
     const chip = [...container.querySelectorAll<HTMLButtonElement>('button.pill-cap')][0];
     act(() => chip.focus());
     act(() => chip.click());

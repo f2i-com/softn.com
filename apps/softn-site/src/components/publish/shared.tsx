@@ -1,5 +1,5 @@
 import { fitImage } from '@softn/bundle-format/publish';
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ApiError } from '../../lib/api';
 import type { Inspection } from '../../lib/inspectBundle';
 import { onDroppedBundles, takeDroppedBundles } from '../../lib/dropped';
@@ -56,18 +56,19 @@ export function useDroppedBundles(take: (files: File[]) => void): void {
 /**
  * What the directory will refuse and what will make the listing worse,
  * while the file is still the author's to fix. Errors keep the submit
- * button off; warnings only say so.
+ * button off; warnings only say so. `said` is the problem the drop area
+ * already shows: a report with nothing else in it is not worth a second box.
  */
-export function PrepublishReport({ info, extra = [] }: { info: Inspection | null; extra?: string[] }): React.ReactElement | null {
+export function PrepublishReport({ info, said }: { info: Inspection | null; said?: string }): React.ReactElement | null {
   if (!info) return null;
-  const lines = [...info.report, ...extra.map((text) => ({ level: 'warn' as const, text }))];
-  if (lines.length === 0) return null;
+  const lines = info.report;
+  if (lines.every((line) => line.text === said)) return null;
   const errors = lines.filter((l) => l.level === 'error').length;
   const notes = lines.length - errors;
   return (
     <section className="prepublish" aria-label="Pre-publish report">
       <p className="prepublish-head">
-        {errors > 0 ? `${errors} thing${errors === 1 ? '' : 's'} the directory will refuse` : 'Before you publish'}
+        {errors > 0 ? `${errors} thing${errors === 1 ? '' : 's'} to fix first` : 'Before you publish'}
         {notes > 0 && ` · ${notes} ${notes === 1 ? 'note' : 'notes'}`}
       </p>
       <ul className="prepublish-list">
@@ -108,9 +109,17 @@ export interface ChosenThumbnail {
 /**
  * The screenshot chosen for the card, fitted in this browser. `take` fits a
  * picked file and replaces the one before it; a file that is not a picture
- * is reported through `say` and leaves the selection empty. `clear` lets it go.
+ * is reported through `say` and leaves the selection empty. `keep` has a
+ * picture as it is, for one that is already as the directory takes them.
+ * `clear` lets it go.
  */
-export function useThumbnail(say: (problem: string) => void): { thumb: ChosenThumbnail | null; preparing: boolean; take: (f: File) => Promise<void>; clear: () => void } {
+export function useThumbnail(say: (problem: string) => void): {
+  thumb: ChosenThumbnail | null;
+  preparing: boolean;
+  take: (f: File) => Promise<void>;
+  keep: (picture: Blob) => void;
+  clear: () => void;
+} {
   const [thumb, setThumb] = useState<ChosenThumbnail | null>(null);
   const [preparing, setPreparing] = useState(false);
   const activeUrlRef = useRef<string | null>(null);
@@ -126,6 +135,24 @@ export function useThumbnail(say: (problem: string) => void): { thumb: ChosenThu
       }
     };
   }, []);
+  const clear = useCallback(() => {
+    reqIdRef.current++;
+    setPreparing(false);
+    if (activeUrlRef.current) {
+      URL.revokeObjectURL(activeUrlRef.current);
+      activeUrlRef.current = null;
+    }
+    setThumb(null);
+  }, []);
+  const keep = useCallback(
+    (picture: Blob) => {
+      clear();
+      const url = URL.createObjectURL(picture);
+      activeUrlRef.current = url;
+      setThumb({ blob: picture, url });
+    },
+    [clear],
+  );
   const take = async (f: File) => {
     clear(); // A failed replacement must not silently attach the previous picture.
     const reqId = reqIdRef.current;
@@ -135,19 +162,7 @@ export function useThumbnail(say: (problem: string) => void): { thumb: ChosenThu
     });
     if (mountedRef.current && reqId === reqIdRef.current) setPreparing(false);
     if (!blob || !mountedRef.current || reqId !== reqIdRef.current) return;
-    if (activeUrlRef.current) URL.revokeObjectURL(activeUrlRef.current);
-    const nextUrl = URL.createObjectURL(blob);
-    activeUrlRef.current = nextUrl;
-    setThumb({ blob, url: nextUrl });
+    keep(blob);
   };
-  const clear = () => {
-    reqIdRef.current++;
-    setPreparing(false);
-    if (activeUrlRef.current) {
-      URL.revokeObjectURL(activeUrlRef.current);
-      activeUrlRef.current = null;
-    }
-    setThumb(null);
-  };
-  return { thumb, preparing, take, clear };
+  return { thumb, preparing, take, keep, clear };
 }

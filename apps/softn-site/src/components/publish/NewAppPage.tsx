@@ -1,19 +1,25 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, getApp, getCategories, isPublicServerHostingAllowed, publish, suggestCategory, type AppCard, type Category, type HostingMode, type Published } from '../../lib/api';
+import { flushSync } from 'react-dom';
+import { withRemix } from '@softn/bundle-format/links';
+import { thumbnailMime } from '@softn/bundle-format/thumbnail';
+import { ApiError, getApp, isPublicServerHostingAllowed, publish, type AppCard, type Category, type HostingMode, type Published } from '../../lib/api';
 import { rememberKey, savedKeys, type KeyStoreResult } from '../../lib/keyStore';
 import { copyText } from '../../lib/share';
 import { formatBytes } from '../../lib/format';
-import { BUILDER_HREF, STUDIO_HREF } from '../../lib/appUrls';
+import { BUILDER_HREF, GAME_HREF, STUDIO_HREF } from '../../lib/appUrls';
 import { navigate, type Route } from '../../lib/router';
-import { CategoriesNotice } from '../directory/Controls';
 import type { Inspection } from '../../lib/inspectBundle';
-import { describeHandoffFailure, handoffIdFrom, takeBundleHandoff } from '../../lib/handoff';
+import { describeHandoffFailure, handoffIdFrom, takeBundleHandoff, type HandoffSource } from '../../lib/handoff';
 import { bundleFiles } from '../../lib/dropped';
 import { isSettled, pendingCount, type SelectOptions } from '../../lib/selection';
+import { backendName } from '../../lib/trust';
 import { BundleDrop } from './BundleDrop';
+import { CategoryPicker } from './CategoryPicker';
+import { HostingFields } from './HostingFields';
 import { KeyBackupDownload, KeyKeptNotice, PushWithGit } from './keys';
-import { YourApps } from './YourApps';
-import { thumbnailMime } from '@softn/bundle-format/thumbnail';
+import { ListingPreview } from './ListingPreview';
+import { OtherWays } from './OtherWays';
+import { ChangeWithKey, holdsKeys, YourApps } from './YourApps';
 import { AUTHOR_KEY, PrepublishReport, errorText, singleItem, useDroppedBundles, useSelection, useThumbnail, type CategoriesStatus } from './shared';
 
 const AgentSubmission = lazy(() => import('./AgentSubmission'));
@@ -38,6 +44,15 @@ interface BatchItem {
 
 /** What a row the visitor stopped the batch before says. */
 const STOPPED = 'Not published: the batch was stopped before its turn.';
+
+/** What came with an app sent here from an editor, besides the app. It leaves with it. */
+interface Handed {
+  from: HandoffSource;
+  picture?: Uint8Array;
+  remixOf?: string;
+}
+
+const EDITORS: Partial<Record<HandoffSource, string>> = { studio: 'Agent', builder: 'Builder', game: 'Game Studio' };
 
 /** Match the directory's slug rule closely enough to spot an app this browser already owns. */
 function slugifyName(text: string): string {
@@ -108,14 +123,29 @@ export function NewAppPage({
   route,
   categories,
   onCategories,
+  another,
   onPublishAnother,
   categoriesError,
   onRetryCategories,
-}: { route: Route; categories: Category[]; onCategories: (c: Category[]) => void; onPublishAnother: () => void } & CategoriesStatus): React.ReactElement {
+}: { route: Route; categories: Category[]; onCategories: (c: Category[]) => void; another: boolean; onPublishAnother: () => void } & CategoriesStatus): React.ReactElement {
   const remixOf = route.query.get('remix') ?? '';
-  const [parent, setParent] = useState<AppCard | null>(null);
+  /** The app this one is a copy of: from the address, or from the editor it was sent from. Empty when there is none. */
   const [parentSlug, setParentSlug] = useState(remixOf);
+  const [loadedParent, setLoadedParent] = useState<AppCard | null>(null);
+  const [parentGone, setParentGone] = useState(false);
+  const parent = loadedParent?.slug === parentSlug ? loadedParent : null;
   const [selection, selector] = useSelection();
+  /**
+   * The form is the second step. It opens on a file that can be published, by
+   * hand, and for a remix, and stays open: what is in it is not to go away
+   * while another file is read.
+   */
+  const [opened, setOpened] = useState(remixOf !== '');
+  /** Whether this browser has apps of its own to list; without any, one line says how to change one. */
+  const [listed, setListed] = useState(holdsKeys);
+  const yours = useRef<HTMLElement>(null);
+  const [arriving, setArriving] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
   const single = singleItem(selection);
   const info = single?.info ?? null;
   const [name, setName] = useState('');
@@ -129,23 +159,20 @@ export function NewAppPage({
   const [backendUrl, setBackendUrl] = useState('');
   const [withholdBackend, setWithholdBackend] = useState(false);
   const [website, setWebsite] = useState('');
-  const [suggesting, setSuggesting] = useState(false);
-  const [suggestAsSub, setSuggestAsSub] = useState(false);
-  const [newCat, setNewCat] = useState({ name: '', emoji: '', description: '' });
-  const [suggestError, setSuggestError] = useState<string | null>(null);
   // The SPA can move between two /publish URLs without unmounting this
   // form. A route change (including Back) must never restore an old grant.
   const [agentRoute, setAgentRoute] = useState<Route>();
   const [showMore, setShowMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { thumb, preparing, take: takeThumb, clear: clearThumb } = useThumbnail(setError);
-  const takeThumbRef = useRef(takeThumb);
-  takeThumbRef.current = takeThumb;
+  const [pictureError, setPictureError] = useState<string | null>(null);
+  const { thumb, preparing, take: takeThumb, keep: keepThumb, clear: clearThumb } = useThumbnail(setPictureError);
+  /** The editor the picture came from, while it is the one that came with the app. */
+  const [pictureFrom, setPictureFrom] = useState<string | null>(null);
+  const handedRef = useRef<{ picture: boolean; remix: string | null }>({ picture: false, remix: null });
   const [result, setResult] = useState<Published | null>(null);
   const [keyKept, setKeyKept] = useState<KeyStoreResult>('stored');
   const [copied, setCopied] = useState(false);
-  const [curlCopied, setCurlCopied] = useState(false);
   const [batch, setBatch] = useState<BatchItem[] | null>(null);
   const [adminKey, setAdminKey] = useState('');
   /**
@@ -179,12 +206,13 @@ export function NewAppPage({
   }, []);
 
   useEffect(() => {
-    if (!remixOf) return undefined;
+    if (!parentSlug || loadedParent?.slug === parentSlug) return undefined;
     const ac = new AbortController();
-    getApp(remixOf, ac.signal)
+    getApp(parentSlug, ac.signal)
       .then((p) => {
-        setParent(p);
+        setLoadedParent(p);
         setParentSlug(p.slug);
+        if (handedRef.current.remix === parentSlug) handedRef.current.remix = p.slug;
         // Asked now, not when the request left: what was chosen meanwhile stays.
         const form = formRef.current;
         if (!form.category) {
@@ -193,9 +221,15 @@ export function NewAppPage({
         }
         if (!form.tags) setTags(p.tags.join(', '));
       })
-      .catch(() => setParent(null));
+      .catch((err) => {
+        // The directory refuses a copy of an app it does not have, so the
+        // credit goes; for any other failure it stays, by its address.
+        if (ac.signal.aborted || !(err instanceof ApiError) || err.status !== 404) return;
+        setParentSlug('');
+        setParentGone(true);
+      });
     return () => ac.abort();
-  }, [remixOf]);
+  }, [parentSlug, loadedParent]);
 
   // If categories finish loading after a bundle with a manifest category was dropped,
   // apply that manifest category while the visitor hasn't picked one yet.
@@ -218,29 +252,54 @@ export function NewAppPage({
   // a result for a choice the visitor has since replaced is dropped — so the
   // form's name and the zone's metadata can only ever be this selection's.
   const takeFiles = useCallback(
-    async (files: File[], options?: SelectOptions) => {
+    async (files: File[], options?: SelectOptions, handed?: Handed) => {
       const bundles = bundleFiles(files);
       if (bundles.length === 0) {
-        setError('None of those is a .softn bundle.');
+        setFileError('That is not a .softn file. An editor saves one with Download .softn.');
         return;
       }
       // A drop on the page while bundles are uploading would replace the
       // rows the upload is reporting into.
       if (busyRef.current) {
-        setError('Those were not taken: bundles are being published. Drop them again once this is done.');
+        setFileError('Those were not taken: apps are being published. Drop them again once this is done.');
         return;
       }
       setBatch(null);
       setResult(null);
       setError(null);
+      setFileError(null);
       const outcome = await selector.select(bundles, options);
       if (outcome.outcome === 'rejected') {
-        setError(outcome.reason);
+        setFileError(outcome.reason);
         return;
       }
       if (outcome.outcome !== 'settled') return;
       const chosen = singleItem(selector.state());
+      // The picture and the credit an editor sent belong to the app they came
+      // with. One the visitor chose since is theirs, like the fields below.
+      const before = handedRef.current;
+      if (before.picture) clearThumb();
+      if (before.remix) {
+        setParentGone(false);
+        setParentSlug((slug) => (slug === before.remix ? '' : slug));
+      }
+      handedRef.current = { picture: false, remix: null };
+      setPictureFrom(null);
+      if (handed) {
+        const type = handed.picture && thumbnailMime(handed.picture);
+        if (handed.picture && type) {
+          keepThumb(new Blob([handed.picture as BlobPart], { type }));
+          handedRef.current.picture = true;
+          setPictureFrom(EDITORS[handed.from] ?? null);
+        }
+        setParentGone(false);
+        if (handed.remixOf) {
+          handedRef.current.remix = handed.remixOf;
+          setParentSlug(handed.remixOf);
+        }
+      }
       if (chosen?.status === 'ready' && chosen.info) {
+        setOpened(true);
         const i = chosen.info;
         // A field still holding what the last bundle filled in is the new
         // one's, even when the new one has nothing to put there; one the
@@ -273,7 +332,7 @@ export function NewAppPage({
         filledRef.current = next;
       }
     },
-    [selector],
+    [selector, clearThumb, keepThumb],
   );
 
   // A batch becomes rows to publish once every file has been read. The rows
@@ -317,26 +376,71 @@ export function NewAppPage({
     } catch {
       /* the address bar stays as it is */
     }
+    setArriving(true);
     void takeBundleHandoff(id).then((result) => {
+      setArriving(false);
       if (ticket !== selector.generation()) return;
       if (!result.ok) {
-        setError(describeHandoffFailure(result.reason));
+        setFileError(describeHandoffFailure(result.reason));
         return;
       }
-      const handoff = result.handoff;
-      void takeFiles([new File([handoff.bytes as BlobPart], `${handoff.name || 'app'}.softn`, { type: 'application/zip' })], { ticket, digest: handoff.digest });
-      // The picture a tool took of the app is only a start: the visitor can choose another.
-      const mime = handoff.picture && thumbnailMime(handoff.picture);
-      if (mime) void takeThumbRef.current(new File([handoff.picture as BlobPart], 'picture', { type: mime }));
+      const { bytes, name: title, digest, from, picture, remixOf: copyOf } = result.handoff;
+      void takeFiles([new File([bytes as BlobPart], `${title || 'app'}.softn`, { type: 'application/zip' })], { ticket, digest }, { from, picture, remixOf: copyOf });
     });
   }, [selector, takeFiles]);
+
+  const byHand = useRef(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (opened && byHand.current) nameRef.current?.focus();
+    byHand.current = false;
+  }, [opened]);
+
+  // The form, the rows of a batch and the page that says it is done replace one another, and the button that was
+  // pressed goes with the old one. Whoever pressed it with the keyboard goes on from the new heading.
+  const batchDone = batch !== null && !busy && !batch.some((b) => b.status === 'pending' || b.status === 'reading');
+  const stage = result ? 'published' : batchDone ? 'batch-done' : batch ? 'batch' : 'form';
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // A form for another app is a new one of these, in place of the page the link was on.
+  const shownStage = useRef(another ? null : stage);
+  useEffect(() => {
+    if (shownStage.current !== stage) headingRef.current?.focus();
+    shownStage.current = stage;
+  }, [stage]);
+
+  const fileUnder = (id: string, part: string) => {
+    setCategory(id);
+    setSubcategory(part);
+  };
+
+  /** From here on the picture, or its absence, is the visitor's choice: another file does not undo it. */
+  const ownPicture = () => {
+    handedRef.current.picture = false;
+    setPictureFrom(null);
+    setPictureError(null);
+  };
+
+  /** What is still needed before it can be published, in the words beside the button. */
+  const missing = preparing
+    ? 'Preparing the picture…'
+    : !single
+      ? 'Choose a .softn file to publish.'
+      : single.status === 'inspecting'
+        ? 'Reading the file…'
+        : single.status !== 'ready'
+          ? 'This file cannot be published. Choose another.'
+          : !name.trim()
+            ? 'Give it a name to publish.'
+            : !category
+              ? 'Choose a category to publish.'
+              : null;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     // The file and the metadata the visitor has been looking at are one
     // item; only a fully inspected one is sent.
     const chosen = singleItem(selector.state());
-    if (!chosen || chosen.status !== 'ready' || busyRef.current || preparing) return;
+    if (!chosen || chosen.status !== 'ready' || missing || busyRef.current) return;
     working(true);
     setError(null);
     try {
@@ -461,66 +565,6 @@ export function NewAppPage({
     window.scrollTo({ top: 0 });
   };
 
-  const suggest = async () => {
-    setSuggestError(null);
-    const parentId = suggestAsSub && category ? category : undefined;
-    try {
-      const c = await suggestCategory(newCat.name, newCat.description, newCat.emoji, parentId);
-      let refreshed: Category[] | null = null;
-      try {
-        refreshed = await getCategories();
-      } catch {
-        refreshed = null;
-      }
-      if (refreshed && refreshed.length > 0) {
-        onCategories(refreshed);
-      } else if (parentId) {
-        const subSlug = c.slug || c.id.split('/').pop() || c.id;
-        onCategories(
-          categories.map((cat) =>
-            cat.id === parentId
-              ? {
-                  ...cat,
-                  subcategories: [
-                    ...(cat.subcategories ?? []),
-                    {
-                      id: c.id,
-                      slug: subSlug,
-                      parent: parentId,
-                      name: c.name,
-                      description: c.description,
-                      emoji: c.emoji,
-                      status: c.status,
-                      suggested: c.suggested,
-                      apps: c.apps,
-                    },
-                  ],
-                }
-              : cat,
-          ),
-        );
-      } else {
-        onCategories(categories.some((x) => x.id === c.id) ? categories : [...categories, c]);
-      }
-      if (parentId) {
-        setCategory(parentId);
-        setSubcategory(c.slug || c.id.split('/').pop() || '');
-      } else {
-        setCategory(c.id);
-        setSubcategory('');
-      }
-      setSuggesting(false);
-      setSuggestAsSub(false);
-      setNewCat({ name: '', emoji: '', description: '' });
-    } catch (err) {
-      setSuggestError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const selectedCategory = categories.find((c) => c.id === category) ?? null;
-  const selectedSubcategories = selectedCategory?.subcategories ?? [];
-  const selectedSubcategory = selectedSubcategories.find((s) => s.slug === subcategory) ?? null;
-
   if (agentRoute === route && !remixOf && !parentSlug) return (
     <Suspense fallback={<main id="main" className="publish" role="status">Opening agent submission…</main>}>
       <AgentSubmission selected={single?.status === 'ready' ? single.file : undefined} picture={thumb?.blob}
@@ -531,12 +575,12 @@ export function NewAppPage({
   if (batch) {
     const ready = batch.filter((b) => b.status === 'pending').length;
     const reading = batch.filter((b) => b.status === 'reading').length;
+    const finished = batchDone;
     const publishing = batch.filter((b) => b.status === 'publishing').length;
     const done = batch.filter((b) => b.status === 'done').length;
     const failed = batch.filter((b) => b.status === 'failed').length;
     const publishableTotal = ready + publishing + done + failed;
     const completedCount = done + failed;
-    const finished = ready === 0 && reading === 0 && !busy;
     const startOver = () => {
       // While bundles are going up this stops the batch rather than clearing
       // it: the rows stay, to say which went live and to show their keys.
@@ -548,25 +592,35 @@ export function NewAppPage({
       selector.clear();
       setBatch(null);
       setError(null);
+      setFileError(null);
     };
+    const needed = ready === 0 ? (reading > 0 ? 'Reading the file…' : 'None of these files can be published.') : !category ? 'Choose a category to publish.' : null;
     return (
       <main id="main" className="publish">
         <div className="wrap wrap-narrow">
-          <p className="eyebrow">{finished ? 'Published' : 'Publish'}</p>
-          <h1 className="page-title">
-            {finished
-              ? `${done} ${done === 1 ? 'app is' : 'apps are'} live.`
-              : `${batch.length} bundles, one go`}
+          <h1 className="page-title" ref={headingRef} tabIndex={-1}>
+            {!finished
+              ? `Publish ${batch.length} ${batch.length === 1 ? 'app' : 'apps'}`
+              : done === 0
+                ? 'Nothing was published.'
+                : `${done} ${done === 1 ? 'app is' : 'apps are'} published.`}
           </h1>
           <p className="band-sub">
             {finished
-              ? failed > 0
-                ? `${failed} ${failed === 1 ? 'was' : 'were'} not published; each row says why.`
-                : batch.some((b) => b.kept && b.kept !== 'stored')
-                  ? 'Each one has its own page and its own edit key. This browser would not keep the keys: copy them from the rows, or download the backup, before leaving.'
-                  : 'Each one has its own page and its own edit key, kept in this browser.'
-              : 'Each is named and described from its manifest. They all go under the category you pick; you can change any listing afterwards with its edit key.'}
+              ? done === 0
+                ? 'Each row says why.'
+                : failed > 0
+                  ? `${failed} ${failed === 1 ? 'was' : 'were'} not published; each row says why.`
+                  : batch.some((b) => b.kept && b.kept !== 'stored')
+                    ? 'Each one has its own page and its own edit key. This browser would not keep the keys: copy them from the rows, or download the backup, before leaving.'
+                    : 'Each one has its own page and its own edit key, kept in this browser.'
+              : 'Each is named and described by its own file. You can change any of them afterwards with its edit key.'}
           </p>
+          {fileError && (
+            <p className="form-error" role="alert">
+              {fileError}
+            </p>
+          )}
           {busy && publishableTotal > 0 && (
             <div className="batch-progress" role="status" aria-live="polite">
               <div className="batch-progress-head">
@@ -574,7 +628,7 @@ export function NewAppPage({
                   Publishing {Math.min(completedCount + 1, publishableTotal)} of {publishableTotal}…
                 </span>
                 <span className="muted">
-                  {done} live{failed > 0 ? ` · ${failed} failed` : ''}
+                  {done} published{failed > 0 ? ` · ${failed} failed` : ''}
                 </span>
               </div>
               <div className="batch-progress-track">
@@ -632,7 +686,7 @@ export function NewAppPage({
                   {item.status === 'pending' && 'ready'}
                   {item.status === 'reading' && 'reading…'}
                   {item.status === 'publishing' && 'publishing…'}
-                  {item.status === 'done' && 'live'}
+                  {item.status === 'done' && 'published'}
                   {item.status === 'failed' && 'not published'}
                   {item.status === 'skipped' && 'skipped'}
                 </span>
@@ -658,49 +712,22 @@ export function NewAppPage({
                 void publishBatch();
               }}
             >
-              <div className="field-row">
-                <label className="field">
-                  <span className="field-label">Your name</span>
-                  <input type="text" value={author} onChange={(e) => setAuthor(e.target.value)} maxLength={40} placeholder="Shown as the author of each" />
-                </label>
-                <label className="field">
-                  <span className="field-label">Category for all of them</span>
-                  <select
-                    value={category}
-                    onChange={(e) => {
-                      setCategory(e.target.value);
-                      setSubcategory('');
-                    }}
-                    required
-                  >
-                    <option value="" disabled>
-                      Pick one…
-                    </option>
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.emoji} {c.name}
-                        {c.suggested ? ' (suggested)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              {selectedSubcategories.length > 0 && (
-                <label className="field">
-                  <span className="field-label">Subcategory (optional)</span>
-                  <select value={subcategory} onChange={(e) => setSubcategory(e.target.value)}>
-                    <option value="">None (top-level in {selectedCategory?.name})</option>
-                    {selectedSubcategories.map((sub) => (
-                      <option key={sub.slug} value={sub.slug}>
-                        {sub.emoji} {sub.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
+              <CategoryPicker
+                label="Category for all of them"
+                categories={categories}
+                category={category}
+                subcategory={subcategory}
+                onChange={fileUnder}
+                categoriesError={categoriesError}
+                onRetryCategories={onRetryCategories}
+              />
               <label className="field">
-                <span className="field-label">Tags (optional)</span>
-                <input type="text" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="Applied to each — up to eight, comma separated" />
+                <span className="field-label">Your name</span>
+                <input type="text" value={author} onChange={(e) => setAuthor(e.target.value)} maxLength={40} placeholder="Shown as the author of each" />
+              </label>
+              <label className="field">
+                <span className="field-label">Tags for all of them (optional)</span>
+                <input type="text" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="Up to eight, with commas between them" />
               </label>
               <label className="field">
                 <span className="field-label">Site owner? Your admin key (optional)</span>
@@ -715,24 +742,30 @@ export function NewAppPage({
                   {error}
                 </p>
               )}
+              <p className="muted">Published apps are public: anyone can play them, read their source and remix them.</p>
               <div className="publish-foot">
-                <p className="muted">By publishing you make each bundle public: anyone can run it, read it and remix it.</p>
-                <button type="submit" className="cta cta-primary" disabled={ready === 0 || !category || busy}>
+                <button type="submit" className="cta cta-primary" disabled={needed !== null || busy}>
                   {busy ? 'Publishing…' : `Publish ${ready} ${ready === 1 ? 'app' : 'apps'}`}
                 </button>
+                <button type="button" className="cta" onClick={startOver} disabled={stopping}>
+                  {stopping ? 'Stopping after this upload…' : busy ? 'Stop after this upload' : 'Start over'}
+                </button>
+                <span className="publish-missing" role="status">
+                  {busy ? '' : needed}
+                </span>
               </div>
             </form>
           )}
-          <div className="app-actions">
-            {finished && (
+          {finished && (
+            <div className="app-actions">
               <a className="cta cta-primary" href="/apps">
-                See the directory
+                See all apps
               </a>
-            )}
-            <button type="button" className="cta" onClick={startOver} disabled={stopping}>
-              {finished ? 'Publish more' : stopping ? 'Stopping after this upload…' : busy ? 'Stop after this upload' : 'Start over'}
-            </button>
-          </div>
+              <button type="button" className="cta" onClick={startOver}>
+                Publish more
+              </button>
+            </div>
+          )}
           {finished && done > 0 && <KeyBackupDownload label="Download key backup" />}
         </div>
       </main>
@@ -746,8 +779,7 @@ export function NewAppPage({
     return (
       <main id="main" className="publish">
         <div className="wrap wrap-narrow">
-          <p className="eyebrow">Published</p>
-          <h1 className="page-title">{app.name} is live.</h1>
+          <h1 className="page-title" ref={headingRef} tabIndex={-1}>{app.name} is published.</h1>
           <p className="band-sub">
             It is in the directory under {filedUnder ? filedUnder.name : app.category}
             {filedSub ? ` / ${filedSub.name}` : ''}, at <a href={app.urls.page}>{window.location.origin + app.urls.page}</a>.
@@ -758,7 +790,7 @@ export function NewAppPage({
               Open its page
             </a>
             <a className="cta" href={app.urls.run}>
-              Run it
+              Play it
             </a>
             {/* A fresh form: the last one's file, fields and remix were still
                 in it, and one more press published the same bundle again. */}
@@ -779,10 +811,9 @@ export function NewAppPage({
             <section className="keybox">
               <h2 className="side-title">Your edit key</h2>
               <p>
-                This is the only way to update the listing or publish a new version — there are no accounts, so nothing else
-                proves the app is yours.{' '}
+                There are no accounts, so this key is what proves the app is yours. You need it to change the listing or publish a new version.{' '}
                 {keyKept === 'stored'
-                  ? 'It has been kept in this browser, and it is not shown again after this page, so copy it somewhere safe too: browser storage is not a backup.'
+                  ? 'It is kept in this browser. Copy it somewhere safe too: it is not shown again after this page.'
                   : 'It is not shown again after this page.'}
               </p>
               <KeyKeptNotice kept={keyKept} />
@@ -800,430 +831,262 @@ export function NewAppPage({
                 </button>
               </div>
               <KeyBackupDownload />
-              <p className="muted">
-                Update from here: <a href={`/publish?update=${app.slug}`}>the update page</a>. Or from a script:{' '}
-                <code>curl -F bundle=@app.softn -H &quot;X-Edit-Key: …&quot; {window.location.origin}/api/apps/{app.slug}/versions</code>
+              <p>
+                Change the app on <a href={`/publish?update=${app.slug}`}>its update page</a>.
               </p>
-              <PushWithGit slug={app.slug} />
             </section>
+          )}
+          {result.editKey && (
+            <details className="publish-more publish-ways">
+              <summary className="publish-more-summary">
+                <span className="publish-more-title">New versions from a script or with git</span>
+              </summary>
+              <div className="publish-more-body">
+                <section>
+                  <h2 className="side-title">From a script</h2>
+                  <pre className="source-code source-plain" tabIndex={0} role="region" aria-label="Publishing a new version with curl">
+                    <code>{`curl -F bundle=@app.softn -H "X-Edit-Key: …" ${window.location.origin}/api/apps/${app.slug}/versions`}</code>
+                  </pre>
+                </section>
+                <PushWithGit slug={app.slug} />
+              </div>
+            </details>
           )}
         </div>
       </main>
     );
   }
 
-  // Detect if the visitor already holds an edit key for an app with this slug,
-  // so we can offer a 1-click jump to push v2+ instead of making a duplicate.
-  const ownedKeys = savedKeys();
-  const candidateSlug = slugifyName(name || info?.name || '');
-  const matchingOwnedSlug = !parentSlug && candidateSlug && ownedKeys[candidateSlug] ? candidateSlug : null;
+  // This browser may hold the key of an app by this name: a second listing is
+  // rarely what its owner wants.
+  const typedSlug = slugifyName(name || info?.name || '');
+  const ownedSlug = !parentSlug && typedSlug && savedKeys()[typedSlug] ? typedSlug : null;
+  const canHost = isPublicServerHostingAllowed();
+  const backend = info?.backendRuntime ?? null;
+  const copyOf = parentSlug ? (parent?.name ?? parentSlug) : null;
+  const canAgent = !parentSlug && !remixOf && window.top === window && import.meta.env.VITE_SOFTN_AGENT !== '0';
+  const hostingFields = canHost && (
+    <HostingFields
+      hosting={hosting}
+      onHosting={(mode) => {
+        hostingTouchedRef.current = true;
+        setHosting(mode);
+      }}
+      backendUrl={backendUrl}
+      onBackendUrl={setBackendUrl}
+      withholdBackend={withholdBackend}
+      onWithholdBackend={setWithholdBackend}
+    />
+  );
 
-  // Quick-pick category pills (all core/approved categories so none disappear from quick-pick).
-  const quickCategories = categories.filter((c) => !c.suggested || c.id === category).slice(0, 12);
-  const allowPublicHosting = isPublicServerHostingAllowed();
-  const hasBackend = Boolean(info?.backendRuntime);
-  const effectiveHosting: HostingMode = allowPublicHosting ? hosting : 'browser';
-
-  const hostingControls = allowPublicHosting ? (
-    <>
-      <label className="field">
-        <span className="field-label">
-          Hosting mode
-          {hasBackend && info?.backendRuntime && (
-            <span className="publish-inline-badge">{info.backendRuntime.toUpperCase()} backend detected</span>
-          )}
-        </span>
-        <select
-          value={hosting}
-          onChange={(e) => {
-            hostingTouchedRef.current = true;
-            setHosting(e.target.value as HostingMode);
-          }}
-        >
-          <option value="browser">Browser sandbox only — visitors download the .softn and run it locally</option>
-          <option value="hybrid">Hosted on SoftN (ZIPP safe-sandbox) + local browser option</option>
-          <option value="server">Hosted on SoftN server only (ZIPP safe-sandbox)</option>
-        </select>
-        <span className="muted">
-          Browser sandbox runs everything in the visitor&rsquo;s browser with zero server compute. Hosted modes run embedded backends (PHP, JS/TS, Rust, Python + SQLite) on SoftN strictly inside ZIPP safe-sandbox.
-        </span>
-      </label>
-      {hosting !== 'browser' && (
-        <div className="field-row">
-          <label className="field">
-            <span className="field-label">Custom backend URL (optional)</span>
-            <input
-              type="text"
-              value={backendUrl}
-              onChange={(e) => setBackendUrl(e.target.value)}
-              maxLength={300}
-              placeholder="Leave blank to host on SoftN (/api/apps/<slug>/backend)"
-            />
-          </label>
-          {hosting === 'server' && (
-            <label className="check" style={{ alignSelf: 'end', paddingBottom: '0.5rem' }}>
-              <input type="checkbox" checked={withholdBackend} onChange={(e) => setWithholdBackend(e.target.checked)} /> Withhold backend files from client download
-            </label>
-          )}
-        </div>
-      )}
-    </>
-  ) : null;
-
-  // The form at the left, where the page starts; the apps this browser can
-  // update and the way to publish from a script beside it once there is room,
-  // and under it on a phone. They were all one 820px column in the middle of
-  // the window, with "Your apps" a screen and a half below the heading.
   return (
     <main id="main" className="publish">
-      <div className="wrap publish-layout">
-        <div className="publish-main">
-        {/* "Publish" over "Put an app in the directory" said the page's name twice; a remix's line says something the title does not. */}
-        {parent && <p className="eyebrow">Publish a remix</p>}
-        <h1 className="page-title">{parent ? `Your take on ${parent.name}` : 'Put an app in the directory'}</h1>
-        <p className="band-sub">
-          Drop a <code>.softn</code> bundle or folder below. You can also send a project here from{' '}
-          <a href={STUDIO_HREF}>Agent</a> or <a href={BUILDER_HREF}>Builder</a>. You’ll get an edit key when your app goes live. No account needed.
-        </p>
-
-        {!single && !parent && (
-          <div className="publish-create-strip" aria-label="Build and publish directly from an editor">
-            <a className="publish-create-card" href={STUDIO_HREF}>
-              <span className="publish-create-title">Build in Agent →</span>
-              <span className="muted">Describe your app to AI, preview it live and choose Publish to review your listing.</span>
-            </a>
-            <a className="publish-create-card" href={BUILDER_HREF}>
-              <span className="publish-create-title">Build in Visual Builder →</span>
-              <span className="muted">Compose pages and XDB tables visually, then publish straight to the directory.</span>
-            </a>
-          </div>
-        )}
-
-        <CategoriesNotice error={categoriesError} onRetry={onRetryCategories} what="so there is none to choose yet" />
-
-        {!parentSlug && !remixOf && typeof window !== 'undefined' && window.top === window && import.meta.env.VITE_SOFTN_AGENT !== '0' && (
-          <details className="publish-more" open={route.query.get('agent') === '1'}>
-            <summary className="publish-more-summary"><span className="publish-more-title">Submit with a browser agent</span></summary>
-            <div className="publish-more-body">
-              <p>Allow a WebMCP agent to propose one new public listing. You review the files and approve the upload.
-                The agent cannot edit existing apps or see your edit key.</p>
-              <p className="muted">{single ? 'The bundle selected below will be used.' : 'Select a bundle below or let the agent supply one.'}
-                {thumb ? ' Your selected thumbnail will be included.' : ' The agent can include a thumbnail.'}</p>
-              <button type="button" className="cta" disabled={busy || preparing || !categories.length ||
-                selection.mode === 'batch' || (!!single && single.status !== 'ready')}
-                onClick={event => { if (event.isTrusted && !document.hidden) setAgentRoute(route); }}>
-                Enable agent submission
-              </button>
-            </div>
-          </details>
-        )}
-        <form className="publish-form" onSubmit={submit}>
-          <BundleDrop item={single} onFiles={(files) => void takeFiles(files)} />
-          {selection.mode === 'batch' && !isSettled(selection) && (
+      <div className={`wrap publish-layout${opened ? ' is-listing' : ''}`}>
+        <div className="publish-top">
+          <h1 className="page-title" ref={headingRef} tabIndex={-1}>{copyOf ? `Publish a remix of ${copyOf}` : 'Publish an app'}</h1>
+          <p className="band-sub">No account needed. You get an edit key with it, for changing the app later.</p>
+          <BundleDrop many item={single} onFiles={(files) => void takeFiles(files)} />
+          {arriving && (
             <p className="muted" role="status">
-              Reading {selection.items.length} bundles… {selection.items.length - pendingCount(selection)} of {selection.items.length} read.
+              Getting your app…
             </p>
           )}
-          <PrepublishReport info={info} />
-
-          {matchingOwnedSlug && (
-            <div className="publish-owned-notice" role="status">
-              <span>
-                You already have an edit key for <strong>{matchingOwnedSlug}</strong> in this browser.
-              </span>
-              <a className="link-btn" href={`/publish?update=${encodeURIComponent(matchingOwnedSlug)}`}>
-                Push a new version to {matchingOwnedSlug} instead →
-              </a>
-            </div>
+          {selection.mode === 'batch' && !isSettled(selection) && (
+            <p className="muted" role="status">
+              Reading {selection.items.length} files… {selection.items.length - pendingCount(selection)} of {selection.items.length} read.
+            </p>
           )}
-
-          {info && !info.problem && (
-            <section className="publish-preview" aria-label="Live directory card preview">
-              <div className="publish-preview-thumb">
-                {thumb ? (
-                  <img src={thumb.url} alt="" />
-                ) : info.thumbnailDataUrl ? (
-                  <img src={info.thumbnailDataUrl} alt="Bundled thumbnail" />
-                ) : info.iconDataUrl ? (
-                  <img className="publish-preview-icon" src={info.iconDataUrl} alt="" />
-                ) : (
-                  <span className="publish-preview-letter" aria-hidden="true">
-                    {((name || info.name).trim().charAt(0) || '?').toUpperCase()}
-                  </span>
-                )}
-              </div>
-              <div className="publish-preview-body">
-                <div className="publish-preview-top">
-                  <strong className="publish-preview-name">{name.trim() || info.name}</strong>
-                  <span className="muted publish-preview-ver">v{info.version}</span>
-                </div>
-                <p className="publish-preview-desc">
-                  {description.trim() || info.description || 'Add a short description so visitors know what this app does.'}
-                </p>
-                <div className="publish-preview-meta">
-                  <span className="badge badge-safe">
-                    <span className="badge-dot" aria-hidden="true" />
-                    Sandboxed
-                  </span>
-                  {selectedCategory && (
-                    <span className="badge">
-                      {selectedCategory.emoji} {selectedCategory.name}
-                      {selectedSubcategory ? ` · ${selectedSubcategory.name}` : ''}
-                    </span>
-                  )}
-                  <span className="badge">
-                    {effectiveHosting === 'browser' ? 'Browser sandbox' : effectiveHosting === 'hybrid' ? 'Hosted + local' : 'Hosted on SoftN'}
-                  </span>
-                  {info.capabilities.length === 0 ? (
-                    <span className="badge">No capabilities</span>
-                  ) : (
-                    info.capabilities.map((c) => (
-                      <span key={c} className="badge">
-                        {c}
-                      </span>
-                    ))
-                  )}
-                  {!info.capabilities.includes('net') && <span className="badge">No general network access</span>}
-                  {author.trim() && <span className="muted">by {author.trim()}</span>}
-                </div>
-              </div>
-            </section>
+          {fileError && (
+            <p className="form-error" role="alert">
+              {fileError}
+            </p>
           )}
-
-          {parentSlug && (
-            <div className="field field-remix">
-              <span className="field-label">Remix of</span>
-              <span>
-                {parent ? <a href={parent.urls.page}>{parent.name}</a> : parentSlug}{' '}
-                <button type="button" className="link-btn" onClick={() => setParentSlug('')}>
-                  not a remix
+          <PrepublishReport info={info} said={single?.error} />
+          {!single && selection.mode !== 'batch' && !arriving && (
+            <p className="publish-nofile">
+              {parent?.urls.studio && parent.urls.builder ? (
+                <span>
+                  No version of your own yet? Open a copy in <a href={withRemix(parent.urls.studio, parent.slug)}>Agent</a> or{' '}
+                  <a href={withRemix(parent.urls.builder, parent.slug)}>Builder</a>.
+                </span>
+              ) : (
+                <span>
+                  No file yet? Make one in <a href={STUDIO_HREF}>Agent</a>, <a href={BUILDER_HREF}>Builder</a> or <a href={GAME_HREF}>Game Studio</a>.
+                </span>
+              )}
+              {!opened && (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => {
+                    byHand.current = true;
+                    setOpened(true);
+                  }}
+                >
+                  Fill in by hand
                 </button>
-              </span>
-            </div>
+              )}
+            </p>
           )}
+          {!listed && <ChangeWithKey onRestored={() => {
+            // The line gives way to the list, and takes the focus with it.
+            flushSync(() => setListed(true));
+            yours.current?.focus();
+          }} />}
+        </div>
 
-          <label className="field">
-            <span className="field-label">Name</span>
-            <input type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} placeholder="What it is called" required />
-          </label>
-          <label className="field">
-            <span className="field-label">Description</span>
-            <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={600} rows={3} placeholder="One or two sentences. What does it do, who is it for?" />
-          </label>
-          <div className="field-row">
+        {opened && (
+          <ListingPreview
+            info={info}
+            name={name}
+            description={description}
+            author={author}
+            category={category}
+            subcategory={subcategory}
+            categories={categories}
+            remixOf={copyOf}
+            hosting={canHost ? hosting : 'browser'}
+            backendUrl={canHost ? backendUrl.trim() || null : null}
+            thumb={thumb}
+            preparing={preparing}
+            pictureFrom={pictureFrom}
+            pictureError={pictureError}
+            onPicture={(file) => {
+              ownPicture();
+              void takeThumb(file);
+            }}
+            onRemovePicture={() => {
+              ownPicture();
+              clearThumb();
+            }}
+          />
+        )}
+
+        {opened && (
+          <form className="publish-form" onSubmit={submit}>
+            <h2 className="section-title">The listing</h2>
+            {ownedSlug && (
+              <p className="publish-owned-notice" role="status">
+                You have the edit key for <strong>{ownedSlug}</strong> here. <a href={`/publish?update=${encodeURIComponent(ownedSlug)}`}>Update it instead</a>
+              </p>
+            )}
+            {copyOf && (
+              <p className="publish-credit">
+                <span>Remix of {parent ? <a href={parent.urls.page}>{parent.name}</a> : <strong>{copyOf}</strong>}</span>
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => {
+                    setParentSlug('');
+                    nameRef.current?.focus();
+                  }}
+                >
+                  Remove credit
+                </button>
+              </p>
+            )}
+            {parentGone && <p className="muted">The app this is a copy of is not in the directory any more, so it cannot be credited.</p>}
+
+            <label className="field">
+              <span className="field-label">Name</span>
+              <input ref={nameRef} type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} placeholder="What it is called" />
+            </label>
+            <label className="field">
+              <span className="field-label">Description</span>
+              <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={600} rows={3} placeholder="One or two sentences. What does it do, who is it for?" />
+            </label>
             <label className="field">
               <span className="field-label">Your name</span>
               <input type="text" value={author} onChange={(e) => setAuthor(e.target.value)} maxLength={40} placeholder="Shown as the author" />
             </label>
-            <label className="field">
-              <span className="field-label">Category</span>
-              <select
-                value={category}
-                onChange={(e) => {
-                  setCategory(e.target.value);
-                  setSubcategory('');
-                }}
-                required
-              >
-                <option value="" disabled>
-                  Pick one…
-                </option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.emoji} {c.name}
-                    {c.suggested ? ' (suggested)' : ''}
-                  </option>
-                ))}
-              </select>
-              <button type="button" className="link-btn" onClick={() => setSuggesting((s) => !s)}>
-                {suggesting ? 'Never mind' : 'None of these fit? Suggest a category'}
+            <CategoryPicker
+              categories={categories}
+              onCategories={onCategories}
+              category={category}
+              subcategory={subcategory}
+              onChange={fileUnder}
+              categoriesError={categoriesError}
+              onRetryCategories={onRetryCategories}
+            />
+
+            {backend && canHost && (
+              <>
+                <p className="muted">This app has a {backendName(backend)} backend.</p>
+                {hostingFields}
+              </>
+            )}
+
+            <details className="publish-more" open={showMore} onToggle={(e) => setShowMore(e.currentTarget.open)}>
+              <summary className="publish-more-summary">
+                <span className="publish-more-title">More details</span>
+                <span className="muted publish-more-hint">Tags, notes{canHost && !backend ? ', where it runs' : ''}</span>
+              </summary>
+              <div className="publish-more-body">
+                <label className="field">
+                  <span className="field-label">Tags</span>
+                  <input type="text" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="arcade, two-player, retro" aria-describedby="tags-hint" />
+                  <span className="muted" id="tags-hint">
+                    Up to eight, with commas between them.
+                  </span>
+                </label>
+                {!backend && hostingFields}
+                <label className="field">
+                  <span className="field-label">Notes for this version</span>
+                  <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={400} placeholder="What changed, what to try first" />
+                </label>
+              </div>
+            </details>
+
+            <input type="text" name="website" value={website} onChange={(e) => setWebsite(e.target.value)} className="comment-hp" tabIndex={-1} autoComplete="off" aria-hidden="true" />
+
+            <p className="muted">Published apps are public: anyone can play them, read their source and remix them.</p>
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="publish-foot">
+              <button type="submit" className="cta cta-primary" disabled={missing !== null || busy}>
+                {busy ? 'Publishing…' : copyOf ? 'Publish remix' : 'Publish'}
               </button>
-            </label>
-          </div>
-          {quickCategories.length > 0 && (
-            <div className="publish-quick-cats" role="group" aria-label="Quick-pick category">
-              {quickCategories.map((c) => (
+              <span className="publish-missing" role="status">
+                {busy ? '' : missing}
+              </span>
+            </div>
+          </form>
+        )}
+
+        <OtherWays
+          open={route.query.get('agent') === '1'}
+          agent={
+            canAgent && (
+              <section>
+                <h2 className="side-title">With a browser agent</h2>
+                <p>Let an agent that speaks WebMCP propose one new listing. You look at the files and approve the upload. It cannot change your other apps or see your edit key.</p>
+                <p className="muted">
+                  {single ? 'It gets the file chosen above.' : 'It can bring the file, or you can choose one above first.'}
+                  {thumb ? ' Your picture goes with it.' : ' It can add a picture.'}
+                </p>
                 <button
-                  key={c.id}
                   type="button"
-                  className={`pill ${category === c.id ? 'on' : ''}`}
-                  aria-pressed={category === c.id}
-                  onClick={() => {
-                    setCategory(c.id);
-                    setSubcategory('');
+                  className="cta"
+                  disabled={busy || preparing || !categories.length || selection.mode === 'batch' || (!!single && single.status !== 'ready')}
+                  onClick={(event) => {
+                    if (event.isTrusted && !document.hidden) setAgentRoute(route);
                   }}
                 >
-                  {c.emoji ? `${c.emoji} ` : ''}
-                  {c.name}
+                  Enable agent submission
                 </button>
-              ))}
-            </div>
-          )}
-          {selectedSubcategories.length > 0 && (
-            <div className="field">
-              <label className="field">
-                <span className="field-label">Subcategory (optional)</span>
-                <select value={subcategory} onChange={(e) => setSubcategory(e.target.value)}>
-                  <option value="">None (top-level in {selectedCategory?.name})</option>
-                  {selectedSubcategories.map((sub) => (
-                    <option key={sub.slug} value={sub.slug}>
-                      {sub.emoji} {sub.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="publish-quick-cats publish-quick-subs" role="group" aria-label="Quick-pick subcategory">
-                {selectedSubcategories.map((sub) => (
-                  <button
-                    key={sub.slug}
-                    type="button"
-                    className={`pill pill-sub ${subcategory === sub.slug ? 'on' : ''}`}
-                    aria-pressed={subcategory === sub.slug}
-                    onClick={() => setSubcategory(subcategory === sub.slug ? '' : sub.slug)}
-                  >
-                    {sub.emoji ? `${sub.emoji} ` : ''}
-                    {sub.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          {suggesting && (
-            <div className="suggest">
-              {selectedCategory && (
-                <label className="check">
-                  <input type="checkbox" checked={suggestAsSub} onChange={(e) => setSuggestAsSub(e.target.checked)} />
-                  <span>
-                    Create as a subcategory under {selectedCategory.emoji} {selectedCategory.name}
-                  </span>
-                </label>
-              )}
-              <div className="field-row">
-                <label className="field">
-                  <span className="field-label">{suggestAsSub && selectedCategory ? 'New subcategory' : 'New category'}</span>
-                  <input type="text" value={newCat.name} onChange={(e) => setNewCat({ ...newCat, name: e.target.value })} maxLength={32} placeholder={suggestAsSub ? 'e.g. Strategy' : 'e.g. Music toys'} />
-                </label>
-                <label className="field field-emoji">
-                  <span className="field-label">Emoji</span>
-                  <input type="text" value={newCat.emoji} onChange={(e) => setNewCat({ ...newCat, emoji: e.target.value })} maxLength={4} placeholder="🎵" />
-                </label>
-              </div>
-              <label className="field">
-                <span className="field-label">What belongs in it</span>
-                <input type="text" value={newCat.description} onChange={(e) => setNewCat({ ...newCat, description: e.target.value })} maxLength={120} placeholder="A line so others file the right apps here" />
-              </label>
-              <p className="muted">Suggested categories can be used straight away and are marked as suggested until the site owner approves them.</p>
-              {suggestError && (
-                <p className="form-error" role="alert">
-                  {suggestError}
-                </p>
-              )}
-              <button type="button" className="cta" onClick={suggest} disabled={newCat.name.trim().length < 2}>
-                Add it
-              </button>
-            </div>
-          )}
+              </section>
+            )
+          }
+        />
 
-          {allowPublicHosting && hasBackend && hostingControls}
-
-          <details
-            className="publish-more"
-            open={showMore}
-            onToggle={(e) => setShowMore(e.currentTarget.open)}
-          >
-            <summary className="publish-more-summary">
-              <span className="publish-more-title">Optional details</span>
-              <span className="muted publish-more-hint">Tags, custom screenshot{allowPublicHosting && !hasBackend ? ', hosting mode' : ''} &amp; release notes</span>
-            </summary>
-            <div className="publish-more-body">
-              <label className="field">
-                <span className="field-label">Tags</span>
-                <input type="text" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="arcade, two-player, retro — up to eight, comma separated" />
-              </label>
-              <label className="field">
-                <span className="field-label">Thumbnail image (optional)</span>
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
-                  aria-describedby="screenshot-hint"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void takeThumb(f);
-                  }}
-                />
-                <span className="muted" id="screenshot-hint">
-                  Use a 16:10 image. A selected picture overrides the thumbnail bundled with your app.
-                </span>
-                {thumb && (
-                  <span className="thumb-preview">
-                    <img src={thumb.url} alt="Thumbnail preview" />
-                    <button type="button" className="link-btn" onClick={clearThumb}>
-                      Remove custom screenshot
-                    </button>
-                  </span>
-                )}
-              </label>
-              {!hasBackend && hostingControls}
-              <label className="field">
-                <span className="field-label">Notes for this version (optional)</span>
-                <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={400} placeholder="What changed, what to try first" />
-              </label>
-            </div>
-          </details>
-
-          <input type="text" name="website" value={website} onChange={(e) => setWebsite(e.target.value)} className="comment-hp" tabIndex={-1} autoComplete="off" aria-hidden="true" />
-
-          {error && (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-          <div className="publish-foot">
-            <p className="muted">
-              Published apps are public, downloaded to each visitor&rsquo;s browser, and always run locally inside the SoftN browser sandbox.
-            </p>
-            <button type="submit" className="cta cta-primary" disabled={single?.status !== 'ready' || !category || busy || preparing}>
-              {busy ? 'Publishing…' : parentSlug ? 'Publish remix' : 'Publish'}
-            </button>
-          </div>
-        </form>
-        </div>
-
-        <aside className="publish-side" aria-label="Your apps and publishing from a script">
-        <YourApps />
-
-        <section className="publish-api side-card">
-          <div className="publish-api-head">
-            <h2 className="side-title">Publish from a script</h2>
-            <button
-              type="button"
-              className="dev-copy-btn"
-              onClick={async () => {
-                const origin = typeof window !== 'undefined' ? window.location.origin : '';
-                const cmd = `curl -X POST ${origin}/api/apps \\\n  -F bundle=@my-app.softn \\\n  -F category=games -F author="A robot" -F "tags=arcade,ai-made"`;
-                if (await copyText(cmd)) {
-                  setCurlCopied(true);
-                  setTimeout(() => setCurlCopied(false), 1600);
-                }
-              }}
-            >
-              {curlCopied ? 'Copied' : 'Copy'}
-            </button>
-          </div>
-          <p className="muted">
-            The same thing, over HTTP. A build step, a bot, or an AI agent can put an app in the directory with one request:
-          </p>
-          <pre className="source-code source-plain" tabIndex={0} role="region" aria-label="Publishing with curl">
-            <code>{`curl -X POST ${typeof window !== 'undefined' ? window.location.origin : ''}/api/apps \\
-  -F bundle=@my-app.softn \\
-  -F category=games -F author="A robot" -F "tags=arcade,ai-made"
-
-# or JSON: { "bundleBase64": "...", "category": "games", "author": "A robot" }
-# The reply carries the page URL and the edit key.
-# Full route list: ${typeof window !== 'undefined' ? window.location.origin : ''}/api`}</code>
-          </pre>
-        </section>
-        </aside>
+        {listed && (
+          <aside className="publish-yours" aria-label="Your apps" ref={yours} tabIndex={-1}>
+            <YourApps />
+          </aside>
+        )}
       </div>
     </main>
   );

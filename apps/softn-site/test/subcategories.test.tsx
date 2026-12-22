@@ -149,9 +149,12 @@ describe('Main categories and subcategories UI', () => {
     // Subcategory row shows All Games, 3D & First-Person, Arcade & Comedy — hides empty Puzzle & Brain
     const subPills = [...container.querySelectorAll<HTMLAnchorElement>('.pills-sub a')].map((a) => a.textContent?.trim());
     expect(subPills).toContain('All Games · 22');
-    expect(subPills).toContain('🧊 3D & First-Person · 3');
-    expect(subPills).toContain('🕹️ Arcade & Comedy · 6');
+    expect(subPills).toContain('3D & First-Person · 3');
+    expect(subPills).toContain('Arcade & Comedy · 6');
     expect(subPills.some((t) => t?.includes('Puzzle'))).toBe(false);
+
+    // The directory keeps a picture sign with each category, for whoever wants it. This page draws none of them.
+    expect(container.textContent).not.toMatch(/\p{Extended_Pictographic}/u);
 
     // Section heading shows main category › subcategory
     const headingText = container.querySelector('#all-apps-title')?.textContent ?? '';
@@ -190,7 +193,7 @@ describe('Main categories and subcategories UI', () => {
       href: a.getAttribute('href'),
       text: a.textContent?.trim(),
     }));
-    expect(crumbLinks).toContainEqual({ href: '/apps?category=games', text: '🎮 Games' });
-    expect(crumbLinks).toContainEqual({ href: '/apps?category=games&subcategory=3d', text: '🧊 3D & First-Person' });
+    expect(crumbLinks).toContainEqual({ href: '/apps?category=games', text: 'Games' });
+    expect(crumbLinks).toContainEqual({ href: '/apps?category=games&subcategory=3d', text: '3D & First-Person' });
   });
 });

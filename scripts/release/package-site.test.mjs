@@ -217,7 +217,7 @@ test('the documentation is packaged only from a dist built from HEAD, and named 
  * Every config the build emits used to hand index.html, at 200, to any
  * browser navigation that was not a real file: a stale or mistyped link
  * looked like a page to crawlers, link checkers and browser history. Now
- * each names the site's own pages — /, /apps, /app/<slug>, /publish, a
+ * each names the site's own pages — /, /apps, /app/<slug>, /publish, /runtimes, a
  * trailing slash allowed — and sends the rest to a 404 whose body is the
  * site, so its not-found page shows. build-site.mjs runs the build when
  * imported, so the rules are read from its source and each allowlist is
@@ -233,8 +233,8 @@ function rawBlock(name) {
   return match[1];
 }
 
-const SITE_PAGES = ['', 'apps', 'apps/', 'app/space-invaders', 'app/space-invaders/', 'app/x%20y', 'publish', 'publish/'];
-const NOT_PAGES = ['nothing-here', 'nothing-here/', 'apps/extra', 'app', 'app/', 'app/x/y', 'publishing', 'apps.html', 'web/app/Notes', 'studio/x', 'game/x', 'play/x', 'api/apps'];
+const SITE_PAGES = ['', 'apps', 'apps/', 'app/space-invaders', 'app/space-invaders/', 'app/x%20y', 'publish', 'publish/', 'runtimes', 'runtimes/'];
+const NOT_PAGES = ['nothing-here', 'nothing-here/', 'apps/extra', 'app', 'app/', 'app/x/y', 'publishing', 'runtimes/flash', 'runtime', 'apps.html', 'web/app/Notes', 'studio/x', 'game/x', 'play/x', 'api/apps'];
 
 test('the Apache rules serve the site only for its own pages and 404 the rest, with the site as the error body', () => {
   const apache = rawBlock('APACHE_CONFIG');
@@ -249,6 +249,7 @@ test('the Apache rules serve the site only for its own pages and 404 the rest, w
     'RewriteRule ^api(?:/.*)?$ api/index.php [QSA,L]',
     'RewriteRule ^data(?:/|$) - [R=404,L]',
     'RewriteRule ^app/[^/]+/?$ api/index.php [L]',
+    'RewriteRule ^runtimes/?$ api/index.php [L]',
     'RewriteRule ^play/?$ /apps [R=302,L]',
     'RewriteRule ^play/index\\.html$ /apps [R=301,L]',
     'RewriteRule ^play/(?!assets(?:/|$))[^/]+(?:/.*)?$ api/index.php [L]',
@@ -336,7 +337,7 @@ test('the PHP router and the static-host redirects apply the same allowlist', ()
   // The _redirects template nests template literals, so it is checked as
   // the text the build writes: the site's pages at 200, then the rest at 404.
   const redirects = buildSource.slice(buildSource.indexOf("path.join(outDir, '_redirects')"));
-  assert.ok(redirects.includes('/apps  /index.html  200\\n/app/:slug  /index.html  200\\n/publish  /index.html  200\\n/*  /index.html  404\\n'), 'the _redirects rules');
+  assert.ok(redirects.includes('/apps  /index.html  200\\n/app/:slug  /index.html  200\\n/publish  /index.html  200\\n/runtimes  /index.html  200\\n/*  /index.html  404\\n'), 'the _redirects rules');
   assert.ok(!buildSource.includes('/*  /index.html  200'), 'no catch-all 200 is left');
 });
 

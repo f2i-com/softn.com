@@ -228,7 +228,7 @@ try {
 }
 
 console.log(`\n  softn topology  ${base}`);
-console.log(`  /               site (directory, /publish, /app/<slug>)`);
+console.log(`  /               site (directory, /publish, /runtimes, /app/<slug>)`);
 console.log(`  /web/           runtime        /studio/   AI studio`);
 console.log(`  /builder/       visual builder /play/     play pages`);
 console.log(`  /api/           directory API  data: ${dataDir}${keepData ? ' (kept)' : ''}\n`);

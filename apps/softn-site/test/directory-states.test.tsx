@@ -127,7 +127,7 @@ describe('route selection', () => {
     mountApp('/nothing-here');
     await settle();
     expect(container.textContent).toContain('There is no page at /nothing-here');
-    expect(container.textContent).not.toContain('Open an app.');
+    expect(container.querySelector('main')!.textContent).not.toContain('Open an app.');
     expect(document.title).toMatch(/not found/i);
     const hrefs = [...container.querySelectorAll('main a')].map((a) => a.getAttribute('href'));
     expect(hrefs).toEqual(expect.arrayContaining(['/', '/apps', '/publish']));
@@ -315,7 +315,10 @@ describe('search sorting and filter recovery', () => {
     mountApp('/apps?q=notes&category=games&author=Sam&tag=team&cap=nonet&sort=newest&page=2');
     await settle();
     const active = container.querySelector('[aria-label="Active filters"]')!;
-    expect(active.querySelectorAll('a[aria-label^="Remove "]')).toHaveLength(5);
+    // The search is in its own box and a known category is black in its row; the rest is named here.
+    expect([...active.querySelectorAll('a[aria-label^="Remove "]')].map((link) => link.getAttribute('aria-label'))).toEqual([
+      'Remove Tag: #team', 'Remove Author: Sam', 'Remove Does not ask for the internet',
+    ]);
     const removeAuthor = active.querySelector<HTMLAnchorElement>('a[aria-label="Remove Author: Sam"]')!;
     act(() => removeAuthor.click());
     await settle();
@@ -324,7 +327,7 @@ describe('search sorting and filter recovery', () => {
     const clearAll = container.querySelector<HTMLAnchorElement>('a.directory-clear-filters')!;
     act(() => clearAll.click());
     await settle();
-    expect(window.location.search).toBe('?sort=newest');
+    expect(window.location.search).toBe('?q=notes&sort=newest');
     expect(container.querySelector('[aria-label="Active filters"]')).toBeNull();
     // Choosing a sort should immediately lead with its results, not the featured shelf.
     expect(listApps.mock.calls.some(([params]) => params.sort === 'runs')).toBe(false);
@@ -352,9 +355,9 @@ describe('search sorting and filter recovery', () => {
 
   it('offers the same sort-preserving clear action when no apps match', async () => {
     listApps.mockResolvedValue(reply([]));
-    mountApp('/apps?q=missing&sort=newest');
+    mountApp('/apps?q=missing&cap=nonet&sort=newest');
     await settle();
-    expect(container.querySelector('.directory-clear-filters')?.getAttribute('href')).toBe('/apps?sort=newest');
+    expect([...container.querySelectorAll<HTMLAnchorElement>('.empty a')].find((link) => link.textContent === 'Clear the search')?.getAttribute('href')).toBe('/apps?cap=nonet&sort=newest');
     const clear = [...container.querySelectorAll<HTMLAnchorElement>('.empty a')].find((link) => link.textContent === 'Clear the filters')!;
     expect(clear.getAttribute('href')).toBe('/apps?sort=newest');
     act(() => clear.click());

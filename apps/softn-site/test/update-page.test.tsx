@@ -123,13 +123,13 @@ describe('the update page', () => {
   it('offers no git to an app that plays on its own site, as it has no bundle here to replace', async () => {
     getApp.mockImplementation(async (slug: string) => ({ ...detail(slug), external: { url: 'https://elsewhere.test/', host: 'elsewhere.test' } }));
     await mountUpdate('linked');
-    expect(container.querySelector('h1')?.textContent).toBe('Notes');
+    expect(container.querySelector('h1')?.textContent).toBe('Update Notes');
     expect(container.querySelector('.git-push')).toBeNull();
   });
 
   it('takes a bundle dropped beside its zone as the new version, and leaves none stashed', async () => {
     await mountUpdate('notes');
-    expect(container.querySelector('h1')?.textContent).toBe('Notes');
+    expect(container.querySelector('h1')?.textContent).toBe('Update Notes');
 
     // What the page-wide handler does with a drop that missed the zone.
     act(() => {
@@ -158,13 +158,36 @@ describe('the update page', () => {
     expect(use.disabled).toBe(true);
   });
 
+  it('brings back an app unpublished earlier, with its edit key and nothing else', async () => {
+    getApp.mockRejectedValueOnce(new ApiError(404, 'No app is published under that name.'));
+    await mountUpdate('notes');
+    const button = () => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Bring it back')!;
+    expect(button().disabled).toBe(true);
+    await act(async () => {
+      const field = container.querySelector<HTMLInputElement>('input[type="password"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'a'.repeat(40));
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    // Taken down by the site and not by its owner: the directory says so, and nothing else happens.
+    updateListing.mockReset();
+    updateListing.mockRejectedValueOnce(new ApiError(403, 'The site owner took this app down.')).mockImplementation(async () => detail('notes'));
+    await act(async () => button().click());
+    await settle();
+    expect(container.querySelector('.form-error')?.textContent).toBe('The site owner took this app down.');
+    getApp.mockImplementation(async () => detail('notes'));
+    await act(async () => button().click());
+    await settle();
+    expect(updateListing).toHaveBeenLastCalledWith('notes', 'a'.repeat(40), { hidden: false });
+    expect(container.querySelector('h1')?.textContent).toBe('Update Notes');
+  });
+
   it('forgets the key of an app it unpublished, with "Keep it in this browser" checked', async () => {
     // Every action stored the key it used once it succeeded, unpublishing
     // included: the key was forgotten and then written straight back, so
     // "Your apps" listed the app as gone with a key that opened nothing.
     localStorage.setItem('softn.site.editKeys', JSON.stringify({ notes: 'a'.repeat(40), other: 'b'.repeat(40) }));
     unpublish.mockResolvedValue(undefined);
-    // Unpublishing goes on to the directory, which scrolls; jsdom has no scrolling.
+    // What is left of the page is at its top; jsdom has no scrolling.
     vi.stubGlobal('scrollTo', vi.fn());
     await mountUpdate('notes');
     expect(container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true);
@@ -179,10 +202,18 @@ describe('the update page', () => {
     await press('Yes, unpublish it');
     expect(unpublish).toHaveBeenCalledWith('notes', 'a'.repeat(40));
     expect(savedKeys()).toEqual({ other: 'b'.repeat(40) });
+    // A press too many is undone where it was made: the key is still in its field.
+    expect(container.querySelector('h1')?.textContent).toBe('Notes is taken down.');
+    updateListing.mockReset();
+    updateListing.mockImplementation(async () => detail('notes'));
+    await press('Bring it back');
+    expect(updateListing).toHaveBeenCalledWith('notes', 'a'.repeat(40), { hidden: false });
+    expect(savedKeys()).toEqual({ notes: 'a'.repeat(40), other: 'b'.repeat(40) });
+    expect(container.querySelector('h1')?.textContent).toBe('Update Notes');
   });
 
   it('keeps and finds the key under the app’s own slug, whatever the link spelled', async () => {
-    // "Already published an app?" sends what the visitor typed, often the
+    // "Use its edit key" sends what the visitor typed, often the
     // app's name, and the directory answers it with the app. The key kept for
     // the app's slug was not filled in, and the one used was kept under the
     // typed spelling: a second entry no backup restore takes (not a slug).
@@ -213,7 +244,7 @@ describe('the update page', () => {
     });
     await settle();
     expect(getApp).toHaveBeenCalledTimes(2);
-    expect(container.querySelector('h1')?.textContent).toBe('Notes');
+    expect(container.querySelector('h1')?.textContent).toBe('Update Notes');
   });
 
   it('offers no retry for an app the directory says is not there', async () => {
@@ -223,18 +254,19 @@ describe('the update page', () => {
     expect([...container.querySelectorAll('button')].some((b) => b.textContent === 'Try again')).toBe(false);
   });
 
-  it('says the same on the form for a new app', async () => {
+  it('says the same beside the picture of a new app', async () => {
     vi.stubGlobal('createImageBitmap', () => Promise.reject(new DOMException('The source image could not be decoded.', 'InvalidStateError')));
     await act(async () => {
       root.render(<PublishPage route={{ path: '/publish', query: new URLSearchParams() }} categories={[]} onCategories={() => {}} categoriesError={null} onRetryCategories={() => {}} />);
     });
+    act(() => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Fill in by hand')!.click());
     const input = container.querySelector<HTMLInputElement>('input[type="file"][accept^="image/"]')!;
     Object.defineProperty(input, 'files', { value: [new File(['not a png'], 'shot.png', { type: 'image/png' })], configurable: true });
     await act(async () => {
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
     await settle();
-    expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/shot\.png could not be read as a picture/i);
-    expect(container.querySelector('.thumb-preview')).toBeNull();
+    expect(container.querySelector('.publish-picture [role="alert"]')?.textContent).toMatch(/shot\.png could not be read as a picture/i);
+    expect(container.querySelector('.publish-preview img')).toBeNull();
   });
 });

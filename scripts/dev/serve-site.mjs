@@ -56,11 +56,11 @@ function fallbackFor(pathname) {
 }
 
 // The site's own pages, and only those: the front door, the directory, an
-// app's page and the publish form. The same allowlist the Apache rules, the
+// app's page, the publish form and the page of other formats. The same allowlist the Apache rules, the
 // nginx map and the PHP router apply (scripts/release/package-site.test.mjs checks
 // those three agree); the preview must not be more generous than the hosts
 // it previews for, or a broken link looks fine here and 404s in production.
-const SITE_PAGE = /^\/(?:apps|app\/[^/]+|publish)?\/?$/;
+const SITE_PAGE = /^\/(?:apps|app\/[^/]+|publish|runtimes)?\/?$/;
 
 function mayUseSpaFallback(pathname) {
   // A missing static asset must stay a 404 even when a browser sends

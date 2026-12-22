@@ -1,22 +1,19 @@
 /**
- * The front door says what the product is: app logic in JavaScript or Python.
+ * The front page says which languages an app can be written in, once, where a developer looks for it.
  * Python is highlighted as Python (a `#` is a comment there, and `#each`
  * everywhere else).
  */
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { Footer } from '../src/components/Footer';
 import { ForDevelopers } from '../src/components/home/ForDevelopers';
-import { WhyDifferent } from '../src/components/home/WhyDifferent';
 import { highlight, languageOf } from '../src/lib/highlight';
 import { runsLabel } from '../src/lib/format';
 
 const text = (element: React.ReactElement) => renderToStaticMarkup(element).replace(/<[^>]+>/g, '').replace(/&#x27;|&rsquo;/g, '’');
 
-it('names both logic languages wherever the site describes the engine', () => {
-  expect(text(<Footer />)).toMatch(/engine for JavaScript\s+and Python/);
-  expect(text(<ForDevelopers />)).toMatch(/JavaScript[\s\S]+Python/);
-  expect(text(<WhyDifferent />)).toContain('logic is JavaScript or Python');
+it('names the languages a page and a backend can be written in', () => {
+  const said = text(<ForDevelopers />);
+  for (const language of ['HTML', 'React', 'Vue', 'PHP', 'JavaScript', 'TypeScript', 'Rust', 'Python', 'SQLite']) expect(said).toContain(language);
 });
 
 it('highlights Python as Python and SoftN markup as markup', () => {

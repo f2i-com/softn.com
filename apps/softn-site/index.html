@@ -32,14 +32,18 @@
       })();
     </script>
     <!--
-      Hides the pre-hydration SSR shell until the stylesheet is applied and
-      React has mounted (preventing an unstyled flash in both Vite dev mode and
-      slow production loads). Crawlers and no-JS visitors never set
-      `data-softn-booting`, so `#boot` stays visible to them.
+      Holds back what is in #root until the stylesheet is applied and React has
+      drawn the page, so that an address which draws something else (/apps, a
+      demo that has moved) does not show this page's text first, and the dev
+      server's page is not seen without its styles. The front page as the build
+      has drawn it (data-softn-prerendered) is what will be there: it is shown
+      at once. Crawlers and visitors without scripts always see it.
     -->
     <script>
       (function () {
         var root = document.documentElement;
+        var at = window.location;
+        if (root.hasAttribute('data-softn-prerendered') && at.pathname === '/' && !/[?&](softn-restore|flash|officebi|native)=/.test(at.search)) return;
         root.setAttribute('data-softn-booting', '1');
         window.setTimeout(function () {
           root.removeAttribute('data-softn-booting');
@@ -66,15 +70,15 @@
         visibility: hidden;
       }
     </style>
-    <title>SoftN — build apps you can run, edit and share</title>
+    <title>SoftN: open an app, change it, share it as one file</title>
     <meta
       name="description"
-      content="Build apps you can run, edit and share: try a real app in your browser, change it visually, in JavaScript or Python, or with AI, and publish your own. The source travels in one .softn file."
+      content="Play and edit whole apps and 3D games in your browser, with nothing to install and no account. Make your own with AI or by hand, in HTML, React, Vue, PHP or Python with SQLite, and share it as one .softn file."
     />
-    <meta property="og:title" content="SoftN — build apps you can run, edit and share" />
+    <meta property="og:title" content="SoftN: open an app, change it, share it as one file" />
     <meta
       property="og:description"
-      content="Try a real app, change it and publish your own: a visual builder, JavaScript or Python, or your own AI, with the source in one .softn file."
+      content="Play and edit whole apps and 3D games in your browser. Nothing to install, no account. Make your own and share it as one .softn file."
     />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="SoftN" />
@@ -89,35 +93,30 @@
     <!-- Twitter reads the og:* tags for everything else, but only once this
          one tells it the card is a large-image card. -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="SoftN — build apps you can run, edit and share" />
+    <meta name="twitter:title" content="SoftN: open an app, change it, share it as one file" />
     <meta
       name="twitter:description"
-      content="Try a real app, change it and publish your own: a visual builder, JavaScript or Python, or your own AI, with the source in one .softn file."
+      content="Play and edit whole apps and 3D games in your browser. Nothing to install, no account. Make your own and share it as one .softn file."
     />
     <meta name="twitter:image" content="https://softn.com/og.png" />
     <meta name="twitter:image:alt" content="SoftN — a directory of sandboxed apps, and the runtime that runs them." />
     <meta name="robots" content="index,follow,max-image-preview:large" />
-    <script type="application/ld+json" id="softn-ld-json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","name":"SoftN","url":"https://softn.com/","logo":"https://softn.com/apple-touch-icon.png"},{"@type":"WebSite","name":"SoftN","url":"https://softn.com/","description":"Build apps you can run, edit and share in one .softn file.","potentialAction":{"@type":"SearchAction","target":"https://softn.com/apps?q={search_term_string}","query-input":"required name=search_term_string"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Can SoftN run real backend code locally in my browser?","acceptedAnswer":{"@type":"Answer","text":"Yes. A SoftN v2 Web Container bundles standard frontend files alongside a real HTTP backend — PHP (including Slim 4 and PDO SQLite), JavaScript, TypeScript, Rust, or Python — and an XDB SQLite database inside one .softn file. When opened in your browser, the backend executes inside a ZIPP WebAssembly Worker with IndexedDB persistence, so full-stack apps run completely locally with no server or Docker install."}},{"@type":"Question","name":"Can I host the same app multi-user, and is backend code still sandboxed?","acceptedAnswer":{"@type":"Answer","text":"Yes. Run the exact same .softn bundle through the directory's flexible hosting (browser, server, or hybrid with ?mode=local), on softn-server, or on softn-host-php with zero app code changes. Every incoming backend request executes inside ZIPP's interpreter-only safe-sandbox VM against shared WAL SQLite on disk."}},{"@type":"Question","name":"What does Runtime download for offline use?","acceptedAnswer":{"@type":"Answer","text":"Open the app online once. Runtime saves its files and the engine its code needs. Many vanilla JavaScript, React, Vue, and classic .ui apps use the lite engine, while Python and Intl code use the full engine."}},{"@type":"Question","name":"Can I bring a website?","acceptedAnswer":{"@type":"Answer","text":"Yes — client-side web apps and compiled static builds (dist/index.html from Vite, React, Preact, Vue, or Vanilla JS) can be zipped directly into a .softn container with zero rewrites. External network calls stay blocked unless declared in permission.json and approved by the user."}}]}]}</script>
+    <script type="application/ld+json" id="softn-ld-json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","name":"SoftN","url":"https://softn.com/","logo":"https://softn.com/apple-touch-icon.png"},{"@type":"WebSite","name":"SoftN","url":"https://softn.com/","description":"Open an app, change it, and share it as one .softn file.","potentialAction":{"@type":"SearchAction","target":"https://softn.com/apps?q={search_term_string}","query-input":"required name=search_term_string"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Do I need an account, or to pay?","acceptedAnswer":{"@type":"Answer","text":"No. You can play, make and publish apps without an account, and SoftN is free and open source. To build with AI you connect an AI of your own, which may charge you. The add-ons for Flash, Office, Windows, Android and iPhone files are free for personal use and learning, and other uses need a licence."}},{"@type":"Question","name":"Is it safe to open somebody else’s app?","acceptedAnswer":{"@type":"Answer","text":"An app runs in a sandbox: it cannot read your files, your other tabs or another app’s data. If it wants the camera, the microphone or the internet it has to say so, and you are asked, unless the site has marked the app as trusted. What you type into an app is up to you, so do not give a password to one you do not know."}},{"@type":"Question","name":"Where is my data kept?","acceptedAnswer":{"@type":"Answer","text":"On your device, unless the app says otherwise. Some apps also keep a database on the server they are published on, shared by everyone who uses them, and a hosted app keeps its data there. To give a team its own sign-in and records, host the app with FormLogic."}},{"@type":"Question","name":"Does it work offline?","acceptedAnswer":{"@type":"Answer","text":"Open the app once with a connection. When its card in Runtime says Offline ready, it opens without one. Anything the app gets from the internet or from a server still needs a connection."}},{"@type":"Question","name":"Can I change somebody else’s app?","acceptedAnswer":{"@type":"Answer","text":"Yes, in your own copy: press Remix on its page, or open its .softn file in Agent or Builder. If you publish the copy, the original is credited. Only the person with the original’s edit key can change that one, and some hosted apps keep their server code to themselves and cannot be copied."}},{"@type":"Question","name":"Can I bring a website I already have?","acceptedAnswer":{"@type":"Answer","text":"If it runs in the browser, yes. Zip the built site, with its index.html, and open the zip in Builder, Agent or Runtime. It can reach other sites only if you list them and the person using it allows it."}}]}]}</script>
   </head>
   <body>
     <div id="root"><!--softn:ssr-->
       <main id="boot" data-softn-ssr="home">
-        <header>
-          <h1>SoftN — build apps you can run, edit and share</h1>
-          <p>Try a real app in your browser, change it visually, in JavaScript or Python, or with AI, and publish your own. The source travels in one .softn file.</p>
-          <nav aria-label="Primary">
-            <a href="/apps">Browse Apps Directory</a> ·
-            <a href="/web/">Open Web Runtime</a> ·
-            <a href="/builder/">Visual Builder</a> ·
-            <a href="/studio/">Agent</a> ·
-            <a href="/publish">Publish an App</a> ·
-            <a href="/docs/">Documentation</a>
-          </nav>
-        </header>
-        <section>
-          <h2>Single-file sandboxed web apps</h2>
-          <p>Run classic SoftN .ui applications and full-stack Web Container v2 apps directly in a sandboxed browser runtime or self-hosted server with zero lock-in.</p>
-        </section>
+        <h1>Open an app. Change it. Share it as one file.</h1>
+        <p>Play and edit whole apps and 3D games in your browser. Nothing to install, no account. Make your own and share it as one .softn file.</p>
+        <nav aria-label="Primary">
+          <a href="/apps">Browse apps</a>
+          <a href="/web/">Runtime</a>
+          <a href="/studio/">Agent</a>
+          <a href="/builder/">Builder</a>
+          <a href="/game/">Game Studio</a>
+          <a href="/publish">Publish an app</a>
+          <a href="/docs/">Guides</a>
+        </nav>
       </main>
     <!--/softn:ssr--></div>
     <script type="module" src="/src/main.tsx"></script>

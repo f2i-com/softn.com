@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { listApps, type AppCard as AppCardData, type CapabilityFilter, type Category, type HostingFilter } from '../lib/api';
 import { navigate, type Route } from '../lib/router';
 import { setTitle } from '../lib/meta';
 import { AppGrid } from '../components/directory/AppCard';
-import { CAP_FILTERS, HOSTING_FILTERS, SORTS, CapabilityChips, CategoriesNotice, CategoryChips, HostingChips, Pagination, SearchBox, SortSelect, SubcategoryChips } from '../components/directory/Controls';
+import { CAP_FILTERS, HOSTING_FILTERS, SORTS, CategoriesNotice, CategoryChips, FilterPanel, Pagination, SearchBox, SortSelect, SubcategoryChips } from '../components/directory/Controls';
+import './directory.css';
 
 interface Filters {
   q: string;
@@ -63,11 +64,10 @@ export function parsePageParam(raw: string | null): number {
 }
 
 /*
- * The Apps page: the directory, and nothing in front of it. The heading, the
- * search and the filters are three short rows, and the list starts under
- * them, in the first screen of a phone and a laptop alike. The featured shelf
- * used to lead here too: it is the front page's hero, and on this page it was
- * 350px of the five apps the list then began with.
+ * The Apps page: the directory, and nothing in front of it. The heading with
+ * the search, one row of categories, and the list, in the first screen of a
+ * phone and a laptop alike. What an app asks for and where it runs is behind
+ * one Filters button: it is a question few visitors arrive with.
  *
  * The categories are labels and chips. When their request fails the listing
  * is still asked for and still shown, without them; the failure is a notice
@@ -107,7 +107,8 @@ export function DirectoryPage({
   const rawPage = route.query.get('page');
   const page = parsePageParam(rawPage);
   const filters: Filters = { q, category, subcategory, tag, author, cap, hosting, sort, page };
-  const filtered = Boolean(q || category !== 'all' || subcategory || tag || author || cap || hosting);
+  const narrowed = Boolean(category !== 'all' || subcategory || tag || author || cap || hosting);
+  const filtered = Boolean(q) || narrowed;
 
   // Three things the listing can be: not loaded yet (no reply so far), a
   // reply with nothing in it, and a request that failed. They used to share
@@ -122,7 +123,10 @@ export function DirectoryPage({
   const [attempt, setAttempt] = useState(0);
   const current = categories.find((c) => c.id === category);
   const currentSub = current?.subcategories?.find((s) => s.slug === subcategory);
-  const visibleSubs = (current?.subcategories ?? []).filter((s) => s.apps > 0 || s.slug === subcategory);
+  // Games lead the row: they need no explaining, and there are few of them among the rest.
+  const ordered = useMemo(() => [...categories].sort((a, b) => Number(b.id === 'games') - Number(a.id === 'games')), [categories]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const panelId = useId();
   const capName = CAP_FILTERS.find((c) => c.id === cap)?.name;
   const hostingName = HOSTING_FILTERS.find((h) => h.id === hosting)?.name;
 
@@ -197,20 +201,27 @@ export function DirectoryPage({
   let heading: React.ReactNode = 'All apps';
   if (q) heading = <>Matching “{q}”</>;
   else if (author) heading = <>By {author}</>;
-  else if (current && subcategory) heading = <>{current.emoji} {current.name} <span className="muted" aria-hidden="true">›</span> {currentSub ? `${currentSub.emoji} ${currentSub.name}` : subcategory}</>;
-  else if (current) heading = <>{current.emoji} {current.name}</>;
+  else if (current && subcategory) heading = <>{current.name} <span className="muted" aria-hidden="true">›</span> {currentSub?.name ?? subcategory}</>;
+  else if (current) heading = current.name;
   // The category is known by id even when the categories request failed.
   else if (category !== 'all') heading = <>In {category}{subcategory ? ` / ${subcategory}` : ''}</>;
   else if (tag) heading = <>Tagged #{tag}</>;
   else if (hostingName) heading = hostingName;
   else if (cap) heading = CAP_FILTERS.find((c) => c.id === cap)?.name ?? 'All apps';
 
-  const count = loading ? (loaded ? 'Updating results…' : 'Loading…') : total === 0 ? 'Nothing matches.' : `${total} app${total === 1 ? '' : 's'}${pages > 1 ? `, page ${page} of ${pages}` : ''}`;
+  // The line is read out when it changes. While the next list is on its way it
+  // keeps the count it has: with a search that follows the typing, a word for
+  // every letter would be read instead of the answer.
+  const count = !loaded ? 'Loading…' : total === 0 ? 'Nothing matches.' : `${total} app${total === 1 ? '' : 's'}${pages > 1 ? `, page ${page} of ${pages}` : ''}`;
+  const filtersOn = Number(Boolean(hosting)) + Number(Boolean(cap));
   const empty = loaded && !loading && !error && total === 0;
+  // What the page does not show in place already. The search is in its box, with a
+  // button that clears it; a category is black in its row, beside "All". One the
+  // row does not have (a mistyped address, categories that did not load) is here.
+  const categoriesKnown = categories.length > 0 || categoriesError !== null;
   const activeFilters = [
-    ...(q ? [{ label: `Search: ${q}`, clear: { q: '' } }] : []),
-    ...(category !== 'all' ? [{ label: `Category: ${current?.name ?? category}`, clear: { category: 'all', subcategory: '' } }] : []),
-    ...(subcategory ? [{ label: `Subcategory: ${currentSub?.name ?? subcategory}`, clear: { subcategory: '' } }] : []),
+    ...(category !== 'all' && !current && categoriesKnown ? [{ label: `Category: ${category}`, clear: { category: 'all', subcategory: '' } }] : []),
+    ...(subcategory && !currentSub && categoriesKnown ? [{ label: `Subcategory: ${subcategory}`, clear: { subcategory: '' } }] : []),
     ...(tag ? [{ label: `Tag: #${tag}`, clear: { tag: '' } }] : []),
     ...(author ? [{ label: `Author: ${author}`, clear: { author: '' } }] : []),
     ...(hosting ? [{ label: HOSTING_FILTERS.find((item) => item.id === hosting)!.name, clear: { hosting: '' as const } }] : []),
@@ -223,7 +234,7 @@ export function DirectoryPage({
         <header className="directory-top">
           <div className="directory-intro">
             <h1 className="page-title">Apps</h1>
-            <p className="directory-lede">
+            <p className={`directory-lede${author && !q ? '' : ' directory-lede-plain'}`}>
               {author && !q ? (
                 <>
                   Everything {author} has published. <a href={buildUrl({ ...filters, author: '', page: 1 })}>All authors</a>
@@ -231,86 +242,74 @@ export function DirectoryPage({
               ) : (currentSub?.description || current?.description) && !q ? (
                 currentSub?.description || current?.description
               ) : (
-                <>Play a game or try an app in your browser. Filter by where it runs and what it can access.</>
+                <>
+                  Games and tools that run in your browser, with nothing to install.
+                  {ordered[0]?.id === 'games' && ordered[0].apps > 0 && (
+                    <>
+                      {' '}
+                      New here? <a href="/apps?category=games">Start with a game</a>.
+                    </>
+                  )}
+                </>
               )}
             </p>
           </div>
-          <div className="directory-bar">
-            <SearchBox initial={q} onSearch={(value) => go({ q: value, sort: value ? 'relevance' : sort })} />
-          </div>
+          {/* The address follows the typing and Back does not step through it. */}
+          <SearchBox
+            initial={q}
+            onSearch={(value) => navigate(buildUrl({ ...filters, page: 1, q: value, sort: value && !q ? 'relevance' : sort }), true)}
+          />
         </header>
 
         <section className="directory-all" aria-labelledby="all-apps-title">
-          <div className="directory-filters">
+          <div className="directory-tools">
+            {!categoriesKnown && <div className="directory-categories directory-categories-wait" aria-hidden="true" />}
             {categories.length > 0 && (
-              <>
-                <div className="directory-categories-desktop">
-                  <CategoryChips
-                    categories={categories}
-                    selected={category}
-                    hrefFor={(id) => buildUrl({ ...filters, page: 1, category: id, subcategory: '' })}
-                    onSelect={(id) => go({ category: id, subcategory: '' })}
-                    collapseEmpty
+              <nav className="directory-categories" aria-label="Categories">
+                <CategoryChips
+                  categories={ordered}
+                  selected={category}
+                  hrefFor={(id) => buildUrl({ ...filters, page: 1, category: id, subcategory: '' })}
+                  onSelect={(id) => go({ category: id, subcategory: '' })}
+                  collapseEmpty
+                />
+                {current && (
+                  <SubcategoryChips
+                    parent={current}
+                    selected={subcategory}
+                    hrefFor={(subSlug) => buildUrl({ ...filters, page: 1, category: current.id, subcategory: subSlug })}
+                    onSelect={(subSlug) => go({ category: current.id, subcategory: subSlug })}
                   />
-                  {current && (
-                    <SubcategoryChips
-                      parent={current}
-                      selected={subcategory}
-                      hrefFor={(subSlug) => buildUrl({ ...filters, page: 1, category: current.id, subcategory: subSlug })}
-                      onSelect={(subSlug) => go({ category: current.id, subcategory: subSlug })}
-                    />
-                  )}
-                </div>
-                <label className="sort directory-categories-mobile">
-                  <span className="sort-label">Category</span>
-                  <select aria-label="Filter apps by category" value={category} onChange={(event) => go({ category: event.target.value, subcategory: '' })}>
-                    <option value="all">All categories</option>
-                    {category !== 'all' && !current && <option value={category}>{category}</option>}
-                    {categories.map((item) => <option key={item.id} value={item.id}>{item.name}{item.apps ? ` · ${item.apps}` : ''}</option>)}
-                  </select>
-                </label>
-                {current && visibleSubs.length > 0 && (
-                  <label className="sort directory-categories-mobile">
-                    <span className="sort-label">Subcategory</span>
-                    <select aria-label={`Filter ${current.name} by subcategory`} value={subcategory} onChange={(event) => go({ category: current.id, subcategory: event.target.value })}>
-                      <option value="">All {current.name}{current.apps ? ` · ${current.apps}` : ''}</option>
-                      {visibleSubs.map((sub) => <option key={sub.slug} value={sub.slug}>{sub.name}{sub.apps ? ` · ${sub.apps}` : ''}</option>)}
-                    </select>
-                  </label>
                 )}
-              </>
+              </nav>
             )}
-            <div className="directory-caps-desktop">
-              <HostingChips selected={hosting} onSelect={(id) => go({ hosting: id })} />
-              <CapabilityChips selected={cap} onSelect={(id) => go({ cap: id })} />
+            <div className="directory-tools-end">
+              <button type="button" className="directory-filter-button" aria-expanded={filtersOpen} aria-controls={panelId} onClick={() => setFiltersOpen((open) => !open)}>
+                Filters
+                {filtersOn > 0 && (
+                  <span className="directory-filter-count">
+                    {filtersOn}
+                    <span className="visually-hidden"> on</span>
+                  </span>
+                )}
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="m2 3.5 3 3 3-3" />
+                </svg>
+              </button>
+              <SortSelect value={sort} searching={Boolean(q)} onChange={(s) => go({ sort: s })} />
             </div>
-            {/* The same choices as compact fields on a phone. */}
-            <label className="sort directory-caps-mobile">
-              <span className="sort-label">Hosting</span>
-              <select aria-label="Filter apps by hosting mode" value={hosting} onChange={(event) => go({ hosting: asHosting(event.target.value) })}>
-                <option value="">Any hosting</option>
-                {HOSTING_FILTERS.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-            </label>
-            <label className="sort directory-caps-mobile">
-              <span className="sort-label">Sandbox</span>
-              <select aria-label="Filter apps by what they can reach" value={cap} onChange={(event) => go({ cap: asCap(event.target.value) })}>
-                <option value="">Any capabilities</option>
-                {CAP_FILTERS.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-            </label>
           </div>
+          {filtersOpen && <FilterPanel id={panelId} hosting={hosting} cap={cap} onHosting={(id) => go({ hosting: id })} onCap={(id) => go({ cap: id })} />}
           {/* One failure, one notice: when the list has not loaded either, its notice below says so and its Retry asks for both. */}
           <CategoriesNotice error={error ? null : categoriesError} onRetry={onRetryCategories} />
-          {filtered && (
+          {activeFilters.length > 0 && (
             <div className="directory-active-filters" role="group" aria-label="Active filters">
-              <span className="directory-filter-label">Filtered by</span>
               {activeFilters.map((filter) => (
                 <a key={filter.label} className="pill directory-filter-remove" href={buildUrl({ ...filters, ...filter.clear, page: 1 })} aria-label={`Remove ${filter.label}`}>
                   <span>{filter.label}</span><span aria-hidden="true">×</span>
                 </a>
               ))}
-              <a className="directory-clear-filters" href={buildUrl({ sort })}>Clear all</a>
+              {activeFilters.length > 1 && <a className="directory-clear-filters" href={buildUrl({ q, sort })}>Clear all</a>}
             </div>
           )}
           <div className="directory-section-head">
@@ -322,8 +321,6 @@ export function DirectoryPage({
                 {count}
               </p>
             )}
-            {/* The order of the list, at the head of the list. */}
-            <SortSelect value={sort} searching={Boolean(q)} onChange={(s) => go({ sort: s })} />
           </div>
           {error && (
             <div className="notice" role="alert">
@@ -348,23 +345,25 @@ export function DirectoryPage({
               <p className="empty-title">No app matches that yet.</p>
               <p className="muted">
                 {q
-                  ? 'Try a different word, or fewer filters.'
+                  ? narrowed
+                    ? 'Try a different word, or fewer filters.'
+                    : 'Try a different word.'
                   : filtered
                     ? 'Try fewer filters, or a different word.'
                     : 'The directory is empty. Drop .softn files anywhere on this page to publish them, one or a folder at once.'}
               </p>
               <p className="app-actions">
                 {q && (
-                  <a className="cta" href={buildUrl({ ...filters, q: '', page: 1 })}>
+                  <a className="cta cta-primary" href={buildUrl({ ...filters, q: '', page: 1 })}>
                     Clear the search
                   </a>
                 )}
-                {filtered && (
-                  <a className="cta" href={buildUrl({ sort })}>
+                {narrowed && (
+                  <a className={`cta ${q ? '' : 'cta-primary'}`} href={buildUrl({ sort })}>
                     Clear the filters
                   </a>
                 )}
-                <a className="cta cta-primary" href="/publish">
+                <a className={`cta ${filtered ? '' : 'cta-primary'}`} href="/publish">
                   {filtered ? 'Publish an app' : 'Publish the first one'}
                 </a>
               </p>

@@ -1,0 +1,809 @@
+/* ── The publish pages ─────────────────────────────────────────────────────
+   A new app, in two steps: the file, and then its listing beside a drawing of
+   it. The update page and the agent's review share the pieces. */
+.publish-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+}
+.publish-layout > * {
+  min-width: 0;
+  max-width: 46rem;
+}
+/* The apps this browser can change stand beside the file; once there is a
+   listing to look at, that does, and follows the form down. */
+@media (min-width: 960px) {
+  .publish-layout {
+    grid-template-columns: minmax(0, 46rem) minmax(18rem, 1fr);
+    grid-template-areas:
+      'file yours'
+      'ways yours';
+    grid-template-rows: auto 1fr;
+    column-gap: clamp(2rem, 5vw, 5rem);
+    align-items: start;
+  }
+  .publish-layout.is-listing {
+    grid-template-areas:
+      'file look'
+      'form look'
+      'ways yours';
+    grid-template-rows: auto auto auto;
+  }
+  .publish-top {
+    grid-area: file;
+  }
+  .publish-preview {
+    grid-area: look;
+    position: sticky;
+    top: 4.75rem;
+    max-width: 26rem;
+  }
+  .publish-layout > .publish-form {
+    grid-area: form;
+  }
+  .publish-ways {
+    grid-area: ways;
+  }
+  .publish-yours {
+    grid-area: yours;
+    max-width: 30rem;
+  }
+}
+.publish-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.publish-form .section-title {
+  margin: 0.5rem 0 0;
+}
+.publish-form > p {
+  margin: 0;
+}
+/* As tall as what is written in it, where the browser can. */
+.publish-form textarea {
+  field-sizing: content;
+  min-height: 5rem;
+  max-height: 14rem;
+}
+
+/* ── The file ──────────────────────────────────────────────────────── */
+.dropzone {
+  margin-top: 1.25rem;
+  border: 2px dashed var(--line-strong);
+  border-radius: 14px;
+  padding: 2.5rem 1.25rem;
+  text-align: center;
+  color: var(--dim);
+  cursor: pointer;
+  transition:
+    border-color 160ms var(--ease),
+    background 160ms var(--ease);
+}
+.dropzone:hover,
+.dropzone.over {
+  border-color: var(--dimmer);
+  background: var(--ink-2);
+}
+.dropzone.over {
+  border-color: var(--paper);
+}
+.dropzone.has-file {
+  text-align: left;
+  border: 1px solid var(--line);
+  padding: 0.875rem 1rem;
+}
+.dropzone-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+}
+.dropzone-title {
+  font-family: var(--display);
+  font-size: 1.25rem;
+  letter-spacing: -0.015em;
+  color: var(--paper);
+}
+.dropzone-hint {
+  max-width: 34rem;
+  text-wrap: balance;
+  font-size: 0.875rem;
+}
+.dropzone-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+.dropzone-file {
+  display: flex;
+  gap: 0.875rem;
+  align-items: center;
+}
+.dropzone-meta {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.875rem;
+}
+.dropzone-meta strong {
+  color: var(--paper);
+}
+.dropzone-replace {
+  flex-shrink: 0;
+}
+/* What is wrong with a file is a sentence, and needs the width. */
+@media (max-width: 480px) {
+  .dropzone-file {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .dropzone-meta {
+    flex-basis: calc(100% - 4rem);
+  }
+  .dropzone-replace {
+    margin-left: calc(48px + 0.875rem);
+  }
+}
+.dropzone-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  object-fit: contain;
+  background: var(--ink-3);
+  flex-shrink: 0;
+}
+.dropzone-icon-letter {
+  display: inline-grid;
+  place-items: center;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 1.25rem;
+  color: var(--paper);
+}
+.publish-top > .muted,
+.publish-top > .form-error {
+  margin-top: 0.75rem;
+}
+.publish-nofile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1.5rem;
+  margin-top: 0.75rem;
+  font-size: 0.875rem;
+  color: var(--dim);
+}
+.publish-nofile a,
+.publish-owned-notice a,
+.publish-credit a {
+  color: var(--paper);
+  text-decoration: underline;
+  text-decoration-color: var(--dimmer);
+  text-underline-offset: 3px;
+}
+.publish-nofile a:hover,
+.publish-owned-notice a:hover,
+.publish-credit a:hover {
+  text-decoration-color: var(--paper);
+}
+.publish-nofile .link-btn {
+  font-size: inherit;
+}
+/* What the directory will refuse, and what would make the listing worse. */
+.prepublish {
+  margin: 0.75rem 0 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 0.8125rem;
+}
+.prepublish-head {
+  margin: 0 0 0.375rem;
+  color: var(--paper);
+  font-weight: 600;
+}
+.prepublish-list {
+  margin: 0;
+  padding: 0 0 0 1.125rem;
+  color: var(--dim);
+}
+.prepublish-list li {
+  margin: 0.2rem 0;
+}
+.prepublish-error,
+.prepublish-error::marker {
+  color: var(--coral);
+}
+
+/* ── How it will look ──────────────────────────────────────────────── */
+/* The directory's card with nothing in it to press, so it does not answer to
+   a pointer as the real one does. */
+.publish-preview .app-card:hover {
+  border-color: var(--line-soft);
+  background: var(--ink-2);
+}
+.publish-preview .app-card-facts {
+  flex-wrap: wrap;
+  row-gap: 0.125rem;
+}
+/* In a narrow column the card is a phone's: a smaller picture, and Play drawn
+   without its word. */
+.publish-preview {
+  container-type: inline-size;
+}
+@container (max-width: 24rem) {
+  .publish-preview .app-card {
+    grid-template-columns: 5.25rem minmax(0, 1fr) auto;
+    gap: 0.5rem 0.625rem;
+    padding: 0.75rem;
+  }
+  .publish-preview .app-card-play {
+    width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0;
+  }
+  .publish-preview .app-card-play-label {
+    display: none;
+  }
+}
+.publish-trust {
+  margin: 0.75rem 0 0;
+  font-size: 0.875rem;
+  color: var(--dim);
+}
+.publish-picture {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  margin-top: 0.875rem;
+}
+.publish-picture > p {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+/* ── The listing ───────────────────────────────────────────────────── */
+.publish-owned-notice {
+  padding-left: 0.875rem;
+  border-left: 3px solid var(--line-strong);
+  font-size: 0.875rem;
+  color: var(--dim);
+}
+.publish-credit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  font-size: 0.9375rem;
+}
+.field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+@media (max-width: 820px) {
+  .publish .field-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.publish-category {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  align-items: stretch;
+}
+/* All of them in view where there is room; the browser's own list on a phone. */
+.publish-choice-list {
+  display: none;
+}
+.publish-choice-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.publish-choice-chips legend {
+  padding: 0 0 0.5rem;
+}
+.publish-choice-chips .pill {
+  cursor: pointer;
+}
+.publish-choice-chips .pill:has(:focus-visible) {
+  outline: 2px solid var(--focus, var(--paper));
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .publish-choice-list {
+    display: flex;
+  }
+  .publish-choice-chips {
+    display: none;
+  }
+}
+.publish-suggest {
+  align-self: flex-start;
+}
+.suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding-left: 0.875rem;
+  border-left: 3px solid var(--line-strong);
+}
+.suggest .cta {
+  align-self: flex-start;
+}
+.publish-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+.publish-missing {
+  color: var(--dim);
+  font-size: 0.875rem;
+}
+
+/* A line that opens: the details few need, and the other ways to publish. */
+.publish-more {
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  padding: 0 1rem;
+}
+.publish-more-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 600;
+  font-size: 0.9375rem;
+  color: var(--paper);
+}
+.publish-more-summary::-webkit-details-marker {
+  display: none;
+}
+.publish-more-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  white-space: nowrap;
+}
+.publish-more-title::before {
+  content: '';
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border: solid var(--dim);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform 150ms var(--ease);
+}
+.publish-more[open] .publish-more-title::before {
+  transform: rotate(45deg);
+}
+.publish-more-hint {
+  font-weight: 400;
+  font-size: 0.8125rem;
+}
+.publish-more-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0.25rem 0 1rem;
+}
+.publish-ways .publish-more-body {
+  gap: 1.75rem;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+.publish-ways .side-title {
+  margin-bottom: 0.25rem;
+}
+.publish-way-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.publish-ways p {
+  margin: 0 0 0.75rem;
+}
+.publish-ways .source-code {
+  background: var(--ink-2);
+  border-radius: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-bottom: 0.75rem;
+}
+
+/* ── Several apps at once: one row each, one form for all ──────────── */
+.batch-progress {
+  margin: 0.75rem 0 0.25rem;
+}
+.batch-progress-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.875rem;
+  margin-bottom: 0.5rem;
+}
+.batch-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ink-3);
+  overflow: hidden;
+}
+.batch-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--mint);
+  transition: width 220ms var(--ease);
+}
+.batch-list {
+  list-style: none;
+  margin: 1.25rem 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.batch-item {
+  display: flex;
+  gap: 0.875rem;
+  align-items: center;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.batch-item.is-skipped,
+.batch-item.is-failed {
+  border-color: var(--coral);
+}
+.batch-item .dropzone-icon {
+  width: 36px;
+  height: 36px;
+}
+.batch-main {
+  flex: 1;
+  min-width: 0;
+}
+.batch-status {
+  color: var(--dim);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+.publish .band-sub + .app-actions,
+.batch-list + .app-actions {
+  margin-top: 1.25rem;
+}
+.batch-key {
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  word-break: break-all;
+}
+.batch-remove {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--dim);
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.batch-remove:hover {
+  color: var(--paper);
+  border-color: var(--line-strong);
+}
+@media (pointer: coarse) {
+  .batch-remove {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}
+
+/* ── Edit keys ─────────────────────────────────────────────────────── */
+.keybox {
+  background: var(--ink-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  padding: 1.25rem;
+  margin-top: 2rem;
+  line-height: 1.55;
+}
+.keybox-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0.75rem 0;
+}
+.keybox-key {
+  font-family: var(--mono);
+  font-size: 0.875rem;
+  background: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  word-break: break-all;
+}
+.keybox a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.keybox > p:last-child {
+  margin-top: 1rem;
+}
+.keybox + .publish-more {
+  margin-top: 1rem;
+}
+/* The backup: the passphrase field and the button it governs, and the prompt
+   an encrypted backup file opens on the update page. */
+.key-backup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+.key-backup .field {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+.key-backup .cta {
+  align-self: flex-end;
+}
+.key-import .app-actions {
+  margin-top: 0.5rem;
+}
+.key-replace {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  width: 100%;
+}
+.key-replace > p {
+  margin: 0;
+}
+.key-replaced {
+  width: 100%;
+  border-left: 3px solid var(--mint);
+  padding-left: 0.85rem;
+}
+.key-replaced .keybox-row {
+  margin: 0.5rem 0;
+}
+
+/* ── The apps this browser can change ──────────────────────────────── */
+.side-card {
+  background: var(--ink-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  padding: 1.25rem;
+}
+.side-card .side-title {
+  margin-bottom: 0.5rem;
+}
+.publish-yours:focus-visible {
+  outline: none;
+}
+/* The way to an app published before, in a browser without its key: a line, and what it opens. */
+.use-key {
+  margin-top: 0.75rem;
+  font-size: 0.875rem;
+  color: var(--dim);
+}
+.use-key summary {
+  width: fit-content;
+  list-style: none;
+  cursor: pointer;
+}
+.use-key summary::-webkit-details-marker {
+  display: none;
+}
+.use-key summary span {
+  color: var(--paper);
+  text-decoration: underline;
+  text-decoration-color: var(--dimmer);
+  text-underline-offset: 3px;
+}
+.use-key summary:hover span {
+  text-decoration-color: var(--paper);
+}
+.use-key form {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-end;
+  max-width: 30rem;
+  margin-block: 0.875rem 1.25rem;
+}
+.use-key form .field {
+  flex: 1;
+  min-width: 0;
+}
+@media (pointer: coarse) {
+  .use-key summary {
+    padding-block: 0.6875rem;
+  }
+}
+.yours-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+}
+.yours-item {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  gap: 1rem;
+  align-items: center;
+  background: var(--ink-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+  padding: 0.6rem;
+}
+.yours-thumb {
+  display: block;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.yours-thumb .thumb {
+  aspect-ratio: 16 / 10;
+}
+.yours-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.yours-body .link-btn:has(+ .link-btn) {
+  margin-right: 0.5rem;
+}
+.yours-name {
+  font-family: var(--display);
+  font-weight: 700;
+}
+/* An app that could not be looked up has no picture to leave room for. */
+.yours-item:is(.is-missing, .is-unavailable) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 0.75rem 0.875rem;
+}
+.yours-item:is(.is-missing, .is-unavailable) .yours-thumb {
+  display: none;
+}
+.yours-backup {
+  margin-top: 0.75rem;
+}
+.yours-backup > summary {
+  display: inline-block;
+  cursor: pointer;
+}
+/* A row that has opened its key replacement is tall: its picture and its
+   button stay level with its name rather than floating to the middle. */
+.yours-item:has(.key-replace > p, .key-replaced) {
+  align-items: start;
+}
+
+/* ── The update page ───────────────────────────────────────────────── */
+.update-section {
+  background: var(--ink-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  padding: 1.25rem;
+  margin: 1.25rem 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  align-items: flex-start;
+}
+.update-section .field,
+.update-section .field-row,
+.update-section .dropzone {
+  width: 100%;
+}
+.update-section .dropzone {
+  margin-top: 0;
+}
+.update-section .section-title {
+  margin-bottom: 0;
+}
+.update-danger {
+  border-color: color-mix(in srgb, var(--coral) 35%, var(--line-soft));
+}
+.cta-danger {
+  border-color: var(--coral);
+  color: var(--coral);
+}
+.notice-ok {
+  border-left-color: var(--mint);
+}
+.update-thumb-row {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(0, 1.4fr);
+  gap: 1.25rem;
+  width: 100%;
+  align-items: start;
+}
+.update-thumb {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line-soft);
+}
+.thumb-preview img {
+  max-width: 240px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  margin-top: 0.5rem;
+  display: block;
+}
+.versions-list {
+  width: 100%;
+}
+/* Focus is put there when one step gives way to the next. It is not a control, so it has no ring. */
+.publish .page-title:focus-visible {
+  outline: none;
+}
+.dropzone-by-touch {
+  display: none;
+}
+/* A phone opens one file or several. There is nothing to drop from, and no folder to choose. */
+@media (hover: none) and (pointer: coarse) {
+  .dropzone-by-touch {
+    display: inline;
+  }
+  .dropzone-folder,
+  .dropzone-by-mouse {
+    display: none;
+  }
+}
+/* An address and an edit key need the width of the row: the word for how it went goes under them. */
+@media (max-width: 480px) {
+  .batch-item:is(.is-done, .is-failed) {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    row-gap: 0.25rem;
+  }
+  .batch-item:is(.is-done, .is-failed) .batch-status {
+    flex-basis: 100%;
+    padding-left: calc(36px + 0.875rem);
+  }
+}
+@media (max-width: 720px) {
+  .yours-item:not(.is-missing, .is-unavailable) {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+  .yours-item:not(.is-missing, .is-unavailable) .cta {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .update-thumb-row {
+    grid-template-columns: 1fr;
+  }
+}
+.update-restore {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  width: min(100%, 28rem);
+  margin-top: 0.5rem;
+}
+.update-restore .field {
+  width: 100%;
+}

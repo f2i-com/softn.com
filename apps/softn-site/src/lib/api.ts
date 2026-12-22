@@ -90,7 +90,8 @@ export interface AppVersion {
   version: number;
   manifestVersion: string;
   size: number;
-  sha256: string;
+  /** Null for a version published while a part of the app stays on the server: the file given out is not the one that was sent. */
+  sha256: string | null;
   notes: string;
   createdAt: string;
   bundle: string;
@@ -248,8 +249,8 @@ export async function getCategories(signal?: AbortSignal): Promise<Category[]> {
   return r.categories;
 }
 
-export async function suggestCategory(name: string, description: string, emoji: string, parent?: string): Promise<Category> {
-  return (await call<{ category: Category }>('/categories', jsonBody({ name, description, emoji, ...(parent ? { parent } : {}) }))).category;
+export async function suggestCategory(name: string, description: string, parent?: string): Promise<Category> {
+  return (await call<{ category: Category }>('/categories', jsonBody({ name, description, ...(parent ? { parent } : {}) }))).category;
 }
 
 export async function getComments(slug: string, page = 1, signal?: AbortSignal): Promise<Page<Comment>> {
@@ -345,6 +346,8 @@ export interface ListingFields {
   withholdBackend?: boolean;
   /** The whole list of remixes to keep off the app's page. */
   hiddenRemixes?: string[];
+  /** False brings back an app its owner unpublished. */
+  hidden?: boolean;
 }
 
 export async function updateListing(slug: string, editKey: string, fields: ListingFields): Promise<AppDetail> {

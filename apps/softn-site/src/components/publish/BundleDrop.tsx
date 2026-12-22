@@ -1,19 +1,32 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { formatBytes } from '../../lib/format';
 import { droppedFiles } from '../../lib/dropped';
+import { backendName } from '../../lib/trust';
 import type { SelectionItem } from '../../lib/selection';
 
 /**
- * A drop target for one .softn or several, or a folder of them, showing the
- * chosen item as far as its inspection has got.
+ * A drop target for one .softn or, with `many`, several or a folder of them,
+ * showing the chosen item as far as its inspection has got.
  */
-export function BundleDrop({ item, onFiles }: { item: SelectionItem | null; onFiles: (files: File[]) => void }): React.ReactElement {
+export function BundleDrop({ item, onFiles, many = false }: { item: SelectionItem | null; onFiles: (files: File[]) => void; many?: boolean }): React.ReactElement {
   const inputRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
+  const otherRef = useRef<HTMLButtonElement>(null);
+  /** The button that opened the picker is gone once a file is chosen: its focus goes to the one in its place. */
+  const pressed = useRef(false);
   const [dragging, setDragging] = useState(false);
   const file = item?.file ?? null;
   const info = item?.info ?? null;
   const folderInputAttrs = { webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>;
+  useEffect(() => {
+    if (file && pressed.current) otherRef.current?.focus({ preventScroll: true });
+    pressed.current = false;
+  }, [file]);
+  const choose = (input: React.RefObject<HTMLInputElement>) => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    pressed.current = true;
+    input.current?.click();
+  };
 
   return (
     <div
@@ -43,9 +56,9 @@ export function BundleDrop({ item, onFiles }: { item: SelectionItem | null; onFi
         ref={inputRef}
         type="file"
         accept=".softn,application/zip,application/octet-stream"
-        multiple
+        multiple={many}
         hidden
-        aria-label="Bundle files"
+        aria-label="App files"
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
           if (files.length > 0) onFiles(files);
@@ -57,7 +70,7 @@ export function BundleDrop({ item, onFiles }: { item: SelectionItem | null; onFi
         type="file"
         multiple
         hidden
-        aria-label="Folder of bundle files"
+        aria-label="Folder of app files"
         {...folderInputAttrs}
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
@@ -76,33 +89,23 @@ export function BundleDrop({ item, onFiles }: { item: SelectionItem | null; onFi
           )}
           <div className="dropzone-meta">
             <strong>{file.name}</strong> · {formatBytes(file.size)}
-            {item.status === 'inspecting' && (
-              <div className="muted" role="status">
-                Reading…
-              </div>
-            )}
-            {item.status === 'ready' && info && (
-              <div className="muted">
-                {info.name} v{info.version} · {info.files} files · entry {info.main}
-                {info.backendRuntime && ` · ${info.backendRuntime.toUpperCase()} backend`}
-                {info.execution === 'worker' && ' · off-main-thread'}
-              </div>
-            )}
+            <div className="muted" role="status">
+              {item.status === 'inspecting' && 'Reading…'}
+              {item.status === 'ready' && info && (
+                <>
+                  {info.name} v{info.version} · {info.files} {info.files === 1 ? 'file' : 'files'}
+                  {info.backendRuntime && ` · ${backendName(info.backendRuntime)} backend`}
+                </>
+              )}
+            </div>
             {item.status === 'rejected' && (
               <div className="form-error" role="alert">
                 {item.error}
               </div>
             )}
           </div>
-          <button
-            type="button"
-            className="cta cta-small dropzone-replace"
-            onClick={(e) => {
-              e.stopPropagation();
-              inputRef.current?.click();
-            }}
-          >
-            Replace
+          <button ref={otherRef} type="button" className="cta cta-small dropzone-replace" onClick={choose(inputRef)}>
+            Choose another
           </button>
         </div>
       ) : (
@@ -111,29 +114,20 @@ export function BundleDrop({ item, onFiles }: { item: SelectionItem | null; onFi
             <path d="M12 16V4m0 0-4 4m4-4 4 4" />
             <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
           </svg>
-          <strong>Drop .softn files here</strong>
-          <span className="muted dropzone-hint">One bundle, several at once, or a whole folder — name, icon, and details fill in automatically</span>
+          <strong className="dropzone-title">
+            <span className="dropzone-by-mouse">Drop your .softn file here</span>
+            <span className="dropzone-by-touch">Choose your .softn file</span>
+          </strong>
+          {many && <span className="muted dropzone-hint">Its name, description and icon fill in by themselves. Several files at once work too.</span>}
           <div className="dropzone-actions">
-            <button
-              type="button"
-              className="cta cta-small cta-primary"
-              onClick={(e) => {
-                e.stopPropagation();
-                inputRef.current?.click();
-              }}
-            >
-              Choose .softn files
+            <button type="button" className="cta cta-primary" onClick={choose(inputRef)}>
+              Choose file
             </button>
-            <button
-              type="button"
-              className="cta cta-small"
-              onClick={(e) => {
-                e.stopPropagation();
-                folderRef.current?.click();
-              }}
-            >
-              Choose folder
-            </button>
+            {many && (
+              <button type="button" className="cta dropzone-folder" onClick={choose(folderRef)}>
+                Choose folder
+              </button>
+            )}
           </div>
         </div>
       )}

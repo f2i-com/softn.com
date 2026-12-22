@@ -103,7 +103,7 @@ describe('the key map and the names every object has', () => {
     await act(async () => root.render(<AppPage slug="constructor" categories={[]} route={{ path: '/app/constructor', query: new URLSearchParams() }} />));
     expect(container.querySelector('h1')?.textContent).toBe('Constructor');
     expect(container.textContent).not.toContain('This browser holds the edit key');
-    expect(container.querySelector('a.cta-edit')).toBeNull();
+    expect(container.querySelector('.app-actions a[href^="/publish?update="]')).toBeNull();
   });
 
   it('knows the app is yours when the link spelled its name loosely', async () => {
@@ -115,7 +115,7 @@ describe('the key map and the names every object has', () => {
     rememberKey('space-invaders', KEY_A);
     await act(async () => root.render(<AppPage slug="Space Invaders" categories={[]} route={{ path: '/app/Space Invaders', query: new URLSearchParams() }} />));
     expect(container.querySelector('h1')?.textContent).toBe('Space Invaders');
-    expect(container.querySelector<HTMLAnchorElement>('a.cta-edit')?.getAttribute('href')).toBe('/publish?update=space-invaders');
+    expect(container.querySelector<HTMLAnchorElement>('.app-actions a[href^="/publish?update="]')?.getAttribute('href')).toBe('/publish?update=space-invaders');
     expect(container.textContent).toContain('This browser holds the edit key');
   });
 

@@ -1,0 +1,231 @@
+/* /runtimes: loaded with the page (pages/RuntimesPage.tsx), so the front page does not carry it. */
+
+.runtimes-head {
+  padding-block: clamp(1.75rem, 4vw, 3.25rem) clamp(1.5rem, 3vw, 2.25rem);
+}
+.runtimes-head h1 {
+  font: 720 clamp(2rem, 1.4rem + 2vw, 3rem)/1.08 var(--display);
+  letter-spacing: -0.035em;
+}
+.runtimes-head p {
+  margin-top: 0.75rem;
+  max-width: 42rem;
+  font-size: 1.0625rem;
+  color: var(--dim);
+}
+
+.demo-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem clamp(1.5rem, 3vw, 2.5rem);
+  align-items: start;
+}
+.demo-list {
+  display: flex;
+  flex-direction: column;
+}
+.demo-list button {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  min-height: 3rem;
+  padding: 0.75rem 0.875rem;
+  text-align: left;
+  border-radius: 0.5rem;
+}
+.demo-list strong {
+  font: 600 1rem/1.3 var(--display);
+}
+.demo-list span {
+  font-size: 0.875rem;
+  line-height: 1.3;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.demo-list button:hover {
+  background: var(--ink-2);
+}
+.demo-list button[aria-selected='true'] {
+  background: var(--ink-3);
+}
+
+.demo {
+  min-width: 0;
+}
+.demo-stage {
+  height: 35rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  overflow: hidden;
+  background: var(--ink-2);
+}
+.demo-stage[data-live='true'] {
+  border-color: var(--mint);
+}
+.demo-screen {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+}
+.demo-start img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.demo-start .round-play {
+  width: 4.5rem;
+  height: 4.5rem;
+}
+.demo-start:focus-visible {
+  outline-offset: -4px;
+  border-radius: 0.75rem;
+}
+.demo-host {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow: auto;
+}
+.demo-over {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 1.5rem;
+  text-align: center;
+  background: var(--ink-2);
+  color: var(--dim);
+}
+.demo-over strong {
+  color: var(--paper);
+}
+.demo-over p {
+  max-width: 34rem;
+  overflow-wrap: anywhere;
+}
+/* A phone's screen or a program's window, at the size it draws itself, in the middle of the stage. */
+.demo-stage[data-shape] {
+  height: 42.5rem;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: var(--ink-3);
+}
+.demo-stage[data-shape] .demo-screen {
+  width: min(100%, var(--w) * 1px);
+  height: auto;
+  max-height: 100%;
+  aspect-ratio: var(--w) / var(--h);
+}
+.demo-stage[data-shape='phone'] .demo-screen {
+  border-radius: 1.25rem;
+  overflow: hidden;
+  background: var(--ink-2);
+}
+
+.demo-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 2rem;
+  padding-top: 0.875rem;
+}
+.demo-foot p {
+  max-width: 38rem;
+  color: var(--dim);
+}
+.demo-foot strong {
+  color: var(--paper);
+}
+.demo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
+}
+.demo-actions :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.25em;
+}
+.demo-licence {
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.demo-licence a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.demo.is-full {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  padding: 0.75rem;
+  background: var(--ink);
+}
+.demo.is-full .demo-stage {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+@media (min-width: 1000px) {
+  .demo-layout {
+    grid-template-columns: minmax(15rem, 1fr) minmax(0, 3.2fr);
+    grid-template-rows: auto 1fr;
+  }
+  .demo {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+  .demo-licence {
+    grid-column: 1;
+    padding-inline: 0.875rem;
+  }
+}
+@media (max-width: 999px) {
+  .demo-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+  .demo-list button {
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: flex-start;
+  }
+}
+@media (max-width: 600px) {
+  .demo-stage {
+    height: min(26rem, 75dvh);
+  }
+  .demo-stage[data-shape] {
+    height: auto;
+    padding: 0.75rem;
+  }
+  .demo-list button {
+    flex: 1 1 8.5rem;
+  }
+}
+@media (pointer: coarse) {
+  .demo-actions :is(a, button) {
+    min-height: 2.75rem;
+  }
+}

@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ApiError, addVersion, getApp, isPublicServerHostingAllowed, replaceKey, setThumbnail, unpublish, updateListing, type AppDetail, type Category, type HostingMode } from '../../lib/api';
+import { HostingFields } from './HostingFields';
 import { forgetKey, isEditKey, rememberKey, savedKey } from '../../lib/keyStore';
 import { formatBytes, formatDate, runsLabel } from '../../lib/format';
-import { navigate } from '../../lib/router';
 import { Thumb } from '../directory/AppCard';
 import { CategoriesNotice } from '../directory/Controls';
 import { BundleDrop } from './BundleDrop';
@@ -44,11 +44,13 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
   const { thumb, preparing, take: takeThumb, clear: clearThumb } = useThumbnail(setError);
   const [done, setDone] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  /** Taken down just now, here: the page stays, since the key that brings the app back is still in its field. */
+  const [takenDown, setTakenDown] = useState(false);
   /** The saved key was refused: offer to forget it, rather than doing so unasked. */
   const [refusedSavedKey, setRefusedSavedKey] = useState(false);
   /**
    * Where this app's key is kept: under its own slug. The address may spell
-   * the app's name loosely (what was typed into "Already published an app?"),
+   * the app's name loosely (what was typed under "Use its edit key"),
    * and the directory answers that with the app; a key kept under the typed
    * spelling was a second entry, found by nothing and refused by a restore.
    */
@@ -98,7 +100,8 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
       }
       setRefusedSavedKey(false);
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      // Bringing an app back is refused with the right key too, where the site took it down: the directory's own words say which.
+      if (label !== 'restore' && err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         // The key was refused this once. That is not proof the saved one is
         // wrong — a server misconfiguration answers the same way — and the
         // saved one is the only copy this browser has. Say so; the forgetting
@@ -134,13 +137,47 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
   );
   useDroppedBundles(takeDropped);
 
+  /** The app as it was, at its own address, with its versions and records. Only its owner's own unpublishing can be undone this way. */
+  const bringBack = () =>
+    withKey('restore', async (k) => {
+      const back = await updateListing(slug, k, { hidden: false });
+      setApp(back);
+      setTakenDown(false);
+      setLoadError(null);
+      setLoadAttempt((n) => n + 1);
+      setDone(`${back.name} is back in the directory.`);
+    });
+
+  if (takenDown && app) {
+    return (
+      <main id="main" className="publish">
+        <div className="wrap wrap-narrow">
+          <div className="empty" role="status">
+            <h1 className="page-title">{app.name} is taken down.</h1>
+            <p className="muted">
+              Nobody can open it from the directory now. The same edit key brings it back, with its versions and records. This browser no longer
+              keeps that key, so save it somewhere if you may want the app again.
+            </p>
+            {error && <p className="form-error">{error}</p>}
+            <p className="app-actions">
+              <button type="button" className="cta" disabled={busy !== null} onClick={() => void bringBack()}>
+                {busy === 'restore' ? 'Bringing it back…' : 'Bring it back'}
+              </button>
+              <a className="cta" href="/apps">
+                Browse apps
+              </a>
+            </p>
+          </div>
+        </div>
+      </main>
+    );
+  }
   if (loadError) {
     return (
       <main id="main" className="publish">
         <div className="wrap wrap-narrow">
           <div className="empty" role="alert">
-            <p className="eyebrow">{loadError.missing ? 'Not here' : 'Not loaded'}</p>
-            <h1 className="page-title">Could not load that app.</h1>
+            <h1 className="page-title">{loadError.missing ? 'That app is not in the directory.' : 'That app could not be loaded.'}</h1>
             <p className="muted">{loadError.message}</p>
             <p className="app-actions">
               {!loadError.missing && (
@@ -156,9 +193,27 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
                 </button>
               )}
               <a className={loadError.missing ? 'cta cta-primary' : 'cta'} href="/apps">
-                Browse the directory
+                Browse apps
               </a>
             </p>
+            {loadError.missing && (
+              <form
+                className="update-restore"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void bringBack();
+                }}
+              >
+                <label className="field">
+                  <span className="field-label">Did you unpublish it? Its edit key brings it back.</span>
+                  <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="40 characters, from when you published" autoComplete="off" spellCheck={false} />
+                </label>
+                {error && <p className="form-error">{error}</p>}
+                <button type="submit" className="cta" disabled={!keyOk || busy !== null}>
+                  {busy === 'restore' ? 'Bringing it back…' : 'Bring it back'}
+                </button>
+              </form>
+            )}
           </div>
         </div>
       </main>
@@ -177,11 +232,9 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
     return (
       <main id="main" className="publish">
         <div className="wrap wrap-narrow">
-          <p className="eyebrow">Update</p>
-          <h1 className="page-title">{app.name} ships with the site.</h1>
+          <h1 className="page-title">{app.name} came with the site.</h1>
           <p className="band-sub">
-            The demos that ship with the site have no edit key; they are updated with the site. If you want your own version,{' '}
-            <a href={app.urls.remix ?? app.urls.page}>remix it</a> — it will credit where it came from.
+            It is updated with the site and has no edit key. For a version of your own, <a href={app.urls.page}>remix it</a>: yours will credit this one.
           </p>
         </div>
       </main>
@@ -198,12 +251,11 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
           <span aria-hidden="true">›</span>
           <span>Update</span>
         </nav>
-        <p className="eyebrow">Update</p>
-        <h1 className="page-title">{app.name}</h1>
+        <h1 className="page-title">Update {app.name}</h1>
         <p className="band-sub">
-          v{app.version} · published {formatDate(app.createdAt)} · {runsLabel(app.runs)}. Everything here needs the edit key publishing handed out.
+          v{app.version} · published {formatDate(app.createdAt)} · {runsLabel(app.runs)}. Changing it takes its edit key.
         </p>
-        <CategoriesNotice error={categoriesError} onRetry={onRetryCategories} what="so the listing cannot be moved to another yet" />
+        <CategoriesNotice error={categoriesError} onRetry={onRetryCategories} what="so it cannot be moved to another yet" />
 
         <section className="update-section">
           {/* Two controls, two labels: a label inside a label gives the key
@@ -297,7 +349,7 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
               >
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.emoji} {c.name}
+                    {c.name}
                   </option>
                 ))}
               </select>
@@ -310,7 +362,7 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
                 <option value="">None (top-level in {categories.find((c) => c.id === category)?.name})</option>
                 {(categories.find((c) => c.id === category)?.subcategories ?? []).map((sub) => (
                   <option key={sub.slug} value={sub.slug}>
-                    {sub.emoji} {sub.name}
+                    {sub.name}
                   </option>
                 ))}
               </select>
@@ -321,40 +373,17 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
             <input type="text" value={tags} onChange={(e) => setTags(e.target.value)} />
           </label>
           {isPublicServerHostingAllowed() ? (
-            <>
-              <label className="field">
-                <span className="field-label">Hosting mode</span>
-                <select value={hosting} onChange={(e) => setHosting(e.target.value as HostingMode)}>
-                  <option value="browser">Browser sandbox only — downloads .softn to visitor&rsquo;s browser</option>
-                  <option value="hybrid">Hosted on SoftN (ZIPP safe-sandbox) + local browser option</option>
-                  <option value="server">Hosted on SoftN server only (ZIPP safe-sandbox)</option>
-                </select>
-              </label>
-              {hosting !== 'browser' && (
-                <div className="field-row">
-                  <label className="field">
-                    <span className="field-label">Custom backend URL (optional)</span>
-                    <input
-                      type="text"
-                      value={backendUrl}
-                      onChange={(e) => setBackendUrl(e.target.value)}
-                      maxLength={300}
-                      placeholder="Leave blank to use SoftN's ZIPP sandbox"
-                    />
-                  </label>
-                  {hosting === 'server' && (
-                    <label className="check" style={{ alignSelf: 'end', paddingBottom: '0.5rem' }}>
-                      <input type="checkbox" checked={withholdBackend} onChange={(e) => setWithholdBackend(e.target.checked)} /> Withhold backend files from client download
-                    </label>
-                  )}
-                </div>
-              )}
-            </>
+            <HostingFields
+              hosting={hosting}
+              onHosting={setHosting}
+              backendUrl={backendUrl}
+              onBackendUrl={setBackendUrl}
+              withholdBackend={withholdBackend}
+              onWithholdBackend={setWithholdBackend}
+            />
           ) : (
             <p className="muted">
-              {app.hosting?.serverHosted
-                ? `Hosting mode (${app.hosting.mode}) is configured on the server in this app's data JSON.`
-                : "Runs locally inside each visitor's sandboxed browser (downloaded directly to the client)."}
+              {app.hosting?.serverHosted ? 'Where it runs is set by the site owner.' : 'It runs on each visitor’s own device.'}
             </p>
           )}
           <button
@@ -394,12 +423,12 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
           </h2>
           <BundleDrop item={single} onFiles={(files) => void takeFile(files[0])} />
           {single?.info?.thumbnailDataUrl && !includePicture && <p className="thumb-preview">
-            <img src={single.info.thumbnailDataUrl} alt="Bundled thumbnail" /> This version will replace the directory thumbnail.
+            <img src={single.info.thumbnailDataUrl} alt="The picture in this file" /> The picture in this file will replace the one in the directory.
           </p>}
           {thumb ? <label className="check">
             <input type="checkbox" checked={includePicture} onChange={e => setIncludePicture(e.target.checked)} />
-            Include the selected thumbnail with this version
-          </label> : <a href="#thumbnail">Choose a thumbnail for this version</a>}
+            Send the picture chosen below with this version
+          </label> : <a href="#thumbnail">Choose a picture for this version</a>}
           <label className="field">
             <span className="field-label">What changed</span>
             <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={400} placeholder="Shown under the version on the app page" />
@@ -452,7 +481,7 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
             </div>
             <div>
               <label className="field">
-                <span className="field-label">Replace the screenshot</span>
+                <span className="field-label">Replace the picture</span>
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/gif"
@@ -463,7 +492,7 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
                 />
                 {thumb && (
                   <span className="thumb-preview">
-                    <img src={thumb.url} alt="New thumbnail" />
+                    <img src={thumb.url} alt="The new picture" />
                   </span>
                 )}
               </label>
@@ -486,7 +515,7 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
                     );
                     clearThumb();
                     setIncludePicture(false);
-                    setDone('The screenshot is replaced.');
+                    setDone('The picture is replaced.');
                   })
                 }
               >
@@ -526,8 +555,8 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
         <section className="update-section update-danger">
           <h2 className="section-title">Take it down</h2>
           <p className="muted">
-            Unpublishing hides the app from the directory and its page. The bundle stays on the server so a remix keeps its parent; the
-            site owner can remove it for good.
+            Unpublishing hides the app and its page. Its file stays on the server, so that a remix still knows what it came from. You can bring
+            it back with the edit key; the site owner can remove it for good.
           </p>
           {!confirmRemove ? (
             <button type="button" className="cta" disabled={!keyOk || busy !== null} onClick={() => setConfirmRemove(true)}>
@@ -543,7 +572,9 @@ export function UpdatePage({ slug, categories, categoriesError, onRetryCategorie
                   withKey('remove', async (k) => {
                     await unpublish(slug, k);
                     forgetKey(keySlug);
-                    navigate('/apps');
+                    setConfirmRemove(false);
+                    setTakenDown(true);
+                    window.scrollTo({ top: 0 });
                     return { keep: false };
                   })
                 }

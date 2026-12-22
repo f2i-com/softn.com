@@ -19,6 +19,13 @@ export type OwnedApp =
   | { slug: string; state: 'missing'; error: string }
   | { slug: string; state: 'unavailable'; error: string };
 
+/** The app somebody means: its name in the directory, or its address as they copied it. */
+export function slugTyped(text: string): string {
+  const typed = text.trim();
+  const inAddress = /\/(?:app|play)\/([^/?#\s]+)/i.exec(typed)?.[1];
+  return (inAddress ?? typed.replace(/^\/?(?:app|play)\//i, '').replace(/^\/+|[/?#].*$/g, '')).trim();
+}
+
 /** Look every slug up, classifying each outcome. Never throws, never forgets. */
 export async function lookupOwnedApps(slugs: string[], signal?: AbortSignal, lookup: typeof getApp = getApp): Promise<OwnedApp[]> {
   return Promise.all(
@@ -31,6 +38,40 @@ export async function lookupOwnedApps(slugs: string[], signal?: AbortSignal, loo
         return { slug, state: 'unavailable', error };
       }
     }),
+  );
+}
+
+/** Whether there is a list of apps to show: this browser holds a key, or holds something it cannot read. */
+export const holdsKeys = (): boolean => savedKeysUnreadable() || Object.keys(savedKeys()).length > 0;
+
+/**
+ * The way to an app published from somewhere else, in a browser that holds no edit key. One line until it is asked
+ * for: most people who see it have not published anything yet.
+ */
+export function ChangeWithKey({ onRestored }: { onRestored: () => void }): React.ReactElement {
+  const [typed, setTyped] = useState('');
+  const slug = slugTyped(typed);
+  return (
+    <details className="use-key">
+      <summary>
+        Changing an app you published? <span>Use its edit key</span>
+      </summary>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (slug) navigate(`/publish?update=${encodeURIComponent(slug)}`);
+        }}
+      >
+        <label className="field">
+          <span className="field-label">Address of your app</span>
+          <input type="text" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="/app/your-app" />
+        </label>
+        <button type="submit" className="cta" disabled={!slug}>
+          Continue
+        </button>
+      </form>
+      <KeyImport onImported={onRestored} />
+    </details>
   );
 }
 
@@ -57,7 +98,6 @@ export function YourApps({ lookup }: { lookup?: typeof getApp } = {}): React.Rea
   const [confirmForget, setConfirmForget] = useState<string | null>(null);
   const [shownKeys, setShownKeys] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
-  const [manageSlug, setManageSlug] = useState('');
   const unreadable = savedKeysUnreadable();
   const slugs = Object.keys(keys);
   const slugList = slugs.join(',');
@@ -83,38 +123,7 @@ export function YourApps({ lookup }: { lookup?: typeof getApp } = {}): React.Rea
       </section>
     );
   }
-  if (slugs.length === 0) {
-    const cleanSlug = manageSlug.trim().replace(/^\/?app\//i, '').replace(/\/+$/, '');
-    return (
-      <section className="yours yours-empty side-card">
-        <h2 className="side-title">Already published an app?</h2>
-        <p className="muted">
-          No edit keys are saved in this browser yet. Open your app&rsquo;s update page with its slug and edit key, or restore keys from a backup file.
-        </p>
-        <form
-          className="yours-jump"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (cleanSlug) navigate(`/publish?update=${encodeURIComponent(cleanSlug)}`);
-          }}
-        >
-          <input
-            type="text"
-            value={manageSlug}
-            onChange={(e) => setManageSlug(e.target.value)}
-            placeholder="App slug (e.g. stayready-short-stay)"
-            aria-label="Existing app slug to update"
-          />
-          <button type="submit" className="cta cta-small" disabled={!cleanSlug}>
-            Manage
-          </button>
-        </form>
-        <div className="yours-restore">
-          <KeyImport onImported={() => setKeys(savedKeys())} />
-        </div>
-      </section>
-    );
-  }
+  if (slugs.length === 0) return <ChangeWithKey onRestored={() => setKeys(savedKeys())} />;
 
   const forget = (slug: string) => {
     const result = forgetKey(slug);
@@ -128,9 +137,8 @@ export function YourApps({ lookup }: { lookup?: typeof getApp } = {}): React.Rea
   const failed = apps?.filter((a) => a.state === 'unavailable').length ?? 0;
   return (
     <section className="yours">
-      <h2 className="section-title">
-        Your apps <span className="section-count">edit keys kept in this browser</span>
-      </h2>
+      <h2 className="side-title">Your apps</h2>
+      <p className="muted">This browser keeps their edit keys.</p>
       {notice && (
         <p className="muted" role="status">
           {notice}
@@ -232,7 +240,10 @@ export function YourApps({ lookup }: { lookup?: typeof getApp } = {}): React.Rea
               );
             })}
           </ul>
-          <KeyBackupDownload label="Download a backup of these keys" />
+          <details className="yours-backup">
+            <summary className="link-btn">Back up these keys</summary>
+            <KeyBackupDownload label="Download backup" />
+          </details>
         </>
       )}
     </section>

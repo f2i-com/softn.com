@@ -36,6 +36,27 @@ describe('Landing page CSS boot gate (FOUC prevention)', () => {
     expect(css).toContain('--softn-styles-ready: 1;');
   });
 
+  /** The gate's own script, run on a page at `address`. */
+  function open(address: string, prerendered: boolean): boolean {
+    const html = fs.readFileSync(path.resolve(__dirname, '../index.html'), 'utf8');
+    const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]).find((source) => source.includes("setAttribute('data-softn-booting'"))!;
+    const page = document.implementation.createHTMLDocument();
+    if (prerendered) page.documentElement.setAttribute('data-softn-prerendered', '');
+    new Function('window', 'document', script)({ location: new URL(address, 'https://softn.com'), setTimeout: () => 0 }, page);
+    return page.documentElement.hasAttribute('data-softn-booting');
+  }
+
+  it('shows the front page that the build has drawn at once, and holds back every page it is not', () => {
+    expect(open('/', true)).toBe(false);
+    expect(open('/?utm_source=x#how', true)).toBe(false);
+    // Drawn by the script: /runtimes, where these have moved, and whatever a static host's 404 page forwards.
+    for (const address of ['/apps', '/app/notes', '/publish', '/runtimes', '/?flash=vector-clock#flash-showcase', '/?ref=1&native=ios-counter', '/?softn-restore=%2Fapps']) {
+      expect(open(address, true), address).toBe(true);
+    }
+    // The dev server, and a build that has not drawn it.
+    expect(open('/', false)).toBe(true);
+  });
+
   it('reveals immediately on mount once --softn-styles-ready is active', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ categories: [], apps: [] }), {

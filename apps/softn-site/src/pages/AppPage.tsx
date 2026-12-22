@@ -1,13 +1,16 @@
+import { withRemix } from '@softn/bundle-format/links';
 import React, { useEffect, useRef, useState } from 'react';
 import { ApiError, getApp, getRating, listApps, rate, recordRun, updateListing, type AppCard as AppCardData, type AppDetail, type Category, type Rating } from '../lib/api';
 import { savedKey } from '../lib/keyStore';
 import { launchApp } from '../lib/launch';
-import { capabilitySummary, formatBytes, formatCount, formatDate, timeAgo } from '../lib/format';
+import { formatBytes, formatCount, formatDate, timeAgo } from '../lib/format';
 import { runtimeAppUrl } from '../lib/appUrls';
+import { backendName, ownServer, trustLine, usesHostedService } from '../lib/trust';
 import type { Route } from '../lib/router';
 import { applyMeta, metaFor, setDescription, setImage, setTitle } from '../lib/meta';
 import { AppGrid, Thumb } from '../components/directory/AppCard';
 import { StarInput, Stars } from '../components/directory/Stars';
+import { MenuButton } from '../components/directory/MenuButton';
 import { ShareMenu } from '../components/directory/ShareMenu';
 import { Comments } from '../components/directory/Comments';
 import { SourceViewer } from '../components/directory/SourceViewer';
@@ -39,104 +42,62 @@ export function breakdownAfterVote(breakdown: Breakdown, previous: number | null
   return next;
 }
 
-function Badges({
-  capabilities,
-  execution,
-  official,
-  external,
-  hosting,
-  backendRuntime,
-}: {
-  capabilities: string[];
-  execution: string;
-  official: boolean;
-  external: { url: string; host: string } | null;
-  hosting?: AppDetail['hosting'];
-  backendRuntime?: string | null;
-}): React.ReactElement {
-  const { safe } = capabilitySummary(capabilities);
-  if (external) {
-    // Hosted elsewhere: the sandbox badges would be claims about a page this
-    // directory never sees, so the one honest badge is where it plays.
+/**
+ * How the app runs, for the side of the page: where its code is, and where
+ * what it saves ends up. A hosted app keeps data on a server, and one that
+ * shares records keeps those on this site; neither is told it stays put.
+ */
+function HowItRuns({ app }: { app: AppDetail }): React.ReactElement {
+  const backend = app.backendRuntime ? backendName(app.backendRuntime) : null;
+  const own = ownServer(app.hosting);
+  if (own) {
+    return <p className="muted">Part of this app runs on {own}, a server its publisher chose. SoftN does not run that server or check what it does.</p>;
+  }
+  if (app.hosting?.serverHosted) {
     return (
-      <div className="badges" aria-label="Where this app plays">
-        <span className="badge badge-linked" title={`Play opens ${external.url} in a new tab`}>
-          <ExternalGlyph size={12} /> Plays on {external.host}
-        </span>
-        {official && (
-          <span className="badge badge-official" title="One of the demos that ship with the site">
-            SoftN
-          </span>
-        )}
-      </div>
+      <p className="muted">
+        Part of this app runs on a SoftN server, in a sandbox{backend && <>: its {backend} backend and its database</>}. What people save in it is kept there.
+        {app.hosting.mode === 'hybrid' && ' “Play on this device” runs all of it in your browser instead, with data of its own.'}
+        {app.hosting.withholdBackend && ' The part that runs on the server is not in the download.'}
+      </p>
     );
   }
-  const rtLabel = backendRuntime ? backendRuntime.toUpperCase() : null;
+  const staysHere = !app.capabilities.includes('net') && !usesHostedService(app.capabilities);
   return (
-    <div className="badges" aria-label="What this app asks to reach">
-      <span className={`badge ${safe ? 'badge-safe' : ''}`}>
-        <span className="badge-dot" aria-hidden="true" />
-        Sandboxed
-      </span>
-      {hosting?.serverHosted ? (
-        <span
-          className="badge badge-hosting"
-          title={
-            hosting.mode === 'hybrid'
-              ? 'Hosted on SoftN inside ZIPP safe-sandbox, and also runnable locally in your browser sandbox'
-              : 'Hosted on SoftN inside ZIPP safe-sandbox'
-          }
-        >
-          {hosting.mode === 'hybrid' ? 'Hosted on SoftN + Browser' : 'Hosted on SoftN (ZIPP sandbox)'}
-          {rtLabel ? ` · ${rtLabel}` : ''}
-        </span>
-      ) : (
-        <span
-          className="badge badge-hosting"
-          title={
-            rtLabel
-              ? `Downloads the .softn bundle and runs frontend + ${rtLabel} backend + SQLite locally in your browser sandbox`
-              : 'Downloads the .softn bundle and runs completely locally in your browser sandbox'
-          }
-        >
-          Browser sandbox{rtLabel ? ` · ${rtLabel}` : ''}
-        </span>
-      )}
-      {capabilities.length === 0 ? (
-        <span className="badge">No capabilities</span>
-      ) : (
-        capabilities.map((c) => {
-          const info = describeCapability(c);
-          return (
-            <span key={c} className={`badge ${info.sensitive ? 'badge-warn' : ''}`} title={info.known ? `Asks for: ${info.summary}` : info.summary}>
-              {info.label}
-            </span>
-          );
-        })
-      )}
-      {!capabilities.includes('net') && (
-        <span
-          className="badge"
-          title={
-            capabilities.some((c) => c === 'storage' || c === 'sync' || c === 'ai')
-              ? 'It cannot make requests of its own; the hosted services it lists here still reach softn.com'
-              : 'It cannot make network requests of its own'
-          }
-        >
-          No general network access
-        </span>
-      )}
-      {execution === 'worker' && (
-        <span className="badge" title="Its script runs in a worker thread, so the page stays responsive">
-          Off-main-thread
-        </span>
-      )}
-      {official && (
-        <span className="badge badge-official" title="One of the demos that ship with the site">
-          Ships with SoftN
-        </span>
-      )}
-    </div>
+    <p className="muted">
+      Your browser downloads one .softn file ({formatBytes(app.size)}) and runs it on your device{backend && <>, with its {backend} backend and database</>}. Nothing runs on a server.
+      {app.capabilities.includes('storage') && ' The records it shares are kept on this site.'}
+      {staysHere && ' Anything it saves stays on this device.'}
+    </p>
+  );
+}
+
+/** The mark on a button that opens a list. */
+function Chevron(): React.ReactElement {
+  return (
+    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m2 3.5 3 3 3-3" />
+    </svg>
+  );
+}
+
+function MoreGlyph(): React.ReactElement {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
+      <circle cx="4" cy="9" r="1.5" />
+      <circle cx="9" cy="9" r="1.5" />
+      <circle cx="14" cy="9" r="1.5" />
+    </svg>
+  );
+}
+
+/** A count that says something: nothing is drawn for none. */
+function Stat({ n, noun, title }: { n: number; noun: string; title?: string }): React.ReactElement | null {
+  if (n <= 0) return null;
+  return (
+    <span className="stat" title={title}>
+      <strong>{formatCount(n)}</strong> <span className="stat-label">{n === 1 ? noun : noun === 'remix' ? 'remixes' : `${noun}s`}</span>
+    </span>
   );
 }
 
@@ -163,7 +124,7 @@ function Related({ app, categories }: { app: AppDetail; categories: Category[] }
       {same.length > 0 && (
         <section className="app-section app-related">
           <h2 className="section-title">
-            More in {category ? `${category.emoji} ${category.name}` : 'this category'}
+            More in {category?.name ?? 'this category'}
             <a className="section-more" href={`/apps?category=${encodeURIComponent(app.category)}`}>
               See all
             </a>
@@ -377,7 +338,7 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
   }
   if (!app) {
     return (
-      <main id="main" className="app-page">
+      <main id="main" className="app-page app-page-loading">
         <div className="wrap">
           <div className="app-head app-head-skeleton" aria-busy="true">
             <div className="app-head-media">
@@ -402,6 +363,7 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
   const maxBreak = Math.max(1, ...Object.values(breakdown));
   const canStore = app.capabilities.includes('storage');
   const official = app.source === 'seed';
+  const rated = app.rating.count > 0 || Object.values(breakdown).some((n) => n > 0);
   const external = app.external;
   // A linked app has no bundle, so its bundle links are null; the page only
   // renders them when they exist, and these are what it renders.
@@ -411,14 +373,16 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
   // Keep the source panel's editor links on the revision being read, even
   // when another version is published while the listing is open.
   const revision = app.versions.find(v => v.version === (sourceVersion ?? app.version));
+  const remixOf = app.slug;
   function sourceEditorUrl(editor: string): string {
     if (!revision?.bundle) return editor;
     const url = new URL(editor, window.location.href);
     url.searchParams.set('open', revision.bundle);
-    return url.href;
+    // Whoever holds the key is changing their own app, not making a copy of it.
+    return editable ? url.href : withRemix(url.href, remixOf);
   }
   // The regular Play page runs just this app. Opening the same listing in
-  // the full player also gives access to the library and other running apps.
+  // Runtime also keeps it there, beside the visitor's other apps.
   const runtime = app.urls.runtime && `${app.urls.runtime}${app.urls.runtime.includes('?') ? '&' : '?'}back=${encodeURIComponent(app.urls.page)}`;
 
   return (
@@ -429,7 +393,7 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
           <span aria-hidden="true">›</span>
           {category ? (
             <a href={`/apps?category=${encodeURIComponent(category.id)}`}>
-              {category.emoji} {category.name}
+              {category.name}
             </a>
           ) : (
             <a href="/apps">All</a>
@@ -438,20 +402,19 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
             <>
               <span aria-hidden="true">›</span>
               <a href={`/apps?category=${encodeURIComponent(app.category)}&subcategory=${encodeURIComponent(app.subcategory)}`}>
-                {subcategory ? `${subcategory.emoji} ${subcategory.name}` : app.subcategory}
+                {subcategory?.name ?? app.subcategory}
               </a>
             </>
           )}
-          <span aria-hidden="true">›</span>
-          <span>{app.name}</span>
         </nav>
 
         <div className="app-head">
           <div className="app-head-media">
-            <button type="button" className="app-hero-thumb" onClick={play} aria-label={`Play ${app.name}`}>
-              <Thumb app={app} priority />
+            {/* The Play button beside the picture is the one a keyboard and a screen reader find. */}
+            <button type="button" className="app-hero-thumb" onClick={play} tabIndex={-1} aria-hidden="true">
+              <Thumb app={app} priority sizes="(max-width: 820px) calc(100vw - 2.5rem), min(32rem, 42vw)" />
               <span className="app-hero-play">
-                <PlayGlyph size={22} />
+                <PlayGlyph size={20} />
                 Play
               </span>
             </button>
@@ -463,65 +426,38 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
               {app.parent && (
                 <>
                   {' '}
-                  · remix of <a href={`/app/${app.parent.slug}`}>{app.parent.name}</a>
+                  · Remix of <a href={`/app/${app.parent.slug}`}>{app.parent.name}</a>
                 </>
               )}
               {' · '}
               <span title={app.createdAt}>published {timeAgo(app.createdAt)}</span>
               {app.version > 1 && <> · updated {timeAgo(app.updatedAt)}</>}
             </p>
-            <Badges
-              capabilities={app.capabilities}
-              execution={app.execution}
-              official={official}
-              external={external}
-              hosting={app.hosting}
-              backendRuntime={app.backendRuntime}
-            />
-            <div className="stats">
-              <span className="stat">
-                <Stars average={app.rating.average} count={app.rating.count} size={14} showCount={false} />
-                <strong>{app.rating.count > 0 ? app.rating.average.toFixed(1) : '–'}</strong>
-                <span className="stat-label">{app.rating.count} rating{app.rating.count === 1 ? '' : 's'}</span>
-              </span>
-              <span
-                className="stat"
-                title={
-                  external
-                    ? `Play pressed here ${app.runs} time${app.runs === 1 ? '' : 's'}`
-                    : `Reported up by the runtime ${app.runs} time${app.runs === 1 ? '' : 's'}; Play pressed here ${app.launches ?? 0} time${app.launches === 1 ? '' : 's'}`
-                }
-              >
-                <strong>{formatCount(app.runs)}</strong>
-                <span className="stat-label">run{app.runs === 1 ? '' : 's'}</span>
-              </span>
-              {!external && (
-                <span className="stat">
-                  <strong>{formatCount(app.remixes)}</strong>
-                  <span className="stat-label">remix{app.remixes === 1 ? '' : 'es'}</span>
-                </span>
-              )}
-              <span className="stat">
-                <strong>{formatCount(app.comments)}</strong>
-                <span className="stat-label">comment{app.comments === 1 ? '' : 's'}</span>
-              </span>
-              {!external && (
-                <span className="stat">
-                  <strong>v{app.version}</strong>
-                  <span className="stat-label">{formatBytes(app.size)}</span>
-                </span>
-              )}
-            </div>
+            {(app.rating.count > 0 || app.runs > 0 || app.comments > 0 || (!external && app.remixes > 0)) && (
+              <div className="stats">
+                {app.rating.count > 0 && (
+                  <span className="stat">
+                    <Stars average={app.rating.average} count={app.rating.count} size={14} showCount={false} />
+                    <strong>{app.rating.average.toFixed(1)}</strong>
+                    <span className="stat-label">{app.rating.count} rating{app.rating.count === 1 ? '' : 's'}</span>
+                  </span>
+                )}
+                <Stat n={app.runs} noun="run" title={external ? undefined : `Play was pressed here ${app.launches ?? 0} time${app.launches === 1 ? '' : 's'}`} />
+                {!external && <Stat n={app.remixes} noun="remix" />}
+                <Stat n={app.comments} noun="comment" />
+              </div>
+            )}
+            <p className="app-trust">{trustLine(app)}</p>
             <div className="app-actions">
               {external ? (
-                <a className="cta cta-primary play-external" href={external.url} target="_blank" rel="noopener noreferrer" onClick={() => void recordRun(app.slug)}>
+                <a className="cta cta-primary app-play play-external" href={external.url} target="_blank" rel="noopener noreferrer" onClick={() => void recordRun(app.slug)}>
                   <PlayGlyph />
                   Play
                   <ExternalGlyph />
                 </a>
               ) : (
                 <a
-                  className="cta cta-primary"
+                  className="cta cta-primary app-play"
                   href={runUrl(app.slug)}
                   onClick={(e) => {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -530,7 +466,7 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
                   }}
                 >
                   <PlayGlyph />
-                  {app.hosting?.serverHosted ? (app.hosting.mode === 'hybrid' ? 'Play hosted' : 'Open hosted app') : 'Play'}
+                  Play
                 </a>
               )}
               {!external && app.hosting?.serverHosted && app.hosting.browserSupported && (
@@ -539,50 +475,78 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
                   href={runUrl(app.slug, { local: true })}
                   rel="nofollow"
                   onClick={() => void recordRun(app.slug)}
-                  title="Download the .softn bundle and run frontend, backend and SQLite locally inside your browser sandbox"
+                  title="Runs all of the app in your browser, with data of its own"
                 >
-                  Run locally in browser
+                  Play on this device
                 </a>
               )}
-              {!external && (
-                <>
-                  {remixUrl && (
-                    <a className="cta" href={remixUrl} rel="nofollow">
-                      Remix
-                    </a>
+              {!external && remixUrl && (studio || builder) ? (
+                <MenuButton label={<>Remix <Chevron /></>} menuLabel="Make a copy to change">
+                  {(close) => (
+                    <>
+                      {studio && (
+                        <a className="popover-item" href={withRemix(studio, app.slug)} rel="nofollow" onClick={() => close()}>
+                          Change it with AI
+                          <span className="popover-note">Opens a copy in Agent</span>
+                        </a>
+                      )}
+                      {builder && (
+                        <a className="popover-item" href={withRemix(builder, app.slug)} rel="nofollow" onClick={() => close()}>
+                          Change it by hand
+                          <span className="popover-note">Opens a copy in Builder</span>
+                        </a>
+                      )}
+                      <div className="popover-sep" />
+                      <a className="popover-item" href={remixUrl} rel="nofollow" onClick={() => close(true)}>
+                        I already have my version
+                        <span className="popover-note">Publish it, with credit to {app.name}</span>
+                      </a>
+                    </>
                   )}
-                  <button ref={sourceToggle} type="button" className="cta" onClick={() => setShowSource((s) => !s)} aria-expanded={showSource} aria-controls={showSource ? 'source' : undefined}>
-                    {showSource ? 'Hide source' : 'View source'}
-                  </button>
-                  {app.urls.download && (
-                    <a className="cta" href={app.urls.download} rel="nofollow" download={`${app.slug}.softn`}>
-                      {app.hosting?.withholdBackend ? 'Download client' : 'Download'}
-                    </a>
-                  )}
-                </>
-              )}
+                </MenuButton>
+              ) : !external && remixUrl ? (
+                <a className="cta" href={remixUrl} rel="nofollow">
+                  Remix
+                </a>
+              ) : null}
               <ShareMenu url={app.urls.page} title={shareTitle} text={shareText} />
+              {!external && (
+                <MenuButton className="app-more-menu" name="More" menuLabel="More for this app" buttonRef={sourceToggle} label={<MoreGlyph />}>
+                  {(close) => (
+                    <>
+                      <button
+                        type="button"
+                        className="popover-item"
+                        onClick={() => {
+                          // Opening it moves focus to the source; closing it leaves focus on this menu's button.
+                          close(!showSource);
+                          setShowSource((shown) => !shown);
+                        }}
+                      >
+                        {showSource ? 'Hide source' : 'View source'}
+                      </button>
+                      {app.urls.download && (
+                        <a className="popover-item" href={app.urls.download} rel="nofollow" download={`${app.slug}.softn`} onClick={() => close()}>
+                          Download .softn
+                          {app.hosting?.withholdBackend && <span className="popover-note">Without the part that runs on the server</span>}
+                        </a>
+                      )}
+                      {runtime && (
+                        <a className="popover-item" href={runtime} rel="nofollow" onClick={() => { void recordRun(app.slug); close(); }}>
+                          Open in Runtime
+                          <span className="popover-note">Keeps it with your other apps</span>
+                        </a>
+                      )}
+                    </>
+                  )}
+                </MenuButton>
+              )}
               {editable && (
-                <a className="cta cta-edit" href={`/publish?update=${encodeURIComponent(app.slug)}`} rel="nofollow">
+                <a className="cta" href={`/publish?update=${encodeURIComponent(app.slug)}`} rel="nofollow">
                   Update
                 </a>
               )}
             </div>
-            {external ? (
-              <p className="app-edit-links muted">
-                Plays at{' '}
-                <a href={external.url} target="_blank" rel="noopener noreferrer">
-                  {external.host}
-                </a>
-                , in a new tab. It is hosted there, so there is nothing here to download.
-              </p>
-            ) : (runtime || studio || builder) ? (
-              <nav className="app-edit-links app-workspace-links muted" aria-label="Open this app in SoftN">
-                {runtime && <a href={runtime} rel="nofollow" onClick={() => void recordRun(app.slug)}>Open in Runtime</a>}
-                {studio && <a href={studio} rel="nofollow">Edit in Agent</a>}
-                {builder && <a href={builder} rel="nofollow">Edit in Builder</a>}
-              </nav>
-            ) : null}
           </div>
         </div>
 
@@ -624,10 +588,10 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
                 </div>
                 <p className="muted">
                   {app.hosting?.withholdBackend ? (
-                    'Client-side files in this bundle (server backend code is withheld on the host).'
+                    'The files that run in your browser. The part that runs on the server is not published.'
                   ) : (
                     <>
-                      Every file in the bundle, as published.
+                      Every file in the app, as published.
                       {(studio || builder) && <> Open this version in {studio && <a href={sourceEditorUrl(studio)}>Agent</a>}{studio && builder && ' or '}
                         {builder && <a href={sourceEditorUrl(builder)}>Builder</a>} to change it.</>}
                     </>
@@ -636,16 +600,81 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
                 <SourceViewer slug={app.slug} version={revision?.version ?? sourceVersion} main={app.manifest?.main} />
               </section>
             )}
-
-            <Comments slug={app.slug} onCount={(n) => setApp((a) => (a ? { ...a, comments: n } : a))} />
           </div>
 
           <aside className="app-side">
-            <section className="side-card">
+            {external ? (
+              <section className="side-section">
+                <h2 className="side-title">Where it plays</h2>
+                <p className="muted">
+                  On its own site,{' '}
+                  <a href={external.url} target="_blank" rel="noopener noreferrer">
+                    {external.host}
+                  </a>
+                  . SoftN lists it and opens it. It does not run in the SoftN sandbox, and SoftN does not check what that site does.
+                </p>
+              </section>
+            ) : (
+              <>
+                <section className="side-section">
+                  <h2 className="side-title">What it asks for</h2>
+                  {app.capabilities.length === 0 ? (
+                    <p className="muted">Nothing.</p>
+                  ) : (
+                    <ul className="side-list">
+                      {app.capabilities.map((c) => {
+                        const info = describeCapability(c);
+                        const policies = c === 'storage' ? Object.entries(app.storagePolicies ?? {}) : [];
+                        return (
+                          <li key={c}>
+                            <strong>{info.label}</strong>: {info.summary}.
+                            {policies.length > 0 && (
+                              <ul className="side-sublist">
+                                {policies.map(([collection, policy]) => {
+                                  const p = describeStoragePolicy(policy);
+                                  return (
+                                    <li key={collection} title={p.summary}>
+                                      <code>{collection === '*' ? 'every other collection' : collection}</code>: {p.label}
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                  <p className="muted">
+                    {/* A declaration is a request. The runtime decides, per capability, after
+                        asking, and only where the device has the thing at all, unless the site
+                        owner has vouched for the app: a visitor who is not asked should know why. */}
+                    {app.capabilities.length > 0 &&
+                      (app.trusted
+                        ? 'The site owner trusts this app, so these are allowed from the start, without asking. '
+                        : `${app.capabilities.length === 1 ? 'It' : 'Each one'} is allowed only when you say so. `)}
+                    On its own, an app cannot read your files, see your other tabs or contact other websites.
+                    {app.capabilities.length > 0 && !app.capabilities.includes('net') && ' This one does not ask to contact other websites.'}
+                  </p>
+                  {canStore && (app.storage.records > 0 || app.storage.keys > 0) && (
+                    <p className="muted">
+                      Stored here so far: {app.storage.records} record{app.storage.records === 1 ? '' : 's'} in {app.storage.collections} collection
+                      {app.storage.collections === 1 ? '' : 's'}
+                      {app.storage.keys > 0 ? `, ${app.storage.keys} key${app.storage.keys === 1 ? '' : 's'}` : ''} ({formatBytes(app.storage.bytes)}).
+                    </p>
+                  )}
+                </section>
+                <section className="side-section">
+                  <h2 className="side-title">How it runs</h2>
+                  <HowItRuns app={app} />
+                </section>
+              </>
+            )}
+            <section className="side-section">
               <h2 className="side-title">Rate it</h2>
               <StarInput mine={rating?.mine ?? null} onRate={onRate} busy={rateBusy} />
               {rateError && <p className="form-error">{rateError}</p>}
-              <div className="breakdown" aria-label="Rating breakdown">
+              {rated && <div className="breakdown" role="group" aria-label="Rating breakdown">
                 {[5, 4, 3, 2, 1].map((n) => {
                   const count = breakdown[String(n) as '1' | '2' | '3' | '4' | '5'] ?? 0;
                   return (
@@ -658,96 +687,16 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
                     </div>
                   );
                 })}
-              </div>
+              </div>}
             </section>
+          </aside>
 
-            {external && (
-              <section className="side-card">
-                <h2 className="side-title">Where it plays</h2>
-                <p className="muted">
-                  On its own site,{' '}
-                  <a href={external.url} target="_blank" rel="noopener noreferrer">
-                    {external.host}
-                  </a>
-                  . The directory lists it and opens it; it does not run it in the zipp sandbox, so it makes no claims about what that page reaches.
-                </p>
-              </section>
-            )}
-            {!external && (
-            <section className="side-card">
-              <h2 className="side-title">How it runs</h2>
-              {app.hosting?.serverHosted ? (
-                <p className="muted">
-                  {app.hosting.mode === 'hybrid'
-                    ? `Hosted on SoftN inside ZIPP safe-sandbox${app.backendRuntime ? ` (${app.backendRuntime.toUpperCase()} + shared WAL SQLite)` : ''} — or choose "Run locally in browser" to download the .softn bundle and run everything privately in your browser sandbox.`
-                    : `Hosted on SoftN inside ZIPP safe-sandbox${app.backendRuntime ? ` (${app.backendRuntime.toUpperCase()} + shared WAL SQLite)` : ''}. Backend code never runs on native OS PHP or shell.${app.hosting.withholdBackend ? ' Server source files stay server-side.' : ''}`}
-                </p>
-              ) : (
-                <p className="muted">
-                  Runs completely inside your browser sandbox. Your browser downloads the single <code>.softn</code> file and runs{' '}
-                  {app.backendRuntime
-                    ? `the frontend, ${app.backendRuntime.toUpperCase()} backend, and SQLite database locally in IndexedDB`
-                    : 'the app locally'}{' '}
-                  — nothing executes on the server.
-                </p>
-              )}
-            </section>
-            )}
-            {!external && (
-            <section className="side-card">
-              <h2 className="side-title">What it asks for</h2>
-              <ul className="side-list">
-                <li>
-                  <span className="badge-dot" aria-hidden="true" /> Runs in the zipp sandbox: no DOM, no filesystem, no ambient network.
-                </li>
-                {app.capabilities.length === 0 && <li>Declares no capabilities at all.</li>}
-                {app.capabilities.map((c) => {
-                  const info = describeCapability(c);
-                  const policies = c === 'storage' ? Object.entries(app.storagePolicies ?? {}) : [];
-                  return (
-                    <li key={c}>
-                      <strong>{info.label}</strong> — {info.summary}.
-                      {policies.length > 0 && (
-                        <ul className="side-sublist">
-                          {policies.map(([collection, policy]) => {
-                            const p = describeStoragePolicy(policy);
-                            return (
-                              <li key={collection} title={p.summary}>
-                                <code>{collection === '*' ? 'every other collection' : collection}</code>: {p.label}
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-              {app.capabilities.length > 0 && (
-                <p className="muted">
-                  {/* A declaration is a request. The bundle wrote it; the runtime
-                      decides, per capability, after asking, and only where the
-                      device has the thing at all — unless the site owner has
-                      vouched for the app, in which case the page says so, since
-                      a visitor who sees no bar should know why. */}
-                  {app.trusted
-                    ? 'These are what the bundle declares. The site owner has marked this app trusted, so it runs with each of them granted from the start, without asking — on a device that has it.'
-                    : 'These are what the bundle declares. The runtime grants each one only when you allow it, on a device that has it.'}
-                </p>
-              )}
-              {canStore && (
-                <p className="muted">
-                  Stored here so far: {app.storage.records} record{app.storage.records === 1 ? '' : 's'} in {app.storage.collections} collection
-                  {app.storage.collections === 1 ? '' : 's'}
-                  {app.storage.keys > 0 ? `, ${app.storage.keys} key${app.storage.keys === 1 ? '' : 's'}` : ''} ({formatBytes(app.storage.bytes)}).
-                </p>
-              )}
-            </section>
-            )}
+          <div className="app-rest">
+            <Comments slug={app.slug} onCount={(n) => setApp((a) => (a ? { ...a, comments: n } : a))} />
 
             {(app.lineage.length > 0 || app.remixList.length > 0 || (editable && (app.hiddenRemixes?.length ?? 0) > 0)) && (
-              <section className="side-card">
-                <h2 className="side-title">Lineage</h2>
+              <section className="app-section">
+                <h2 className="section-title">Remixes</h2>
                 {app.lineage.length > 0 && (
                   <p className="side-lineage">
                     {[...app.lineage].reverse().map((l) => (
@@ -813,8 +762,8 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
             )}
 
             {!external && (
-            <section className="side-card">
-              <h2 className="side-title">Versions</h2>
+            <section className="app-section">
+              <h2 className="section-title">Versions</h2>
               <ul className="side-list">
                 {app.versions.map((v) => (
                   <li key={v.version}>
@@ -829,51 +778,29 @@ function AppPageContent({ slug, categories, route }: AppPageProps): React.ReactE
                   </li>
                 ))}
               </ul>
-              {app.manifest && (
-                <p className="muted">
-                  Entry <code>{app.manifest.main}</code>
-                  {Object.entries(app.manifest.files).length > 0 && (
-                    <>
-                      {' · '}
-                      {Object.entries(app.manifest.files)
-                        .map(([k, n]) => `${n} ${k}`)
-                        .join(', ')}
-                    </>
-                  )}
-                </p>
-              )}
+
             </section>
             )}
 
-            <section className="side-card">
-              <h2 className="side-title">{external ? 'Listed from elsewhere' : editable ? 'Yours' : 'Yours to update?'}</h2>
-              {external ? (
-                <p className="muted">
-                  This listing points at a SoftN app on its own site. The site administrator keeps it; the app itself is updated where it lives.
-                </p>
-              ) : editable ? (
-                <p className="muted">
-                  This browser holds the edit key. <a href={`/publish?update=${encodeURIComponent(app.slug)}`}>Publish a new version</a>, change the listing,
-                  replace the screenshot or take it down.
-                </p>
-              ) : official ? (
-                <p className="muted">
-                  {app.hosting?.withholdBackend ? (
-                    'This one ships with the site. Its server backend is hosted privately, so remixing is disabled.'
-                  ) : remixUrl ? (
-                    <>
-                      This one ships with the site. To make it yours, <a href={remixUrl}>remix it</a>.
-                    </>
-                  ) : 'This one ships with the site.'}
-                </p>
-              ) : (
-                <p className="muted">
-                  Publishing handed out an edit key. With it, <a href={`/publish?update=${encodeURIComponent(app.slug)}`}>publish a new version</a> or change
-                  the listing.{remixUrl && <> Without it, <a href={remixUrl}>remix</a> instead.</>}
-                </p>
-              )}
-            </section>
-          </aside>
+            {/* The apps that ship with the site have no key: there is nobody to tell about one. */}
+            {(external || editable || !official) && (
+              <section className="app-section">
+                <h2 className="section-title">{external ? 'Listed from elsewhere' : editable ? 'Yours' : 'Is this your app?'}</h2>
+                {external ? (
+                  <p className="muted">This listing points at an app on its own site. The site administrator keeps the listing; the app is updated where it lives.</p>
+                ) : editable ? (
+                  <p className="muted">
+                    This browser holds the edit key. <a href={`/publish?update=${encodeURIComponent(app.slug)}`}>Publish a new version</a>, change the listing, replace the
+                    picture or take it down.
+                  </p>
+                ) : (
+                  <p className="muted">
+                    Publishing it gave you an edit key. With it you can <a href={`/publish?update=${encodeURIComponent(app.slug)}`}>publish a new version</a> or change the listing.
+                  </p>
+                )}
+              </section>
+            )}
+          </div>
         </div>
 
         <Related app={app} categories={categories} />

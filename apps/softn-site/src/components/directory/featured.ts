@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { listApps, type AppCard as AppCardData } from '../../lib/api';
-import { pickFeatured } from './AppCard';
+import { chooseShelf } from './AppCard';
 
 /**
  * The featured shelf, as it was the last time the directory answered.
@@ -74,7 +74,8 @@ export function recallFeatured(): RememberedFeatured | null {
 }
 
 /**
- * The featured shelf: the most-played dozen, ranked by `pickFeatured`.
+ * The featured shelf, put together by `chooseShelf` from the most played apps: as many as the directory gives at
+ * once, so that the ones chosen by hand are among them.
  * `featured` is null until the directory has answered. With `remember`, a
  * shelf that loads is kept in this browser and, when the directory cannot
  * answer, the last one kept stands in, with `seenAt` saying when it was
@@ -90,10 +91,10 @@ export function useFeaturedShelf({ enabled = true, remember = false }: { enabled
   useEffect(() => {
     if (!enabled) return undefined;
     const ac = new AbortController();
-    listApps({ sort: 'runs', perPage: 12 }, ac.signal)
+    listApps({ sort: 'runs', perPage: 48 }, ac.signal)
       .then((r) => {
         if (ac.signal.aborted) return;
-        const picked = pickFeatured(r.items);
+        const picked = chooseShelf(r.items);
         setFeatured(picked);
         setSeenAt(null);
         if (remember && picked.length > 0) rememberFeatured(picked);

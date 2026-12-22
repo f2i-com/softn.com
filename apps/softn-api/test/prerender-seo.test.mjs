@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { startServer, runPhp, skip, apiDir } from './helpers/harness.mjs';
+import { fillHome } from '../../../scripts/build/prerender-home.mjs';
 
 const require = createRequire(import.meta.url);
 const { zipSync, strToU8 } = require('fflate');
@@ -72,6 +73,11 @@ test('hosted /app and /play pages emit sanitized View-Source SSR HTML, JSON-LD, 
   assert.match(shareHtml, /data-softn-ssr="app"/);
   assert.match(shareHtml, /data-softn-preview="rendered"/);
   assert.match(shareHtml, /<h1>Field Notes<\/h1>/);
+  // In the order of the page the browser draws: who made it, what it can reach and Play, and then what it does.
+  const shareMain = shareHtml.slice(shareHtml.indexOf('data-softn-ssr="app"'));
+  const inOrder = ['<h1>', '>By <a href="/apps?author=', 'Runs in a sandbox on your device. Asks for no permissions.', `<a href="/play/${uiSlug}">Play Field Notes</a>`, '<h2>About</h2>', 'data-softn-preview="rendered"'].map((text) => shareMain.indexOf(text));
+  assert.deepEqual(inOrder.filter((at) => at < 0), [], shareMain.slice(0, 1500));
+  assert.deepEqual(inOrder, [...inOrder].sort((a, b) => a - b));
   assert.match(shareHtml, /<h2>Daily Field Checklist<\/h2>/);
   assert.match(shareHtml, /<p>Inspect equipment before shift start\.<\/p>/);
   assert.match(shareHtml, /<button type="button">Add Entry<\/button>/);
@@ -152,6 +158,8 @@ test('hosted /app and /play pages emit sanitized View-Source SSR HTML, JSON-LD, 
 
   const v2Html = await (await fetch(`${s.base}/app/${v2Slug}`)).text();
   assert.match(v2Html, /<h2>Ledger Overview<\/h2>/);
+  // Part of this one is on the server, and the page a crawler reads says so too.
+  assert.match(v2Html, /<p>Part of it runs on a SoftN server, where its data is kept\./);
   assert.match(v2Html, /<p>Track balances safely\.<\/p>/);
   assert.match(v2Html, /<a href="https:\/\/ledger\.example\.test" rel="nofollow ugc noopener noreferrer">Docs<\/a>/);
   assert.doesNotMatch(v2Html, /data-softn-preview="rendered"[\s\S]*?<main\b/);
@@ -233,7 +241,17 @@ test('hosted /app and /play pages emit sanitized View-Source SSR HTML, JSON-LD, 
 
   const pubPageHtml = await (await fetch(`${s.base}/publish`)).text();
   assert.match(pubPageHtml, /data-softn-ssr="publish"/);
-  assert.match(pubPageHtml, /Publish a SoftN App/);
+  assert.match(pubPageHtml, /<h1>Publish an app<\/h1>/);
+
+  // The page of other formats has a head and text of its own, not the front page's, and the sitemap below names it.
+  const formatsRes = await fetch(`${s.base}/runtimes?flash=vector-clock`);
+  assert.equal(formatsRes.status, 200);
+  const formatsHtml = await formatsRes.text();
+  assert.match(formatsHtml, /<title>Open Flash, Excel, Access, \.NET and Android files — SoftN<\/title>/);
+  assert.match(formatsHtml, /<meta name="robots" content="index,follow" \/>/);
+  assert.match(formatsHtml, /data-softn-ssr="runtimes"/);
+  assert.match(formatsHtml, /<h1>Open older and other formats<\/h1>/);
+  assert.equal(formatsHtml.match(/<main\b/g).length, 1);
 
   // 3. Dynamic XML sitemap lists public apps + image tags, excludes hidden ones, supports ETag/304
   const hiddenApp = await s.publish('Hidden App');
@@ -247,6 +265,7 @@ test('hosted /app and /play pages emit sanitized View-Source SSR HTML, JSON-LD, 
   assert.ok(smEtag);
   const smXml = await smRes.text();
   assert.match(smXml, /xmlns:image="http:\/\/www\.google\.com\/schemas\/sitemap-image\/1\.1"/);
+  assert.match(smXml, new RegExp(`<loc>${SITE}/runtimes</loc>`));
   assert.match(smXml, new RegExp(`<loc>${SITE}/app/${uiSlug}</loc>`));
   assert.match(smXml, new RegExp(`<image:loc>${SITE}/api/apps/${uiSlug}/thumbnail`));
   assert.match(smXml, new RegExp(`<loc>${SITE}/app/${v2Slug}</loc>`));
@@ -259,6 +278,25 @@ test('hosted /app and /play pages emit sanitized View-Source SSR HTML, JSON-LD, 
     body: { name: uiSlug, description: 'Attempted hijack' },
   });
   assert.equal(collide.status, 409, collide.text);
+});
+
+test('the front page the build draws leaves nothing of itself in the other pages', skip, async () => {
+  const s = await startServer({ prefix: 'softn-front-page-', config: { siteOrigin: SITE, seedDemos: false } });
+  servers.push(s);
+  const source = fs.readFileSync(new URL('../../softn-site/index.html', import.meta.url), 'utf8');
+  const front = '<a class="skip-link" href="#main">Skip to content</a><main id="main"><h1>FRONT PAGE</h1></main>'.concat('<p>FRONT PAGE</p>'.repeat(2000));
+  fs.writeFileSync(path.join(s.root, 'index.html'), fillHome(source, front));
+  for (const [address, title] of [['/runtimes', 'Open Flash, Excel, Access, .NET and Android files — SoftN'], ['/publish', 'Publish an app'], ['/apps', '']]) {
+    const res = await fetch(s.base + address);
+    assert.equal(res.status, 200, address);
+    const html = await res.text();
+    assert.doesNotMatch(html, /FRONT PAGE|data-softn-home/, address);
+    assert.equal(html.match(/<main\b/g).length, 1, address);
+    assert.equal(html.match(/id="boot"/g).length, 1, address);
+    assert.ok(html.includes(`<link rel="canonical" href="${SITE}${address}"`), address);
+    assert.ok(html.includes('<title>' + title), address);
+    assert.match(html, /<!--softn:ssr-->|data-softn-ssr=/, address);
+  }
 });
 
 /** `Prerender` on its own, as a host whose PCRE has no JIT runs it: `$pages` in, `$out` as JSON back. */

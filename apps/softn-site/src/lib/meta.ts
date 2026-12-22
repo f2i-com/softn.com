@@ -12,10 +12,10 @@ import type { Page } from './router';
  * `noindex` rather than being indexed as a second copy of the 404 page.
  */
 
-export const HOME_TITLE = 'SoftN — build apps you can run, edit and share';
+export const HOME_TITLE = 'SoftN: open an app, change it, share it as one file';
 
 export const HOME_DESCRIPTION =
-  'Build apps you can run, edit and share: try a real app in your browser, change it visually, in JavaScript or Python, or with AI, and publish your own. The source travels in one .softn file.';
+  'Play and edit whole apps and 3D games in your browser, with nothing to install and no account. Make your own with AI or by hand, in HTML, React, Vue, PHP or Python with SQLite, and share it as one .softn file.';
 
 export const HOME_IMAGE_PATH = '/og.png';
 export const HOME_IMAGE_ALT = 'SoftN — a directory of sandboxed apps, and the runtime that runs them.';
@@ -88,14 +88,23 @@ export function metaFor(page: Page, query?: URLSearchParams): PageMeta {
       const isParameterized = Boolean(query?.get('remix')?.trim() || query?.get('update')?.trim());
       return {
         path: '/publish',
-        title: 'Publish a SoftN App — SoftN',
-        description:
-          'Put a .softn app in the SoftN directory. No account: publishing gives you an edit key, and a script can publish with one request.',
+        title: 'Publish an app — SoftN',
+        description: 'Publish a .softn file to the SoftN directory. No account needed: you get an edit key with it, for changing the app later.',
         indexable: !isParameterized,
         image: HOME_IMAGE_PATH,
         imageAlt: HOME_IMAGE_ALT,
       };
     }
+    case 'runtimes':
+      return {
+        path: '/runtimes',
+        title: 'Open Flash, Excel, Access, .NET and Android files — SoftN',
+        description:
+          'Play old Flash games, change an Excel sheet, open an Access database, and run small Windows and Android apps in your browser. Nothing to install.',
+        indexable: true,
+        image: HOME_IMAGE_PATH,
+        imageAlt: HOME_IMAGE_ALT,
+      };
     case 'app':
       return {
         path: `/app/${encodeURIComponent(page.slug)}`,

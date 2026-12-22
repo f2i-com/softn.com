@@ -1,4 +1,5 @@
 import React from 'react';
+import { thumbSrcSet } from '@softn/bundle-format/links';
 import type { AppCard as AppCardData, Category } from '../../lib/api';
 import { recordRun } from '../../lib/api';
 import { runtimeAppUrl } from '../../lib/appUrls';
@@ -6,25 +7,32 @@ import { formatCount, runsLabel } from '../../lib/format';
 import { ExternalGlyph, PlayGlyph } from '../glyphs';
 import { Stars } from './Stars';
 
+/** How wide a card draws its picture. */
+const CARD_SIZES = '(max-width: 480px) 84px, 108px';
+
 /**
  * The app's picture. A real screenshot fills the frame; an icon sits on the
  * app's own colour; an app with neither gets its initial on that colour, so
  * a grid of them still reads as a shelf of apps and not a shelf of holes.
+ * `sizes` says how wide the frame is, so that the browser can take a copy to fit.
  */
-export function Thumb({ app, className = '', loading = 'lazy', priority = false }: {
-  app: AppCardData;
+export function Thumb({ app, className = '', loading = 'lazy', priority = false, sizes = CARD_SIZES }: {
+  app: Pick<AppCardData, 'name' | 'primary' | 'thumbnail' | 'thumbnailKind'>;
   className?: string;
   loading?: 'eager' | 'lazy';
   priority?: boolean;
+  sizes?: string;
 }): React.ReactElement {
   const [failedUrl, setFailedUrl] = React.useState<string>();
-  const tint = app.primary ?? '#2a3040';
-  const ground = { background: `linear-gradient(135deg, ${tint}, color-mix(in srgb, ${tint} 55%, #000))` };
+  const ground = { background: app.primary ?? '#2a3040' };
   if (app.thumbnail && app.thumbnail !== failedUrl && (app.thumbnailKind === 'image' || app.thumbnailKind === 'icon')) {
     const isIcon = app.thumbnailKind === 'icon';
+    const srcSet = isIcon ? undefined : thumbSrcSet(app.thumbnail);
     return (
       <div className={`thumb thumb-${app.thumbnailKind} ${className}`} style={ground}>
+        {/* The set before the address: WebKit starts on `src` as soon as it is there. */}
         <img
+          {...(srcSet ? { sizes, srcSet } : {})}
           src={app.thumbnail}
           alt=""
           width={isIcon ? 256 : 640}
@@ -79,7 +87,7 @@ function PlayLink({ app, className, children }: { app: AppCardData; className: s
 
 /**
  * One app, as a row of the list: its picture small at the left, then its name,
- * what it does and who made it, and Play at the right. The name is the link to
+ * what it does, and Play at the right. The name is the link to
  * the app's page and stretches over the whole row; Play is a second link,
  * straight into the runtime, because the first thing most visitors want to do
  * with an app is run it, and it is on the row all the time: it used to be a
@@ -91,16 +99,17 @@ function PlayLink({ app, className, children }: { app: AppCardData; className: s
  * showed eight. Rows show a screenful at once, and the app's own page has the
  * picture large.
  *
- * The line under the description says what a visitor decides on: who made it,
- * what kind of app it is, how it is rated and how much it is played. A count
- * of nothing is not shown.
+ * The line under the description says what a visitor decides on: what kind of
+ * app it is, how it is rated and how much it is played, and who made it, unless
+ * everything in the list has the one author. A count
+ * of nothing is not shown, and neither is the usual case: an app stays on the
+ * device unless its card says "uses internet", "hosted on SoftN" or the
+ * address it plays at.
  */
-export function AppCard({ app, category }: { app: AppCardData; category?: Category }): React.ReactElement {
-  const official = app.source === 'seed';
+export function AppCard({ app, category, showAuthor = true }: { app: AppCardData; category?: Category; showAuthor?: boolean }): React.ReactElement {
   const subcategory = app.subcategory ? category?.subcategories?.find((s) => s.slug === app.subcategory) : undefined;
-  const hasRightBadges =
-    (!app.external && Boolean(app.hosting?.serverHosted || app.backendRuntime)) ||
-    (!app.external && !app.capabilities.includes('net'));
+  const usesNet = !app.external && app.capabilities.includes('net');
+  const hosted = !app.external && Boolean(app.hosting?.serverHosted);
   return (
     <article className="app-card">
       <div className="app-card-media">
@@ -120,21 +129,11 @@ export function AppCard({ app, category }: { app: AppCardData; category?: Catego
       </PlayLink>
       <div className="app-card-meta">
         <div className="app-card-facts">
-          {/* The mint tag marks an app that ships with the site. Where its
-              author is SoftN too, the tag is the byline: the row said
-              "SoftN" twice, once in each colour. */}
-          <span className="app-card-stat app-card-author">
-            {!(official && app.author === 'SoftN') && <>{app.author} </>}
-            {official && (
-              <span className="app-card-official" title="Ships with the site">
-                SoftN
-              </span>
-            )}
-          </span>
+          {showAuthor && <span className="app-card-stat app-card-author">{app.author}</span>}
           {app.parent && <span className="app-card-stat app-card-remix">remix of {app.parent.name}</span>}
           {category && (
             <span className="app-card-stat app-card-cat">
-              {category.emoji} {category.name}
+              {category.name}
               {subcategory ? ` · ${subcategory.name}` : app.subcategory ? ` · ${app.subcategory}` : ''}
             </span>
           )}
@@ -157,34 +156,23 @@ export function AppCard({ app, category }: { app: AppCardData; category?: Catego
             </span>
           )}
         </div>
-        {hasRightBadges && (
+        {(hosted || usesNet) && (
           <div className="app-card-badges">
-            {!app.external && app.hosting?.serverHosted && (
+            {hosted && (
               <span
                 className="app-card-stat app-card-hosting"
                 title={
-                  app.hosting.mode === 'hybrid'
-                    ? 'Hosted multi-user on SoftN (ZIPP safe-sandbox) or run locally in your browser sandbox'
-                    : 'Hosted multi-user on SoftN inside ZIPP safe-sandbox'
+                  app.hosting?.mode === 'hybrid'
+                    ? 'Part of this app runs on a SoftN server, and its data can be shared between people. It can run on your device alone too'
+                    : 'Part of this app runs on a SoftN server, and its data can be shared between people'
                 }
               >
-                {app.hosting.mode === 'hybrid' ? 'hosted + local' : 'hosted on SoftN'}
+                hosted on SoftN
               </span>
             )}
-            {!app.external && !app.hosting?.serverHosted && app.backendRuntime && (
-              <span
-                className="app-card-stat app-card-hosting"
-                title={`Runs its ${app.backendRuntime.toUpperCase()} backend + SQLite locally inside your browser sandbox`}
-              >
-                {app.backendRuntime.toUpperCase()}
-              </span>
-            )}
-            {!app.external && !app.capabilities.includes('net') && (
-              <span
-                className="app-card-stat app-card-safe"
-                title="Makes no network requests of its own; a hosted service it declares, such as server storage, still reaches this site"
-              >
-                no net
+            {usesNet && (
+              <span className="app-card-stat app-card-net" title="Asks to contact other websites. You are asked before it does">
+                uses internet
               </span>
             )}
           </div>
@@ -209,10 +197,11 @@ export function AppGrid({
   short?: boolean;
 }): React.ReactElement {
   const byId = new Map(categories.map((c) => [c.id, c]));
+  const oneAuthor = apps.length > 1 && apps.every((app) => app.author === apps[0].author);
   return (
     <div className={`app-grid${short ? ' app-grid-short' : ''}${loading && apps.length > 0 ? ' app-grid-loading' : ''}`} aria-busy={loading}>
       {apps.map((app) => (
-        <AppCard key={app.slug} app={app} category={byId.get(app.category)} />
+        <AppCard key={app.slug} app={app} category={byId.get(app.category)} showAuthor={!oneAuthor} />
       ))}
       {apps.length === 0 &&
         Array.from({ length: skeleton }, (_, i) => (
@@ -234,7 +223,7 @@ export function AppGrid({
 }
 
 /**
- * The apps the mosaic below draws, of a ranked list: the lead and four small
+ * The apps the shelf below draws, of a list in order: the lead and four small
  * ones, or the lead and two when there are fewer than five. The front page
  * asks so that the list under its shelf can leave these out.
  */
@@ -258,77 +247,89 @@ export function pickFeatured(apps: AppCardData[], count = 5): AppCardData[] {
   return [...apps].sort((x, y) => score(y) - score(x)).slice(0, count);
 }
 
+/**
+ * The shelf by hand: apps of different kinds, a game that opens well on a phone first, and what each one is. It says
+ * more to a newcomer than the most played few, which are alike in a young directory. A directory that does not have
+ * them, or has them far down its list, is ranked instead.
+ */
+const CHOSEN: ReadonlyArray<{ slug: string; is: string }> = [
+  { slug: 'outerstead', is: 'A strategy game: keep four settlers alive on a far world' },
+  { slug: 'salon-beauty-studio', is: 'Salon appointments' },
+  { slug: 'potato-peeler', is: '3D kitchen game' },
+  { slug: 'job-invoice-management', is: 'Quotes and invoices' },
+  { slug: 'customer-service', is: 'Support tickets' },
+];
+
+/** The apps for the shelf, of the most played: the ones chosen by hand that are here, in that order, and then the ranking of the first dozen. */
+export function chooseShelf(apps: AppCardData[], count = 5): AppCardData[] {
+  const chosen = CHOSEN.flatMap(({ slug }) => apps.find((app) => app.slug === slug) ?? []);
+  return [...chosen, ...pickFeatured(apps.slice(0, 12).filter((app) => !chosen.includes(app)), count)].slice(0, count);
+}
+
+/** What an app is, in a few words: the hand's, or the kind the directory files it under. */
+function whatItIs(app: AppCardData, category: Category | undefined): string {
+  return CHOSEN.find(({ slug }) => slug === app.slug)?.is
+    ?? category?.subcategories?.find((s) => s.slug === app.subcategory)?.name
+    ?? category?.name ?? '';
+}
+
 /** Reserve the same shelf layout while the directory is loading. */
 export function FeaturedSkeleton(): React.ReactElement {
   return (
-    <div aria-hidden="true">
+    <div className="featured" aria-hidden="true">
       <p className="featured-heading">Featured apps</p>
-      <div className="featured-grid">
-        <div className="featured-card featured-lead featured-skeleton" />
+      <div className="featured-lead featured-skeleton">
+        <div className="thumb" />
+        <div className="featured-body" />
+      </div>
+      <div className="featured-picks">
         {Array.from({ length: 4 }, (_, i) => (
-          <div key={i} className="featured-card featured-pick featured-skeleton" />
+          <div key={i} className="featured-pick featured-skeleton">
+            <div className="thumb" />
+          </div>
         ))}
       </div>
     </div>
   );
 }
 
-/** A featured app and up to four more picks, each with its own direct Play link. */
+/** How wide the shelf's first picture is: the page on a phone, and its half of it where the box stands beside it. */
+const LEAD_SIZES = '(max-width: 979px) 100vw, 50vw';
+
+/** A featured app, its picture as it is, and up to four more, each with its own Play. */
 export function Featured({ apps, categories }: { apps: AppCardData[]; categories: Category[] }): React.ReactElement | null {
   const shown = shelfApps(apps);
   if (shown.length === 0) return null;
   const byId = new Map(categories.map((c) => [c.id, c]));
   const [lead, ...small] = shown;
-  const leadCategory = byId.get(lead.category);
+  const chosen = CHOSEN.some(({ slug }) => slug === lead.slug);
   return (
     <section className="featured" aria-labelledby="featured-title">
-      <div className="featured-header">
-        <h2 id="featured-title" className="featured-heading">Featured apps</h2>
-        <a className="shelf-jump" href="#directory">More apps <span aria-hidden="true">↓</span></a>
-      </div>
-      <div className="featured-grid">
-        <article className="featured-card featured-lead">
-          <Thumb app={lead} loading="eager" priority />
-          <div className="featured-shade" aria-hidden="true" />
-          <div className="featured-body">
-            {leadCategory && (
-              <span className="featured-cat">
-                {leadCategory.emoji} {leadCategory.name}
-              </span>
-            )}
-            <a className="featured-link featured-name" href={lead.urls.page}>
-              {lead.name}
-            </a>
-            <span className="featured-byline">
-              {lead.author}
-              {lead.runs > 0 && <> · {runsLabel(lead.runs)}</>}
-              {lead.rating.count > 0 && <> · {lead.rating.average.toFixed(1)} ★</>}
-            </span>
-            {lead.description && <p className="featured-desc">{lead.description}</p>}
-            <div className="featured-actions">
-              <PlayLink app={lead} className="featured-play">
-                <PlayGlyph size={14} />
-                Play
-              </PlayLink>
-              <a className="featured-about" href={lead.urls.page}>
-                About this app
-              </a>
-            </div>
-          </div>
-        </article>
+      <h2 id="featured-title" className="featured-heading">Featured apps</h2>
+      <article className="featured-lead">
+        <Thumb app={lead} loading="eager" priority sizes={LEAD_SIZES} />
+        <div className="featured-body">
+          <a className="featured-link featured-name" href={lead.urls.page}>
+            {lead.name}
+          </a>
+          <p className="featured-is">{chosen ? whatItIs(lead, undefined) : lead.description || whatItIs(lead, byId.get(lead.category))}</p>
+        </div>
+        <PlayLink app={lead} className="cta featured-play">
+          <PlayGlyph size={14} />
+          Play
+        </PlayLink>
+      </article>
+      <div className="featured-picks">
         {small.map((app) => (
-          <article key={app.slug} className="featured-card featured-pick">
-            <Thumb app={app} />
+          <article key={app.slug} className="featured-pick">
+            <Thumb app={app} sizes="80px" />
             <div className="featured-body">
               <a className="featured-link featured-name" href={app.urls.page}>
                 {app.name}
               </a>
-              <span className="featured-byline">
-                {app.author}
-                {app.runs > 0 && <> · {runsLabel(app.runs)}</>}
-              </span>
+              <p className="featured-is">{whatItIs(app, byId.get(app.category))}</p>
             </div>
-            <PlayLink app={app} className="featured-play featured-play-small">
+            <PlayLink app={app} className="featured-play-small">
               <PlayGlyph size={16} />
             </PlayLink>
           </article>

@@ -34,7 +34,7 @@ export {
   HANDOFF_PARAM,
   resetHandoffClaims,
 } from '@softn/bundle-format/handoff';
-export type { HandoffFailure, HandoffResult } from '@softn/bundle-format/handoff';
+export type { HandoffFailure, HandoffResult, HandoffSource } from '@softn/bundle-format/handoff';
 
 /** Claim the hand-off `id` for the publish page: once, and only if it was staged for it. */
 export function takeBundleHandoff(id: string | null, now = Date.now()): Promise<HandoffResult> {

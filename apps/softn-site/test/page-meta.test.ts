@@ -33,7 +33,13 @@ it('points each page at its own URL on the declared origin', () => {
   applyMeta(metaFor(selectPage('/')));
   expect(canonical()).toBe('https://softn.com/');
   expect(content('meta[name="description"]')).toBe(HOME_DESCRIPTION);
-  expect(HOME_DESCRIPTION).toContain('JavaScript or Python');
+  // What people search for, in the one line a search shows.
+  for (const word of ['3D games', 'React', 'PHP', 'SQLite', 'no account']) expect(HOME_DESCRIPTION).toContain(word);
+
+  applyMeta(metaFor(selectPage('/runtimes')));
+  expect(canonical()).toBe('https://softn.com/runtimes');
+  expect(document.title).toMatch(/^Open Flash, Excel, Access/);
+  expect(content('meta[name="robots"]')).toBeUndefined();
 });
 
 it('marks a missing page noindex, and a found one no longer', () => {

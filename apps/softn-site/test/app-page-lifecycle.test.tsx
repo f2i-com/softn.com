@@ -34,6 +34,13 @@ function app(slug: string): AppDetail {
 async function render(slug: string): Promise<void> {
   await act(async () => root.render(<AppPage slug={slug} categories={[]} route={{ path: `/app/${slug}`, query: new URLSearchParams() }} />));
 }
+/** A menu's button by its words, or by its name where it is a drawing. */
+function menuButton(name: string): HTMLButtonElement {
+  return [...container.querySelectorAll<HTMLButtonElement>('.app-actions button[aria-expanded]')].find((b) => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === name)!;
+}
+const openMenu = (name: string) => act(async () => menuButton(name).click());
+const menuItem = (words: string) => [...container.querySelectorAll<HTMLElement>('.popover-item')].find((item) => item.textContent?.startsWith(words))!;
+const menuLinks = () => [...container.querySelectorAll('.popover a')].map((a) => a.getAttribute('href'));
 beforeEach(() => {
   vi.resetAllMocks();
   for (const slug of Object.keys(keys)) delete keys[slug];
@@ -50,13 +57,49 @@ describe('app listing lifecycle', () => {
     item.urls.studio = '/studio/?open=garden';
     item.urls.builder = null;
     getApp.mockResolvedValue(item);
+    item.urls.remix = '/publish?remix=garden';
     await render('garden');
-    const links = container.querySelectorAll<HTMLAnchorElement>('.app-workspace-links a');
-    expect(Array.from(links, (link) => link.getAttribute('href'))).toEqual([
-      '/web/app/garden?back=%2Fapp%2Fgarden', '/studio/?open=garden',
-    ]);
-    expect(links[1].textContent).toBe('Edit in Agent');
+    await openMenu('More');
+    expect(menuLinks()).toEqual(['/web/app/garden?back=%2Fapp%2Fgarden']);
     expect(container.querySelector('.app-actions [download]')).toBeNull();
+    await openMenu('More');
+    // The copy says which app it came from, so that publishing it from Agent credits it.
+    await openMenu('Remix');
+    expect(menuLinks()).toEqual(['/studio/?open=garden&remix=garden', '/publish?remix=garden']);
+    expect(container.querySelector('.popover')?.textContent).not.toContain('Builder');
+  });
+
+  it('has one way into each editor, and none for an app whose server part is kept back', async () => {
+    const item = app('garden');
+    item.urls.studio = '/studio/?open=garden';
+    item.urls.builder = '/builder/?open=garden';
+    item.urls.remix = '/publish?remix=garden';
+    getApp.mockResolvedValue(item);
+    await render('garden');
+    await openMenu('Remix');
+    expect(container.querySelectorAll('a[href^="/studio/"]')).toHaveLength(1);
+    expect(container.querySelectorAll('a[href^="/builder/"]')).toHaveLength(1);
+    act(() => root.unmount());
+    root = createRoot(container);
+    getApp.mockResolvedValue({
+      ...item, urls: { ...item.urls, studio: null, builder: null },
+      hosting: { mode: 'server', serverHosted: true, browserSupported: false, backendUrl: null, customBackendUrl: null, withholdBackend: true, sandbox: 'zipp-safe-sandbox' },
+    } as unknown as AppDetail);
+    await render('garden');
+    expect([...container.querySelectorAll('.app-actions .cta')].map((node) => node.textContent?.trim() || node.getAttribute('aria-label'))).toEqual(['Play', 'Share', 'More']);
+  });
+
+  it('closes a menu with Escape and gives focus back to its button', async () => {
+    const item = app('garden');
+    item.urls.studio = '/studio/?open=garden';
+    item.urls.remix = '/publish?remix=garden';
+    getApp.mockResolvedValue(item);
+    await render('garden');
+    await openMenu('Remix');
+    act(() => container.querySelector<HTMLAnchorElement>('.popover a')!.focus());
+    act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(container.querySelector('.popover')).toBeNull();
+    expect(document.activeElement).toBe(menuButton('Remix'));
   });
 
   it('opens the selected source version in Agent and Builder with its digest and editor options intact', async () => {
@@ -71,7 +114,8 @@ describe('app listing lifecycle', () => {
     item.urls.builder = '/builder/?open=garden&view=preview';
     getApp.mockResolvedValue(item);
     await render('garden');
-    await act(async () => container.querySelector<HTMLButtonElement>('.app-actions button[aria-expanded]')!.click());
+    await openMenu('More');
+    await act(async () => menuItem('View source').click());
     const links = () => [...container.querySelectorAll<HTMLAnchorElement>('#source p.muted a')].map(a => new URL(a.href));
     expect(links().map(url => url.searchParams.get('open'))).toEqual([item.versions[0].bundle, item.versions[0].bundle]);
     const select = container.querySelector<HTMLSelectElement>('#source select')!;
@@ -82,19 +126,60 @@ describe('app listing lifecycle', () => {
     expect(links().map(url => url.pathname)).toEqual(['/studio/', '/builder/']);
     expect(links().map(url => url.searchParams.get('open'))).toEqual([item.versions[1].bundle, item.versions[1].bundle]);
     expect(links()[1].searchParams.get('view')).toBe('preview');
-    expect(container.querySelector('.app-workspace-links a')?.getAttribute('href')).toBe('/studio/?open=garden');
+    expect(links().map(url => url.searchParams.get('remix'))).toEqual(['garden', 'garden']);
+  });
+
+  it('does not call an owner’s own app a remix of itself', async () => {
+    keys.garden = 'key-for-garden';
+    const item = app('garden');
+    item.versions = [{ version: 1, manifestVersion: '1.0.0', size: 100, sha256: '1'.repeat(64), createdAt: item.createdAt, notes: '', bundle: '/api/apps/garden/bundle.softn?v=1' }];
+    item.urls.studio = '/studio/?open=garden';
+    getApp.mockResolvedValue(item);
+    await render('garden');
+    await openMenu('More');
+    await act(async () => menuItem('View source').click());
+    expect(new URL(container.querySelector<HTMLAnchorElement>('#source p.muted a')!.href).searchParams.get('remix')).toBeNull();
   });
 
   it('moves focus into source and offers a direct way back to the app actions', async () => {
     await render('garden');
-    const toggle = container.querySelector<HTMLButtonElement>('.app-actions button[aria-expanded]')!;
-    await act(async () => toggle.click());
+    const toggle = menuButton('More');
+    await openMenu('More');
+    await act(async () => menuItem('View source').click());
+    expect(container.querySelector('.popover')).toBeNull();
     const panel = container.querySelector('#source');
     expect(panel).not.toBeNull();
     expect(document.activeElement).toBe(panel);
     await act(async () => panel!.querySelector<HTMLButtonElement>('.app-source-header button')!.click());
     expect(document.activeElement).toBe(toggle);
     expect(container.querySelector('#source')).toBeNull();
+    // The menu can close it as well, and focus stays with the menu's button.
+    await openMenu('More');
+    await act(async () => menuItem('View source').click());
+    await openMenu('More');
+    await act(async () => menuItem('Hide source').click());
+    expect(container.querySelector('#source')).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it('counts only what there is something of', async () => {
+    await render('garden');
+    expect(container.querySelector('.stats')).toBeNull();
+    expect(container.querySelector('.app-head')?.textContent).not.toMatch(/\b0\b/);
+    expect(container.querySelector('.breakdown')).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(container);
+    getApp.mockResolvedValue({ ...app('garden'), runs: 1, remixes: 2, rating: { average: 4, count: 1 } });
+    await render('garden');
+    expect(container.querySelector('.stats')?.textContent).toBe('4.01 rating1 run2 remixes');
+  });
+
+  it('puts what an app asks for before the comments, and the comments before the rest', async () => {
+    getApp.mockResolvedValue({ ...app('garden'), capabilities: ['files'] });
+    await render('garden');
+    expect([...container.querySelectorAll('main h2')].map((h) => h.textContent?.trim())).toEqual([
+      'About', 'What it asks for', 'How it runs', 'Rate it', 'Comments', 'Versions', 'Is this your app?',
+    ]);
   });
 
   it('keeps a newly submitted vote when the initial rating read finishes late', async () => {
@@ -122,13 +207,13 @@ describe('app listing lifecycle', () => {
     await render('demo');
     getApp.mockImplementation(async (slug: string) => ({ ...app(slug), runs: 7 }));
     const runs = () => Array.from(container.querySelectorAll('.stat-label')).find((label) => /^runs?$/.test(label.textContent ?? ''))?.parentElement?.textContent;
-    expect(runs()).toBe('0runs');
+    expect(runs()).toBeUndefined();
 
     await act(async () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })));
-    expect(runs()).toBe('0runs');
+    expect(runs()).toBeUndefined();
 
     await act(async () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
-    expect(runs()).toBe('7runs');
+    expect(runs()).toBe('7 runs');
   });
 
   it('ignores a stale detail response and its page title', async () => {
@@ -184,7 +269,8 @@ describe('the rating breakdown after a vote', () => {
   it('counts a first vote under its star', async () => {
     rate.mockResolvedValue({ average: 4, count: 1, mine: 4 });
     await render('demo');
-    expect(bars()).toEqual({ '5': 0, '4': 0, '3': 0, '2': 0, '1': 0 });
+    // Nobody has rated it: there are no bars to draw.
+    expect(bars()).toEqual({});
     await vote(4);
     expect(bars()).toEqual({ '5': 0, '4': 1, '3': 0, '2': 0, '1': 0 });
   });

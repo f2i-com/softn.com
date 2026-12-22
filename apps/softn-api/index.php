@@ -187,7 +187,7 @@ try {
         exit;
     }
 
-    // A browser navigation to /apps, /publish, /app/<slug>, /play/<slug>, or
+    // A browser navigation to /apps, /publish, /runtimes, /app/<slug>, /play/<slug>, or
     // /sitemap-apps.xml lands here through the rewrite in .htaccess / router.php.
     $decodedPage = Request::rawDecodedPath();
     if ($decodedPage !== '') {
@@ -203,6 +203,11 @@ try {
             $isPageHit = true;
             if ($req->method === 'GET' || $req->method === 'HEAD') {
                 $pageRes = Pages::publishPage();
+            }
+        } elseif (preg_match('#^/runtimes/?$#', $decodedPage)) {
+            $isPageHit = true;
+            if ($req->method === 'GET' || $req->method === 'HEAD') {
+                $pageRes = Pages::runtimesPage();
             }
         } elseif (preg_match('#^/app/([^/]+)/?$#', $decodedPage, $pm)) {
             $isPageHit = true;
@@ -280,7 +285,7 @@ try {
 function is_page_request(): bool
 {
     $decoded = Request::rawDecodedPath();
-    return preg_match('#^(?:(?:/api/page)?/(?:app/[^/]+/?|play/(?!assets(?:/|$))[^/]+(?:/.*)?)|/(?:apps|publish)/?)$#', $decoded) === 1
+    return preg_match('#^(?:(?:/api/page)?/(?:app/[^/]+/?|play/(?!assets(?:/|$))[^/]+(?:/.*)?)|/(?:apps|publish|runtimes)/?)$#', $decoded) === 1
         || $decoded === '/sitemap-apps.xml';
 }
 

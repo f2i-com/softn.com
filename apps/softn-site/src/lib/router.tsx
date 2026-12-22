@@ -3,8 +3,8 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react';
 /**
  * The site's routes, on the history API and nothing else.
  *
- * Four pages share one bundle: the home page, the directory, an app's page
- * and the publish form. A real path for each — /app/space-invaders, not a
+ * Five pages share one bundle: the home page, the directory, an app's page,
+ * the publish form and the one that shows other formats running. A real path for each — /app/space-invaders, not a
  * hash — is what makes a link to an app worth pasting, and the deployed
  * .htaccess hands every one of them the same index.html. Anything the SPA
  * does not own (/web/, /studio/, /builder/, /api/, /demos/) is a normal
@@ -16,7 +16,7 @@ export interface Route {
   hash?: string;
 }
 
-const OWNED = /^\/(?:apps|app\/[^/]+|publish)\/?$/;
+const OWNED = /^\/(?:apps|app\/[^/]+|publish|runtimes)\/?$/;
 
 const listeners = new Set<() => void>();
 
@@ -31,8 +31,11 @@ function subscribe(update: () => void): () => void {
   };
 }
 
-const currentUrl = () => window.location.href;
-const serverUrl = () => '/';
+// Without the origin, which the build does not know: the front page it draws (src/prerender.tsx) and the one the
+// browser takes over are then the same address, and nothing is drawn twice.
+const BASE = 'https://softn.invalid';
+const currentUrl = () => BASE + window.location.pathname + window.location.search + window.location.hash;
+const serverUrl = () => `${BASE}/`;
 
 /** Keep a picker shareable without scrolling away from it or stacking history entries. */
 export function replaceQueryValue(key: string, value: string): void {
@@ -40,6 +43,15 @@ export function replaceQueryValue(key: string, value: string): void {
   url.searchParams.set(key, value);
   window.history.replaceState(window.history.state, '', url.href);
   for (const update of listeners) update();
+}
+
+/**
+ * The demos of other formats were sections of the front page, chosen by a query: `/?flash=vector-clock#flash-showcase`.
+ * They have a page of their own now, and an address that chose one still opens it.
+ */
+export function movedAddress(address: URL): string | null {
+  if (address.pathname !== '/' || !['flash', 'officebi', 'native'].some((name) => address.searchParams.has(name))) return null;
+  return `/runtimes${address.search}${address.hash}`;
 }
 
 export function navigate(to: string, replace = false): void {
@@ -63,7 +75,7 @@ export function useRoute(): Route {
   // an old route while the address has already moved on.
   const href = useSyncExternalStore(subscribe, currentUrl, serverUrl);
   return useMemo(() => {
-    const url = new URL(href, 'https://softn.invalid');
+    const url = new URL(href);
     return { path: url.pathname.replace(/\/+$/, '') || '/', query: new URLSearchParams(url.search), hash: url.hash };
   }, [href]);
 }
@@ -74,7 +86,7 @@ export function isOwnedPath(pathname: string): boolean {
 }
 
 /** Which page a path is, decided by the same pattern that decides which links are the SPA's to follow. */
-export type Page = { kind: 'home' } | { kind: 'directory' } | { kind: 'app'; slug: string } | { kind: 'publish' } | { kind: 'not-found' };
+export type Page = { kind: 'home' } | { kind: 'directory' } | { kind: 'app'; slug: string } | { kind: 'publish' } | { kind: 'runtimes' } | { kind: 'not-found' };
 
 /**
  * The page for a path. Anything `OWNED` does not name is not-found — the
@@ -89,6 +101,7 @@ export function selectPage(pathname: string): Page {
   if (!isOwnedPath(path)) return { kind: 'not-found' };
   if (path === '/apps') return { kind: 'directory' };
   if (path === '/publish') return { kind: 'publish' };
+  if (path === '/runtimes') return { kind: 'runtimes' };
   const app = path.match(/^\/app\/([^/]+)$/);
   if (app) {
     let slug = app[1];

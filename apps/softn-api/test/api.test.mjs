@@ -206,8 +206,11 @@ test('the demos are seeded on first use, into their categories', skip, async () 
 test('search finds by name and description, category filters, pages paginate', skip, async () => {
   const potato = (await api('GET', '/api/apps?q=potato')).json;
   assert.ok(potato.apps.some((a) => a.slug === 'potato-peeler'));
-  const cafe = (await api('GET', '/api/apps?q=espresso')).json;
-  assert.ok(cafe.apps.some((a) => a.slug === 'brewdesk-cafe-ops'), 'description words match');
+  // "drinks" is in what it says of itself; "espresso" is only among its tags.
+  for (const word of ['drinks', 'espresso']) {
+    const cafe = (await api('GET', '/api/apps?q=' + word)).json;
+    assert.ok(cafe.apps.some((a) => a.slug === 'brewdesk-cafe-ops'), word + ' finds the café');
+  }
   const games = (await api('GET', '/api/apps?category=games')).json;
   assert.ok(games.apps.every((a) => a.category === 'games'));
   const p1 = (await api('GET', '/api/apps?perPage=2&page=1&sort=name')).json;
