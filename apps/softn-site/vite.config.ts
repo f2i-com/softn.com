@@ -1,3 +1,4 @@
+import { Agent } from 'node:http';
 import { defineConfig, loadEnv } from 'vite';
 import { gameStartersPlugin, localExamplesPlugin } from '../../scripts/build/game-starters.mjs';
 import { editorAssetsPlugin } from '../../scripts/build/editor-assets.mjs';
@@ -34,7 +35,12 @@ export default defineConfig(({ mode }) => {
     ['/game/', env.VITE_GAME_PROXY_TARGET],
     ['/api', env.VITE_API_PROXY_TARGET],
   ].filter((entry): entry is [string, string] => Boolean(entry[1]));
+  // An app in development is hundreds of modules, each through this server and on to the app's
+  // own. Without an agent the proxy closes both connections after every one: slow, and now and
+  // then one more than Windows takes ("connection refused"), which leaves the page blank.
+  const agent = new Agent({ keepAlive: true });
   const demoProxy = {
+    agent,
     target: webRuntimeTarget,
     changeOrigin: true,
     // The runtime's public/ directory follows its `/web/` Vite base. Production
@@ -111,7 +117,7 @@ export default defineConfig(({ mode }) => {
         // Preserve the browser's Host header for `/api` so PHP's same-origin
         // check (`Cors::requestOrigin()`) sees the real site origin (e.g.
         // localhost:1420) instead of the private loopback API port.
-        ...appProxies.map(([route, target]) => [route, { target, changeOrigin: route !== '/api', ws: true }]),
+        ...appProxies.map(([route, target]) => [route, { agent, target, changeOrigin: route !== '/api', ws: true }]),
         // In a deployed build the site and the runtime sit under one origin and
         // `/demos` is a plain directory. Proxying it in dev keeps the fetch
         // same-origin in both places, so the demo shelf needs no CORS handling
