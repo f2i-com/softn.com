@@ -268,6 +268,54 @@ test('a worker that waits listens for the page\'s word and claims nothing', asyn
   assert.ok(!did.includes('skipWaiting') && !did.includes('claim') && !did.includes('import'), did.join('; '));
 });
 
+test('an install asks again for a file that did not come, and a worker at work does not', async () => {
+  const files = ['index.html', 'assets/gone-12345678.js', 'assets/busy-12345678.js', 'assets/cut-12345678.js'];
+  const code = await buildWorker(files.map((url) => ({ url, revision: null })), workerConfig({ registerType: 'prompt' }));
+  const run = async (misses) => {
+    const asked = {}, kept = new Set(), listeners = {}, pauses = [];
+    const cache = { match: async () => undefined, keys: async () => [], put: async (request, response) => { await response.arrayBuffer(); kept.add(new URL(request.url ?? request).pathname.split('/').pop()); } };
+    const fetch = async (request) => {
+      const name = new URL(request.url).pathname.split('/').pop();
+      asked[name] = (asked[name] ?? 0) + 1;
+      if (asked[name] <= misses) {
+        if (name.startsWith('gone')) throw new TypeError('Failed to fetch');
+        if (name.startsWith('busy')) return new Response('', { status: 503 });
+        if (name.startsWith('cut')) return new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array(4)); }, pull(c) { c.error(new TypeError('network error')); } }));
+      }
+      return new Response('ok');
+    };
+    const self = {
+      location: new URL('https://softn.test/studio/sw.js'), registration: { scope: 'https://softn.test/studio/' },
+      addEventListener: (type, listener) => (listeners[type] ??= []).push(listener),
+      skipWaiting: () => {}, clients: { claim: () => {} }, importScripts: () => {}, fetch,
+      // Workbox has a timer of its own, of no time at all.
+      setTimeout: (done, ms) => { if (ms) pauses.push(ms); setImmediate(done); },
+    };
+    self.self = self;
+    class ExtendableEvent { constructor(type) { this.type = type; this.waits = []; } waitUntil(work) { this.waits.push(work); } }
+    vm.runInNewContext(code, Object.assign(self, { URL, Request, Response, Headers, console, ExtendableEvent, FetchEvent: class extends ExtendableEvent {}, caches: { open: async () => cache, match: async () => undefined, keys: async () => [], delete: async () => true } }));
+    const send = async (type) => {
+      const event = new ExtendableEvent(type);
+      for (const listener of listeners[type]) listener.call(self, event);
+      await Promise.all(event.waits);
+    };
+    let failed = '';
+    await send('install').catch((error) => { failed = String(error); });
+    const during = self.fetch;
+    if (!failed) await send('activate');
+    return { asked, kept: [...kept].sort(), failed, pauses, back: self.fetch === fetch && during !== fetch };
+  };
+  const names = files.map((file) => file.split('/').pop());
+  const once = await run(1);
+  assert.equal(once.failed, '');
+  assert.deepEqual(once.kept, [...names].sort());
+  assert.deepEqual(names.map((name) => once.asked[name]), [1, 2, 2, 2]);
+  assert.ok(once.back, 'a worker at work asks once');
+  const never = await run(9);
+  assert.match(never.failed, /Failed to fetch|no-response|bad-precaching/);
+  assert.deepEqual([never.asked['gone-12345678.js'], never.pauses], [4, [500, 2000, 5000]]);
+});
+
 test('the registration hook does nothing where the worker is turned off', () => {
   assert.match(hookSource({ base: '/studio/', enabled: true }), /register\(SW_URL, \{ scope: SCOPE \}\)/);
   assert.match(hookSource({ base: '/studio/', enabled: true }), /"\/studio\/sw\.js"/);

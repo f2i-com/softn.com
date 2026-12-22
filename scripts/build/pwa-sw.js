@@ -16,6 +16,7 @@ import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 import { clientsClaim } from 'workbox-core';
 import { containerCacheKey, isPageInPlaceOfFile, routeMatcher } from './sw-route-match.js';
 import { installedClassicGroups } from './sw-classic-upgrade.js';
+import { patientFetch } from './sw-patient-fetch.js';
 
 const config = self.__SOFTN_SW__;
 
@@ -39,6 +40,11 @@ if (config.autoUpdate) {
     if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
   });
 }
+
+// Workbox asks for each file with this worker's own `fetch`. Once it serves pages, a file that does not come is the page's to hear of at once.
+const ask = self.fetch;
+self.addEventListener('install', () => { self.fetch = patientFetch((...request) => ask.apply(self, request)); });
+self.addEventListener('activate', () => { self.fetch = ask; });
 
 precacheAndRoute(self.__SOFTN_PRECACHE);
 cleanupOutdatedCaches();
