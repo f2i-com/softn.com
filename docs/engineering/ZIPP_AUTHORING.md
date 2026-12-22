@@ -4,9 +4,9 @@
 
 1. Choose **Builder → New → Visual designers**, or choose a designer on the **Agent** dashboard. Only installed editors appear.
 2. Select ActionScript 3 or 2 for Flash Studio, or C# or VB.NET for .NET Visual Studio. Edit the timeline or WinForms design. Changes save to **Designer drafts** in this browser on this site. Export a file for a portable backup.
-3. Choose **Run**, then **Open in universal player**. This opens a one-use local transfer in another tab. If browser storage is unavailable, export and open the file directly.
+3. Choose **Run**, then **Open in Runtime**. This opens a one-use local transfer in another tab. If browser storage is unavailable, export and open the file directly.
 4. Choose **Send to Agent** in Builder to open an editable copy. From an open project in Agent use **Open Flash Studio** or **Open .NET Visual Studio**, then **Apply changes**. The source, manifest and executable change in a single undo step. A failed compile leaves the last working app in place.
-5. **Export .softn** includes source by default. Clear **Include source in export** for a playable copy without the designer document. This choice applies to the download. The transfer to Agent stays editable. A binary alone cannot restore the original source.
+5. **Download .softn** includes the source by default. Clear **Include the source** for a playable copy without the designer document. This choice applies to the download. The transfer to Agent stays editable. A binary alone cannot restore the original source.
 
 | Designer | Editable file | Compiled output | Player |
 | --- | --- | --- | --- |

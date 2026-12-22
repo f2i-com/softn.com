@@ -16,7 +16,7 @@
     const body = page.text.toLowerCase();
     if (!tokens.every(t => body.includes(t) || title.includes(t) || summary.includes(t))) return null;
     const words = tokens.filter(t => !title.includes(t));
-    let score = tokens.reduce((total, word) => total + (title.includes(word) ? 10 : summary.includes(word) ? 4 : 1), 0);
+    const score = tokens.reduce((total, word) => total + (title.includes(word) ? 10 : summary.includes(word) ? 4 : 1), 0);
     if (!words.length) return {page, score: score + (title === query ? 60 : 30)};
     let best;
     let bonus = 0;
@@ -157,32 +157,27 @@
     document.fonts?.ready.then(schedule);
     schedule();
   }
-  // On a phone the product links scroll sideways (bar.css). Keep the current
-  // page in view, and mark the ends that have more so docs.css can fade them.
-  const links = document.querySelector('.softn-bar-links');
-  if (links) {
-    const mark = () => {
-      const more = [];
-      if (links.scrollLeft > 1) more.push('start');
-      if (links.scrollLeft + links.clientWidth < links.scrollWidth - 1) more.push('end');
-      if (more.length) links.dataset.more = more.join(' '); else delete links.dataset.more;
+  // The bar's menu opens by itself (a <details>). Escape, a press outside and Tab out of it
+  // close it, as in @softn/brand's ProductMenu, and focus goes back to the button.
+  const menu = document.querySelector('.softn-menu');
+  if (menu) {
+    const button = menu.querySelector('summary');
+    const outside = event => {
+      if (!menu.open || menu.contains(event.target)) return;
+      const held = menu.contains(document.activeElement);
+      menu.open = false;
+      if (held && event.type === 'pointerdown') requestAnimationFrame(() => {
+        if (document.activeElement === document.body) button.focus({preventScroll:true});
+      });
     };
-    // The Docs link: the current page on /docs/, the current section on a guide.
-    const current = links.querySelector('[aria-current]');
-    const reveal = () => {
-      if (current && links.scrollWidth > links.clientWidth) {
-        // Clear of the padding and of the 3rem fade, or to the end if that is nearer.
-        const clear = (parseFloat(getComputedStyle(links).paddingRight) || 0) + 3 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
-        const past = current.getBoundingClientRect().right + clear - links.getBoundingClientRect().right;
-        if (past > 0) links.scrollLeft = Math.min(links.scrollLeft + past, links.scrollWidth - links.clientWidth);
-      }
-      mark();
-    };
-    reveal();
-    // The brand faces change the labels' widths once they load.
-    document.fonts?.ready.then(reveal);
-    links.addEventListener('scroll', mark, {passive:true});
-    window.addEventListener('resize', mark);
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside);
+    menu.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !menu.open) return;
+      event.stopPropagation();
+      menu.open = false;
+      button.focus();
+    });
   }
   // The theme switch, as on the site: the stored value is the reader's
   // choice, and every SoftN app on this origin reads the same key.

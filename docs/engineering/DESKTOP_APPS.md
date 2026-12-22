@@ -17,7 +17,7 @@ browser. They do not upload the current project or replace the desktop window.
 ## Try an editable example
 
 Open Fieldnotes from the homepage in Builder. Its native HTML elements are
-editable in the property inspector: select the heading, change **Text Content**,
+editable in the property inspector: select the heading, change **Text**,
 then open Preview. Add and complete tasks to test its logic. Export the
 bundle and open it in Studio or either runtime.
 

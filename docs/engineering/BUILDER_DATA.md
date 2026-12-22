@@ -6,7 +6,8 @@ Open an app in Builder and choose **Data**. The diagram, collection editor and
 
 ## Connect collections
 
-1. Add your collections with **+ Add collection** and give them names and fields.
+1. Add your collections, which Builder calls lists, with **+ Add list** and give
+   them names and fields.
 2. Drag a connector on the right of a collection to the left connector of another
    collection. You can also use **Add relationship** and choose both collections.
 3. Choose the relationship type and save. The **Relationships** panel lets you
@@ -37,7 +38,7 @@ in the collection editor also adds its diagram connection.
 
 ## Save and refine the model
 
-**Save** or **Export .softn** includes the collections, sample records, diagram
+**Save** or **Download .softn** includes the collections, sample records, diagram
 positions and relationships. Reopening that app in Builder restores the model.
 The diagram metadata lives in `manifest.builder.schema`; record references live
 in the collection's fields and values.
@@ -52,4 +53,4 @@ model. **Add relationship** and the **Relationships** panel provide alternatives
 to dragging. Delete or Backspace acts on a selected item only while the diagram
 has focus; it does not act through a relationship dialog or a data-entry control.
 A relationship goes at once; a collection is asked about first, as **Delete
-collection** asks, because its records go with it and cannot be brought back.
+list** asks, because its records go with it and cannot be brought back.

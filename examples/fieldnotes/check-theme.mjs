@@ -55,7 +55,7 @@ async function checkPalette(mode) {
 }
 
 async function toggleFromHome(mode) {
-  await page.getByRole('button', { name: 'Back to the runtime. The app keeps running.', exact: true }).click();
+  await page.locator('.softn-frame-home').click();
   await page.getByRole('button', { name: `Switch to ${mode} mode`, exact: true }).click();
   await page.getByRole('region', { name: 'Running now', exact: true }).getByRole('button', { name: 'Fieldnotes', exact: true }).click();
 }

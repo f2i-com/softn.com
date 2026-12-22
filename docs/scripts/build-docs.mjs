@@ -1,9 +1,9 @@
-import {readFile,writeFile,mkdir,lstat,rename,unlink} from 'node:fs/promises';
+import {readFile,readdir,writeFile,mkdir,lstat,rename,unlink} from 'node:fs/promises';
 import {resolve,join,dirname,parse,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
 import {loadDocument,validateDocument} from './validate.mjs';
-import {renderPage,renderLanding,landingData,plainText,searchEntry,routeFor,escapeHtml} from './render.mjs';
+import {renderPage,plainText,searchEntry,routeFor,escapeHtml} from './render.mjs';
 
 export const KIT_ROOT = fileURLToPath(new URL('../',import.meta.url));
 const manifestName = '.softn-docs-build.json';
@@ -30,6 +30,22 @@ async function atomicWrite(path,data) {
   finally {await unlink(temp).catch(error=>{if(error.code!=='ENOENT')throw error;});}
 }
 
+/** Width and height of a WebP file, from its header. */
+export function webpSize(bytes) {
+  const kind=bytes.toString('latin1',0,4)==='RIFF'&&bytes.toString('latin1',8,12)==='WEBP'?bytes.toString('latin1',12,16):'';
+  if(kind==='VP8 ')return {width:bytes.readUInt16LE(26)&0x3fff,height:bytes.readUInt16LE(28)&0x3fff};
+  if(kind==='VP8L'){const bits=bytes.readUInt32LE(21);return {width:(bits&0x3fff)+1,height:((bits>>>14)&0x3fff)+1};}
+  if(kind==='VP8X')return {width:bytes.readUIntLE(24,3)+1,height:bytes.readUIntLE(27,3)+1};
+  throw new Error('Not a WebP picture');
+}
+/** The pictures the guides show (assets/pictures, made by scripts/capture-pictures.mjs), by name. */
+export async function guidePictures() {
+  const dir=join(KIT_ROOT,'assets/pictures'),found=new Map();
+  for(const name of (await readdir(dir)).sort())if(name.endsWith('.webp'))found.set(name.slice(0,-5),await readFile(join(dir,name)));
+  return found;
+}
+const picturesIn=doc=>doc.pages.flatMap(page=>page.sections.flatMap(section=>section.blocks.flatMap(block=>[...(block.type==='picture'?[block]:[]),...(block.items??[]).map(item=>item.picture).filter(Boolean)])));
+
 /** Build into a web root without overwriting the existing homepage or site sitemap. */
 export async function buildSite({doc:provided,input,outDir=join(KIT_ROOT,'dist'),origin,basePath,writeIntegration=true}={}) {
   const doc=structuredClone(provided??await loadDocument(input));
@@ -54,6 +70,16 @@ export async function buildSite({doc:provided,input,outDir=join(KIT_ROOT,'dist')
   const assets={css:'/'+cssPath,js:'/'+jsPath};
   const files=new Map([[cssPath,css],[jsPath,js]]);
   for(const [name,bytes] of brand.fonts) files.set(`${docsRoot}_assets/fonts/${name}`,bytes);
+  // Only the pictures a guide shows, each named by its contents like the stylesheet.
+  const pictures=await guidePictures();
+  assets.pictures=new Map();
+  for(const {file} of picturesIn(doc)) {
+    const bytes=pictures.get(file);
+    if(!bytes)throw new Error(`No picture assets/pictures/${file}.webp`);
+    const path=`${docsRoot}_assets/${file}-${hash(bytes)}.webp`;
+    files.set(path,bytes);
+    assets.pictures.set(file,{href:'/'+path,...webpSize(bytes)});
+  }
   for(const page of doc.pages) {
     const path=routeFor(doc,page).slice(1)+'index.html';
     files.set(path,renderPage(doc,page,assets));
@@ -84,8 +110,6 @@ export async function buildSite({doc:provided,input,outDir=join(KIT_ROOT,'dist')
   const manifest={tool:'softn-docs-kit',version:1,contentVersion:doc.contentVersion,basePath:doc.site.basePath,origin:doc.site.origin,files:[...files.keys()].sort()};
   await atomicWrite(manifestPath,JSON.stringify(manifest,null,2)+'\n');
   if(writeIntegration) {
-    await atomicWrite(join(KIT_ROOT,'generated/landing.json'),JSON.stringify(landingData(doc),null,2)+'\n');
-    await atomicWrite(join(KIT_ROOT,'generated/learn-softn.html'),renderLanding(doc)+'\n');
     await atomicWrite(join(KIT_ROOT,'generated/robots-snippet.txt'),`# Merge this line into the EXISTING root robots.txt. Do not replace that file.\nSitemap: ${doc.site.origin}/sitemap-docs.xml\n`);
   }
   const words=doc.pages.reduce((n,page)=>n+plainText(page).split(/\s+/).filter(Boolean).length,0);
@@ -114,9 +138,13 @@ export async function brandAssets() {
   const fonts=new Map();
   let css='';
   if(await exists(tokens)) css+=(await readFile(tokens,'utf8'))+'\n';
-  // The product bar's own stylesheet, so the docs wear the same strip as the site, pixel for pixel.
-  const bar=join(repo,'packages/@softn/brand/src/bar.css');
-  if(await exists(bar)) css+=(await readFile(bar,'utf8'))+'\n';
+  // The product bar's own stylesheets, so the docs wear the same strip as the site, pixel for pixel.
+  // bar.css imports menu.css, which one file cannot do: it goes in where the import stands.
+  const bar=join(repo,'packages/@softn/brand/src/bar.css'),menu=join(repo,'packages/@softn/brand/src/menu.css');
+  if(await exists(bar)) {
+    const rules=await exists(menu)?await readFile(menu,'utf8'):'';
+    css+=(await readFile(bar,'utf8')).replace(/^@import '\.\/menu\.css';\s*/,()=>rules+'\n')+'\n';
+  }
   for(const font of BRAND_FONTS) {
     const path=join(repo,'node_modules',font.file);
     if(!(await exists(path))) continue;

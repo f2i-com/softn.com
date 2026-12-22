@@ -99,10 +99,12 @@ export function validateDocument(doc, schema) {
     for (const id of page.relatedPageIds) { requirePage(id,page.id); if (id === page.id) errors.push(`${page.id}: self-related page`); }
     for (const section of page.sections) for (const block of section.blocks) {
       if (block.type === 'cards') block.pageIds.forEach(id => requirePage(id,page.id));
+      if (block.type === 'doors') block.items.forEach(item => requirePage(item.pageId,page.id));
+      const actions = block.type === 'actions' ? block.items : (block.items ?? []).map(item => item.action).filter(Boolean);
+      for (const {product,label} of actions) if (!doc.site.products?.some(p => p.label === product)) errors.push(`${page.id}: ${label} opens an unknown product, ${product}`);
       if (block.type === 'table' && block.rows.some(row => row.length !== block.columns.length)) errors.push(`${page.id}: table width mismatch`);
       if (block.type === 'links') for (const {href} of block.items) {
-        // Game Studio is available inside Builder and by direct link.
-        if (href !== '/game/' && !products.has(href)) webUrl(href,`${page.id} link`,errors);
+        if (!products.has(href)) webUrl(href,`${page.id} link`,errors);
       }
     }
   }
@@ -112,10 +114,6 @@ export function validateDocument(doc, schema) {
   webUrl(doc.site.repositoryHref,'repositoryHref',errors);
   doc.sources.forEach(source => webUrl(source.url,source.id,errors));
   doc.review.repositories.forEach(repo => webUrl(repo.url,'review repository',errors));
-  requirePage(doc.landing.cta.pageId,'landing CTA');
-  const landingIds = doc.landing.cards.map(x => x.pageId);
-  if (new Set(landingIds).size !== landingIds.length) errors.push('Landing cards must reference unique pages');
-  landingIds.forEach(id => requirePage(id,'landing card'));
   if (errors.length) throw new Error(`Documentation validation failed:\n${errors.join('\n')}`);
   return doc;
 }

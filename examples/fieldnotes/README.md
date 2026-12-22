@@ -16,7 +16,7 @@ Fieldnotes follows its host's light or dark appearance, with matching inputs,
 task states and dashboard cards. The interface scrolls within the app window
 on smaller screens. Its colors are grouped as `--fn-*` tokens in `ui/main.ui`;
 the dark palette applies under `.softn-theme-dark`.
-In Builder, select the `h1` element in Design and change **Text Content** in
+In Builder, select the `h1` element in Design and change **Text** in
 Properties to customize the heading. Preview and the exported bundle keep the
 change, along with the app's styling, task actions and collection. Text next to
 child elements uses its own `span` so Builder can preserve the complete layout

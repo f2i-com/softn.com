@@ -4,7 +4,7 @@ Two kinds of writing live here, and they are kept apart on purpose.
 
 | Path | What it is | Who it is for |
 | --- | --- | --- |
-| `content/softn-docs.json` | **The guides softn.com publishes at `/docs/`**: guides covering web starters, full-stack Web Containers, classic apps, the editors, runtime and hosting, authored in one structured JSON file. The generator below turns it into static HTML. | People using SoftN |
+| `content/softn-docs.json` | **The guides softn.com publishes at `/docs/`**: 37 guides about using apps, making them and putting them online, authored in one structured JSON file. The generator below turns it into static HTML. | People using SoftN |
 | `engineering/` | Design notes and hosting recipes for people working on this repository. Plain Markdown, linked from the root README. | Contributors |
 | `rfcs/` | Proposals not yet implemented. | Contributors |
 | `readme-assets/` | The screenshots the root README shows. | — |
@@ -12,12 +12,12 @@ Two kinds of writing live here, and they are kept apart on purpose.
 ## The published guides
 
 `content/softn-docs.json` is the source of truth for every guide, the
-navigation, the homepage cards and the source references. Do not keep a
+navigation, the guides' front page and the source references. Do not keep a
 second copy of any article text in JSX, Markdown or generated HTML.
 
 ```sh
 npm run docs:validate   # schema and cross-reference checks
-npm run docs:build      # writes docs/dist/ (ignored) and refreshes generated/landing.json
+npm run docs:build      # writes docs/dist/ (ignored)
 npm run generate:knowledge -w @softn/studio  # refreshes Studio's built-in guide reference
 npm run docs:test       # the generator's own tests (also part of `npm test`)
 npm run docs:preview    # build, then serve http://127.0.0.1:4173/docs/
@@ -35,17 +35,15 @@ What the generator writes:
   `@softn/brand`'s `tokens.css`, the `@font-face` rules for the brand faces
   it copies into `docs/_assets/fonts/`, then `assets/docs.css`, so the
   guides are drawn from the same variables and type as the site, the
-  runtime, Studio and Builder and follow the same stored theme choice
+  Runtime, Agent and Builder and follow the same stored theme choice
   (`softn.site.theme`). The header is the product bar the four apps share.
 - `sitemap-docs.xml` beside the site's `index.html`; `scripts/build/build-site.mjs`
   writes a `robots.txt` that names it.
-- `generated/landing.json`: a few kilobytes of card data for the front door
-  (`apps/softn-site/src/components/LearnDocs.tsx` imports it). It is
-  committed so a fresh checkout typechecks; `npm run build:site` regenerates
-  it before the site build, and a test keeps it in step with the content.
+- `docs/_assets/<name>-<hash>.webp`: the pictures the guides use, from
+  `assets/pictures/`.
 
 How the site build uses it: `scripts/build/build-site.mjs` runs the generator
-once before the site build (validation, fresh card data) and once more into
+once before the site build, which validates the content, and once more into
 `dist/` after the site's own files are in place. The generator owns only the
 files it wrote (`dist/.softn-docs-build.json` is its manifest) and refuses to
 overwrite anything else, so it can never replace the landing page; the
@@ -58,12 +56,51 @@ SEO metadata, an authored `updatedAt` (change it when the content changes:
 it is the sitemap's `lastmod`), source IDs, sections and related pages.
 Text is plain text with optional inline backticks for code, not Markdown.
 Blocks: `paragraph`, `code`, `list`, `steps`, `table`, `callout`,
-`definitions`, `links`, `cards`. Raw HTML and non-HTTP(S) links are rejected.
+`definitions`, `links`, `cards`, `actions` (buttons that open a tool in a new
+tab), `picture` and `doors` (the three ways in on the front page). A step may
+have an `action` and a `picture` of its own. An action names a product from
+`site.products` and, if it needs one, a query; the address comes from the
+product. Raw HTML and non-HTTP(S) links are rejected.
 When adding a page, add it to exactly one navigation group; the validator
 rejects missing references, duplicate routes, duplicate titles and unknown
 fields.
 
 The content's `review` block records the base commit and scope of guide reviews. When revising a guide, update that block, the page's `updatedAt` and the relevant `sources` entries.
+
+### Words
+
+Use the words on the screen. One thing has one name:
+
+| Say | Not |
+| --- | --- |
+| Apps, Runtime, Agent, Builder, Game Studio, Publish | universal player, SoftN Web, Studio (for Agent), workspace (for a page) |
+| a `.softn` file | a bundle (except about the format itself) |
+| Open a file | Import a bundle |
+| Download .softn | Export bundle |
+| Play a game, Run another app; in the public directory, Play for both | Launch, Open in Runtime (for a card) |
+| Remix, Remix of X | Duplicate, Fork |
+| JavaScript | Vanilla JS |
+| Saved on this device | In IndexedDB, in local XDB (in running text about using an app) |
+| Allow, Not now | Grant, Dismiss |
+
+Write button names in “curly quotes” in the first guide (*Make your first app*):
+`docs:test` looks for each of them in the sources of the tool the step is on,
+so a renamed button fails the test until the guide says its new name.
+
+### Pictures
+
+`scripts/capture-pictures.mjs` follows the first guide in a real browser and
+takes its pictures as it goes. Run it when a screen in the guide changes, with
+`npm run dev` running, and look at the result:
+
+```sh
+node docs/scripts/capture-pictures.mjs            # all of them
+node docs/scripts/capture-pictures.mjs door-game  # one of them
+```
+
+Set `SOFTN_E2E_URL` for another address than `http://localhost:1420`.
+
+Each is a WebP of at most 40 KB, and each has `alt` text that says what it shows.
 
 ## The engineering notes
 

@@ -57,13 +57,13 @@ Press **?** in the scene for shortcuts. **Ctrl+Enter** starts or stops play. In 
 
 ## Build a game with the Studio agent
 
-Open **Studio → Start a new app → App runtime → Game Studio**. Describe the game, choose JavaScript or TypeScript and, for persistent scores, pick **JS API + SQLite** or **TS API + SQLite**. Generate and approve the blueprint. You get a playable starter even without a provider. Connect a provider in Studio for agent edits. You can also import a Game Studio `.game.json` or `.softn` file.
+In Agent, choose **3D game**, say what the game is and choose **Build it**. **More choices** has the language and, under **Best scores**, a database to keep them in. You get a playable starter even without an AI. Connect one in Agent for its edits. You can also import a Game Studio `.game.json` or `.softn` file.
 
 Try asking the agent to “Make a dusk obstacle course. Place five coins along a winding path and add a finish gate. Save my best time in SQLite and check that the game runs.”
 
 * The web agent uses `create_game` for a fresh project, `inspect_game` to find object IDs, and `edit_game` to place or change objects and settings. It can edit `game.js` or `game.ts` and the API files directly. Keep gameplay in those hooks. The editor builds `sdk.js` for ZIPP.
 * Open **Game Studio** from Studio's toolbar or the mobile project menu to edit the scene visually. **Apply changes** returns the edits to the same project as one undo step. The embedded editor leaves your standalone draft alone. If the project changed elsewhere, save a copy from the game menu before closing.
-* Use **Run** for the SoftN player or **Export bundle** to download a v2 container. The embedded visual editor expects Game Studio at `/game/` on the same site. In standalone development run `npm run dev:studio` and `npm run dev:game` on their default ports.
+* Use **Run** for the SoftN player or **Download .softn** to download a v2 container. The embedded visual editor expects Game Studio at `/game/` on the same site. In standalone development run `npm run dev:studio` and `npm run dev:game` on their default ports.
 
 ## Add an XDB SQLite backend
 
@@ -974,7 +974,7 @@ In **Scene settings → Environment**, enable **World streaming** and choose a c
 
 The editable document and editor retain the complete layout. In Play and exported games, `scene.json` contains resident nodes and the cell index. The game reads `world/<x>_<z>.json` from its own archive as needed. The archive downloads as a unit. Splitting cells reduces the live scene, geometry and guest parsing work. An in-memory SDK project without a cell index keeps synchronous access to its editable nodes.
 
-**Incremental activation** is enabled by default for archived worlds in Studio Play, the universal player and `mountGame`. The first view waits for a complete scenery cell. The remaining cells appear over successive frames, with nearby cells requested first. A restart uses the same process, even when every starting cell is cached. The player aims for about 2 ms of activation work per update, stopping after four jobs, two cell attachments or 32 newly attached objects. Restoring a cached cell ends the update’s activation work so the renderer can prepare its draw buffers. A single cell always attaches as a unit and can exceed those targets. Keep high-detail scenery distributed across cells.
+**Incremental activation** is enabled by default for archived worlds in Studio Play, Runtime and `mountGame`. The first view waits for a complete scenery cell. The remaining cells appear over successive frames, with nearby cells requested first. A restart uses the same process, even when every starting cell is cached. The player aims for about 2 ms of activation work per update, stopping after four jobs, two cell attachments or 32 newly attached objects. Restoring a cached cell ends the update’s activation work so the renderer can prepare its draw buffers. A single cell always attaches as a unit and can exceed those targets. Keep high-detail scenery distributed across cells.
 
 ZIPP can now decode large scenery files between frames on the game worker. New exports use whitespace to mark boundaries in the same JSON arrays that the editor and older players read. This covers cells with at least 64 nodes, 16,384 characters or meshes with more than 128 vertices or faces. Each callback checks the adaptive time budget between records or groups of 128 mesh rows. Plain scenery also runs object validation in groups of 16. Linked objects and meshes keep whole-cell resource checks. Older compact files still parse in a single operation on the worker, so re-export to get the smaller steps.
 
@@ -996,7 +996,7 @@ On ZIPP with WebGPU, the renderer prepares hidden particle bursts and unseen ins
 
 **Persistent models** work on both renderers. On a secure origin with IndexedDB and Web Crypto, the worker caches binary GLB data for self-contained glTF 2.0 models with a single embedded buffer. It verifies each hit against the game archive and creates fresh instances and animation state. The limit is 8 MiB per GLB, 32 entries and 32 MiB total per browser origin. Older entries are evicted first. An unsupported model, unavailable storage or slow read falls back to the ordinary loader. This cache does not replace downloading the game archive.
 
-Each saved Studio draft has its own cache identity. Temporary previews and nested apps skip persistent caching. The universal player uses the app storage scope. Container hosts can disable persistence for models with `modelCacheScope: false`. The **Predictive cache** checkbox controls in-memory scenery reuse separately.
+Each saved Studio draft has its own cache identity. Temporary previews and nested apps skip persistent caching. Runtime uses the app storage scope. Container hosts can disable persistence for models with `modelCacheScope: false`. The **Predictive cache** checkbox controls in-memory scenery reuse separately.
 
 Static scenery can stream, including standard primitives, polygon meshes and static glTFs. Physics bodies, gameplay roles, terrain, navigation nodes, shaders, emitters, animation and collision targets stay loaded. Use **Gameplay → Always loaded** or `node.resident = true` on objects accessed by scripts, especially at startup, or on a large surface that spans many cells. Streaming uses the object's origin. Set the radius to cover the visible distance and likely camera motion. A streamed object's runtime changes disappear when its cell unloads. Look it up again by ID after returning.
 

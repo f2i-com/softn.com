@@ -18,9 +18,9 @@ changes, request a fresh review. Old chats cannot recreate a grant.
 
 Choose **Review publishing** or open **Publish** yourself. Review the
 archive and listing. Choose a thumbnail if desired. Submit a new app or
-use an owned listing for a version. **Update thumbnail only** leaves the
+use an owned listing for a version. **Change only the picture** leaves the
 current version in place. If the upload succeeded but the image failed,
-use **Retry thumbnail only**. Save the edit key privately. The model never
+use **Send the picture again**. Save the edit key privately. The model never
 receives it as a tool result. A hosted FormLogic editor retains its site's
 existing workflow.
 

@@ -83,7 +83,7 @@ test('authorised WebMCP submission, owner approval, thumbnail and receipt', skip
   await page.locator('input[type=file][accept*=".softn"]').first().setInputFiles({
     name:'chosen.softn',mimeType:'application/zip',buffer:Buffer.from(makeBundle('Existing application')),
   });
-  await page.getByRole('region',{name:'Live directory card preview'}).waitFor();
+  await page.getByRole('region',{name:'How it will look in the directory'}).waitFor();
   const selected = await start();
   assert.equal(selected.source,'selected');
   assert.equal((await submit(request)).code,'WRONG_MOUNT');
@@ -114,7 +114,7 @@ test('authorised WebMCP submission, owner approval, thumbnail and receipt', skip
   await page.getByRole('alert').filter({hasText:'WebMCP could not connect'}).waitFor();
   assert.equal(await button('Stop agent').count(),0);
   await button('Return to form').click();
-  await page.getByRole('region',{name:'Live directory card preview'}).waitFor();
+  await page.getByRole('region',{name:'How it will look in the directory'}).waitFor();
   assert.equal(posts,1);
   // The ordinary owner update page can use the stored credential for this
   // listing without granting any agent tools. Use a real browser image.
@@ -131,14 +131,14 @@ test('authorised WebMCP submission, owner approval, thumbnail and receipt', skip
       return canvas.toDataURL().split(',')[1];
     },color);
     await images.setInputFiles({name:'picture.png',mimeType:'image/png',buffer:Buffer.from(data,'base64')});
-    await page.getByRole('img',{name:'New thumbnail'}).waitFor();
+    await page.getByRole('img',{name:'The new picture'}).waitFor();
   };
   await choosePicture('#245b77');
   assert.deepEqual(await names(page),[]);
   await page.locator('input[type=file][accept*=".softn"]').first().setInputFiles({
     name:'next.softn',mimeType:'application/zip',buffer:Buffer.from(makeBundle('Next version')),
   });
-  await page.getByRole('checkbox',{name:/Include the selected thumbnail/}).check();
+  await page.getByRole('checkbox',{name:'Send the picture chosen below with this version'}).check();
   const version = page.waitForResponse(r => r.url().endsWith('/api/apps/test-almanac/versions'));
   await button('Publish the new version').click();
   const updated = (await (await version).json()).app;

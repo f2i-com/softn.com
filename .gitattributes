@@ -21,9 +21,6 @@ packages/@softn/editor-shared/src/starters/*.css text eol=lf
 # The offline example archives include these icons byte for byte.
 examples/offline-web-apps/*/icon.svg text eol=lf
 
-# The docs build writes this tracked manifest with LF, including on Windows.
-docs/generated/landing.json text eol=lf
-
 # The ZIPP engine (packages/@softn/core/wasm-zipp/) is generated, not committed.
 # The curated notices it installs are copied byte for byte and their digest is
 # recorded in SOURCE.json and softn-release.json; LF on every platform keeps

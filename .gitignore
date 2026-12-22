@@ -88,12 +88,9 @@ __pycache__/
 # Standalone regression tests of the vendored compatibility backport.
 vendor/glib/Cargo.lock
 
-# The documentation generator (docs/scripts/build-docs.mjs) writes its own
-# dist/ and derives a few files; only generated/landing.json is committed,
-# because the site imports it and a fresh checkout must typecheck.
+# What the documentation generator (docs/scripts/build-docs.mjs) writes.
 docs/dist/
-docs/generated/*
-!docs/generated/landing.json
+docs/generated/
 
 # Built by examples/torch-trainer/build.mjs from the source beside it.
 examples/torch-trainer/*.softn

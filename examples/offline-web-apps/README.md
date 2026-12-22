@@ -14,7 +14,7 @@ From the repository root, with dependencies installed, run:
 node examples/offline-web-apps/build.mjs
 ```
 
-In Runtime Home, choose **Open folder** and select `dist/vanilla`, `dist/react` or `dist/vue` inside this example. Trail Pack also opens straight from its source folder. **Open file** accepts the three generated `.softn` archives in `dist/`.
+In Runtime Home, choose **Open a folder** and select `dist/vanilla`, `dist/react` or `dist/vue` inside this example. Trail Pack also opens straight from its source folder. **Open file** accepts the three generated `.softn` archives in `dist/`.
 
 To try it offline, open an app online, return to Runtime Home and wait for **Offline ready**. Disconnect, reload Runtime Home and reopen the app from its saved card.
 

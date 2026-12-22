@@ -23,8 +23,9 @@ await page.route(url => url.pathname === '/__fieldnotes_example.softn', route =>
 const openUrl = base => `${base}?open=${encodeURIComponent('/__fieldnotes_example.softn')}`;
 const count = (frame, label) => frame.getByLabel(label, { exact: true }).innerText();
 const saveBundle = async () => {
+  await page.getByRole('button', { name: 'Download .softn', exact: true }).click();
   const downloadEvent = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Download .softn', exact: true }).click();
   const stream = await (await downloadEvent).createReadStream();
   const chunks = []; for await (const chunk of stream) chunks.push(chunk);
   return new Uint8Array(Buffer.concat(chunks));
@@ -48,6 +49,8 @@ try {
   await preview.getByRole('button', { name: 'Reopen Only in this preview' }).waitFor();
   await page.getByRole('button', { name: 'Data', exact: true }).click();
   assert.equal(await page.locator('input').evaluateAll(inputs => inputs.some(input => input.value === 'Only in this preview')), false);
+  // The table arrives after the diagram.
+  await page.locator('table tbody tr').nth(4).waitFor();
   assert.equal(await page.locator('table tbody tr').count(), 5);
   const firstTitle = page.locator('table tbody tr').first().locator('input[type=text]').first();
   await firstTitle.fill('Edited in Data');
@@ -69,8 +72,8 @@ try {
   // An app advertised as editable must support a real inspector edit, not
   // merely load into the canvas while silently discarding that edit on save.
   await page.getByRole('button', { name: 'Design', exact: true }).click();
-  await page.getByRole('treeitem', { name: 'Select h1 component', exact: true }).click();
-  await page.getByLabel('Text Content', { exact: true }).fill('Make room for your next idea.');
+  await page.getByRole('treeitem', { name: 'h1', exact: true }).click();
+  await page.getByLabel('Text', { exact: true }).fill('Make room for your next idea.');
   await page.getByRole('button', { name: 'Preview', exact: true }).click();
   await preview.getByRole('heading', { name: 'Make room for your next idea.', exact: true }).waitFor();
   const visuallyEditedBundle = await saveBundle();
@@ -79,7 +82,7 @@ try {
   assert.equal(strFromU8(editedEntries['logic/main.logic']), strFromU8(sourceEntries['logic/main.logic']));
   assert.deepEqual(JSON.parse(strFromU8(editedEntries['xdb/tasks.xdb'])), taskFile);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Preview app', exact: true }).click();
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
   await preview.getByRole('button', { name: 'Complete Sketch the welcome screen' }).waitFor();
   for (const frame of page.frames()) assert.ok(await frame.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 

@@ -191,7 +191,7 @@ SoftN containers can optionally mount signed compiled WebAssembly runtime extens
 | **`zipp-office`** | VBA, Access & Excel (`.xlsx`/`.xlsm`/`.xlsb`/`.xls`, `.mdb`/`.accdb`, `access-bundle`, `.bas`/`.cls`) | Clean-room dedicated-Worker runtime with base VBA plus lazy `access` (XDB SQLite) and `excel` submodules; password-encrypted documents refused. |
 | **`zipp-bi`** | PBIP/PBIR/TMDL (`pbip-zip`) & FormLogic native (`bi-native`) | Clean-room dedicated-Worker analytics runtime with DAX, Power Query M, and XSS-safe SVG dashboards (`.pbix`/`.pbit` inspect-only). |
 | **`zipp-android`** | Android packages (`.apk`, `.dex`, `.jar`) | Runs supported APKs in a worker. DEX and JAR support is limited to inspection. |
-| **`zipp-ios`** | iOS bundles (`.ipa`, ARM64 Mach-O) | The universal player asks before starting an experimental iOS session. |
+| **`zipp-ios`** | iOS bundles (`.ipa`, ARM64 Mach-O) | Runtime asks before starting an experimental iOS session. |
 
 - **Website and core builds**. The combined website (`npm run dev` and `npm run build:site`) stages signed ZIPP packs by default. The browser loads a pack when an app requests it. Use `-- --core-only` with either command to leave packs out. Library builds and the public release archive stay core-only by default.
 - **Transparent licensing:** Extensions are distributed under `LicenseRef-ZIPP-Runtime-Proprietary` (**Website Live Pty Ltd**) — free for personal, educational, and non-commercial development & testing plus a 30-day organisation-wide non-production evaluation; commercial use and public/production hosting require a commercial licence via [formlogic.com](https://formlogic.com). User apps remain owned by their authors. See [docs/engineering/ZIPP_EXTENSIONS.md](docs/engineering/ZIPP_EXTENSIONS.md).
@@ -209,7 +209,7 @@ For reproducible builds, [refresh the repository's extension pins](docs/engineer
 
 Choose **Builder → New → Visual designers** or start from the Agent dashboard.
 Flash Studio supports ActionScript 2 and 3. .NET Visual Studio supports C# and VB.NET WinForms.
-Choose **Run** to open the compiled app in the universal player. Keep **Include source in export**
+Choose **Run** to open the compiled app in Runtime. Keep **Include the source**
 selected to reopen the project later. The combined site builds available editors from the adjacent
 `zipp-flash` and `mqvb.com` repositories. See the [editor SDK and build guide](docs/engineering/ZIPP_AUTHORING.md).
 
@@ -229,18 +229,18 @@ Open `http://localhost:1420` (all web apps are proxied under one origin, plus `/
 
 | Route | Purpose |
 | :--- | :--- |
-| `/` | Landing page, live interactive Flash demos, and Vanilla JS / React / Vue starters |
+| `/` | Front page: an idea to build, starters to change and 3D games to play |
 | `/apps` | Searchable app directory with category and hosting-mode filters |
 | `/builder/` | Hybrid visual + code IDE with SQLite 3 Explorer and live viewport preview |
 | `/studio/` | AI-assisted workspace (OpenAI, Anthropic, Ollama, LM Studio, or local manual editing) |
 | `/game/` | [Game Studio](packages/@softn/game/README.md) for modeling and testing 3D games in the browser. Also available in **Builder → New → Game Studio**. Use **Apply changes** to update Builder’s preview. |
-| `/web/` | Multi-tab browser runtime, local library, offline cache, and **Open folder** picker |
+| `/web/` | Multi-tab browser runtime, local library, offline cache, and **Open a folder** picker |
 | `/docs/` | Live-rebuilding documentation generated from `docs/content/softn-docs.json` |
 | `/api/` | Directory & flexible hosting PHP API (auto-started when PHP 8.1+ is on `PATH`) |
 
 ### Bring your own web app
 
-1. Open **Runtime (`/web/`)** → **Open folder** and select any folder containing `index.html` (such as a Vite `dist/` directory).
+1. Open **Runtime (`/web/`)** → **Open a folder** and select any folder containing `index.html` (such as a Vite `dist/` directory).
 2. To share it, zip that folder (with optional `backend/`, `manifest.json`, and `permission.json`) into a `.softn` or `.zip` file.
 3. For PWAs, use `manifest.webmanifest` so the root `manifest.json` stays reserved for SoftN metadata.
 
