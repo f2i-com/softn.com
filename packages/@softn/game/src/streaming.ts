@@ -50,7 +50,7 @@ export function validateWorld(project: GameProject) {
 }
 
 export function staticScenery(node:GameNode) {
-  return node.role==='scenery' && !node.resident && !node.interaction && !node.body && !node.softBody && !node.navigation &&
+  return node.role==='scenery' && !node.resident && !node.interaction && !node.sound && !node.body && !node.softBody && !node.navigation &&
     !node.terrain && !node.rig && !node.ragdoll && !node.particles && !node.shader &&
     !node.model?.clips.length && !node.model?.joints?.length && !node.animation?.constraints?.length;
 }

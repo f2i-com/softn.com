@@ -14,6 +14,9 @@
  *   `@react-three/drei`) while sending only tiny dirty scene deltas (~400 bytes/frame).
  */
 
+// In this file's chunk: whatever keeps one for offline use keeps the other.
+export { GUEST_THREE_LAYOUTS } from './guest-three-layouts';
+
 /** Fast check for whether a JS module/script contains an inlined/bundled Three.js library. */
 export function hasBundledThree(code: string): boolean {
   return code.includes('THREE.WebGLRenderer') && code.includes('isWebGLRenderer');
@@ -1294,12 +1297,12 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         var mirrors = obj.userData && Number.isInteger(obj.userData.softnReflectionPlanes) ? obj.userData.softnReflectionPlanes : 4;
         var lens = obj.userData && obj.userData.softnLens;
         var optics = lens ? { exposure:lens.exposure, saturation:lens.saturation, contrast:lens.contrast,
-          warmth:lens.warmth, vignette:lens.vignette, filmic:lens.filmic, antialias:lens.antialias, supersample:lens.supersample,
+          warmth:lens.warmth, vignette:lens.vignette, filmic:lens.filmic, antialias:lens.antialias, edges:lens.edges, supersample:lens.supersample,
           aperture:lens.aperture, focusDistance:lens.focusDistance, focusRange:lens.focusRange,
           reflections:lens.reflections, reflectionDistance:lens.reflectionDistance, reflectionHeight:lens.reflectionHeight,
           occlusionRadius:lens.occlusionRadius, mist:lens.mist, mistColor:lens.mistColor, mistHeight:lens.mistHeight,
           mistFalloff:lens.mistFalloff, mistDistance:lens.mistDistance, scattering:lens.scattering } : null;
-        var skySig = sky ? '|' + sky.preset + '|' + sky.intensity + '|' + sky.rotation + '|' + sky.background : '';
+        var skySig = sky ? '|' + sky.preset + '|' + sky.intensity + '|' + sky.rotation + '|' + sky.background + (sky.sky ? '|' + JSON.stringify(sky.sky) : '') : '';
         var fast = !!(obj.userData && obj.userData.softnFast === true);
         var prepare = !!(obj.userData && obj.userData.softnRetainFrame === true);
         var culling = !!(obj.userData && obj.userData.softnGPUCulling === true);
@@ -1321,6 +1324,16 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
           else scSpec.fog = { t: 'linear', c: [fg.color.r, fg.color.g, fg.color.b], near: fg.near, far: fg.far };
           this._ops.push(['scene', id, scSpec]);
           st.sceneSig = scSig;
+        }
+        // Drifting clouds move every frame. They must not send the lens,
+        // the fog and the background again each time.
+        var look = sky && sky.sky && obj.userData.softnSky;
+        if (look && look.length === 16) {
+          var lookNow = Array.prototype.slice.call(look), lookSig = lookNow.join();
+          if (st.skyLook !== lookSig) {
+            st.skyLook = lookSig;
+            this._ops.push(['skyLook', id, lookNow]);
+          }
         }
       }
 

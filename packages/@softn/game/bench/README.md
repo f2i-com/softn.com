@@ -81,6 +81,12 @@ npx esbuild packages/@softn/game/bench/occlusion.ts --bundle --platform=node --a
 node .cache/occlusion.cjs
 ```
 
+## What ZIPP reads fast
+
+A getter or a method call costs ZIPP about ten times what a plain field does. On paths that run for every object on every frame or tick, the SDK reads a quaternion's own `_x`, `_y`, `_z` and `_w` (the type `Turn`), writes comparisons out, and keeps a key's rotation once it is worked out. `three-fields.test.ts` holds the copy of three.js that apps are given to those fields.
+
+An object is also read fast only while it has a layout, and there are 4,096. See "Object layouts" in `docs/engineering/WEB_CONTAINER_BROWSER.md`: a property added to `Body` or another class the SDK makes many of needs `node scripts/build/three-layouts.mjs` run again.
+
 ## Repeatable ZIPP workloads
 
 After building `@softn/container`, run `node packages/@softn/game/bench/zipp.mjs` from the repository root. The benchmark uses the player's ZIPP Lite engine and counts guest instructions. It excludes scene construction, browser scheduling, rendering and GPU execution. Use the same engine, bundle settings and examples when comparing revisions.

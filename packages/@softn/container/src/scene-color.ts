@@ -2,6 +2,7 @@ import type { Camera, Material, Scene, ShaderMaterial, Vector2, WebGLRenderer, W
 import { BloomPass } from './bloom';
 import { validLens } from './lens';
 import { StudioSky } from './studio-sky';
+import { drawnSky, skyAngle, SkyDome } from './sky-dome';
 import { PlanarReflection, type WaterSurfaces } from './planar-reflection';
 
 type Three = typeof import('three');
@@ -14,6 +15,7 @@ export class SceneColorPass {
   private reflection?: PlanarReflection;
   private readonly water:WaterSurfaces = new Map();
   private readonly sky;
+  private dome?:SkyDome;
   private readonly receivers = new Set<ShaderMaterial>();
   private readonly excluded = new Set<Material>();
   private readonly viewport: Vector2;
@@ -37,6 +39,8 @@ export class SceneColorPass {
   render(renderer: WebGLRenderer, scene: Scene, camera: Camera) {
     const texture = this.sky.prepare(scene);
     const env = scene.userData.softnEnvironment;
+    const turned = texture ? skyAngle(scene) : 0;
+    const drawn = !!drawnSky(scene);
     const background=scene.background, previous=scene.environment;
     const intensity=scene.environmentIntensity, angle=scene.environmentRotation.y;
     const bgIntensity=scene.backgroundIntensity, bgAngle=scene.backgroundRotation.y;
@@ -44,13 +48,14 @@ export class SceneColorPass {
       if (texture) {
         scene.environment=texture;
         scene.environmentIntensity=env.intensity;
-        scene.environmentRotation.y=env.rotation*Math.PI/180;
-        if (env.background) {
+        scene.environmentRotation.y=turned;
+        if (env.background && !drawn) {
           scene.background=texture;
           scene.backgroundIntensity=env.intensity;
           scene.backgroundRotation.y=scene.environmentRotation.y;
         }
       }
+      if (drawn) (this.dome ??= new SkyDome(this.three)).begin(scene,camera);
       scene.traverseVisible(obj => {
         if (!obj.layers.test(camera.layers)) return;
         const mesh=obj as import('three').Mesh;
@@ -60,7 +65,7 @@ export class SceneColorPass {
           this.collect(mat);
           const shader=mat as ShaderMaterial;
           if (!mat.visible || !shader.isShaderMaterial) return;
-          if (shader.defines?.SOFTN_SCENE_LIGHTS === 1) this.sky.bind(shader,texture);
+          if (shader.defines?.SOFTN_SCENE_LIGHTS === 1) this.sky.bind(shader,texture,turned);
           if ((shader.defines?.SOFTN_WATER === 1 || shader.defines?.SOFTN_MIRROR_AXIS) && mesh.isMesh) {
             const materials=this.water.get(mesh);
             if(materials) materials.push(shader);
@@ -82,6 +87,7 @@ export class SceneColorPass {
       else if (this.target) this.releaseTarget();
       this.present(renderer,scene,camera);
     } finally {
+      if (drawn) this.dome?.end();
       this.receivers.clear();
       this.reflection?.restore();
       this.water.clear();
@@ -150,6 +156,8 @@ export class SceneColorPass {
 
   dispose() {
     this.sky.dispose();
+    this.dome?.dispose();
+    this.dome=undefined;
     this.reflection?.dispose();
     this.reflection=undefined;
     this.bloom?.dispose();

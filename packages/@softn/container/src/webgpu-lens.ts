@@ -8,7 +8,7 @@ export function postSettings(kit:typeof import('three/webgpu')) {
   const atmosphere=atmosphereUniforms(kit as unknown as typeof import('three'));
   // Settings consists only of 16-byte rows, including each column of the matrices.
   const values=new Float32Array(4*(8+12+9));
-  function update(scene:Scene,camera:Camera,w:number,h:number) {
+  function update(scene:Scene,camera:Camera,w:number,h:number,samples=0) {
     const lens:GameLens=scene.userData.softnLens??{};
     const inv=camera.projectionMatrixInverse.elements;
     const far=(camera as import('three').PerspectiveCamera).far;
@@ -16,7 +16,7 @@ export function postSettings(kit:typeof import('three/webgpu')) {
     const u=atmosphere.uniforms;
     values.set([2**(lens.exposure??0),lens.saturation??1,lens.contrast??1,lens.warmth??0,
       scene.userData.softnBloom??0,scene.userData.softnOcclusion??0,lens.vignette??0,
-      (lens.filmic?1:0)+(lens.antialias?2:0),
+      (lens.filmic?1:0)+(samples ? 0 : lens.edges ? 4 : lens.antialias ? 2 : 0),
       inv[10],inv[14],inv[11],inv[15],w,h,lens.occlusionRadius??.7,far,
       lens.focusDistance??10,lens.focusRange??.5,(lens.aperture??0)*h/1080,scene.userData.softnFast===true?1:0]);
     u.sheen.value.toArray(values,20);

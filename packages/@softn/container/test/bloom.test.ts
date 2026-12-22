@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { expect, it, vi } from 'vitest';
 import { SceneColorPass } from '../src/scene-color';
-import { lensScale,validLens } from '../src/lens';
+import { edgeSamples,lensScale,validLens } from '../src/lens';
 
-function setup(allow = true) {
-  const reserve = vi.fn((bytes:number) => allow || !bytes);
+function setup(allow:boolean|number = true) {
+  const reserve = vi.fn((bytes:number) => typeof allow==='number' ? bytes<=allow : allow || !bytes);
   const pass = new SceneColorPass(THREE,undefined,reserve);
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
   const size = new THREE.Vector2(4096,2048);
@@ -13,6 +13,7 @@ function setup(allow = true) {
   const renderer = {
     autoClear:false,
     extensions:{has:() => true},
+    capabilities:{maxSamples:16},
     getDrawingBufferSize:(v:THREE.Vector2) => v.copy(size),
     getRenderTarget:() => current,
     setRenderTarget:vi.fn((target:THREE.WebGLRenderTarget) => {current=target;}),
@@ -90,6 +91,58 @@ it('resolves supersampling only on request and keeps both post-processing caps',
   scene.userData.softnFast=true;
   draw();
   expect(reserve).toHaveBeenCalledWith(1280*720*16);
+});
+
+it('draws four samples for fine edges and counts all their memory', () => {
+  const {scene,size,renderer,draw,reserve}=setup();
+  size.set(1280,720);
+  scene.userData.softnLens={edges:'fine'};
+  draw();
+  const target=renderer.setRenderTarget.mock.calls[0][0];
+  const quad=renderer.render.mock.calls.at(-1)![0].children[0] as THREE.Mesh<THREE.PlaneGeometry,THREE.ShaderMaterial>;
+  const {smoothEdges}=quad.material.uniforms;
+  expect(target.samples).toBe(4);
+  // Resolved colour, depth and bloom levels, then RGBA16F and depth for each sample.
+  expect(reserve).toHaveBeenLastCalledWith(1280*720*(16+4*12));
+  expect(smoothEdges.value).toBe(0);
+  const release=vi.spyOn(target,'dispose');
+  draw();
+  expect(release).not.toHaveBeenCalled();
+  scene.userData.softnFast=true;
+  draw();
+  expect(target.samples).toBe(0);
+  expect(release).toHaveBeenCalledOnce();
+  expect(reserve).toHaveBeenLastCalledWith(1280*720*16);
+  // The filter takes over, and follows the edge where the older one did not.
+  expect(smoothEdges.value).toBe(-1);
+  scene.userData.softnLens={antialias:true};
+  draw();
+  expect(smoothEdges.value).toBe(1);
+  scene.userData.softnLens={filmic:true};
+  draw();
+  expect(smoothEdges.value).toBe(0);
+});
+
+it('filters edges instead when the memory for samples is refused or needed elsewhere', () => {
+  const bytes=1280*720*(16+4*12);
+  for(const limit of [bytes-1,bytes+1024]) {
+    const {scene,size,renderer,draw,reserve}=setup(limit);
+    size.set(1280,720);
+    scene.userData.softnLens={edges:'fine'};
+    draw();
+    expect(renderer.setRenderTarget.mock.calls[0][0].samples).toBe(0);
+    expect(reserve).toHaveBeenLastCalledWith(1280*720*16);
+  }
+});
+
+it('accepts two kinds of edges and needs four samples from the device', () => {
+  expect(validLens({edges:'fast'}) && validLens({edges:'fine'}) && validLens({})).toBe(true);
+  for(const edges of ['off','FINE',4,true,null,{}])expect(validLens({edges}),String(edges)).toBe(false);
+  expect(edgeSamples({edges:'fine'},false,4)).toBe(4);
+  expect(edgeSamples({edges:'fine'},false,2)).toBe(0);
+  expect(edgeSamples({edges:'fine'},true,4)).toBe(0);
+  expect(edgeSamples({edges:'fast'},false,4)).toBe(0);
+  expect(edgeSamples({antialias:true},false,4)).toBe(0);
 });
 
 it('draws directly if the worker cannot reserve memory', () => {

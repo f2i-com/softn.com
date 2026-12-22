@@ -9,6 +9,9 @@ export interface GameLens {
   warmth?: number;
   vignette?: number;
   antialias?: boolean;
+  /** 'fast' filters the finished picture. 'fine' draws four samples per pixel, and
+   * falls back to 'fast' on phones, in performance quality or when memory is short. */
+  edges?: 'fast'|'fine';
   /** Resolve a larger linear-light image on small canvases at full quality. */
   supersample?: boolean;
   /** Maximum defocus radius in pixels at 1080p. */
@@ -40,6 +43,7 @@ export function validLens(value:unknown):value is GameLens {
   return (v.filmic===undefined || typeof v.filmic==='boolean') &&
     (v.antialias===undefined || typeof v.antialias==='boolean') &&
     (v.supersample===undefined || typeof v.supersample==='boolean') &&
+    (v.edges===undefined || v.edges==='fast' || v.edges==='fine') &&
     between(v.exposure,-6,6) && between(v.saturation,0,2) && between(v.contrast,0,2) &&
     between(v.warmth,-1,1) && between(v.vignette,0,1) && between(v.aperture,0,24) &&
     between(v.focusDistance,.01,10000) && between(v.focusRange,0,10000) &&
@@ -57,13 +61,27 @@ export function lensScale(width:number,height:number,lens:GameLens|undefined,fas
   return Math.min(wanted,3072/Math.max(width,height),Math.sqrt(2097152/(width*height)));
 }
 
+const phone=typeof navigator!=='undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent ?? '');
+/** Samples per pixel for the scene target. Four cost about 100 MB more at full HD. */
+export function edgeSamples(lens:GameLens|undefined,fast:boolean,most:number) {
+  return lens?.edges==='fine' && !fast && !phone && most>=4 ? 4 : 0;
+}
+/** Take their memory only while plenty is left. A streamed world would otherwise
+ * be refused its next models to keep the edges smooth. */
+export function reserveSamples(samples:number,bytes:number,reserve?:(bytes:number)=>boolean) {
+  return samples && (!reserve || reserve(bytes+48*1024*1024) && reserve(bytes)) ? samples : 0;
+}
+
 // Sample the unmodified linear colour target. Both camera projections use
 // inverse projection to recover depth. No intermediate targets or readback.
 export const lensShader = `
 uniform vec4 grading;
 uniform vec3 focus;
 uniform float vignette;
-uniform bool useFilm, smoothEdges;
+uniform bool useFilm;
+// Zero is off. The older filter (1) reads diagonal edges the wrong way round.
+// Scenes that chose it keep their look. -1 follows the edge.
+uniform float smoothEdges;
 float luma(vec3 c) {return dot(c,vec3(.2126,.7152,.0722));}
 vec3 edgeFilter(vec2 uv,vec3 base) {
   vec2 px=1./vec2(textureSize(image,0));
@@ -75,6 +93,7 @@ vec3 edgeFilter(vec2 uv,vec3 base) {
   float high=max(luma(base),max(max(nw,ne),max(sw,se)));
   if(high-low<max(.018,.1*high))return base;
   vec2 d=vec2(sw+se-nw-ne,nw+sw-ne-se);
+  d.y*=smoothEdges;
   float damp=max((nw+ne+sw+se)*.03125,.008);
   d=px*clamp(d/(min(abs(d.x),abs(d.y))+damp),-6.,6.);
   vec3 a=.5*(texture2D(image,uv-d/6.).rgb+texture2D(image,uv+d/6.).rgb);

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { filterVariants, StudioShaderPlans, type ShaderPlan, type ShaderVariant } from '../src/studio-shader-plans';
 import { WebGPUShaderCache } from '../src/webgpu-shader-cache';
-import { composite, reduce } from '../src/webgpu-post';
+import { composite, compositeFine, reduce } from '../src/webgpu-post';
 
 function fixture(known:ShaderVariant[]=[]) {
   const gpu={
@@ -62,6 +62,17 @@ describe('WebGPU shader plans',()=>{
     expect(cache.stats.warmPipelines).toBe(7);
     expect(gpu.createComputePipeline).not.toHaveBeenCalled();
     expect(gpu.createRenderPipeline).not.toHaveBeenCalled();
+    cache.dispose();
+  });
+
+  it('compiles the four-sample presentations from their own source',async()=>{
+    const {gpu,plan,start}=fixture(['presentFine','lensFine']);
+    const cache=start(plan);
+    await vi.runAllTimersAsync();
+    expect(gpu.createShaderModule.mock.calls.map(([m])=>m.code)).toEqual([compositeFine]);
+    for(const [key,useLens] of [['presentFine',0],['lensFine',1]] as const)
+      expect(cache.render(key,'bgra8unorm',compositeFine)).toMatchObject({warm:true,spec:{fragment:{constants:{useLens}}}});
+    expect(cache.render('lensFine','bgra8unorm',composite)).toMatchObject({warm:false});
     cache.dispose();
   });
 

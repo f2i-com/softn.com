@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { GameProject, Vec3 } from './project';
 import { WeatherClouds } from './weatherClouds';
+import { defaultSun, defaultSunColor, sunDirection } from './shadows';
 
 export const weatherPresets = ['Clear','Dawn','Mist','Rain','Snow','Storm','Dusk'] as const;
 export type WeatherPreset = typeof weatherPresets[number];
@@ -84,6 +85,8 @@ const area=(t:number)=>t*t*t*(1-.5*t);
 const colour=(color:THREE.Color)=>'#'+color.getHexString();
 
 interface Frame extends Conditions {
+  /** How much of this comes from weather and not from the scene's own light. */
+  share:number;
   sky:THREE.Color;
   light:THREE.Color;
   fog:THREE.Color;
@@ -96,7 +99,7 @@ function frame(settings:WeatherSettings):Frame {
   for(const key of Object.keys(values) as (keyof Conditions)[]) {
     if(settings[key]!==undefined) Object.assign(result,{[key]:settings[key]});
   }
-  return {...result,wind:[...result.wind],sky:new THREE.Color(result.skyColor),
+  return {...result,share:1,wind:[...result.wind],sky:new THREE.Color(result.skyColor),
     light:new THREE.Color(result.sunColor),fog:new THREE.Color(result.fogColor)};
 }
 
@@ -108,6 +111,7 @@ function snapshot(p:Frame):Conditions {
 
 function interpolate(p:Frame,a:Frame,b:Frame,t:number) {
   p.preset=t<.5?a.preset:b.preset;
+  p.share=mix(a.share,b.share,t);
   p.seed=b.seed;
   p.rain=mix(a.rain,b.rain,t);
   p.snow=mix(a.snow,b.snow,t);
@@ -157,10 +161,10 @@ export class WeatherSystem {
   }
 
   private baseline():Frame {
-    const project=this.project!;
-    return frame({rain:0,snow:0,wind:[0,0,0],gusts:0,skyColor:project.background,
+    const project=this.project!, aim=sunDirection(project);
+    return {...frame({rain:0,snow:0,wind:[0,0,0],gusts:0,skyColor:project.background,
       fogDensity:project.fog?.density ?? 0,fogColor:project.fog?.color ?? project.background,
-      sunColor:'#ffefd6',elevation:Math.atan2(10,Math.hypot(6,5))/rad,azimuth:Math.atan2(-6,5)/rad});
+      sunColor:project.sunColor ?? defaultSunColor,elevation:aim.elevation,azimuth:aim.azimuth}),share:0};
   }
 
   reset() {
@@ -198,6 +202,10 @@ export class WeatherSystem {
   get active(){return this.enabled && (!!this.cycle || this.transitioning || this.liveCount>0 ||
     this.current.gusts>0 && this.wind.some(n=>n!==0));}
   get liveCount(){return this.clouds?.count ?? 0;}
+  /** What the drawn sky takes from weather. */
+  get above():Readonly<Pick<Frame,'share'|'sky'|'fog'|'rain'|'snow'|'sunlight'>>{return this.current;}
+  /** How far the wind has carried things since the scene began. */
+  get travel():Readonly<Vec3>{return this.drift;}
 
   state():WeatherState {
     return {...snapshot(this.current),wind:[...this.wind],enabled:this.enabled,
@@ -256,7 +264,7 @@ export class WeatherSystem {
     this.clouds?.update(seconds,p.rain,p.snow,this.wind,this.drift,p.wind,gustTravel,p.seed);
     if(this.clearing && t===1){
       this.enabled=false;
-      sun.position.set(-6,10,5);
+      if(!this.project.sunDirection)sun.position.set(...defaultSun);
       if(!p.fogDensity)this.scene.fog=null;
     }
   }

@@ -1,5 +1,6 @@
 import type { Quaternion, Vector3 } from 'three';
 import type { Body } from './physics-body';
+import type { Turn } from './turn';
 
 export const spatialTreeThreshold = 64;
 
@@ -55,11 +56,14 @@ export class SpatialNode {
   }
 
   staticChanged(b:Body) {
-    const obj=b.object;
+    const obj=b.object, p=obj.position, s=this.position!, c=b.center, o=this.offsetCenter ?? s;
+    const q=obj.quaternion as Turn, r=this.rotation as Turn, w=b.rotation as Turn;
     // Joint and point-velocity queries can also read an intermediate pose
     // while game code temporarily moves the Three.js object.
-    if (this.position!.equals(obj.position) && this.rotation!.equals(obj.quaternion) &&
-        (this.offsetCenter ?? this.position!).equals(b.center) && b.rotation.equals(obj.quaternion)) return false;
+    // Written out: every still body asks this on every tick, and a call costs ZIPP more than the sums.
+    if (s.x===p.x && s.y===p.y && s.z===p.z && o.x===c.x && o.y===c.y && o.z===c.z &&
+        r._x===q._x && r._y===q._y && r._z===q._z && r._w===q._w &&
+        w._x===q._x && w._y===q._y && w._z===q._z && w._w===q._w) return false;
     this.position!.copy(obj.position);
     this.rotation!.copy(obj.quaternion);
     b.readPose();

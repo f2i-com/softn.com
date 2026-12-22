@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { Points, MeshStandardMaterial } from 'three';
 import { Game, createProject, makeNode, validateProject, createShader, shaderMaterial,
-  createParticles, maxParticlesPerEmitter, createRagdoll, createPrefab, instantiatePrefab, unpackPrefab, validatePrefab,
+  createParticles, maxParticlesPerEmitter, createRagdoll, createPrefab, instantiatePrefab, unpackPrefab, validatePrefab, copyNodes,
   syncPrefab, movePrefab, archiveScene, type GameProject } from '../src';
 
 it('round trips a linked articulated model with fresh joint IDs and independent edits',()=>{
@@ -77,4 +77,29 @@ it('bounds emitter and sky inputs and preserves legacy water',()=>{
   expect(shaderMaterial({...water,water:undefined},new MeshStandardMaterial()).defines.SOFTN_WATER).toBeUndefined();
   project.nodes[0].shader={...water,water:{reflectivity:2,clarity:0}};
   expect(()=>validateProject(project)).toThrow(/water/);
+});
+
+it('leaves one player in the scene when a player is copied',()=>{
+  const hero=makeNode('sphere','hero',{role:'player'});
+  const project:GameProject={...createProject(),nodes:[hero]};
+  const [copy]=copyNodes(project,[hero]);
+  expect(copy.role).toBe('scenery');
+  // Into a scene without one, the first is the player.
+  expect(copyNodes({...project,nodes:[]},[hero,hero],[0,0,0],false).map(n=>n.role)).toEqual(['player','scenery']);
+});
+
+it('does not hang a copy on the joint, wheel or ragdoll of the original',()=>{
+  const [body,limb]=createRagdoll('dummy',[0,2,0]);
+  const car=makeNode('box','car',{ragdoll:{links:[{bone:0,body:limb.id}]} as never,
+    body:{...limb.body!,joint:undefined,vehicle:{wheels:[{visual:limb.id}]} as never}});
+  const project:GameProject={...createProject(),nodes:[body,limb,car]};
+  expect(limb.body!.joint!.target).toBe(body.id);
+  // One end alone stands free, though the other end is still in the scene.
+  expect(copyNodes(project,[limb])[0].body!.joint).toBeUndefined();
+  const [other]=copyNodes(project,[car]);
+  expect([other.body!.vehicle!.wheels[0].visual,other.ragdoll]).toEqual([undefined,undefined]);
+  // Both ends together keep their joint, between the copies.
+  const [first,second]=copyNodes(project,[body,limb]);
+  expect(second.body!.joint!.target).toBe(first.id);
+  expect(first.id).not.toBe(body.id);
 });

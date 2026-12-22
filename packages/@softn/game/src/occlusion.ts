@@ -103,7 +103,7 @@ class Silhouette {
 // A directional light's shadow volume is an orthographic box. Build the
 // same right/up/forward axes as the light camera, without changing its
 // matrices or touching a shadow target. Unknown lights keep all casters.
-class ShadowVolume {
+export class ShadowVolume {
   private readonly view=new THREE.Matrix4();
   private readonly local=new THREE.Vector3();
   private camera!:THREE.OrthographicCamera;

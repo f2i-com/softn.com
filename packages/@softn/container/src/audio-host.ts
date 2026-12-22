@@ -2,7 +2,7 @@
  * Sandboxed Host Audio & Gapless Web Audio PCM Stream Engine.
  *
  * Implements:
- * 1. `softn.audio.*` (`play`, `stop`, `stopAll`, `setVolume`, `setGain`, `whenEnded`) with:
+ * 1. `softn.audio.*` (`play`, `pause`, `resume`, `stop`, `stopAll`, `setVolume`, `setGain`, `whenEnded`) with:
  *    - Zero-network VFS blob URL resolution for bundled `.wav` / `.mp3` / `.ogg` / `.m4a` assets
  *    - Strictly allowlisted `data:audio/*` support for synthesized WAV/audio data URLs
  *    - Egress-checked remote audio (requires `net` + `allowed_hosts`, never targets embedding host)
@@ -124,6 +124,8 @@ interface PlayingSound {
   watchers: Array<(outcome: AudioEndOutcome) => void>;
   unlocker?: () => void;
   pausedByHost?: boolean;
+  /** Paused by the app, which goes on with it itself. */
+  held?: boolean;
 }
 
 interface ActiveAudioStream {
@@ -337,8 +339,9 @@ export class HostAudioController {
       window.removeEventListener('keydown', start, true);
       this.unlockers.delete(start);
       if (this.disposed || !this.playing.has(handle)) return;
+      const entry = this.playing.get(handle);
+      if (entry?.held) return;
       if (this.paused) {
-        const entry = this.playing.get(handle);
         if (entry) entry.pausedByHost = true;
         return;
       }
@@ -374,6 +377,40 @@ export class HostAudioController {
       const oldest = this.finished.keys().next().value;
       if (oldest !== undefined) this.finished.delete(oldest);
     }
+  }
+
+  /** Hold one sound where it is. */
+  pause(handle: string): { changed: boolean } {
+    const sound = this.playing.get(handle);
+    if (!sound || sound.held) return { changed: false };
+    sound.held = true;
+    sound.pausedByHost = false;
+    try {
+      sound.el.pause();
+    } catch {
+      /* ignore */
+    }
+    return { changed: true };
+  }
+
+  /** Go on with a sound that `pause` holds, once the container itself is not paused. */
+  resume(handle: string): { changed: boolean } {
+    const sound = this.playing.get(handle);
+    if (!sound?.held) return { changed: false };
+    sound.held = false;
+    if (this.paused) sound.pausedByHost = true;
+    // One that still waits for the first gesture begins with it.
+    else if (!sound.unlocker || !this.unlockers.has(sound.unlocker)) this.goOn(handle, sound);
+    return { changed: true };
+  }
+
+  private goOn(handle: string, sound: PlayingSound): void {
+    void sound.el.play().catch((err) => {
+      const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
+      if (name === 'NotAllowedError' && sound.el.loop && this.playing.has(handle) && !this.disposed) {
+        this.armUnlock(handle, sound.el);
+      }
+    });
   }
 
   stop(handle?: string): { stopped: boolean | number } {
@@ -475,12 +512,7 @@ export class HostAudioController {
           }
         } else if (sound.pausedByHost) {
           sound.pausedByHost = false;
-          void sound.el.play().catch((err) => {
-            const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
-            if (name === 'NotAllowedError' && sound.el.loop && this.playing.has(handle) && !this.disposed) {
-              this.armUnlock(handle, sound.el);
-            }
-          });
+          this.goOn(handle, sound);
         }
       } catch {
         /* ignore */

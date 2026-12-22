@@ -1,9 +1,10 @@
 import { filterVariants, type ShaderPlan, type ShaderVariant } from './studio-shader-plans';
-import { composite, reduce } from './webgpu-post';
+import { composite, compositeFine, reduce } from './webgpu-post';
 import { clothDescriptors, createClothKernels, type ClothKernels } from './webgpu-physics';
 import { visibilityKernel } from './webgpu-visibility';
 
 type PostVariant=Exclude<ShaderVariant,'cloth'|'visibility'>;
+const source=(key:PostVariant)=>key==='extract'||key==='reduce' ? reduce : key.endsWith('Fine') ? compositeFine : composite;
 const maxModules=48, maxSourceChars=512*1024;
 
 // Native handles never cross devices or the guest boundary. A stored plan
@@ -84,7 +85,7 @@ export class WebGPUShaderCache {
   private spec(key:PostVariant,format:GPUTextureFormat,code:string):GPURenderPipelineDescriptor {
     const module=this.module(code,'SoftN '+key);
     const constants:Record<string,number>=key==='reduce'||key==='extract'
-      ? {extract:Number(key==='extract')} : {useLens:Number(key==='lens')};
+      ? {extract:Number(key==='extract')} : {useLens:Number(key.startsWith('lens'))};
     return {label:'SoftN '+key,layout:'auto',vertex:{module,entryPoint:'vertex'},
       fragment:{module,entryPoint:'fragment',targets:[{format}],constants}};
   }
@@ -102,7 +103,7 @@ export class WebGPUShaderCache {
     } else {
       const reduction=key==='reduce' || key==='extract';
       const format=reduction?'rgba16float':this.format;
-      const pipeline=await this.device.createRenderPipelineAsync(this.spec(key,format,reduction?reduce:composite));
+      const pipeline=await this.device.createRenderPipelineAsync(this.spec(key,format,source(key)));
       if(!this.stopped && !this.used.has(key))this.post.set(key,{format,pipeline});
     }
   }
@@ -113,7 +114,7 @@ export class WebGPUShaderCache {
     this.record(key);
     const ready=this.post.get(key);
     this.post.delete(key);
-    if(ready?.format===format && code===(key==='extract'||key==='reduce'?reduce:composite)) {
+    if(ready?.format===format && code===source(key)) {
       this.warmPipelines++;
       return ready.pipeline;
     }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LogicDebugger, type GameGraph } from '../src/graph';
 import { Game } from '../src/game';
+import type { GameHud } from '../src/hud';
 import { createProject, makeNode } from '../src/project';
 
 const pos = { x:0,y:0 };
@@ -106,6 +107,57 @@ describe('logic execution debugger', () => {
       expect(hero.visible).toBe(false);
       expect(state()).toMatchObject({ paused:false,count:7 });
     } finally { game.dispose(); }
+  });
+
+  it('plays On win and On lose in the same order as without it, and stops at a breakpoint inside', () => {
+    const result = (kind: 'win' | 'lose') => ({ nodes: [
+      { ...pos, id: 'use', kind: 'button', button: 'go', next: 'end' }, { ...pos, id: 'end', kind: 'end', result: kind, next: 'after' },
+      { ...pos, id: 'after', kind: 'message', text: 'after' },
+      { ...pos, id: 'on', kind, next: 'one' }, { ...pos, id: 'one', kind: 'message', text: 'one', next: 'two' },
+      { ...pos, id: 'two', kind: 'message', text: 'two' },
+      { ...pos, id: 'also', kind, next: 'three' }, { ...pos, id: 'three', kind: 'message', text: 'three' },
+    ] } as GameGraph);
+    const play = (kind: 'win' | 'lose', debug?: LogicDebugger) => {
+      const said: string[] = [];
+      const hud = { items: [{ kind: 'button', id: 'go', at: 'bottom', text: 'Go' }] } as GameHud;
+      const game = new Game({ ...createProject(), nodes: [makeNode('box', 'hero')], graph: result(kind), hud },
+        { debugger: debug, message: (_, text) => { said.push(text); } });
+      game.restart();
+      game.press('go');
+      return { game, said };
+    };
+    for (const kind of ['win', 'lose'] as const) {
+      const order = ['one', 'two', 'three', 'after'];
+      for (const debug of [undefined, new LogicDebugger()]) {
+        const { game, said } = play(kind, debug);
+        expect([said, game.outcome]).toEqual([order, kind]);
+        if (debug) expect(debug.snapshot(game)).toMatchObject({ paused: false, pending: undefined, count: 8 });
+        game.dispose();
+      }
+      const debug = new LogicDebugger(['two']);
+      const { game, said } = play(kind, debug);
+      expect([said, debug.snapshot(game).pending?.id]).toEqual([['one'], 'two']);
+      debug.step(game);
+      expect([said, debug.snapshot(game).pending?.id]).toEqual([['one', 'two'], 'also']);
+      debug.resume();
+      expect(said).toEqual(order);
+      game.dispose();
+    }
+  });
+
+  it('does not announce a win before the rules of the last pickup have run', () => {
+    const heard: string[] = [];
+    const debug = new LogicDebugger(['end']);
+    const game = new Game({ ...createProject(), nodes: [makeNode('box', 'hero', { role: 'player' }), makeNode('coin', 'coin', { role: 'pickup' })], graph: { nodes: [
+      { ...pos, id: 'got', kind: 'collect', next: 'end' }, { ...pos, id: 'end', kind: 'end', result: 'lose' },
+    ] } }, { debugger: debug, win: () => { heard.push('win'); }, lose: () => { heard.push('lose'); } });
+    game.restart();
+    game.step(1 / 60);
+    expect([heard, debug.snapshot(game).pending?.id]).toEqual([[], 'end']);
+    debug.resume();
+    game.step(1 / 60);
+    expect([heard, game.outcome, game.won]).toEqual([['lose'], 'lose', false]);
+    game.dispose();
   });
 
   it('advances one fixed frame while idle and keeps a bounded independent trace across breakpoint changes', () => {

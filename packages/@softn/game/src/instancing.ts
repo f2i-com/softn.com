@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { MeshDisposals } from './unloading';
 import type { GameNode, GameProject } from './project';
 import { primitiveSource } from './primitive-source';
+import type { Turn } from './turn';
 import type { DetailLevels } from './detail';
 
 declare const __SOFTN_GAME_GUEST__: boolean;
@@ -232,12 +233,12 @@ class Batch {
       this.lod.ids[i]=ordinal;
       this.lod.version++;
     }
-    const p = object.position, q = object.quaternion, s = object.scale, c = object.material.color;
+    const p = object.position, q = object.quaternion as Turn, s = object.scale, c = object.material.color;
     if (last[k] !== p.x || last[k+1] !== p.y || last[k+2] !== p.z ||
-        last[k+3] !== q.x || last[k+4] !== q.y || last[k+5] !== q.z || last[k+6] !== q.w ||
+        last[k+3] !== q._x || last[k+4] !== q._y || last[k+5] !== q._z || last[k+6] !== q._w ||
         last[k+7] !== s.x || last[k+8] !== s.y || last[k+9] !== s.z) {
       last[k] = p.x; last[k+1] = p.y; last[k+2] = p.z;
-      last[k+3] = q.x; last[k+4] = q.y; last[k+5] = q.z; last[k+6] = q.w;
+      last[k+3] = q._x; last[k+4] = q._y; last[k+5] = q._z; last[k+6] = q._w;
       last[k+7] = s.x; last[k+8] = s.y; last[k+9] = s.z;
       object.updateWorldMatrix(false, false);
       this.mesh.setMatrixAt(i, object.matrix);
@@ -291,6 +292,11 @@ class Batch {
   }
 }
 
+// Three's own hooks, for what a script has set in their place. Read once: a
+// name found up a prototype chain costs more in ZIPP than all the fields below.
+const { onBeforeRender, onAfterRender } = THREE.Object3D.prototype;
+const { onBeforeCompile } = THREE.Material.prototype;
+
 class Member {
   readonly geometry: THREE.BufferGeometry;
   readonly material: THREE.MeshStandardMaterial;
@@ -317,19 +323,19 @@ class Member {
   // change its draw state at any time. Draw such an object normally.
   submit(pass:object,detail?: DetailLevels,gpuLOD=false) {
     const { object: o, material: m, geometry: g, batch } = this;
+    const { scale } = o, { emissive } = m, shared = batch.mesh.material;
     if (o.children.length || o.geometry !== g || o.material !== m || !o.matrixAutoUpdate ||
         !o.castShadow || !o.receiveShadow || !o.frustumCulled || o.renderOrder || o.layers.mask !== 1 ||
-        o.scale.x <= 0 || o.scale.y <= 0 || o.scale.z <= 0 ||
-        o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender ||
-        o.onAfterRender !== THREE.Object3D.prototype.onAfterRender ||
+        scale.x <= 0 || scale.y <= 0 || scale.z <= 0 ||
+        o.onBeforeRender !== onBeforeRender || o.onAfterRender !== onAfterRender ||
         !this.source.unchanged(pass) ||
-        m.side !== batch.mesh.material.side || m.roughness !== batch.mesh.material.roughness ||
-        m.metalness !== batch.mesh.material.metalness || m.transparent || m.opacity !== 1 ||
-        m.emissive.r || m.emissive.g || m.emissive.b || m.flatShading || m.map || m.normalMap ||
+        m.side !== shared.side || m.roughness !== shared.roughness ||
+        m.metalness !== shared.metalness || m.transparent || m.opacity !== 1 ||
+        emissive.r || emissive.g || emissive.b || m.flatShading || m.map || m.normalMap ||
         m.alphaMap || m.emissiveMap || m.roughnessMap || m.metalnessMap || m.envMap || m.aoMap ||
         m.bumpMap || m.displacementMap || m.lightMap || m.wireframe || m.vertexColors ||
         !m.depthTest || !m.depthWrite || !m.colorWrite || m.polygonOffset || !m.fog || !m.toneMapped ||
-        m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return false;
+        m.onBeforeCompile !== onBeforeCompile) return false;
     if (o.visible && m.visible) {
       const kind=gpuLOD && detail?.gpuKind(o);
       if(kind) {

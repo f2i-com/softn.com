@@ -17,6 +17,7 @@ import { GltfPlayback } from './gltf-playback';
 import { StudioModelCache } from './studio-model-cache';
 import { SceneColorPass } from './scene-color';
 import { validEnvironment } from './studio-sky';
+import { validSky, validSkyLook } from './sky-dome';
 import { validLens } from './lens';
 import { decodeStudioTextures } from './studio-textures';
 import type { StudioGPU } from './studio-webgpu';
@@ -892,6 +893,11 @@ export class ThreeWorkerHost {
             if (holder) this.playback.get(holder)?.sample(op[2], op[3], op[4]);
             break;
           }
+          case 'skyLook': {
+            const sc = entry.objects.get(Number(op[1])) as import('three').Scene | undefined;
+            if (sc?.isScene && validSkyLook(op[2])) sc.userData.softnSky=op[2];
+            break;
+          }
           case 'scene': {
             const sc = entry.objects.get(Number(op[1])) as import('three').Scene | undefined;
             const spec = (op[2] ?? {}) as Record<string, unknown>;
@@ -907,6 +913,8 @@ export class ThreeWorkerHost {
                   const bytes=resolvers?.getArchiveBytes?.('environment.rgbe');
                   if (bytes?.byteLength===699052) sky={...sky,rgbe:new TextDecoder().decode(bytes)};
                 }
+                // A sky from a newer SDK must not take the lighting with it.
+                if (sky?.sky!==undefined && !validSky(sky.sky)) sky={...sky,sky:undefined};
                 sc.userData.softnEnvironment=validEnvironment(sky) ? sky : undefined;
               }
               sc.userData.softnLens=validLens(spec.lens) ? spec.lens : undefined;
@@ -1827,7 +1835,10 @@ export class ThreeWorkerHost {
           }
         }
         if (typeof sSpec.bias === 'number') sh.bias = sSpec.bias;
-        if (typeof sSpec.normalBias === 'number') sh.normalBias = sSpec.normalBias;
+        // The offset follows the map a WebGPU light really has, which can be
+        // smaller than the app asked for, or the size it had when play began.
+        if (typeof sSpec.normalBias === 'number') sh.normalBias = sSpec.normalBias *
+          (entry.gpu && Array.isArray(sSpec.mapSize) && sSpec.mapSize[0] > 0 ? Number(sSpec.mapSize[0]) / sh.mapSize.width : 1);
         if (typeof sSpec.radius === 'number') sh.radius = sSpec.radius;
         if (sSpec.cam && typeof sSpec.cam === 'object' && (sh.camera as import('three').OrthographicCamera).isOrthographicCamera) {
           const sc = sh.camera as import('three').OrthographicCamera;

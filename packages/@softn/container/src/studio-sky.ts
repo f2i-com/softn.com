@@ -1,4 +1,5 @@
 import type { DataTexture, Scene, ShaderMaterial } from 'three';
+import { validSky, type GameSky } from './sky-dome';
 type Three = typeof import('three');
 declare const __SOFTN_GAME_GUEST__: boolean;
 
@@ -10,12 +11,15 @@ export interface GameEnvironment {
   background: boolean;
   /** A 512 by 256 equirectangular Radiance RGBE image, top row first. */
   rgbe?: string;
+  /** Draw this sky in place of the picture. The picture goes on lighting the scene. */
+  sky?: GameSky;
 }
 
 export function validEnvironment(value: unknown): value is GameEnvironment {
   const e = value as GameEnvironment;
   return !!e && panoramas.includes(e.preset) && Number.isFinite(e.intensity) && e.intensity>=0 && e.intensity<=5 &&
     Number.isFinite(e.rotation) && Math.abs(e.rotation)<=360 && typeof e.background === 'boolean' &&
+    (e.sky === undefined || validSky(e.sky)) &&
     (e.preset === 'custom' ? (
       (typeof __SOFTN_GAME_GUEST__ !== 'undefined' && __SOFTN_GAME_GUEST__ && e.rgbe==='') ||
       (typeof e.rgbe === 'string' && e.rgbe.length === 699052 && /^[A-Za-z0-9+/]+=$/.test(e.rgbe))
@@ -98,11 +102,11 @@ export class StudioSky {
     return this.texture;
   }
 
-  bind(material:ShaderMaterial, tex:DataTexture | undefined) {
+  bind(material:ShaderMaterial, tex:DataTexture | undefined, angle:number) {
     const u=material.uniforms;
     (u.softnSky ??= {value:null}).value=tex ?? null;
     (u.softnSkyStrength ??= {value:0}).value=tex ? this.config!.intensity : 0;
-    (u.softnSkyAngle ??= {value:0}).value=tex ? this.config!.rotation*Math.PI/180 : 0;
+    (u.softnSkyAngle ??= {value:0}).value=tex ? angle : 0;
   }
 
   dispose() {

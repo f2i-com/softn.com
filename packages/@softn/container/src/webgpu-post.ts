@@ -3,7 +3,7 @@ import type { WebGPURenderer } from 'three/webgpu';
 import type { Reserve } from './studio-webgpu';
 import type { WebGPUShaderCache } from './webgpu-shader-cache';
 import { lensWGSL,postSettings } from './webgpu-lens';
-import { lensScale } from './lens';
+import { edgeSamples, lensScale, reserveSamples } from './lens';
 import { occlusionFade } from './atmosphere';
 
 // Composite directly to the canvas. HDR colour and scene depth never leave the device.
@@ -41,6 +41,25 @@ override useLens:bool=false;
 @group(0) @binding(6) var halo:texture_2d<f32>;
 
 fn lightness(rgb:vec3f)->f32 { return dot(rgb,vec3f(.2126,.7152,.0722)); }
+// The same filter as edgeFilter in lens.ts, with rows counted from the top.
+fn edgeFilter(uv:vec2f,base:vec3f)->vec3f {
+  let px=1./settings.dims.xy;
+  let nw=lightness(sampleColour(uv-px).rgb);
+  let ne=lightness(sampleColour(uv+px*vec2f(1.,-1.)).rgb);
+  let sw=lightness(sampleColour(uv+px*vec2f(-1.,1.)).rgb);
+  let se=lightness(sampleColour(uv+px).rgb);
+  let own=lightness(base);
+  let low=min(own,min(min(nw,ne),min(sw,se)));
+  let high=max(own,max(max(nw,ne),max(sw,se)));
+  if(high-low<max(.018,.1*high)){return base;}
+  var d=vec2f(sw+se-nw-ne,nw+sw-ne-se);
+  let damp=max((nw+ne+sw+se)*.03125,.008);
+  d=px*clamp(d/(min(abs(d.x),abs(d.y))+damp),vec2f(-6.),vec2f(6.));
+  let a=.5*(sampleColour(uv-d/6.).rgb+sampleColour(uv+d/6.).rgb);
+  let b=.5*a+.25*(sampleColour(uv-d*.5).rgb+sampleColour(uv+d*.5).rgb);
+  let light=lightness(b);
+  return select(b,a,light<low || light>high);
+}
 fn visibility(uv:vec2f)->f32 {
   let p=vec2i(uv*settings.dims.xy);
   let z=distanceAt(p);
@@ -72,7 +91,8 @@ fn visibility(uv:vec2f)->f32 {
   let f=settings.effects;
   let g=settings.grade;
   var rgb=base.rgb;
-  if(f.w>=2.){
+  if(f.w>=4.){rgb=edgeFilter(uv,rgb);}
+  else if(f.w>=2.){
     let d=vec2f(.67)/settings.dims.xy;
     let avg=(sampleColour(uv+d).rgb+sampleColour(uv-d).rgb+
       sampleColour(uv+vec2f(d.x,-d.y)).rgb+sampleColour(uv+vec2f(-d.x,d.y)).rgb)*.25;
@@ -100,10 +120,16 @@ fn visibility(uv:vec2f)->f32 {
   return vec4f(srgb*base.a,base.a);
 }`;
 
-export {reduce,composite};
+// Depth is read from the first of four samples. Colour is already resolved.
+const compositeFine=composite.replace('texture_depth_2d','texture_depth_multisampled_2d');
+
+export {reduce,composite,compositeFine};
+
+const postVariants=['present','lens','presentFine','lensFine'] as const;
 
 export class WebGPUPost {
-  readonly target:RenderTarget;
+  private scene!:RenderTarget;
+  get target(){return this.scene;}
   private readonly sampler:GPUSampler;
   private readonly params:GPUBuffer;
   private readonly settings;
@@ -111,7 +137,7 @@ export class WebGPUPost {
   private readonly reductions:GPURenderPipeline[]=[];
   private readonly presentations:GPURenderPipeline[]=[];
   private format?:GPUTextureFormat;
-  private compositeModule?:GPUShaderModule;
+  private readonly compositeModules:GPUShaderModule[]=[];
   private compositeEntries:GPUBindGroupEntry[]=[];
   private readonly presentationBindings:GPUBindGroup[]=[];
   private readonly reductionBindings:GPUBindGroup[]=[];
@@ -119,13 +145,18 @@ export class WebGPUPost {
   private depth?:GPUTexture;
   private active=false;
 
-  constructor(kit:typeof import('three/webgpu'),private device:GPUDevice,private context:GPUCanvasContext,
+  constructor(private kit:typeof import('three/webgpu'),private device:GPUDevice,private context:GPUCanvasContext,
     private shaders?:Pick<WebGPUShaderCache,'render'>) {
-    this.target=new kit.RenderTarget(1,1,{type:kit.HalfFloatType,depthBuffer:true});
-    this.target.depthTexture=new kit.DepthTexture(1,1,kit.FloatType);
+    this.createTarget(0);
     this.sampler=device.createSampler({minFilter:'linear',magFilter:'linear'});
     this.settings=postSettings(kit);
     this.params=device.createBuffer({size:this.settings.values.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  }
+
+  private createTarget(samples:number) {
+    const {kit}=this;
+    this.scene=new kit.RenderTarget(1,1,{type:kit.HalfFloatType,depthBuffer:true,samples});
+    this.scene.depthTexture=new kit.DepthTexture(1,1,kit.FloatType);
   }
 
   private prepareBloom() {
@@ -144,20 +175,20 @@ export class WebGPUPost {
   }
 
   // Specialize lazily. Even entirely disabled, dynamic ray loops slow down
-  // the basic grade/bloom pass on software adapters. Cache at most two variants.
-  private presentation(format:GPUTextureFormat,useLens:boolean) {
+  // the basic grade/bloom pass on software adapters. Cache at most four variants.
+  private presentation(format:GPUTextureFormat,useLens:boolean,fine:boolean) {
     if(this.format!==format) {
       this.format=format;
       this.presentations.length=this.presentationBindings.length=0;
     }
-    const index=Number(useLens);
+    const index=Number(useLens)+2*Number(fine), code=fine?compositeFine:composite;
     if(!this.presentations[index]) {
-      if(this.shaders)this.presentations[index]=this.shaders.render(useLens?'lens':'present',format,composite);
+      if(this.shaders)this.presentations[index]=this.shaders.render(postVariants[index],format,code);
       else {
-        const module=this.compositeModule??=this.device.createShaderModule({code:composite});
+        const module=this.compositeModules[Number(fine)]??=this.device.createShaderModule({code});
         this.presentations[index]=this.device.createRenderPipeline({
           layout:'auto',vertex:{module,entryPoint:'vertex'},
-          fragment:{module,entryPoint:'fragment',targets:[{format}],constants:{useLens:index}},
+          fragment:{module,entryPoint:'fragment',targets:[{format}],constants:{useLens:Number(useLens)}},
         });
       }
     }
@@ -199,7 +230,14 @@ export class WebGPUPost {
     const bloom=scene.userData.softnBloom>0;
     let bytes=w*h*12; // HDR colour plus depth
     if(bloom)for(let i=1;i<=4;i++)bytes+=8*Math.max(1,w>>i)*Math.max(1,h>>i);
-    if(!reserve('gpu-post',bytes))throw new Error('Graphics memory limit');
+    // Four samples add their own colour and three more depths. WebGPU always offers four.
+    const wanted=edgeSamples(scene.userData.softnLens,scene.userData.softnFast===true,4);
+    const samples=reserveSamples(wanted,bytes+w*h*(wanted*12-4),n=>reserve('gpu-post',n));
+    if(!samples && !reserve('gpu-post',bytes))throw new Error('Graphics memory limit');
+    if(this.target.samples!==samples) {
+      this.suspend();
+      this.createTarget(samples);
+    }
     this.active=true;
     this.target.setSize(w,h);
     renderer.setRenderTarget(this.target);
@@ -207,10 +245,10 @@ export class WebGPUPost {
     const read=(t:unknown)=>(renderer.backend as unknown as {get:(item:unknown)=>{texture:GPUTexture}}).get(t).texture;
     const colour=read(this.target.texture),depth=read(this.target.depthTexture);
     if(colour!==this.colour || depth!==this.depth || bloom!==!!this.levels.length)this.resize(colour,depth,bloom);
-    this.settings.update(scene,camera,w,h);
+    this.settings.update(scene,camera,w,h,samples);
     this.device.queue.writeBuffer(this.params,0,this.settings.values);
     const lens=scene.userData.softnLens;
-    const index=this.presentation(surface.format,!!(lens?.aperture || lens?.reflections || lens?.mist));
+    const index=this.presentation(surface.format,!!(lens?.aperture || lens?.reflections || lens?.mist),samples>0);
     const encoder=this.device.createCommandEncoder();
     for(let i=bloom ? 0:4;i<5;i++) {
       const pass=encoder.beginRenderPass({colorAttachments:[{

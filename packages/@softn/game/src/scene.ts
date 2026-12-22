@@ -8,6 +8,9 @@ import { SkinDriver } from './physics-skin';
 import { SceneColorPass } from '../../container/src/scene-color';
 import { validLens, type GameLens } from '../../container/src/lens';
 import { syncLights, type StageLight } from './lighting';
+import { fixedSunBox, ShadowFollower } from './shadows';
+import { Sightline } from './sightline';
+import { plainPicture, skyLook, skyMoves } from './sky';
 import { buildGroveModel } from './grove';
 import { meshGeometry } from './modeling';
 import { animationTime, createAnimation, modelObject, releaseModel, sampleModel, samplePose, solvePose, validateModel, type AnimationSettings } from './model';
@@ -132,6 +135,7 @@ const passes = new WeakMap<THREE.WebGLRenderer, SceneColorPass>();
 const instanceBatches = new WeakMap<THREE.Scene, InstanceBatches>();
 const levels = new WeakMap<THREE.Scene, DetailLevels>();
 const cullers = new WeakMap<THREE.Scene, OcclusionCuller>();
+const followers = new WeakMap<THREE.Scene, ShadowFollower>();
 
 // The detached objects are not scene children or script-visible IDs. Detail
 // and instance lookups can safely use their identities while we build the
@@ -203,6 +207,15 @@ export interface DrawTiming { cull:number; list:number; renderer:number }
  * bridge performs this inside the native renderer, without a pixel transfer. */
 export function renderGameFrame(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera,
   prepareStreamed=true, timing?:DrawTiming) {
+  const shadows=followers.get(scene);
+  if(!shadows?.distance)return drawGameFrame(renderer,scene,camera,prepareStreamed,timing);
+  shadows.begin(camera);
+  try {drawGameFrame(renderer,scene,camera,prepareStreamed,timing);}
+  finally {shadows.end();}
+}
+
+function drawGameFrame(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera,
+  prepareStreamed:boolean, timing?:DrawTiming) {
   const batches=instanceBatches.get(scene), detail=levels.get(scene);
   const culler=cullers.get(scene);
   if(!timing && !batches && !detail && !culler)return draw(renderer,scene,camera);
@@ -270,14 +283,27 @@ export function movementYaw(pose?: GameProject['camera'], eye?: { x: number; z: 
   return Math.atan2(x - (pose?.target[0] ?? 0), z - (pose?.target[2] ?? 0));
 }
 
+/** How much a camera shows from bottom to top on a screen of this shape: degrees, or
+ * world units for an orthographic one. A camera that follows the player shows at least
+ * 45 degrees from side to side, or what a lens that is narrower than that shows on a
+ * 4:3 screen. A fixed camera keeps the picture its author has composed. */
+export function pictureHeight(pose: GameProject['camera'], aspect: number) {
+  const { follow, orthoHeight, fov = 32 } = pose ?? {};
+  if (!follow || !(aspect > 0)) return orthoHeight ?? fov;
+  if (orthoHeight !== undefined) return orthoHeight * Math.max(1, 0.9 / aspect);
+  const half = Math.tan(fov * Math.PI / 360);
+  const needed = Math.min(Math.tan(Math.PI / 8), half * 4 / 3) / aspect;
+  return needed <= half ? fov : Math.max(fov, Math.min(110, Math.atan(needed) * 360 / Math.PI));
+}
+
 export function frameCamera(camera: ReturnType<typeof createGameCamera>, aspect: number, pose?: GameProject['camera']) {
   camera.aspect = aspect;
   if (camera instanceof THREE.OrthographicCamera) {
-    camera.top = (pose?.orthoHeight ?? 10) * 0.5;
+    camera.top = (pose?.orthoHeight ? pictureHeight(pose, aspect) : 10) * 0.5;
     camera.bottom = -camera.top;
     camera.right = camera.top * aspect;
     camera.left = -camera.right;
-  } else camera.fov = pose?.fov ?? 32;
+  } else camera.fov = pictureHeight(pose, aspect);
   camera.up.set(...pose?.up ?? [0,1,0] as const).normalize();
   camera.updateProjectionMatrix();
   if (pose) {
@@ -335,10 +361,8 @@ export class GameScene {
     key.position.set(-6, 10, 5);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
-    key.shadow.bias = -0.00025;
-    key.shadow.normalBias = 0.018;
-    Object.assign(key.shadow.camera, { left: -7, right: 7, bottom: -7, top: 7, near: 0.1, far: 40 });
-    key.shadow.camera.updateProjectionMatrix();
+    fixedSunBox(key);
+    if(!headless)followers.set(this.scene,new ShadowFollower(this.scene,key,this.lights));
     this.rim.position.set(3, 3, -5);
     this.scene.add(key, this.rim, this.sky);
     this.camera = createGameCamera(project.camera);
@@ -364,6 +388,7 @@ export class GameScene {
     this.rim.intensity = 1.1 * (project.fill ?? 1);
     this.sky.intensity = 1.65 * (project.fill ?? 1);
     syncLights(this.scene,this.lights,project);
+    followers.get(this.scene)?.sync(project.shadows?.distance);
     this.scene.fog = project.fog?.density ? new THREE.FogExp2(project.fog.color,project.fog.density) : null;
     if(this.cullPrimitives)this.setPrimitiveCulling(false);
     this.cullPrimitives=undefined;
@@ -374,9 +399,14 @@ export class GameScene {
     this.scene.userData.softnOcclusion = project.occlusion ?? 0;
     this.scene.userData.softnReflectionPlanes = project.reflectionPlanes;
     this.scene.userData.softnGPUCulling = project.gpuCulling!==false;
-    this.scene.userData.softnEnvironment = project.environment;
-    this.scene.background = new THREE.Color(project.background);
-    this.climate.sync(project);
+    const { environment } = project;
+    this.skyShown = !!environment?.background && !!environment.sky;
+    // Behind the drawn sky, for a host that cannot draw one.
+    const background = this.skyShown ? environment!.sky!.horizon : project.background;
+    this.scene.userData.softnEnvironment = environment && plainPicture(environment);
+    this.scene.background = new THREE.Color(background);
+    this.climate.sync(background === project.background ? project : { ...project, background });
+    this.syncSky();
     const next = new Map(project.nodes.map(n => [n.id, n.model && !n.animation
       ? { ...n, animation: createAnimation(n.model) } : n]));
     for (const [id, object] of this.objects) {
@@ -599,6 +629,8 @@ export class GameScene {
     const shadowSize=(light:StageLight,size:number)=>{
       const shadow=light.shadow;
       if(!light.castShadow || shadow.mapSize.width===size)return;
+      // Larger texels need a larger offset, or flat ground shades itself.
+      shadow.normalBias*=shadow.mapSize.width/size;
       shadow.mapSize.set(size,size);
       if(shadow.map){shadow.dispose();shadow.map=null;}
       shadow.needsUpdate=true;
@@ -631,8 +663,19 @@ export class GameScene {
     }
   }
 
+  /** Whether time alone moves what casts shadows. Particles, sky, weather and
+   * shaders change how a scene looks and leave its shadow maps as they are. */
+  get castersMove() {
+    for (const motion of this.motions.values()) if (motion.active) return true;
+    return this.effectNodes.some(base => {
+      const node = this.overrides.get(base.id)?.node ?? base;
+      return !node.hidden && !!node.animation?.playing && !!node.animation.speed;
+    });
+  }
+
   get animated() {
     if (this.climate.active || this.landscape.animated || this.particles.active) return true;
+    if (this.skyShown && skyMoves(this.scene.userData.softnEnvironment?.sky)) return true;
     for (const motion of this.motions.values()) if (motion.active) return true;
     for (const base of this.effectNodes) {
       const node = this.overrides.get(base.id)?.node ?? base;
@@ -745,10 +788,55 @@ export class GameScene {
     }
   }
 
+  private syncSky(seconds=this.effectTime) {
+    const data=this.scene.userData, sky=data.softnEnvironment?.sky;
+    if(!sky)delete data.softnSky;
+    else skyLook(data.softnSky ??= new Float64Array(16),sky,this.sun,this.climate,seconds,this.skyShown);
+  }
+  private skyShown=false;
+
+  /** A lamp under a gizmo must not move with the camera while it is drawn. */
+  holdLight(light?:THREE.Object3D) {
+    const shadows=followers.get(this.scene);
+    if(shadows)shadows.still=light;
+  }
+
+  /** The editor keeps its shadow maps while the view turns. Larger steps of a
+   * following shadow box let it keep them longer. */
+  shadowStride(texels:number) {
+    const shadows=followers.get(this.scene);
+    if(shadows)shadows.stride=texels;
+  }
+
   emit(id:string) { return this.particles.enable(id,true,this.effectTime); }
   setWeather(settings:WeatherSettings | WeatherPreset | null,seconds=0){return this.climate.set(settings,seconds);}
   weatherState(){return this.climate.state();}
   get landscapeStats(){return this.landscape.stats;}
+  protected get groves(){return this.landscape.groves();}
+  protected nodeOf(id:string){return this.definitions.get(id);}
+  /** Draw a still picture of how `project` opens, with a camera set to its `openingCamera`. As in play,
+   * a camera that follows leaves out what hides the player, and in first person the player's own model. */
+  drawOpening({camera:pose,nodes}:GameProject,camera:ReturnType<typeof createGameCamera>,draw:()=>void) {
+    const node=nodes.find(n=>n.role==='player' && !n.hidden),player=node && this.objects.get(node.id);
+    if(!pose?.follow || !player)return draw();
+    if(pose.follow.mode==='first-person') {
+      player.visible=false;
+      try{draw();}
+      finally{player.visible=true;}
+      return;
+    }
+    const sight=new Sightline(node,player,this.objects,id=>this.nodeOf(id)),{near}=camera;
+    try {
+      camera.near=Math.max(near,sight.still(camera,player,[...this.groves]));
+      camera.updateProjectionMatrix();
+      draw();
+    } finally {
+      sight.end();
+      sight.reset();
+      camera.near=near;
+      camera.updateProjectionMatrix();
+    }
+  }
   get animationStats(){return this.animationLOD.stats;}
   get particleCount() { return this.particles.liveCount+this.climate.liveCount; }
   get instanceStats() { return instanceBatches.get(this.scene)?.stats ?? {instances:0, batches:0}; }
@@ -797,6 +885,7 @@ export class GameScene {
     this.effectTime = seconds;
     this.updateMotion(seconds);
     this.climate.update(seconds,this.camera);
+    this.syncSky(seconds);
     if(updateWorld)this.updateWorld(previewCamera);
     if(this.headless)return;
     this.animationLOD.begin(this.camera,seconds);

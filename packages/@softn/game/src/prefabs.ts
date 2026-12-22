@@ -81,6 +81,88 @@ function remap(node:GameNode, ids:Map<string,string>, offset:Vec3, link?:PrefabL
   return copy;
 }
 
+/** Folders in the editor's scene list. The runtime ignores them. */
+export const maxGroupName=80;
+export function validateGroups(nodes:GameNode[]) {
+  if(nodes.some(({group})=>group!==undefined && (typeof group!=='string' || !group.trim() || group.length>maxGroupName)))
+    throw new Error('Name a group with 1 to '+maxGroupName+' characters.');
+}
+
+/** A node without its links to objects that `has` does not know. */
+export function dropLinks(node:GameNode,has:(id:string)=>boolean):GameNode {
+  const next={...node};
+  const lost=(id?:unknown)=>typeof id==='string' && !has(id);
+  const collisions=node.particles?.collisions;
+  if(collisions?.some(c=>c.type==='object' && lost(c.target)))
+    next.particles={...node.particles!,collisions:collisions.filter(c=>c.type!=='object' || !lost(c.target))};
+  if((node.navigation?.type==='agent' || node.navigation?.type==='link') && lost(node.navigation.target))
+    next.navigation={...node.navigation,target:undefined};
+  const pins=node.softBody?.pins;
+  if(pins?.some(pin=>lost(pin.target)))
+    next.softBody={...node.softBody!,pins:pins.map(pin=>lost(pin.target) ? {index:pin.index} : pin)};
+  if(node.ragdoll?.links.some(link=>lost(link.body))) {
+    const links=node.ragdoll.links.filter(link=>!lost(link.body));
+    next.ragdoll=links.length ? {...node.ragdoll,links} : undefined;
+  }
+  const {vehicle,joint}=node.body ?? {};
+  if(vehicle?.wheels.some(w=>lost(w.visual)))
+    next.body={...next.body!,vehicle:{...vehicle,wheels:vehicle.wheels.map(w=>lost(w.visual) ? {...w,visual:undefined} : w)}};
+  if(lost(joint?.target))next.body={...next.body!,joint:undefined};
+  const rules=node.animation?.constraints;
+  if(rules?.some(c=>lost(c.target) || lost(c.pole)))
+    next.animation={...node.animation!,constraints:rules.filter(c=>!lost(c.target)).map(c=>lost(c.pole) ? {...c,pole:undefined} : c)};
+  const items=node.modifiers?.items;
+  if(items?.some(mod=>'reference' in mod && lost(mod.reference?.target) || mod.kind==='array' && (lost(mod.startCap) || lost(mod.endCap))))
+    next.modifiers={...node.modifiers!,items:items.map(mod=>{
+      const copy={...mod};
+      // The matrix of the last known place stays, so the shape does not jump.
+      if('reference' in copy && lost(copy.reference?.target))copy.reference={...copy.reference!,target:undefined};
+      if(copy.kind==='array') {
+        if(lost(copy.startCap))copy.startCap=undefined;
+        if(lost(copy.endCap))copy.endCap=undefined;
+      }
+      return copy;
+    })};
+  return next;
+}
+
+/** Copies of these objects with IDs and names that are free in the project. Links
+ * between them lead to the copies. A link to another object of the same project
+ * stays, except for the parts one object alone can hold: joints, wheels and ragdolls. */
+export function copyNodes(project:GameProject,nodes:GameNode[],offset:Vec3=[0,0,0],sameProject=true):GameNode[] {
+  const taken=new Set(project.nodes.map(n=>n.id)), names=new Set(project.nodes.map(n=>n.name));
+  const known=new Set(sameProject ? taken : []);
+  for(const n of project.graph?.nodes ?? [])if('target' in n && typeof n.target==='string')taken.add(n.target);
+  const copied=new Set(nodes.map(n=>n.id));
+  const ids=new Map([...known].map(id=>[id,id]));
+  for(const {id,kind} of nodes) {
+    let i=1;
+    while(taken.has(kind+i))i++;
+    taken.add(kind+i);
+    ids.set(id,kind+i);
+  }
+  let player=project.nodes.some(n=>n.role==='player');
+  return nodes.map(node=>{
+    const own=dropLinks(node,id=>copied.has(id));
+    const copy=remap({...dropLinks(node,id=>copied.has(id) || known.has(id)),
+      body:own.body,ragdoll:own.ragdoll},ids,offset);
+    copy.name=freeName(copy.name,names);
+    names.add(copy.name);
+    if(copy.role==='player' && player)copy.role='scenery';
+    player ||= copy.role==='player';
+    return copy;
+  });
+}
+
+/** "Maple", then "Maple 2". A copy of "Maple 2" counts on. */
+export function freeName(name:string,names:ReadonlySet<string>) {
+  if(!names.has(name))return name;
+  const base=name.replace(/ \d+$/,'').slice(0,75) || name.slice(0,75);
+  let i=2;
+  while(names.has(base+' '+i))i++;
+  return base+' '+i;
+}
+
 export function createPrefab(name:string,nodes:GameNode[],id='template'):GamePrefab {
   if(!nodes.length) throw new Error('Select objects for the prefab.');
   const ids=new Map(nodes.map(n=>[n.id,n.id]));

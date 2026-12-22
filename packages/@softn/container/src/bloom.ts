@@ -1,6 +1,6 @@
 import type { Camera, Scene, WebGLRenderer } from 'three';
 import { atmosphereShader, atmosphereUniforms } from './atmosphere';
-import { lensScale, lensShader, type GameLens } from './lens';
+import { edgeSamples, lensScale, lensShader, reserveSamples, type GameLens } from './lens';
 
 type Three = typeof import('three');
 
@@ -53,7 +53,7 @@ vec3 soften(sampler2D level) {
 }
 void main() {
   vec4 base = texture2D(image, screen);
-  if (smoothEdges) base.rgb=edgeFilter(screen,base.rgb);
+  if (smoothEdges!=0.) base.rgb=edgeFilter(screen,base.rgb);
   if (focus.z>0.) base.rgb=lensSample(screen,base.rgb);
   vec3 p=positionAt(screen);
   if ((occlusion>0. || sheen.x>0.) && texture2D(depths,screen).r<.999999) {
@@ -100,7 +100,7 @@ export class BloomPass {
       image:map(0),nearGlow:map(1),midGlow:map(2),farGlow:map(3),halo:map(4),amount:{value:0},
       depths:{value:this.levels[0].depthTexture},unproject:{value:new three.Matrix4()},occlusion:{value:0},
       fastEffects:{value:false},grading:{value:new three.Vector4()},focus:{value:new three.Vector3()},
-      vignette:{value:0},useFilm:{value:false},smoothEdges:{value:false},
+      vignette:{value:0},useFilm:{value:false},smoothEdges:{value:0},
     } });
     this.quad = new three.Mesh(new three.PlaneGeometry(2,2),this.reduce);
     this.quad.frustumCulled = false;
@@ -113,7 +113,15 @@ export class BloomPass {
     const scale = lensScale(x,y,lens,scene.userData.softnFast);
     const w = Math.max(1,Math.floor(scale*x)), h = Math.max(1,Math.floor(scale*y));
     // Reserve for RGBA16F, 32-bit depth and the lower-resolution colour levels.
-    if (this.reserve && !this.reserve(w*h*16)) return false;
+    // Every extra sample has its own colour and depth.
+    const wanted = edgeSamples(lens,scene.userData.softnFast===true,renderer.capabilities?.maxSamples ?? 0);
+    const samples = reserveSamples(wanted,w*h*(16+wanted*12),this.reserve);
+    if (!samples && this.reserve && !this.reserve(w*h*16)) return false;
+    const main = this.levels[0];
+    if (main.samples !== samples) {
+      main.dispose();
+      main.samples = samples;
+    }
     const type = renderer.extensions.has('EXT_color_buffer_float') ? this.three.HalfFloatType : this.three.UnsignedByteType;
     for (const [i,level] of this.levels.entries()) {
       level.texture.type = type;
@@ -147,7 +155,7 @@ export class BloomPass {
       u.focus.value.set(lens.focusDistance ?? 10,lens.focusRange ?? .5,(lens.aperture ?? 0)*h/1080);
       u.vignette.value=lens.vignette ?? 0;
       u.useFilm.value=lens.filmic ?? false;
-      u.smoothEdges.value=lens.antialias ?? false;
+      u.smoothEdges.value=samples ? 0 : lens.edges ? -1 : lens.antialias ? 1 : 0;
       this.composite.uniformsNeedUpdate=true;
       renderer.render(this.world,this.camera);
     } finally {

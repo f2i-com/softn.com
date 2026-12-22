@@ -1,6 +1,6 @@
 // Persist only a list of known renderer variants. The browser owns native
 // shader binaries. Descriptors and WGSL always come from the installed worker.
-export const variants=['extract','reduce','present','lens','cloth','visibility'] as const;
+export const variants=['extract','reduce','present','lens','presentFine','lensFine','cloth','visibility'] as const;
 export type ShaderVariant=typeof variants[number];
 
 export interface ShaderPlan {

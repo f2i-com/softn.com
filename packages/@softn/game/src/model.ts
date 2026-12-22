@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Turn } from './turn';
 import { SkinDetail, type SkinLevel } from '../../container/src/skin-detail';
 import { extractSkinChannels, sampleSkinClip, validateSkinChannels, type SkinChannel } from './clip-skin';
 import { solveConstraints, validateConstraints, type JointBind, type PoseConstraint, type PoseOverlay } from './pose';
@@ -85,12 +86,23 @@ export function animationTime(model: ModelAsset, settings: AnimationSettings, se
 // Only the numeric pose packet escapes the sampler. Reuse the interpolation
 // temporaries across bones, including when a crowd shares one authored rig.
 const angles = new THREE.Euler();
-const fromRotation = new THREE.Quaternion();
-const toRotation = new THREE.Quaternion();
+const between = new THREE.Quaternion();
 
 function rotation(v: Vec3, out: THREE.Quaternion) {
   const rad = Math.PI / 180;
   return out.setFromEuler(angles.set(v[0] * rad, v[1] * rad, v[2] * rad));
+}
+
+/** Each key's rotation as it was last worked out, with the angles it came from: an edit in place is seen. */
+const turned = new WeakMap<Vec3, [x: number, y: number, z: number, turn: THREE.Quaternion]>();
+function keyRotation(v: Vec3) {
+  let kept = turned.get(v);
+  if (!kept) turned.set(v, kept = [NaN, NaN, NaN, new THREE.Quaternion()]);
+  if (kept[0] !== v[0] || kept[1] !== v[1] || kept[2] !== v[2]) {
+    rotation(v, kept[3]);
+    kept[0] = v[0]; kept[1] = v[1]; kept[2] = v[2];
+  }
+  return kept[3];
 }
 
 interface PoseRange { bone: number; before?: PoseKey; after?: PoseKey }
@@ -116,9 +128,9 @@ export function samplePose(keys: PoseKey[], time: number): number[][] {
   for (const { bone, before, after } of tracks) {
     const a = (before ?? after)!, b = after ?? a;
     const t = b.time === a.time ? 0 : (time - a.time) / (b.time - a.time);
-    const q = rotation(a.rotation, fromRotation);
-    if (t) q.slerp(rotation(b.rotation, toRotation), t);
-    const sample = [bone, q.x, q.y, q.z, q.w];
+    const from = keyRotation(a.rotation);
+    const q = (t ? between.copy(from).slerp(keyRotation(b.rotation), t) : from) as Turn;
+    const sample = [bone, q._x, q._y, q._z, q._w];
     if (a.translation || b.translation || a.scale || b.scale) {
       for (const channel of ['translation', 'scale'] as const) {
         const fallback = channel === 'scale' ? 1 : 0;

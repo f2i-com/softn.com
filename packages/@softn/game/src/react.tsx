@@ -28,6 +28,8 @@ export function GameCanvas({ project, hooks, ...props }: GameCanvasProps) {
       get use(){return latest.current?.use;},
       contact: (game, contact) => latest.current?.contact?.(game, contact),
       win: game => latest.current?.win?.(game),
+      gamepad: (game, button) => latest.current?.gamepad?.(game, button),
+      device: (game, device) => latest.current?.device?.(game, device),
     });
     void session.ready.catch(error=>console.error(error));
     return () => session.dispose();

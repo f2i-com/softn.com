@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import vm from 'node:vm';
+import * as Three from 'three';
 import { Fog, FogExp2, InstancedMesh, InstancedBufferAttribute } from 'three';
 import { ThreeWorkerHost } from '../src/three-worker-host';
 import { GUEST_THREE_NATIVE_SOURCE } from '../src/guest-three-native';
@@ -180,6 +181,73 @@ describe('ThreeWorkerHost frame delivery', () => {
     expect(draw()).toBe(true);
     expect(host.takeDirtyFrames()).toHaveLength(1);
     expect(transfers).toBe(2);
+  });
+});
+
+describe('ThreeWorkerHost sky and sunlight', () => {
+  const sky = { style: 'clouds', zenith: '#2468c2', horizon: '#c9dff0', cover: 0.5, drift: 1 };
+  const environment = { preset: 'alpine', intensity: 1, rotation: 0, background: true, sky };
+
+  it('checks a drawn sky and keeps the lighting when only the sky is wrong', () => {
+    const { host, entry } = hostWithRenderer();
+    host.frame(1, [['obj', 1, 'Scene', {}]], '');
+    const { userData } = entry.objects.get(1) as { userData: Record<string, unknown> };
+    host.frame(1, [['scene', 1, { sky: environment }], ['skyLook', 1, new Array(16).fill(0.5)]], '');
+    expect(userData.softnEnvironment).toEqual(environment);
+    expect(userData.softnSky).toHaveLength(16);
+    const before = userData.softnSky;
+    host.frame(1, [['skyLook', 1, new Array(16).fill('x')], ['skyLook', 1, [1]], ['skyLook', 99, new Array(16).fill(1)]], '');
+    expect(userData.softnSky).toBe(before);
+    host.frame(1, [['scene', 1, { sky: { ...environment, sky: { ...sky, fragment: 'discard;' } } }]], '');
+    expect(userData.softnEnvironment).toMatchObject({ preset: 'alpine', sky: undefined });
+  });
+
+  it('sends moving clouds without the rest of the scene, and the choice of edges with the lens', () => {
+    const { frames, guest, restore } = guestWithHost();
+    try {
+      const sent = (code: string) => {
+        frames.length = 0;
+        vm.runInContext(code + ';r.render(scene,cam);', guest);
+        return frames.flat().filter(([name]) => name === 'scene' || name === 'skyLook').map(([name]) => name);
+      };
+      expect(sent(`
+        var r = __softnTryNativeWebGLRenderer({ canvas: { __softnNode: 9, width: 8, height: 8, style: {} } });
+        var look = new Float64Array(16);
+        var scene = object3d({ isScene: true, background: null, fog: null, children: [],
+          userData: { softnEnvironment: ${JSON.stringify(environment)}, softnSky: look, softnLens: { edges: 'fine' } } });
+        var cam = object3d({ isPerspectiveCamera:true, fov:50, aspect:1, near:.1, far:100, zoom:1 });
+      `)).toEqual(['scene', 'skyLook']);
+      const [, , spec] = frames.flat().find(([name]) => name === 'scene')! as [string, number, Record<string, unknown>];
+      expect(spec).toMatchObject({ sky: environment, lens: { edges: 'fine' } });
+      expect(sent('')).toEqual([]);
+      expect(sent('look[11] = 2')).toEqual(['skyLook']);
+      expect(sent("scene.userData.softnEnvironment.sky.zenith = '#000000'")).toEqual(['scene']);
+      expect(sent('delete scene.userData.softnEnvironment.sky')).toEqual(['scene']);
+      expect(sent('look[11] = 3')).toEqual([]);
+    } finally { restore(); }
+  });
+
+  it('offsets a WebGPU shadow by the map it really has', () => {
+    const { host, entry } = hostWithRenderer();
+    const gpu = { lights: Three };
+    Object.assign(entry, { gpu });
+    const light = (size: number, normalBias: number) =>
+      host.frame(1, [['obj', 1, 'DirectionalLight', { castShadow: true, shadow: { mapSize: [size, size], normalBias } }]], '');
+    light(2048, 0.02);
+    const { shadow } = entry.objects.get(1) as Three.DirectionalLight;
+    expect(shadow.mapSize.width).toBe(2048);
+    expect(shadow.normalBias).toBe(0.02);
+    // A live WebGPU map keeps its size when quality drops.
+    shadow.map = {} as Three.WebGLRenderTarget;
+    light(512, 0.08);
+    expect(shadow.mapSize.width).toBe(2048);
+    expect(shadow.normalBias).toBeCloseTo(0.02, 10);
+    // On WebGL the map follows, and so does the offset.
+    Object.assign(entry, { gpu: undefined });
+    shadow.map = null;
+    light(512, 0.08);
+    expect(shadow.mapSize.width).toBe(512);
+    expect(shadow.normalBias).toBe(0.08);
   });
 });
 

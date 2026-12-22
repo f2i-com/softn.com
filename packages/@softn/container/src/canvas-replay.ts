@@ -13,12 +13,18 @@ export type DrawingContext = CanvasRenderingContext2D | OffscreenCanvasRendering
 
 /**
  * Run an app's drawing commands on a context. `imageFor` finds the picture a `drawImage`
- * names, by the caller's own rule, or null for one that is not drawn.
+ * names, by the caller's own rule, or null for one that is not drawn; `fontFor` says a font
+ * by the names the caller has the app's own fonts under.
  */
-export function replayCanvasCommands(ctx: DrawingContext, cmds: readonly Canvas2DCmd[], imageFor: (ref: string) => CanvasImageSource | null): void {
+export function replayCanvasCommands(
+  ctx: DrawingContext,
+  cmds: readonly Canvas2DCmd[],
+  imageFor: (ref: string) => CanvasImageSource | null,
+  fontFor?: (font: string) => string
+): void {
   for (const cmd of cmds) {
     try {
-      replayOne(ctx, cmd, imageFor);
+      replayOne(ctx, cmd, imageFor, fontFor);
     } catch {
       // A command a browser throws for (a picture that is broken, a negative radius) threw at
       // the app's call there; here, a thread later, it draws nothing, and the rest is drawn.
@@ -26,22 +32,33 @@ export function replayCanvasCommands(ctx: DrawingContext, cmds: readonly Canvas2
   }
 }
 
-function replayOne(ctx: DrawingContext, cmd: Canvas2DCmd, imageFor: (ref: string) => CanvasImageSource | null): void {
+function replayOne(ctx: DrawingContext, cmd: Canvas2DCmd, imageFor: (ref: string) => CanvasImageSource | null, fontFor?: (font: string) => string): void {
   {
     switch (cmd[0]) {
       case 'prop':
         // A drawing property of the context, by name (host-policy.ts): not any name, and
         // not a filter that names an address.
-        if (canvasPropertyAllowed(cmd[1], cmd[2])) (ctx as unknown as Record<string, unknown>)[cmd[1]] = cmd[2];
+        if (canvasPropertyAllowed(cmd[1], cmd[2])) (ctx as unknown as Record<string, unknown>)[cmd[1]] = cmd[1] === 'font' && fontFor ? fontFor(String(cmd[2])) : cmd[2];
         break;
       case 'grad': {
         const prop = cmd[1];
         if (prop !== 'fillStyle' && prop !== 'strokeStyle') break;
+        if (cmd[2] === 'pattern') {
+          const [ref, repetition, moved] = cmd[3];
+          const source = imageFor(ref);
+          const pattern = source && ctx.createPattern(source, repetition);
+          if (pattern && moved) pattern.setTransform({ a: moved[0], b: moved[1], c: moved[2], d: moved[3], e: moved[4], f: moved[5] });
+          // A picture not there yet paints nothing: not the colour of what was drawn before it.
+          ctx[prop] = pattern ?? 'transparent';
+          break;
+        }
         const a = cmd[3];
         const g =
           cmd[2] === 'radial'
             ? ctx.createRadialGradient(a[0], a[1], a[2], a[3], a[4], a[5])
-            : ctx.createLinearGradient(a[0], a[1], a[2], a[3]);
+            : cmd[2] === 'conic'
+              ? ctx.createConicGradient(a[0], a[1], a[2])
+              : ctx.createLinearGradient(a[0], a[1], a[2], a[3]);
         for (const [off, col] of cmd[4]) {
           try {
             g.addColorStop(off, col);
@@ -75,6 +92,9 @@ function replayOne(ctx: DrawingContext, cmd: Canvas2DCmd, imageFor: (ref: string
         break;
       case 'arc':
         ctx.arc(cmd[1], cmd[2], cmd[3], cmd[4], cmd[5], cmd[6]);
+        break;
+      case 'arcTo':
+        ctx.arcTo(cmd[1], cmd[2], cmd[3], cmd[4], cmd[5]);
         break;
       case 'ellipse':
         ctx.ellipse(cmd[1], cmd[2], cmd[3], cmd[4], cmd[5], cmd[6], cmd[7], cmd[8]);

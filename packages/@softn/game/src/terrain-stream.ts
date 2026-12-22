@@ -271,6 +271,11 @@ export class TerrainStream {
     }
   }
 
+  /** The trees of each tile, for a camera that looks past them. */
+  *groves() {
+    for(const {trees} of this.tiles)if(trees?.visible)yield {mesh:trees,size:this.settings!.size};
+  }
+
   get animated() {
     return !!this.settings?.wind && !!(this.grass || this.trees);
   }

@@ -1,6 +1,7 @@
 import type { BufferGeometry, Camera, Scene, WebGLRenderer } from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
 import { StudioSky } from './studio-sky';
+import { drawnSky, skyAngle, SkyDome } from './sky-dome';
 import { WebGPUMaterials } from './webgpu-materials';
 import { WebGPUPreparation } from './webgpu-preparation';
 import { WebGPUUploads } from './webgpu-uploads';
@@ -62,6 +63,7 @@ export class StudioGPU {
   get visibility(){return this.culling.stats;}
   private readonly physics:WebGPUPhysics;
   private readonly sky:StudioSky;
+  private dome?:SkyDome;
   private post?:WebGPUPost;
   private stopped=false;
   private failed=false;
@@ -118,18 +120,19 @@ export class StudioGPU {
     try {
       const issue=this.physics.begin(scene,reserve);
       if(issue)return issue;
-      const sky=this.sky.prepare(scene);
+      const sky=this.sky.prepare(scene), drawn=!!drawnSky(scene);
       if(sky) {
         const env=scene.userData.softnEnvironment;
         scene.environment=sky;
         scene.environmentIntensity=env.intensity;
-        scene.environmentRotation.y=env.rotation*Math.PI/180;
-        if(env.background){
+        scene.environmentRotation.y=skyAngle(scene);
+        if(env.background && !drawn){
           scene.background=sky;
           scene.backgroundIntensity=env.intensity;
           scene.backgroundRotation.y=scene.environmentRotation.y;
         }
       }
+      if(drawn)(this.dome??=new SkyDome(this.kit,true)).begin(scene,camera);
       this.views.capture(this.renderer,scene,camera);
       this.culling.begin(scene,camera,reserve,walls);
       const composite=lens || scene.userData.softnBloom || scene.userData.softnOcclusion;
@@ -142,6 +145,7 @@ export class StudioGPU {
       }
       this.preparation.schedule(scene,camera,composite ? this.post?.target : undefined);
     } finally {
+      this.dome?.end();
       this.culling.end();
       this.physics.end();
       this.materials.end();
@@ -169,6 +173,7 @@ export class StudioGPU {
       this.views.dispose();
       this.physics.dispose();
       this.sky.dispose();
+      this.dome?.dispose();
       this.materials.dispose();
       this.renderer.dispose();
     } finally {

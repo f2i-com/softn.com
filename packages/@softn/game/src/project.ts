@@ -2,6 +2,7 @@ import { validateLandscape, type LandscapeSettings } from './terrain-stream';
 import { validateGameBackend, type GameBackend } from './backend';
 export * from './backend';
 import { validateWeather, type WeatherSettings } from './weather';
+import { validateSun, type ShadowSettings, type SunDirection } from './shadows';
 import { validAnimationRates, type AnimationRates } from './animation-lod';
 import { validateLevels, type LevelLink } from './levels';
 import { validateMesh } from './modeling';
@@ -9,9 +10,9 @@ import {checkedCorners} from './mesh-preparation';
 import {encodeCell} from './cell-json';
 import { bakeNavigationMesh,validateNavigation,type NavigationRole,type NavigationSettings } from './navigation-mesh';
 import { validLens, type GameLens } from '../../container/src/lens';
-export { validLens, type GameLens } from '../../container/src/lens';
+export { lensScale, validLens, type GameLens } from '../../container/src/lens';
 import { maxReflectionPlanes } from '../../container/src/planar-reflection';
-import { validateLibrary, type GamePrefab, type PrefabLink } from './prefabs';
+import { validateGroups, validateLibrary, type GamePrefab, type PrefabLink } from './prefabs';
 import { maxParticlesPerScene, validateParticleLinks, validateParticles, type ParticleSettings } from './particles';
 import { cellPath, splitWorld, validateWorld, type StreamingSettings, type WorldCell } from './streaming';
 export type { StreamingSettings, WorldCell, StreamingStats, WorldLoader } from './streaming';
@@ -25,6 +26,10 @@ import { validateRagdolls, type RagdollBinding } from './physics-skin';
 import { validateSoftBodies, type SoftBodySettings } from './physics-soft';
 import { rigJoints, validateRig, type Rig } from './rig';
 import { validateGraph, type GameGraph } from './graph';
+import { validateFollow, type CameraFollow } from './follow';
+import { validateHud, type GameHud } from './hud';
+import { validateControls, type GameControls } from './controls';
+import { validateSounds, type NodeSound, type ProjectMusic } from './sound';
 import { validateModel, type ModelAsset, type AnimationSettings } from './model';
 import { shaderTextureBytes, validateShader, type SurfaceShader } from './shader';
 
@@ -52,8 +57,11 @@ export interface GameNode {
   rotation: Vec3;
   scale: Vec3;
   role: Role;
-  /** Complete an objective once, by walking within range and using the object. */
-  interaction?: { radius:number; objective:string; message:string; requires?:string };
+  /** Complete an objective by walking within range and using the object. It works
+   * once, or each time with `again`. */
+  interaction?: { radius:number; objective:string; message:string; requires?:string; again?:boolean };
+  /** Plays when the game starts, or when the player collects, touches or uses the object. */
+  sound?: NodeSound;
   navigation?:NavigationRole;
   roughness: number;
   metalness: number;
@@ -77,6 +85,8 @@ export interface GameNode {
   shader?: SurfaceShader;
   particles?: ParticleSettings;
   prefab?: PrefabLink;
+  /** The folder in the editor's scene list. Nothing else reads it. */
+  group?: string;
 }
 
 export interface SceneLight {
@@ -104,6 +114,8 @@ export interface CameraPose {
   fov?: number;
   /** If set, use parallel projection with this vertical span in world units. */
   orthoHeight?: number;
+  /** Keep the camera on the player during play. The pose above is then unused. */
+  follow?: CameraFollow;
 }
 
 export interface GameProject {
@@ -113,6 +125,11 @@ export interface GameProject {
   name: string;
   background: string;
   sun: number;
+  /** Omit to keep the light above and to the left of the default camera. Weather has its own. */
+  sunDirection?: SunDirection;
+  sunColor?: string;
+  /** Keep directional shadows around the camera. Omit for a fixed box, 14 units wide, at the origin. */
+  shadows?: ShadowSettings;
   fill?: number;
   lights?: SceneLight[];
   fog?: { color: string; density: number };
@@ -168,6 +185,12 @@ export interface GameProject {
   language?: 'js' | 'ts';
   /** Short local audio clips as base64 data URLs, keyed by stable ID. */
   sounds?: Record<string, string>;
+  /** Repeats for as long as the level is open. */
+  music?: ProjectMusic;
+  /** Text, bars and buttons over the picture, with a title, win and lose screen. */
+  hud?: GameHud;
+  /** Looking around and the touch stick. */
+  controls?: GameControls;
   /** Optional ZIPP container API and XDB SQLite seed, kept outside the frontend scene. */
   backend?: GameBackend;
 }
@@ -268,6 +291,7 @@ export function validateProject(value: unknown): GameProject {
   if(p.levels!==undefined) validateLevels(p.levels);
   if(p.landscape!==undefined) validateLandscape(p.landscape);
   if(p.weather!==undefined) validateWeather(p.weather);
+  validateSun(p);
   if((p.animationLOD!==undefined && typeof p.animationLOD!=='boolean') ||
      (p.animationRates!==undefined && !validAnimationRates(p.animationRates))) throw new Error('Check the animation detail settings.');
   if (p.physics !== undefined) validatePhysics(p.physics);
@@ -312,6 +336,7 @@ export function validateProject(value: unknown): GameProject {
       p.camera.position.every((n, i) => n === p.camera!.target[i]))) {
     throw new Error('Choose a camera position and a distinct target.');
   }
+  if (p.camera) validateFollow(p.camera);
   let corners = 0;
   let players = 0;
   let modelBytes = 0;
@@ -333,7 +358,7 @@ export function validateProject(value: unknown): GameProject {
       const action=node.interaction;
       const objective=(id:string)=>text(id) && /^[a-zA-Z][\w-]*$/.test(id);
       if (!action || node.role!=='scenery' || !numberIn(action.radius,0.01,50) ||
-          !objective(action.objective) || !text(action.message) ||
+          !objective(action.objective) || !text(action.message) || (action.again!==undefined && typeof action.again!=='boolean') ||
           (action.requires!==undefined && (!objective(action.requires) || action.requires===action.objective)))
         throw new Error('Use a scenery object, a positive interaction radius, an objective ID and a short message.');
     }
@@ -373,6 +398,9 @@ export function validateProject(value: unknown): GameProject {
     }
     if (corners > 100000) throw new Error('Too many mesh corners in this scene (100,000 maximum).');
   }
+  validateSounds(p);
+  if (p.hud !== undefined) validateHud(p.hud);
+  if (p.controls !== undefined) validateControls(p.controls);
   validateWorld(p);
   validateParticleLinks(p.nodes);
   validateNavigation(p);
@@ -380,6 +408,7 @@ export function validateProject(value: unknown): GameProject {
   validateSoftBodies(p.nodes);
   validateRagdolls(p.nodes);
   validateLibrary(p);
+  validateGroups(p.nodes);
   validateMotion(p.motion,p.nodes);
   if (p.motionLayers !== undefined) {
     const layers = p.motionLayers;

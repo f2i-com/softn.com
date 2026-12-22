@@ -53,14 +53,18 @@ function makeLight(def: SceneLight): StageLight {
     def.type === 'point' ? new THREE.PointLight() : new THREE.DirectionalLight();
   light.userData.lightType = def.type;
   light.shadow.mapSize.set(1024,1024);
-  light.shadow.bias = -0.00035;
-  light.shadow.normalBias = 0.016;
-  const camera = light.shadow.camera;
+  fixedLampBox(light);
+  return light;
+}
+
+export function fixedLampBox(light: StageLight) {
+  const { shadow } = light, camera = shadow.camera;
+  shadow.bias = -0.00035;
+  shadow.normalBias = 0.016*1024/shadow.mapSize.width;
   if (light instanceof THREE.DirectionalLight) {
     Object.assign(camera,{ left:-10,right:10,bottom:-10,top:10 });
   }
   camera.near = 0.05;
   camera.far = 500;
   camera.updateProjectionMatrix();
-  return light;
 }

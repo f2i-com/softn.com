@@ -94,6 +94,9 @@ export function gameStateHash(state:GameObservation) {
   return gameDigest(simulation);
 }
 
+/** No command can change the end of this run. After a loss Logic may still start the next one. */
+const isOver=(game:Game)=>game.terminal && !game.goesOn;
+
 function gameSnapshot(game:Game,status:GameStatus,runId:number,replayable:boolean):GameObservation {
   const player=game.player;
   const nearby:(GameTarget & {distance:number;role:'npc'|'solid'|'pickup'})[]=[];
@@ -103,7 +106,7 @@ function gameSnapshot(game:Game,status:GameStatus,runId:number,replayable:boolea
     nearby.push({...t,role,distance:Math.hypot(x-player.position.x,y-player.position.y,z-player.position.z)});
   }
   const prepared=status!=='preparing' && status!=='failed' && status!=='disposed';
-  const terminal=prepared ? game.terminal : game.won;
+  const terminal=prepared ? isOver(game) : game.won;
   const active=status!=='paused' && status!=='loading' && !terminal;
   if(prepared) {
     for(const t of game.interactions())add({...t,available:t.available && active},'npc');
@@ -242,7 +245,7 @@ export function createGameSession(project:GameProject, hooks:GameHooks|(()=>Game
     if(advancing)throw sessionFault('BUSY');
     const game=driver.game;
     if(!manual || status()!=='ready' || !interaction && game.paused)throw sessionFault('NOT_READY');
-    if(game.terminal)throw sessionFault('NOT_AVAILABLE');
+    if(isOver(game))throw sessionFault('NOT_AVAILABLE');
     return game;
   }
   function record(input:ReplayInput,state:GameObservation) {
@@ -260,21 +263,27 @@ export function createGameSession(project:GameProject, hooks:GameHooks|(()=>Game
   }
   async function advance(ticks:number,inputs:readonly GameInput[]=[],signal?:AbortSignal):Promise<GameBatch> {
     validateGameBatch(ticks,inputs);
-    const game=admit(),run=game.runId,start=game.acceptedTicks;
+    const game=admit(),start=game.acceptedTicks;
+    let run=game.runId;
     const held=[...inputs];
     advancing=true;
     interrupted=false;
     try {
       if(!signal?.aborted) {
+        // Asked for between two commands, by a start rule for example. It belongs to this one.
+        if(game.restartAsked()) {
+          await finishBatch(game,run);
+          run=game.runId;
+        }
         for(const input of held)game.setKey(gameInputKeys[input],true);
         if(held.includes('jump'))game.jump();
       }
       for(let n=0;n<ticks;n++) {
-        if(signal?.aborted || interrupted || game.paused || status()!=='advancing' || game.runId!==run || game.terminal)break;
+        if(signal?.aborted || interrupted || game.paused || status()!=='advancing' || game.runId!==run || isOver(game))break;
         if(!game.stepFixed())break;
         if(n===0 && held.includes('jump'))game.setKey(' ',false);
         options.onTick?.(observe());
-        if(game.disposed || game.loadingLevel || game.terminal || game.runId!==run)break;
+        if(game.disposed || game.loadingLevel || isOver(game) || game.runId!==run)break;
         if((n+1)%30===0 && n+1<ticks)await yieldGameTurn();
       }
       await finishBatch(game,run);
@@ -300,6 +309,7 @@ export function createGameSession(project:GameProject, hooks:GameHooks|(()=>Game
     try {
       advancing=true;
       if(game.interact(args.target)) {
+        game.restartAsked();
         await finishBatch(game,run);
         advancing=false;
         const state=observe();

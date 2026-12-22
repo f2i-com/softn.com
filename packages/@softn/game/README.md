@@ -43,7 +43,7 @@ The two manual modes run the same `Game` and hooks. Supply `{mode: 'rendered', c
 * Await `ready` for the initial script, physics and required scenery. An advance accepts 1–600 integer ticks at 60 Hz. Movement is camera-relative with `forward`, `backward`, `left` and `right`. `jump` fires once per command. The coordinate system is right-handed, Y up, in project units. Player rotation is XYZ Euler angles in radians.
 * Read `ticksApplied`, `cancelled` and `state` after every command. A transition, terminal pickup or restart can stop a batch early. Level travel delegates to the existing `LevelSession`. The old run stops at `loading` and the host mounts the next level. Observe its new run before issuing commands.
 * Use `session.pause()`, `session.resume()` or pass an `AbortSignal` as the third argument to `advance`. A batch yields every 30 ticks, releases input on every exit and runs no animation frames. A fresh `reset(seed)` constructs a new game. Pass a hook factory instead of an object to recreate script closures at reset. In Studio export `createHooks()` from the game script to supply the same factory.
-* Add `interaction: {radius: 1.5, objective: 'meet_sinder', message: 'Welcome!'}` to a scenery node. An optional `requires` names a prerequisite objective. Normal play uses **E** and the same availability check as `game.interact(targetId)`. For custom controllers implement `interactions(game)`, `use(game, targetId)` and `publicState(game)` to expose visible targets and a small, public JSON summary. Keep these reads pure. See the [Skybound controller](../../../examples/game-studio/skybound/src/game.ts).
+* Add `interaction: {radius: 1.5, objective: 'meet_sinder', message: 'Welcome!'}` to a scenery node. An optional `requires` names a prerequisite objective, and `again: true` lets it be used more than once. Normal play uses **E** and the same availability check as `game.interact(targetId)`. For custom controllers implement `interactions(game)`, `use(game, targetId)` and `publicState(game)` to expose visible targets and a small, public JSON summary. Keep these reads pure. See the [Skybound controller](../../../examples/game-studio/skybound/src/game.ts).
 * Games without a player object can implement `commands(game)` to return a list of orders such as `[{id:'ship',available:true}]`. They appear in `nearby` with `role:'command'` and omit position and distance. Only an explicit `game.interact` target can invoke `use(game, targetId)`. Return `true` from `terminal(game)` when a custom objective should end a manual run. See [Deep Shift](../../../examples/game-studio/deep-shift/src/agent.js).
 * Use `game.random()`, `game.after(seconds, callback)` and `game.temporary` for seeded choices, simulated timers and disposable data. A session's recording contains up to 1,024 commands and their SHA-256 public state hashes. It excludes run IDs and wall time from comparison. Supply a verified `projectDigest` and `runtimeBuild` for a packaged script. Set `replayable: false` for uncontrolled inputs, external time or remote data. Script analysis is advisory. Manual replay verifies the project, build and each command's resulting tick and hash. Use `onTick` for per-tick differential testing.
 
@@ -51,7 +51,7 @@ The two manual modes run the same `Game` and hooks. Supply `{mode: 'rendered', c
 
 Open **Project menu → Browse examples** or press **Ctrl+K** (**⌘K** on Mac) from the scene. Search by name or feature. Try `cloth` for a soft body or `XDB` for a game that saves scores. Opening an example replaces the current scene. **Undo** restores your previous project.
 
-Use **Search objects** to find an object by name, ID, type or role. Press **Enter** to select the first match and use **Jump to section** in the Inspector to go straight to its settings. On a phone, **Scene tree** and **Inspector** toggle the side panels. Tap the exposed viewport to close a panel.
+Use **Search objects** to find an object by name, ID, type or role. Press **Enter** to select the first match and use **Jump to section** in the Inspector to go straight to its settings. On a phone, the buttons at either end of the tabs open the scene list and the Inspector. Tap the exposed viewport to close a panel.
 
 Press **?** in the scene for shortcuts. **Ctrl+Enter** starts or stops play. In the **Backend** tab, press the same shortcut while editing a request body to send the test request.
 
@@ -92,6 +92,26 @@ For a checkpoint before travel, return `{ status: 200, headers: { 'X-SoftN-Flush
 
 ## Play local sounds
 
+### Without a script
+
+Choose **Scene settings → Sounds → Import sounds**. WAV, MP3, Ogg, M4A and WebM files are recognised by their content. The bar shows how much of the 2 MiB is used. Play a clip with its button, or type over its name to rename it. A new name follows into the music, the objects and Logic, but not into your script. Removing a clip that is in use first lists where.
+
+* **Music** repeats at its own volume for as long as the level is open. It goes on through a restart.
+* Select an object and choose **Sound → Clip**. It plays when the game starts, or when the player collects, touches or uses the object. A sound that plays from the start can repeat. **Fades with distance** makes it silent at a distance from the player.
+* In Logic, **Play sound** plays a clip once.
+
+```ts
+project.music = { clip: 'evening', volume: 0.5 }
+lamp.sound = { clip: 'hum', on: 'start', loop: true, volume: 0.8, range: 12 }
+coin.sound = { clip: 'ding', on: 'pickup', volume: 1 }
+```
+
+`on` is `start`, `pickup`, `touch` or `interact`. `range` is 0.5 to 1000 scene units, and the volume falls with the square of the distance. A scene can have 16 repeating sounds. A clip that is missing plays nothing. An object with a sound stays loaded in a streamed world. Sound never changes the simulation, so a replay without it gives the same result.
+
+In your own page, pass `audio` in the hooks of `mountGame`: an object with `play(source, { volume, loop })` that resolves to `{ handle }`, `stop(handle)` and optional `setGain(handle, volume)`, `pause(handle)` and `resume(handle)`. A game without it is silent. Music and repeating sounds hold still in a pause and go on after it. Without `pause` and `resume` they run on silently.
+
+### From a script
+
 Store short clips in `project.sounds`, a map of up to 64 stable IDs to base64 audio data URLs (WAV, MPEG, Ogg, MP4 or WebM, 2 MiB total encoded text). Start each ID with a letter, then use letters, digits, underscores or hyphens up to 64 characters. Check format support on your target browser. The clips travel with the editable JSON, Play and linked exports. In a ZIPP hook:
 
 ```js
@@ -101,7 +121,7 @@ audio.play(game.project.sounds.harbour, { loop: true, volume: 0.4 }).then(({ han
 })
 ```
 
-Use `setGain(handle, value)` for one active sound and `setVolume(value)` for the master. Each clamps to 0–1. Older players can omit `setGain`. Blocked loops wait for the first key or pointer gesture. Call `audio.stop(handle)` to silence a loop without waiting for page teardown.
+Use `setGain(handle, value)` for one active sound and `setVolume(value)` for the master. Each clamps to 0–1. Older players can omit `setGain`. Blocked loops wait for the first key or pointer gesture. Call `audio.stop(handle)` to silence a loop without waiting for page teardown. `audio.pause?.(handle)` holds a sound where it is and `audio.resume?.(handle)` goes on from there.
 
 ## Play two linked levels
 
@@ -109,7 +129,7 @@ Choose **Project menu → Load Wildlight Trail → Play**. Hold W or ↑ down th
 
 ### Build a game from Studio exports
 
-1. Create the destination scene with its own player, spawn, camera and script. Use **Save project** to keep its editable source and **Export** to get its `.softn` file.
+1. Create the destination scene with its own player, spawn, camera and script. Use **Save project** to keep its editable source and **Share → Download .softn** to get the playable one.
 2. Open the starting project. Under **Scene settings → Linked levels**, enter a unique lowercase ID such as `ridge`. Choose **Embed .softn** and select the destination file. Save and export the starting project. Both files now include the destination. Replacing the original export on disk won't update the embedded copy. Remove it and add the new file under the same ID.
 3. In Play, use **Levels** to switch scenes. Turn off **Show Levels menu** to control access entirely from scripts. Reserve `home` for the starting scene. Every scene can reach any ID in the starting project's list. Links inside child files are ignored.
 
@@ -208,16 +228,35 @@ node examples/game-studio/pack.mjs --reexport
 
 ## Build a level
 
-1. Open the menu beside the project name and choose **New scene**, or keep the starter. Add a model or a primitive from **Assets**. Click an object in the viewport or its name in the scene tree.
-2. Drag to orbit, right-drag to pan and scroll to zoom. Q selects, W moves, E rotates, R scales and F frames the selection. Drag the colored handles or enter numbers in **Transform**. The magnet snaps to 0.25 units, 15° and 0.1 scale increments.
+1. Open the menu beside the project name and choose **New scene**, or keep the open one. **Collect**, **Platformer** and **Explore** are small finished games to change. **Empty** has light and shadows and nothing else. Add a model or a primitive from **Assets**. Click an object in the viewport or its name in the scene tree.
+2. Drag to orbit, right-drag to pan and scroll to zoom. Q selects, W moves, E rotates, R scales and F frames the selection. Drag the colored handles or enter numbers in **Transform**. The magnet snaps moves and turns to the steps in the menu beside it, and scale to 0.1. The axes button turns the handles with the object.
 3. Select **Primitives → Cube → Edit mesh**. The editor isolates the cube. Click a face, set **Amount** to 0.2, choose **Inset**, then **Extrude**. Choose a vertex in the dropdown to adjust its local coordinates. Select **Done** to return to the scene. Use **OBJ** to download the local mesh. **Import 3D** centers OBJ geometry and fits its longest dimension to one unit.
-4. In **Gameplay**, make one object the **Player**. Set coins or other items to **Pickup** and obstacles to **Solid**. Picking another player changes the previous one to scenery. The eye icon also hides an object from play.
-5. In **Scene settings**, adjust the background, sunlight, speed and movement radius. In the camera menu above the viewport, choose **Use view for play** to save your current angle and zoom. **Reset game camera** restores automatic framing.
+4. In **Gameplay**, make one object the **Player**. Set coins or other items to **Pickup** and obstacles to **Solid**. Without physics a Solid blocks the player from the side. A player who begins on top of one can walk over it, off it and onto others no higher than the feet. Picking another player changes the previous one to scenery. The eye icon also hides an object from play.
+5. In **Scene settings**, adjust the background, sunlight, speed and movement radius. With nothing selected, the view shows that radius as a circle, the area the player cannot leave. Drag its knob to change it. In the camera menu above the viewport, choose **Use view for play** to save your current angle and zoom. **Reset game camera** restores automatic framing.
 6. Open **Script** for JavaScript or TypeScript and press **Play** to run the changes. Ctrl+D duplicates a selection, Delete removes it and Ctrl+Z / Ctrl+Y undo and redo.
 
-The standalone editor keeps one working copy in this browser's local storage. **Save project** (Ctrl+S) downloads an editable `.game.json`. **Export** produces a playable `.softn` archive. SoftN Web's **Open file** and drop zone accept either. Use the exported archive for other SoftN players. Game Studio's **Open project** accepts both formats. It restores game data, models, linked levels, gameplay hooks and the standard backend. New exports also keep modifier stacks, rig data and prefab definitions in `studio-edit.json`. Keep the original source for older exports that only contain evaluated geometry. Use Studio to preserve any custom HTML, SDK, additional files or a different server layout.
+The standalone editor keeps one working copy in this browser's local storage. **Save project** (Ctrl+S) downloads an editable `.game.json`. **Share → Download .softn** produces a playable archive. SoftN Web's **Open file** and drop zone accept either. Use the exported archive for other SoftN players. Game Studio's **Open project** accepts both formats. It restores game data, models, linked levels, gameplay hooks and the standard backend. New exports also keep modifier stacks, rig data and prefab definitions in `studio-edit.json`. Keep the original source for older exports that only contain evaluated geometry. Use Studio to preserve any custom HTML, SDK, additional files or a different server layout.
 
 With the editor open in two tabs, the first tab to save keeps the browser copy. The other tab stops saving and offers **Load the other version** or **Save this version** as a file. If this release cannot open the browser copy, the editor sets it aside unchanged and offers **Download it** until you remove it.
+
+### Place and arrange objects
+
+- Click an asset to put it on whatever is in the middle of the view, beside what already stands there. Drag it to put it under the pointer: on the ground, on top of an object or against a wall. On a touch screen, tap the asset and then the place.
+- **End** drops the selection onto the surface below it, or lifts it out of the floor.
+- Select several objects with **Ctrl** or **Shift** in the scene list or the view, with a **Shift**-drag over empty space in the view, or with **Ctrl+A**. Moving, turning, scaling, copying and deleting then apply to all of them, and one **Undo** takes all of it back. The Inspector lines them up or spaces them evenly.
+- **Ctrl+C**, **Ctrl+X** and **Ctrl+V** also work between two projects. A copy keeps its links to objects copied with it. In another project, links to anything else are removed.
+- Arrow keys move the selection by one step as seen on the screen. **Page Up** and **Page Down** move it up and down.
+- **Ctrl+G** puts the selection in a folder of the scene list and **Ctrl+Shift+G** takes it out. A folder is only for the editor. It is saved as `group` on each object, with 1 to 80 characters, and the runtime ignores it.
+
+The snap steps and the choice of axes belong to this browser and are not saved in the project.
+
+### Check a game before playing
+
+A warning sign beside **Play** appears when nobody can be steered, when a pickup lies outside the play area, or when the game camera sees none of your objects. It says what is wrong and offers a fix. **Play** works all the same, and the warnings are repeated in its console.
+
+### Share a game
+
+**Share** has four ways out of the editor. **Publish to SoftN** opens the publish page in a new tab with the game, its name and a 1280 × 800 picture from the game camera filled in. Nothing is public until you publish there. **Download .softn** saves the playable file. **Continue in Agent** and **Continue in Builder** open a separate copy, and **Play in Runtime** runs the finished game.
 
 ### Light a scene and frame a shot
 
@@ -243,13 +282,27 @@ Save a viewport using **Camera view → Use view for play**, then change **Scene
 
 Bloom spreads highlights over four scales in linear colour. It uses a half-float buffer where available, with an 8-bit fallback. The main image with bloom is capped at 2,097,152 pixels and the renderer skips bloom if the worker cannot reserve space. Leave `bloom` at zero for the lowest cost. Scene lights, shadows and fog apply to standard materials and newly compiled supported material nodes. Older saved GLSL retains its source. To regenerate a saved graph, open **Edit material nodes** and choose **Apply material**. For your own ShaderMaterial program, enable **Scene lights and fog uniforms** (`sceneLights: true`) and use the matching Three shader chunks.
 
+#### Aim the sun and shade a larger world
+
+Under **Scene settings → Environment**, **Sun height °** and **Sun direction °** set where the sun stands. The direction turns from +Z towards +X. **Sun colour** sets its light. While a scene has weather, the weather sets all three.
+
+Sun shadows cover the 14 units around the centre of the scene until you choose **Shadows follow the view**. They then travel with the game camera. **Shadow distance** is how far from the camera they reach, from 5 to 150 units. The shadow map keeps its size, so a shorter distance gives sharper shadows. The covered area moves in whole shadow pixels, which keeps the edges still while the camera moves. Performance quality has a smaller map and covers half the distance. A new scene starts with a distance of 40.
+
+```ts
+project.sunDirection = { elevation: 30, azimuth: -60 }
+project.sunColor = '#ffd9a0'
+project.shadows = { distance: 60 }
+```
+
+A script may still move `game.sun`. Its shadows and the sun in a drawn sky follow. Leave these fields out to keep the light and shadows a project already has.
+
 ### Lens and colour
 
 Under **Scene settings → Lens and colour**, choose **Cinema** for a filmic highlight curve or **Miniature** for a shallow depth of field. **Set focus** takes a single reading from an object's position relative to the game camera. **Focus distance** is measured along its view axis. **Sharp range ±** controls how far either side stays sharp. Use **Reset lens** to bypass the lens and grading pass.
 
 ```ts
 project.lens = {
-  filmic: true, exposure: -0.5, antialias: true,
+  filmic: true, exposure: -0.5, edges: 'fast',
   warmth: 0.1, contrast: 1.05, saturation: 1.1, vignette: 0.2,
   aperture: 12, focusDistance: 14, focusRange: 0.7
 }
@@ -259,7 +312,17 @@ game.focusOn('Tug')
 
 `game.setLens({ exposure: 0.5 })` changes the running scene. Pass `null` to bypass the effects. Restart restores the saved lens. Exposure is in stops and aperture sets a maximum blur radius of 0–24 pixels at 1080p. Blur and edge smoothing operate on the same linear colour and depth buffers as bloom. Depth comes from the visible surface, so transparent objects and occluded detail can blur differently from a path-traced render. On a GPU reservation failure, rendering falls back to the direct view.
 
-**Supersampling** in the lens panel renders the scene at up to 1.5 times the canvas resolution per axis. The linear colour pass resolves fine details like cables and foliage back to the original size. Set `project.lens.supersample = true` to opt in. Edge smoothing works independently. WebGPU and WebGL 2 keep the existing 3,072 pixel side and 2,097,152 total pixel limits, so large canvases see little or no increase. Performance mode and automatic performance downgrades bypass supersampling. On smaller screens this can cost up to 2.25 times as many shaded pixels. Compare frame times with F3 before enabling it.
+**Edges** chooses how to smooth outlines once a scene uses bloom, occlusion or the lens. Without those effects the renderer smooths them by itself.
+
+| Edges | `project.lens.edges` | What it does |
+| --- | --- | --- |
+| Off | leave it out | Draws one sample per pixel |
+| Fast | `'fast'` | Softens the steps in the finished picture |
+| Fine | `'fine'` | Draws four samples per pixel, which also keeps thin rails, wires and leaves whole |
+
+Fine needs about 63 MB more graphics memory at 1600 × 900. Phones, Performance quality and a game without that memory to spare use Fast in its place. The editor chooses Fast when you turn on the first effect. Projects with `antialias: true` keep the filter they were made with.
+
+**Supersampling** in the lens panel renders the scene at up to 1.5 times the canvas resolution per axis. The panel shows what is left of that in the current window. The linear colour pass resolves fine details like cables and foliage back to the original size. Set `project.lens.supersample = true` to opt in. Edge smoothing works independently. WebGPU and WebGL 2 keep the existing 3,072 pixel side and 2,097,152 total pixel limits, so large canvases see little or no increase. Performance mode and automatic performance downgrades bypass supersampling. On smaller screens this can cost up to 2.25 times as many shaded pixels. Compare frame times with F3 before enabling it.
 
 ### Volumetric fog and screen reflections
 
@@ -279,7 +342,19 @@ game.setLens({
 
 Choose **Project menu → Load Mirror Lake → Play**. Use WASD or arrows to sail through the three turquoise stars. In the editor select **Lake → Material** and compare **Reflection**, **Clarity** and **Strength**. These control the reflected image, how much of the scene shows through, and ripple distortion. The [scene source](../../../examples/game-studio/Mirror-Lake.ts) shows the complete setup.
 
-In **Scene settings → Environment**, try Alpine, Studio, Night or Sunset. **Show sky** switches the background independently of the light on objects. **Sky rotation** moves the light around the scene. **Occlusion** adds screen-space contact shadows based on the depth buffer. It can miss offscreen geometry. Start low and compare corners, feet and props.
+Under **Scene settings → Environment**, pick a sky: **Clear day**, **Clouds**, **Sunset** or **Night**. It is drawn for every pixel, with a sun or moon where the light comes from, soft clouds and haze at the horizon. Water, mirrors and mist show the same sky. Choosing one also sets the sun, the fill light and the colour of existing fog. Adjust it with **Sky above**, **Horizon**, **Cloud amount** and **Cloud drift**. A dark **Sky above** brings out stars. Weather blends in its own colours and brings clouds along with rain and snow. Performance quality leaves out the clouds.
+
+```ts
+project.environment = {
+  preset: 'sunset', intensity: 0.8, rotation: 0, background: true,
+  sky: { style: 'clouds', zenith: '#2b3a73', horizon: '#f2a274', cover: 0.42, drift: 0.6 }
+}
+project.sunDirection = { elevation: 9, azimuth: -128 }
+```
+
+The style is `'clear'` or `'clouds'`. `cover` runs from 0 to 1 and `drift` from 0 to 5. All five fields are needed. A SoftN Runtime from before this sky shows the horizon colour in its place. The preset still lights the objects and fills their reflections. It turns by itself so that its sun matches the light. Without `sky` the preset itself is the background, as before.
+
+For the light alone, try Alpine, Studio, Night or Sunset. **Show sky** switches the background independently of the light on objects. **Sky rotation** moves the light around the scene. **Occlusion** adds screen-space contact shadows based on the depth buffer. It can miss offscreen geometry. Start low and compare corners, feet and props.
 
 WebGPU and WebGL 2 fade contact shadows as the projected **Occlusion radius** shrinks from six to three pixels in the scene texture. This prevents depth rounding from producing dark speckles on distant surfaces. The radius depends on the camera projection and render resolution. An orthographic camera keeps the same projected radius at every distance.
 
@@ -367,6 +442,156 @@ Use uncompressed geometry. The editor supports playback of imported clips and on
 
 Projects support 512 objects and 100,000 polygon corners. Each editable mesh supports 8,192 vertices, 8,192 polygons and 32,768 corners. Each embedded glTF can use up to 16 MB after conversion, with 24 MB across models and shader textures. Prefabs share that budget, counting data the scene already holds once. An older project over it still opens, and accepts changes that do not add to it. **Save project** and **Export** refuse a file over 96 MB, or a prefab library over 64 MB in an export, because it could not be opened again. Each imported model supports 256 bones, 256 clips and 1,024 authored keys. A model can exceed browser local storage. Watch the save indicator and use **Save project** to keep a file copy.
 
+## Finish a game without a script
+
+### Let the camera follow the player
+
+Choose **Scene settings → Game camera → Camera**. **Fixed view** is the pose saved with **Use view for play**. The others keep the Player object in the picture.
+
+| Choice | What it does |
+| --- | --- |
+| Behind the player | Stands behind the way the player faces and turns with it. Straight ahead and straight back leave the view alone. Walking sideways turns it in a wide arc. |
+| Beside the player | Keeps one direction, set with **Direction**. Use it for a platformer or an angled view. |
+| Above the player | Looks down. A distance of 0 looks straight down. |
+| First person | Looks through the player's eyes. W and S walk, A and D turn. With **Look around** on under **Controls**, A and D step aside and the left and right arrows turn. The left stick always steps aside. The player's own model is left out of the picture. |
+
+**Distance** and **Height** are in scene units, measured from the player's origin. **Smoothing** is the number of seconds the camera trails behind. **Avoid walls** brings the camera in front of a body or the ground that would hide the player. It needs a physics scene. **Look through it** shows the opening picture in the viewport. The up key always walks away from the camera.
+
+Nothing has to be set up for these:
+
+* What stands between the camera and the player shrinks out of the way and comes back a moment later, trees of a landscape included. It leaves the picture only. Rules, scripts and physics still have it. The first person view leaves everything in place.
+* Over a landscape the camera stays above the ground and looks over hills.
+* On a narrow screen the view opens up, so that a phone held upright shows at least 45 degrees from side to side. With a display, choose **Phone upright** under **Display → Screen** and look through the game camera to see it in the viewport. A fixed view keeps its own angle.
+
+```ts
+project.camera = {
+  position: [8, 8.5, 15], target: [0, 0.3, 0], fov: 50,
+  follow: { mode: 'behind', distance: 7, height: 2, smoothing: 0.15, avoidWalls: true }
+}
+```
+
+`mode` is `behind`, `side`, `above` or `first-person`. `angle` in degrees belongs to `side` and `above`. `position` and `target` are still required. They are used when the scene has no player. Leave out `follow` for a fixed camera.
+
+The camera starts in place on launch, on a restart and in a new level. It moves after physics, the script's `update` and the logic graph. A script that changes `game.camera` keeps it until the next restart. `game.followCamera({ mode: 'above' })` changes the view during play or takes the camera back, and `game.followCamera(null)` leaves it where it is. A first person view needs the Perspective projection.
+
+### Look around, and play with a gamepad or a thumb
+
+**Scene settings → Controls** lists what the keys and the buttons of a gamepad do in this project, the ones your Logic uses included.
+
+* **Look around** turns a camera behind the player, or a first person view. The keys then walk where the camera looks: W and S along the view, A and D aside. In a first person view the left and right arrows turn, so that the keys alone are enough. The other cameras keep their direction.
+  * With **Drag**, drag with a finger, or hold the mouse button and move.
+  * With **Mouse moves the view**, a click in the game takes the mouse, and every movement turns the view. Escape gives the mouse back and pauses the game. A click goes on. While the mouse is free, the game says **Click to look around**. A finger still drags. Where a browser does not give the game the mouse, dragging works.
+* **Gamepad** is on in every game. Turn it off for a game that a gamepad cannot play.
+* **Touch stick** replaces the arrow buttons on a touch screen. The stick appears wherever the left thumb lands. Leaning it a little walks slowly.
+
+```ts
+project.controls = { look: 'lock', sensitivity: 1, invert: false, stick: true, gamepad: true }
+```
+
+`look` is `drag` or `lock`. `sensitivity` is 0.1 to 5, where 1 turns a third of a degree for each pixel of a drag. A mouse that is held turns by two fifths of that, and a gamepad's stick by up to 160° a second. `sensitivity` and `invert` change all three. Without `controls` the keys and the mouse work as before.
+
+A script reads the keys, the stick, the mouse and a gamepad from `game.input`. `moveX` and `moveY` run from -1 to 1, with right and forward positive. `lookX` and `lookY` are the radians turned in this step. `held('jump')` is true while the key or the button is down, and `pressed('jump')` only in the step it went down. The actions are `left`, `right`, `forward`, `backward`, `jump` and `use`.
+
+`device` is what the player used last: `keys`, `touch` or `gamepad`. `nameOf('jump')` is the name of the button for an action on it, such as `Space` or `A / Cross`. It also takes `move`, `look`, `drive`, `brake` and `restart`. Say what to do where that reads as well, and use the name where it does not. A script exports `device(game, device)` to write its line anew when the player changes over:
+
+```js
+const hint = game => game.say(game.input.nameOf('jump') + ' to launch');
+export const start = hint, device = hint;
+```
+
+Both are for the display. A replay always reads `keys`, so nothing in the simulation may depend on them.
+
+For a vehicle, `drive` runs from -1 to 1 with W and S, a stick or the right trigger, and `brake` from 0 to 1 with Space or the left trigger:
+
+```js
+export function update(game) {
+  const { drive, moveX, brake } = game.input;
+  game.physics.setVehicleInput('rover', drive, moveX, brake);
+}
+```
+
+In your own page, call `game.input.stick(x, y)` and `game.input.look(dx, dy)` from your pointer events. The simulation reads them once per step. `mountGame` reads gamepads by itself, and its `pause()` and `resume()` stop the clock and go on. The `device(game, device)` hook of `mountGame` is the same as a script's.
+
+| Gamepad | What it does |
+| --- | --- |
+| Left stick, d-pad | Walk. Half a lean walks at half the speed. In a first person view the stick walks sideways too. |
+| Right stick | Turns a camera behind the player, or a first person view, with **Look around** off too. |
+| A or Cross | Jump, like Space. Presses the button of a title, win or lose screen. |
+| X or Square, B or Circle | Use an object, like E. |
+| Triggers | Drive and brake through `game.input`. In a project with a vehicle they also press W and S. |
+| LB or L1, RB or R1 | Shift, for Logic and scripts that read it. |
+| Start | Pauses and goes on. Plays again when the game is over. In the pause, the d-pad chooses a button, A or Cross presses it, and B or Circle goes on. |
+
+With a **Button** on the display, the d-pad chooses among the buttons and A or Cross presses the chosen one, which has an outline. The left stick walks.
+
+Escape pauses a game too. The pause has **Go on** and, unless the project turns restarting off, **Restart**. It lists the controls for the keys, the touch screen or the gamepad, whichever was used last. A game also pauses when its window loses the focus and when the gamepad in use is disconnected. In Game Studio a second Escape stops the game.
+
+Logic and scripts that read `game.keys` see these keys for as long as the button is held. They hear nothing of Start, View, Y or Triangle and pressed sticks. A script exports `gamepad(game, button)` for those: it is called once for each button that goes down in play, and returns `true` to keep that button from the game. The names are `south`, `east`, `west`, `north`, `left-shoulder`, `right-shoulder`, `left-trigger`, `right-trigger`, `select`, `start`, `left-stick`, `right-stick`, `up`, `down`, `left` and `right`.
+
+All connected gamepads act as one. A browser shows a gamepad once a button on it has been pressed. One that the browser does not know has only its left stick, the four main buttons and Start. Headless sessions and replays read none.
+
+### Show a score, a timer and a title screen
+
+Choose **Scene settings → Display** and add an item. Pick its place on the 3 × 3 grid. Items at the same place stack in the order of the list. The viewport shows the display while you edit, in the screen shape you choose under **Screen**, with the touch buttons of a phone where they will be.
+
+| Item | What it shows |
+| --- | --- |
+| Text | Your words. `{lives}` is replaced by the number called lives. |
+| Score | The collected pickups, or a named number with an optional total. |
+| Timer | The game time, or a count down. Add a **Timer** in Logic to act when it is over. |
+| Bar | How full a named number is. A number starts at 0, so set it with **On start → Set number**. |
+| Button | A button for a mouse, a finger or the keyboard. **Button pressed** in Logic answers it. |
+
+A **Title screen** holds the game until the player presses its button. It is skipped when the player arrives from another level. The **Win screen** and **Lose screen** come up when the game ends, and their button starts again. Enter and Space press the button of the screen that is up.
+
+What **On start** says and plays waits for the title screen's button. Music and repeating sounds do not wait. With a display, a message stays for five seconds of play.
+
+```ts
+project.hud = {
+  items: [
+    { id: 'coins', kind: 'score', at: 'top-left', text: 'Coins', number: 'coins', max: 10 },
+    { id: 'clock', kind: 'timer', at: 'top-right', from: 90 },
+    { id: 'health', kind: 'bar', at: 'top-left', text: 'Health', number: 'health', max: 100, color: '#ff7d6e' },
+    { id: 'use', kind: 'button', at: 'bottom-right', text: 'Use' }
+  ],
+  title: { title: 'Lantern Walk', text: 'Light every lantern.', button: 'Play' },
+  win: { title: 'You did it' }
+}
+```
+
+An item has an `id`, a `kind` (`text`, `score`, `timer`, `bar`, `button`) and a place in `at`. `size` is the text height in pixels from 10 to 96, `color` is `#rrggbb` and `plain` leaves out the dark panel. A display holds up to 24 items. Every text is shown as typed, so tags have no effect. `restart: false` leaves out the Restart button.
+
+With a display, the built-in `#score` line stays empty and `#message` clears itself after five seconds. A project without `hud` keeps both as they were. A script can export `press(game, button)` to answer a button and change numbers with `game.setNumber`. The display belongs to games from the Studio. A page that calls `mountGame` itself draws its own, with `hudText(item, game)` and `hudLevel(item, game)` for the values. An agent simulation has no display and cannot press its buttons.
+
+### Rules in Logic
+
+Open **Logic** and choose **Add node**. These blocks cover the parts of a game that used to need a script.
+
+| Block | What it does |
+| --- | --- |
+| Button pressed | Fires when the player presses a button of the Display. |
+| Player arrives | Fires each time the player comes within a distance of an object. A hidden object can mark a place. |
+| Player falls below | Fires each time the player drops under a height. |
+| On interact | Fires when the player uses an object that has **Interaction** turned on. |
+| Timer | Fires after a number of seconds of game time, once or again and again. |
+| On lose | Fires once, when the game is lost. |
+| Number is… | Compares a named number and takes the True or False path. |
+| By chance | Takes the True path this often. It draws from the game's own random numbers, so a replay repeats it. |
+| Show message | Puts up to 200 characters on the message line. Tags show as typed. |
+| Play sound | Plays a clip of the project once. |
+| Particles | Gives one burst, or starts or stops an object's particles. |
+| Wait | Goes on along the same path after some seconds. Up to 16 paths can wait at once. |
+| Set number | Sets a named number or adds to it. |
+| Win or lose | Ends the run. The first result counts until a restart. Pickups no longer count after it. |
+| Restart | Starts the level again before the next step. |
+| Go to level | Opens a linked level, or Home. |
+
+A number has a name of up to 24 letters, digits, underscores or hyphens. It starts at 0, goes back on a restart and travels with the player between levels. After a win or a loss the player stops answering the keys. The world goes on, so **On lose → Wait → Restart** gives a second try. An agent's session goes on through such a restart as well. Wires still cannot form a loop. Use a repeating **Timer** instead.
+
+In a physics scene the ground is a flat plane at height 0, also where nothing is drawn. For platforms with gaps to fall into, choose **Scene settings → Physics → Ground → Open space**, or set `project.physics.floor` to `null`. Then **Player falls below → Restart** or **→ Win or lose** answers a fall. In the file the block is `{ id, kind: 'fall', x, y, below: -5 }`, with a height from -10,000 to 10,000.
+
+A script shares the same state. `game.numbers.get('lives')` reads a number and `game.setNumber('lives', 3)` writes one. `game.finish('lose')` ends the run, and `game.outcome` is `'win'`, `'lose'` or undefined. `game.say(text)` shows a message and `game.playSound(clip, volume)` plays a clip. A script can export `lose(game)`, `message(game, text)` and `sound(game, clip, volume)` to hear about them. In your own page, pass `message` in the hooks of `mountGame` to show the text, and `audio` to [play sounds](#play-local-sounds).
+
 ## Import a Blender or Godot project
 
 Open the project menu and choose **Import Blender** or **Import Godot**. Use the included example or select local files. Review the object counts and conversion notes, then choose **Open converted scene**. A browser worker handles the conversion. No desktop tools or server uploads are required. Undo restores the previous scene during this session. **Save project** keeps a separate editable copy.
@@ -395,7 +620,7 @@ graph.groups[0].parameters[0].value = 12
 const ring = evaluateGeometryGraph(graph, primitiveMesh('box'))
 ```
 
-**Save project** retains the graph. **Export** writes the realised polygon mesh so the game can load it without running a Blender evaluator.
+**Save project** retains the graph. The exported `.softn` holds the realised polygon mesh so the game can load it without running a Blender evaluator.
 
 **Blender NLA** imports stacked object, parent and armature motion. Try [Clockwork Carnival](../../../examples/game-studio/Clockwork-Carnival.blend) to scrub the eight-second ride and inspect the fixed camera focus. The importer evaluates nested meta strips, transitions between adjacent actions, solo and mute, repeats, reverse playback, time curves, fades and animated influence. Blend modes include Replace, Add, Subtract, Multiply and Combine.
 
@@ -451,7 +676,7 @@ Try [Candy Tower](../../../examples/game-studio/Candy-Tower.blend) from **Import
 
 1. In Sailboat, select **Deck → Modifiers → Array**. Adjust **Count**, toggle a modifier, reorder it with the arrows or add another. **Edit mesh** shows the original plank. Choose **Done** to recompute the whole deck. **Apply first** bakes the first operation into the source mesh. **Apply stack** keeps the visible result and clears the stack. Each stack holds up to 32 modifiers.
 2. Select **Edit material nodes** on Deck or Bay. For a new primitive use **Create material nodes**. Drag a wire from an output to an input or click each socket in order. Click a wire to disconnect it. Select the colour ramp and adjust its stops. For an animated example choose **Moving bands** and compare the object and sphere previews.
-3. Choose **Apply material**, then **Save project**. The project retains the control mesh, ordered modifiers, graph layout and rig. **Export** includes evaluated geometry, compiled material programs, skins and pose keys for the ZIPP player. Applying hand-edited GLSL replaces the graph on that object.
+3. Choose **Apply material**, then **Save project**. The project retains the control mesh, ordered modifiers, graph layout and rig. The exported `.softn` includes evaluated geometry, compiled material programs, skins and pose keys for the ZIPP player. Applying hand-edited GLSL replaces the graph on that object.
 
 For a new surface choose the **Porcelain tiles** preset in the node editor. Change the brick dimensions and mortar, rotate the pattern and inspect the bump and glossy shading. Wave supports rings and bands with sine, saw and triangle profiles. Gradient has seven modes and Color ramp has five interpolations. Glossy is isotropic. Geometry exposes world positions and view-space directions.
 
@@ -1039,6 +1264,12 @@ export function win(game) {
 - Read `game.animationState('butterfly')` and call `game.setAnimation('butterfly', { clip: 0, time: 0, playing: true, speed: 1.5 })` to play an imported clip. Clip indices start at zero. Use -1 to play the custom pose keys. Restart restores the project's playback settings.
 - Script callbacks run before the corresponding Logic event. The graph supports 64 nodes and rejects cycles. Each frame event runs once per step, and movement and rotation along that path are scaled by the frame duration.
 
+### Find a mistake
+
+**Console**, under the game in Play, shows what your script prints with `console.log`, `console.warn` and `console.error`, and the errors it raises. Click `game.js:12` to open the Script tab at that line. A line printed again and again is shown once with a count, and the last 200 lines are kept.
+
+An error before the first picture stops Play and offers to open the script. After that the game stays on screen and the console opens. An error inside a promise that nobody waits for is not reported, so `await` it in an async `start` or add a `catch`. **Frame times**, or **F3**, shows how long each part of a frame takes.
+
 ## Embed the SDK
 
 `@softn/game` is a workspace package. Build with `npm run build -w @softn/game` or create a local tarball with `npm pack -w @softn/game`. The peer dependency is Three.js r170. React 18 or 19 is optional. Use the built ESM entry with a bundler or a module map. For example, size the canvas with CSS and pass it a project in JavaScript or TypeScript.
@@ -1098,7 +1329,7 @@ The headless session never calls this renderer factory.
 
 The editor renders trusted geometry directly. It validates an imported project before building the graph. The SDK treats project code as data and only runs callbacks supplied by the embedding application. In a normal web page the SDK runs in that page. To run a bundled React application in ZIPP, package its browser build as a [SoftN v2 Web Container](../../../README.md#softn-v2-web-app-containers).
 
-Game Studio's **Play** mounts the same files as **Export** in a dedicated SoftN container worker. The scene is JSON, hooks are a separate `game.js` or `game.ts` module, and `sdk.js` imports the host's `three` module. ZIPP runs the game code and SoftN's Three.js bridge handles GPU drawing. Play disables downloads, frames and nested apps. It uses ephemeral storage unless a backend is enabled. Remote levels request network permission for their declared hosts.
+Game Studio's **Play** mounts the same files as an exported `.softn` in a dedicated SoftN container worker. Only `main.js` differs: in the editor it also reports where a script stopped. The scene is JSON, hooks are a separate `game.js` or `game.ts` module, and `sdk.js` imports the host's `three` module. ZIPP runs the game code and SoftN's Three.js bridge handles GPU drawing. Play disables downloads, frames and nested apps. It uses ephemeral storage unless a backend is enabled. Remote levels request network permission for their declared hosts.
 
 ## Checks
 

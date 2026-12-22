@@ -2,7 +2,7 @@ import { afterEach,describe,expect,it,vi } from 'vitest';
 import * as T from 'three';
 import * as G from 'three/webgpu';
 import { postSettings } from '../src/webgpu-lens';
-import { WebGPUPost,composite,reduce } from '../src/webgpu-post';
+import { WebGPUPost,composite,compositeFine,reduce } from '../src/webgpu-post';
 import { atmosphereShader,atmosphereUniforms,occlusionFade } from '../src/atmosphere';
 
 function postFixture(cached:boolean) {
@@ -27,7 +27,7 @@ function postFixture(cached:boolean) {
   const renderer={setRenderTarget:vi.fn(),render:vi.fn(),
     backend:{get:(item:unknown)=>({texture:item===post.target.texture?colour:depth})}} as unknown as G.WebGPURenderer;
   const scene=new T.Scene(),camera=new T.PerspectiveCamera();
-  const reserve=vi.fn(()=>true);
+  const reserve=vi.fn((_slot:string,_bytes:number)=>true);
   const render=()=>post.render(renderer,scene,camera,reserve);
   return {post,surface,scene,device,cache,draw,reserve,render};
 }
@@ -85,6 +85,34 @@ describe('WebGPU post-processing resources',()=>{
     expect(cache.render).toHaveBeenLastCalledWith('lens','rgba8unorm',composite);
     expect(device.createShaderModule).not.toHaveBeenCalled();
     expect(device.createRenderPipeline).not.toHaveBeenCalled();
+    post.dispose();
+  });
+
+  it('reads depth from a multisampled target for fine edges and returns to one sample',()=>{
+    const {scene,render,cache,reserve,post}=postFixture(true);
+    scene.userData.softnLens={filmic:true};
+    render();
+    const single=post.target,release=vi.fn();
+    single.addEventListener('dispose',release);
+    scene.userData.softnLens={filmic:true,edges:'fine'};
+    render();
+    expect(release).toHaveBeenCalledOnce();
+    expect(post.target.samples).toBe(4);
+    expect(post.target.depthTexture).toBeTruthy();
+    // Resolved colour, four colours and four depths.
+    expect(reserve).toHaveBeenLastCalledWith('gpu-post',320*160*(8+4*8+4*4));
+    expect(cache.render).toHaveBeenLastCalledWith('presentFine','bgra8unorm',compositeFine);
+    scene.userData.softnLens.mist=.1;
+    render();
+    expect(cache.render).toHaveBeenLastCalledWith('lensFine','bgra8unorm',compositeFine);
+    expect(compositeFine).toContain('texture_depth_multisampled_2d');
+    expect(composite).not.toContain('multisampled');
+    reserve.mockImplementation((_slot,bytes)=>bytes<=320*160*12);
+    render();
+    expect(post.target.samples).toBe(0);
+    expect(cache.render).toHaveBeenLastCalledWith('lens','bgra8unorm',composite);
+    reserve.mockImplementation(()=>false);
+    expect(render).toThrow('Graphics memory limit');
     post.dispose();
   });
 
@@ -190,6 +218,24 @@ describe('WebGPU composite uniforms',()=>{
     update(scene,camera,1280,720);
     expect(Array.from(values.slice(0,8))).toEqual([1,1,1,0,0,0,0,0]);
     expect(Array.from(values.slice(16,25))).toEqual([10,.5,0,0,0,14,0,0,0]);
+  });
+
+  it('packs one kind of edge smoothing beside the filmic flag',()=>{
+    const scene=new T.Scene(),camera=new T.PerspectiveCamera();
+    const {values,update}=postSettings(G);
+    const flags=(lens:object,samples=0)=>{
+      scene.userData.softnLens=lens;
+      update(scene,camera,640,360,samples);
+      return values[7];
+    };
+    expect(flags({antialias:true})).toBe(2);
+    expect(flags({edges:'fast'})).toBe(4);
+    expect(flags({edges:'fast',antialias:true,filmic:true})).toBe(5);
+    expect(flags({edges:'fine',filmic:true},4)).toBe(1);
+    expect(flags({edges:'fine',filmic:true})).toBe(5);
+    // The shader reads the filmic flag this way with every kind.
+    for(const n of [1,3,5])expect(n*.5%1).toBeGreaterThan(.25);
+    for(const n of [0,2,4])expect(n*.5%1).toBeLessThan(.25);
   });
 
   it('matches the WebGPU light constructors, visibility, falloff and three-emitter budget',()=>{
