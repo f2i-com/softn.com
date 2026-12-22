@@ -42,7 +42,7 @@
 }
 .sn-game-actions .sn-game-apply { color: var(--ink); background: var(--paper); }
 .sn-game-actions button:hover:not(:disabled) { border-color: var(--mint); }
-.sn-game-actions button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+.sn-game-actions button:focus-visible { outline: 2px solid var(--focus, var(--paper)); outline-offset: 2px; }
 .sn-game-actions button:disabled { opacity: .55; cursor: default; }
 .sn-game-title svg { flex-shrink: 0; color: var(--mint); }
 @media (max-width: 380px) {

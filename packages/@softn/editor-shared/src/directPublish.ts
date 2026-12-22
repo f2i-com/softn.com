@@ -1,12 +1,14 @@
 /**
- * Direct publishing from AI Studio and Builder straight to the SoftN directory API
+ * Direct publishing from Agent and Builder straight to the SoftN directory API
  * (`/api/apps`, `/api/apps/:slug/versions`, `/api/categories`) without leaving the editor.
  *
  * Shares the exact same `localStorage` edit-key store (`softn.site.editKeys`) and author
  * preference (`softn.site.author`) as the softn.com `/publish` page, so apps published
- * from inside Studio or Builder immediately appear under "Your apps" on `/publish` and
+ * from inside Agent or Builder immediately appear under "Your apps" on `/publish` and
  * can be updated with one click from either editor or the site.
  */
+
+import { appSlug } from '@softn/bundle-format/links';
 
 export type HostingMode = 'browser' | 'server' | 'hybrid';
 
@@ -64,6 +66,8 @@ export interface DirectVersionResult {
 export class DirectPublishError extends Error {
   status: number;
   retryAfter?: number;
+  /** The directory itself said so. A host with no directory answers 404 to everything. */
+  answered = false;
   constructor(status: number, message: string, retryAfter?: number) {
     super(message);
     this.name = 'DirectPublishError';
@@ -182,7 +186,9 @@ async function apiJson<T>(route: string, init: RequestInit = {}): Promise<T> {
       (res.status === 404 || res.status === 503 || !json
         ? 'The SoftN directory API is not available on this host.'
         : `The directory answered ${res.status}.`);
-    throw new DirectPublishError(res.status, message, typeof json?.retryAfter === 'number' ? json.retryAfter : undefined);
+    const failure = new DirectPublishError(res.status, message, typeof json?.retryAfter === 'number' ? json.retryAfter : undefined);
+    failure.answered = json !== null;
+    throw failure;
   }
   return json as T;
 }
@@ -200,6 +206,18 @@ export async function fetchDirectoryCategoriesInfo(signal?: AbortSignal): Promis
   };
 }
 
+/** What a "Remix of" line names: the listed app, null when no such app is listed, undefined when that could not be asked. */
+export async function fetchRemixParent(slug: string, signal?: AbortSignal): Promise<{ slug: string; name: string } | null | undefined> {
+  const checked = appSlug(slug);
+  if (!checked) return null;
+  try {
+    const { app } = await apiJson<{ app?: { name?: unknown } }>(`/apps/${checked}`, { signal });
+    return { slug: checked, name: typeof app?.name === 'string' && app.name ? app.name : checked };
+  } catch (error) {
+    return error instanceof DirectPublishError && error.status === 404 && error.answered ? null : undefined;
+  }
+}
+
 export async function fetchDirectoryCategories(signal?: AbortSignal): Promise<DirectoryCategory[]> {
   return (await fetchDirectoryCategoriesInfo(signal)).categories;
 }
@@ -207,7 +225,6 @@ export async function fetchDirectoryCategories(signal?: AbortSignal): Promise<Di
 export async function suggestDirectoryCategory(input: {
   name: string;
   description: string;
-  emoji: string;
   parent?: string;
 }): Promise<DirectoryCategory> {
   const r = await apiJson<{ category: DirectoryCategory }>('/categories', {
@@ -216,7 +233,6 @@ export async function suggestDirectoryCategory(input: {
     body: JSON.stringify({
       name: input.name,
       description: input.description,
-      emoji: input.emoji,
       ...(input.parent ? { parent: input.parent } : {}),
     }),
   });
@@ -238,6 +254,8 @@ export interface DirectPublishInput {
   withholdBackend?: boolean;
   thumbnail?: Blob | null;
   projectKey?: string;
+  /** The listed app this one is a copy of, by its name in an address. The server says whether it may be named. */
+  parent?: string | null;
 }
 
 function appendThumbnail(fd: FormData, thumbnail?: Blob | null): void {
@@ -279,6 +297,7 @@ export async function publishBundleDirect(input: DirectPublishInput): Promise<Di
     notes: input.notes?.trim(),
     hosting: input.hosting,
     backendUrl: input.backendUrl?.trim(),
+    parent: appSlug(input.parent) ?? undefined,
   };
   for (const [k, v] of Object.entries(fields)) {
     if (typeof v === 'string' && v !== '') fd.append(k, v);
@@ -321,7 +340,7 @@ export async function publishVersionDirect(input: {
   return r;
 }
 
-/** Suggest a sensible starting category & subcategory from manifest hints and project metadata. */
+/** The category an app's manifest names, or its words point to; none when nothing does, and then the person says. */
 export function inferCategorySuggestion(
   categories: DirectoryCategory[],
   hints: {
@@ -383,6 +402,5 @@ export function inferCategorySuggestion(
   if (/\b(quiz|flashcard|learn|tutor|study|lesson)\b/.test(hay) && hasCat('education')) {
     return { category: 'education', subcategory: '' };
   }
-  if (hasCat('tools')) return { category: 'tools', subcategory: '' };
-  return { category: categories[0]?.id ?? 'other', subcategory: '' };
+  return { category: '', subcategory: '' };
 }

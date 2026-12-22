@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { inspectBundle, type BundleInspection } from '@softn/bundle-format/inspect';
-import { fitImage, gitCommands } from '@softn/bundle-format/publish';
+import { describeCapability } from '@softn/bundle-format/capabilities';
+import { fitImage, gitCommands, LISTING_FORM } from '@softn/bundle-format/publish';
 import { MAX_THUMBNAIL_BYTES } from '@softn/bundle-format/thumbnail';
 import { useModalFocus } from './useModalFocus';
+import './publishModal.css';
 import {
   DirectPublishError,
   fetchDirectoryCategories,
   fetchDirectoryCategoriesInfo,
+  fetchRemixParent,
   inferCategorySuggestion,
   publishBundleDirect,
   publishVersionDirect,
@@ -40,16 +43,14 @@ export interface PublishModalProps {
   projectDescription?: string;
   /** Build the current project into a `.softn` archive in memory. */
   buildBundle: () => Promise<EditorBundleBuild> | EditorBundleBuild;
-  /** Optional callback to open the standalone `/publish` page via handoff if desired or when API is offline. */
-  onOpenFullPublishPage?: () => void;
+  /** The listed app this project was made from, by its name in an address. The new listing credits it. */
+  remixOf?: string | null;
+  /** Take that credit off the project. */
+  onRemoveRemix?: () => void;
+  /** Something about what is going up that the person may not know: a file they have typed in and not saved. */
+  notice?: string;
   /** Optional callback invoked after a successful publish/version push. */
   onPublished?: (app: PublishedAppSummary, isNewVersion: boolean) => void;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 async function copyToClipboard(text: string): Promise<boolean> {
@@ -67,23 +68,67 @@ function GitInstructions({ slug }: { slug: string }): React.ReactElement | null 
   if (!commands) return null;
   const setup = commands.slice(0, commands.lastIndexOf('\n'));
   return (
-    <details style={{ ...st.details, textAlign: 'left', marginTop: 12 }}>
-      <summary style={st.summary}>Publish future versions with Git</summary>
-      <p style={st.mutedSmall}>
+    <details className="softn-pub-details">
+      <summary className="softn-pub-summary">Publish future versions with Git</summary>
+      <p className="softn-pub-small">
         In a repository with manifest.json at the root, run these setup commands once.
         If a remote named softn already exists, check its address before pushing.
       </p>
-      <pre style={{ ...st.keyCode, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><code>{setup}</code></pre>
-      <button type="button" style={st.btnSmall} onClick={async () => setCopied(await copyToClipboard(setup))}>
+      <pre className="softn-pub-code"><code>{setup}</code></pre>
+      <button type="button" className="softn-pub-btn" onClick={async () => setCopied(await copyToClipboard(setup))}>
         {copied ? 'Setup copied' : 'Copy Git setup'}
       </button>
-      <p style={st.mutedSmall}>
+      <p className="softn-pub-small">
         <code>git push softn</code> publishes the current commit. All its files become public.
         Keep secrets and key backups outside the repository. Use the edit key only at Git’s password prompt.
         Set <code>thumbnail</code> in manifest.json to an image path in the repository to update the listing image on push.
       </p>
     </details>
   );
+}
+
+/**
+ * One choice of several: words to press where there is room to see them all, and the browser's own list on a
+ * phone. publishModal.css shows one of the two, as the publish page does.
+ */
+function Choices({ label, choices, value, onChoose, placeholder }: {
+  label: string;
+  choices: { value: string; label: string }[];
+  value: string;
+  onChoose: (value: string) => void;
+  placeholder?: string;
+}): React.ReactElement {
+  const group = useId();
+  return (
+    <>
+      <label className="softn-pub-field softn-pub-list">
+        <span className="softn-pub-label">{label}</span>
+        <select value={value} onChange={(e) => onChoose(e.target.value)} className="softn-pub-input">
+          {placeholder && <option value="" disabled>{placeholder}</option>}
+          {choices.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+        </select>
+      </label>
+      <fieldset className="softn-pub-chips">
+        <legend className="softn-pub-label">{label}</legend>
+        {choices.length === 0 && <span className="softn-pub-small">{placeholder}</span>}
+        {choices.map((c) => (
+          <label key={c.value} className="softn-pub-chip">
+            <input type="radio" name={group} value={c.value} checked={value === c.value} onChange={() => onChoose(c.value)} />
+            {c.label}
+          </label>
+        ))}
+      </fieldset>
+    </>
+  );
+}
+
+const named = (c: { name: string; suggested?: boolean }): string => `${c.name}${c.suggested ? ' (suggested)' : ''}`;
+
+/** What the app will ask for, as a sentence: "Asks for: camera, QR codes." */
+function asksFor(capabilities: string[]): string {
+  if (capabilities.length === 0) return 'Asks for no permissions.';
+  const labels = capabilities.map((c) => describeCapability(c).label);
+  return `Asks for: ${labels.map((l) => (/^[A-Z][a-z]/.test(l) ? l.charAt(0).toLowerCase() + l.slice(1) : l)).join(', ')}.`;
 }
 
 /** Only an inspector-validated, embedded image is used for a thumbnail-only retry. */
@@ -99,7 +144,9 @@ export function PublishModal({
   projectName,
   projectDescription = '',
   buildBundle,
-  onOpenFullPublishPage,
+  remixOf,
+  onRemoveRemix,
+  notice,
   onPublished,
 }: PublishModalProps): React.ReactElement | null {
   const titleId = useId();
@@ -119,6 +166,7 @@ export function PublishModal({
   const [allowPublicServerHosting, setAllowPublicServerHosting] = useState(false);
   const [categoriesError, setCategoriesError] = useState<string | null>(null);
   const [loadingCats, setLoadingCats] = useState(false);
+  const [categoriesAsked, setCategoriesAsked] = useState(0);
 
   const [mode, setMode] = useState<'new' | 'update'>('new');
   const [ownedKeys, setOwnedKeys] = useState<Record<string, string>>({});
@@ -132,16 +180,19 @@ export function PublishModal({
   const [tags, setTags] = useState('');
   const [notes, setNotes] = useState('');
   const [hosting, setHosting] = useState<HostingMode>('browser');
+  const [backendUrl, setBackendUrl] = useState('');
   const [withholdBackend, setWithholdBackend] = useState(false);
   const [thumbFile, setThumbFile] = useState<File | null>(null);
   const [thumb, setThumb] = useState<{ file: File; blob: Blob; url: string } | null>(null);
   const [thumbError, setThumbError] = useState('');
   const [thumbSaved, setThumbSaved] = useState(false);
   const thumbInput = useRef<HTMLInputElement>(null);
+  const thumbButton = useRef<HTMLButtonElement>(null);
+  const liveHeading = useRef<HTMLHeadingElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
 
   const [suggesting, setSuggesting] = useState(false);
   const [suggestName, setSuggestName] = useState('');
-  const [suggestEmoji, setSuggestEmoji] = useState('');
   const [suggestDesc, setSuggestDesc] = useState('');
   const [suggestAsSub, setSuggestAsSub] = useState(false);
   const [suggestError, setSuggestError] = useState<string | null>(null);
@@ -175,19 +226,31 @@ export function PublishModal({
     void fitImage(thumbFile).then(blob => {
       if (disposed) return;
       if (blob.size > MAX_THUMBNAIL_BYTES) {
-        setThumbError('The resized thumbnail exceeds 2 MiB. Try a smaller image or a JPEG.');
+        setThumbError('This picture is over 2 MB, also when it is made smaller. Choose another, or save it as a JPEG.');
         return;
       }
       url = URL.createObjectURL(blob);
       setThumb({ file: thumbFile, blob, url });
     }).catch(() => {
-      if (!disposed) setThumbError('Could not read this image. Choose a different file.');
+      if (!disposed) setThumbError('This picture could not be read. Choose another.');
     });
     return () => {
       disposed = true;
       if (url) URL.revokeObjectURL(url);
     };
   }, [thumbFile, isOpen]);
+
+  // The app this is a copy of, by its own name. Null when it is no longer listed: then it cannot be credited, and is not sent.
+  const [parent, setParent] = useState<{ slug: string; name: string } | null | undefined>(undefined);
+  useEffect(() => {
+    setParent(undefined);
+    if (!isOpen || !remixOf) return;
+    const ac = new AbortController();
+    void fetchRemixParent(remixOf, ac.signal).then((found) => {
+      if (!ac.signal.aborted) setParent(found);
+    });
+    return () => ac.abort();
+  }, [isOpen, remixOf]);
 
   function clearThumbnail() {
     setThumbFile(null);
@@ -212,6 +275,8 @@ export function PublishModal({
     setThumbFile(null);
     setNotes('');
     setTags('');
+    setCategory('');
+    setSubcategory('');
     setAuthor(savedAuthorName());
     setCopiedLink(false);
     setCopiedKey(false);
@@ -229,7 +294,6 @@ export function PublishModal({
       setTargetSlug('');
     }
 
-    let builtInspection: BundleInspection | null = null;
     setBuilding(true);
     setBundle(null);
     setInspection(null);
@@ -240,13 +304,13 @@ export function PublishModal({
         if (ac.signal.aborted) return;
         setBundle(b);
         const info = inspectBundle(b.bytes);
-        builtInspection = info;
         setInspection(info);
         setName(projectName.trim() || info.name || 'My App');
         setDescription(projectDescription.trim() || info.description || '');
         if (info.manifestAuthor && !savedAuthorName()) setAuthor(info.manifestAuthor);
         if (info.manifestTags && info.manifestTags.length > 0) setTags(info.manifestTags.join(', '));
         setHosting('browser');
+        setBackendUrl('');
         setWithholdBackend(false);
         setBuilding(false);
       })
@@ -256,22 +320,19 @@ export function PublishModal({
         setBuilding(false);
       });
 
+    return () => ac.abort();
+  }, [isOpen, projectKey, projectName, projectDescription]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const ac = new AbortController();
     setLoadingCats(true);
     setCategoriesError(null);
     fetchDirectoryCategoriesInfo(ac.signal)
-      .then(({ categories: cats, allowPublicServerHosting: allowHost }) => {
+      .then((info) => {
         if (ac.signal.aborted) return;
-        setCategories(cats);
-        setAllowPublicServerHosting(allowHost);
-        const inferred = inferCategorySuggestion(cats, {
-          name: projectName || builtInspection?.name,
-          description: projectDescription || builtInspection?.description,
-          backendRuntime: builtInspection?.backendRuntime,
-          manifestCategory: builtInspection?.manifestCategory,
-          manifestSubcategory: builtInspection?.manifestSubcategory,
-        });
-        setCategory(inferred.category);
-        setSubcategory(inferred.subcategory);
+        setCategories(info.categories);
+        setAllowPublicServerHosting(info.allowPublicServerHosting);
         setLoadingCats(false);
       })
       .catch((err: unknown) => {
@@ -279,31 +340,35 @@ export function PublishModal({
         setCategoriesError(err instanceof Error ? err.message : String(err));
         setLoadingCats(false);
       });
-
     return () => ac.abort();
-  }, [isOpen, projectKey, projectName, projectDescription]);
+  }, [isOpen, categoriesAsked]);
 
-  // Re-apply smart category hint if bundle inspection completes slightly after categories load
+  // The app's own category, or the one its words point to, once both the app and the list are here. None is
+  // chosen when nothing points to one, and never over a choice already made.
   useEffect(() => {
-    if (!isOpen || !inspection || categories.length === 0) return;
-    if (inspection.manifestCategory || inspection.backendRuntime) {
-      const inferred = inferCategorySuggestion(categories, {
-        name: name || inspection.name,
-        description: description || inspection.description,
-        backendRuntime: inspection.backendRuntime,
-        manifestCategory: inspection.manifestCategory,
-        manifestSubcategory: inspection.manifestSubcategory,
-      });
-      setCategory((prev) => (prev === '' || prev === 'tools' ? inferred.category : prev));
-      setSubcategory((prev) => (prev === '' ? inferred.subcategory : prev));
-    }
+    if (!isOpen || !inspection || categories.length === 0 || category) return;
+    const inferred = inferCategorySuggestion(categories, {
+      name: name || inspection.name,
+      description: description || inspection.description,
+      backendRuntime: inspection.backendRuntime,
+      manifestCategory: inspection.manifestCategory,
+      manifestSubcategory: inspection.manifestSubcategory,
+    });
+    setCategory(inferred.category);
+    setSubcategory(inferred.subcategory);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inspection, categories.length]);
+  }, [inspection, categories]);
+
+  // The button that was pressed is gone with the form: the news takes its place.
+  useEffect(() => {
+    if (published) liveHeading.current?.focus();
+  }, [published]);
 
   const selectedCat = useMemo(() => categories.find((c) => c.id === category), [categories, category]);
   const subcategories = selectedCat?.subcategories ?? [];
   const ownedSlugs = useMemo(() => Object.keys(ownedKeys), [ownedKeys]);
   const hasBackend = Boolean(inspection?.backendRuntime);
+  const setsHosting = hasBackend && allowPublicServerHosting;
   const bundleBlocked = Boolean(buildError || inspection?.problem);
   const selectedThumb = thumb?.file === thumbFile ? thumb : null;
   const thumbBlocked = !!thumbFile && !selectedThumb;
@@ -319,7 +384,7 @@ export function PublishModal({
       await updateThumbnailDirect(slug, key, selectedThumb?.blob ?? embeddedThumbnail(thumbPreview));
       setThumbSaved(true);
     } catch (error) {
-      setSubmitError(error instanceof DirectPublishError ? error.message : 'Could not save the thumbnail.');
+      setSubmitError(error instanceof DirectPublishError ? error.message : 'The picture could not be saved. Try again.');
     } finally {
       setSubmitting(false);
     }
@@ -331,7 +396,6 @@ export function PublishModal({
       const created = await suggestDirectoryCategory({
         name: suggestName,
         description: suggestDesc,
-        emoji: suggestEmoji,
         parent: suggestAsSub && category ? category : undefined,
       });
       const fresh = await fetchDirectoryCategories();
@@ -344,13 +408,13 @@ export function PublishModal({
         setSubcategory('');
       }
       setSuggesting(false);
+      setSuggestAsSub(false);
       setSuggestName('');
-      setSuggestEmoji('');
       setSuggestDesc('');
     } catch (err: unknown) {
       setSuggestError(err instanceof Error ? err.message : String(err));
     }
-  }, [suggestName, suggestDesc, suggestEmoji, suggestAsSub, category]);
+  }, [suggestName, suggestDesc, suggestAsSub, category]);
 
   const handleSubmit = useCallback(
     async (e: React.FormEvent) => {
@@ -382,14 +446,16 @@ export function PublishModal({
             name: name.trim() || inspection?.name || 'My App',
             description: description.trim(),
             author: author.trim(),
-            category: category || 'other',
+            category,
             subcategory: subcategory || undefined,
             tags,
             notes,
             hosting: allowPublicServerHosting && hasBackend ? hosting : 'browser',
+            backendUrl: allowPublicServerHosting && hasBackend && hosting !== 'browser' ? backendUrl : undefined,
             withholdBackend: allowPublicServerHosting && hasBackend && hosting === 'server' && withholdBackend,
             thumbnail: selectedThumb?.blob,
             projectKey,
+            parent: parent === null ? null : remixOf,
           });
           setPublished({ result: res, isUpdate: false });
           onPublished?.(res.app, false);
@@ -424,19 +490,70 @@ export function PublishModal({
       hasBackend,
       allowPublicServerHosting,
       hosting,
+      backendUrl,
       withholdBackend,
       selectedThumb,
       thumbBlocked,
+      parent,
+      remixOf,
     ],
   );
+
+  // What is still needed before it can go up, in the words beside the button.
+  const missing = buildError || inspection?.problem ? null
+    : building ? 'Making the .softn file…'
+    : thumbBlocked ? (thumbError ? 'Choose another picture, or remove this one.' : 'Preparing the picture…')
+    : mode === 'update' ? (targetSlug ? null : 'Choose which app it is.')
+    : !name.trim() ? LISTING_FORM.name.missing
+    // The notice in the category's place says why there is none to choose.
+    : !category ? (categoriesError ? '' : LISTING_FORM.category.missing)
+    : null;
 
   if (!isOpen) return null;
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const part = selectedCat?.subcategories?.find((sub) => sub.slug === subcategory);
+  // The app's own first; the ones visitors suggested after them.
+  const ordered = [...categories.filter((c) => !c.suggested), ...categories.filter((c) => c.suggested)];
+  const crediting = remixOf && parent !== null ? parent?.name ?? remixOf : null;
+
+  const picture = (
+    <div className="softn-pub-picture">
+      <input
+        type="file"
+        ref={thumbInput}
+        hidden
+        aria-label="Picture file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        onChange={(e) => { setThumbFile(e.target.files?.[0] ?? null); e.target.value = ''; }}
+      />
+      <div className="softn-pub-buttons">
+        <button ref={thumbButton} type="button" className="softn-pub-btn" aria-describedby={`${titleId}-picture`} disabled={submitting} onClick={() => thumbInput.current?.click()}>
+          {thumbBlocked && !thumbError ? LISTING_FORM.picture.preparing : thumbPreview ? LISTING_FORM.picture.change : LISTING_FORM.picture.choose}
+        </button>
+        {mode === 'update' && thumbPreview && (
+          <button type="button" className="softn-pub-btn" disabled={submitting || thumbSaved || !targetSlug} onClick={() => void saveThumbnailOnly()}>
+            Change only the picture
+          </button>
+        )}
+        {thumbFile && (
+          <button type="button" className="softn-pub-link" disabled={submitting} onClick={() => { clearThumbnail(); thumbButton.current?.focus(); }}>
+            {LISTING_FORM.picture.remove}
+          </button>
+        )}
+      </div>
+      <p className="softn-pub-small" id={`${titleId}-picture`}>
+        {thumbSaved ? 'The picture is replaced. The app is the version it was.'
+          : thumbPreview ? LISTING_FORM.picture.chosen
+          : mode === 'update' ? 'Without one, it keeps the picture it has.' : LISTING_FORM.picture.none}
+      </p>
+      {thumbError && <p className="softn-pub-error" role="alert">{thumbError}</p>}
+    </div>
+  );
 
   return (
     <div
-      style={st.overlay}
+      className="softn-pub-overlay"
       onClick={(e) => {
         if (e.target === e.currentTarget && !submitting) onClose();
       }}
@@ -447,75 +564,71 @@ export function PublishModal({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        style={st.dialog}
+        className="softn-pub-dialog"
+        data-wide={(!published && mode === 'new') || undefined}
       >
-        <div style={st.header}>
+        <div className="softn-pub-header">
           <div>
-            <h2 id={titleId} style={st.title}>
-              {published ? (published.isUpdate ? `Published v${published.result.app.version}` : 'Published to SoftN') : 'Publish to SoftN'}
-            </h2>
+            <h2 id={titleId} className="softn-pub-title">{published ? 'Published' : 'Publish an app'}</h2>
             {!published && (
-              <p style={st.subtitle}>
-                Review your listing before publishing. Anyone can download the public bundle.
-              </p>
+              <p className="softn-pub-small">{mode === 'update' ? 'Anyone opening the app gets the new version.' : LISTING_FORM.noAccount}</p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={submitting}
-            aria-label="Close publish dialog"
-            style={st.closeBtn}
+            aria-label="Close"
+            className="softn-pub-close"
           >
-            ✕
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" /></svg>
           </button>
         </div>
 
-        <div style={st.body}>
+        <div className="softn-pub-body">
           {published ? (
-            <div style={st.successWrap}>
-              <div style={st.successBadge} aria-hidden="true">✓</div>
-              <h3 style={st.successHeading}>
-                {published.result.app.name} {published.isUpdate ? `v${published.result.app.version} is live` : 'is live!'}
+            <div className="softn-pub-done">
+              <h3 ref={liveHeading} tabIndex={-1} className="softn-pub-live">
+                {published.result.app.name} {published.isUpdate ? `v${published.result.app.version} is live` : 'is live'}
               </h3>
-              <p style={st.successSub}>
+              <p className="softn-pub-small">
                 Live at{' '}
-                <a href={published.result.app.urls.page} target="_blank" rel="noopener noreferrer" style={st.link}>
+                <a href={published.result.app.urls.page} target="_blank" rel="noopener noreferrer" className="softn-pub-link">
                   {origin + published.result.app.urls.page}
                 </a>
               </p>
               {'warning' in published.result && published.result.warning && (
-                <div style={st.warnBox} role="status">
-                  {thumbSaved ? 'Thumbnail saved.' : published.result.warning}
+                <div className="softn-pub-warn" role="status">
+                  {thumbSaved ? 'The picture is saved.' : published.result.warning}
                   {!thumbSaved && thumbPreview && published.result.editKey && (
-                    <button type="button" style={st.btnSmall} disabled={submitting} onClick={() => void saveThumbnailOnly()}>
-                      Retry thumbnail only
+                    <button type="button" className="softn-pub-btn" disabled={submitting} onClick={() => void saveThumbnailOnly()}>
+                      Send the picture again
                     </button>
                   )}
                   {submitError && <div role="alert">{submitError}</div>}
                 </div>
               )}
 
-              <div style={st.actionRow}>
+              <div className="softn-pub-actions">
                 <a
                   href={published.result.app.urls.page}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={st.btnPrimaryLink}
+                  className="softn-pub-btn softn-pub-primary"
                 >
-                  Open app page ↗
+                  Open its page
                 </a>
                 <a
                   href={published.result.app.urls.run}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={st.btnLink}
+                  className="softn-pub-btn"
                 >
-                  Play now ↗
+                  Play
                 </a>
                 <button
                   type="button"
-                  style={st.btn}
+                  className="softn-pub-btn"
                   onClick={async () => {
                     const ok = await copyToClipboard(origin + published.result.app.urls.page);
                     if (ok) {
@@ -524,28 +637,28 @@ export function PublishModal({
                     }
                   }}
                 >
-                  {copiedLink ? 'Link copied ✓' : 'Copy link'}
+                  {copiedLink ? 'Link copied' : 'Copy link'}
                 </button>
               </div>
 
               {published.result.editKey && (
-                <div style={st.keyCard}>
-                  <div style={st.keyHeader}>
-                    <strong style={{ fontSize: 13 }}>Your edit key</strong>
-                    <span style={st.mutedSmall}>
+                <div className="softn-pub-key">
+                  <div className="softn-pub-row">
+                    <strong>Your edit key</strong>
+                    <span className="softn-pub-small">
                       {published.result.keyKept === 'stored'
-                        ? 'Saved in this browser for 1-click updates'
-                        : 'Not saved in browser — copy this now'}
+                        ? 'Saved on this device. You need it to update this app from another one.'
+                        : 'It could not be saved on this device. Copy it now: without it you cannot update this app.'}
                     </span>
                   </div>
-                  <div style={st.keyRow}>
-                    {showKey && <code style={{ ...st.keyCode, overflowWrap: 'anywhere' }}>{published.result.editKey}</code>}
-                    <button type="button" style={st.btnSmall} aria-expanded={showKey} onClick={() => setShowKey(!showKey)}>
-                      {showKey ? 'Hide key' : 'Reveal edit key'}
+                  <div className="softn-pub-row">
+                    {showKey && <code className="softn-pub-code">{published.result.editKey}</code>}
+                    <button type="button" className="softn-pub-btn" aria-expanded={showKey} onClick={() => setShowKey(!showKey)}>
+                      {showKey ? 'Hide key' : 'Show edit key'}
                     </button>
                     <button
                       type="button"
-                      style={st.btnSmall}
+                      className="softn-pub-btn"
                       onClick={async () => {
                         const ok = await copyToClipboard(published.result.editKey ?? '');
                         if (ok) {
@@ -554,7 +667,7 @@ export function PublishModal({
                         }
                       }}
                     >
-                      {copiedKey ? 'Copied ✓' : 'Copy edit key'}
+                      {copiedKey ? 'Copied' : 'Copy edit key'}
                     </button>
                   </div>
                 </div>
@@ -562,430 +675,237 @@ export function PublishModal({
               <GitInstructions slug={published.result.app.slug} />
             </div>
           ) : (
-            <form id="softn-direct-publish-form" onSubmit={(e) => void handleSubmit(e)}>
-              {/* Bundle summary strip */}
-              <div style={st.bundleCard}>
-                {inspection?.iconDataUrl ? (
-                  <img src={inspection.iconDataUrl} alt="" style={st.bundleIcon} />
-                ) : (
-                  <div style={st.bundleIconPlaceholder} aria-hidden="true">
-                    {(name.trim().charAt(0) || 'S').toUpperCase()}
-                  </div>
+            <form id="softn-direct-publish-form" className="softn-pub-form" onSubmit={(e) => void handleSubmit(e)}>
+              <div className="softn-pub-fields">
+                {notice && <p className="softn-pub-warn">{notice}</p>}
+                {(buildError || inspection?.problem) && (
+                  <p className="softn-pub-error" role="alert">{buildError || inspection?.problem}</p>
                 )}
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={st.bundleTitle}>
-                    {building ? 'Packaging .softn bundle…' : (bundle?.fileName ?? 'Project bundle')}
-                  </div>
-                  <div style={st.mutedSmall}>
-                    {building
-                      ? 'Checking manifest, files and permissions'
-                      : buildError
-                        ? 'Could not build bundle'
-                        : inspection
-                          ? `${formatBytes(bundle?.bytes.byteLength ?? 0)} · ${inspection.files} files${
-                              inspection.backendRuntime ? ` · ${inspection.backendRuntime.toUpperCase()} backend` : ''
-                            }${
-                              inspection.capabilities.length === 0
-                                ? ' · sandboxed'
-                                : ` · asks for ${inspection.capabilities.join(', ')}`
-                            }`
-                          : ''}
-                  </div>
-                </div>
-                {!building && !bundleBlocked && (
-                  <span style={st.readyPill}>Ready</span>
-                )}
-              </div>
 
-              {buildError && (
-                <div style={st.errorBox} role="alert">{buildError}</div>
-              )}
-              {inspection?.problem && (
-                <div style={st.errorBox} role="alert">{inspection.problem}</div>
-              )}
-
-              {categoriesError && (
-                <div style={st.warnBox} role="alert">
-                  <strong>Directory API unavailable here:</strong> {categoriesError}
-                  {onOpenFullPublishPage && (
-                    <>
-                      {' '}
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        style={st.linkBtn}
-                        onClick={() => {
-                          onClose();
-                          onOpenFullPublishPage();
-                        }}
-                      >
-                        Open /publish page instead
+                {/* Only where this browser has the key of something already published. */}
+                {ownedSlugs.length > 0 && (
+                  <div className="wb-tabs softn-pub-modes" role="group" aria-label="What to publish">
+                    {([['new', 'A new app'], ['update', 'A new version']] as const).map(([id, label]) => (
+                      <button key={id} type="button" aria-pressed={mode === id} disabled={submitting}
+                        onClick={() => { if (mode !== id) clearThumbnail(); setMode(id); }}>
+                        {label}
                       </button>
-                    </>
-                  )}
-                </div>
-              )}
-
-              {/* Toggle: Publish new vs Push new version (only when user owns apps in this browser) */}
-              {ownedSlugs.length > 0 && (
-                <div style={st.modeBar} role="tablist" aria-label="Publish mode">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === 'new'}
-                    style={mode === 'new' ? st.modeBtnActive : st.modeBtn}
-                    disabled={submitting}
-                    onClick={() => { if (mode !== 'new') clearThumbnail(); setMode('new'); }}
-                  >
-                    Publish new app
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={mode === 'update'}
-                    disabled={submitting}
-                    style={mode === 'update' ? st.modeBtnActive : st.modeBtn}
-                    onClick={() => {
-                      if (mode !== 'update') clearThumbnail();
-                      setMode('update');
-                    }}
-                  >
-                    Push new version
-                  </button>
-                </div>
-              )}
-
-              {mode === 'update' ? (
-                <>
-                  <label style={st.field}>
-                    <span style={st.label}>App to update</span>
-                    <select
-                      value={targetSlug}
-                      disabled={submitting}
-                      onChange={(e) => { clearThumbnail(); setTargetSlug(e.target.value); }}
-                      style={st.input}
-                      required
-                    >
-                      <option value="" disabled>
-                        Choose an app
-                      </option>
-                      {ownedSlugs.map((slug) => (
-                        <option key={slug} value={slug}>
-                          {slug}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label style={st.field}>
-                    <span style={st.label}>What changed in this version? (optional)</span>
-                    <input
-                      type="text"
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      maxLength={400}
-                      placeholder="e.g. Fixed scoring bug, added dark mode"
-                      style={st.input}
-                    />
-                  </label>
-                  <p style={st.mutedSmall}>
-                    Uses the edit key saved in this browser and keeps all previous versions in history.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <div style={st.row}>
-                    <label style={{ ...st.field, flex: 1 }}>
-                      <span style={st.label}>App name</span>
-                      <input
-                        type="text"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        maxLength={64}
-                        placeholder="What it is called"
-                        required
-                        style={st.input}
-                      />
-                    </label>
-                    <label style={{ ...st.field, flex: 1 }}>
-                      <span style={st.label}>Your name</span>
-                      <input
-                        type="text"
-                        value={author}
-                        onChange={(e) => setAuthor(e.target.value)}
-                        maxLength={40}
-                        placeholder="Anonymous"
-                        style={st.input}
-                      />
-                    </label>
+                    ))}
                   </div>
+                )}
 
-                  <label style={st.field}>
-                    <span style={st.label}>Description</span>
-                    <textarea
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      maxLength={600}
-                      rows={2}
-                      placeholder="One or two sentences about what it does"
-                      style={st.textarea}
-                    />
-                  </label>
-
-                  <div style={st.row}>
-                    <label style={{ ...st.field, flex: 1 }}>
-                      <span style={st.label}>Category</span>
+                {mode === 'update' ? (
+                  <>
+                    <label className="softn-pub-field">
+                      <span className="softn-pub-label">Of which app</span>
                       <select
-                        value={category}
-                        onChange={(e) => {
-                          setCategory(e.target.value);
-                          setSubcategory('');
-                        }}
-                        disabled={loadingCats || categories.length === 0}
-                        required
-                        style={st.input}
+                        value={targetSlug}
+                        disabled={submitting}
+                        onChange={(e) => { clearThumbnail(); setTargetSlug(e.target.value); }}
+                        className="softn-pub-input"
                       >
-                        <option value="" disabled>
-                          {loadingCats ? 'Loading categories…' : 'Pick a category…'}
-                        </option>
-                        {categories.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.emoji} {c.name}
-                          </option>
-                        ))}
+                        <option value="" disabled>{LISTING_FORM.category.placeholder}</option>
+                        {ownedSlugs.map((slug) => <option key={slug} value={slug}>{slug}</option>)}
                       </select>
                     </label>
-
-                    {subcategories.length > 0 && (
-                      <label style={{ ...st.field, flex: 1 }}>
-                        <span style={st.label}>Subcategory</span>
-                        <select
-                          value={subcategory}
-                          onChange={(e) => setSubcategory(e.target.value)}
-                          style={st.input}
-                        >
-                          <option value="">General ({selectedCat?.name})</option>
-                          {subcategories.map((sub) => (
-                            <option key={sub.slug} value={sub.slug}>
-                              {sub.emoji} {sub.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-                  </div>
-
-                  {categories.length > 0 && (
-                    <div style={{ marginTop: -8, marginBottom: 12 }}>
-                      <button
-                        type="button"
-                        style={st.linkBtn}
-                        onClick={() => setSuggesting((s) => !s)}
-                      >
-                        {suggesting ? 'Cancel new category' : '+ Suggest a category or subcategory'}
-                      </button>
-                    </div>
-                  )}
-
-                  {suggesting && (
-                    <div style={st.suggestBox}>
-                      <div style={st.row}>
-                        <label style={{ ...st.field, flex: 1, marginBottom: 8 }}>
-                          <span style={st.label}>Name</span>
-                          <input
-                            type="text"
-                            value={suggestName}
-                            onChange={(e) => setSuggestName(e.target.value)}
-                            maxLength={32}
-                            placeholder="e.g. Racing or Finance"
-                            style={st.input}
-                          />
-                        </label>
-                        <label style={{ ...st.field, width: 84, marginBottom: 8 }}>
-                          <span style={st.label}>Emoji</span>
-                          <input
-                            type="text"
-                            value={suggestEmoji}
-                            onChange={(e) => setSuggestEmoji(e.target.value)}
-                            maxLength={4}
-                            placeholder="🏎️"
-                            style={st.input}
-                          />
-                        </label>
-                      </div>
-                      <label style={{ ...st.field, marginBottom: 8 }}>
-                        <span style={st.label}>Short description</span>
-                        <input
-                          type="text"
-                          value={suggestDesc}
-                          onChange={(e) => setSuggestDesc(e.target.value)}
-                          maxLength={120}
-                          placeholder="What belongs here"
-                          style={st.input}
-                        />
-                      </label>
-                      {selectedCat && (
-                        <label style={st.checkRow}>
-                          <input
-                            type="checkbox"
-                            checked={suggestAsSub}
-                            onChange={(e) => setSuggestAsSub(e.target.checked)}
-                          />
-                          <span>Create as a subcategory inside {selectedCat.emoji} {selectedCat.name}</span>
-                        </label>
-                      )}
-                      {suggestError && <div style={st.errorBox}>{suggestError}</div>}
-                      <button
-                        type="button"
-                        style={st.btnSmall}
-                        disabled={suggestName.trim().length < 2}
-                        onClick={() => void handleSuggest()}
-                      >
-                        Add category
-                      </button>
-                    </div>
-                  )}
-
-                  {hasBackend && allowPublicServerHosting && (
-                    <div style={st.hostingBox}>
-                      <label style={{ ...st.field, marginBottom: 6 }}>
-                        <span style={st.label}>
-                          Hosting mode ({inspection?.backendRuntime?.toUpperCase()} backend detected)
+                    <label className="softn-pub-field">
+                      <span className="softn-pub-label">{LISTING_FORM.changed.label}</span>
+                      <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={400} placeholder={LISTING_FORM.changed.placeholder} className="softn-pub-input" />
+                    </label>
+                    {thumbPreview && <img src={thumbPreview} alt="The new picture" className="softn-pub-shot" />}
+                    {picture}
+                    <GitInstructions key={targetSlug} slug={targetSlug} />
+                  </>
+                ) : (
+                  <>
+                    {crediting && (
+                      <p className="softn-pub-credit">
+                        <span>
+                          Remix of{' '}
+                          <a href={`/app/${remixOf}`} target="_blank" rel="noopener noreferrer" className="softn-pub-link">{crediting}</a>
                         </span>
-                        <select
-                          value={hosting}
-                          onChange={(e) => setHosting(e.target.value as HostingMode)}
-                          style={st.input}
-                        >
-                          <option value="browser">Browser sandbox — runs 100% locally in visitor&rsquo;s browser</option>
-                          <option value="hybrid">Hosted on SoftN (ZIPP safe-sandbox) + local browser option</option>
-                          <option value="server">Hosted on SoftN server only (ZIPP safe-sandbox)</option>
-                        </select>
-                      </label>
-                      {hosting === 'server' && (
-                        <label style={st.checkRow}>
-                          <input
-                            type="checkbox"
-                            checked={withholdBackend}
-                            onChange={(e) => setWithholdBackend(e.target.checked)}
-                          />
-                          <span>Keep backend source server-side only (strip from client download)</span>
+                        {onRemoveRemix && (
+                          <button
+                            type="button"
+                            className="softn-pub-link"
+                            disabled={submitting}
+                            onClick={() => {
+                              onRemoveRemix();
+                              // The button goes with the line it is in.
+                              nameInput.current?.focus();
+                            }}
+                          >
+                            {LISTING_FORM.removeCredit}
+                          </button>
+                        )}
+                      </p>
+                    )}
+                    {remixOf && parent === null && <p className="softn-pub-small softn-pub-credit">{LISTING_FORM.creditGone}</p>}
+                    <label className="softn-pub-field">
+                      <span className="softn-pub-label">{LISTING_FORM.name.label}</span>
+                      <input ref={nameInput} type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={64} placeholder={LISTING_FORM.name.placeholder} className="softn-pub-input" />
+                    </label>
+                    <label className="softn-pub-field">
+                      <span className="softn-pub-label">{LISTING_FORM.description.label}</span>
+                      <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={600} rows={3} placeholder={LISTING_FORM.description.placeholder} className="softn-pub-input" />
+                    </label>
+                    <label className="softn-pub-field">
+                      <span className="softn-pub-label">{LISTING_FORM.author.label}</span>
+                      <input type="text" value={author} onChange={(e) => setAuthor(e.target.value)} maxLength={40} placeholder={LISTING_FORM.author.placeholder} className="softn-pub-input" />
+                    </label>
+
+                    {categoriesError ? (
+                      <div className="softn-pub-warn" role="alert">
+                        <strong>The categories could not be loaded, so there is none to choose yet.</strong> {categoriesError}
+                        <button type="button" className="softn-pub-btn" onClick={() => setCategoriesAsked((n) => n + 1)}>Try again</button>
+                      </div>
+                    ) : (
+                      <Choices
+                        label={LISTING_FORM.category.label}
+                        placeholder={loadingCats && categories.length === 0 ? 'Loading…' : LISTING_FORM.category.placeholder}
+                        choices={ordered.map((c) => ({ value: c.id, label: named(c) }))}
+                        value={category}
+                        onChoose={(id) => { setCategory(id); setSubcategory(''); }}
+                      />
+                    )}
+                    {selectedCat && subcategories.length > 0 && (
+                      <Choices
+                        label={LISTING_FORM.subcategory.label}
+                        choices={[{ value: '', label: LISTING_FORM.subcategory.none }, ...subcategories.map((sub) => ({ value: sub.slug, label: named(sub) }))]}
+                        value={subcategory}
+                        onChoose={setSubcategory}
+                      />
+                    )}
+                    {categories.length > 0 && (
+                      <button type="button" className="softn-pub-link softn-pub-under" aria-expanded={suggesting} onClick={() => setSuggesting((s) => !s)}>
+                        {suggesting ? LISTING_FORM.suggest.close : LISTING_FORM.suggest.open}
+                      </button>
+                    )}
+                    {suggesting && (
+                      <div
+                        className="softn-pub-box"
+                        onKeyDown={(e) => {
+                          // These fields are inside the form, and Enter in one of them would send that.
+                          if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement) || e.target.type !== 'text' || e.nativeEvent.isComposing) return;
+                          e.preventDefault();
+                          if (suggestName.trim().length >= 2) void handleSuggest();
+                        }}
+                      >
+                        {selectedCat && (
+                          <label className="softn-pub-check">
+                            <input type="checkbox" checked={suggestAsSub} onChange={(e) => setSuggestAsSub(e.target.checked)} />
+                            <span>Make it a subcategory of {selectedCat.name}</span>
+                          </label>
+                        )}
+                        <label className="softn-pub-field">
+                          <span className="softn-pub-label">{suggestAsSub && selectedCat ? LISTING_FORM.suggest.subName : LISTING_FORM.suggest.name}</span>
+                          <input type="text" value={suggestName} onChange={(e) => setSuggestName(e.target.value)} maxLength={32}
+                            placeholder={suggestAsSub ? LISTING_FORM.suggest.subNamePlaceholder : LISTING_FORM.suggest.namePlaceholder} className="softn-pub-input" />
                         </label>
-                      )}
-                    </div>
-                  )}
+                        <label className="softn-pub-field">
+                          <span className="softn-pub-label">{LISTING_FORM.suggest.about}</span>
+                          <input type="text" value={suggestDesc} onChange={(e) => setSuggestDesc(e.target.value)} maxLength={120} placeholder={LISTING_FORM.suggest.aboutPlaceholder} className="softn-pub-input" />
+                        </label>
+                        <p className="softn-pub-small">{LISTING_FORM.suggest.note}</p>
+                        {suggestError && <p className="softn-pub-error" role="alert">{suggestError}</p>}
+                        <button type="button" className="softn-pub-btn" disabled={suggestName.trim().length < 2} onClick={() => void handleSuggest()}>
+                          {LISTING_FORM.suggest.add}
+                        </button>
+                      </div>
+                    )}
 
-                  <details style={st.details}>
-                    <summary style={st.summary}>Optional tags and version notes</summary>
-                    <div style={{ paddingTop: 10 }}>
-                      <label style={st.field}>
-                        <span style={st.label}>Tags (comma separated)</span>
-                        <input
-                          type="text"
-                          value={tags}
-                          onChange={(e) => setTags(e.target.value)}
-                          placeholder="arcade, offline, productivity"
-                          style={st.input}
-                        />
-                      </label>
-                      <label style={st.field}>
-                        <span style={st.label}>Version notes</span>
-                        <input
-                          type="text"
-                          value={notes}
-                          onChange={(e) => setNotes(e.target.value)}
-                          maxLength={400}
-                          placeholder="What to try first"
-                          style={st.input}
-                        />
-                      </label>
-                    </div>
-                  </details>
-                </>
-              )}
+                    {setsHosting && (
+                      <>
+                        <label className="softn-pub-field">
+                          <span className="softn-pub-label">{LISTING_FORM.hosting.label}</span>
+                          <select value={hosting} onChange={(e) => setHosting(e.target.value as HostingMode)} className="softn-pub-input">
+                            {(['browser', 'hybrid', 'server'] as const).map((id) => <option key={id} value={id}>{LISTING_FORM.hosting[id]}</option>)}
+                          </select>
+                          <span className="softn-pub-small">{LISTING_FORM.hosting.note}</span>
+                        </label>
+                        {hosting !== 'browser' && (
+                          <label className="softn-pub-field">
+                            <span className="softn-pub-label">{LISTING_FORM.hosting.address}</span>
+                            <input type="text" value={backendUrl} onChange={(e) => setBackendUrl(e.target.value)} maxLength={300} placeholder={LISTING_FORM.hosting.addressPlaceholder} className="softn-pub-input" />
+                          </label>
+                        )}
+                        {hosting === 'server' && (
+                          <label className="softn-pub-check">
+                            <input type="checkbox" checked={withholdBackend} onChange={(e) => setWithholdBackend(e.target.checked)} />
+                            <span>{LISTING_FORM.hosting.withhold}</span>
+                          </label>
+                        )}
+                      </>
+                    )}
 
-              <div style={{ ...st.field, ...st.details, marginTop: 12 }}>
-                <label style={{ ...st.field, marginBottom: 0 }}>
-                  <span style={st.label}>Listing thumbnail (optional)</span>
-                  <input
-                    type="file"
-                    ref={thumbInput}
-                    disabled={submitting}
-                    accept="image/png,image/jpeg,image/webp,image/gif"
-                    onChange={(e) => setThumbFile(e.target.files?.[0] ?? null)}
-                    style={{ ...st.mutedSmall, maxWidth: '100%' }}
-                  />
-                </label>
-                <span style={st.mutedSmall}>
-                  PNG, JPEG, WebP or GIF. The editor fits your image to 1280 × 800.{' '}
-                  {inspection?.thumbnailDataUrl
-                    ? 'Your selection overrides the image in manifest.json.'
-                    : mode === 'update' ? 'Leave blank to keep the current thumbnail.' : 'Leave blank to use the app icon or initial.'}
-                </span>
-                {thumbError && <span style={st.errorBox} role="alert">{thumbError}</span>}
-                {thumbBlocked && !thumbError && <span role="status" style={st.mutedSmall}>Preparing thumbnail…</span>}
-                {thumbPreview && <img src={thumbPreview} alt={thumbFile ? 'Thumbnail preview' : 'Thumbnail from manifest.json'} style={st.thumbPreview} />}
-                <div style={st.row}>
-                  {thumbFile && (
-                    <button type="button" style={st.linkBtn} disabled={submitting} onClick={clearThumbnail}>Clear selection</button>
-                  )}
-                  {mode === 'update' && thumbPreview && (
-                    <button type="button" style={st.btnSmall} disabled={submitting || thumbSaved || (mode === 'update' && !targetSlug)} onClick={() => void saveThumbnailOnly()}>
-                      Update thumbnail only
-                    </button>
-                  )}
-                </div>
-                {thumbSaved && <span role="status" style={st.mutedSmall}>Thumbnail updated. The app version is unchanged.</span>}
+                    <details className="softn-pub-more">
+                      <summary>
+                        <strong>{LISTING_FORM.more.label}</strong> <span className="softn-pub-small">{LISTING_FORM.more.hint}</span>
+                      </summary>
+                      <label className="softn-pub-field">
+                        <span className="softn-pub-label">{LISTING_FORM.tags.label}</span>
+                        <input type="text" value={tags} onChange={(e) => setTags(e.target.value)} placeholder={LISTING_FORM.tags.placeholder} aria-describedby={`${titleId}-tags`} className="softn-pub-input" />
+                        <span className="softn-pub-small" id={`${titleId}-tags`}>{LISTING_FORM.tags.hint}</span>
+                      </label>
+                      <label className="softn-pub-field">
+                        <span className="softn-pub-label">{LISTING_FORM.notes.label}</span>
+                        <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={400} placeholder={LISTING_FORM.notes.placeholder} className="softn-pub-input" />
+                      </label>
+                    </details>
+                  </>
+                )}
               </div>
-              {mode === 'update' && <GitInstructions key={targetSlug} slug={targetSlug} />}
-              {submitError && (
-                <div style={st.errorBox} role="alert">{submitError}</div>
+
+              {/* The directory's card, with nothing in it to press, and the picture where it is seen. */}
+              {mode === 'new' && (
+                <section className="softn-pub-look" aria-label={LISTING_FORM.preview}>
+                  <h3 className="softn-pub-label">{LISTING_FORM.preview}</h3>
+                  <div className="softn-pub-card">
+                    <div className="softn-pub-card-picture" data-own={thumbPreview ? '' : undefined}>
+                      {thumbPreview || inspection?.iconDataUrl
+                        ? <img src={thumbPreview || inspection?.iconDataUrl || ''} alt="" />
+                        : <span>{(name.trim().charAt(0) || 'S').toUpperCase()}</span>}
+                    </div>
+                    <div className="softn-pub-card-words">
+                      <strong>{name.trim() || 'Your app'}</strong>
+                      <p>{description.trim() || LISTING_FORM.noDescription}</p>
+                    </div>
+                    <p className="softn-pub-card-facts">
+                      <span>{author.trim() || LISTING_FORM.noAuthor}</span>
+                      {crediting && <span>remix of {crediting}</span>}
+                      {selectedCat && <span>{selectedCat.name}{part ? ` · ${part.name}` : ''}</span>}
+                    </p>
+                  </div>
+                  {inspection && !inspection.problem && <p className="softn-pub-small">{asksFor(inspection.capabilities)}</p>}
+                  {picture}
+                </section>
               )}
             </form>
           )}
         </div>
 
-        <div style={st.footer}>
+        <div className="softn-pub-footer">
           {published ? (
-            <button type="button" style={st.btnPrimary} disabled={submitting} onClick={onClose}>
+            <button type="button" className="softn-pub-btn softn-pub-primary" disabled={submitting} onClick={onClose}>
               Keep editing
             </button>
           ) : (
             <>
-              {onOpenFullPublishPage && (
-                <button
-                  type="button"
-                  style={{ ...st.linkBtn, marginRight: 'auto' }}
-                  disabled={submitting}
-                  onClick={() => {
-                    onClose();
-                    onOpenFullPublishPage();
-                  }}
-                >
-                  Open full /publish page ↗
-                </button>
-              )}
-              <button type="button" style={st.btn} onClick={onClose} disabled={submitting}>
+              <div className="softn-pub-say">
+                {submitError && <p className="softn-pub-error" role="alert">{submitError}</p>}
+                {mode === 'new' && <p className="softn-pub-small">{LISTING_FORM.isPublic}</p>}
+                <p role="status">{submitting ? '' : missing}</p>
+              </div>
+              <button type="button" className="softn-pub-btn" onClick={onClose} disabled={submitting}>
                 Cancel
               </button>
               <button
                 type="submit"
                 form="softn-direct-publish-form"
-                style={st.btnPrimary}
-                disabled={
-                  building ||
-                  submitting ||
-                  bundleBlocked ||
-                  thumbBlocked ||
-                  !bundle ||
-                  (mode === 'new' && (!name.trim() || !category)) ||
-                  (mode === 'update' && !targetSlug)
-                }
+                className="softn-pub-btn softn-pub-primary"
+                disabled={submitting || bundleBlocked || !bundle || missing !== null}
               >
-                {submitting
-                  ? 'Publishing…'
-                  : mode === 'update'
-                    ? 'Publish new version'
-                    : 'Publish app'}
+                {submitting ? LISTING_FORM.publishing : mode === 'update' ? LISTING_FORM.publishVersion : crediting ? LISTING_FORM.publishRemix : LISTING_FORM.publish}
               </button>
             </>
           )}
@@ -994,394 +914,3 @@ export function PublishModal({
     </div>
   );
 }
-
-const st: Record<string, React.CSSProperties> = {
-  overlay: {
-    position: 'fixed',
-    inset: 0,
-    zIndex: 10000,
-    background: 'rgba(10, 12, 16, 0.65)',
-    backdropFilter: 'blur(4px)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 16,
-  },
-  dialog: {
-    width: '100%',
-    maxWidth: 560,
-    maxHeight: '90vh',
-    display: 'flex',
-    flexDirection: 'column',
-    background: 'var(--ink, #141820)',
-    color: 'var(--paper, #f2f0ec)',
-    border: '1px solid var(--line-strong, #333b47)',
-    borderRadius: 14,
-    boxShadow: 'var(--shadow, 0 20px 50px rgba(0, 0, 0, 0.45))',
-    fontFamily: 'var(--body, system-ui, -apple-system, sans-serif)',
-    overflow: 'hidden',
-  },
-  header: {
-    display: 'flex',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 12,
-    padding: '18px 22px 14px',
-    borderBottom: '1px solid var(--line-soft, #1c212a)',
-  },
-  title: {
-    margin: 0,
-    fontFamily: 'var(--display, system-ui, sans-serif)',
-    fontSize: 18,
-    fontWeight: 700,
-    letterSpacing: '-0.015em',
-    color: 'var(--paper, #f2f0ec)',
-  },
-  subtitle: {
-    margin: '4px 0 0',
-    fontSize: 12.5,
-    color: 'var(--dim, #8b94a2)',
-  },
-  closeBtn: {
-    background: 'transparent',
-    border: 'none',
-    color: 'var(--dim, #8b94a2)',
-    fontSize: 16,
-    cursor: 'pointer',
-    padding: '4px 8px',
-    borderRadius: 6,
-  },
-  body: {
-    padding: '18px 22px',
-    overflowY: 'auto',
-    flex: 1,
-    minHeight: 0,
-  },
-  bundleCard: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 12,
-    padding: '10px 12px',
-    borderRadius: 10,
-    border: '1px solid var(--line, #262c36)',
-    background: 'var(--inset, rgba(255, 255, 255, 0.04))',
-    marginBottom: 14,
-  },
-  bundleIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 9,
-    objectFit: 'cover',
-    flexShrink: 0,
-  },
-  bundleIconPlaceholder: {
-    width: 38,
-    height: 38,
-    borderRadius: 9,
-    background: 'var(--mint-glow, rgba(53, 224, 192, 0.14))',
-    border: '1px solid var(--mint-edge, rgba(53, 224, 192, 0.35))',
-    color: 'var(--paper, #f2f0ec)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    fontWeight: 700,
-    fontSize: 16,
-    flexShrink: 0,
-  },
-  bundleTitle: {
-    fontSize: 13.5,
-    fontWeight: 600,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  readyPill: {
-    fontSize: 11,
-    fontWeight: 600,
-    padding: '3px 9px',
-    borderRadius: 999,
-    background: 'var(--mint-glow, rgba(53, 224, 192, 0.16))',
-    border: '1px solid var(--mint-edge, rgba(53, 224, 192, 0.4))',
-    color: 'var(--paper, #f2f0ec)',
-    flexShrink: 0,
-  },
-  modeBar: {
-    display: 'flex',
-    gap: 6,
-    padding: 4,
-    borderRadius: 9,
-    border: '1px solid var(--line, #262c36)',
-    background: 'var(--inset, rgba(255, 255, 255, 0.03))',
-    marginBottom: 14,
-  },
-  modeBtn: {
-    flex: 1,
-    padding: '7px 10px',
-    borderRadius: 6,
-    border: 'none',
-    background: 'transparent',
-    color: 'var(--dim, #8b94a2)',
-    fontSize: 12.5,
-    fontWeight: 600,
-    cursor: 'pointer',
-  },
-  modeBtnActive: {
-    flex: 1,
-    padding: '7px 10px',
-    borderRadius: 6,
-    border: '1px solid var(--line-strong, #333b47)',
-    background: 'var(--ink, #141820)',
-    color: 'var(--paper, #f2f0ec)',
-    fontSize: 12.5,
-    fontWeight: 600,
-    cursor: 'pointer',
-  },
-  row: {
-    display: 'flex',
-    gap: 12,
-    flexWrap: 'wrap',
-  },
-  field: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 5,
-    marginBottom: 12,
-  },
-  label: {
-    fontSize: 12,
-    fontWeight: 600,
-    color: 'var(--dim, #8b94a2)',
-  },
-  input: {
-    width: '100%',
-    boxSizing: 'border-box',
-    padding: '8px 10px',
-    borderRadius: 8,
-    border: '1px solid var(--line-strong, #333b47)',
-    background: 'var(--inset, rgba(255, 255, 255, 0.04))',
-    color: 'var(--paper, #f2f0ec)',
-    fontSize: 13.5,
-    fontFamily: 'inherit',
-  },
-  textarea: {
-    width: '100%',
-    boxSizing: 'border-box',
-    padding: '8px 10px',
-    borderRadius: 8,
-    border: '1px solid var(--line-strong, #333b47)',
-    background: 'var(--inset, rgba(255, 255, 255, 0.04))',
-    color: 'var(--paper, #f2f0ec)',
-    fontSize: 13.5,
-    fontFamily: 'inherit',
-    resize: 'vertical',
-  },
-  suggestBox: {
-    padding: '10px 12px',
-    borderRadius: 10,
-    border: '1px solid var(--line, #262c36)',
-    background: 'var(--inset, rgba(255, 255, 255, 0.03))',
-    marginBottom: 12,
-  },
-  hostingBox: {
-    padding: '10px 12px',
-    borderRadius: 10,
-    border: '1px solid var(--line, #262c36)',
-    background: 'var(--inset, rgba(255, 255, 255, 0.03))',
-    marginBottom: 12,
-  },
-  checkRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-    fontSize: 12.5,
-    color: 'var(--paper, #f2f0ec)',
-    marginBottom: 8,
-    cursor: 'pointer',
-  },
-  details: {
-    borderTop: '1px solid var(--line-soft, #1c212a)',
-    paddingTop: 10,
-    marginTop: 4,
-  },
-  summary: {
-    fontSize: 12.5,
-    fontWeight: 600,
-    color: 'var(--dim, #8b94a2)',
-    cursor: 'pointer',
-    userSelect: 'none',
-  },
-  thumbPreview: {
-    marginTop: 8,
-    maxWidth: 200,
-    maxHeight: 125,
-    borderRadius: 8,
-    border: '1px solid var(--line, #262c36)',
-    objectFit: 'cover',
-  },
-  mutedSmall: {
-    fontSize: 12,
-    color: 'var(--dim, #8b94a2)',
-    lineHeight: 1.4,
-  },
-  errorBox: {
-    padding: '10px 12px',
-    borderRadius: 8,
-    border: '1px solid var(--danger, #ff6b6b)',
-    background: 'rgba(255, 107, 107, 0.1)',
-    color: 'var(--paper, #f2f0ec)',
-    fontSize: 13,
-    lineHeight: 1.45,
-    marginBottom: 12,
-  },
-  warnBox: {
-    padding: '10px 12px',
-    borderRadius: 8,
-    border: '1px solid var(--warn, #e8a33d)',
-    background: 'rgba(232, 163, 61, 0.1)',
-    color: 'var(--paper, #f2f0ec)',
-    fontSize: 12.5,
-    lineHeight: 1.45,
-    marginBottom: 12,
-  },
-  linkBtn: {
-    background: 'none',
-    border: 'none',
-    padding: 0,
-    color: 'var(--mint, #35e0c0)',
-    fontSize: 12.5,
-    fontWeight: 600,
-    cursor: 'pointer',
-    textDecoration: 'underline',
-  },
-  link: {
-    color: 'var(--mint, #35e0c0)',
-    textDecoration: 'underline',
-  },
-  footer: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 10,
-    padding: '12px 22px',
-    borderTop: '1px solid var(--line-soft, #1c212a)',
-  },
-  btn: {
-    padding: '8px 14px',
-    borderRadius: 8,
-    border: '1px solid var(--line-strong, #333b47)',
-    background: 'transparent',
-    color: 'var(--paper, #f2f0ec)',
-    fontSize: 13,
-    fontWeight: 600,
-    cursor: 'pointer',
-  },
-  btnSmall: {
-    padding: '6px 12px',
-    borderRadius: 7,
-    border: '1px solid var(--line-strong, #333b47)',
-    background: 'transparent',
-    color: 'var(--paper, #f2f0ec)',
-    fontSize: 12,
-    fontWeight: 600,
-    cursor: 'pointer',
-  },
-  btnPrimary: {
-    padding: '8px 16px',
-    borderRadius: 8,
-    border: 'none',
-    background: 'var(--paper, #f2f0ec)',
-    color: 'var(--ink, #101317)',
-    fontSize: 13,
-    fontWeight: 700,
-    cursor: 'pointer',
-  },
-  btnPrimaryLink: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    padding: '8px 16px',
-    borderRadius: 8,
-    background: 'var(--paper, #f2f0ec)',
-    color: 'var(--ink, #101317)',
-    fontSize: 13,
-    fontWeight: 700,
-    textDecoration: 'none',
-  },
-  btnLink: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    padding: '8px 14px',
-    borderRadius: 8,
-    border: '1px solid var(--line-strong, #333b47)',
-    color: 'var(--paper, #f2f0ec)',
-    fontSize: 13,
-    fontWeight: 600,
-    textDecoration: 'none',
-  },
-  successWrap: {
-    textAlign: 'center',
-    padding: '8px 0',
-  },
-  successBadge: {
-    width: 48,
-    height: 48,
-    margin: '0 auto 12px',
-    borderRadius: '50%',
-    background: 'var(--mint-glow, rgba(53, 224, 192, 0.18))',
-    border: '1px solid var(--mint-edge, rgba(53, 224, 192, 0.45))',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    fontSize: 22,
-    fontWeight: 700,
-  },
-  successHeading: {
-    margin: '0 0 6px',
-    fontSize: 20,
-    fontFamily: 'var(--display, system-ui, sans-serif)',
-  },
-  successSub: {
-    margin: '0 0 18px',
-    fontSize: 13,
-    color: 'var(--dim, #8b94a2)',
-    wordBreak: 'break-all',
-  },
-  actionRow: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: 8,
-    justifyContent: 'center',
-    marginBottom: 18,
-  },
-  keyCard: {
-    textAlign: 'left',
-    padding: '12px 14px',
-    borderRadius: 10,
-    border: '1px solid var(--line, #262c36)',
-    background: 'var(--inset, rgba(255, 255, 255, 0.04))',
-  },
-  keyHeader: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-    gap: 8,
-    flexWrap: 'wrap',
-    marginBottom: 8,
-  },
-  keyRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-  },
-  keyCode: {
-    flex: 1,
-    minWidth: 0,
-    fontFamily: 'var(--mono, monospace)',
-    fontSize: 12,
-    padding: '6px 8px',
-    borderRadius: 6,
-    background: 'var(--ink, #101317)',
-    border: '1px solid var(--line-soft, #1c212a)',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-  },
-};

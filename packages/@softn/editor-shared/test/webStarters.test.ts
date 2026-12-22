@@ -1,5 +1,32 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { strFromU8, unzipSync } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
-import { COMPONENT_STARTERS, WEB_STARTERS, createWebStarter } from '../src/webStarters';
+import { COMPONENT_STARTERS, STARTER_APPS, WEB_STARTERS, createStarterApp, createWebStarter } from '../src/webStarters';
+
+const publishedExamples = path.join(import.meta.dirname, '../../../../apps/softn-site/public/examples/');
+
+describe('starter apps', () => {
+  const files = { vanilla: 'TrailPack', react: 'RatioBar', vue: 'Swatchbook' };
+
+  for (const app of STARTER_APPS) {
+    it(`opens ${app.name} as the source the site publishes, without its build output`, async () => {
+      const published = unzipSync(new Uint8Array(readFileSync(publishedExamples + files[app.id] + '.softn')));
+      const project = Object.fromEntries((await createStarterApp(app.id)).map(({ path, content }) => [path, content]));
+      const authored = Object.keys(published).filter((path) => !path.startsWith('__softn_generated__/') && !/^(?:LICENSE|NOTICE)\.txt$/.test(path));
+      expect(Object.keys(project).sort()).toEqual(authored.sort());
+      for (const path of authored) expect(project[path], path).toBe(strFromU8(published[path]).replace(/\r\n/g, '\n'));
+      expect(project).toHaveProperty([app.sourceFile]);
+      expect(app.picture).toContain(files[app.id] + '.webp');
+    });
+  }
+
+  it('takes a name and a description of its own into the manifest and the page title', async () => {
+    const files = Object.fromEntries((await createStarterApp('react', { name: 'Tea & <friends>', description: 'For two.' })).map(({ path, content }) => [path, content]));
+    expect(JSON.parse(files['manifest.json'])).toMatchObject({ name: 'Tea & <friends>', description: 'For two.' });
+    expect(new DOMParser().parseFromString(files['index.html'], 'text/html').title).toBe('Tea & <friends>');
+  });
+});
 
 describe('editable web starters', () => {
   for (const { id, name } of WEB_STARTERS) {

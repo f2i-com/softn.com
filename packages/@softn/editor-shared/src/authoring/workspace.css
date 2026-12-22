@@ -10,7 +10,7 @@
   cursor: pointer; border-radius: 7px; min-height: 34px; font: 600 13px/1.35 var(--body, sans-serif);
 }
 .sn-designers button:hover, .sn-authoring button:hover { color: var(--mint); border-color: currentColor; }
-.sn-designers button:focus-visible, .sn-authoring button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+.sn-designers button:focus-visible, .sn-authoring button:focus-visible { outline: 2px solid var(--focus, var(--paper)); outline-offset: 2px; }
 .sn-authoring button:disabled { opacity: .6; cursor: default; }
 dialog.sn-authoring { width: 100%; max-width: none; height: 100dvh; max-height: none; border: none; margin: 0; padding: 0;
   background: var(--ink); color: var(--paper); font: 14px/1.35 var(--body, sans-serif); }

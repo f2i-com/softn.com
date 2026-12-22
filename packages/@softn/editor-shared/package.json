@@ -26,6 +26,10 @@
     "./useHostedSaveLabel": "./src/useHostedSaveLabel.ts",
     "./directPublish": "./src/directPublish.ts",
     "./PublishModal": "./src/PublishModal.tsx",
+    "./Workbench": "./src/Workbench.tsx",
+    "./workbench.css": "./src/workbench.css",
+    "./CodeEditor": "./src/CodeEditor.tsx",
+    "./DataStart": "./src/DataStart.tsx",
     "./sqliteDatabase": "./src/sqliteDatabase.ts",
     "./SqliteDatabaseAdmin": "./src/SqliteDatabaseAdmin.tsx",
     "./sqliteAdmin.css": "./src/sqliteAdmin.css",
@@ -36,6 +40,7 @@
   },
   "dependencies": {
     "@softn/bundle-format": "*",
+    "@softn/components": "*",
     "@softn/container": "*",
     "@vue/compiler-sfc": "^3.5.45",
     "fflate": "^0.8.2",

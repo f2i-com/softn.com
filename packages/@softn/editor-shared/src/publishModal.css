@@ -1,0 +1,583 @@
+/*
+ * Agent's and Builder's publish dialog (PublishModal.tsx): the publish page's
+ * form, with the card it makes beside it where there is room. Every colour is
+ * a brand token, so the dialog follows the page's theme.
+ */
+
+.softn-pub-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(10, 12, 16, 0.65);
+}
+
+.softn-pub-dialog {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 36rem;
+  max-height: calc(100dvh - 2rem);
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--ink-2);
+  box-shadow: var(--shadow);
+  color: var(--paper);
+  font-family: var(--body);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  text-align: left;
+}
+
+.softn-pub-dialog[data-wide] {
+  max-width: 60rem;
+}
+
+/* Focused for the keyboard and the screen reader: neither is a control. */
+.softn-pub-dialog:focus,
+.softn-pub-live:focus {
+  outline: none;
+}
+
+.softn-pub-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.25rem 1.5rem 1rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.softn-pub-title,
+.softn-pub-live {
+  margin: 0;
+  color: var(--paper);
+  font-family: var(--display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.softn-pub-live {
+  margin-bottom: 0.25rem;
+}
+
+.softn-pub-small {
+  margin: 0;
+  color: var(--dim);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.softn-pub-header .softn-pub-small {
+  margin-top: 0.25rem;
+}
+
+.softn-pub-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 2rem;
+  height: 2rem;
+  margin: -0.25rem -0.5rem 0 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.softn-pub-close:hover {
+  color: var(--paper);
+}
+
+.softn-pub-body {
+  flex: 1;
+  min-height: 0;
+  padding: 1.25rem 1.5rem;
+  overflow-y: auto;
+}
+
+/* ── The form, and the card beside it ─────────────────────────────── */
+
+@media (min-width: 52rem) {
+  [data-wide] .softn-pub-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 20rem;
+    gap: 2rem;
+    align-items: start;
+  }
+
+  [data-wide] .softn-pub-look {
+    position: sticky;
+    top: 0;
+  }
+}
+
+.softn-pub-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.softn-pub-fields > *,
+.softn-pub-box > * {
+  margin: 0;
+}
+
+.softn-pub-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+
+.softn-pub-label {
+  margin: 0;
+  color: var(--dim);
+  font: 400 0.8125rem/1.5 var(--body);
+}
+
+.softn-pub-input {
+  width: 100%;
+  min-height: 2.5rem;
+  box-sizing: border-box;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--paper);
+  font: inherit;
+  font-size: 1rem;
+}
+
+.softn-pub-input::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+
+textarea.softn-pub-input {
+  resize: vertical;
+}
+
+/* The app this one was made from, and the way to leave it out. */
+.softn-pub-credit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+}
+
+/* One choice of several: all of them to press, or the browser's list on a phone. */
+.softn-pub-list {
+  display: none;
+}
+
+.softn-pub-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+.softn-pub-chips > legend {
+  margin-bottom: 0.375rem;
+  padding: 0;
+}
+
+.softn-pub-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--dim);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.softn-pub-chip:hover {
+  border-color: var(--line-strong);
+  color: var(--paper);
+}
+
+.softn-pub-chip:has(:checked) {
+  border-color: var(--paper);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.softn-pub-chip > input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+@media (max-width: 40rem) {
+  .softn-pub-list {
+    display: flex;
+  }
+
+  .softn-pub-chips {
+    display: none;
+  }
+}
+
+.softn-pub-under,
+.softn-pub-modes {
+  align-self: flex-start;
+}
+
+.softn-pub-box {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.75rem;
+  padding-left: 1rem;
+  border-left: 2px solid var(--line);
+}
+
+.softn-pub-box > .softn-pub-btn {
+  align-self: flex-start;
+}
+
+.softn-pub-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 1.5rem;
+  cursor: pointer;
+}
+
+.softn-pub-more {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.softn-pub-more > summary {
+  padding: 0.625rem 0.875rem;
+  cursor: pointer;
+}
+
+.softn-pub-more > summary > .softn-pub-small {
+  margin-left: 0.5rem;
+}
+
+.softn-pub-more > .softn-pub-field {
+  padding: 0 0.875rem 0.875rem;
+}
+
+/* ── How it will look ─────────────────────────────────────────────── */
+
+.softn-pub-look {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.softn-pub-card {
+  display: grid;
+  grid-template-columns: 5.25rem minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.softn-pub-card-picture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  aspect-ratio: 16 / 10;
+  border-radius: 9px;
+  background: var(--ink-3);
+  color: var(--dim);
+  font: 700 1.25rem/1 var(--display);
+}
+
+.softn-pub-card-picture > img {
+  height: 64%;
+  object-fit: contain;
+}
+
+.softn-pub-card-picture[data-own] > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.softn-pub-card-words {
+  min-width: 0;
+}
+
+.softn-pub-card-words > strong {
+  display: block;
+  overflow: hidden;
+  font: 700 0.9375rem/1.3 var(--display);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.softn-pub-card-words > p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  color: var(--dim);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.softn-pub-card-facts {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  gap: 0.125rem 0.75rem;
+  margin: 0;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line-soft);
+  color: var(--dim);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.softn-pub-picture {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.softn-pub-shot {
+  align-self: flex-start;
+  width: 12.5rem;
+  max-width: 100%;
+  aspect-ratio: 16 / 10;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  object-fit: cover;
+}
+
+.softn-pub-buttons,
+.softn-pub-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.softn-pub-buttons > .softn-pub-link {
+  margin-left: 0.5rem;
+}
+
+/* ── What it says, and its buttons ────────────────────────────────── */
+
+.softn-pub-error,
+.softn-pub-warn {
+  margin: 0;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.softn-pub-warn {
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--paper);
+}
+
+.softn-pub-warn > .softn-pub-btn {
+  display: flex;
+  margin-top: 0.5rem;
+}
+
+.softn-pub-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--paper);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--dimmer);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.softn-pub-link:hover {
+  text-decoration-color: var(--paper);
+}
+
+.softn-pub-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 0.75rem 1.5rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.softn-pub-say {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.softn-pub-say > p {
+  margin: 0;
+}
+
+.softn-pub-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.875rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: none;
+  color: var(--paper);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.softn-pub-primary {
+  border-color: var(--paper);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.softn-pub-btn:disabled,
+.softn-pub-link:disabled,
+.softn-pub-modes > button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.softn-pub-dialog :is(a, button, input, select, textarea, summary):focus-visible,
+.softn-pub-chip:has(:focus-visible) {
+  outline: 2px solid var(--paper);
+  outline-offset: 2px;
+}
+
+/* ── It is live ───────────────────────────────────────────────────── */
+
+.softn-pub-done > .softn-pub-actions,
+.softn-pub-done > .softn-pub-warn {
+  margin: 1.25rem 0;
+}
+
+.softn-pub-key {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.softn-pub-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 0.75rem;
+}
+
+.softn-pub-details {
+  margin: 1rem 0 0;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.softn-pub-summary {
+  padding: 0.25rem 0;
+  color: var(--dim);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.softn-pub-code {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 40rem) {
+  .softn-pub-overlay {
+    padding: 0;
+  }
+
+  .softn-pub-dialog {
+    height: 100dvh;
+    max-height: none;
+    border: none;
+    border-radius: 0;
+  }
+
+  .softn-pub-header,
+  .softn-pub-body,
+  .softn-pub-footer {
+    padding-inline: 1rem;
+  }
+
+  .softn-pub-say {
+    flex-basis: 100%;
+  }
+}
+
+/* Beside the form the card has its own column; under it, it starts a part of its own. */
+@media (max-width: 51.99rem) {
+  .softn-pub-look {
+    margin-top: 1.5rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .softn-pub-input,
+  .softn-pub-btn,
+  .softn-pub-link:is(button),
+  .softn-pub-summary,
+  .softn-pub-more > summary,
+  .softn-pub-modes > button,
+  .softn-pub-chip,
+  .softn-pub-check {
+    min-height: 2.75rem;
+  }
+
+  .softn-pub-more > summary {
+    padding-block: 0.75rem;
+  }
+
+  .softn-pub-close {
+    width: 2.75rem;
+    height: 2.75rem;
+    margin-top: -0.5rem;
+  }
+}

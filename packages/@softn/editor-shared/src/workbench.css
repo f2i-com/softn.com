@@ -1,0 +1,395 @@
+/*
+ * What Agent's editor and Builder's have in common on the screen: the controls
+ * of the bar over the project, the heads of the panels, the list of files and
+ * the bar over the running app. Both apps draw these from here and nowhere
+ * else, so that going from one to the other is not going to another product.
+ *
+ *   wb-tabs      a choice between views: words on a quiet track, the chosen one raised
+ *   wb-tool      a button in a bar: a drawing and a word, no border
+ *   wb-icon      a small button that is only its drawing
+ *   wb-primary   the one main button of a screen
+ *   wb-menu      what a button opens (Workbench.tsx, ActionMenu)
+ *   wb-panel-*   a panel's head
+ *   wb-file      a row in the list of files
+ *   wb-running   the app is running (Workbench.tsx, Running)
+ *
+ * The colours are the brand's tokens. The ink is what is selected or pressed;
+ * mint is on nothing here but the dot of what is running.
+ */
+
+:is(.wb-tabs, .wb-tool, .wb-icon, .wb-primary, .wb-menu, .wb-file) {
+  --wb-hover: color-mix(in srgb, var(--paper) 5%, transparent);
+  --wb-chosen: color-mix(in srgb, var(--paper) 8%, transparent);
+}
+
+/* ── A choice between views ────────────────────────────────────── */
+
+.wb-tabs {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--ink-3);
+}
+
+.wb-tabs > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 1.75rem;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dim);
+  font: 500 0.75rem/1 var(--body);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 160ms var(--ease),
+    color 160ms var(--ease);
+}
+
+.wb-tabs > button:hover {
+  color: var(--paper);
+}
+
+.wb-tabs > button:is([aria-pressed='true'], [aria-selected='true']) {
+  background: var(--ink-2);
+  color: var(--paper);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+/* The words say it. A drawing is only for a bar too short for them (data-pictures). */
+.wb-tabs > button > svg {
+  display: none;
+}
+
+/* ── Buttons ───────────────────────────────────────────────────── */
+
+.wb-tool,
+.wb-primary {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 2rem;
+  padding: 0 0.625rem;
+  border: 0;
+  border-radius: 6px;
+  font: 400 0.8125rem/1 var(--body);
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background 160ms var(--ease),
+    color 160ms var(--ease);
+}
+
+.wb-tool {
+  background: transparent;
+  color: var(--dim);
+}
+
+.wb-tool:hover:not(:disabled, [aria-disabled='true']),
+.wb-tool[aria-expanded='true'] {
+  background: var(--wb-hover);
+  color: var(--paper);
+}
+
+/* What it shows is on the screen: quiet, so that the main button stays the only dark one. */
+.wb-tool[aria-pressed='true'] {
+  background: var(--wb-chosen);
+  color: var(--paper);
+}
+
+.wb-primary {
+  padding-inline: 0.75rem;
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.wb-primary:hover:not(:disabled, [aria-disabled='true']) {
+  background: var(--invert-hover);
+}
+
+:is(.wb-tool, .wb-icon, .wb-primary):is(:disabled, [aria-disabled='true']) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wb-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+  transition:
+    background 160ms var(--ease),
+    color 160ms var(--ease);
+}
+
+.wb-icon:hover:not(:disabled, [aria-disabled='true']),
+.wb-icon[aria-expanded='true'] {
+  background: var(--wb-hover);
+  color: var(--paper);
+}
+
+/* ── A button's menu ───────────────────────────────────────────── */
+
+.wb-menu-group {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.wb-menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 4px);
+  display: grid;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 11rem;
+  max-width: min(18rem, calc(100vw - 24px));
+  max-height: min(70dvh, 26rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--ink-2);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 15%);
+}
+
+.wb-menu[data-align='start'] {
+  left: 0;
+}
+
+.wb-menu[data-align='end'] {
+  right: 0;
+}
+
+.wb-menu-item {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--paper);
+  font: 0.875rem/1.3 var(--body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-menu-item > svg {
+  justify-self: center;
+  color: var(--dim);
+}
+
+.wb-menu-item:is(:hover, :focus):not([aria-disabled='true']) {
+  background: var(--wb-hover);
+}
+
+#root .wb-menu-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.wb-menu-item[data-tone='danger'],
+.wb-menu-item[data-tone='danger'] > svg {
+  color: var(--danger);
+}
+
+.wb-menu-item[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wb-menu-rule {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line-soft);
+}
+
+.wb-kbd {
+  color: var(--dimmer);
+  font: 0.75rem/1 var(--mono);
+}
+
+/* ── A panel's head ────────────────────────────────────────────── */
+
+.wb-panel-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.5rem 0.25rem 0.75rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.wb-panel-title {
+  margin: 0;
+  color: var(--paper);
+  font: 700 0.875rem/1.4 var(--display);
+  letter-spacing: -0.01em;
+}
+
+.wb-panel-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+/* A panel beside the page goes to its edge. One drawn as a sheet over the page shows the cross instead. */
+.wb-hide-sheet {
+  display: none;
+}
+
+/* ── The list of files ─────────────────────────────────────────── */
+
+.wb-file {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 1.75rem;
+  padding: 0 0.375rem 0 0.75rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--paper);
+  font: 0.8125rem/1.4 var(--body);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+
+.wb-file svg {
+  flex-shrink: 0;
+  color: var(--dim);
+}
+
+.wb-file:hover:not([data-open]) {
+  background: var(--wb-hover);
+}
+
+/* The open file: the ink, faintly, with a rule at the edge. */
+.wb-file[data-open] {
+  background: var(--wb-chosen);
+  box-shadow: inset 2px 0 0 var(--paper);
+  font-weight: 500;
+}
+
+.wb-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The row's own menu: there under the pointer, on the row the keyboard is on, and on the open file. */
+.wb-file > .wb-icon {
+  width: 1.5rem;
+  height: 1.5rem;
+  opacity: 0;
+}
+
+.wb-file:is(:hover, :focus-within, [data-open]) > .wb-icon,
+.wb-file > .wb-icon[aria-expanded='true'] {
+  opacity: 1;
+}
+
+/* A closed group at the end of the list: files that are there and are seldom opened. */
+.wb-file[data-group] {
+  color: var(--dim);
+}
+
+.wb-file[data-group] > svg:first-child {
+  transition: transform 120ms var(--ease);
+}
+
+.wb-file[data-group][aria-expanded='true'] > svg:first-child {
+  transform: rotate(90deg);
+}
+
+/* ── Running ───────────────────────────────────────────────────── */
+
+.wb-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4375rem;
+  /* Room for the dot's halo. */
+  padding-left: 3px;
+  color: var(--dim);
+  font: 400 0.75rem/1.4 var(--body);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.wb-running::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mint);
+  box-shadow: 0 0 0 3px var(--mint-glow);
+}
+
+/* ── A finger's height ─────────────────────────────────────────── */
+
+@media (pointer: coarse) {
+  .wb-tabs > button,
+  .wb-tool,
+  .wb-primary,
+  .wb-menu-item,
+  .wb-file {
+    min-height: 2.75rem;
+  }
+
+  .wb-icon,
+  .wb-file > .wb-icon {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .wb-tabs > button {
+    min-width: 2.75rem;
+  }
+
+  .wb-file > .wb-icon {
+    opacity: 1;
+  }
+
+  .wb-file {
+    font-size: 0.875rem;
+  }
+
+  /* The keys are for a keyboard. */
+  .wb-menu-item > .wb-kbd {
+    display: none;
+  }
+}

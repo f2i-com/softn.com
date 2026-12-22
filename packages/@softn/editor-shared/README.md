@@ -2,11 +2,13 @@
 
 Builder and Studio share these project and workspace tools.
 
-- `webStarters` supplies the project picker and creates editable vanilla JS,
-  React and Vue projects. `createWebStarter(id, options)` returns the manifest,
-  HTML, CSS and JavaScript as path/content pairs. React and Vue projects
-  include their own local production library. The editors build those
-  libraries with `starterVendorsPlugin()` and cache them for offline creation.
+- `webStarters` supplies what a new project can start from. `STARTER_APPS` is
+  the three finished apps of `examples/offline-web-apps`, each with its picture;
+  `createStarterApp(id)` returns the editable source of one as path/content
+  pairs. `createWebStarter(id, options)` writes a small app in JavaScript,
+  React or Vue under a name of its own. React and Vue projects include their
+  own local production library. The editors build those libraries with
+  `starterVendorsPlugin()` and cache them for offline creation.
 
 ## Publishing from Agent and Builder
 
@@ -23,10 +25,10 @@ Select the listing and confirm the public upload in the dialog. The tool
 receives no credentials and cannot submit the form. FormLogic-hosted editors
 keep their own save workflow.
 
-Choose a PNG, JPEG, WebP or GIF for **Listing thumbnail**. An explicit selection
+Choose a PNG, JPEG, WebP or GIF as the listing's picture. An explicit selection
 overrides the preview from `manifest.thumbnail`. On an existing listing,
-**Update thumbnail only** changes the image without creating another version.
-If a new listing succeeds but its picture fails to save, **Retry thumbnail only**
+**Change only the picture** changes the image without creating another version.
+If a new listing succeeds but its picture fails to save, **Send the picture again**
 keeps the listing and edit key intact.
 
 The Git instructions appear after publication and when choosing an existing

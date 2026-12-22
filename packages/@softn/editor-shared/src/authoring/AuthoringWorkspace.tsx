@@ -101,7 +101,7 @@ export function AuthoringWorkspace({project, draftId, retained, close, apply, ap
           if (!active || rev !== editor.revision()) return;
           dirty.current = false;
           setName(snapshot.name); setStatus('Draft saved');
-        }).catch(() => { if (active) setStatus('Draft not saved. Export a copy.'); })
+        }).catch(() => { if (active) setStatus('Draft not saved. Download a copy.'); })
           .finally(() => { saving.current = undefined; });
       }, 450);
     }
@@ -146,9 +146,9 @@ export function AuthoringWorkspace({project, draftId, retained, close, apply, ap
       } else {
         const record = await stageBundleHandoff(bytes, result.snapshot.name, app, action);
         current();
-        if (!record) throw new Error('Local transfer unavailable. Export the bundle and open the file instead.');
+        if (!record) throw new Error('The app could not be passed on. Download it and open the file instead.');
         setLink({url: handoffUrl(action === 'studio' ? '/studio/' : '/web/', action, record.id),
-          title: action === 'studio' ? 'Open in Agent' : 'Open in universal player'});
+          title: action === 'studio' ? 'Open in Agent' : 'Open in Runtime'});
       }
     } catch (err) {
       if (session.current === editor) setError(err instanceof Error ? err.message : String(err));
@@ -159,8 +159,8 @@ export function AuthoringWorkspace({project, draftId, retained, close, apply, ap
       <button type="button" onClick={dismiss} disabled={applying}>← {app === 'builder' ? 'Builder' : 'Agent'}</button>
       <strong title={name}>{name}</strong><small>{label}</small>
       <span role="status">{busy ? 'Compiling…' : status}</span>
-      <label><input type="checkbox" checked={include} disabled={busy} onChange={e => setInclude(e.target.checked)} />Include source in export</label>
-      <button disabled={!ready || busy} onClick={() => void build('download')}>Export .softn</button>
+      <label><input type="checkbox" checked={include} disabled={busy} onChange={e => setInclude(e.target.checked)} />Include the source</label>
+      <button disabled={!ready || busy} onClick={() => void build('download')}>Download .softn</button>
       <button disabled={!ready || busy} onClick={() => void build(app === 'builder' ? 'studio' : 'apply')}>{apply ? 'Apply changes' : 'Send to Agent'}</button>
       <button className="sn-run" aria-label="Run" disabled={!ready || busy} onClick={() => void build('runtime')}>▶ Run</button>
     </div>

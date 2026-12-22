@@ -1,6 +1,23 @@
 import { compiledSourcePath, isGeneratedSourceModule } from '@softn/bundle-format/source-modules';
+import { isMissingChunk } from './missingChunk';
 
 type WebEntry = string | Uint8Array;
+
+/**
+ * The compiler is not part of an editor's offline install: the first React, Vue or
+ * TypeScript project fetches it. Until then this is what a preview says with no
+ * connection, in place of the address of a file nobody can do anything about.
+ */
+async function loadCompiler() {
+  try {
+    return (await import('./webSourceCompiler')).prepareWebSourceFiles;
+  } catch (cause) {
+    if (!isMissingChunk(cause)) throw cause;
+    throw new Error(navigator.onLine === false
+      ? 'Go online once to download what this app needs.'
+      : 'Part of the editor could not be loaded. Save your work, reload this page and try again.', { cause });
+  }
+}
 
 function authoredEntries<T extends WebEntry>(entries: Record<string, T>): Record<string, T> {
   let authored = entries;
@@ -26,7 +43,7 @@ async function compiledModules(entries: Record<string, WebEntry>): Promise<Map<s
     const source = typeof file === 'string' ? file : readsContent ? decoder.decode(file) : '';
     text.set(path, source);
   }
-  const { prepareWebSourceFiles } = await import('./webSourceCompiler');
+  const prepareWebSourceFiles = await loadCompiler();
   const prepared = await prepareWebSourceFiles(text);
   return new Map([...prepared].filter(([path, source]) => isGeneratedSourceModule(path, source)));
 }

@@ -49,7 +49,7 @@ export function handoffBase(to: HandoffDestination, bases: HandoffBases): string
 }
 
 export function destinationLabel(to: HandoffDestination): string {
-  return to === 'runtime' ? 'the runtime' : 'the publish page';
+  return to === 'runtime' ? 'Runtime' : 'the publish page';
 }
 
 export interface PrepareHandoffOptions {
@@ -76,25 +76,25 @@ export async function prepareHandoff(options: PrepareHandoffOptions): Promise<Ha
   if (options.desktop) {
     return {
       ok: false,
-      message: `Save your app with Export .softn, then open that file in ${destinationLabel(to)}. Your desktop files stay on this device until you choose to import or publish them.`,
+      message: `Save your app with Download .softn, then open that file in ${destinationLabel(to)}. Your desktop files stay on this device until you choose to import or publish them.`,
     };
   }
   if (!(options.sameOrigin ?? sameOriginTarget)(base)) {
     return {
       ok: false,
-      message: `${capitalise(destinationLabel(to))} is on another origin here (${base}), so it cannot see what this page stages. Export the bundle and open the file there instead.`,
+      message: `${capitalise(destinationLabel(to))} is on another origin here (${base}), so it cannot see what this page stages. Use Download .softn and open the file there instead.`,
     };
   }
   let bytes: Uint8Array;
   try {
     bytes = typeof options.bundle === 'function' ? await options.bundle() : options.bundle;
   } catch (err) {
-    return { ok: false, message: `The bundle could not be built: ${err instanceof Error ? err.message : String(err)}` };
+    return { ok: false, message: `The .softn file could not be made: ${err instanceof Error ? err.message : String(err)}` };
   }
   const name = options.name || 'app';
   const staged = await (options.stage ?? stageBundleHandoff)(bytes, name, options.source, to);
   if (!staged) {
-    return { ok: false, message: 'This browser could not hold the bundle for the next page. Export it and open the file there instead.' };
+    return { ok: false, message: 'This browser could not hold the app for the next page. Use Download .softn and open the file there instead.' };
   }
   return { ok: true, ready: { to, url: handoffUrl(base, to, staged.id), name, stagedAt: Date.now() } };
 }

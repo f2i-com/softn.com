@@ -1,0 +1,176 @@
+/*
+ * The code editor of Agent and Builder (CodeEditor.tsx).
+ *
+ * The language's own marks are coral, strings and numbers sand, names the ink,
+ * and comments, attributes and punctuation a dim ink. Every value is a brand
+ * token, so the editor follows the page's theme.
+ *
+ * The text field and the lines drawn under it share one text style. Anything
+ * that moves a letter in one of them has to be in both.
+ */
+
+.softn-editor {
+  --softn-editor-pad: 0.75rem;
+  --softn-editor-surface: var(--ink);
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--softn-editor-surface);
+  color: var(--paper);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* A ring the host puts on the editor's box is drawn over the gutter and the words, not under them. */
+.softn-editor::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  box-shadow: inherit;
+  pointer-events: none;
+}
+
+/* 16px on a touch screen: below that a phone zooms the page into the field when it is tapped. */
+@media (pointer: coarse) {
+  .softn-editor {
+    font-size: 16px;
+    line-height: 24px;
+  }
+}
+
+/* The numbers stay at the left edge over the words, so a caret brought into view stops beside them. */
+.softn-editor-scroller {
+  height: 100%;
+  overflow: auto;
+  scroll-padding-left: calc(var(--softn-editor-digits) * 1ch + 1.5rem + 2 * var(--softn-editor-pad));
+}
+
+/* As tall as the text or the box, whichever is more: a click under the last line is in the field. */
+.softn-editor-row {
+  display: flex;
+  align-items: stretch;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+.softn-editor-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: none;
+  box-sizing: content-box;
+  width: calc(var(--softn-editor-digits) * 1ch);
+  padding: 0 0.75rem;
+  border-right: 1px solid var(--line-soft);
+  background: var(--softn-editor-surface);
+  color: var(--dimmer);
+  text-align: right;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.softn-editor-numbers {
+  position: absolute;
+  right: 0.75rem;
+  margin-top: var(--softn-editor-pad);
+}
+
+.softn-editor-code {
+  position: relative;
+  flex: 1 0 auto;
+}
+
+.softn-editor-numbers,
+.softn-editor-line,
+.softn-editor-field {
+  font: inherit;
+  font-variant-ligatures: none;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-indent: 0;
+  text-transform: none;
+  tab-size: 2;
+  white-space: pre;
+}
+
+.softn-editor-layer {
+  position: absolute;
+  left: var(--softn-editor-pad);
+  margin-top: var(--softn-editor-pad);
+  pointer-events: none;
+}
+
+.softn-editor-field {
+  position: absolute;
+  inset: 0;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: var(--softn-editor-pad);
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--paper);
+}
+
+.softn-editor-field::selection {
+  background: var(--select);
+}
+
+.softn-editor-hint:not([hidden]) {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  z-index: 3;
+  max-width: calc(100% - 1.5rem);
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--ink-2);
+  color: var(--paper);
+  font-family: var(--body);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+/* Shown alone, the field draws its own words and scrolls itself. */
+.softn-editor[data-plain] :is(.softn-editor-scroller, .softn-editor-row) {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.softn-editor[data-plain] .softn-editor-field {
+  overflow: auto;
+  color: inherit;
+}
+
+.softn-code-keyword,
+.softn-code-tag,
+.softn-code-mark,
+.softn-code-decorator {
+  color: var(--coral);
+}
+
+.softn-code-string,
+.softn-code-number,
+.softn-code-literal,
+.softn-code-regex {
+  color: var(--sand);
+}
+
+.softn-code-comment,
+.softn-code-attr,
+.softn-code-punct {
+  color: var(--dim);
+}

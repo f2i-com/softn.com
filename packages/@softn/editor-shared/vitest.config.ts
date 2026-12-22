@@ -3,5 +3,5 @@ import { starterVendorsPlugin } from '../../../scripts/build/starter-vendors.mjs
 
 export default defineWorkspaceTest({
   plugins: [starterVendorsPlugin()],
-  test: { environment: 'jsdom', css: { include: [/starters[/\\]styles\.css/] } },
+  test: { environment: 'jsdom', css: { include: [/\.css\?raw/] } },
 });

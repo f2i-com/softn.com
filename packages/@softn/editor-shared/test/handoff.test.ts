@@ -27,14 +27,14 @@ describe('prepareHandoff', () => {
     const built = await prepareHandoff({ to: 'runtime', bundle: () => bytes, name: '', source: 'studio', bases, stage, sameOrigin: () => true });
     expect(built.ok && built.ready.name).toBe('app');
     const failed = await prepareHandoff({ to: 'runtime', bundle: () => { throw new Error('no manifest'); }, name: 'x', source: 'studio', bases, stage, sameOrigin: () => true });
-    expect(failed).toEqual({ ok: false, message: 'The bundle could not be built: no manifest' });
+    expect(failed).toEqual({ ok: false, message: 'The .softn file could not be made: no manifest' });
   });
 
   it('tells a desktop build to export, before any origin or storage question', async () => {
     const calls = stage.mock.calls.length;
     const outcome = await prepareHandoff({ to: 'runtime', bundle: bytes, name: 'x', source: 'builder', bases, desktop: true, stage, sameOrigin: () => false });
     expect(outcome.ok).toBe(false);
-    expect(!outcome.ok && outcome.message).toMatch(/Export \.softn.*the runtime/);
+    expect(!outcome.ok && outcome.message).toMatch(/Download \.softn.*Runtime/);
     expect(stage.mock.calls.length).toBe(calls);
   });
 
@@ -44,13 +44,13 @@ describe('prepareHandoff', () => {
     expect(!cross.ok && cross.message).toMatch(/^The publish page is on another origin here \(http:\/\/site\.test\/\)/);
     expect(stage.mock.calls.length).toBe(calls);
     const refused = await prepareHandoff({ to: 'publish', bundle: bytes, name: 'x', source: 'studio', bases, stage: async () => null, sameOrigin: () => true });
-    expect(!refused.ok && refused.message).toMatch(/could not hold the bundle/);
+    expect(!refused.ok && refused.message).toMatch(/could not hold the app/);
   });
 
   it('names the receivers', () => {
     expect(handoffBase('runtime', bases)).toBe(bases.runtime);
     expect(handoffBase('publish', bases)).toBe(bases.site);
-    expect(destinationLabel('runtime')).toBe('the runtime');
+    expect(destinationLabel('runtime')).toBe('Runtime');
     expect(destinationLabel('publish')).toBe('the publish page');
   });
 });

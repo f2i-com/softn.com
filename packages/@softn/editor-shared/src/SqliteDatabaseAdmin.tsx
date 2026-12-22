@@ -1,6 +1,5 @@
 /**
- * SqliteDatabaseAdmin — Shared mini-phpMyAdmin editor for XDB SQLite 3 databases
- * bundled inside `.softn` apps (used by both SoftN Builder and SoftN AI Studio).
+ * SqliteDatabaseAdmin — the SQL databases inside a `.softn` app, in both Agent and Builder.
  *
  * Supports full schema creation/modification (Create/Rename/Drop Table, Add/Rename/Drop
  * Column, Indexes, Foreign Keys, DDL view), full record CRUD (Browse with search/sort/
@@ -23,6 +22,7 @@ import {
   type SqliteTableStructure,
   type SqliteTableSummary,
 } from './sqliteDatabase';
+import { FIRST_TABLE } from './DataStart';
 import './sqliteAdmin.css';
 
 type SubTab = 'browse' | 'structure' | 'insert' | 'sql' | 'create-table';
@@ -60,9 +60,24 @@ export interface SqliteDatabaseAdminHost {
 
 export interface SqliteDatabaseAdminProps {
   host: SqliteDatabaseAdminHost;
-  /** Optional header toggle slot (e.g. switch between SQLite and Collections/FormLogic). */
+  /** The switch between the kinds of data, at the start of the bar. */
   modeSwitch?: React.ReactNode;
+  /** The way to the guide, at the end of it. */
+  guide?: React.ReactNode;
 }
+
+const KEY_COLUMN: SqliteNewColumnSpec = { name: 'id', type: 'INTEGER', primaryKey: true, autoIncrement: true, notNull: true, defaultValue: '' };
+
+/** The table a database with none begins with: its name and columns filled in, to be changed. */
+const firstTableColumns = (): SqliteNewColumnSpec[] => [
+  KEY_COLUMN,
+  ...FIRST_TABLE.fields.map((field) =>
+    field.type === 'boolean'
+      ? { name: field.name, type: 'INTEGER', notNull: true, defaultValue: '0' }
+      : { name: field.name, type: 'TEXT', notNull: field.required, defaultValue: '' }
+  ),
+];
+const nextTableColumns = (): SqliteNewColumnSpec[] => [KEY_COLUMN, { name: 'name', type: 'TEXT', notNull: true, defaultValue: '' }];
 
 function coerceFieldValue(raw: string, colType: string, isNull: boolean): unknown {
   if (isNull) return null;
@@ -104,53 +119,13 @@ function triggerDownload(filename: string, data: BlobPart, mime: string): void {
 }
 
 const s: Record<string, React.CSSProperties> = {
-  root: {
-    display: 'flex',
-    flexDirection: 'column',
-    height: '100%',
-    minHeight: 0,
-    background: 'var(--ink)',
-    color: 'var(--paper)',
-    fontFamily: 'var(--body)',
-    fontSize: 13,
-  },
-  topbar: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 10,
-    padding: '8px 14px',
-    minHeight: 46,
-    background: 'var(--ink-2)',
-    borderBottom: '1px solid var(--line-soft)',
-    flexWrap: 'wrap',
-    flexShrink: 0,
-  },
-  title: {
-    fontFamily: 'var(--display)',
-    fontWeight: 700,
-    fontSize: 14,
-    letterSpacing: '-0.01em',
-    color: 'var(--paper)',
-  },
-  badge: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 5,
-    padding: '2px 8px',
-    borderRadius: 999,
-    fontSize: 11,
-    fontFamily: 'var(--mono)',
-    background: 'rgba(99, 102, 241, 0.14)',
-    color: 'var(--paper)',
-    border: '1px solid var(--line)',
-  },
   select: {
     background: 'var(--ink)',
     color: 'var(--paper)',
     border: '1px solid var(--line)',
     borderRadius: 6,
     padding: '4px 8px',
-    fontSize: 12.5,
+    fontSize: 13,
     fontFamily: 'var(--mono)',
   },
   input: {
@@ -158,90 +133,21 @@ const s: Record<string, React.CSSProperties> = {
     color: 'var(--paper)',
     border: '1px solid var(--line)',
     borderRadius: 6,
-    padding: '5px 8px',
-    fontSize: 12.5,
-    outline: 'none',
-  },
-  body: {
-    display: 'flex',
-    flex: 1,
-    minHeight: 0,
-    overflow: 'hidden',
-  },
-  sidebar: {
-    width: 240,
-    minWidth: 190,
-    flexShrink: 0,
-    display: 'flex',
-    flexDirection: 'column',
-    background: 'var(--ink-2)',
-    borderRight: '1px solid var(--line-soft)',
-    minHeight: 0,
-  },
-  sidebarHead: {
-    padding: '10px 10px 8px',
-    borderBottom: '1px solid var(--line-soft)',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 8,
-  },
-  tableList: {
-    flex: 1,
-    overflowY: 'auto',
-    padding: '6px 6px 12px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 2,
-  },
-  tableBtn: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    width: '100%',
-    padding: '7px 9px',
-    borderRadius: 6,
-    border: 'none',
-    background: 'transparent',
-    color: 'var(--paper)',
-    cursor: 'pointer',
-    textAlign: 'left',
-    fontSize: 12.5,
-    fontFamily: 'var(--mono)',
-  },
-  tableBtnActive: {
-    background: 'rgba(99, 102, 241, 0.2)',
-    color: 'var(--paper)',
-    fontWeight: 600,
-  },
-  countPill: {
-    fontSize: 11,
-    color: 'var(--dim)',
-    background: 'rgba(128, 128, 128, 0.14)',
-    padding: '1px 6px',
-    borderRadius: 999,
-    flexShrink: 0,
-  },
-  main: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 0,
-    display: 'flex',
-    flexDirection: 'column',
-    overflow: 'hidden',
+    padding: '4px 8px',
+    fontSize: 13,
   },
   tabBar: {
     display: 'flex',
     alignItems: 'center',
     gap: 4,
-    padding: '0 14px',
+    padding: '0 16px',
     borderBottom: '1px solid var(--line-soft)',
     background: 'var(--ink-2)',
     flexShrink: 0,
     flexWrap: 'wrap',
   },
   tabBtn: {
-    padding: '9px 12px',
+    padding: '10px 12px',
     background: 'transparent',
     borderTopWidth: 0,
     borderLeftWidth: 0,
@@ -251,22 +157,14 @@ const s: Record<string, React.CSSProperties> = {
     borderBottomColor: 'transparent',
     color: 'var(--dim)',
     cursor: 'pointer',
-    fontSize: 12.5,
+    fontFamily: 'var(--body)',
+    fontSize: 13,
     fontWeight: 500,
   },
   tabBtnActive: {
     color: 'var(--paper)',
-    borderBottomColor: 'var(--coral, #6366f1)',
+    borderBottomColor: 'var(--paper)',
     fontWeight: 600,
-  },
-  pane: {
-    flex: 1,
-    minHeight: 0,
-    overflow: 'auto',
-    padding: 16,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 14,
   },
   tableWrap: {
     width: '100%',
@@ -278,13 +176,13 @@ const s: Record<string, React.CSSProperties> = {
   grid: {
     width: '100%',
     borderCollapse: 'collapse',
-    fontSize: 12.5,
+    fontSize: 13,
     fontFamily: 'var(--mono)',
   },
   th: {
     textAlign: 'left',
-    padding: '8px 10px',
-    background: 'rgba(128, 128, 128, 0.06)',
+    padding: '8px 12px',
+    background: 'var(--inset)',
     borderBottom: '1px solid var(--line)',
     color: 'var(--dim)',
     fontWeight: 600,
@@ -292,7 +190,7 @@ const s: Record<string, React.CSSProperties> = {
     userSelect: 'none',
   },
   td: {
-    padding: '7px 10px',
+    padding: '8px 12px',
     borderBottom: '1px solid var(--line-soft)',
     color: 'var(--paper)',
     maxWidth: 320,
@@ -304,65 +202,53 @@ const s: Record<string, React.CSSProperties> = {
   nullVal: {
     color: 'var(--dim)',
     fontStyle: 'italic',
-    opacity: 0.7,
   },
   card: {
     background: 'var(--ink-2)',
     border: '1px solid var(--line-soft)',
     borderRadius: 8,
-    padding: 14,
+    padding: 16,
     display: 'flex',
     flexDirection: 'column',
-    gap: 10,
+    gap: 12,
   },
   sectionHead: {
-    fontFamily: 'var(--display)',
-    fontSize: 13.5,
-    fontWeight: 700,
+    fontFamily: 'var(--body)',
+    fontSize: 14,
+    fontWeight: 600,
     color: 'var(--paper)',
     margin: 0,
   },
   errorBox: {
-    padding: '9px 12px',
+    padding: '8px 12px',
     borderRadius: 6,
-    background: 'rgba(239, 68, 68, 0.12)',
-    border: '1px solid rgba(239, 68, 68, 0.45)',
-    color: 'var(--danger, #fca5a5)',
-    fontSize: 12.5,
+    background: 'var(--ink-2)',
+    border: '1px solid var(--danger)',
+    color: 'var(--danger)',
+    fontSize: 13,
     fontFamily: 'var(--mono)',
     whiteSpace: 'pre-wrap',
   },
   okBox: {
     padding: '8px 12px',
     borderRadius: 6,
-    background: 'rgba(16, 185, 129, 0.12)',
-    border: '1px solid rgba(16, 185, 129, 0.4)',
-    color: 'var(--mint, #6ee7b7)',
-    fontSize: 12,
+    background: 'var(--ink-2)',
+    border: '1px solid var(--line)',
+    color: 'var(--paper)',
+    fontSize: 13,
     fontFamily: 'var(--mono)',
   },
   noticeBox: {
-    padding: '7px 12px',
-    background: 'rgba(232, 163, 61, 0.12)',
-    borderBottom: '1px solid rgba(232, 163, 61, 0.35)',
+    padding: '8px 16px',
+    background: 'var(--ink-2)',
+    borderBottom: '1px solid var(--line)',
     color: 'var(--paper)',
-    fontSize: 12,
+    fontSize: 13,
     flexShrink: 0,
-  },
-  emptyCenter: {
-    flex: 1,
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-    padding: 32,
-    textAlign: 'center',
-    color: 'var(--dim)',
   },
 };
 
-export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminProps) {
+export function SqliteDatabaseAdmin({ host, modeSwitch, guide }: SqliteDatabaseAdminProps) {
   const { projectId, databases, readOnly = false, readOnlyReason } = host;
 
   const hostRef = useRef(host);
@@ -422,11 +308,13 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
 
   // Create Table state
   const [newTableName, setNewTableName] = useState('');
-  const [newTableCols, setNewTableCols] = useState<SqliteNewColumnSpec[]>([
-    { name: 'id', type: 'INTEGER', primaryKey: true, autoIncrement: true, notNull: true, defaultValue: '' },
-    { name: 'name', type: 'TEXT', notNull: true, defaultValue: '' },
-    { name: 'created_at', type: 'TEXT', defaultValue: 'CURRENT_TIMESTAMP' },
-  ]);
+  const [newTableCols, setNewTableCols] = useState<SqliteNewColumnSpec[]>(nextTableColumns);
+  const newTableNameRef = useRef<HTMLInputElement>(null);
+  const nameTakesFocus = useRef(false);
+  /** The table was just made with the form that had the focus, which goes to its first tab. */
+  const tabsTakeFocus = useRef(false);
+  const browseTabRef = useRef<HTMLButtonElement>(null);
+  const newRowRef = useRef<HTMLDivElement>(null);
 
   // SQL Console state
   const [sqlQuery, setSqlQuery] = useState("SELECT name, type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name;");
@@ -436,6 +324,8 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
   // New DB inline form
   const [creatingDb, setCreatingDb] = useState(false);
   const [newDbName, setNewDbName] = useState('');
+  /** The first database is being made: the engine loads for it. */
+  const [addingDb, setAddingDb] = useState(false);
 
   const notify = useCallback((kind: 'success' | 'info' | 'error', message: string) => {
     const n = hostRef.current.notify;
@@ -574,6 +464,13 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
           setBrowseSearch('');
         }
         refreshTableView(session, targetTable, preserveTable ? undefined : { page: 1, sortBy: null, search: '' });
+        if (!preserveTable) {
+          // A database with no tables has one thing to do in it, so that is what it opens on.
+          const empty = initialTables.length === 0;
+          setNewTableName(empty ? FIRST_TABLE.name : '');
+          setNewTableCols(empty ? firstTableColumns() : nextTableColumns());
+          setActiveTab((tab) => (empty ? 'create-table' : tab === 'create-table' ? 'browse' : tab));
+        }
         if (!preserveTable && targetTable) {
           setSqlQuery(`SELECT * FROM ${quoteSqlIdent(targetTable)} LIMIT 50;`);
         }
@@ -632,6 +529,27 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
     void openDb(activeDb, false, sessionRef.current !== null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeBytesSig]);
+
+  // Typing begins at the name: after New table, and after Add a database, which is gone from the page by then.
+  const naming = activeTab === 'create-table' && !loading && !loadError && !!activeDb;
+  useEffect(() => {
+    // Safari leaves the focus on what is around a button that was pressed, where others leave it on the page.
+    if (!naming || (!nameTakesFocus.current && document.activeElement?.contains(newTableNameRef.current) === false)) return;
+    nameTakesFocus.current = false;
+    newTableNameRef.current?.focus();
+    newTableNameRef.current?.select();
+  }, [naming]);
+
+  useEffect(() => {
+    if (!tabsTakeFocus.current || !selectedTable) return;
+    tabsTakeFocus.current = false;
+    browseTabRef.current?.focus();
+  }, [selectedTable]);
+
+  // Add a row was pressed above the rows, and went with them.
+  useEffect(() => {
+    if (activeTab === 'insert' && newRowRef.current && document.activeElement?.contains(newRowRef.current)) newRowRef.current.querySelector<HTMLInputElement>('input[type="text"]')?.focus();
+  }, [activeTab]);
 
   const handleSelectTable = (name: string) => {
     const session = sessionRef.current;
@@ -931,10 +849,8 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
       session.createTable(cleanName, newTableCols);
       persistSession(`Created table ${cleanName}`);
       setNewTableName('');
-      setNewTableCols([
-        { name: 'id', type: 'INTEGER', primaryKey: true, autoIncrement: true, notNull: true, defaultValue: '' },
-        { name: 'name', type: 'TEXT', notNull: true, defaultValue: '' },
-      ]);
+      setNewTableCols(nextTableColumns());
+      tabsTakeFocus.current = true;
       setActiveTab('browse');
       refreshTableView(session, cleanName, { page: 1, sortBy: null, search: '' });
       notify('success', `Created table "${cleanName}"`);
@@ -992,18 +908,20 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
     }
   };
 
-  const handleCreateDatabase = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const raw = newDbName.trim();
-    if (!raw || readOnly) return;
+  const createDatabase = async (name: string) => {
+    const raw = name.trim();
+    if (!raw || readOnly || addingDb) return;
+    setAddingDb(true);
+    setActionError(null);
     try {
       const created = await hostRef.current.createDatabase(raw, { runtimeUrl: hostRef.current.runtimeUrl });
       setCreatingDb(false);
       setNewDbName('');
       setSelectedDbId(created.id);
-      notify('success', `Created SQLite database ${created.file}`);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : String(err));
+    } finally {
+      setAddingDb(false);
     }
   };
 
@@ -1037,7 +955,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
 
   const filteredTables = useMemo(() => {
     const q = tableFilter.trim().toLowerCase();
-    if (!q) return tables;
+    if (!q || tables.length <= 8) return tables;
     return tables.filter((t) => t.name.toLowerCase().includes(q));
   }, [tables, tableFilter]);
 
@@ -1052,15 +970,14 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
   const totalPages = browse ? Math.max(1, Math.ceil(browse.totalRows / browse.pageSize)) : 1;
 
   return (
-    <div style={s.root} data-sqlite-admin="true">
+    <div className="sn-data" data-sqlite-admin="true">
       {/* Top toolbar */}
-      <div style={s.topbar}>
+      <div className="sn-data-bar">
         {modeSwitch}
-        <span style={s.title}>SQLite / XDB Explorer</span>
 
-        {databases.length > 0 && (
+        {databases.length > 1 && (
           <select
-            aria-label="Select SQLite database"
+            aria-label="Database"
             style={s.select}
             value={activeDb?.id ?? ''}
             onChange={(e) => setSelectedDbId(e.target.value)}
@@ -1073,8 +990,8 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
           </select>
         )}
 
-        {creatingDb ? (
-          <form onSubmit={(e) => void handleCreateDatabase(e)} style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+        {databases.length > 0 && (creatingDb ? (
+          <form onSubmit={(e) => { e.preventDefault(); void createDatabase(newDbName); }} style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
             <input
               type="text"
               aria-label="New database name"
@@ -1084,28 +1001,25 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
               style={{ ...s.input, width: 120 }}
               autoFocus
             />
-            <button type="submit" className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-sm" disabled={readOnly}>Create</button>
+            <button type="submit" className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-sm" disabled={readOnly || addingDb}>Add</button>
             <button type="button" className="sn-sql-btn sn-sql-btn-sm" onClick={() => { setCreatingDb(false); setNewDbName(''); }}>Cancel</button>
           </form>
         ) : (
           <button type="button" className="sn-sql-btn sn-sql-btn-sm" disabled={readOnly} onClick={() => setCreatingDb(true)}>
-            + New DB
+            New database
           </button>
-        )}
+        ))}
 
-        {dbStats && (
-          <span style={s.badge} title={`Page size ${dbStats.pageSize} B × ${dbStats.pageCount} pages`}>
-            {tables.length} {tables.length === 1 ? 'table' : 'tables'} · {formatBytes(dbStats.approxBytes)}
+        {activeDb && dbStats && (
+          <span className="sn-data-note sn-data-size" title={`Page size ${dbStats.pageSize} B × ${dbStats.pageCount} pages`}>
+            {databases.length === 1 && `${activeDb.file} · `}{tables.length} {tables.length === 1 ? 'table' : 'tables'}{dbStats.approxBytes > 0 && ` · ${formatBytes(dbStats.approxBytes)}`}
           </span>
         )}
 
-        {statusMessage && (
-          <span style={{ ...s.badge, borderColor: 'rgba(16, 185, 129, 0.45)', color: 'var(--mint, #6ee7b7)' }} role="status">
-            {statusMessage}
-          </span>
-        )}
+        {statusMessage && <span className="sn-data-said" role="status">{statusMessage}</span>}
 
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="sn-data-bar-end">
+          {guide}
           {activeDb && host.onSyncSeedSql && (
             <button
               type="button"
@@ -1114,7 +1028,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
               title={`Write current schema and rows into ${activeDb.seedSqlPaths[0] || 'backend/schema.sql'}`}
               onClick={handleSyncSeedSql}
             >
-              Sync to SQL
+              Write to SQL file
             </button>
           )}
           {activeDb && activeDb.seedSqlPaths.length > 0 && (
@@ -1128,7 +1042,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                 const targetSession = sessionRef.current;
                 const ok = await confirmAction(
                   `Reset "${targetDb.name}" and re-run ${targetDb.seedSqlPaths.join(', ')}? Any manual table or row edits in this database will be replaced.`,
-                  { title: 'Reset from seed SQL', confirmLabel: 'Reset & re-seed', danger: true }
+                  { title: 'Reset from SQL file', confirmLabel: 'Reset', danger: true }
                 );
                 if (!ok) return;
                 if (hostRef.current.readOnly || activeDbIdRef.current !== targetDb.id || sessionRef.current !== targetSession) {
@@ -1137,7 +1051,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                 void openDb(targetDb, true, false);
               }}
             >
-              Re-seed SQL
+              Reset from SQL file
             </button>
           )}
           {activeDb && (
@@ -1161,32 +1075,21 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
 
       {/* Empty state if no SQLite DB in project */}
       {!activeDb ? (
-        <div style={s.emptyCenter}>
-          <div style={{ fontFamily: 'var(--display)', fontSize: 18, fontWeight: 700, color: 'var(--paper)' }}>
-            No SQLite database in this project yet
-          </div>
-          <p style={{ maxWidth: 440, margin: 0, lineHeight: 1.6 }}>
-            Create an embedded XDB SQLite 3 database to design tables, manage rows, and run SQL queries directly inside your <code style={{ fontFamily: 'var(--mono)' }}>.softn</code> bundle.
-          </p>
-          <button
-            type="button"
-            className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-lg"
-            disabled={readOnly}
-            onClick={() => {
-              setNewDbName('app');
-              setCreatingDb(true);
-            }}
-          >
-            + Create SQLite database
+        <div className="sn-data-none">
+          <h2>No database yet</h2>
+          <p>SQL tables an API can use, with PHP, JavaScript or TypeScript.</p>
+          <button type="button" className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-lg" disabled={readOnly || addingDb} onClick={() => void createDatabase('app')}>
+            {addingDb ? 'Adding…' : 'Add a database'}
           </button>
+          {actionError && <p role="alert" style={{ color: 'var(--danger)' }}>{actionError}</p>}
         </div>
       ) : loading ? (
-        <div style={s.emptyCenter} role="status">
-          <strong>Opening {activeDb.file} in XDB SQLite WASM…</strong>
+        <div className="sn-data-none" role="status">
+          <p>Opening {activeDb.file}…</p>
         </div>
       ) : loadError ? (
-        <div style={s.pane}>
-          <div style={s.errorBox}>Could not open {activeDb.file}: {loadError}</div>
+        <div className="sn-data-pane">
+          <div style={s.errorBox} role="alert">Could not open {activeDb.file}: {loadError}</div>
           <div>
             <button type="button" className="sn-sql-btn sn-sql-btn-sm" onClick={() => void openDb(activeDb, false, false)}>
               Retry
@@ -1194,36 +1097,38 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
           </div>
         </div>
       ) : (
-        <div style={s.body}>
+        <div className="sn-data-body">
           {/* Left table sidebar */}
-          <aside style={s.sidebar} aria-label="Database tables">
-            <div style={s.sidebarHead}>
-              <input
-                type="search"
-                aria-label="Filter tables"
-                placeholder="Filter tables…"
-                value={tableFilter}
-                onChange={(e) => setTableFilter(e.target.value)}
-                style={{ ...s.input, width: '100%' }}
-              />
+          <aside className="sn-data-side" aria-label="Tables">
+            <div className="sn-data-side-head">
+              {/* A few are found by looking. */}
+              {tables.length > 8 && (
+                <input
+                  type="search"
+                  aria-label="Find a table"
+                  placeholder="Find a table"
+                  value={tableFilter}
+                  onChange={(e) => setTableFilter(e.target.value)}
+                  style={s.input}
+                />
+              )}
               <button
                 type="button"
-                className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-sm"
-                style={{ width: '100%' }}
+                className="sn-sql-btn sn-sql-btn-sm"
                 disabled={readOnly}
                 onClick={() => {
                   setActionError(null);
+                  if (activeTab === 'create-table') newTableNameRef.current?.focus();
+                  nameTakesFocus.current = true;
                   setActiveTab('create-table');
                 }}
               >
-                + New table
+                New table
               </button>
             </div>
-            <div style={s.tableList}>
+            <div className="sn-data-tables">
               {filteredTables.length === 0 ? (
-                <div style={{ padding: '14px 10px', fontSize: 12, color: 'var(--dim)' }}>
-                  {tables.length === 0 ? 'No tables yet — click "+ New table" or run SQL.' : 'No tables match filter.'}
-                </div>
+                <span className="sn-data-note">{tables.length === 0 ? 'No tables yet.' : 'No table has that in its name.'}</span>
               ) : (
                 filteredTables.map((t) => {
                   const active = t.name === selectedTable && activeTab !== 'create-table';
@@ -1232,15 +1137,12 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                       key={t.name}
                       type="button"
                       onClick={() => handleSelectTable(t.name)}
-                      style={{ ...s.tableBtn, ...(active ? s.tableBtnActive : {}) }}
+                      className="sn-data-table"
                       aria-current={active ? 'page' : undefined}
                       title={`${t.type === 'view' ? 'View' : 'Table'}: ${t.name} (${t.rowCount} rows)`}
                     >
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {t.type === 'view' ? '👁 ' : '⊞ '}
-                        {t.name}
-                      </span>
-                      <span style={s.countPill}>{t.rowCount}</span>
+                      <span>{t.name}</span>
+                      <span>{t.type === 'view' ? 'view' : t.rowCount}</span>
                     </button>
                   );
                 })
@@ -1249,11 +1151,10 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
           </aside>
 
           {/* Main right workspace */}
-          <div style={s.main}>
-            {/* phpMyAdmin tabs */}
-            <div style={s.tabBar} role="tablist" aria-label="Database views">
-              {selectedTable && (
-                <span style={{ fontFamily: 'var(--mono)', fontWeight: 700, fontSize: 12.5, marginRight: 10, color: 'var(--paper)' }}>
+          <div className="sn-data-main">
+            <div className="sn-data-tabs" style={s.tabBar} role="tablist" aria-label="Database views">
+              {selectedTable && activeTab !== 'create-table' && (
+                <span style={{ fontFamily: 'var(--mono)', fontWeight: 600, fontSize: 13, marginRight: 8, color: 'var(--paper)' }}>
                   {selectedTable}
                 </span>
               )}
@@ -1261,15 +1162,15 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                 [
                   ['browse', 'Browse'],
                   ['structure', 'Structure'],
-                  ['insert', 'Insert'],
+                  ['insert', 'Add a row'],
                   ['sql', 'SQL'],
-                  ['create-table', '+ Create table'],
                 ] as const
               ).map(([id, label]) => {
                 const disabled = !selectedTable && (id === 'browse' || id === 'structure' || id === 'insert');
                 return (
                   <button
                     key={id}
+                    ref={id === 'browse' ? browseTabRef : undefined}
                     type="button"
                     role="tab"
                     aria-selected={activeTab === id}
@@ -1290,8 +1191,8 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
               })}
             </div>
 
-            <div style={s.pane}>
-              {actionError && <div style={s.errorBox}>{actionError}</div>}
+            <div className="sn-data-pane">
+              {actionError && <div style={s.errorBox} role="alert">{actionError}</div>}
 
               {/* TAB: BROWSE */}
               {activeTab === 'browse' && selectedTable && structure && browse && (
@@ -1322,7 +1223,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                       {structure.type === 'table' && (
                         <>
                           <button type="button" className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-sm" disabled={readOnly} onClick={() => setActiveTab('insert')}>
-                            + Insert row
+                            Add a row
                           </button>
                           <button type="button" className="sn-sql-btn sn-sql-btn-sm" onClick={() => void handleTruncateTable()} disabled={readOnly || browse.totalRows === 0}>
                             Empty table
@@ -1352,7 +1253,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                                 <span style={{ fontFamily: 'var(--mono)', fontWeight: 600 }}>
                                   {col.name} <span style={{ color: 'var(--dim)', fontWeight: 400 }}>{col.type}</span>
                                 </span>
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--dim)' }}>
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--dim)' }}>
                                   <input
                                     type="checkbox"
                                     checked={entry.isNull}
@@ -1437,8 +1338,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                                 <td style={{ ...s.td, whiteSpace: 'nowrap' }}>
                                   <button
                                     type="button"
-                                    className="sn-sql-btn sn-sql-btn-sm"
-                                    style={{ marginRight: 4, padding: '2px 7px', fontSize: 11, minHeight: 22 }}
+                                    className="sn-sql-btn sn-sql-btn-row"
                                     disabled={readOnly}
                                     onClick={() => openEditRow(row)}
                                   >
@@ -1446,12 +1346,11 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                                   </button>
                                   <button
                                     type="button"
-                                    className="sn-sql-btn sn-sql-btn-sm sn-sql-btn-danger"
-                                    style={{ padding: '2px 7px', fontSize: 11, minHeight: 22 }}
+                                    className="sn-sql-btn sn-sql-btn-row sn-sql-btn-danger"
                                     disabled={readOnly}
                                     onClick={() => handleDeleteRow(row)}
                                   >
-                                    Del
+                                    Delete
                                   </button>
                                 </td>
                               )}
@@ -1483,7 +1382,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                         disabled={browse.page <= 1}
                         onClick={() => handlePageChange(browse.page - 1)}
                       >
-                        ← Prev
+                        Previous
                       </button>
                       <span style={{ fontSize: 12, color: 'var(--dim)' }}>
                         Page {browse.page} of {totalPages}
@@ -1494,7 +1393,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                         disabled={browse.page >= totalPages}
                         onClick={() => handlePageChange(browse.page + 1)}
                       >
-                        Next →
+                        Next
                       </button>
                     </div>
                   )}
@@ -1532,7 +1431,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                                     autoFocus
                                   />
                                   <button type="submit" className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-sm" disabled={readOnly}>Save</button>
-                                  <button type="button" className="sn-sql-btn sn-sql-btn-sm" onClick={() => setRenamingCol(null)}>✕</button>
+                                  <button type="button" className="sn-sql-btn sn-sql-btn-sm" onClick={() => setRenamingCol(null)}>Cancel</button>
                                 </form>
                               ) : (
                                 col.name
@@ -1548,8 +1447,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                               <td style={{ ...s.td, whiteSpace: 'nowrap' }}>
                                 <button
                                   type="button"
-                                  className="sn-sql-btn sn-sql-btn-sm"
-                                  style={{ marginRight: 4, padding: '2px 7px', fontSize: 11, minHeight: 22 }}
+                                  className="sn-sql-btn sn-sql-btn-row"
                                   disabled={readOnly}
                                   onClick={() => setRenamingCol({ from: col.name, to: col.name })}
                                 >
@@ -1557,8 +1455,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                                 </button>
                                 <button
                                   type="button"
-                                  className="sn-sql-btn sn-sql-btn-sm sn-sql-btn-danger"
-                                  style={{ padding: '2px 7px', fontSize: 11, minHeight: 22 }}
+                                  className="sn-sql-btn sn-sql-btn-row sn-sql-btn-danger"
                                   disabled={readOnly || structure.columns.length <= 1}
                                   onClick={() => void handleDropColumn(col.name)}
                                 >
@@ -1604,7 +1501,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                           onChange={(e) => setNewCol({ ...newCol, defaultValue: e.target.value })}
                           style={{ ...s.input, width: 170 }}
                         />
-                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5 }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 13 }}>
                           <input
                             type="checkbox"
                             checked={!!newCol.notNull}
@@ -1613,7 +1510,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                           NOT NULL
                         </label>
                         <button type="submit" className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-sm" disabled={readOnly}>
-                          + Add column
+                          Add column
                         </button>
                       </div>
                     </form>
@@ -1644,15 +1541,14 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                                     {idx.origin === 'c' ? (
                                       <button
                                         type="button"
-                                        className="sn-sql-btn sn-sql-btn-sm sn-sql-btn-danger"
-                                        style={{ padding: '2px 7px', fontSize: 11, minHeight: 22 }}
+                                        className="sn-sql-btn sn-sql-btn-row sn-sql-btn-danger"
                                         disabled={readOnly}
                                         onClick={() => handleDropIndex(idx.name)}
                                       >
                                         Drop
                                       </button>
                                     ) : (
-                                      <span style={{ color: 'var(--dim)', fontSize: 11 }}>auto</span>
+                                      <span style={{ color: 'var(--dim)', fontSize: 12 }}>auto</span>
                                     )}
                                   </td>
                                 </tr>
@@ -1680,11 +1576,11 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                             <option key={c.name} value={c.name}>{c.name}</option>
                           ))}
                         </select>
-                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5 }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 13 }}>
                           <input type="checkbox" checked={newIndexUnique} onChange={(e) => setNewIndexUnique(e.target.checked)} />
                           UNIQUE
                         </label>
-                        <button type="submit" className="sn-sql-btn sn-sql-btn-sm" disabled={readOnly}>+ Add index</button>
+                        <button type="submit" className="sn-sql-btn sn-sql-btn-sm" disabled={readOnly}>Add index</button>
                       </form>
                     </div>
                   )}
@@ -1761,8 +1657,8 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
 
               {/* TAB: INSERT */}
               {activeTab === 'insert' && selectedTable && structure && (
-                <div style={s.card}>
-                  <h3 style={s.sectionHead}>Insert into {selectedTable}</h3>
+                <div style={s.card} ref={newRowRef}>
+                  <h3 style={s.sectionHead}>New row in {selectedTable}</h3>
                   {structure.type === 'view' ? (
                     <p style={{ color: 'var(--dim)', margin: 0 }}>Views are read-only. Select a table to insert rows.</p>
                   ) : (
@@ -1780,7 +1676,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                                     {col.type || 'ANY'}{col.pk > 0 ? ' · PK' : ''}{col.notnull ? ' · NOT NULL' : ''}
                                   </span>
                                 </span>
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--dim)' }}>
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--dim)' }}>
                                   <input
                                     type="checkbox"
                                     checked={entry.isNull}
@@ -1814,10 +1710,10 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                       </div>
                       <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
                         <button type="button" className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-sm" disabled={readOnly} onClick={() => handleInsertRow(true)}>
-                          Insert &amp; browse
+                          Add row
                         </button>
                         <button type="button" className="sn-sql-btn sn-sql-btn-sm" disabled={readOnly} onClick={() => handleInsertRow(false)}>
-                          Insert &amp; add another
+                          Add and start another
                         </button>
                       </div>
                     </>
@@ -1874,7 +1770,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                         ...s.input,
                         width: '100%',
                         fontFamily: 'var(--mono)',
-                        fontSize: 12.5,
+                        fontSize: 13,
                         lineHeight: 1.55,
                         resize: 'vertical',
                       }}
@@ -1933,10 +1829,11 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
               {/* TAB: CREATE TABLE */}
               {activeTab === 'create-table' && (
                 <form onSubmit={handleCreateTable} style={s.card}>
-                  <h3 style={s.sectionHead}>Create new table</h3>
+                  <h3 style={s.sectionHead}>New table</h3>
                   <label style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 320 }}>
                     <span style={{ fontSize: 12, color: 'var(--dim)' }}>Table name</span>
                     <input
+                      ref={newTableNameRef}
                       type="text"
                       aria-label="New table name"
                       placeholder="customers"
@@ -1953,12 +1850,12 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                         <tr>
                           <th style={s.th}>Column name</th>
                           <th style={s.th}>Type</th>
-                          <th style={s.th}>PK</th>
-                          <th style={s.th}>AI</th>
-                          <th style={s.th}>Not Null</th>
+                          <th style={s.th}>Key</th>
+                          <th style={s.th}>Counts up</th>
+                          <th style={s.th}>Required</th>
                           <th style={s.th}>Unique</th>
                           <th style={s.th}>Default</th>
-                          <th style={s.th}></th>
+                          <th style={s.th}>Remove</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1993,6 +1890,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                             <td style={s.td}>
                               <input
                                 type="checkbox"
+                                aria-label={`Column ${idx + 1} is the key`}
                                 checked={!!col.primaryKey}
                                 onChange={(e) =>
                                   setNewTableCols((prev) => prev.map((c, i) => (i === idx ? { ...c, primaryKey: e.target.checked } : c)))
@@ -2002,6 +1900,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                             <td style={s.td}>
                               <input
                                 type="checkbox"
+                                aria-label={`Column ${idx + 1} counts up by itself`}
                                 disabled={!col.primaryKey || col.type !== 'INTEGER'}
                                 checked={!!col.autoIncrement && !!col.primaryKey && col.type === 'INTEGER'}
                                 onChange={(e) =>
@@ -2012,6 +1911,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                             <td style={s.td}>
                               <input
                                 type="checkbox"
+                                aria-label={`Column ${idx + 1} required`}
                                 checked={!!col.notNull}
                                 onChange={(e) =>
                                   setNewTableCols((prev) => prev.map((c, i) => (i === idx ? { ...c, notNull: e.target.checked } : c)))
@@ -2021,6 +1921,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                             <td style={s.td}>
                               <input
                                 type="checkbox"
+                                aria-label={`Column ${idx + 1} unique`}
                                 checked={!!col.unique}
                                 onChange={(e) =>
                                   setNewTableCols((prev) => prev.map((c, i) => (i === idx ? { ...c, unique: e.target.checked } : c)))
@@ -2030,6 +1931,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                             <td style={s.td}>
                               <input
                                 type="text"
+                                aria-label={`Column ${idx + 1} default`}
                                 placeholder="optional"
                                 value={col.defaultValue ?? ''}
                                 onChange={(e) =>
@@ -2041,11 +1943,12 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                             <td style={s.td}>
                               <button
                                 type="button"
-                                className="sn-sql-btn sn-sql-btn-sm"
+                                className="sn-sql-btn sn-sql-btn-row"
+                                aria-label={`Remove column ${idx + 1}`}
                                 disabled={newTableCols.length <= 1}
                                 onClick={() => setNewTableCols((prev) => prev.filter((_, i) => i !== idx))}
                               >
-                                ✕
+                                ×
                               </button>
                             </td>
                           </tr>
@@ -2060,16 +1963,19 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
                       className="sn-sql-btn sn-sql-btn-sm"
                       onClick={() => setNewTableCols((prev) => [...prev, { name: '', type: 'TEXT', defaultValue: '' }])}
                     >
-                      + Add column
+                      Add column
                     </button>
                     <button type="submit" className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-sm" disabled={readOnly}>
                       Create table
                     </button>
                   </div>
 
-                  <pre style={{ margin: 0, padding: 10, borderRadius: 6, background: 'var(--ink)', border: '1px solid var(--line-soft)', fontSize: 12, fontFamily: 'var(--mono)', overflowX: 'auto' }}>
-                    {createTablePreviewSql}
-                  </pre>
+                  <details>
+                    <summary style={{ cursor: 'pointer', color: 'var(--dim)', fontSize: 13 }}>Show the SQL</summary>
+                    <pre style={{ margin: '8px 0 0', padding: 12, borderRadius: 6, background: 'var(--ink)', border: '1px solid var(--line-soft)', fontSize: 12, fontFamily: 'var(--mono)', overflowX: 'auto' }}>
+                      {createTablePreviewSql}
+                    </pre>
+                  </details>
                 </form>
               )}
             </div>

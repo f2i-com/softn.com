@@ -89,7 +89,8 @@ export interface RemoteBundleFetch {
 }
 
 export type RemoteBundleResult =
-  | { kind: 'bytes'; bytes: Uint8Array<ArrayBuffer>; name?: string }
+  /** `remixOf`: the listed app a handed-over copy was made from, when the page that handed it over said. */
+  | { kind: 'bytes'; bytes: Uint8Array<ArrayBuffer>; name?: string; remixOf?: string }
   | { kind: 'superseded' };
 
 /**
@@ -106,9 +107,9 @@ export async function fetchSameOriginBundle(url: EditorBundle, deps: RemoteBundl
     const result = await takeBundleHandoff(url.handoffId, url.editor);
     if (superseded()) return { kind: 'superseded' };
     if (!result.ok) throw new Error(describeHandoffFailure(result.reason, url.editor));
-    const { bytes, name } = result.handoff;
+    const { bytes, name, remixOf } = result.handoff;
     if (bytes.byteLength > (deps.maxBytes ?? MAX_ZIP_INPUT_BYTES)) throw new Error(TOO_LARGE);
-    return { kind: 'bytes', bytes: bytes.slice(), name };
+    return { kind: 'bytes', bytes: bytes.slice(), name, ...(remixOf ? { remixOf } : {}) };
   }
   const doFetch = deps.fetch ?? fetch;
   const resp = await doFetch(url.href, { credentials: 'same-origin', mode: 'same-origin', signal: deps.signal });

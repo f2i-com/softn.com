@@ -3,9 +3,9 @@
  * Direct publishing from AI Studio and SoftN Builder:
  * - infers sensible starting categories & subcategories from manifest / project hints
  * - publishes a new app straight to POST /api/apps and persists edit keys in the shared store
- * - automatically switches to "Push new version" when the same project is re-opened and posts to
+ * - automatically switches to "A new version" when the same project is re-opened and posts to
  *   POST /api/apps/:slug/versions with X-Edit-Key
- * - offers the standalone /publish fallback cleanly when the directory API is unreachable
+ * - asks what the publish page asks, and says when the directory cannot be reached
  */
 
 import { act } from 'react';
@@ -135,6 +135,9 @@ describe('PublishModal', () => {
     return el!;
   }
 
+  /** The picture on the card, or on the new version. */
+  const picture = () => host.querySelector('.softn-pub-card-picture[data-own] img, img.softn-pub-shot')?.getAttribute('src') ?? null;
+
   function mockImages() {
     const create = vi.fn(() => 'blob:test-preview');
     const revoke = vi.fn();
@@ -148,6 +151,20 @@ describe('PublishModal', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as ReturnType<HTMLCanvasElement['getContext']>);
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback, type) => callback(new Blob(['resized'], { type })));
     return { create, revoke, close, drawImage };
+  }
+
+  /** The field a label's words belong to. */
+  function field(label: string): HTMLInputElement {
+    const found = [...host.querySelectorAll('label')].find((el) => el.querySelector('.softn-pub-label')?.textContent === label);
+    expect(found, label).toBeDefined();
+    return found!.querySelector<HTMLInputElement>('input, textarea, select')!;
+  }
+
+  function type(el: HTMLInputElement, value: string) {
+    act(() => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, value);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
   }
 
   async function chooseImage(type = 'image/jpeg') {
@@ -172,25 +189,25 @@ describe('PublishModal', () => {
     await chooseImage();
     expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 1280, 800);
     expect(close).toHaveBeenCalledTimes(1);
-    expect(host.querySelector('img[alt="Thumbnail preview"]')?.getAttribute('src')).toBe('blob:test-preview');
-    act(() => button('Clear selection').click());
+    expect(picture()).toBe('blob:test-preview');
+    act(() => button('Remove picture').click());
     expect(revoke).toHaveBeenCalledWith('blob:test-preview');
-    expect(host.querySelector('img[alt="Thumbnail preview"]')).toBeNull();
+    expect(picture()).toBeNull();
     await chooseImage();
     const editKey = '1'.repeat(40);
     fetchMock.mockResolvedValueOnce(Response.json({ ok: true, app, editKey, warning: 'Could not store the picture.' }));
-    await act(async () => button('Publish app').click());
+    await act(async () => button('Publish').click());
     const upload = fetchMock.mock.calls[1][1].body as FormData;
     expect(upload.get('thumbnail')).toMatchObject({ type: 'image/jpeg', name: 'thumbnail.jpeg', size: 7 });
     expect(host.textContent).not.toContain(editKey);
     expect(host.textContent).toContain('Could not store the picture.');
     fetchMock.mockResolvedValueOnce(Response.json({ ok: true, app }));
-    await act(async () => button('Retry thumbnail only').click());
+    await act(async () => button('Send the picture again').click());
     expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(['/api/categories', '/api/apps', '/api/apps/test-app/thumbnail']);
     const retry = fetchMock.mock.calls[2][1];
     expect(retry).toMatchObject({ method: 'POST', headers: { 'X-Edit-Key': editKey }, redirect: 'error', mode: 'same-origin' });
     expect([...retry.body.keys()]).toEqual(['thumbnail']);
-    expect(host.textContent).toContain('Thumbnail saved.');
+    expect(host.textContent).toContain('The picture is saved.');
   });
 
   it('uploads only the picture when requested and includes a replacement on a version push', async () => {
@@ -199,26 +216,26 @@ describe('PublishModal', () => {
     localStorage.setItem(EDIT_KEYS_STORAGE_KEY, JSON.stringify({ [app.slug]: editKey }));
     await open();
     await chooseImage();
-    act(() => button('Push new version').click());
+    act(() => button('A new version').click());
     // No listing is chosen for them: the first in the list may be another app's.
     const listing = host.querySelector('select')!;
     expect(listing.value).toBe('');
-    expect(button('Publish new version').disabled).toBe(true);
+    expect(button('Publish the new version').disabled).toBe(true);
     expect(host.textContent).not.toContain('git push softn');
     act(() => { listing.value = app.slug; listing.dispatchEvent(new Event('change', { bubbles: true })); });
-    expect(button('Publish new version').disabled).toBe(false);
-    expect(host.querySelector('img[alt="Thumbnail preview"]')).toBeNull();
+    expect(button('Publish the new version').disabled).toBe(false);
+    expect(picture()).toBeNull();
     expect(host.textContent).not.toContain(editKey);
     expect(host.textContent).toContain('git push softn');
     await chooseImage();
     fetchMock.mockResolvedValueOnce(Response.json({ ok: true, app }));
-    await act(async () => button('Update thumbnail only').click());
+    await act(async () => button('Change only the picture').click());
     expect(fetchMock.mock.calls[1][0]).toBe('/api/apps/test-app/thumbnail');
     expect([...fetchMock.mock.calls[1][1].body.keys()]).toEqual(['thumbnail']);
-    expect(host.textContent).toContain('The app version is unchanged');
+    expect(host.textContent).toContain('The app is the version it was.');
     await chooseImage('image/webp');
     fetchMock.mockResolvedValueOnce(Response.json({ ok: true, app: { ...app, version: 2 } }));
-    await act(async () => button('Publish new version').click());
+    await act(async () => button('Publish the new version').click());
     expect(fetchMock.mock.calls[2][0]).toBe('/api/apps/test-app/versions');
     const version = fetchMock.mock.calls[2][1];
     expect(version).toMatchObject({ headers: { 'X-Edit-Key': editKey }, redirect: 'error' });
@@ -231,17 +248,17 @@ describe('PublishModal', () => {
     mockImages();
     const gif = atob('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==');
     await open({ thumbnail: 'assets/thumb.gif' }, { 'assets/thumb.gif': gif });
-    expect(host.querySelector('img[alt="Thumbnail from manifest.json"]')?.getAttribute('src')).toMatch(/^data:image\/gif;base64,/);
+    expect(picture()).toMatch(/^data:image\/gif;base64,/);
     await chooseImage('image/svg+xml');
     expect(host.textContent).toContain('Choose a PNG');
-    expect(button('Publish app').disabled).toBe(true);
+    expect(button('Publish').disabled).toBe(true);
     vi.mocked(createImageBitmap).mockRejectedValueOnce(new Error('invalid'));
     await chooseImage('image/jpeg');
-    expect(host.textContent).toContain('Could not read this image');
-    expect(button('Publish app').disabled).toBe(true);
-    act(() => button('Clear selection').click());
-    expect(button('Publish app').disabled).toBe(false);
-    expect(host.querySelector('img[alt="Thumbnail from manifest.json"]')).toBeTruthy();
+    expect(host.textContent).toContain('This picture could not be read');
+    expect(button('Publish').disabled).toBe(true);
+    act(() => button('Remove picture').click());
+    expect(button('Publish').disabled).toBe(false);
+    expect(picture()).toMatch(/^data:image\/gif;base64,/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -259,9 +276,9 @@ describe('PublishModal', () => {
     vi.mocked(createImageBitmap).mockReturnValueOnce(new Promise<ImageBitmap>(resolve => { finish = resolve; }));
     await open();
     await chooseImage('image/jpeg');
-    expect(button('Publish app').disabled).toBe(true);
+    expect(button('Publish').disabled).toBe(true);
     await chooseImage('image/png');
-    expect(button('Publish app').disabled).toBe(false);
+    expect(button('Publish').disabled).toBe(false);
     const close = vi.fn();
     await act(async () => finish({ width: 80, height: 40, close } as unknown as ImageBitmap));
     expect(close).toHaveBeenCalledOnce();
@@ -344,7 +361,7 @@ describe('PublishModal', () => {
     );
     await settle();
 
-    const submitBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Publish app')!;
+    const submitBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Publish')!;
     expect(submitBtn).toBeDefined();
     expect(submitBtn.disabled).toBe(false);
 
@@ -353,10 +370,10 @@ describe('PublishModal', () => {
     });
     await settle();
 
-    expect(host.textContent).toContain('Star Hopper is live!');
+    expect(host.textContent).toContain('Star Hopper is live');
     expect(host.textContent).toContain('/app/star-hopper');
     expect(host.textContent).not.toContain(editKey);
-    act(() => button('Reveal edit key').click());
+    act(() => button('Show edit key').click());
     expect(host.textContent).toContain(editKey);
     expect(host.querySelector('pre')?.textContent).not.toContain(editKey);
     act(() => button('Hide key').click());
@@ -366,7 +383,7 @@ describe('PublishModal', () => {
     expect(JSON.parse(localStorage.getItem(EDIT_KEYS_STORAGE_KEY) ?? '{}')['star-hopper']).toBe(editKey);
     expect(onPublished).toHaveBeenCalledWith(expect.objectContaining({ slug: 'star-hopper', version: 1 }), false);
 
-    // Close and re-open for the same projectKey: should default to "Push new version"
+    // Close and re-open for the same projectKey: should default to "A new version"
     act(() =>
       root.render(
         <PublishModal
@@ -393,7 +410,7 @@ describe('PublishModal', () => {
     );
     await settle();
 
-    const pushBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Publish new version')!;
+    const pushBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Publish the new version')!;
     expect(pushBtn).toBeDefined();
     expect(pushBtn.disabled).toBe(false);
 
@@ -404,6 +421,54 @@ describe('PublishModal', () => {
 
     expect(host.textContent).toContain('Star Hopper v2 is live');
     expect(onPublished).toHaveBeenCalledWith(expect.objectContaining({ slug: 'star-hopper', version: 2 }), true);
+  });
+
+  /** Open the dialog for a copy of trail-log; the directory answers for that app as `parent` says. */
+  async function openRemix(parent: () => Response, props: Partial<React.ComponentProps<typeof PublishModal>> = {}) {
+    const bytes = makeBundle({ category: 'tools' });
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/categories') return Response.json({ ok: true, categories: CATEGORIES });
+      if (url === '/api/apps/trail-log') return parent();
+      return Response.json({ ok: true, app, editKey: '3'.repeat(40) });
+    });
+    const render = (remixOf: string | null) => root.render(
+      <PublishModal isOpen onClose={() => {}} projectName="Test app" buildBundle={() => ({ bytes, fileName: 'test.softn' })} remixOf={remixOf} onRemoveRemix={() => render(null)} {...props} />,
+    );
+    await act(async () => render('trail-log'));
+    await settle();
+  }
+  const sentParent = () => (fetchMock.mock.calls.find(([url]) => url === '/api/apps')![1].body as FormData).get('parent');
+
+  it('names the app a copy was made from, and publishes the copy as a remix of it', async () => {
+    await openRemix(() => Response.json({ ok: true, app: { name: 'Trail log' } }), { notice: 'app.js has changes you have not saved.' });
+    expect(host.textContent).toContain('Remix of Trail log');
+    expect(host.querySelector('a[href="/app/trail-log"]')).not.toBeNull();
+    expect(host.textContent).toContain('app.js has changes you have not saved.');
+    await act(async () => button('Publish remix').click());
+    expect(sentParent()).toBe('trail-log');
+  });
+
+  it('takes the credit off when asked, leaving the keyboard in the form', async () => {
+    await openRemix(() => Response.json({ ok: true, app: { name: 'Trail log' } }));
+    act(() => button('Remove credit').click());
+    expect(host.textContent).not.toContain('Remix of');
+    expect((document.activeElement as HTMLInputElement).value).toBe('Test app');
+    await act(async () => button('Publish').click());
+    expect(sentParent()).toBeNull();
+  });
+
+  it('publishes a copy of an app that is gone without the credit, and says why', async () => {
+    await openRemix(() => Response.json({ ok: false, error: 'No app is published under that name.' }, { status: 404 }));
+    expect(host.textContent).toContain('is not in the directory any more, so it cannot be credited');
+    await act(async () => button('Publish').click());
+    expect(sentParent()).toBeNull();
+  });
+
+  it('goes by the address when the directory did not say what the app is called', async () => {
+    await openRemix(() => new Response('<h1>Not found</h1>', { status: 404 }));
+    expect(host.textContent).toContain('Remix of trail-log');
+    await act(async () => button('Publish remix').click());
+    expect(sentParent()).toBe('trail-log');
   });
 
   it('is not closed by Escape while the app is going up, so its edit key is shown', async () => {
@@ -426,7 +491,7 @@ describe('PublishModal', () => {
       ),
     );
     await settle();
-    const submitBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Publish app')!;
+    const submitBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Publish')!;
     await act(async () => {
       submitBtn.click();
     });
@@ -446,7 +511,7 @@ describe('PublishModal', () => {
     });
     await settle();
     expect(host.textContent).not.toContain(editKey);
-    act(() => button('Reveal edit key').click());
+    act(() => button('Show edit key').click());
     expect(host.textContent).toContain(editKey);
     // Once it is up, Escape closes as before.
     act(() => {
@@ -455,32 +520,78 @@ describe('PublishModal', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('offers the standalone /publish fallback when the directory API is offline', async () => {
-    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
-    const onClose = vi.fn();
-    const onOpenFull = vi.fn();
-    const bytes = makeBundle({ name: 'Offline App' });
+  /** The labels of the form's questions, in the order a person meets them. */
+  const questions = () => [...host.querySelectorAll('.softn-pub-fields .softn-pub-label, .softn-pub-more > summary > strong')].map((el) => el.textContent);
 
-    act(() =>
-      root.render(
-        <PublishModal
-          isOpen={true}
-          onClose={onClose}
-          projectName="Offline App"
-          buildBundle={() => ({ bytes, fileName: 'offline.softn' })}
-          onOpenFullPublishPage={onOpenFull}
-        />,
-      ),
-    );
+  it('asks what the publish page asks, in its order, with the picture by the card and no bare file control', async () => {
+    await open();
+    expect(host.querySelector('[role=dialog]')!.getAttribute('aria-labelledby')).toBe(host.querySelector('h2')!.id);
+    expect(host.querySelector('h2')!.textContent).toBe('Publish an app');
+    // The category is there twice, as chips and as a phone's list: publishModal.css shows one of them.
+    expect([...new Set(questions())]).toEqual(['Name', 'Description', 'Your name', 'Category', 'More details', 'Tags', 'Notes for this version']);
+    expect([...host.querySelectorAll('fieldset .softn-pub-chip')].map((el) => el.textContent)).toEqual(CATEGORIES.map((c) => c.name));
+    expect(host.querySelector<HTMLDetailsElement>('.softn-pub-more')!.open).toBe(false);
+    expect([...host.querySelectorAll<HTMLInputElement>('input[type=file]')].every((el) => el.hidden)).toBe(true);
+    const pick = vi.spyOn(host.querySelector<HTMLInputElement>('input[type=file]')!, 'click');
+    act(() => button('Choose a picture').click());
+    expect(pick).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws the card from the form as it is filled in', async () => {
+    await open({ category: 'games', description: '' });
+    const card = host.querySelector('.softn-pub-card')!;
+    expect(card.textContent).toContain('Test app');
+    expect(card.textContent).toContain('No description yet.');
+    expect(card.textContent).toContain('Anonymous');
+    expect(card.textContent).toContain('Games');
+    type(field('Name'), 'Moon garden');
+    type(field('Your name'), 'Ada');
+    expect(card.textContent).toContain('Moon garden');
+    expect(card.textContent).toContain('Ada');
+  });
+
+  it('chooses no category for an app that points to none, and says what is missing', async () => {
+    await open({ category: undefined, name: 'Zq' });
+    expect(host.querySelector('fieldset input:checked')).toBeNull();
+    expect(button('Publish').disabled).toBe(true);
+    expect(host.querySelector('[role=status]')!.textContent).toBe('Choose a category to publish.');
+    act(() => host.querySelector<HTMLInputElement>('fieldset input[value=tools]')!.click());
+    expect(host.querySelector('[role=status]')!.textContent).toBe('');
+    type(field('Name'), ' ');
+    expect(host.querySelector('[role=status]')!.textContent).toBe('Give it a name to publish.');
+    expect(button('Publish').disabled).toBe(true);
+  });
+
+  it('adds a suggested category on Enter, without sending the app', async () => {
+    await open({ category: undefined, name: 'Zq' });
+    act(() => button('None of these fit? Suggest a category').click());
+    type(field('New category'), 'Music toys');
+    const made = { id: 'music-toys', name: 'Music toys', description: '', emoji: '', suggested: true };
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: true, category: made }));
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: true, categories: [...CATEGORIES, made] }));
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    await act(async () => { field('New category').dispatchEvent(enter); });
     await settle();
+    expect(enter.defaultPrevented).toBe(true);
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(['/api/categories', '/api/categories', '/api/categories']);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toEqual({ name: 'Music toys', description: '' });
+    expect(host.querySelector('fieldset .softn-pub-chip:has(:checked)')!.textContent).toBe('Music toys (suggested)');
+  });
 
-    expect(host.textContent).toContain('Directory API unavailable here');
-    const fallbackBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Open /publish page instead'),
-    )!;
-    expect(fallbackBtn).toBeDefined();
-    act(() => fallbackBtn.click());
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onOpenFull).toHaveBeenCalledTimes(1);
+  it('says when the categories cannot be had, and asks for them again without making the file again', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const bytes = makeBundle({ name: 'Offline App', category: 'games' });
+    const build = vi.fn(() => ({ bytes, fileName: 'offline.softn' }));
+    act(() => root.render(<PublishModal isOpen onClose={() => {}} projectName="Offline App" buildBundle={build} />));
+    await settle();
+    expect(host.querySelector('.softn-pub-warn[role=alert]')!.textContent).toContain('The categories could not be loaded');
+    expect(button('Publish').disabled).toBe(true);
+    fetchMock.mockResolvedValueOnce(Response.json({ ok: true, categories: CATEGORIES }));
+    await act(async () => button('Try again').click());
+    await settle();
+    expect(host.querySelector('.softn-pub-warn')).toBeNull();
+    expect(host.querySelector<HTMLInputElement>('fieldset input:checked')!.value).toBe('games');
+    expect(button('Publish').disabled).toBe(false);
+    expect(build).toHaveBeenCalledTimes(1);
   });
 });
