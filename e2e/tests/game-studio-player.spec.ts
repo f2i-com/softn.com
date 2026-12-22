@@ -78,8 +78,7 @@ test('the runtime answers a game\'s screens by keyboard without a click in it fi
   await page.keyboard.press('Space');
   await expect.poll(screen, { intervals: [50] }).toBeFalsy();
   await expect.poll(screen, { timeout: 30_000 }).toBe('Too slow');
-  // Tab finds the screen's button first, for what lies behind it is out of reach.
-  await page.keyboard.press('Tab');
+  // The screen's button has the focus as it comes up, and what lies behind it is out of reach.
   expect((await seeIn(page, '.hud-screen:not([hidden]) button'))?.focused).toBe(true);
 });
 

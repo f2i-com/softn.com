@@ -72,6 +72,9 @@ export function Player({ project, debug, onRenderer, temporary, paused = false, 
     if (!paused) {
       setAsleep(false);
       game.current?.send('resume');
+      // The button pressed is the editor's, and has the focus: the keys are the game's again.
+      const node = target.current;
+      if (node && !node.contains(document.activeElement)) node.focus({ preventScroll: true });
       return;
     }
     if (game.current?.state === 'paused') return;

@@ -62,6 +62,50 @@ it('pauses a booting gallery demo and resumes the same worker without using the 
   }
 });
 
+it('gives the keys back to a game that paused itself, and leaves alone what has the focus in it', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const pause = document.createElement('button');
+  document.body.append(pause, host);
+  const root = createRoot(host);
+  let handle!: { shadowRoot: ShadowRoot; setActive: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn> };
+  let view!: HTMLCanvasElement;
+  mount.mockImplementation(async (box: HTMLElement) => {
+    const page = box.appendChild(document.createElement('div'));
+    page.tabIndex = -1;
+    view = Object.assign(document.createElement('canvas'), { id: 'view', tabIndex: 0 });
+    view.dataset.gameState = 'playing';
+    // As a game answers: it pauses, and stays awake.
+    view.addEventListener('softn:game-pause', () => { view.dataset.gameState = 'paused'; });
+    view.addEventListener('softn:game-resume', () => { view.dataset.gameState = 'playing'; });
+    const shadowRoot = page.attachShadow({ mode: 'open' });
+    shadowRoot.append(view);
+    return handle = { shadowRoot, setActive: vi.fn(), dispose: vi.fn() };
+  });
+  const project = createProject();
+  const render = (paused: boolean) => act(async () => root.render(<Player project={project} paused={paused} />));
+  try {
+    await render(false);
+    pause.focus();
+    await render(true);
+    // Paused, and not put to sleep: that would move the focus by itself.
+    expect(view.dataset.gameState).toBe('paused');
+    expect(handle.setActive).not.toHaveBeenCalledWith(false);
+    expect(document.activeElement).toBe(pause);
+    await render(false);
+    expect(document.activeElement).toBe(host.querySelector('.game-host'));
+    // Resumed by the game's own button, whose focus is in it already.
+    await render(true);
+    view.focus();
+    await render(false);
+    expect(handle.shadowRoot.activeElement).toBe(view);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    pause.remove();
+  }
+});
+
 it('clears a failed preview when a new project starts in the same player',async()=>{
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
   const host=document.createElement('div');

@@ -107,8 +107,10 @@ for (const [starter, name] of [['Empty', 'Cube'], ['Collect', 'Coin 1'], ['Platf
     // Drag its red arrow. From the front it points to the right.
     const from = await viewpoint(page), { height } = (await page.locator('canvas.viewport').boundingBox())!;
     const place = async () => (await saved(page)).nodes.find(n => n.name === name)!.position, before = await place();
+    // A game with displays is drawn in their frame, which is not as tall as the viewport.
+    const frame = page.locator('.hud-preview > div'), tall = await frame.count() ? (await frame.boundingBox())!.height : height;
     const half = away(from) * Math.tan(from.fov * Math.PI / 360);
-    const arrow = { x: x + (before[0] - from.target[0]) / half * height / 2 + height * .08, y: y - (before[1] - from.target[1]) / half * height / 2 };
+    const arrow = { x: x + (before[0] - from.target[0]) / half * tall / 2 + height * .08, y: y - (before[1] - from.target[1]) / half * tall / 2 };
     await button(page, 'Move (W)').click();
     await page.mouse.move(arrow.x, arrow.y);
     await page.mouse.down();
