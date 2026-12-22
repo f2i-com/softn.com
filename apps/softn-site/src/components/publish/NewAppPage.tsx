@@ -13,6 +13,7 @@ import { isSettled, pendingCount, type SelectOptions } from '../../lib/selection
 import { BundleDrop } from './BundleDrop';
 import { KeyBackupDownload, KeyKeptNotice, PushWithGit } from './keys';
 import { YourApps } from './YourApps';
+import { thumbnailMime } from '@softn/bundle-format/thumbnail';
 import { AUTHOR_KEY, PrepublishReport, errorText, singleItem, useDroppedBundles, useSelection, useThumbnail, type CategoriesStatus } from './shared';
 
 const AgentSubmission = lazy(() => import('./AgentSubmission'));
@@ -139,6 +140,8 @@ export function NewAppPage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { thumb, preparing, take: takeThumb, clear: clearThumb } = useThumbnail(setError);
+  const takeThumbRef = useRef(takeThumb);
+  takeThumbRef.current = takeThumb;
   const [result, setResult] = useState<Published | null>(null);
   const [keyKept, setKeyKept] = useState<KeyStoreResult>('stored');
   const [copied, setCopied] = useState(false);
@@ -322,6 +325,9 @@ export function NewAppPage({
       }
       const handoff = result.handoff;
       void takeFiles([new File([handoff.bytes as BlobPart], `${handoff.name || 'app'}.softn`, { type: 'application/zip' })], { ticket, digest: handoff.digest });
+      // The picture a tool took of the app is only a start: the visitor can choose another.
+      const mime = handoff.picture && thumbnailMime(handoff.picture);
+      if (mime) void takeThumbRef.current(new File([handoff.picture as BlobPart], 'picture', { type: mime }));
     });
   }, [selector, takeFiles]);
 

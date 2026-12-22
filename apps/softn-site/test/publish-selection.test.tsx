@@ -31,6 +31,9 @@ vi.mock('../src/lib/api', async () => {
   return { ...actual, getApp: () => Promise.reject(new Error('not in this test')) };
 });
 
+const fitImage = vi.fn(async (file: File): Promise<Blob> => file);
+vi.mock('@softn/bundle-format/publish', async () => ({ ...(await vi.importActual<object>('@softn/bundle-format/publish')), fitImage: (file: File) => fitImage(file) }));
+
 import { PublishPage } from '../src/pages/PublishPage';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -369,6 +372,27 @@ describe('the publish page', () => {
     expect(reads.started.map((f) => f.name)).toEqual(['chosen.softn']);
     expect(container.querySelector('.dropzone')?.textContent).toContain('chosen.softn');
     expect(nameField().value).toBe('Chosen');
+  });
+
+  it.each([true, false])('fills the listing picture from the tool that handed the app over, when it is a picture: %s', async (real) => {
+    const createObjectURL = vi.fn(() => 'blob:cover');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL: () => {} }));
+    const hand = async (picture?: Uint8Array) => {
+      takeBundleHandoff.mockResolvedValue({ ok: true, handoff: { id: 'abcdefghijklmnop', bytes: bundleBytes('Handed'), name: 'Handed', from: 'game', to: 'publish', digest: 'd', stagedAt: Date.now(), picture } });
+      mount('?from=handoff&handoff=abcdefghijklmnop');
+      await settle();
+      await act(() => reads.finish(reads.started[0]));
+      await settle();
+    };
+    fitImage.mockClear();
+    // The header of a WebP of 1280 by 800, or a page that claims to be one.
+    const webp = strToU8('RIFF\0\0\0\0WEBPVP8 \0\0\0\0\0\0\0\x9d\x01\x2a\x00\x05\x20\x03', true);
+    await hand(real ? webp : strToU8('<!doctype html><title>Not a picture</title>', true));
+    expect(nameField().value).toBe('Handed');
+    expect(fitImage).toHaveBeenCalledTimes(real ? 1 : 0);
+    if (!real) return expect(container.querySelector('.publish-preview-thumb img')).toBeNull();
+    expect(fitImage.mock.calls[0][0].type).toBe('image/webp');
+    expect(container.querySelector('.publish-preview-thumb img')?.getAttribute('src')).toBe('blob:cover');
   });
 
   // The batch view's per-row retry. The controller had retry() from the
