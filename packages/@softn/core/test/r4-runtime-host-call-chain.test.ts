@@ -95,7 +95,7 @@ describe('a chain of host calls', () => {
       const loaded = await runtime.loadScript(block(CHAIN));
       Object.assign(state, loaded.state);
       await loaded.functions.step!();
-      await until(() => state.answered === 600, 20_000);
-    });
-  }, 30_000);
+      await until(() => state.answered === 600);
+    }, setImmediate);
+  });
 });

@@ -152,7 +152,9 @@ export const GUEST_INDEXEDDB_SOURCE = String.raw`
   // A value is kept as a copy made when it is put, and handed back as a new copy each time:
   // a tree of JSON, with what JSON has no word for under a mark.
   function mark(kind, value) { return { $idb: kind, v: value }; }
+  var to64 = Uint8Array.prototype.toBase64;
   function toBase64(bytes) {
+    if (to64) return to64.call(bytes);
     var text = '';
     for (var i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     return g.btoa(text);

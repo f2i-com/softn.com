@@ -22,6 +22,8 @@ import { ARTIFACT_SCHEME, ContainerArtifactRegistry, summarizeBundleArtifact } f
 import { renderConsentBar, renderSaveBar, renderStoppedBar } from './consent-bar';
 import type { ContainerDeviceBridge } from './device-bridge';
 import { HostDomPatcher } from './dom-patcher';
+import { asking } from './person-asked';
+import { AppPlace } from './person-in-app';
 import { databaseOfPart, holdByLease, indexedDbBacking, localStorageBacking, partBytes, partPrefixes, type IdbBacking, type LeaseFence } from './idb-backing';
 import {
   DIRECT_EXTENSION_BINARY_RE,
@@ -37,6 +39,7 @@ import {
   type EmbedAllowance,
   type EmbedBudget,
   type FontScopeContext,
+  withholdSavedLoginsIn,
 } from './host-policy';
 import type { LocalBackendTransport } from './local-backend-transport';
 import {
@@ -46,6 +49,8 @@ import {
 } from './sqlite-limits';
 import { isSafeVirtualRoute, loadContainerSession, saveContainerSession, type PersistedContainerSession } from './session-store';
 import { extractSanitizedFontFaces, isExternalUrlAllowed, isPrivateOrLocalHost, prepareHtmlDocument, targetsEmbeddingHost } from './sanitize';
+import { followPage, type PageCanvas } from './page-canvas';
+import { followFacts } from './page-facts';
 import { FRAME_BASE_CSS, PAGE_BASE_CSS } from './ui-css';
 import { ensureUiExtension } from './ui-extensions/registry';
 import type {
@@ -522,8 +527,13 @@ const FRAME_STYLE = `${PINNED}display:flex!important;flex-direction:column!impor
  * and what an app fixed in place then scrolled away with its page: a dialog opened further
  * down was drawn at the top of the page, out of sight, and a bar fixed to the top left with
  * the first scroll.
+ *
+ * Its height is what the consent bar leaves of the frame (all of it, then shrunk), and is not
+ * asked of the app's page: with a basis of `auto` the browser laid the page out twice at every
+ * change in it, once with no height to scroll in, to learn how tall it is, and once in the
+ * box's. That was 300 ms for a key typed over a grid of 5,000 rows.
  */
-const BOX_STYLE = `${PINNED}display:block!important;flex:1 1 auto!important;min-height:0!important;width:100%!important;position:relative!important;overflow:hidden!important;contain:layout paint!important;isolation:isolate!important;z-index:0!important;`;
+const BOX_STYLE = `${PINNED}display:block!important;flex:1 1 100%!important;min-height:0!important;width:100%!important;position:relative!important;overflow:hidden!important;contain:layout paint!important;isolation:isolate!important;z-index:0!important;`;
 
 /**
  * The app's page, which scrolls inside the box. It is where the app's absolutely placed
@@ -1091,6 +1101,8 @@ export async function mountSoftNContainer(
     frames: options.frames === 'allow' && permissions.permissions?.net?.enabled === true,
     apps: options.nestedApps !== 'deny' && nestingDepth < MAX_NESTING_DEPTH,
   };
+  /** Whether a login saved for the site may be filled into the app's own fields (host-policy.ts withholdSavedLogins). */
+  const savedLogins = options.savedLogins === 'allow' && !nested;
   /** What this app's page and those of the apps nested in it hold between them: the tree's, made by the app the person opened. */
   const embedBudget: EmbedBudget = nested?.budget ?? newEmbedBudget();
   /** The apps nested in this one's page, from before each one's script starts. */
@@ -1191,6 +1203,7 @@ export async function mountSoftNContainer(
     const extViewportEl = document.createElement('div');
     extViewportEl.setAttribute('data-softn-extension-viewport', extConfig.id);
     extViewportEl.style.cssText = 'width:100%;height:100%;position:relative';
+    if (!savedLogins) withholdSavedLoginsIn(extViewportEl);
     extPageRoot.appendChild(extViewportEl);
     extFrameEl.appendChild(extBoxEl);
     const extBootAbort = new AbortController();
@@ -1498,6 +1511,14 @@ export async function mountSoftNContainer(
   let currentViewportEl: HTMLElement | null = null;
   let currentUsesSoftnUiCss = false;
   let themeOverride: 'light' | 'dark' | 'auto' | undefined;
+  let endMount: () => void = () => undefined;
+  const mountEnded = new Promise<void>((resolve) => { endMount = resolve; });
+  /** A question the host asks the person for this mount: open until it is answered, or the mount ends. */
+  const askHost = <T>(answer: Promise<T>): Promise<T> => {
+    void asking(Promise.race([answer, mountEnded]));
+    return answer;
+  };
+
   /**
    * A file an app nested in this one asks to save. The person is asked where this app's own
    * question is put: by the host, or in this mount's own frame, which for the app the person
@@ -1509,8 +1530,7 @@ export async function mountSoftNContainer(
     if (disposed || options.downloads === 'deny') return Promise.resolve(false);
     if (options.onSaveRequest) {
       const ask = options.onSaveRequest;
-      return Promise.resolve()
-        .then(() => ask(request))
+      return askHost(Promise.resolve().then(() => ask(request)))
         .then((yes) => yes === true && !disposed, () => false);
     }
     // One question at a time, this app's own among them.
@@ -1530,6 +1550,7 @@ export async function mountSoftNContainer(
         renderSaveBar(hostLabel(archive.manifest.name) || 'This app', hostFileName(request.name), request.size, (save) => answer(save === true))
       );
       frameEl.insertBefore(holder, boxEl);
+      asking(holder);
       saveEl = holder;
       answerNestedSave = answer;
     });
@@ -1625,7 +1646,7 @@ export async function mountSoftNContainer(
           if (disposed || !owns() || batchSignal.aborted || itemAbort.signal.aborted) return null;
           const hostAsk = options.extensionRuntime?.onRequestLicenseAcceptance;
           if (hostAsk) {
-            const res = await hostAsk({ ...request, signal: itemAbort.signal });
+            const res = await askHost(Promise.resolve(hostAsk({ ...request, signal: itemAbort.signal })));
             if (res === true) {
               const { createExtensionLicenseAcceptanceRecord } = await import('./runtimes/licensing');
               return createExtensionLicenseAcceptanceRecord({
@@ -1641,10 +1662,10 @@ export async function mountSoftNContainer(
           }
           const { promptExtensionLicenseAcceptance } = await import('./runtimes/licensing');
           if (disposed || !owns() || batchSignal.aborted || itemAbort.signal.aborted) return null;
-          return await promptExtensionLicenseAcceptance(document, frameEl, {
+          return await askHost(promptExtensionLicenseAcceptance(document, frameEl, {
             request,
             signal: itemAbort.signal,
-          });
+          }));
         } catch {
           return null;
         } finally {
@@ -1695,6 +1716,8 @@ export async function mountSoftNContainer(
 
   let disposed = false;
   let currentPatcher: HostDomPatcher | null = null;
+  /** Where the app's pages are shown, one after another, under the same hands. */
+  const place = new AppPlace(options.wholePage === true && !nested);
   let currentTransport: WorkerTransport | null = null;
   let threeHost: SplitRealmSceneHost | null = null;
   let threeHostPromise: Promise<SplitRealmSceneHost | null> | null = null;
@@ -2292,6 +2315,9 @@ export async function mountSoftNContainer(
     workspaceSqliteHandles.clear();
   };
   let viewportResizeObserver: ResizeObserver | null = null;
+  /** Ends what an app that reads its elements' computed style is told of the page (page-facts.ts). */
+  let stopFacts: (() => void) | null = null;
+  let pageCanvas: PageCanvas | null = null;
   let hostFontStyleEl: HTMLStyleElement | null = null;
   const dynamicFontSheets = new Map<Element, string>();
   /** Reads the shown page's own stylesheets again once the network is allowed (loadPage). */
@@ -2385,6 +2411,10 @@ export async function mountSoftNContainer(
     levelArchive=undefined;
     viewportResizeObserver?.disconnect();
     viewportResizeObserver = null;
+    stopFacts?.();
+    stopFacts = null;
+    pageCanvas?.dispose();
+    pageCanvas = null;
     hostFontStyleEl?.remove();
     hostFontStyleEl = null;
     dynamicFontSheets.clear();
@@ -2597,6 +2627,7 @@ export async function mountSoftNContainer(
     idbChannel?.close();
     idbChannel = null;
     teardownPage();
+    place.dispose();
     artifactRegistry.dispose();
     audioHost.dispose();
     if (deviceBridge && !options.deviceBridge) {
@@ -3167,6 +3198,8 @@ export async function mountSoftNContainer(
       backendSockets.clear();
       currentTransport?.terminate();
       currentTransport = null;
+      // Nothing is left to hear the mouse or a gamepad: started again, it has a page of its own.
+      currentPatcher?.input.setActive(false);
       if (disposed || !owns() || Array.from(frameEl.children).some((el) => el.hasAttribute('data-softn-container-stopped'))) return;
       const holder = document.createElement('div');
       holder.setAttribute('data-softn-container-stopped', '');
@@ -3199,7 +3232,8 @@ export async function mountSoftNContainer(
       permissions,
       grantedCaps.has('net'),
       fontScope,
-      embeds
+      embeds,
+      savedLogins
     );
     if (virtualUrlPath !== undefined) {
       const cleanVirtual = virtualUrlPath.startsWith('/') ? virtualUrlPath : `/${virtualUrlPath}`;
@@ -3255,6 +3289,7 @@ export async function mountSoftNContainer(
       consentEl.style.cssText = CONSENT_STYLE;
       consentEl.attachShadow({ mode: 'closed' }).appendChild(bar);
       frameEl.insertBefore(consentEl, boxEl);
+      asking(bar);
     }
 
     const docRootEl = document.createElement('div');
@@ -3296,6 +3331,7 @@ export async function mountSoftNContainer(
     if (agent?.mode !== 'headless' && typeof ResizeObserver === 'function') {
       viewportResizeObserver = new ResizeObserver(syncViewportCssVars);
       viewportResizeObserver.observe(boxEl);
+      pageCanvas = followPage(boxEl, docRootEl, viewportEl, [styleEl, headEl]);
     }
     if (prepared.seed.v) {
       if (boxEl.clientWidth > 0) prepared.seed.v[0] = boxEl.clientWidth;
@@ -3369,6 +3405,9 @@ export async function mountSoftNContainer(
       embedBudget,
       hasArtifact: (id) => artifactRegistry.has(id),
       runtimeUrl,
+      savedLogins,
+      attended: agent?.mode !== 'headless',
+      place,
       callbacks: {
         onRequestCapability: (cap: string) => {
           if (cap === 'files') return grantedCaps.has('files');
@@ -3656,8 +3695,7 @@ export async function mountSoftNContainer(
           // A host that asks the person itself is asked; the file is saved at its yes.
           if (options.onSaveRequest) {
             const ask = options.onSaveRequest;
-            void Promise.resolve()
-              .then(() => ask(request))
+            void askHost(Promise.resolve().then(() => ask(request)))
               .then(
                 (yes) => {
                   saveAsked = false;
@@ -3696,6 +3734,7 @@ export async function mountSoftNContainer(
             })
           );
           frameEl.insertBefore(holder, boxEl);
+          asking(holder);
           saveEl = holder;
           cancelActiveSave = cancel;
         },
@@ -3809,6 +3848,7 @@ export async function mountSoftNContainer(
       },
     });
     currentPatcher = patcher;
+    if (paused) patcher.input.setActive(false);
 
     // The page's own stylesheets are sanitized according to whether `net` is currently granted;
     // re-sanitize in either direction whenever `net` is granted or revoked.
@@ -3817,7 +3857,7 @@ export async function mountSoftNContainer(
       const nowWithNet = grantedCaps.has('net');
       if (styledWithNet === nowWithNet || disposed || !owns() || currentPatcher !== patcher) return;
       styledWithNet = nowWithNet;
-      const again = prepareHtmlDocument(html, pagePath, archive, permissions, nowWithNet, fontScope, embeds);
+      const again = prepareHtmlDocument(html, pagePath, archive, permissions, nowWithNet, fontScope, embeds, savedLogins);
       styleEl.textContent = [PAGE_BASE_CSS, ...again.styles].join('\n');
       staticFontFaces = again.styles.map((s) => extractSanitizedFontFaces(s, fontScope.prefix)).filter(Boolean).join('\n');
       syncHostFonts();
@@ -3913,6 +3953,13 @@ export async function mountSoftNContainer(
               currentTransport.post(command);
             });
             break;
+          case 'page-style-wanted': {
+            stopFacts?.();
+            const facts = followFacts(boxEl, docRootEl, (changed) => { if (currentPatcher === patcher) currentTransport?.post({ type: 'page-style', facts: changed }); });
+            stopFacts = facts.stop;
+            currentTransport?.post({ type: 'page-style', entry: archive.toFrontendVfsPath(pagePath), sheets: prepared.sheets, gaps: prepared.gaps, facts: facts.now });
+            break;
+          }
           case 'ready':
             clearInitWatchdog();
             if (!settledReady) {
@@ -3996,7 +4043,7 @@ export async function mountSoftNContainer(
               }
             }
             if (msg.ops.length > 0) {
-              patcher.applyOps(msg.ops);
+              patcher.applyOps(msg.ops, msg.turnId === undefined ? undefined : pendingAnswers.get(msg.turnId));
             }
             if (msg.wantsRaf || (!rafInFlight && rafWantedWhileInFlight)) {
               rafWantedWhileInFlight = false;
@@ -4580,7 +4627,7 @@ export async function mountSoftNContainer(
                 if (options.onSaveRequest) {
                   saveAsked = true;
                   try {
-                    approved = (await Promise.resolve().then(() => options.onSaveRequest!(request))) === true;
+                    approved = (await askHost(Promise.resolve().then(() => options.onSaveRequest!(request)))) === true;
                   } finally {
                     saveAsked = false;
                   }
@@ -4610,6 +4657,7 @@ export async function mountSoftNContainer(
                       })
                     );
                     frameEl.insertBefore(holder, boxEl);
+                    asking(holder);
                     saveEl = holder;
                     cancelActiveSave = cancel;
                   });
@@ -4669,7 +4717,7 @@ export async function mountSoftNContainer(
                     };
                     let chosen: HostPickedFile[];
                     if (options.onPickFiles) {
-                      chosen = (await options.onPickFiles(pickOpts)) ?? [];
+                      chosen = (await askHost(Promise.resolve(options.onPickFiles(pickOpts)))) ?? [];
                     } else if (typeof document !== 'undefined') {
                       if (!currentPatcher?.consumeActivation()) {
                         throw new Error('Picking files requires a direct user click or key press inside the app');
@@ -4692,6 +4740,7 @@ export async function mountSoftNContainer(
                           resolvePick(list);
                         });
                         input.addEventListener('cancel', () => resolvePick([]));
+                        currentPatcher?.input.picks(input);
                         input.click();
                       });
                     } else {
@@ -5276,6 +5325,8 @@ export async function mountSoftNContainer(
                   return audioHost.play(msg.payload?.src, opts);
                 }
                 if (op === 'stop') return audioHost.stop(typeof msg.payload?.handle === 'string' ? msg.payload.handle : undefined);
+                if (op === 'pause') return audioHost.pause(String(msg.payload?.handle ?? ''));
+                if (op === 'resume') return audioHost.resume(String(msg.payload?.handle ?? ''));
                 if (op === 'stopAll') return audioHost.stopAll();
                 if (op === 'setVolume') return audioHost.setVolume(msg.payload?.volume);
                 if (op === 'setGain') return audioHost.setGain(String(msg.payload?.handle ?? ''), msg.payload?.volume);
@@ -5599,6 +5650,7 @@ export async function mountSoftNContainer(
 
   const disposeContainer = () => {
     if (disposed) return;
+    endMount();
     pendingPage?.();
     pendingPage = undefined;
     navController = null;
@@ -5666,6 +5718,7 @@ export async function mountSoftNContainer(
     paused = !active;
     // An app nested in this one is on screen when this one is.
     for (const child of nestedControls) child.setActive(active);
+    currentPatcher?.input.setActive(active);
     audioHost.setPaused(paused);
     if (paused) {
       // A frame already asked of the browser is taken back, and owed.
@@ -5869,6 +5922,7 @@ export function defineSoftNAppElement(): void {
         'permission-mode',
         'virtual-nav',
         'initial-path',
+        'saved-logins',
         'require-license-acceptance',
         'allow-experimental',
         'usage-mode',
@@ -5914,6 +5968,7 @@ export function defineSoftNAppElement(): void {
         name === 'permission-mode' ||
         name === 'virtual-nav' ||
         name === 'initial-path' ||
+        name === 'saved-logins' ||
         name === 'require-license-acceptance' ||
         name === 'allow-experimental' ||
         name === 'usage-mode' ||
@@ -6005,6 +6060,7 @@ export function defineSoftNAppElement(): void {
           permissionMode,
           virtualNav,
           initialPath,
+          savedLogins: this.getAttribute('saved-logins') === 'allow' ? 'allow' : 'deny',
           ...(extensionRuntime ? { extensionRuntime } : {}),
           onTitleChange: (title) => {
             if (gen !== this.mountGeneration) return;

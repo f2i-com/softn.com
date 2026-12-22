@@ -449,7 +449,7 @@ export function PermissionPrompt({ appName, appIcon, permissions, onAllow, onClo
     // Top-aligned and scrollable, not centred: a four-capability bundle in a
     // 640px-tall viewport made a 763px card, and centring put both buttons
     // and the app name off-screen with no way to scroll to them.
-    <div className="softn-consent-overlay" data-softn-consent="">
+    <div className="softn-consent-overlay" data-softn-consent="asking">
       <style dangerouslySetInnerHTML={{ __html: CONSENT_STYLES }} />
       <div
         ref={cardRef}

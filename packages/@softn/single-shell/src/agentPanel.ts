@@ -13,7 +13,7 @@ interface Offer {
   requested: boolean;
   requiresBackend: boolean;
   runtimeBase?: string;
-  normal(target: HTMLElement, graphicsFailure?: () => void): () => void;
+  normal(target: HTMLElement, graphicsFailure?: (why: string) => void): () => void;
 }
 
 const scopeLabels: Record<AgentScope, string> = {
@@ -174,8 +174,8 @@ export function mountAgentPanel(root: HTMLElement, offer: Offer) {
     status.textContent = '';
     stage.hidden = false;
     normal.hidden = true;
-    const mounted = offer.normal(stage, game ? () => queueMicrotask(() => {
-      if (regular === mounted) close('Graphics startup failed. WebGL 2 or WebGPU is unavailable.');
+    const mounted = offer.normal(stage, game ? why => queueMicrotask(() => {
+      if (regular === mounted) close(why);
     }) : undefined);
     regular = mounted;
   }

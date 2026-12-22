@@ -857,6 +857,12 @@ export function tooLongForEval(code: string): boolean {
  */
 export function classicScriptAsFunction(code: string, name: string): { source: string; names: string[]; trusted: boolean } {
   const top = scanTopLevel(code);
+  const { prologue, body, names } = asFunctionBody(code, top);
+  return { source: `function ${name}() {${prologue}\n${body}\n}`, names, trusted: top.trusted };
+}
+
+/** A classic script as a function's body: what makes its names the page's, the script, and those names. */
+function asFunctionBody(code: string, top: TopLevel): { prologue: string; body: string; names: string[] } {
   const { trusted } = top;
   // Its functions are the page's, replacing one the page has, as a declaration does in a browser.
   const functions = trusted ? [...top.functions].filter(validGlobalName) : [];
@@ -880,8 +886,7 @@ export function classicScriptAsFunction(code: string, name: string): { source: s
     functions.length > 0 ? ` __softnGlobals({ ${accessorsFor(functions)} }, false);` : '',
     names.length > 0 ? ` __softnGlobals({ ${accessorsFor(names)} }, true);` : '',
   ].join('');
-  const source = `function ${name}() {${prologue}\n${body}\n}`;
-  return { source, names: [...functions, ...names, ...globals], trusted };
+  return { prologue, body, names: [...functions, ...names, ...globals] };
 }
 
 /**
@@ -899,9 +904,17 @@ export function classicScriptAsFunction(code: string, name: string): { source: s
  * `window.history` from every router, and the second read its own uninitialized binding and
  * threw.) Read before its declaration has run, a name published here answers undefined, as
  * `window.X` does.
+ *
+ * One with a `let` or a `const` of a pattern at its top (`const { createApp } = Vue`) is a
+ * function called at once, as a long script is: the engine stops eval'd code at such a
+ * declaration ("cannot access a lexical binding before initialization").
  */
 export function scriptForEval(code: string): string {
   const top = scanTopLevel(code);
+  if (top.trusted && top.patterned) {
+    const { prologue, body } = asFunctionBody(code, top);
+    return `(function () {${prologue} ${body}\n}).call(globalThis);`;
+  }
   return publishTopLevel(code, top, top.strict);
 }
 
@@ -957,6 +970,8 @@ interface TopLevel {
   takenVars: Token[];
   /** Names of a `var` with a pattern in it. */
   otherVars: Set<string>;
+  /** Whether a `let` or a `const` has a pattern in it. */
+  patterned: boolean;
   /** False where brackets do not balance: nothing read is trusted. */
   trusted: boolean;
   /** Whether it begins with the directive `'use strict'`. */
@@ -975,6 +990,7 @@ function scanTopLevel(code: string): TopLevel {
   const plainVars = new Set<string>();
   const otherVars = new Set<string>();
   const taken: Token[] = [];
+  let patterned = false;
   // Where token k is: at the start of a statement of the script's own ('top'); the statement
   // an `if`, a loop, an `else` or a `do` runs ('nested': a `var` there is the script's too,
   // but taking its keyword out would change what runs); or inside an expression (null). A
@@ -1062,6 +1078,8 @@ function scanTopLevel(code: string): TopLevel {
     let j = i + 1;
     let inner = 0;
     let plain = tokens[i + 1]?.type === 'ident';
+    const opensPattern = (t: Token | undefined): boolean => t?.type === 'punct' && (t.value === '{' || t.value === '[');
+    if (tok.value !== 'var' && opensPattern(tokens[i + 1])) patterned = true;
     while (j < tokens.length) {
       const tj = tokens[j];
       if (tj.type === 'punct') {
@@ -1070,7 +1088,10 @@ function scanTopLevel(code: string): TopLevel {
           if (inner === 0) break;
           inner--;
         } else if (tj.value === ';' && inner === 0) break;
-        else if (tj.value === ',' && inner === 0 && tokens[j + 1]?.type !== 'ident') plain = false;
+        else if (tj.value === ',' && inner === 0 && tokens[j + 1]?.type !== 'ident') {
+          plain = false;
+          if (tok.value !== 'var' && opensPattern(tokens[j + 1])) patterned = true;
+        }
       }
       if (inner === 0 && j > i + 1) {
         const before = tokens[j - 1];
@@ -1096,7 +1117,7 @@ function scanTopLevel(code: string): TopLevel {
   }
   if (depth !== 0) trusted = false;
   const strict = tokens[0]?.type === 'string' && /^(['"])use strict\1$/.test(tokens[0].value);
-  return { tokens, functions, lexical, plainVars, takenVars: taken, otherVars, trusted, strict };
+  return { tokens, functions, lexical, plainVars, takenVars: taken, otherVars, patterned, trusted, strict };
 }
 
 /** Words that end the expression they are in, where a line break after them ends the statement. */
@@ -1498,16 +1519,21 @@ function dotName(name: string): boolean {
 }
 
 /**
- * Whether the module assigns to a name anywhere (`x = …`, `x += …`, `x++`), read generously: a
- * function or a class it assigns to is not kept as a value once the module has run.
+ * The names the module assigns to anywhere (`x = …`, `x += …`, `x++`), read generously: a
+ * function or a class it assigns to is not kept as a value once the module has run. Found in
+ * one reading of the module, whatever the number of its exports (three.js has hundreds).
  */
-function assignedTo(tokens: Token[], name: string): boolean {
+function assignedNames(tokens: Token[]): Set<string> {
+  const names = new Set<string>();
   for (let k = 0; k < tokens.length; k++) {
     const t = tokens[k];
-    if (t.type !== 'ident' || t.value !== name || tokens[k - 1]?.value === '.') continue;
+    if (t.type !== 'ident' || tokens[k - 1]?.value === '.') continue;
     const prev = tokens[k - 1];
     const next = tokens[k + 1];
-    if ((prev !== undefined && (prev.value === '++' || prev.value === '--')) || (next !== undefined && (next.value === '++' || next.value === '--'))) return true;
+    if ((prev !== undefined && (prev.value === '++' || prev.value === '--')) || (next !== undefined && (next.value === '++' || next.value === '--'))) {
+      names.add(t.value);
+      continue;
+    }
     // `x = …`, `x += …`, `x >>>= …`, `x ??= …` (not `x == …`, `x => …`, `x <= …`, `x >= …`).
     let m = k + 1;
     while (tokens[m] !== undefined && tokens[m].type === 'punct' && tokens[m].value.length === 1 && '+-*/%&|^<>?'.indexOf(tokens[m].value) >= 0 && (m === k + 1 || tokens[m].start === tokens[m - 1].end)) m++;
@@ -1516,9 +1542,9 @@ function assignedTo(tokens: Token[], name: string): boolean {
     const after = tokens[m + 1];
     if (after !== undefined && after.start === eq.end && (after.value === '=' || after.value === '>')) continue;
     if (m === k + 2 && (tokens[k + 1].value === '<' || tokens[k + 1].value === '>')) continue;
-    return true;
+    names.add(t.value);
   }
-  return false;
+  return names;
 }
 
 /**
@@ -1543,6 +1569,12 @@ export function transformEsModule(code: string, moduleUrl: string): TransformedM
   const hoisted: Array<string | { mod: string; spec: string; names: Array<{ local: string; imported: string }>; namespaces: string[] }> = [];
   // What the statements taken out spanned (imports, `export { … }`), whose names are not the module's code.
   const dropped: Array<[number, number]> = [];
+  // What is asked of the module at `spec`, with the names it has to export. (Not asked after: in
+  // TypeScript, where one may be a type's and not there when the module runs; and of a style sheet
+  // or a JSON file, which some build tools give names.)
+  const typed = /\.(?:[cm]?ts|tsx|vue)$/i.test(moduleUrl);
+  const asked = (spec: string, names: string[]) =>
+    `await __import(${JSON.stringify(spec)}, __meta.url${typed || names.length === 0 || /\.(?:css|json)$/i.test(spec) ? '' : `, ${JSON.stringify([...new Set(names)])}`});`;
   // What each name the module exports is declared as: one that never changes once the module has
   // run (a `const`, a function's or a class's own name, a default value) is read from it then as a value.
   const kinds = new Map<string, 'const' | 'declared' | 'other'>();
@@ -1837,7 +1869,7 @@ export function transformEsModule(code: string, moduleUrl: string): TransformedM
                 `Object.defineProperty(__exports, ${JSON.stringify(s.exported)}, { enumerable: true, configurable: true, get: () => ${modVar}[${JSON.stringify(s.local)}] });`
             )
             .join(' ');
-          hoisted.push(`const ${modVar} = await __import(${JSON.stringify(spec)}, __meta.url); ${defs}`);
+          hoisted.push(`const ${modVar} = ${asked(spec, specs.map((s) => s.local))} ${defs}`);
           edits.push({ start: tok.start, end: tokens[endIdx].end, replacement: '' });
           dropped.push([tok.start, tokens[endIdx].end]);
           i = endIdx;
@@ -1949,12 +1981,13 @@ export function transformEsModule(code: string, moduleUrl: string): TransformedM
   // function's or a class's own name it never assigns to): the registry keeps each as a value
   // then, so that reading one costs what reading a property does, not a call.
   const fixed: string[] = [];
+  let assigned: Set<string> | undefined;
   for (const [exported, local] of exportGetters) {
     getterLines.push(
       `Object.defineProperty(__exports, ${JSON.stringify(exported)}, { enumerable: true, configurable: true, get: function () { return ${bindings.get(local) ?? local}; } });`
     );
     const kind = bindings.has(local) ? undefined : kinds.get(local);
-    if (kind === 'const' || (kind === 'declared' && !assignedTo(tokens, local))) fixed.push(exported);
+    if (kind === 'const' || (kind === 'declared' && !(assigned ??= assignedNames(tokens)).has(local))) fixed.push(exported);
   }
   const header = getterLines.slice();
   if (fixed.length > 0) header.push(`__softnFixed(${JSON.stringify(fixed)});`);
@@ -1963,7 +1996,7 @@ export function transformEsModule(code: string, moduleUrl: string): TransformedM
       hoisted
         .map((entry) => {
           if (typeof entry === 'string') return entry;
-          const parts = [`const ${entry.mod} = await __import(${JSON.stringify(entry.spec)}, __meta.url);`];
+          const parts = [`const ${entry.mod} = ${asked(entry.spec, entry.names.map((n) => n.imported))}`];
           for (const ns of entry.namespaces) parts.push(`const ${ns} = ${entry.mod};`);
           for (const { local, imported } of entry.names) {
             if (bindings.has(local) && !again.has(local)) continue;
@@ -1976,7 +2009,7 @@ export function transformEsModule(code: string, moduleUrl: string): TransformedM
   }
 
   const factoryCode =
-    `__softnModules.define(${JSON.stringify(moduleUrl)}, async function (__exports, __import, __meta, __reexport, __softnFixed) {\n` +
+    `__softnModules.define(${JSON.stringify(moduleUrl)}, async function (__exports, __import, __meta, __reexport, __softnFixed) { 'use strict';\n` +
     (header.length > 0 ? header.join('\n') + '\n' : '') +
     body +
     `\n});\n`;
@@ -1989,10 +2022,21 @@ export function transformEsModule(code: string, moduleUrl: string): TransformedM
  */
 export const ESM_REGISTRY_PREAMBLE = String.raw`
 var __softnModules = (function () {
+  var origin = '${VIRTUAL_ORIGIN}/';
   var factories = Object.create(null);
   var evaluating = Object.create(null);
   var namespaces = Object.create(null);
   var evaluated = Object.create(null);
+  // What a module that stopped threw: it has run, and an import of it fails with that from then on.
+  var failed = Object.create(null);
+  // The errors of modules that could not be read or compiled: those are asked for again.
+  var unread = new WeakSet();
+  function notRead(error) {
+    if (error && typeof error === 'object') unread.add(error);
+    return error;
+  }
+  // Each module that has run, by its namespace: every name it exports is there.
+  var finished = new WeakMap();
   // What each module being run waits for: the modules it has asked for that are still running.
   var waits = Object.create(null);
 
@@ -2036,7 +2080,7 @@ var __softnModules = (function () {
     return new Promise(function (resolve, reject) {
       host.call('esm.load', [String(specifier), String(importerUrl || '')], function (reply) {
         if (!reply || reply.error) {
-          reject(new TypeError(reply && reply.error ? String(reply.error) : 'Failed to fetch dynamically imported module: ' + specifier));
+          reject(notRead(new TypeError(reply && reply.error ? String(reply.error) : 'Failed to fetch dynamically imported module: ' + specifier)));
           return;
         }
         // The modules' registrations, each compiled on its own here: the host has held each to
@@ -2058,9 +2102,9 @@ var __softnModules = (function () {
           if (msg.indexOf(failedUrl) < 0) {
             var wrapped = new SyntaxError(failedUrl + ': ' + msg);
             if (e && e.stack) wrapped.stack = e.stack;
-            reject(wrapped);
+            reject(notRead(wrapped));
           } else {
-            reject(e);
+            reject(notRead(e));
           }
           return;
         }
@@ -2097,6 +2141,7 @@ var __softnModules = (function () {
 
   function resolveKnown(url, asker) {
     if (evaluated[url]) return Promise.resolve(evaluated[url]);
+    if (failed[url]) return Promise.reject(failed[url].error);
     if (evaluating[url]) {
       // A module that waits, through what it imports, for the one asking (a cycle; the one
       // asking itself among them): its namespace as it is now, as a browser links a cycle. It
@@ -2128,16 +2173,34 @@ var __softnModules = (function () {
     return loadFromHost(specifier, importerUrl).then(function (url) {
       var knownLoaded = resolveKnown(url, asker);
       if (knownLoaded) return knownLoaded;
-      if (!factories[url]) throw new TypeError('Module did not register factory: ' + url);
+      if (!factories[url]) throw notRead(new TypeError('Module did not register factory: ' + url));
       return runFactory(url, asker);
     });
+  }
+
+  function shown(url) { return url.indexOf(origin) === 0 ? url.slice(origin.length) : url; }
+
+  // The names a module imports from another, by an import at its top, are there: an app's own module
+  // that has not got one stops the module that asks, as in a browser. A library SoftN gives a copy of
+  // (of its own choosing) is only spoken of. One of a cycle that still runs may yet export it.
+  function checked(ns, names, specifier, importer) {
+    var url = finished.get(ns);
+    if (!url) return ns;
+    for (var i = 0; i < names.length; i++) {
+      if (names[i] in ns) continue;
+      var lacks = " does not provide an export named '" + names[i] + "'";
+      if (!/^softn(?:-vendor)?:/.test(url)) throw new SyntaxError(shown(importer) + ": the module '" + specifier + "'" + lacks);
+      console.warn(shown(importer) + ": SoftN's copy of '" + specifier + "'" + lacks);
+    }
+    return ns;
   }
 
   function runFactory(url, asker) {
     var ns = makeNamespace();
     namespaces[url] = ns;
-    var childImport = function (spec, impUrl) {
-      return importModule(spec, impUrl, url);
+    var childImport = function (spec, impUrl, names) {
+      var asked = importModule(spec, impUrl, url);
+      return names ? asked.then(function (ns) { return checked(ns, names, spec, url); }) : asked;
     };
     var meta = {
       url: url,
@@ -2146,17 +2209,21 @@ var __softnModules = (function () {
     var fixed = null;
     var p = Promise.resolve()
       .then(function () {
-        return factories[url](ns, childImport, meta, reexport, function (names) { fixed = names; });
+        // Not called as the table's own: a module's 'this' is undefined.
+        var run = factories[url];
+        return run(ns, childImport, meta, reexport, function (names) { fixed = names; });
       })
       .then(function () {
         if (fixed) keep(ns, fixed);
         evaluated[url] = ns;
+        finished.set(ns, url);
         delete evaluating[url];
         return ns;
       }, function (err) {
         delete evaluating[url];
         delete namespaces[url];
         delete evaluated[url];
+        if (!(err && typeof err === 'object' && unread.has(err))) failed[url] = { error: err };
         throw err;
       });
     evaluating[url] = p;

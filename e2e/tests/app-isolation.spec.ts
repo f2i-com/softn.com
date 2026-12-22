@@ -19,7 +19,9 @@ import { build } from 'esbuild';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
-import { pageBundle } from '../helpers/bundle';
+import { containerBundle, pageBundle, uiBundle } from '../helpers/bundle';
+import { clickIn, keepShadowRoots, textIn } from '../helpers/container';
+import { withSavedLogin } from '../helpers/savedLogin';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -219,4 +221,167 @@ test('a hostile app cannot hide, reword or cover the permission bar', async ({ b
   const hostile = await barBeside('Hostile', HOSTILE_PAGE);
   expect(harmless.onTop).toBe(true);
   expect(hostile).toEqual(harmless);
+});
+
+// ── What an app hears and is given of the page it is drawn in ──────────────
+
+/** Open `bundle` at the runtime's own address for it, with its shadow roots kept. */
+async function openAt(page: Page, bundle: Buffer, name: string, origin = ''): Promise<void> {
+  const address = `/examples/${name}.softn`;
+  await keepShadowRoots(page);
+  await page.route((url) => url.pathname === address, (route) => route.fulfill({ body: bundle, contentType: 'application/zip' }));
+  await page.goto(`${origin}/web/?open=${address}`);
+}
+
+/** Every field on the page, in the app's shadow roots or not, by its id. */
+const fields = (page: Page) =>
+  page.evaluate(() => {
+    const roots: Array<Document | ShadowRoot> = [document, ...((window as unknown as { __softnRoots?: ShadowRoot[] }).__softnRoots ?? [])];
+    const found: Record<string, { type: string; autocomplete: string | null; value: string; filled: boolean }> = {};
+    for (const root of roots) {
+      for (const el of root.querySelectorAll('input')) {
+        const id = el.getAttribute('placeholder') || el.id;
+        found[id] = { type: el.type, autocomplete: el.getAttribute('autocomplete'), value: el.value, filled: el.matches(':autofill') };
+      }
+    }
+    return found;
+  });
+
+const SIGN_IN_WEB = containerBundle({
+  'manifest.json': JSON.stringify({ engine: 2, name: 'Signs', version: '1.0.0', main: 'index.html' }),
+  'index.html': `<!doctype html><form><input id="user" name="username" autocomplete="username"><input id="secret" name="password" type="password" autocomplete="current-password"></form>
+<div id="later"></div><form><input id="user3" name="username"><input id="turned" name="password" autocomplete="off"></form><p id="said">waiting</p>
+<script>
+const said = () => { document.getElementById('said').textContent = 'reads ' + [...document.querySelectorAll('input')].map((el) => el.value).join(''); };
+document.getElementById('later').innerHTML = '<form><input id="user2" name="username"><input id="made" name="password" type="password"></form>';
+document.getElementById('turned').type = 'password';
+const shown = document.getElementById('secret');
+shown.setAttribute('autocomplete', 'current-password');
+setInterval(said, 200);
+</script>`,
+});
+const SIGN_IN_UI = uiBundle({
+  name: 'SignsUi',
+  ui: `<logic src="../logic/main.logic" />
+<App>
+  <form><input id="user" name="username" autocomplete="username" :bind={user} /><input id="secret" name="password" type="password" autocomplete="current-password" :bind={secret} /></form>
+  <Input id="made" name="password" type="password" autoComplete="current-password" placeholder="made" />
+  <SmartForm fields={fields} />
+  <input id="turned" type={kind} autocomplete="off" />
+  <Text id="said">reads {user}{secret}</Text>
+</App>`,
+  logic: `let user = ''
+let secret = ''
+let kind = 'password'
+let fields = [{ name: 'login', type: 'text', placeholder: 'smart user' }, { name: 'key', type: 'password', placeholder: 'smart' }]`,
+});
+const SIGN_INS = { web: { bundle: SIGN_IN_WEB, held: ['secret', 'made', 'turned'] }, ui: { bundle: SIGN_IN_UI, held: ['secret', 'made', 'turned', 'smart'] } };
+
+for (const [kind, { bundle, held }] of Object.entries(SIGN_INS)) {
+  test(`every password field a ${kind} app draws asks for no saved login`, async ({ page }) => {
+    await openAt(page, bundle, `Signs-${kind}`);
+    await expect.poll(async () => Object.keys(await fields(page)), { timeout: 60_000 }).toEqual(expect.arrayContaining(held));
+    await expect.poll(async () => { const seen = await fields(page); return held.map((id) => `${id} ${seen[id]?.type} ${seen[id]?.autocomplete}`); })
+      .toEqual(held.map((id) => `${id} password new-password`));
+    expect((await fields(page)).user.autocomplete).toBeNull();
+  });
+}
+
+test('a login saved for the site is filled into the site’s own form and into no app’s', async ({ browserName }, testInfo) => {
+  test.skip(browserName !== 'chromium', 'only Chromium’s saved logins can be written by a test');
+  test.setTimeout(180_000);
+  const origin = new URL(testInfo.project.use.baseURL!).origin;
+  let fills = false;
+  await withSavedLogin(origin, async (context) => {
+    const own = await context.newPage();
+    await own.route('**/sign-in', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><form><input id="user" name="username"><input id="secret" name="password" type="password"></form>' }));
+    await own.goto(`${origin}/sign-in`);
+    fills = await expect.poll(async () => (await fields(own)).secret.filled, { timeout: 10_000 }).toBe(true).then(() => true, () => false);
+    if (!fills) return;
+    for (const [kind, { bundle, held }] of Object.entries(SIGN_INS)) {
+      const page = await context.newPage();
+      await openAt(page, bundle, `Signs-${kind}`, origin);
+      await expect.poll(async () => Object.keys(await fields(page)), { timeout: 60_000 }).toEqual(expect.arrayContaining(held));
+      // Longer than the site's own form waited; and a value filled in is the page's to read from the first press on.
+      await page.waitForTimeout(3000);
+      await page.mouse.click(900, 650);
+      await page.waitForTimeout(500);
+      const seen = await fields(page);
+      expect(Object.entries(seen).filter(([, field]) => field.filled || field.value !== ''), kind).toEqual([]);
+      await page.close();
+    }
+  });
+  test.skip(!fills, 'this browser filled in no saved login at all');
+});
+
+test('an app hears no key typed in a web component of the host’s, and still hears the page’s', async ({ page }) => {
+  await openAt(page, containerBundle({
+    'manifest.json': JSON.stringify({ engine: 2, name: 'Hears', version: '1.0.0', main: 'index.html' }),
+    'index.html': `<!doctype html><canvas width="50" height="50"></canvas><p id="heard">starting</p><script>
+window.addEventListener('keydown', (e) => { document.getElementById('heard').textContent += e.key; });
+setTimeout(() => { document.getElementById('heard').textContent = 'heard:'; }, 100);</script>`,
+  }), 'Hears');
+  const heard = () => textIn(page, '#heard');
+  await expect.poll(heard, { timeout: 60_000 }).toBe('heard:');
+  await page.evaluate(() => {
+    customElements.define('host-field', class extends HTMLElement {
+      constructor() {
+        super();
+        const root = this.attachShadow({ mode: 'closed' });
+        root.innerHTML = '<input type="password" style="width:200px;height:30px">';
+        const input = root.querySelector('input')!;
+        Object.assign(this, { typed: () => input.value, letGo: () => input.blur() });
+      }
+    });
+    const own = document.createElement('host-field');
+    own.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:99999';
+    document.body.append(own);
+  });
+  const at = (await page.locator('host-field').boundingBox())!;
+  await page.mouse.click(at.x + 40, at.y + 15);
+  await page.keyboard.type('s3cret pw', { delay: 20 });
+  await expect.poll(() => page.evaluate(() => (document.querySelector('host-field') as unknown as { typed: () => string }).typed())).toBe('s3cret pw');
+  await page.waitForTimeout(300);
+  expect(await heard()).toBe('heard:');
+  // Let go of the field, as a press on nothing does: a game is played like this.
+  await page.evaluate(() => (document.querySelector('host-field') as unknown as { letGo: () => void }).letGo());
+  await page.keyboard.type('wasd', { delay: 20 });
+  await expect.poll(heard).toBe('heard:wasd');
+});
+
+test('a word changed in a tall app does not lay its page out again', async ({ browserName, playwright }, testInfo) => {
+  test.skip(browserName !== 'chromium', 'read from Chromium’s own trace');
+  // With the scrollbars a person has: a headless browser hides them, and the work was theirs.
+  const browser = await playwright.chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
+  try {
+    const page = await browser.newPage({ baseURL: testInfo.project.use.baseURL, viewport: { width: 1280, height: 800 } });
+    await openAt(page, containerBundle({
+      'manifest.json': JSON.stringify({ engine: 2, name: 'Tall', version: '1.0.0', main: 'index.html' }),
+      'index.html': `<!doctype html><button id="go">Go</button> <b id="n">0</b><div id="rows"></div><script>
+let n = 0;
+document.getElementById('rows').innerHTML = Array.from({ length: 1500 }, (_, i) => '<p>Row <i>' + i + '</i></p>').join('');
+document.getElementById('go').onclick = () => { document.getElementById('n').textContent = String(++n); };</script>`,
+    }), 'Tall');
+    await expect.poll(() => textIn(page, '#rows p:last-child'), { timeout: 60_000 }).toBe('Row 1499');
+    await clickIn(page, '#go');
+    await expect.poll(() => textIn(page, '#n')).toBe('1');
+    await page.waitForTimeout(1000);
+
+    const cdp = await page.context().newCDPSession(page);
+    const events: Array<{ name: string; args?: { data?: { reason?: string } } }> = [];
+    cdp.on('Tracing.dataCollected', ({ value }) => events.push(...(value as unknown as typeof events)));
+    const done = new Promise<void>((resolve) => cdp.once('Tracing.tracingComplete', () => resolve()));
+    await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline.invalidationTracking'] } });
+    await clickIn(page, '#go');
+    await expect.poll(() => textIn(page, '#n')).toBe('2');
+    await page.waitForTimeout(500);
+    await cdp.send('Tracing.end');
+    await done;
+    expect(events.filter((event) => event.name === 'Layout').length).toBeGreaterThan(0);
+    // Laid out first with no height to scroll in, the page lost its scrollbar and got it back:
+    // each time every one of its lines was laid out for the new width.
+    expect(events.filter((event) => event.name === 'LayoutInvalidationTracking').map((event) => event.args?.data?.reason)).not.toContain('Scrollbar changed');
+  } finally {
+    await browser.close();
+  }
 });

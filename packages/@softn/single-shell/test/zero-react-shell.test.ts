@@ -226,6 +226,67 @@ describe('zero-React single-shell (assembleContainer, loadPageContainerApplicati
     dispose();
   });
 
+  it('offers a game that the browser cannot draw without its picture, and says why', async () => {
+    const agent = { version: 1, mode: 'headless', scopes: ['observe', 'simulate'], actions: [], fields: ['status'] };
+    const app: RunnableApplication = {
+      config: { id: 'woods', title: 'Woods', theme: 'dark', loadingText: 'Loading…', permissionMode: 'prompt', bundle: '/woods.softn' },
+      declared: { permissions: {} }, grantKey: 'single-grant:woods', appId: 'single:woods',
+      bundleData: new Uint8Array([1]), bundleDigest: 'a'.repeat(64),
+      textFiles: new Map([['index.html', '<canvas></canvas>'], ['manifest.json', JSON.stringify({ name: 'Woods', engine: 2, agent })]]),
+      execution: 'worker', themeMode: 'dark', source: '', preIncludedLogicPaths: [],
+      assets: Object.assign(() => '', { pathOf: () => undefined, dispose: () => {} }),
+    };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const root = document.createElement('div'), old = 'This browser cannot play 3D games: update it, or open the game in a current version of Chrome.';
+    document.body.append(root);
+    const dispose = mountApplication(root, app);
+    const offered = () => [...root.querySelectorAll('button')].some(b => b.textContent === 'Start isolated simulation' && !b.closest('[hidden]'));
+    const status = () => root.querySelector('.single-agent-panel [role=status]')!.textContent;
+    for (const [line, said] of [['[SoftN] Script startup error: sdk.js:2:573 — ' + old, old], ['Error creating WebGL context.', 'Graphics startup failed. WebGL 2 or WebGPU is unavailable.']]) {
+      mountMock.mockClear();
+      await vi.waitFor(() => expect(root.querySelector('.single-agent-panel')).toBeTruthy(), 20000);
+      [...root.querySelectorAll('button')].find(b => b.textContent === 'Normal play')?.click();
+      await vi.waitFor(() => expect(mountMock).toHaveBeenCalled());
+      const { onConsole } = mountMock.mock.lastCall![1] as { onConsole: (level: string, text: string) => void };
+      onConsole('error', 'TypeError: score is undefined');
+      await Promise.resolve();
+      expect(offered()).toBe(false);
+      onConsole('error', line);
+      await Promise.resolve();
+      expect([offered(), status()]).toEqual([true, said]);
+    }
+    dispose();
+  }, 30000);
+
+  it('rests the focus on the app once it is ready, where nothing has it, so that a gamepad reaches it before a click', () => {
+    const app: RunnableApplication = {
+      config: { id: 'focus-test', title: 'Focus Test', theme: 'dark', loadingText: 'Loading…', permissionMode: 'prompt' },
+      declared: { permissions: {} }, grantKey: 'single-grant:focus-test', appId: 'single:focus-test',
+      textFiles: new Map([['index.html', '<!doctype html><html><body>Hi</body></html>']]),
+      execution: 'worker', themeMode: 'dark', source: '', preIncludedLogicPaths: [],
+      assets: Object.assign(() => '', { pathOf: () => undefined, dispose: () => {} }),
+    };
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const field = document.createElement('input');
+    const readied = (before: () => void): Element | null => {
+      mountMock.mockClear();
+      const root = document.createElement('div');
+      document.body.append(root, field);
+      const dispose = mountApplication(root, app);
+      before();
+      (mountMock.mock.calls[0][1] as { onReady: () => void }).onReady();
+      const focused = document.activeElement;
+      dispose();
+      (focused as HTMLElement).blur();
+      return focused;
+    };
+    expect(readied(() => undefined)?.className).toBe('application-content');
+    expect(readied(() => field.focus())).toBe(field);
+    // In a frame of a page the person is typing into.
+    hasFocus.mockReturnValue(false);
+    expect(readied(() => undefined)).toBe(document.body);
+  });
+
   it('provides accessible More menu (Escape + click-outside), preserves folded permission state across Hide/Show, validates icon URLs, and restores html data-theme', async () => {
     const { isSafeIconUrl } = await import('../src/favicon');
     expect(isSafeIconUrl('javascript:alert(1)')).toBe(false);
@@ -285,9 +346,12 @@ describe('zero-React single-shell (assembleContainer, loadPageContainerApplicati
     // PermissionBar: click "Not now" -> folds -> Hide bar -> Show bar -> stays folded!
     const permBar = root.querySelector('[data-softn-consent]') as HTMLElement;
     expect(permBar.getAttribute('role')).toBe('region');
+    // What a game that holds the mouse lets go of it for (@softn/container's person-asked.ts): while it asks, and not once folded.
+    expect(permBar.getAttribute('data-softn-consent')).toBe('asking');
     const notNowBtn = [...permBar.querySelectorAll('button')].find((b) => b.textContent?.includes('Not now')) as HTMLButtonElement;
     notNowBtn.click();
     expect(root.querySelector('[data-softn-consent]')?.textContent).toContain('Review permissions');
+    expect(root.querySelector('[data-softn-consent]')?.getAttribute('data-softn-consent')).toBe('');
 
     const hideBtn = [...root.querySelectorAll('.softn-frame-bar button')].find((b) => b.textContent?.trim() === 'Hide') as HTMLButtonElement;
     hideBtn.click();

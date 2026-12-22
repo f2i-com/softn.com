@@ -181,6 +181,86 @@ describe('a module’s imports', () => {
   });
 });
 
+describe('a name a module does not export', () => {
+  const lib = 'console.log("lib"); export const here = 1; export default 2; export { here as "with space" };';
+  const stops = async (files: Record<string, string>, entry = 'main.js') => {
+    const ran = await run({ 'lib.js': lib, ...files }, entry);
+    expect(ran.logs).not.toContain('main');
+    return ran.error;
+  };
+
+  it('stops the module that imports it, naming both, before that module runs', async () => {
+    expect(await stops({ 'main.js': 'import { here, gone } from "./lib.js"; console.log("main");' }))
+      .toBe("SyntaxError: main.js: the module './lib.js' does not provide an export named 'gone'");
+    expect(await stops({ 'bare.js': 'export const a = 1;', 'main.js': 'import a from "./bare.js"; console.log("main");' }))
+      .toBe("SyntaxError: main.js: the module './bare.js' does not provide an export named 'default'");
+    expect(await stops({ 'barrel.js': 'export { gone as here } from "./lib.js";', 'main.js': 'import { here } from "./barrel.js"; console.log("main");' }))
+      .toBe("SyntaxError: barrel.js: the module './lib.js' does not provide an export named 'gone'");
+    expect(await stops({ 'barrel.js': 'export * from "./lib.js";', 'main.js': 'import two from "./barrel.js"; console.log("main");' })).toMatch(/barrel\.js' does not provide an export named 'default'/);
+  });
+
+  it('lets every name through that is there, or may yet be', async () => {
+    const ran = await run({
+      'lib.js': lib,
+      'barrel.js': 'export * from "./lib.js"; export * as all from "./lib.js"; export { default } from "./lib.js";',
+      // Of a cycle: what the other takes from this one is not there yet when it is asked for.
+      'a.js': 'import { fromB } from "./b.js"; export * from "./lib.js"; export const seen = () => fromB();',
+      'b.js': 'import { here } from "./a.js"; export const fromB = () => here;',
+      'main.js': `import two, { here, all, "with space" as spaced } from "./barrel.js"; import { seen } from "./a.js"; import "./lib.js";
+        const { gone } = await import("./lib.js"); console.log(two, here, all.here, spaced, seen(), gone);`,
+    }, 'main.js');
+    expect(ran.error).toBeUndefined();
+    expect(ran.logs).toEqual(['lib', '2 1 1 1 1 undefined']);
+  });
+
+  it('is not asked after in TypeScript, where it may be a type', () => {
+    expect(transformEsModule('import { Shape } from "./types";', `${ORIGIN}/main.ts`).factoryCode).toContain('__import("./types", __meta.url);');
+    expect(transformEsModule('import { Shape } from "./types";', `${ORIGIN}/main.js`).factoryCode).toContain('__import("./types", __meta.url, ["Shape"]);');
+  });
+
+  it('is not asked after in a style sheet or a JSON file, which build tools give names of their own', () => {
+    const { factoryCode } = transformEsModule('import { button } from "./app.module.css"; import { version } from "./package.json"; import { a } from "./json";', `${ORIGIN}/main.js`);
+    expect(factoryCode).toContain('__import("./app.module.css", __meta.url);');
+    expect(factoryCode).toContain('__import("./package.json", __meta.url);');
+    expect(factoryCode).toContain('__import("./json", __meta.url, ["a"]);');
+  });
+});
+
+describe('a module that stops while it runs', () => {
+  it('has run: each later import of it, and of what imports it, fails with the same error', async () => {
+    const ran = await run({
+      'broken.js': 'globalThis.runs = (globalThis.runs || 0) + 1; throw new Error("no canvas " + globalThis.runs);',
+      'user.js': 'import "./broken.js"; console.log("never");',
+      'main.js': `const why = [];
+        for (const from of ["./broken.js", "./broken.js", "./user.js", "./user.js"]) await import(from).catch((e) => why.push(e));
+        console.log(why.length, why[0].message, why.every((e) => e === why[0]), runs);`,
+    }, 'main.js');
+    expect(ran.error).toBeUndefined();
+    expect(ran.logs).toEqual(['4 no canvas 1 true 1']);
+  });
+
+  it('keeps an error that is no object', async () => {
+    const ran = await run({
+      'broken.js': 'globalThis.runs = (globalThis.runs || 0) + 1; throw undefined;',
+      'main.js': 'let failed = 0; for (let i = 0; i < 2; i++) await import("./broken.js").then(null, (e) => { if (e === undefined) failed++; }); console.log(failed, runs);',
+    }, 'main.js');
+    expect(ran.logs).toEqual(['2 1']);
+  });
+
+  it('is asked for again where a module it imports could not be read, as after a lost connection', async () => {
+    const files: Record<string, string> = {
+      'user.js': 'import { late } from "./late.js"; console.log("read", late);',
+      'main.js': `await import("./user.js").catch(() => console.log("not yet"));
+        await new Promise((go) => setTimeout(go, 60));
+        await import("./user.js");`,
+    };
+    setTimeout(() => { files['late.js'] = 'export const late = "now";'; }, 30);
+    const ran = await run(files, 'main.js');
+    expect(ran.error).toBeUndefined();
+    expect(ran.logs).toEqual(['not yet', 'read now']);
+  });
+});
+
 describe('a module’s registration', () => {
   const factory = (code: string, url = `${ORIGIN}/m.ts`) => transformEsModule(code, url).factoryCode;
   const exported = (code: string, url?: string) => [...factory(code, url).matchAll(/defineProperty\(__exports, "([^"]+)"/g)].map((m) => m[1]);
@@ -231,5 +311,29 @@ describe('a module’s registration', () => {
     expect(code).toContain('function id<T>(x: T): T { return x; }');
     expect(code).toContain('__softn_m0.useState<__softn_m0.Props | null>(null)');
     expect(code).toContain('interface View { useState(): void; Props: number }');
+  });
+
+  it('keep a function as a value only where the module never assigns to it, and look for that once', () => {
+    const forms: Record<string, boolean> = {
+      'f = other': true, 'f=other': true, 'f += 1': true, 'f >>>= 1': true, 'f ??= other': true, 'f++': true, '--f': true,
+      '[f] = [other]': false, 'f == other': false, 'f === other': false, 'f <= other': false, 'f >= other': false, 'f != other': false,
+      'f => other': false, 'o.f = other': false, 'f(other)': false, 'ff = other': false, 'f < other': false,
+    };
+    for (const [form, assigns] of Object.entries(forms)) {
+      const { factoryCode } = transformEsModule(`export function f() {}\nexport function g() {}\nlet o, ff, other;\n${form};\n`, 'm');
+      expect([form, /__softnFixed\((.*?)\);/.exec(factoryCode)?.[1]]).toEqual([form, assigns ? '["g"]' : '["f","g"]']);
+    }
+    // The whole module was read once for each export: three.js, with hundreds, took a quarter of a second.
+    const functions = Array.from({ length: 4000 }, (_, i) => `function f${i}(a, b) { return a * ${i} + b; }`);
+    const time = (code: string) => {
+      const took = [0, 1, 2].map(() => {
+        const at = performance.now();
+        transformEsModule(code, 'm');
+        return performance.now() - at;
+      });
+      return Math.min(...took);
+    };
+    const one = time(`export ${functions.join('\n')}`);
+    expect(time(functions.map((line) => `export ${line}`).join('\n'))).toBeLessThan(one * 10);
   });
 });

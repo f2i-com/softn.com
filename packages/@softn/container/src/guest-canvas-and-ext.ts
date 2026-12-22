@@ -165,10 +165,15 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       this.width = wOrH | 0;
       this.height = (maybeH !== undefined ? maybeH : (dataOrW.length / 4 / this.width)) | 0;
     }
+    this.colorSpace = 'srgb';
   }
   g.ImageData = GuestImageData;
 
+  // The engine's own base64 where it has it, taken before the app's code can change it.
+  var to64 = Uint8Array.prototype.toBase64;
+  var from64 = Uint8Array.fromBase64;
   function bytesToB64(u8) {
+    if (to64) return to64.call(u8);
     var s = '';
     for (var i = 0; i < u8.length; i += 4096) {
       s += String.fromCharCode.apply(null, u8.subarray(i, i + 4096));
@@ -212,7 +217,10 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     self._filter = 'none';
     self._lineDash = [];
     // What save() kept, for restore() to put back (setting the canvas's size empties it too).
+    // A new list each time: guest-canvas-paths.ts knows by it that what it kept is of before.
     self._saved = [];
+    // What its text measures as, by text: found again when a property a text is measured by changes.
+    self._widths = null;
   }
 
   // A command was given to ctx: what the context drawn on before it was given goes first.
@@ -236,6 +244,13 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     resetState(ctx);
     if (canvas.__softnNode) __extraOps.push(['k2dreset', canvas.__softnNode, canvas.width, canvas.height]);
   }
+  // Asked of a canvas of the Worker's own, which has the fonts and the geometry: how wide a
+  // text is, whether a point is in a path, how a colour is written. Null where it has none.
+  function askWorker(what, about, more) {
+    if (typeof host === 'undefined' || typeof host.callSync !== 'function') return null;
+    try { return host.callSync('session', '2d', what, about, more); } catch (e) { return null; }
+  }
+  g.__softnAsk2d = askWorker;
 
   // Each of the context's drawing properties the page draws with (host-policy.ts): those after
   // the shadows were set on the object here and never reached the page, so a pixel-art game's
@@ -247,59 +262,128 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     'miterLimit', 'lineDashOffset', 'direction', 'letterSpacing', 'wordSpacing', 'fontKerning',
     'fontStretch', 'fontVariantCaps', 'textRendering', 'imageSmoothingEnabled', 'imageSmoothingQuality', 'filter',
   ];
+  // What a property was before its first change since the last save(), for restore() to put
+  // back. (Every property was copied at each save() and put back at each restore(): a game
+  // that saves and restores for each of its sprites spent half its frame on that.)
+  function keepForRestore(ctx, priv) {
+    var saved = ctx._saved;
+    var top = saved.length - 1;
+    if (top < 0) return;
+    var kept = saved[top] || (saved[top] = {});
+    if (!(priv in kept)) kept[priv] = ctx[priv];
+  }
+  // A colour or a font as a browser writes it back: 'red' is read as '#ff0000', by which code
+  // makes any colour into numbers. Asked when it is read, and as it was given where nobody knows.
+  var writtenAs = Object.create(null);
+  var writtenCount = 0;
+  function written(prop, v) {
+    var key = (prop === 'font' ? 'f' : 'c') + v;
+    var said = writtenAs[key];
+    if (said === undefined) {
+      if (++writtenCount > 2000) { writtenAs = Object.create(null); writtenCount = 1; }
+      said = writtenAs[key] = askWorker('say', prop, v) || v;
+    }
+    return said;
+  }
+  // What a text is measured by.
+  var MEASURED = ['font', 'textAlign', 'textBaseline', 'direction', 'letterSpacing', 'wordSpacing', 'fontKerning', 'fontStretch', 'fontVariantCaps', 'textRendering'];
+  // What a number may be. Another is not taken: the property stays as it was, as in a browser.
+  var TAKES = {
+    globalAlpha: function (v) { return v >= 0 && v <= 1; },
+    lineWidth: function (v) { return v > 0; },
+    miterLimit: function (v) { return v > 0; },
+    shadowBlur: function (v) { return v >= 0; },
+  };
   STATE_PROPS.forEach(function (prop) {
     var priv = '_' + prop;
+    var takes = TAKES[prop];
+    var isMeasured = MEASURED.indexOf(prop) >= 0;
+    var isWritten = prop === 'fillStyle' || prop === 'strokeStyle' || prop === 'shadowColor' || prop === 'font';
     Object.defineProperty(Canvas2DContext.prototype, prop, {
       enumerable: true,
-      get: function () { return this[priv]; },
+      get: function () { var v = this[priv]; return isWritten && typeof v === 'string' ? written(prop, v) : v; },
       set: function (v) {
         if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
-          this[priv] = v;
+          if (takes) { v = Number(v); if (v - v !== 0 || !takes(v)) return; }
+          if (this[priv] !== v) { keepForRestore(this, priv); this[priv] = v; if (isMeasured) this._widths = null; }
           this._cmds.push(['prop', prop, v]);
           markCanvasDirty(this);
         } else if ((prop === 'fillStyle' || prop === 'strokeStyle') && v && v.__grad) {
+          keepForRestore(this, priv);
           this[priv] = v;
+          v._on = this;
           this._cmds.push(['grad', prop, v.__grad, v._args, v._stops.slice()]);
           markCanvasDirty(this);
         }
       },
     });
   });
+  // A gradient or a pattern changed while a context draws with it: the page is given it again.
+  g.__softnPaintChanged = function (paint) {
+    var ctx = paint._on;
+    if (ctx && ctx._fillStyle === paint) ctx.fillStyle = paint;
+    if (ctx && ctx._strokeStyle === paint) ctx.strokeStyle = paint;
+  };
 
-  [
-    'clearRect', 'fillRect', 'strokeRect', 'beginPath', 'closePath',
-    'moveTo', 'lineTo', 'arc', 'ellipse', 'rect', 'roundRect',
-    'quadraticCurveTo', 'bezierCurveTo', 'fill', 'stroke', 'clip',
-    'save', 'restore', 'scale', 'rotate', 'translate', 'transform',
-    'setTransform', 'resetTransform', 'setLineDash', 'fillText', 'strokeText',
-  ].forEach(function (method) {
+  // The calls, and how many numbers each is given at least.
+  var CALLS = {
+    clearRect: 4, fillRect: 4, strokeRect: 4, beginPath: 0, closePath: 0,
+    moveTo: 2, lineTo: 2, arc: 5, arcTo: 5, ellipse: 7, rect: 4, roundRect: 4,
+    quadraticCurveTo: 4, bezierCurveTo: 6, fill: 0, stroke: 0, clip: 0,
+    scale: 2, rotate: 1, translate: 2, transform: 6,
+    setTransform: 6, resetTransform: 0, setLineDash: 0,
+  };
+  Object.keys(CALLS).forEach(function (method) {
+    var numbers = CALLS[method];
     Canvas2DContext.prototype[method] = function () {
       var entry = [method];
-      for (var i = 0; i < arguments.length; i++) entry.push(arguments[i]);
+      for (var i = 0; i < arguments.length; i++) {
+        var v = arguments[i];
+        // Not a number, or one without an end: the call does nothing, as in a browser. It
+        // reached the page as 0, and a gap in a chart was a line to the edge of it.
+        if (i < numbers && v - v !== 0) return;
+        entry.push(v);
+      }
       this._cmds.push(entry);
       markCanvasDirty(this);
     };
   });
+  // Given one matrix, or none.
+  var setSix = Canvas2DContext.prototype.setTransform;
+  Canvas2DContext.prototype.setTransform = function (a, b, c, d, e, f) {
+    if (arguments.length > 1) return setSix.call(this, a, b, c, d, e, f);
+    var m = a || {};
+    var of = function (v, plain) { return v === undefined ? plain : v; };
+    return setSix.call(this, of(m.a, 1), of(m.b, 0), of(m.c, 0), of(m.d, 1), of(m.e, 0), of(m.f, 0));
+  };
+  ['fillText', 'strokeText'].forEach(function (method) {
+    Canvas2DContext.prototype[method] = function (text, x, y, widest) {
+      if (x - x !== 0 || y - y !== 0) return;
+      this._cmds.push(widest === undefined ? [method, String(text), x, y] : [method, String(text), x, y, widest]);
+      markCanvasDirty(this);
+    };
+  });
+  // As new again, what was drawn on it too.
+  Canvas2DContext.prototype.reset = function () { resetCanvas(this.canvas); };
+  // By the name code gives it methods of its own by: CanvasRenderingContext2D.prototype.roundRect = ...
+  Object.defineProperty(Canvas2DContext, 'name', { value: 'CanvasRenderingContext2D' });
+  Object.defineProperty(Canvas2DContext.prototype, Symbol.toStringTag, { value: 'CanvasRenderingContext2D', configurable: true });
+  if (typeof g.CanvasRenderingContext2D === 'undefined') g.CanvasRenderingContext2D = Canvas2DContext;
 
   // What the context's properties are read back as after restore(), as in a browser: the
   // drawing on the page was restored, and what the script read (its font, for measureText)
   // was what it had set last, inside the save() it had left.
-  var plainSave = Canvas2DContext.prototype.save;
-  var plainRestore = Canvas2DContext.prototype.restore;
   var plainSetLineDash = Canvas2DContext.prototype.setLineDash;
   Canvas2DContext.prototype.save = function () {
-    var kept = { lineDash: this._lineDash };
-    for (var i = 0; i < STATE_PROPS.length; i++) kept[STATE_PROPS[i]] = this['_' + STATE_PROPS[i]];
-    this._saved.push(kept);
-    return plainSave.apply(this, arguments);
+    this._saved.push(null);
+    this._cmds.push(['save']);
+    markCanvasDirty(this);
   };
   Canvas2DContext.prototype.restore = function () {
     var kept = this._saved.pop();
-    if (kept) {
-      for (var i = 0; i < STATE_PROPS.length; i++) this['_' + STATE_PROPS[i]] = kept[STATE_PROPS[i]];
-      this._lineDash = kept.lineDash;
-    }
-    return plainRestore.apply(this, arguments);
+    if (kept) { for (var priv in kept) this[priv] = kept[priv]; this._widths = null; }
+    this._cmds.push(['restore']);
+    markCanvasDirty(this);
   };
   // As a browser takes a dash: finite numbers, none below zero (else the call changes nothing), twice over when odd.
   Canvas2DContext.prototype.setLineDash = function (segments) {
@@ -310,12 +394,36 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       if (!isFinite(n) || n < 0) return;
       list.push(n);
     }
+    keepForRestore(this, '_lineDash');
     this._lineDash = list.length % 2 ? list.concat(list) : list;
     return plainSetLineDash.apply(this, arguments);
   };
   Canvas2DContext.prototype.getLineDash = function () { return this._lineDash.slice(); };
+  // What a text was measured as: the same labels are measured each time a chart is drawn.
+  var METRICS = ['width', 'actualBoundingBoxLeft', 'actualBoundingBoxRight', 'fontBoundingBoxAscent', 'fontBoundingBoxDescent', 'actualBoundingBoxAscent', 'actualBoundingBoxDescent', 'emHeightAscent', 'emHeightDescent', 'hangingBaseline', 'alphabeticBaseline', 'ideographicBaseline'];
+  var measured = Object.create(null);
+  var measuredCount = 0;
   Canvas2DContext.prototype.measureText = function (text) {
-    var s = String(text || '');
+    var s = String(text);
+    var widths = this._widths;
+    if (!widths) {
+      var how = [];
+      for (var i = 0; i < MEASURED.length; i++) how.push(this['_' + MEASURED[i]]);
+      how = JSON.stringify([MEASURED, how]);
+      widths = this._widths = measured[how] || (measured[how] = { how: how, said: Object.create(null) });
+    }
+    if (widths.said[s]) return widths.said[s];
+    var said = askWorker('measure', widths.how, s);
+    if (said) {
+      var metrics = {};
+      for (var k = 0; k < METRICS.length; k++) if (said[k] !== null) metrics[METRICS[k]] = said[k];
+      // Not kept while a font of the app's is still being read there.
+      if (said.length <= METRICS.length) {
+        if (++measuredCount > 5000) { measured = Object.create(null); widths.said = Object.create(null); measuredCount = 1; }
+        widths.said[s] = Object.freeze(metrics);
+      }
+      return metrics;
+    }
     var sizeMatch = /(\d+(?:\.\d+)?)px/.exec(this._font);
     var px = sizeMatch ? parseFloat(sizeMatch[1]) : 12;
     var w = s.length * px * 0.56;
@@ -328,7 +436,7 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     };
   };
   Canvas2DContext.prototype.createImageData = function (w, h) {
-    return new GuestImageData(w, h);
+    return w && typeof w === 'object' ? new GuestImageData(w.width, w.height) : new GuestImageData(Math.abs(w), Math.abs(h));
   };
   Canvas2DContext.prototype.putImageData = function (imgData, dx, dy, dirtyX, dirtyY, dirtyWidth, dirtyHeight) {
     if (!imgData || !imgData.data) return;
@@ -363,13 +471,17 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     this._cmds.push(['putImageData', b64, width, height, x, y]);
     markCanvasDirty(this);
   };
+  function addStop(off, col) {
+    this._stops.push([Number(off) || 0, String(col)]);
+    if (this._on) g.__softnPaintChanged(this);
+  }
   Canvas2DContext.prototype.createLinearGradient = function (x0, y0, x1, y1) {
     var stops = [];
     return {
       __grad: 'linear',
       _args: [Number(x0) || 0, Number(y0) || 0, Number(x1) || 0, Number(y1) || 0],
       _stops: stops,
-      addColorStop: function (off, col) { stops.push([Number(off) || 0, String(col)]); }
+      addColorStop: addStop
     };
   };
   Canvas2DContext.prototype.createRadialGradient = function (x0, y0, r0, x1, y1, r1) {
@@ -378,7 +490,7 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       __grad: 'radial',
       _args: [Number(x0) || 0, Number(y0) || 0, Number(r0) || 0, Number(x1) || 0, Number(y1) || 0, Number(r1) || 0],
       _stops: stops,
-      addColorStop: function (off, col) { stops.push([Number(off) || 0, String(col)]); }
+      addColorStop: addStop
     };
   };
   // A canvas read back at once (toDataURL, getImageData). The canvas the app draws on is on
@@ -527,7 +639,11 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     }
     mirrorPicture(ref, img);
     var args = ['drawImage', ref];
-    for (var i = 1; i < arguments.length; i++) args.push(Number(arguments[i]) || 0);
+    for (var i = 1; i < arguments.length; i++) {
+      var n = Number(arguments[i]);
+      if (n - n !== 0) return;
+      args.push(n);
+    }
     this._cmds.push(args);
     markCanvasDirty(this);
   };
@@ -539,17 +655,28 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
   g.__softnClearCanvas2DDrawing = function (ctx) { if (__drawing === ctx) __drawing = null; };
   g.__softnRegisterCanvasGone = function (el, id) { if (__canvasGone && id) __canvasGone.register(el, id); };
 
+  // A canvas's size as it is written: the digits it starts with, as a browser reads width="800px".
+  function sizeWritten(canvas, name, plain) {
+    var digits = /^\s*\+?(\d+)/.exec(canvas.getAttribute(name) || '');
+    return digits ? Number(digits[1]) : plain;
+  }
+  // Writing the attribute is setting the size: it clears the canvas, whoever writes it (React does).
+  function watchSize(canvas) {
+    ['setAttribute', 'removeAttribute', 'toggleAttribute'].forEach(function (method) {
+      var plain = canvas[method];
+      Object.defineProperty(canvas, method, { configurable: true, writable: true, value: function (name) {
+        var out = plain.apply(this, arguments);
+        if (/^(?:width|height)$/i.test(name)) resetCanvas(this);
+        return out;
+      } });
+    });
+  }
   if (g.HTMLElement) {
     var origMake = doc && doc.createElement ? doc.createElement.bind(doc) : null;
     Object.defineProperty(g.HTMLElement.prototype, 'width', {
       configurable: true,
       get: function () {
-        if (this.tagName === 'CANVAS') {
-          var attr = this.getAttribute('width');
-          if (attr === null) return 300;
-          var parsed = Number(attr);
-          return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 300;
-        }
+        if (this.tagName === 'CANVAS') return sizeWritten(this, 'width', 300);
         return this.offsetWidth || 0;
       },
       set: function (v) {
@@ -557,7 +684,6 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
           var n = Number(v);
           var clean = Number.isFinite(n) && n >= 0 ? Math.floor(n) : 300;
           this.setAttribute('width', String(clean));
-          if (this.__ctx2d) resetCanvas(this);
           if (this.__ctxGl) this.__ctxGl._resize(this.width, this.height);
         }
       },
@@ -565,12 +691,7 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     Object.defineProperty(g.HTMLElement.prototype, 'height', {
       configurable: true,
       get: function () {
-        if (this.tagName === 'CANVAS') {
-          var attr = this.getAttribute('height');
-          if (attr === null) return 150;
-          var parsed = Number(attr);
-          return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 150;
-        }
+        if (this.tagName === 'CANVAS') return sizeWritten(this, 'height', 150);
         return this.offsetHeight || 0;
       },
       set: function (v) {
@@ -578,7 +699,6 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
           var n = Number(v);
           var clean = Number.isFinite(n) && n >= 0 ? Math.floor(n) : 150;
           this.setAttribute('height', String(clean));
-          if (this.__ctx2d) resetCanvas(this);
           if (this.__ctxGl) this.__ctxGl._resize(this.width, this.height);
         }
       },
@@ -621,6 +741,7 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
         if (this.__ctxGl) return null;
         if (!this.__ctx2d) {
           this.__ctx2d = new Canvas2DContext(this);
+          watchSize(this);
           if (__canvasGone && this.__softnNode) __canvasGone.register(this, this.__softnNode);
         }
         return this.__ctx2d;
@@ -728,6 +849,8 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
   var DECODED_BY_WORKER = 65536;
   var DECODE_PIECE = 3000000;
   function b64ToBytesHere(b64) {
+    // What it will not read, atob says no to in a browser's words.
+    if (from64) { try { return from64.call(Uint8Array, b64); } catch (e) {} }
     var bin = g.atob(b64);
     var out = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
@@ -735,7 +858,7 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
   }
   function b64ToBytes(b64) {
     var text = String(b64).replace(/[\s]+/g, '');
-    if (text.length < DECODED_BY_WORKER || typeof host === 'undefined' || typeof host.callSync !== 'function') return b64ToBytesHere(text);
+    if (from64 || text.length < DECODED_BY_WORKER || typeof host === 'undefined' || typeof host.callSync !== 'function') return b64ToBytesHere(text);
     var pad = text.charAt(text.length - 1) === '=' ? (text.charAt(text.length - 2) === '=' ? 2 : 1) : 0;
     var out = new Uint8Array(Math.floor(text.length / 4) * 3 - pad);
     var at = 0;
@@ -750,13 +873,19 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
   }
   g.__softnBytesFrom64 = b64ToBytes;
 
+  // Where an answer came from, as a browser says it: the whole address, without its #part.
+  function wholeAddress(url) {
+    try { return new g.URL(url, g.location ? g.location.href : undefined).href.split('#')[0]; } catch (e) { return String(url); }
+  }
   // A response the container made for a request: its body as the Worker handed it over.
   function responseOf(payload, url) {
     var response = Object.create(ContainerResponse.prototype);
     response.ok = !!payload.ok;
     response.status = Number(payload.status) || 200;
     response.statusText = payload.statusText || (response.ok ? 'OK' : 'Error');
-    response.url = url;
+    response.url = url ? wholeAddress(url) : '';
+    response.type = /^https?:/.test(response.url) && !(g.location && response.url.indexOf(g.location.origin + '/') === 0) ? 'cors' : 'basic';
+    response.redirected = false;
     response.headers = new g.Headers(payload.headers || {});
     response.bodyUsed = false;
     Object.defineProperty(response, '_payload', { value: payload, enumerable: false });
@@ -791,6 +920,8 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     this.status = status;
     this.statusText = options.statusText === undefined ? '' : String(options.statusText);
     this.url = '';
+    this.type = 'default';
+    this.redirected = false;
     this.headers = headers;
     this.bodyUsed = false;
     Object.defineProperty(this, '_payload', { value: kept, enumerable: false });
@@ -867,6 +998,7 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     copy.ok = this.ok;
     copy.status = this.status;
     copy.statusText = this.statusText;
+    copy.type = this.type;
     copy.headers = new g.Headers(this.headers);
     return copy;
   };
@@ -878,13 +1010,15 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       var method = init && init.method ? String(init.method).toUpperCase() : 'GET';
       var origin = g.location && g.location.origin ? g.location.origin : 'https://app.softn.local';
       var isLocalVfs =
-        method === 'GET' &&
+        (method === 'GET' || method === 'HEAD') &&
         (rawUrl.indexOf(origin + '/') === 0 || !/^[a-zA-Z][a-zA-Z0-9+.-]*:|^\/\//.test(rawUrl));
 
       if (isLocalVfs) {
         try {
           var vfsReply = host.callSync('vfs.fetch', rawUrl, g.location ? g.location.pathname : '/index.html');
           if (!vfsReply || !vfsReply.backend) {
+            // What a file is, without what it holds.
+            if (method === 'HEAD' && vfsReply) { vfsReply.body = ''; delete vfsReply.base64; }
             resolve(responseOf(vfsReply, rawUrl));
             return;
           }
@@ -996,6 +1130,12 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
         return __audioOp('stopAll', {}, handle);
       }
       return __audioOp('stop', handle ? { handle: String(handle) } : {}, cb);
+    },
+    pause: function (handle, cb) {
+      return __audioOp('pause', { handle: String(handle || '') }, cb);
+    },
+    resume: function (handle, cb) {
+      return __audioOp('resume', { handle: String(handle || '') }, cb);
     },
     stopAll: function (cb) {
       return __audioOp('stopAll', {}, cb);
@@ -1137,6 +1277,8 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       __exports.audio = audio;
       __exports.play = audio.play;
       __exports.stop = audio.stop;
+      __exports.pause = audio.pause;
+      __exports.resume = audio.resume;
       __exports.stopAll = audio.stopAll;
       __exports.setVolume = audio.setVolume;
       __exports.setGain = audio.setGain;

@@ -1,0 +1,141 @@
+# The browser a web container gives an app
+
+An app in a web container has no DOM. Its code runs on the ZIPP engine in a Worker, and finds a document, a `window` and the web's APIs written in plain JavaScript, compiled with the app at its start. What it does to its document crosses to the page as a list of changes; the page draws them (`dom-patcher.ts`) and sends events back.
+
+## What is compiled at a start
+
+| Source | What it gives | When |
+|---|---|---|
+| `core/src/document-shell/shell-source.ts` | The document, elements, events, selectors, mutation observers | Always |
+| `guest-canvas-and-ext.ts` | The canvas, `fetch`, `Response`, `softn:*` modules | Always |
+| `guest-bundle.ts` | Modules | Always |
+| `guest-browser-globals.ts` | The rest of `window`, style sheets written by rule, errors nobody caught | Always |
+| `guest-web-apis.ts` | Blobs, forms, requests, custom elements, Workers, `DOMParser` | Always |
+| `guest-web-extras.ts`, `guest-canvas-paths.ts`, `guest-game-input.ts` | What few apps call, in groups | A group whose names the app's files contain |
+| `guest-indexeddb.ts`, `guest-webgl.ts`, `guest-worker-scope.ts` and others | One API each | As above |
+
+Every line that is always compiled is paid for by every app at every start, about 0.2 ms for a thousand characters of source. A new API that most apps never call goes in `guest-web-extras.ts`.
+
+### Groups
+
+`web-extras-names.ts` has a pattern for each group: `table`, `fields`, `document`, `css`, `performance`, `text`, `response`, `streams`, `channel`, `range`, `path`, `xml`, `styles`, `pointer` and `gamepad`. `worker-runtime.ts` tests the app's files against them and compiles the groups that match. To add one:
+
+1. Add its pattern to `web-extras-names.ts` and its source to `guest-web-extras.ts`. A group must run without the others; `guest-web-extras.test.ts` starts an app with each alone.
+2. A pattern should name what only that API has. `.rows` matches a great deal of data code, and is only acceptable because its group is small.
+3. An app can reach an API without its files naming it: a script read from another site, or a name put together from pieces. It then finds the browser as it was without the group. `DOMParser` falls back to reading XML as HTML.
+4. The file is a chunk of the runtime. The offline install (`apps/softn-web/src/lib/containerOfflineInstall.ts`) always holds it.
+
+An app's own Worker is given only the groups that need no document.
+
+## What stays inside the app
+
+- `BroadcastChannel` joins the parts of one app's page. The browser's own is never opened: it is one for the whole site, and every app on the site would share it.
+- `fetch` answers `data:` addresses and the app's own files itself, for `HEAD` as for `GET`. Nothing is asked of the network.
+- `getComputedStyle` is worked out from the app's own `<style>` elements, linked files and `style` attributes. It never reads the page.
+
+## Modules and scripts
+
+The engine has no module loader. `esm-linker.ts` writes each module as a function (`transformEsModule`) and gives the app a table of them (`ESM_REGISTRY_PREAMBLE`). Exports are getters on the module's namespace, an imported name is read from its module where it is written, and imports run first, so live bindings and cycles behave as in a browser. So do these:
+
+- A module is strict and its `this` is undefined.
+- One that stopped has run: each later import of it fails with the same error. One that could not be read or compiled is asked for again.
+- An import at the top of a module of a name the other does not export stops the module that asks, before its code runs. Some cases differ. A library SoftN supplies (`three`, `react`, `htm`) is only spoken of in the console, because its version is not the app's choice, and where the browser has no `OffscreenCanvas` its `three` is a stand-in with few names. A name in a TypeScript file is not checked, because it may be a type, nor one of a style sheet or a JSON file. In a cycle, a name of a module that is still running is not checked.
+
+One difference is left: `./x.js?v=2` is the same module as `./x.js`. A second copy would be compiled while the app runs, where the engine takes 64 KB at most and no TypeScript, so an app that works would stop.
+
+A classic script is run by an indirect `eval` (`scriptForEval`), and one past what the engine compiles there is written into the program as a function (`classicScriptAsFunction`). The engine refuses a `let` or `const` of a pattern at the top of evaluated code (`const { a } = x`), so a script with one goes in as a function too, with its names made global. `importScripts` in a Worker of the app's prepares its files the same way.
+
+## Object layouts in an app with three.js
+
+ZIPP keeps 4,096 object layouts (the same properties added in the same order), never frees one, and reads an object without one three to four times slower. Loading three.js takes what is left of them, so a game's own objects had none. For an app that uses three.js, the first line of the program makes an object of each list in `guest-three-layouts.ts`: 700 layouts, of the 1,100 the container's own code leaves. More made no game faster.
+
+`scripts/build/three-layouts.mjs` makes that file by playing example games. Run it again when three.js changes, or when `packages/@softn/game/test/layouts.test.ts` says a class the SDK holds many of has changed. A list that no longer matches costs speed and nothing else.
+
+## Errors nobody caught
+
+`__softnReportError` tells the app first, through `window` `error` listeners, `window.onerror`, `unhandledrejection` and `reportError`, and then the host, whatever the app did with it. A listener that throws does not stop the others and is not reported to itself. The engine has no hook for a promise rejected with nobody waiting, so a bare `Promise.reject()` is heard by neither.
+
+In a Worker of the app's, an error in a timer, a listener or the script goes to the Worker's own `error` listeners and `onerror`, then to its `Worker` object, and then to the window. One of them that takes it ends that. A failed promise is told only to the Worker's own listeners. `guest-worker-scope.ts` does this. Messages begin with `Uncaught`, as a browser's do.
+
+## The 2D canvas
+
+A canvas is drawn on the page, so a call only adds a command to the canvas's list. What an app asks at once is answered on its own side:
+
+- A text's width, a point in a path, and a colour or font as a browser writes it are asked of a small canvas in the Worker that nobody draws on (`canvas-ask.ts`). It has the app's own `@font-face` files. Where the browser has no `OffscreenCanvas`, a width is an estimate, a path is worked out by `guest-canvas-paths.ts`, and a colour or font is read back as it was given.
+- `Path2D`, `DOMMatrix`, `DOMPoint`, patterns, conic gradients and hit tests are the group `path`. A context's path and transform are kept only for an app that names one of them.
+- Setting a canvas's size, by property or by attribute, makes its context as new.
+- A call with a number that is `NaN` or missing draws nothing. A property set to a number it cannot have stays as it was.
+
+A call that throws in a browser (a negative radius, a picture that is broken) draws nothing here and does not throw. `OffscreenCanvas`, `createImageBitmap` and `FontFace` are missing. `document.fonts.load()` answers before the page has the font, so a canvas drawn once straight after it may show the next font in the list.
+
+## Fields and typing
+
+A `<select>`'s choice belongs to its options, as in a browser: an option stays chosen when others come and go around it, and the first that can be chosen is taken when it leaves. The page is told at the end of the turn, after the options, and only where it would show another choice or the app made one.
+
+The person can type the next letter before the app has answered the last. `typed-ahead.ts` keeps what was typed until the app answers it. If the answer replaces the field or writes in it, the letters are typed again where the app left the caret. Only plain typing is kept: a composition (IME), a paste over a selection, and fields without a caret (`number`, `email`) are left as the app's answer has them. So is a key that types nothing, such as Enter: pressed on a field the app is about to replace, it is lost.
+
+## Custom elements
+
+Reactions run in the turn that causes them, before the next line of the app's code: the shell calls `heed` for each change as it is made, and `guest-web-apis.ts` keeps a queue for each element, as the HTML standard describes.
+
+## getComputedStyle
+
+The page has the real answer and is a thread away. `styles` reads the sheets instead. A sheet is cut into rules once; what a rule says is parsed when a property in it is first asked for; rules are kept by the id, class or name their selector ends in, so that a reading asks only those its element could match. The sheets are looked at again only when a `<style>` or `<link>` changes.
+
+An answer is what the browser would give, or `''` where only the page can know it. `page-facts.ts` tells the app what the sheets go by: the window's size, the media features, what the page inherits from the site's, and what the pointer is over. An app is told these from its first `getComputedStyle` on; one that never calls it costs nothing.
+
+- During a transition the answer is the value it ends at.
+- A property that a CSS animation or a running `animate()` changes is `''`, as it may keep the animation's last value.
+- A width or a height that follows from the layout, a field's own look and a link's colour are `''`.
+- A sheet switched off (`sheet.disabled`, `link.disabled`, `media`) counts for nothing, here and on the page.
+
+The answers are held to Chromium's by `test/web-battery` and `e2e/tests/web-battery.spec.ts`.
+
+## The mouse and gamepads
+
+An app can hold the mouse (`requestPointerLock`) and read gamepads (`navigator.getGamepads`) without a question to the person. Both work only while the person is using the app itself.
+
+| File | What it does |
+|---|---|
+| `guest-game-input.ts` | The two APIs in the app: groups `pointer` and `gamepad` |
+| `page-input.ts` | Decides whether the person is using the app, and takes and lets go of the mouse |
+| `page-gamepads.ts` | Reads the pads, tells the app what changed, plays a rumble |
+| `person-asked.ts` | Knows whether SoftN is asking the person something |
+
+The app asks with one operation, `['input', what, …]`: `lock`, `unlock`, `pads`, `rumble` or `still`. The page answers with the events `softn:pointer-lock`, `softn:gamepads` and `softn:gamepad-effect`, which the guest keeps from the app's own listeners. Each rule is held on the page's side. An app that writes its own operations gets no further than one that calls the API.
+
+### When the person is using the app
+
+`person-in-app.ts` keeps one answer for every app on the page: the person is in one app at most. They come to an app by a click or a touch in it, or by Tab into it. They leave it for another app, for the site around it, for an app nested in it, or for a frame. The app has to be drawn, in view and on screen (`setActive`), and the window has to have the focus. The app's own `focus()` counts neither for it nor against another app.
+
+A key pressed with nothing in focus belongs to the page around the app. A host that shows one app as its whole page mounts it with `wholePage: true`, or rests the focus on a box that holds the app and nothing else. Then keys and gamepads reach the app before the first click.
+
+### The mouse
+
+- It is captured at most five seconds after a click, a touch or a key in the app. Escape and a key held down do not count.
+- It is refused, and let go of, while a question is open. Every place in the container that asks one calls `asking()` with the bar, or with the promise of the answer. A host marks its own bar `data-softn-consent="asking"` for as long as it waits, and leaves the value empty once it is folded away.
+- It is let go of when the person stops using the app, follows a link out of it or presses Escape, and when the element or the app goes.
+- Let go of by anything but the app's own `exitPointerLock()`, it is captured again only after a new click or touch. A key is not enough: one held down through the Escape would take the mouse straight back.
+- A frame gets none, by its sandbox. An app nested in another captures it for its own elements, after a click in its own box.
+
+### Gamepads
+
+- They are read once a frame, from the first `getGamepads()` or `gamepadconnected` listener on, and only while a pad is connected and the person is using the app. At other times the app sees every button up and every stick centred.
+- Only a place that changed is sent, and the next change waits until the app has answered for the last. A button pressed and let go of in between is still told as pressed once.
+- The app is told of four places at most, 32 buttons and 16 axes, to three decimals. Every pad's `id` is `Gamepad`. Its maker, model, serial, pose, hand, touch surfaces and light stay on the page.
+- `playEffect('dual-rumble', …)` runs for five seconds at most, its delay included, and stops when the person stops using the app. `vibrationActuator` is null where the browser has none.
+- Every frame an app makes carries `allow="gamepad 'none'"`, because Chromium and Firefox give gamepads to every frame unless told not to.
+
+A headless session has neither: `getGamepads()` gives four empty places and `requestPointerLock()` is refused with `NotSupportedError`.
+
+### On somebody else's page
+
+A page that shows a SoftN app of another site in an `<iframe>` gives the frame `allow="gamepad"`. Chromium and Firefox let the frame have gamepads without it, and another browser may not. If the page's server sends a `Permissions-Policy` header that names `gamepad`, the header has to list the app's site too. A frame with a `sandbox` attribute needs `allow-pointer-lock` among its words for the mouse. Without these the app sees no gamepad and the capture is refused, with no other error. SoftN's own servers send no `Permissions-Policy` that names `gamepad`.
+
+## Comparing with a browser
+
+`packages/@softn/container/test/web-battery/` holds scripts that ask some 280 small things of the page they are in.
+
+- `web-battery.test.ts` runs them in a container and compares with the answers Chromium gave, in `chromium-answers.json`.
+- `e2e/tests/web-battery.spec.ts` runs them in a plain page and in the built runtime, and compares the two. With `SOFTN_BATTERY_RECORD=1` it writes the answers anew.
+- `known-differences.json` names each check that differs, with why. When one is fixed, take its line out.

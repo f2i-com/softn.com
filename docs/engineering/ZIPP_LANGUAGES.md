@@ -247,9 +247,9 @@ to at install.
 `dist/core-runtime/` mirror, and bundles the loader as a chunk of its own
 (`zipp_torch-<hash>.js`); an app's `coreWorkerAssetPlugin` copies it to
 `assets/core-runtime/zipp_torch.wasm`. Runtime, Studio and Builder cache
-the full engine (7.06 MB) on demand. Runtime also leaves the torch package
-to apps that declare it. The editors precache the package with their offline
-tools. When an app needs the full engine, the page compiles its hashed asset
+the full engine (7.06 MB) on demand, and leave the torch package to apps
+that declare it: the first preview or run fetches it, and it is kept for use
+offline. When an app needs the full engine, the page compiles its hashed asset
 (`zippEngineForWorker` in `zipp-wasm-loader.ts`)
 and posts the module to every worker it starts, the script, sandbox and
 local-model workers, which therefore fetch and compile none, and

@@ -33,12 +33,17 @@ describe('single application configuration', () => {
     { directory: [] },
     { directory: { runs: 'https://other.test/runs' } },
     { directory: { page: '/app/x' } },
+    { savedLogins: true },
   ])('rejects unsupported settings: %j', (extra) => {
     expect(() => parseConfig({ ...config, ...extra }, base)).toThrow();
   });
   it('accepts explicit preapproval only for a pinned deployment and defaults to prompting', () => {
     expect(parseConfig(config, base).permissionMode).toBe('prompt');
     expect(parseConfig({ ...config, permissionMode: 'preapproved', sha256: 'a'.repeat(64) }, base).permissionMode).toBe('preapproved');
+  });
+  it('fills no field with a saved login unless the deployment says so', () => {
+    expect(parseConfig(config, base).savedLogins).toBe('deny');
+    expect(parseConfig({ ...config, savedLogins: 'allow' }, base).savedLogins).toBe('allow');
   });
   it('resolves the directory endpoints on the same origin as the page', () => {
     const page = 'https://example.test/play/snake';

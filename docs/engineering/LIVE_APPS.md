@@ -116,6 +116,14 @@ its own element (`stopPropagation` on the whole pointer family), so it holds
 whatever is listening. Keys typed outside an app are never the app's, marked or
 not (`runtime/key-capture.ts`).
 
+An app that listens for keys on its window hears those pressed with the focus on
+nothing, in the app, or on a box of the host's that only holds the app (a tab, a
+preview pane). It hears none pressed in any other element of the host's, whatever
+its tag. The web container has the same rule (`hearsKeysAt` in the container's
+`dom-patcher.ts`). A field inside a web component is seen from the page as the
+component, so a component that holds the app beside fields in a closed shadow root
+is taken for a field: rest the focus on a plain element inside it instead.
+
 The keyboard is the host's too, while the person is using something of the
 host's. An app can ask for the focus whenever it likes: an `<input autofocus>`
 drawn on a timer, a page script's `focus()`, a dialog opened from its logic.
@@ -133,6 +141,37 @@ reads three marks and nothing else: `data-softn-app` on the element an app is
 drawn in (the renderer writes it), `data-softn-host` and the permission bar's
 `data-softn-consent` (`hostHoldsKeyboard` in core's `runtime/key-capture.ts`;
 `utils/hostKeyboard.ts` in the components).
+
+## Logins saved for the site
+
+An app is drawn in the page of the site that shows it, a `.ui` app as elements of
+the page and a web app in a closed shadow root there. A password manager goes by
+the page's origin, so an app's password field was the site's to it, and the
+browser filled in the login saved for the site (the owner's, or one saved in
+another app of the directory) for the app to read, with nothing asked.
+
+No field an app draws is offered a saved login. Every field that is, or has once
+been, `type="password"` carries `autocomplete="new-password"` whatever the app
+wrote, with the marks 1Password, Bitwarden and LastPass read
+(`data-1p-ignore`, `data-bwignore`, `data-lpignore`), and the app cannot take them
+off. `username`, `current-password` and `webauthn` are taken out of
+`autocomplete` on every other field. Other words of it (`email`,
+`one-time-code`, an address) are the app's as before.
+
+| Where | What does it |
+| --- | --- |
+| A web app, first page and script | `withholdSavedLogins` in the container's `host-policy.ts`, before the field becomes a password field |
+| A guest runtime that draws its own page (a Windows app) | `withholdSavedLoginsIn`, beside it |
+| A `.ui` app: HTML, `<Input>`, `<SmartForm>`, a page's script | `renderer/saved-logins.ts` in core, over the element the app is drawn in |
+
+A page that serves one app on a domain of its own can switch it back on, since
+the logins saved there are that app's: `savedLogins: 'allow'` for
+`mountSoftNContainer`, `saved-logins="allow"` on `<softn-app>`, the
+`savedLogins` prop of `SoftNRenderer`, and `savedLogins` in a single-app
+deployment's configuration (SINGLE_APP_RUNTIME.md). An app nested in another is
+never given one. The attributes are what a browser is asked to do and not a wall.
+Chromium (`e2e/tests/app-isolation.spec.ts`) and Firefox were each tried with a
+saved login; Safari and the other password managers were not.
 
 ## Where it is used
 

@@ -187,6 +187,8 @@ export function WebContainerView({
             : {}),
           theme: themeRef.current,
           persistStorage,
+          // A tab of Runtime's, or a window of the desktop app's: keys and gamepads are the app's from the start.
+          wholePage: true,
           extensionRuntime: {
             hostKind: 'softn',
             usageMode: 'personal-noncommercial',

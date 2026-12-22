@@ -56,6 +56,12 @@ export interface SingleConfig {
    */
   layout?: 'app' | 'page';
   /**
+   * `"allow"` lets the browser fill the app's sign-in fields with the logins saved for this
+   * site. For a site that is this app's alone: on one it shares with other pages or apps,
+   * the app is given their logins too, and reads them. Left out, no field is filled.
+   */
+  savedLogins?: 'allow' | 'deny';
+  /**
    * URL prefix under which this hosted app's pages live (e.g. `"/play/harborline-studio"`).
    * When set, in-app navigation syncs the browser address bar under `basePath` so reloading,
    * sharing, Back/Forward, and Right-Click -> View Source reflect the exact current page.
@@ -118,6 +124,7 @@ export function parseConfig(input: unknown, base: string): SingleConfig {
     'host',
     'backendUrl',
     'layout',
+    'savedLogins',
     'basePath',
     'initialPath',
     'entitlementToken',
@@ -146,6 +153,8 @@ export function parseConfig(input: unknown, base: string): SingleConfig {
     throw Error('Preapproved deployments require a pinned bundle digest');
   if (c.layout !== undefined && c.layout !== 'app' && c.layout !== 'page')
     throw Error('Invalid layout');
+  if (c.savedLogins !== undefined && c.savedLogins !== 'allow' && c.savedLogins !== 'deny')
+    throw Error('Invalid saved logins setting');
   let basePath: string | undefined;
   if (c.basePath !== undefined) {
     if (
@@ -254,6 +263,7 @@ export function parseConfig(input: unknown, base: string): SingleConfig {
     host: c.host === undefined ? undefined : localUrl(c.host, base),
     backendUrl: c.backendUrl === undefined ? undefined : localUrl(c.backendUrl, base),
     layout: (c.layout as SingleConfig['layout']) ?? 'app',
+    savedLogins: (c.savedLogins as SingleConfig['savedLogins']) ?? 'deny',
     ...(basePath !== undefined ? { basePath } : {}),
     ...(initialPath !== undefined ? { initialPath } : {}),
     ...(entitlementToken !== undefined ? { entitlementToken } : {}),

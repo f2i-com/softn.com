@@ -349,7 +349,8 @@ export function PermissionBar({
           ref={barRef}
           className={className ? `softn-consent-bar ${className}` : 'softn-consent-bar'}
           role="status"
-          data-softn-consent=""
+          // "asking", and not only a bar of the host's: a game that holds the mouse lets go of it while this waits.
+          data-softn-consent="asking"
         >
           <span className="softn-consent-icon">{SHIELD}</span>
           <span className="softn-consent-msg" title={`This app wants to use ${sentence}.${changeText ? ` ${changeText}` : ''}`}>

@@ -151,6 +151,17 @@ function messageOf(error: unknown): string {
   return '';
 }
 
+/**
+ * Why an app's 3D cannot be drawn here, or nothing when its message is about something else.
+ * A host that can run the app without a picture offers that beside these words.
+ */
+export function graphicsProblem(message: string): string | undefined {
+  // A game's own line says what to do about it (apps/softn-game/src/unsupported.ts).
+  const own = /This browser cannot play 3D games.*/.exec(message)?.[0];
+  if (own || !/Graphics startup failed|WebGL.*context|context.*WebGL/i.test(message)) return own;
+  return 'Graphics startup failed. WebGL 2 or WebGPU is unavailable.';
+}
+
 export function describeFailure(error: unknown): FailureView {
   const message = messageOf(error);
   for (const rule of RULES) {

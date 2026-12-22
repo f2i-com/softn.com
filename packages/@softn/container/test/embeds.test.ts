@@ -21,6 +21,7 @@ import {
   MAX_NESTED_APPS,
   MAX_NESTED_STARTS,
   MAX_TREE_NESTED_APPS,
+  createHostElement,
   frameSandbox,
   guardFrame,
   hostAttributeValue,
@@ -151,12 +152,15 @@ describe('a frame in an app’s page', () => {
     }
     // Of the page's own permissions, what a player needs and no more.
     expect(set('allow', 'accelerometer; autoplay *; camera; microphone *; geolocation; fullscreen; display-capture; payment; picture-in-picture')).toBe(
-      'autoplay; fullscreen; picture-in-picture'
+      "gamepad 'none'; autoplay; fullscreen; picture-in-picture"
     );
-    expect(set('allow', 'camera; microphone')).toBeNull();
+    // A browser gives every frame the person's gamepads unless told not to: told so, whatever the app wrote.
+    expect(set('allow', 'camera; microphone')).toBe("gamepad 'none'");
+    expect(set('allow', 'gamepad *; gamepad; fullscreen')).toBe("gamepad 'none'; fullscreen");
+    expect(createHostElement('iframe').getAttribute('allow')).toBe("gamepad 'none'");
     // Nor the clipboard, the share sheet or the device's motion, which a player's embed code asks for and plays without.
-    expect(set('allow', 'clipboard-write; web-share; gyroscope; accelerometer')).toBeNull();
-    expect(set('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share')).toBe('autoplay; encrypted-media; picture-in-picture');
+    expect(set('allow', 'clipboard-write; web-share; gyroscope; accelerometer')).toBe("gamepad 'none'");
+    expect(set('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share')).toBe("gamepad 'none'; autoplay; encrypted-media; picture-in-picture");
     expect(set('allowfullscreen', 'true')).toBe('');
     // The embedding page's origin at most, never its whole address.
     expect(set('referrerpolicy', 'no-referrer')).toBe('no-referrer');
@@ -218,7 +222,7 @@ describe('a frame in an app’s page', () => {
     const [ok, bad, doc, own] = ['ok', 'bad', 'doc', 'own'].map((id) => handle.shadowRoot.getElementById(id) as HTMLIFrameElement);
     expect(ok.getAttribute('src')).toBe('https://www.youtube.com/embed/abc');
     expect(ok.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin');
-    expect(ok.getAttribute('allow')).toBe('autoplay; fullscreen');
+    expect(ok.getAttribute('allow')).toBe("gamepad 'none'; autoplay; fullscreen");
     expect(ok.getAttribute('referrerpolicy')).toBe(FRAME_REFERRER_DEFAULT);
     // Shown as to someone the site has never seen (and, on a page that is cross-origin
     // isolated, shown at all: without it the browser refuses a player's document there).
@@ -230,6 +234,7 @@ describe('a frame in an app’s page', () => {
       expect(frame.hasAttribute('src'), frame.id).toBe(false);
       expect(frame.hasAttribute('srcdoc'), frame.id).toBe(false);
       expect(frame.getAttribute('sandbox'), frame.id).toBe(frameSandbox());
+      expect(frame.getAttribute('allow'), frame.id).toBe("gamepad 'none'");
     }
     expect((globalThis as Record<string, unknown>).__HOST_PWNED__).not.toBe(true);
     handle.dispose();
@@ -244,10 +249,12 @@ describe('a frame in an app’s page', () => {
         a.id = 'a';
         a.setAttribute('src', 'https://player.vimeo.com/video/7');
         a.setAttribute('srcdoc', '<script>parent.__HOST_PWNED__ = true<\\/script>');
+        a.setAttribute('allow', 'gamepad *; fullscreen');
         root.appendChild(a);
         a.removeAttribute('sandbox');
         a.removeAttribute('referrerpolicy');
         a.removeAttribute('credentialless');
+        a.removeAttribute('allow');
         const b = document.createElement('iframe');
         b.id = 'b';
         b.src = 'https://www.youtube.com/embed/prop';
@@ -265,6 +272,7 @@ describe('a frame in an app’s page', () => {
     expect(a.getAttribute('sandbox')).toBe(frameSandbox());
     expect(a.getAttribute('referrerpolicy')).toBe(FRAME_REFERRER_DEFAULT);
     expect(a.hasAttribute('credentialless')).toBe(true);
+    expect(a.getAttribute('allow')).toBe("gamepad 'none'");
     // Set as a property, as a player's own snippet does.
     expect(handle.shadowRoot.getElementById('b')?.getAttribute('src')).toBe('https://www.youtube.com/embed/prop');
     // Asked for a site it may not have, a frame shows nothing: not what it showed before.

@@ -1211,8 +1211,9 @@ describe('MessageChannel, a range, and elements of the app’s own making', () =
       shadow: 'function:null',
       ready: true,
     });
+    // Each is told where it happens, before the next line of the app's code: what Chromium says of the same script.
     expect(said.log).toBe(
-      'made:first name:null>Ada joined:first made:- name:null>Grace made:- joined:second joined:third made:fourth name:null>Linus joined:fourth name:Ada>Ada L. left:second'
+      'made:first name:null>Ada joined:first made:- name:null>Grace joined:second made:- joined:third made:fourth name:null>Linus joined:fourth name:Ada>Ada L. left:second'
     );
     expect(root.querySelector('#first .name')?.textContent).toBe('Ada L.');
     expect(root.querySelector('#fourth .name')?.textContent).toBe('Linus');
@@ -1296,7 +1297,7 @@ describe('walking the tree, and a document read from text', () => {
       empty: 'parsererror',
       kind: 'TypeError',
       made: 'Made|em|in a document of its own',
-      text: '<p class="x" id="two">two <b>bold</b></p>',
+      text: '<p xmlns="http://www.w3.org/1999/xhtml" class="x" id="two">two <b>bold</b></p>',
     });
     expect(root.querySelector('#into #two')?.textContent).toBe('two bold');
     expect(root.querySelectorAll('.x').length).toBe(1);

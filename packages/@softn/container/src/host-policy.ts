@@ -192,6 +192,13 @@ export const FRAME_SANDBOX: readonly string[] = [
 const FRAME_FEATURES = new Set(['autoplay', 'encrypted-media', 'picture-in-picture', 'fullscreen']);
 
 /**
+ * What every frame's `allow` says, whatever the app wrote: no gamepad. A browser gives every
+ * frame the person's gamepads, their names among them, unless it is told not to. (The pointer
+ * is kept from a frame by its sandbox.)
+ */
+export const FRAME_ALLOW = "gamepad 'none'";
+
+/**
  * How much of the embedding page's address a frame's site is told. Its origin by default,
  * which a player asks for before it plays (and a browser tells a frame its ancestors'
  * origins whatever is written here). Never the whole address: the path and query of the
@@ -240,12 +247,12 @@ function frameAttributeValue(lower: string, value: string, context: HostAttribut
       // Only ever narrower than the host's: a token the host does not give is not one the app can add.
       return frameSandbox(value);
     case 'allow': {
-      const kept: string[] = [];
+      const kept: string[] = [FRAME_ALLOW];
       for (const part of text.split(';')) {
         const feature = part.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
         if (FRAME_FEATURES.has(feature) && !kept.includes(feature)) kept.push(feature);
       }
-      return kept.length > 0 ? kept.join('; ') : null;
+      return kept.join('; ');
     }
     case 'allowfullscreen':
       return '';
@@ -273,6 +280,7 @@ function createFrameElement(): HTMLIFrameElement {
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', frameSandbox());
   frame.setAttribute('referrerpolicy', FRAME_REFERRER_DEFAULT);
+  frame.setAttribute('allow', FRAME_ALLOW);
   // Its site is shown as to someone it has never seen: none of the person's cookies or
   // storage for it are there, so what the app frames is the site, not the person's account
   // on it. And a page that is cross-origin isolated (softn.com sends
@@ -420,6 +428,8 @@ export interface HostAttributeContext {
   fontScope?: FontScopeContext;
   /** Checks whether a host-registered `softn-artifact:<id>` exists for this container. */
   hasArtifact?: (id: string) => boolean;
+  /** Whether the app's fields may be filled with the logins saved for the site (withholdSavedLogins). */
+  savedLogins?: boolean;
 }
 
 /** Attributes whose value is one address. */
@@ -512,6 +522,66 @@ const FORBIDDEN_ANIMATION_TARGETS = new Set([
   'stroke',
 ]);
 
+/**
+ * What a password field of the app's says to the browser's password manager, and to the
+ * extensions that read a word of their own (1Password, Bitwarden, LastPass): leave it empty.
+ *
+ * The app's page is drawn in the embedding page's origin, so to a password manager its field
+ * is the site's own. The login saved for the site (the owner's, or one the person saved in
+ * another app there) was filled in as the app was drawn, and the app read it as it reads any
+ * field, with nothing asked. `off` is passed over by browsers on a password field;
+ * `new-password` is the word Chromium and Firefox fill nothing for.
+ */
+const LOGIN_HINTS: Readonly<Record<string, string>> = {
+  autocomplete: 'new-password',
+  'data-1p-ignore': '',
+  'data-bwignore': 'true',
+  'data-lpignore': 'true',
+};
+
+/** The words of `autocomplete` that ask for a login saved for the site, on a field of any kind. */
+const LOGIN_WORDS = new Set(['username', 'current-password', 'webauthn']);
+
+/** The fields given LOGIN_HINTS: each has been a password field, which a browser remembers of it after it shows its text. */
+const withheldFields = new WeakSet<Element>();
+
+/** Give a password field of the app's the hints that keep a saved login out of it, for good. */
+export function withholdSavedLogins(el: Element): void {
+  withheldFields.add(el);
+  for (const [name, value] of Object.entries(LOGIN_HINTS)) el.setAttribute(name, value);
+}
+
+/**
+ * The same for a page that is not drawn through the patcher: a guest runtime (runtimes/)
+ * draws its own, a Windows app's password box among it. Each field is seen as the script that
+ * made it ends, before the browser looks for ones to fill.
+ */
+export function withholdSavedLoginsIn(root: Element): void {
+  if (typeof MutationObserver !== 'function') return;
+  const check = (field: unknown) => {
+    if (field instanceof HTMLInputElement && field.type === 'password') withholdSavedLogins(field);
+  };
+  new MutationObserver((changes) => {
+    for (const { target, addedNodes } of changes) {
+      check(target);
+      for (const node of addedNodes) {
+        check(node);
+        if (node instanceof Element) for (const field of node.querySelectorAll('input')) check(field);
+      }
+    }
+  }).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['type'] });
+}
+
+/** Whether attribute `name` of `el` is one withholdSavedLogins set, which the app does not change. */
+export function isLoginHint(el: Element, name: string): boolean {
+  return withheldFields.has(el) && Object.prototype.hasOwnProperty.call(LOGIN_HINTS, name.toLowerCase());
+}
+
+/** Whether attribute `name`, set to `value`, makes an `<input>` a password field. */
+export function isPasswordType(name: string, value: string): boolean {
+  return name.toLowerCase() === 'type' && value.toLowerCase() === 'password';
+}
+
 const SRCSET_DESCRIPTOR_RE = /^(?:[1-9]\d*w|(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?x)$/i;
 
 /**
@@ -586,6 +656,12 @@ export function hostAttributeValue(tag: string, name: string, value: string, con
   // `use-credentials` would have the page send them to the app's sites and hand the app what
   // came back, readable.
   if (lower === 'crossorigin') return 'anonymous';
+
+  if (lower === 'autocomplete' && !context.savedLogins) {
+    const words = value.trim().split(/\s+/);
+    const kept = words.filter((word) => !LOGIN_WORDS.has(word.toLowerCase()));
+    if (kept.length < words.length) return kept.length > 0 ? kept.join(' ') : null;
+  }
 
   // SVG animation aimed at an address or URL-bearing presentation attribute:
   // `<set attributeName="href" to="javascript:…">` or `<set attributeName="filter" to="url(…)">`

@@ -19,6 +19,7 @@ import { renderDocument } from '../renderer';
 import { BLOCKED_MEMBER_KEYS } from '../renderer/evaluate';
 import { rootProps, shellOwnsTag } from '../renderer/render';
 import { sameSiteAddress } from '../renderer/html-elements';
+import { withholdSavedLogins } from '../renderer/saved-logins';
 import { hasPageHandlers, SHELL_HTML_ID, usesDocument } from '../document-shell/names';
 import type { DocumentShell } from '../document-shell/host';
 import type { DocumentShellRequest } from '../runtime/script-runtime';
@@ -370,6 +371,15 @@ export interface SoftNRendererProps {
    * beside a restart of its own, turns it off.
    */
   failureNotices?: boolean;
+
+  /**
+   * Whether the app's sign-in fields may be filled with a login the browser has
+   * saved for the site it is drawn in. Not, by default: a password manager
+   * cannot tell the app's field from the site's own, and any app would be given
+   * the login. `'allow'` is for a host that serves one app on a domain of its
+   * own, where the logins saved for the site are that app's.
+   */
+  savedLogins?: 'allow' | 'deny';
 
   /**
    * Callback when the app's currentPage state changes (for URL routing)
@@ -1111,6 +1121,7 @@ export function SoftNRenderer({
   onError,
   parseProblem,
   failureNotices = true,
+  savedLogins,
   onPageChange,
   onLink,
   pagesOnly,
@@ -1288,10 +1299,14 @@ export function SoftNRenderer({
   // the first render where the page is still loading, and drawn anew when
   // `currentPage` changes, since it is keyed by it.
   const [containerElement, setContainerElement] = useState<HTMLDivElement | null>(null);
+  // Watched from the drawing that made it, before the browser has seen its fields.
+  const releaseLogins = useRef<(() => void) | null>(null);
   const attachContainer = useCallback((element: HTMLDivElement | null) => {
     containerRef.current = element;
+    releaseLogins.current?.();
+    releaseLogins.current = element && savedLogins !== 'allow' ? withholdSavedLogins(element) : null;
     setContainerElement(element);
-  }, []);
+  }, [savedLogins]);
 
   // Capture scroll and focus before re-render
   const captureScrollAndFocus = useCallback(() => {

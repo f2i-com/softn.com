@@ -14,7 +14,7 @@ import type { ContainerPageMeta, SoftNContainerHandle } from '@softn/container/m
 import { mountSoftNContainer } from '@softn/container/mount';
 import { hasSavedGrant, saveGrant } from '@softn/runtime-shell/consent';
 import { singleContainerOptions } from '@softn/runtime-shell/singleContainerHost';
-import { describeFailure } from '@softn/runtime-shell/failure';
+import { describeFailure, graphicsProblem } from '@softn/runtime-shell/failure';
 import type { AssetResolver } from '@softn/runtime-shell/bundleProcessor';
 import {
   apply as applySiteTheme,
@@ -45,6 +45,7 @@ export interface RunnableApplication {
     initialPath?: string;
     entitlementToken?: string;
     layout?: 'app' | 'page';
+    savedLogins?: 'allow' | 'deny';
   };
   icon?: string;
   declared: PermissionConfig;
@@ -595,7 +596,6 @@ function buildPermissionBarEl(
   const bar = document.createElement('div');
   bar.className = 'permission-bar softn-consent-bar';
   bar.setAttribute('data-softn-host', '');
-  bar.setAttribute('data-softn-consent', '');
   bar.setAttribute('role', 'region');
   bar.setAttribute('aria-label', `${app.config.title} permissions`);
   bar.style.cssText =
@@ -609,6 +609,8 @@ function buildPermissionBarEl(
 
   const render = (moveFocus = false) => {
     bar.replaceChildren();
+    // A game that holds the mouse lets go of it while the bar asks (@softn/container's person-asked.ts).
+    bar.setAttribute('data-softn-consent', state.folded ? '' : 'asking');
     if (state.folded) {
       const msg = document.createElement('span');
       msg.textContent = `${app.config.title} is running with restricted permissions.`;
@@ -744,7 +746,7 @@ export function mountApplication(
 ): () => void {
   // Only a top-level archive has a verified immutable identity. Embedded
   // previews and private source packs cannot request browser control.
-  const normal = (target: HTMLElement, graphicsFailure?: () => void) =>
+  const normal = (target: HTMLElement, graphicsFailure?: (why: string) => void) =>
     mountNormal(target, app, backendCall, runtimeBase, graphicsFailure);
   const { bundleData, bundleDigest } = app;
   if (!bundleData || !bundleDigest || !app.config.bundle ||
@@ -781,7 +783,7 @@ function mountNormal(
   app: RunnableApplication,
   backendCall?: HostBackendCall,
   runtimeBase?: string,
-  graphicsFailure?: () => void
+  graphicsFailure?: (why: string) => void
 ): () => void {
   let disposed = false;
   let containerHandle: SoftNContainerHandle | null = null;
@@ -998,6 +1000,9 @@ function mountNormal(
     if (disposed) return;
     loadingOverlay.remove();
     document.getElementById('softn-ssr-view')?.remove();
+    // The page is the app: a key or a gamepad is its to hear before anything is clicked. The
+    // focus is taken from nothing that has it, in this page or in one that holds it in a frame.
+    if (document.hasFocus() && document.activeElement === document.body) contentEl.focus({ preventScroll: true });
     if (runsUrl && !counted) {
       counted = true;
       countRun(runsUrl);
@@ -1102,7 +1107,8 @@ function mountNormal(
   const mountAbort = new AbortController();
   const isDirectoryPlay = Boolean(app.config.directory);
   const checkGraphics = (message: string) => {
-    if (/Graphics startup failed|WebGL.*context|context.*WebGL/i.test(message)) graphicsFailure?.();
+    const why = graphicsProblem(message);
+    if (why) graphicsFailure?.(why);
   };
 
   void mountSoftNContainer(containerHostEl, {
@@ -1116,6 +1122,8 @@ function mountNormal(
     permissionMode: 'deny',
     permissionsOverride: app.declared,
     initialGrantedCapabilities: granted ? [...requested] : [],
+    savedLogins: app.config.savedLogins,
+    wholePage: true,
     theme: resolvedTheme,
     extensionRuntime: isDirectoryPlay
       ? {

@@ -1546,3 +1546,39 @@ test('scripts in an app’s document: a webpack build’s deferred bundle and th
     await log.attach('scripts');
   }
 });
+
+test.describe('the page around the body', () => {
+  /** The colours of a drawn page just under the runtime's bar at the left, and at its bottom right. */
+  const corners = async (page: Page) => {
+    const shot = (await page.screenshot()).toString('base64');
+    return page.evaluate(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const at = (x: number, y: number) => [...context.getImageData(x, y, 1, 1).data.slice(0, 3)].join(' ');
+      return [at(3, 60), at(image.width - 22, image.height - 5)];
+    }, shot);
+  };
+
+  test("the body's background covers it, a late theme too, and margins make nothing to scroll", async ({ page }) => {
+    await keepShadowRoots(page);
+    const html = `<!doctype html><html><head><title>Notebook</title>
+<style>body { margin: 0 auto; max-width: 300px; background: rgb(20, 80, 60) } html.night body { background: rgb(10, 20, 30) } h1 { margin: 80px 0 0 }</style></head>
+<body><h1>Notebook</h1><button id="night">Night</button><p id="seen">ready</p>
+<script>document.getElementById('night').onclick = function () { document.documentElement.className = 'night'; document.getElementById('seen').textContent = 'night'; };</script></body></html>`;
+    await openBundle(page, 'Notebook.softn', containerBundle({ 'index.html': html }));
+    await expect.poll(() => textIn(page, '#seen'), { timeout: 60_000 }).toBe('ready');
+    await expect.poll(() => corners(page)).toEqual(['20 80 60', '20 80 60']);
+    const scrolls = await page.evaluate(() => {
+      const roots = (window as unknown as { __softnRoots: ShadowRoot[] }).__softnRoots;
+      const html_ = roots.map((root) => root.querySelector('[data-softn-docroot]')).find(Boolean)!;
+      return [html_.scrollWidth - html_.clientWidth, html_.scrollHeight - html_.clientHeight];
+    });
+    expect(scrolls).toEqual([0, 0]);
+    await clickIn(page, '#night');
+    await expect.poll(() => corners(page)).toEqual(['10 20 30', '10 20 30']);
+  });
+});

@@ -136,6 +136,29 @@ describe('a Worker of the app’s own', () => {
     handle.dispose();
   });
 
+  it('takes a const or a let of a pattern at the top of its script and of what it imports, by a name made as it runs too', async () => {
+    const { handle, said, result } = await open(
+      {
+        'named.js': "const { up } = { up: function (s) { return s.toUpperCase(); } };",
+        'big.js': BULK,
+        'made.js': "const [suffix, { mark }] = ['!', { mark: '?' }]; let count = 2; class Box { get size() { return count; } }",
+        'worker.js': `const [first] = ['named.js'];
+          importScripts('named.js');
+          importScripts(['ma', 'de.js'].join(''));
+          var refused = '';
+          try { importScripts(['bi', 'g.js'].join('')); } catch (e) { refused = e.name; }
+          onmessage = function (e) { postMessage(up(e.data) + suffix + mark + count + new Box().size + first + refused); };`,
+      },
+      `var w = new Worker('worker.js');
+      w.onmessage = function (e) { out.got = e.data; report(); };
+      w.onerror = function (e) { out.got = 'error: ' + e.message; report(); };
+      w.postMessage('hi');`
+    );
+    expect(await result(['got'])).toEqual({ got: 'HI!?22named.jsNetworkError' });
+    expect(said.filter((line) => !line.startsWith('log'))).toEqual([]);
+    handle.dispose();
+  });
+
   it('passes two thousand messages back and forth, each in a turn of its own, the app’s own calls in their order', async () => {
     // Handed over at once, inside the turn that sent it, each message and its answer went
     // deeper: about a thousand round trips in, the stack ran out and the app stopped. And a
@@ -255,6 +278,44 @@ describe('a Worker of the app’s own', () => {
     });
   });
 
+  it('tells the Worker itself first of what nobody caught in it, then the app, unless the Worker took it', async () => {
+    const { handle, said, result } = await open(
+      {
+        'hears.js': `addEventListener('error', function (e) { postMessage('inside ' + e.message + ' ' + e.error.name); });
+          addEventListener('unhandledrejection', function (e) { postMessage('refused ' + e.reason.message); });
+          setTimeout(function () { throw new RangeError('in a timer'); }, 1);
+          setTimeout(async function () { throw new Error('in a promise'); }, 20);
+          onmessage = function () { throw new TypeError('in a message'); };`,
+        'takes.js': `self.onerror = function (message, file, line, column, error) { postMessage([message, typeof file, error.name].join(' ')); return true; };
+          setTimeout(function () { throw new Error('taken'); }, 1); setTimeout(function () { postMessage('done'); }, 30);`,
+        'worse.js': `addEventListener('error', function () { throw new Error('inner'); }); setTimeout(function () { throw new Error('outer'); }, 1);`,
+      },
+      `var run = function (name, enough) {
+        var got = [];
+        var add = function (text) { got.push(text); if (got.length === enough) { out[name] = got; report(); } };
+        var w = new Worker(name + '.js');
+        w.onmessage = function (e) { add(e.data); };
+        w.onerror = function (e) { add('app ' + e.message); if (name !== 'worse') e.preventDefault(); };
+        return w;
+      };
+      var onWindow = []; window.addEventListener('error', function (e) { onWindow.push(e.message); if (onWindow.length === 2) { out.window = onWindow; report(); } });
+      var hears = run('hears', 5); run('takes', 2); run('worse', 2);
+      setTimeout(function () { hears.postMessage(1); }, 400);`
+    );
+    const reported = await result(['hears', 'takes', 'worse', 'window']);
+    expect(reported.hears).toEqual([
+      'inside Uncaught RangeError: in a timer RangeError', 'app Uncaught RangeError: in a timer', 'refused in a promise',
+      'inside Uncaught TypeError: in a message TypeError', 'app Uncaught TypeError: in a message',
+    ]);
+    expect(reported.takes).toEqual(['Uncaught Error: taken string Error', 'done']);
+    expect(reported.worse).toEqual(['app Uncaught Error: outer', 'app Uncaught Error: inner']);
+    // One its Worker object did not take is the window's too.
+    expect(reported.window).toEqual(['Uncaught Error: outer', 'Uncaught Error: inner']);
+    // The console has each, whoever took it.
+    expect(said.filter((line) => /in a timer|in a promise|taken/.test(line))).toHaveLength(3);
+    handle.dispose();
+  });
+
   it('tells the app of an error in its Worker, and of one that cannot start; ends at terminate() and at close()', async () => {
     const { handle, result } = await open(
       {
@@ -285,7 +346,8 @@ describe('a Worker of the app’s own', () => {
     );
     const reported = await result(['missing', 'errors', 'heard']);
     expect(String(reported.missing)).toContain('nowhere.js');
-    expect(reported.errors).toEqual(['it went wrong']);
+    // As a browser says it.
+    expect(reported.errors).toEqual(['Uncaught Error: it went wrong']);
     expect(reported.heard).toEqual(['fine one', 'heard first']);
     handle.dispose();
   });

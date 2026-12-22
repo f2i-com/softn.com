@@ -207,7 +207,9 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
   // ---------------------------------------------------------------------------
   function utf8(text) { return new g.TextEncoder().encode(String(text)); }
   function fromUtf8(bytes) { return new g.TextDecoder().decode(bytes); }
+  var to64 = Uint8Array.prototype.toBase64;
   function toBase64(bytes) {
+    if (to64) return to64.call(bytes);
     var out = '';
     for (var i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     return g.btoa(out);
@@ -961,6 +963,11 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
       this.url = address;
       this.method = String(options.method || (from && from.method) || 'GET').toUpperCase();
       this.headers = new g.Headers(options.headers || (from ? from.headers : undefined));
+      // A form's type names the mark between its parts, which is chosen as it is sent.
+      if (options.body && (typeof options.body === 'string' || isBlob(options.body) || options.body instanceof g.URLSearchParams) && !this.headers.has('content-type')) {
+        var kind = encodeBody(options.body).type;
+        if (kind) this.headers.set('content-type', kind);
+      }
       this.signal = options.signal || (from && from.signal) || null;
       this.credentials = options.credentials || (from && from.credentials) || 'same-origin';
       this.mode = options.mode || (from && from.mode) || 'cors';
@@ -988,6 +995,31 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
   // A response the container makes for a request (new Response is the app's, with the web's arguments).
   var makeResponse = typeof g.__softnResponse === 'function' ? g.__softnResponse : function (payload, url) { return new g.Response(payload, url); };
 
+  // What a data: address holds, as an answer: it is read here, and asks nothing of the network.
+  var dataAnswer = function (address) {
+    var parts = /^data:([^,]*),([^#]*)/i.exec(address);
+    if (!parts) throw new TypeError('Failed to fetch');
+    var type = parts[1].trim();
+    var payload = { ok: true, status: 200, statusText: 'OK' };
+    if (/;\s*base64$/i.test(type)) {
+      type = type.replace(/\s*;\s*base64$/i, '');
+      try { payload.base64 = toBase64(fromBase64(decodeURIComponent(parts[2]))); } catch (e) { throw new TypeError('Failed to fetch'); }
+    } else {
+      try { payload.body = decodeURIComponent(parts[2]); } catch (e) {
+        // Bytes that are no text.
+        var bytes = utf8(parts[2]);
+        var out = [];
+        for (var i = 0; i < bytes.length; i++) {
+          var pair = bytes[i] === 37 ? String.fromCharCode(bytes[i + 1], bytes[i + 2]) : '';
+          if (/^[0-9a-f]{2}$/i.test(pair)) { out.push(parseInt(pair, 16)); i += 2; } else out.push(bytes[i]);
+        }
+        payload.base64 = toBase64(new Uint8Array(out));
+      }
+    }
+    payload.headers = { 'content-type': !type ? 'text/plain;charset=US-ASCII' : type.charAt(0) === ';' ? 'text/plain' + type : type };
+    return makeResponse(payload, address);
+  };
+
   // fetch as the app calls it: a Request for an address, a blob's own address, a signal.
   var plainFetch = g.fetch;
   if (typeof plainFetch === 'function' && !plainFetch._softnWeb) {
@@ -1008,6 +1040,7 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
         ? Promise.resolve(makeResponse({ ok: true, status: 200, statusText: 'OK', headers: { 'content-type': blob.type || 'application/octet-stream', 'content-length': String(blob.size) }, base64: base64Of(blob) }, String(address)))
         : String(address).indexOf('blob:') === 0
           ? Promise.reject(new TypeError('Failed to fetch'))
+          : /^data:/i.test(address) ? new Promise(function (resolve) { resolve(dataAnswer(String(address))); })
           // The network is read as it arrives; a file of the app's own, where it is.
           : (typeof g.__softnReadNetwork === 'function' && g.__softnReadNetwork(address, options)) || plainFetch(address, options);
       if (!signal || typeof signal.addEventListener !== 'function') return sent;
@@ -1475,7 +1508,7 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
     var text = String(address);
     var method = init && init.method ? String(init.method).toUpperCase() : 'GET';
     if (text.indexOf('blob:') === 0 || text.indexOf('data:') === 0) return false;
-    var own = method === 'GET' && (text.indexOf(ORIGIN + '/') === 0 || !/^[a-zA-Z][a-zA-Z0-9+.-]*:|^\/\//.test(text));
+    var own = (method === 'GET' || method === 'HEAD') && (text.indexOf(ORIGIN + '/') === 0 || !/^[a-zA-Z][a-zA-Z0-9+.-]*:|^\/\//.test(text));
     return !own;
   };
   g.__softnReadNetwork = streams ? function (address, init) { return isNetwork(address, init) ? readNetwork(address, init) : null; } : null;
@@ -1910,6 +1943,7 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
       try { Object.defineProperty(event, 'target', { value: worker, configurable: true }); } catch (e) {}
       try { Object.defineProperty(event, 'currentTarget', { value: worker, configurable: true }); } catch (e) {}
       worker.dispatchEvent(event);
+      return event;
     };
     // From the Worker: a message, or an error of its.
     g.__softnWorkerFromWorker = function (id, packed) {
@@ -1921,7 +1955,10 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
     };
     g.__softnWorkerFailedAt = function (id, message) {
       var worker = appWorkers[id];
-      if (worker) told(worker, 'error', { message: String(message), filename: '', lineno: 0, colno: 0, error: null });
+      if (!worker) return;
+      var fields = { cancelable: true, message: String(message), filename: '', lineno: 0, colno: 0, error: null };
+      // One nobody caught in the Worker, and its Worker object did not take, is the window's to hear.
+      if (!told(worker, 'error', fields).defaultPrevented && /^Uncaught /.test(fields.message) && typeof g.ErrorEvent === 'function') g.dispatchEvent(new g.ErrorEvent('error', fields));
     };
     define('Worker', AppWorker);
   }
@@ -2730,7 +2767,6 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
     if (typeof doc.createTreeWalker !== 'function') docProto9.createTreeWalker = function (root, show, filter) { return new Walker(root, show, filter); };
     if (typeof doc.createNodeIterator !== 'function') docProto9.createNodeIterator = function (root, show, filter) { return new Iterator(root, show, filter); };
 
-    var SVG = 'http://www.w3.org/2000/svg';
     // A document read from text: its tree, and what code asks a document for.
     var documentOf = function (root, kind, parts) {
       var within = function (selector, all) {
@@ -2811,35 +2847,28 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
         if (type !== 'image/svg+xml' && type !== 'application/xml' && type !== 'text/xml' && type !== 'application/xhtml+xml') {
           throw new TypeError("Failed to execute 'parseFromString' on 'DOMParser': The provided value '" + kind + "' is not a valid enum value of type SupportedType.");
         }
-        // Without its declaration and comments ahead of the root, and with an element written as closed (<a/>) closed.
-        text = text.replace(/^\uFEFF?\s*(?:<\?[\s\S]*?\?>\s*|<!DOCTYPE[^>]*>\s*|<!--[\s\S]*?-->\s*)*/i, '');
-        var holder;
-        if (type === 'image/svg+xml') { holder = doc.createElementNS(SVG, 'svg'); holder.innerHTML = text; }
-        else {
-          holder = doc.createElement('template');
-          holder.innerHTML = text.replace(/<([A-Za-z_][\w:.-]*)((?:\s+[^<>]*?)?)\/>/g, '<$1$2></$1>');
-          holder = holder.content;
-        }
-        var root = null;
-        for (var node = holder.firstChild; node; node = node.nextSibling) if (node.nodeType === 1) { root = node; break; }
-        if (!root) {
-          // As a browser answers text that is not a document: a document that says so.
-          root = doc.createElement('parsererror');
-          root.textContent = 'This text is not a document: it has no root element.';
-        } else if (root.parentNode) root.parentNode.removeChild(root);
-        return documentOf(root, type, null);
+        // Read by a reader of its own (guest-web-extras.ts), there for an app whose files name
+        // DOMParser. A script from another site finds it read as HTML is, as near as that comes.
+        var root = g.__softnReadXml ? g.__softnReadXml(text) : loosely(text);
+        var read = documentOf(root, type, null);
+        // Names as they are written, prefix and all.
+        read.getElementsByTagName = function (name) { return named(root, function (el) { return name === '*' || el.tagName === String(name); }); };
+        read.getElementsByTagNameNS = function (ns, name) { return named(root, function (el) { return (ns === '*' || el.namespaceURI === ns) && (name === '*' || el.localName === String(name)); }); };
+        return read;
+      };
+      var named = function (root, wanted) {
+        return (wanted(root) ? [root] : []).concat(Array.prototype.filter.call(root.querySelectorAll('*'), wanted));
+      };
+      var loosely = function (text) {
+        var holder = doc.createElement('div');
+        holder.innerHTML = text.replace(/<([A-Za-z_][\w:.-]*)((?:\s+[^<>]*?)?)\/>/g, '<$1$2></$1>');
+        var root = holder.firstElementChild || doc.createElement('parsererror');
+        root.remove();
+        return root;
       };
       define('DOMParser', Parser);
-    }
-    if (typeof g.XMLSerializer === 'undefined') {
-      var Serializer = function () {};
-      Serializer.prototype.serializeToString = function (node) {
-        if (!node) throw new TypeError("Failed to execute 'serializeToString' on 'XMLSerializer': parameter 1 is not of type 'Node'.");
-        if (node.nodeType === 9) return node.documentElement ? node.documentElement.outerHTML : '';
-        if (node.nodeType === 1) return node.outerHTML;
-        if (node.nodeType === 11) return Array.prototype.map.call(node.childNodes, function (child) { return child.nodeType === 1 ? child.outerHTML : String(child.nodeValue || ''); }).join('');
-        return node.nodeType === 8 ? '<!--' + String(node.nodeValue || '') + '-->' : String(node.nodeValue || '');
-      };
+      var Serializer = function XMLSerializer() {};
+      Serializer.prototype.serializeToString = function (node) { node = node.documentElement || node; return node.outerHTML === undefined ? String(node.nodeValue || '') : node.outerHTML; };
       define('XMLSerializer', Serializer);
     }
   }
@@ -2999,42 +3028,63 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
     try { g.HTMLElement = Upgradable; } catch (e) {}
 
     var nameOf = function (el) { return el && el.nodeType === 1 ? String(el.localName || '').toLowerCase() : ''; };
-    var guard = function (fn) { try { fn(); } catch (e) { g.console.error(e); } };
+    var guard = function (fn) {
+      try { fn(); } catch (e) { if (typeof g.__softnReportError === 'function') g.__softnReportError('event', e, 0); else g.console.error(e); }
+    };
+    // What an element is to be told (that it is on the page, or off it, or that an attribute
+    // changed), in the order it happened to it, and the elements with something to be told: they
+    // are told as the change that caused it ends, before the code that made it goes on.
+    var toTell = new WeakMap();
+    var due = [];
+    var tellLater = function (el, fn) {
+      var list = toTell.get(el);
+      if (!list) toTell.set(el, list = []);
+      list.push(fn);
+      due.push(el);
+    };
+    var tellDue = function () {
+      // A change made by what is told now has a round of its own, over before it returns.
+      while (due.length) {
+        var round = due;
+        due = [];
+        for (var i = 0; i < round.length; i++) {
+          var list = toTell.get(round[i]);
+          while (list.length) guard(list.shift());
+        }
+      }
+    };
     var upgrade = function (el) {
       var definition = definitions[nameOf(el)];
       if (!definition || made.has(el)) return;
       made.add(el);
       upgrading.push(el);
-      try { new definition.ctor(); } catch (e) { g.console.error(e); } finally { upgrading.pop(); }
-      if (typeof el.attributeChangedCallback === 'function' && el.getAttributeNames) {
-        var names = el.getAttributeNames();
-        for (var i = 0; i < names.length; i++) {
-          if (definition.observed.indexOf(names[i]) >= 0) (function (name) { guard(function () { el.attributeChangedCallback(name, null, el.getAttribute(name)); }); })(names[i]);
-        }
-      }
+      var before = el.getAttributeNames ? el.getAttributeNames() : [];
+      guard(function () { try { new definition.ctor(); } finally { upgrading.pop(); } });
+      for (var i = 0; i < before.length; i++) changed(el, before[i], null);
       if (el.isConnected) connect(el);
     };
     var connect = function (el) {
       if (!made.has(el) || joined.has(el)) return;
       joined.add(el);
-      if (typeof el.connectedCallback === 'function') guard(function () { el.connectedCallback(); });
+      tellLater(el, function () { if (typeof el.connectedCallback === 'function') el.connectedCallback(); });
     };
     var disconnect = function (el) {
       if (!joined.has(el)) return;
       joined.delete(el);
-      if (typeof el.disconnectedCallback === 'function') guard(function () { el.disconnectedCallback(); });
+      tellLater(el, function () { if (typeof el.disconnectedCallback === 'function') el.disconnectedCallback(); });
+    };
+    var changed = function (el, name, before) {
+      var definition = definitions[nameOf(el)];
+      if (!definition || !made.has(el) || definition.observed.indexOf(name) < 0) return;
+      var now = el.getAttribute(name);
+      tellLater(el, function () { if (typeof el.attributeChangedCallback === 'function') el.attributeChangedCallback(name, before, now, null); });
     };
     // The shadow root of each element that has one, open or closed: what is in it is
-    // looked through with the element, and watched as the page is.
-    var rootsOf = typeof WeakMap === 'function' ? new WeakMap() : null;
-    var watched = typeof WeakSet === 'function' ? new WeakSet() : null;
-    var observer = null;
-    var WATCH = { childList: true, subtree: true, attributes: true, attributeOldValue: true };
+    // looked through with the element.
+    var rootsOf = new WeakMap();
     var inside = function (el, fn) {
-      var root = rootsOf && rootsOf.get(el);
-      if (!root) return;
-      if (observer && watched && !watched.has(root)) { watched.add(root); observer.observe(root, WATCH); }
-      each(root, fn);
+      var root = rootsOf.get(el);
+      if (root) each(root, fn);
     };
     var each = function (root, fn) {
       if (!root || root.nodeType !== 1 && root.nodeType !== 11 && root.nodeType !== 9) return;
@@ -3050,50 +3100,50 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
       }
     };
     var plainAttach = g.Element && g.Element.prototype.attachShadow;
-    if (typeof plainAttach === 'function' && rootsOf) {
+    if (typeof plainAttach === 'function') {
       g.Element.prototype.attachShadow = function (init) {
         var root = plainAttach.call(this, init);
         rootsOf.set(this, root);
-        if (observer && watched) { watched.add(root); observer.observe(root, WATCH); }
         return root;
       };
     }
+    // What a <template> holds, and a document read from text, are not the page's: nothing in them is made the app's element.
+    var apart = function (node) { return !node.isConnected && (__softnShell.held(node) || nameOf(node.getRootNode()) === 'html'); };
     var watch = function () {
-      if (watching || typeof g.MutationObserver !== 'function') return;
+      if (watching || typeof __softnShell === 'undefined' || typeof __softnShell.heed !== 'function') return;
       watching = true;
-      observer = new g.MutationObserver(function (records) {
-        for (var i = 0; i < records.length; i++) {
-          var record = records[i];
-          if (record.type === 'childList') {
-            for (var a = 0; a < record.addedNodes.length; a++) each(record.addedNodes[a], function (el) { upgrade(el); if (el.isConnected) connect(el); });
-            for (var r = 0; r < record.removedNodes.length; r++) each(record.removedNodes[r], function (el) { if (!el.isConnected) disconnect(el); });
-          } else if (record.type === 'attributes') {
-            changed(record.target, record.attributeName, record.oldValue);
-          }
+      // Each change the document makes, as it is made; the first half of a move waits for the second.
+      __softnShell.heed(function (record, inPart) {
+        var target = record.target;
+        if (record.type === 'attributes') { if (made.has(target)) changed(target, record.attributeName, record.oldValue); }
+        else if (record.type === 'childList') {
+          var gone = record.removedNodes || [];
+          if (gone.length && target.isConnected) for (var r = 0; r < gone.length; r++) each(gone[r], disconnect);
+          var come = record.addedNodes || [];
+          // Off the page, only what was read from markup (innerHTML) can be new to the app's elements.
+          if (come.length && (target.isConnected || (record.removedNodes && !apart(target)))) for (var a = 0; a < come.length; a++) each(come[a], arrive);
         }
+        if (!inPart && due.length) tellDue();
       });
-      observer.observe(doc, WATCH);
-      // An element that is not on the page is not watched: an attribute set on one is told
-      // as it is set (a framework sets a new element's attributes before it places it).
-      var elementProto = g.Element && g.Element.prototype;
-      if (!elementProto) return;
-      ['setAttribute', 'removeAttribute', 'toggleAttribute'].forEach(function (method) {
-        var plainMethod = elementProto[method];
-        if (typeof plainMethod !== 'function') return;
-        elementProto[method] = function (name) {
-          if (!made.has(this) || this.isConnected) return plainMethod.apply(this, arguments);
-          var key = String(name).toLowerCase();
-          var before = this.getAttribute(key);
-          var result = plainMethod.apply(this, arguments);
-          if (this.getAttribute(key) !== before) changed(this, key, before);
-          return result;
-        };
-      });
+      // A copy the code takes is of the app's elements at once; one of what a <template> holds, once it is on the page.
+      var plainClone = g.Node.prototype.cloneNode;
+      g.Node.prototype.cloneNode = function (deep) {
+        var copy = plainClone.call(this, deep);
+        if (!apart(this)) { each(copy, arrive); tellDue(); }
+        return copy;
+      };
+      var docProto = doc.constructor.prototype;
+      var plainImport = docProto.importNode;
+      docProto.importNode = function (node, deep) {
+        var copy = plainImport.call(this, node, deep);
+        each(copy, arrive);
+        tellDue();
+        return copy;
+      };
     };
-    var changed = function (el, name, before) {
-      var definition = definitions[nameOf(el)];
-      if (!definition || !made.has(el) || definition.observed.indexOf(name) < 0 || typeof el.attributeChangedCallback !== 'function') return;
-      guard(function () { el.attributeChangedCallback(name, before, el.getAttribute(name)); });
+    var arrive = function (el) {
+      if (made.has(el)) { if (el.isConnected) connect(el); }
+      else if (definitions[nameOf(el)]) tellLater(el, function () { upgrade(el); });
     };
 
     var registry = {
@@ -3110,7 +3160,8 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
         definitions[key] = { ctor: ctor, observed: observed };
         if (byConstructor) byConstructor.set(ctor, key);
         watch();
-        each(doc, upgrade);
+        each(doc, arrive);
+        tellDue();
         var resolvers = waitingFor[key];
         delete waitingFor[key];
         if (resolvers) for (var i = 0; i < resolvers.length; i++) resolvers[i](ctor);
@@ -3122,7 +3173,7 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
         if (definitions[key]) return Promise.resolve(definitions[key].ctor);
         return new Promise(function (resolve) { (waitingFor[key] || (waitingFor[key] = [])).push(resolve); });
       },
-      upgrade: function (root) { each(root, upgrade); },
+      upgrade: function (root) { each(root, arrive); tellDue(); },
     };
     define('customElements', registry);
 
@@ -3131,7 +3182,7 @@ export const GUEST_WEB_APIS_SOURCE = String.raw`
       try {
         doc.constructor.prototype.createElement = function (name, options) {
           var el = plainCreate.call(this, name, options);
-          if (definitions[String(name).toLowerCase()]) upgrade(el);
+          if (definitions[String(name).toLowerCase()]) { upgrade(el); tellDue(); }
           return el;
         };
       } catch (e) {}

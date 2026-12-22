@@ -43,17 +43,49 @@ export const GUEST_WORKER_SCOPE_SOURCE = String.raw`
     if (!list) return;
     for (var i = 0; i < list.length; i++) if (list[i].fn === listener) { list.splice(i, 1); return; }
   };
-  function tellError(error) {
-    var message = error && error.message ? String(error.message) : String(error);
-    try { g.console.error('[SoftN] In a Worker of the app' + String.fromCharCode(8217) + 's: ' + (error && error.stack ? error.stack : message)); } catch (e) {}
-    if (bridge) { try { bridge.call('worker.error', [message], function () {}); } catch (e) {} }
+  // What nobody caught (in a timer, a listener, the script itself): told to the Worker's own
+  // listeners first, then to its Worker object in the page, unless one of them took it. A promise
+  // that failed is told to its own alone, as in a browser. The console has each, whoever took it.
+  var telling = null;
+  function tellError(error, phase) {
+    // One thrown by what hears errors is not told to it again, or it would be for good.
+    if (telling) { telling.push(error); return; }
+    var named = error !== null && typeof error === 'object' && typeof error.message === 'string';
+    var message = 'Uncaught ' + (named ? (error.name || 'Error') + (error.message ? ': ' + error.message : '') : String(error));
+    var rejected = phase === 'unhandledrejection';
+    var said = function (thrown) {
+      try { g.console.error('[SoftN] In a Worker of the app' + String.fromCharCode(8217) + 's: ' + (thrown && (thrown.stack || thrown.message) || String(thrown))); } catch (e) {}
+    };
+    var toPage = function (text) { if (bridge) { try { bridge.call('worker.error', [text], function () {}); } catch (e) {} } };
+    said(error);
+    telling = [];
+    var taken = false;
+    try {
+      var promise = rejected ? Promise.reject(error) : null;
+      if (promise) promise.then(undefined, function () {});
+      taken = !g.dispatchEvent(rejected
+        ? new g.PromiseRejectionEvent(phase, { cancelable: true, reason: error, promise: promise })
+        : new g.ErrorEvent('error', { cancelable: true, error: error, message: message, filename: g.location ? String(g.location.href) : '' }));
+    } catch (e) { telling.push(e); }
+    var more = telling;
+    telling = null;
+    if (!taken && !rejected) toPage(message);
+    more.forEach(function (thrown) { said(thrown); toPage('Uncaught ' + String(thrown)); });
   }
+  // The timers and the layers under this one tell what they caught by this name.
+  g.__softnReportError = function (phase, error) { tellError(error, phase); };
   g.dispatchEvent = function (event) {
     var type = event && event.type;
     try { if (!event.target) Object.defineProperty(event, 'target', { value: g, configurable: true }); } catch (e) {}
     try { if (!event.currentTarget) Object.defineProperty(event, 'currentTarget', { value: g, configurable: true }); } catch (e) {}
     var handler = g['on' + type];
-    if (typeof handler === 'function') { try { handler.call(g, event); } catch (e) { tellError(e); } }
+    if (typeof handler === 'function') {
+      try {
+        // onerror is given what went wrong, and says true to take it.
+        if (type !== 'error') handler.call(g, event);
+        else if (handler.call(g, event.message, event.filename, event.lineno, event.colno, event.error) === true) event.preventDefault();
+      } catch (e) { tellError(e); }
+    }
     var list = (listeners[type] || []).slice();
     for (var i = 0; i < list.length; i++) {
       var entry = list[i];
@@ -99,11 +131,10 @@ export const GUEST_WORKER_SCOPE_SOURCE = String.raw`
       var answer = null;
       try { answer = bridge ? bridge.callSync('vfs.fetch', full, g.location ? g.location.pathname : '/index.html') : null; } catch (e) { answer = null; }
       if (!answer || !answer.ok || typeof answer.body !== 'string') throw failure("Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '" + full + "' failed to load.", 'NetworkError');
-      var text = answer.body;
-      var size = 0;
-      for (var k = 0; k < text.length && size <= 60000; k++) { var c = text.charCodeAt(k); size += c < 0x80 ? 1 : c < 0x800 ? 2 : 3; }
-      if (size > 60000) throw failure("Failed to execute 'importScripts': '" + full + "' is more than an app compiles at once while it runs (64 KB); name it as text in the Worker's script (importScripts('" + address + "')) to have it compiled with it.", 'NetworkError');
-      (0, eval)(text);
+      // As a script the page adds: what it declares at its top is the scope's, its import() asks the app's modules.
+      var ready = bridge.callSync('script.prepare', answer.body, full);
+      if (!ready || typeof ready.code !== 'string') throw failure("Failed to execute 'importScripts': '" + full + "' is more than an app compiles at once while it runs (64 KB); name it as text in the Worker's script (importScripts('" + address + "')) to have it compiled with it.", 'NetworkError');
+      (0, eval)(ready.code);
     }
   };
 
@@ -133,6 +164,6 @@ export const GUEST_WORKER_SCOPE_SOURCE = String.raw`
     try { Object.defineProperty(event, 'ports', { value: [], configurable: true }); } catch (e) {}
     return event;
   }
-  g.__softnWorkerFailed = tellError;
+  g.__softnWorkerFailed = function (error) { tellError(error); };
 })();
 `;

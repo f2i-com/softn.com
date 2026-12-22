@@ -15,6 +15,7 @@
 import { shellPrelude } from '../../core/src/document-shell/shell-source';
 import { bytesToBase64, mimeTypeFor, piecesSize, piecesToBytes, readRunnableModule, resolveVfsPath, VIRTUAL_ORIGIN } from './archive';
 import { matchBackendTarget, type BackendRoutingConfig, type ParsedBackendTarget } from './backend-transport';
+import { CanvasAsk } from './canvas-ask';
 import { encodePng, replayCanvasCommands } from './canvas-replay';
 import { canvasSide } from './host-policy';
 import {
@@ -36,6 +37,8 @@ import { GUEST_EXTENSIONS_SOURCE } from './guest-canvas-and-ext';
 import { GUEST_BUNDLE_MODULES_SOURCE } from './guest-bundle';
 import { GUEST_BROWSER_GLOBALS_SOURCE } from './guest-browser-globals';
 import { GUEST_WEB_APIS_SOURCE } from './guest-web-apis';
+import { webExtrasNamed, type WebExtra } from './web-extras-names';
+import type { StyleReader } from './style-reader';
 import { BundleBuilderService } from './bundle-service';
 import { inspectBundle, validateBundleBytes } from '@softn/bundle-format';
 import { blobWithin, bytesWithin, textWithin } from './capped-body';
@@ -50,6 +53,7 @@ import type {
   ContainerPermissions,
   ExtractedScript,
   HostToWorkerMsg,
+  PageStyle,
   ShellOp,
   WorkerToHostMsg,
 } from './types';
@@ -252,7 +256,7 @@ function releaseEngine(engine: ZippEngineInstance | null): void {
 /** The numbers the runtime answers an app Worker's calls by, apart from any call of the app's own. */
 const WORKER_CALL_BASE = 2 ** 40;
 /** What an app Worker asks of the runtime at once: its files read, a module's address, bytes made. */
-const WORKER_SYNC_KINDS = new Set(['esm.resolve', 'vfs.fetch', 'bytes.decode']);
+const WORKER_SYNC_KINDS = new Set(['esm.resolve', 'vfs.fetch', 'bytes.decode', 'script.prepare']);
 /** What it asks to be answered later, answered as the app's own is (its network, its keys). */
 const WORKER_ROUTED_KINDS = new Set(['stream.open', 'stream.body', 'stream.next', 'stream.close', 'net.fetch', 'bundle.read', 'subtle', 'subtle.drop', 'ws.open', 'ws.next', 'ws.send', 'ws.close', 'esm.load', 'esm.forget']);
 /** Of those, the ones answered never: their numbers are let go of at once. */
@@ -279,7 +283,7 @@ const BUILTIN_MODULES = [
   'softn:notifications',
 ];
 
-const ALLOWED_AUDIO_OPS = new Set(['play', 'stop', 'stopAll', 'setVolume', 'setGain', 'whenEnded']);
+const ALLOWED_AUDIO_OPS = new Set(['play', 'pause', 'resume', 'stop', 'stopAll', 'setVolume', 'setGain', 'whenEnded']);
 const MAX_AUDIO_STREAM_PAYLOAD_CHARS = 3 * 1024 * 1024;
 const MAX_PENDING_HOST_REQS = 256;
 
@@ -583,6 +587,8 @@ const WARNINGS_MARKED = `(function () { var c = globalThis.console; if (!c || ty
 
 const LS_SYNC_OPS = ['ls.getItem', 'ls.setItem', 'ls.removeItem', 'ls.clear'];
 const APP_SYNC_OPS = ['app.esm.resolve', 'app.vfs.fetch', 'app.xdb.watch', 'app.idb.keys', 'app.idb.read', 'app.idb.write', 'app.idb.remove', 'app.canvas.image', 'app.canvas.dataurl', 'app.canvas.pixels', 'app.webgl', 'app.three', 'app.session', 'app.bytes.decode', 'app.idb.begin', 'app.idb.end', 'app.script.prepare', 'app.scripts.placed'];
+/** How long the app's start waits for the page to tell of its stylesheets: it answers at once, or there is no page. */
+const PAGE_STYLE_WAIT_MS = 3000;
 const SCRIPT_ERROR_MARK = '\u0000softn:err:';
 
 interface DbRecord {
@@ -605,6 +611,7 @@ export class ContainerWorkerSession {
   private webglHost: WebGLWorkerHost | null = null;
   private threeHost: ThreeWorkerHost | null = null;
   private guestThreeNativeSource: string | null = null;
+  private guestThreeLayouts = '';
   private instrumentBundledThreeFn: ((code: string) => { code: string; patched: boolean }) | null = null;
   private transformJsxFn: ((code: string) => string) | null = null;
   private guestIndexedDbSource: string | null = null;
@@ -693,6 +700,7 @@ export class ContainerWorkerSession {
     if (!this.guestThreeNativeSource || !this.instrumentBundledThreeFn) {
       const mod = await import('./guest-three-native');
       this.guestThreeNativeSource = mod.GUEST_THREE_NATIVE_SOURCE;
+      this.guestThreeLayouts = mod.GUEST_THREE_LAYOUTS;
       this.instrumentBundledThreeFn = mod.instrumentBundledThree;
     }
   }
@@ -713,6 +721,52 @@ export class ContainerWorkerSession {
     return this.guestIndexedDbSource;
   }
 
+  /** The parts of a browser the app's files name (web-extras-names.ts): the page's, or with a Worker's own code, that Worker's. */
+  private async webExtras(names: readonly WebExtra[], forWorker = false): Promise<string> {
+    if (names.length === 0) return '';
+    try {
+      return (await import('./guest-web-extras')).webExtrasSource(names, forWorker);
+    } catch {
+      // A name in an app's files is no proof that it is used, and most of an app runs without what these add.
+      this.warnOnce('web-extras', `A part of the runtime could not be fetched: ${names.join(', ')}. What the app does with them will fail.`);
+      return '';
+    }
+  }
+
+  /**
+   * What the app's getComputedStyle is read from (style-reader.ts): the page is asked for its
+   * own stylesheets and what they go by, and the app's scripts wait for the answer.
+   */
+  private async readStyles(scripts: readonly ExtractedScript[]): Promise<void> {
+    const told = new Promise<void>((resolve) => { this.pageStyleTold = resolve; });
+    this.postToHost({ type: 'page-style-wanted' });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const [{ StyleReader }] = await Promise.all([
+        import('./guest-web-extras'),
+        Promise.race([told, new Promise<void>((resolve) => { timer = setTimeout(resolve, PAGE_STYLE_WAIT_MS); })]),
+      ]);
+      const entry = this.pageStyle?.entry ?? 'index.html';
+      this.styles = new StyleReader({
+        file: (address, from) => {
+          const path = resolveVfsPath(address, from);
+          if (path !== null && typeof this.textFiles[path] === 'string') return { path, text: this.textFiles[path] };
+          return path === null && /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(address.trim()) ? null : undefined;
+        },
+        address: (target, from) => {
+          try { return new URL(target, `${VIRTUAL_ORIGIN}/${from.replace(/^\/+/, '')}`).href; } catch { return null; }
+        },
+      }, entry, new Set(scripts.filter((script) => script.defer).map((script) => script.id)));
+      if (this.pageStyle) this.styles.page(this.pageStyle);
+    } catch {
+      // Without them getComputedStyle is not there (webExtras says so).
+    } finally {
+      clearTimeout(timer);
+      this.pageStyleTold = null;
+      this.pageStyle = null;
+    }
+  }
+
   private async ensureWorkerScopeSource(): Promise<string> {
     if (!this.guestWorkerScopeSource) {
       const { GUEST_WORKER_SCOPE_SOURCE } = await import('./guest-worker-scope');
@@ -729,6 +783,12 @@ export class ContainerWorkerSession {
     return this.builtinVendorModules;
   }
 
+  /** The parts of a browser the app's own files name, for the program of a Worker it starts. */
+  private extrasNamed: WebExtra[] = [];
+  /** The app's stylesheets, for an app that reads its elements' computed style; what the page told of them before it was there; who waits for that. */
+  private styles: StyleReader | null = null;
+  private pageStyle: PageStyle | null = null;
+  private pageStyleTold: (() => void) | null = null;
   private engine: ZippEngineInstance | null = null;
   private textFiles: Record<string, string> = {};
   private binaryFiles: Record<string, Uint8Array> = {};
@@ -760,6 +820,8 @@ export class ContainerWorkerSession {
    */
   private mirrorCanvases = false;
   private namesReadBack = false;
+  /** Answers what a canvas is asked at once and needs no copy for: a text's width, a point in a path. */
+  private readonly canvasAsk = new CanvasAsk();
   /** The copies, the pictures and the blobs, each the least lately used first. */
   private readonly mirrors = new Map<number, MirrorCanvas>();
   private mirrorPixels = 0;
@@ -927,6 +989,11 @@ export class ContainerWorkerSession {
       case 'raf':
         this.handleRaf(msg.timestamp);
         break;
+      case 'page-style':
+        if (this.styles) this.styles.page(msg);
+        else this.pageStyle = { ...this.pageStyle, ...msg };
+        this.pageStyleTold?.();
+        break;
       case 'permissions-updated': {
         const hadNet = this.grantedCapabilities.has('net');
         this.grantedCapabilities = new Set(msg.grantedCapabilities);
@@ -1071,6 +1138,7 @@ export class ContainerWorkerSession {
     // A canvas of the Worker's own beside each of the app's, where the app's code reads one back at once.
     this.namesReadBack = Object.values(this.textFiles).some((text) => /toDataURL|getImageData/.test(text));
     this.mirrorCanvases = typeof OffscreenCanvas === 'function' && this.namesReadBack;
+    if (this.namesReadBack || Object.values(this.textFiles).some((text) => text.includes('measureText'))) this.canvasAsk.loadFonts(this.textFiles, this.binaryFiles);
 
     // What its IndexedDB databases were kept as.
     for (const [name, text] of Object.entries(msg.initialIdb ?? {})) {
@@ -1175,11 +1243,16 @@ export class ContainerWorkerSession {
       if (this.agentMode !== 'headless' && needsBundledThree) preloadOptional.push(this.ensureThreeNative(), this.ensureThreeHost());
       if (this.agentMode !== 'headless' && needsWebgl) preloadOptional.push(this.ensureWebGLHost(), this.ensureWebGLGuestSource());
       if (needsIndexedDb) preloadOptional.push(this.ensureIndexedDbSource());
+      this.extrasNamed = webExtrasNamed(appTexts);
+      const extras = this.webExtras(this.extrasNamed);
+      preloadOptional.push(extras);
+      if (this.extrasNamed.includes('styles')) preloadOptional.push(this.readStyles(msg.scripts));
       if (needsLegacyV1) preloadOptional.push(this.ensureLegacyV1Source());
       if (needsReactVendor) preloadOptional.push(this.ensureReactVendorSource());
       if (preloadOptional.length > 0) await Promise.all(preloadOptional);
       if (this.disposed) return;
       const indexedDbSource = needsIndexedDb ? await this.ensureIndexedDbSource() : '';
+      const extrasSource = await extras;
       const legacyV1Source = needsLegacyV1 ? await this.ensureLegacyV1Source() : '';
 
       // Pre-link all reachable VFS & inline-supplied vendor ES modules
@@ -1232,6 +1305,7 @@ export class ContainerWorkerSession {
       const programBytes =
         fixedProgramBytes() +
         (indexedDbSource ? utf8Length(indexedDbSource) : 0) +
+        utf8Length(extrasSource) +
         (legacyV1Source ? utf8Length(legacyV1Source) : 0) +
         (this.guestWebglSource ? utf8Length(this.guestWebglSource) : 0) +
         (this.guestReactVendorSource ? utf8Length(this.guestReactVendorSource) : 0) +
@@ -1445,7 +1519,9 @@ export class ContainerWorkerSession {
             : block;
         });
         const parts = [
-        ESM_REGISTRY_PREAMBLE,
+        // The engine keeps a bounded number of object layouts, and loading three.js takes them all: those its
+        // objects and a game's have are made first, or each is read at three to four times the cost.
+        (this.externalThreeLoaded ? this.guestThreeLayouts : '') + ESM_REGISTRY_PREAMBLE,
         // Whether a canvas is read back at once, and if not, why not (what the app is told).
         `globalThis.__softnCanvasMirror = ${this.mirrorCanvases ? 'true' : JSON.stringify(this.namesReadBack ? 'this browser has no OffscreenCanvas for the app’s Worker' : 'the app’s code was not seen to name toDataURL or getImageData')};`,
         // Whether the app's crypto.subtle is there: the Worker's own does its work.
@@ -1460,6 +1536,8 @@ export class ContainerWorkerSession {
         GUEST_BROWSER_GLOBALS_SOURCE,
         // Blob, XMLHttpRequest, WebSocket, images, customElements: over what the three above set up.
         GUEST_WEB_APIS_SOURCE,
+        // What few apps call, for one whose files name it: a table's rows, streams, XML, the styles its sheets give.
+        ...(extrasSource ? [extrasSource] : []),
         // IndexedDB, loaded dynamically ONLY when the app references IndexedDB APIs.
         ...(indexedDbSource ? [indexedDbSource] : []),
         // Legacy SoftN v1 component & VDOM runtime, loaded ONLY for compiled .ui bundles.
@@ -1494,7 +1572,8 @@ export class ContainerWorkerSession {
         `function __softnContainerWorkerMessage(id, packed) { if (typeof globalThis.__softnWorkerFromWorker === 'function') globalThis.__softnWorkerFromWorker(id, packed); }`,
         `function __softnContainerWorkerError(id, message) { if (typeof globalThis.__softnWorkerFailedAt === 'function') globalThis.__softnWorkerFailedAt(id, message); }`,
         `function __softnContainerDbChanged(names) { return globalThis.__softnDbChanged(names); }`,
-        `function __softnReportError(phase, err, scriptId) { var msg = err && err.message ? String(err.message) : String(err); var st = err && err.stack ? String(err.stack) : ''; console.error(${JSON.stringify(SCRIPT_ERROR_MARK)} + JSON.stringify({ phase: phase || 'runtime', scriptId: scriptId || 0, message: msg, stack: st })); }`,
+        // Told to the app first (window.onerror, 'unhandledrejection'), then to the host, whatever the app made of it.
+        `function __softnReportError(phase, err, scriptId) { if (typeof globalThis.__softnTellError === 'function') globalThis.__softnTellError(phase, err); var msg = err && err.message ? String(err.message) : String(err); var st = err && err.stack ? String(err.stack) : ''; console.error(${JSON.stringify(SCRIPT_ERROR_MARK)} + JSON.stringify({ phase: phase || 'runtime', scriptId: scriptId || 0, message: msg, stack: st })); }`,
         `globalThis.__softnReportError = __softnReportError;`,
         `function __softnScriptFailed(err, scriptId) { __softnReportError('script-startup', err, scriptId); }`,
         // A warning and an error are one stream to the engine. A warning is written with a
@@ -4442,6 +4521,8 @@ export class ContainerWorkerSession {
           // localStorage has no key() or length, which the app's side makes from these. (Asked
           // here: the engine takes no more kinds of synchronous call than the app has now.)
           if (sub === 'lskeys') return [...this.localStore.keys()];
+          if (sub === '2d') return this.canvasAsk.answer(String(args[1] ?? ''), String(args[2] ?? ''), String(args[3] ?? ''));
+          if (sub === 'styles') return this.styles ? this.styles.take(String(args[1] ?? ''), JSON.parse(String(args[2] ?? '[]')) as unknown[]) : null;
           if (sub === 'route') {
             const urlPath = String(args[1] ?? '');
             if (isSafeVirtualRoute(urlPath) && urlPath.length <= MAX_SESSION_URL_LENGTH) {
@@ -4769,6 +4850,7 @@ export class ContainerWorkerSession {
     const workerScopeSource = await this.ensureWorkerScopeSource();
     // Guest Workers rely on g.__softnClone (defined in guest-indexeddb.ts) for structured-clone postMessage.
     const workerIdbSource = await this.ensureIndexedDbSource();
+    const workerExtras = await this.webExtras([...new Set([...this.extrasNamed, ...webExtrasNamed([code])])], true);
     const workerNeedsReactInit = USES_REACT_VENDOR_RE.test(code);
     const parts: string[] = [
       `globalThis.__softnWorkerSpec = ${JSON.stringify({ name, href })};`,
@@ -4780,6 +4862,7 @@ export class ContainerWorkerSession {
       ...(workerNeedsReactInit ? [await this.ensureReactVendorSource()] : []),
       GUEST_BROWSER_GLOBALS_SOURCE,
       GUEST_WEB_APIS_SOURCE,
+      ...(workerExtras ? [workerExtras] : []),
       ...(workerIdbSource ? [workerIdbSource] : []),
       workerScopeSource,
       WARNINGS_MARKED,

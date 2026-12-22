@@ -223,6 +223,38 @@ describe('a short classic script', () => {
     handle.dispose();
   });
 
+  it('takes a const or a let of a pattern at its top, inline, from a file, and added while the page runs', async () => {
+    // The engine stops a script handed to eval at such a declaration ("cannot access a lexical
+    // binding before initialization"): `const { createApp } = Vue` ran nothing after it.
+    const { handle, said, text } = await open({
+      'file.js': "const { a: { b: [deep = 'deep'] }, ...rest } = { a: { b: [] }, r: 1 };\nlet fromFile = deep + rest.r; // the end",
+      'later.js': "'use strict';\nlet [one, , three] = [1, 2, 3], after = 'after';\nfunction sum() { return one + three + ':' + (this === undefined); }\nwindow.added = sum() + after;",
+      'index.html': `<!doctype html><html><body><p id="out">waiting</p>
+        <script>var Kit = { createApp: function (n) { return 'app ' + n; }, ref: 1 };</script>
+        <script>const { createApp, ref: held } = Kit; var note = 'var'; function named() { return createApp(held); }
+          var own = this === window;</script>
+        <script src="file.js"></script>
+        <script>
+          let plain = 1,
+            { x } = { x: 'x' }
+          held2 = 0;
+          for (const [k, v] of Object.entries({ k: 'v' })) x += k + v;
+          var text = document.createElement('script');
+          text.text = "const [q] = ['q']; let { w } = { w: 'w' }; window.inText = q + w;";
+          document.head.appendChild(text);
+          var file = document.createElement('script');
+          file.src = 'later.js';
+          file.onload = function () {
+            document.getElementById('out').textContent = [createApp(1), held, window.note, named(), own, fromFile, deep, x, plain, inText, q, added, after].join('|');
+          };
+          document.head.appendChild(file);
+        </script></body></html>`,
+    });
+    await expect.poll(() => text('#out'), { timeout: 10_000 }).toBe('app 1|1|var|app 1|true|deep1|deep|xkv|1|qw|q|4:trueafter|after');
+    expect(said.filter((line) => line.startsWith('failed') || line.startsWith('error'))).toEqual([]);
+    handle.dispose();
+  });
+
   it('in TypeScript declares at its top what the scripts after it can name, its enums and abstract classes too', async () => {
     // Written into a function of the app's program (TypeScript is compiled with it), all it
     // declared was the function's own: the next script found nothing defined.
@@ -324,5 +356,9 @@ describe('a short classic script', () => {
     expect(scriptForEval('"use strict"; let t;').startsWith('"use strict"; __softnGlobals({ "t":')).toBe(true);
     // What it cannot read for certain is left as it is.
     expect(scriptForEval('let x = 1; }')).toBe('let x = 1; }');
+    // A let or a const of a pattern at its top makes it a function; one inside, a var's, or an
+    // array or an object it is given, does not.
+    for (const code of ['const { a } = o;', 'let [a] = o', 'let a = 1, { b } = o;', 'const a = 1,\n  [b] = o']) expect(scriptForEval(code)).toMatch(/^\(function \(\) \{.*\n\}\)\.call\(globalThis\);$/s);
+    for (const code of ['var { a } = o;', 'let a = [1, 2], type = { b: 1 };', '{ const { a } = o; }', 'for (const [a] of o) {}', '(function () { let [a] = o; })();']) expect(scriptForEval(code).endsWith(code)).toBe(true);
   });
 });

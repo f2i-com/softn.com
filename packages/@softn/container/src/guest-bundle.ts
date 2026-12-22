@@ -14,8 +14,10 @@ export const GUEST_BUNDLE_MODULES_SOURCE = String.raw`
 
   var CHUNK_BYTES = 2 * 1024 * 1024; // 2 MiB raw (~2.67 MiB base64) — safely under ZIPP's 16 MiB bridge cap
 
+  var to64 = Uint8Array.prototype.toBase64;
   function b64FromBytes(bytes) {
     var u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (to64) return to64.call(u8);
     var out = '';
     for (var i = 0; i < u8.length; i += 0x8000) {
       out += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));

@@ -509,6 +509,54 @@ export interface PlacedScript {
   r: number | null;
 }
 
+/**
+ * One stylesheet of the page's own markup, for the app's side to read (style-reader.ts): the
+ * page's document has them, the app's does not.
+ */
+export interface PageSheet {
+  /** The text of a `<style>`. */
+  x?: string;
+  /** The file of a `<link>`, by its path among the app's. */
+  f?: string;
+  /** The address of a `<link>`, as it is written. */
+  h?: string;
+  m?: string;
+  /** Not to be read here: another site's (`away`), or one the page may leave out (`other`). */
+  k?: 'away' | 'other';
+  /** In the body. */
+  b?: true;
+  /** The id of the first `ExtractedScript` after it. */
+  s: number;
+}
+
+/** What the page knows of itself that a stylesheet goes by, for the app's side (page-facts.ts). */
+export interface PageFacts {
+  /** The browser's window, which the page's own `@media` is asked of, and the app's box, which is the app's window. */
+  window: [number, number];
+  box: [number, number];
+  ratio: number;
+  /** Each media feature with the values that hold. */
+  media: Record<string, string>;
+  /** The font size `rem` is of, in px: the site's page's. */
+  rem: number;
+  /** What the app's page inherits from the site's, by the property. */
+  base: Record<string, string>;
+  /** The element the pointer is over, by its id in the app's document; 0 for none. */
+  over: number;
+  /** Whether a button, a finger or a key is held down in the app. */
+  down: boolean;
+}
+
+/** What the page tells of its style: all of it when it is asked, and then the facts as they change. */
+export interface PageStyle {
+  /** The page's own file, by which its addresses go. */
+  entry?: string;
+  sheets?: PageSheet[];
+  /** The elements, by their id, that a sheet or a `<noscript>` was taken out from under. */
+  gaps?: number[];
+  facts?: PageFacts;
+}
+
 /** Seed node passed to the Worker's guest DOM on startup. */
 export interface SeedNode {
   /** Assigned integer node ID (0 = html, 1 = body, >=2 = content). */
@@ -551,7 +599,9 @@ export interface ShellSeed {
 /** Compact 2D `<canvas>` command tuple replayed on the host `<canvas>`. */
 export type Canvas2DCmd =
   | ['prop', string, string | number]
-  | ['grad', 'fillStyle' | 'strokeStyle', 'linear' | 'radial', number[], Array<[number, string]>]
+  | ['grad', 'fillStyle' | 'strokeStyle', 'linear' | 'radial' | 'conic', number[], Array<[number, string]>]
+  /** A picture painted over and over: its name as drawImage's, how it repeats, and where it is moved to. */
+  | ['grad', 'fillStyle' | 'strokeStyle', 'pattern', [string, string, number[]?], []]
   | ['clearRect', number, number, number, number]
   | ['fillRect', number, number, number, number]
   | ['strokeRect', number, number, number, number]
@@ -560,6 +610,7 @@ export type Canvas2DCmd =
   | ['moveTo', number, number]
   | ['lineTo', number, number]
   | ['arc', number, number, number, number, number, boolean?]
+  | ['arcTo', number, number, number, number, number]
   | ['ellipse', number, number, number, number, number, number, number, boolean?]
   | ['rect', number, number, number, number]
   | ['roundRect', number, number, number, number, number | number[]]
@@ -631,7 +682,9 @@ export type ShellOp =
   | ['k2dreset', number, number, number, 'mirrored'?]
   /** A canvas the app can no longer reach: what the page and the Worker keep for it is let go of. */
   | ['k2dgone', number]
-  | ['3d', number, ThreeSceneOp[]];
+  | ['3d', number, ThreeSceneOp[]]
+  /** The mouse asked for or let go of, the gamepads asked for, a rumble: what is asked, and with what (page-input.ts). */
+  | ['input', string, ...unknown[]];
 
 /** A file an app asks to save. */
 export interface SaveRequest {
@@ -792,6 +845,23 @@ export interface SoftNContainerOptions {
    * origin of the host's. An app that declares no `net` has none either way.
    */
   frames?: 'allow' | 'deny';
+  /**
+   * Whether the app's own sign-in fields may be filled with a login the browser has saved for
+   * the embedding site. `'deny'` (the default): the app is drawn in the site's origin, so a
+   * password manager cannot tell its password field from the site's, and any app would be
+   * given whatever login is saved there. Each password field is marked `new-password`, and
+   * `username`, `current-password` and `webauthn` are taken out of `autocomplete`.
+   * `'allow'`: for a page that serves one app on a domain of its own, where the logins saved
+   * for the site are that app's. An app nested in it is never given one.
+   */
+  savedLogins?: 'allow' | 'deny';
+  /**
+   * The app is the whole page: a runtime's tab, a page that shows one app, a window of its own.
+   * A key pressed with nothing in focus is then the app's, and a gamepad reaches it, before
+   * the person has clicked in it. Left out, as on a page the app is a part of, both wait for
+   * a click or a touch in the app, or for Tab into it.
+   */
+  wholePage?: boolean;
   /**
    * Whether the app may nest apps of its own (`<softn-app src="widgets/clock.softn">`, an
    * archive among its own files). `'allow'` (the default): each runs in a Worker and a VM of
@@ -985,6 +1055,8 @@ export type HostToWorkerMsg =
       type: 'permissions-updated';
       grantedCapabilities: Capability[];
     }
+  /** The answer to `page-style-wanted`, and then what changed of the facts. */
+  | ({ type: 'page-style' } & PageStyle)
   | {
       type: 'host-reply';
       requestId: number;
@@ -1014,6 +1086,8 @@ export type HostToWorkerMsg =
 /** Messages posted from Worker (`container-worker.js`) to Host (`<softn-app>`). */
 export type WorkerToHostMsg =
   | { type: 'agent-report'; json: string }
+  /** The app reads its elements' computed style: it is to be told the page's own stylesheets, and what they go by. */
+  | { type: 'page-style-wanted' }
   | { type: 'ready' }
   | { type: 'ops'; ops: ShellOp[]; turnId?: number; eventBits?: number; wantsRaf?: boolean; rafReply?: boolean }
   /** Zero-copy GPU WebGL/WebGL2 frame rendered on an OffscreenCanvas in the container Worker. */

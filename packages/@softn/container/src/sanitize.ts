@@ -14,12 +14,13 @@
 
 import { ContainerArchive, addressOfName, readRunnableModule, RUNTIME_BLOB_URL, VIRTUAL_ORIGIN } from './archive';
 import { closeOpenCss, collectFontFaceFamilies, extractFontFaces, namespaceContainerFonts, rewriteCss, transformContainerCss } from './css-policy';
-import { MATH_NS, ROOT_ATTRIBUTE, SVG_NS, createHostElement, flashEmbedSource, hostAttributeValue, hostElementName, isExternalHref, isLinkElement, type EmbedAllowance, type FontScopeContext } from './host-policy';
+import { MATH_NS, ROOT_ATTRIBUTE, SVG_NS, createHostElement, flashEmbedSource, hostAttributeValue, hostElementName, isExternalHref, isLinkElement, withholdSavedLogins, type EmbedAllowance, type FontScopeContext } from './host-policy';
 import { findInlineScriptStartLines } from './source-map';
 import { SOFTN_UI_CSS } from './ui-css';
 import type {
   ContainerPermissions,
   ExtractedScript,
+  PageSheet,
   PlacedScript,
   SeedNode,
   ShellSeed,
@@ -872,6 +873,9 @@ export interface PreparedDocument {
   /** Every `<script>` of the page, for the app's document (each where it was). */
   placed: PlacedScript[];
   styles: string[];
+  /** The stylesheets of the page's markup, for the app's getComputedStyle, and the elements they were taken out from under. */
+  sheets: PageSheet[];
+  gaps: number[];
   usesSoftnUiCss: boolean;
   /** Sanitized per-page SEO metadata extracted from `<head>` and `<html>`. */
   meta: {
@@ -896,7 +900,9 @@ export function prepareHtmlDocument(
   netGranted: boolean,
   fontScope?: FontScopeContext,
   /** What of another document the page may hold (a frame, an app of its own): nothing, unless the mount says. */
-  embeds?: EmbedAllowance
+  embeds?: EmbedAllowance,
+  /** Whether the app's fields may be filled with the logins saved for the site: not, unless the mount says. */
+  savedLogins = false
 ): PreparedDocument {
   const parser = new DOMParser();
   const parsed = parser.parseFromString(htmlSource, 'text/html');
@@ -904,7 +910,12 @@ export function prepareHtmlDocument(
   // that runs scripts. DOMParser reads with scripting off and builds what a `<noscript>` holds:
   // its scripts were run and its stylesheets applied, and every later inline script was given
   // the start line of the one before (findInlineScriptStartLines passes a `<noscript>` over).
-  for (const el of Array.from(parsed.querySelectorAll('noscript'))) el.remove();
+  /** What something was taken out from under that the page of a browser has there: `:first-child` counts it. */
+  const gapsUnder = new Set<Element>();
+  for (const el of Array.from(parsed.querySelectorAll('noscript'))) {
+    if (el.parentElement) gapsUnder.add(el.parentElement);
+    el.remove();
+  }
 
   // Extract safe per-page SEO metadata before removing <head> elements.
   const pageMeta: PreparedDocument['meta'] = {};
@@ -933,6 +944,22 @@ export function prepareHtmlDocument(
   }
 
   const styles: string[] = [];
+  const sheets: PageSheet[] = [];
+  /** The first set of sheets by a `title`, which a browser applies, and none of another title. */
+  let titled: string | null = null;
+  const sheetOf = (el: Element, own: Partial<PageSheet>): void => {
+    const title = el.getAttribute('title') ?? '';
+    if (title && titled === null) titled = title;
+    const media = stylesheetMedia(el);
+    if (el.parentElement) gapsUnder.add(el.parentElement);
+    sheets.push({
+      ...own,
+      ...(media ? { m: media } : {}),
+      ...(title && title !== titled ? { k: 'other' as const } : {}),
+      ...(el.closest('head') ? {} : { b: true as const }),
+      s: scriptSeq,
+    });
+  };
   const scripts: ExtractedScript[] = [];
   const scriptStartLines = findInlineScriptStartLines(htmlSource);
   let scriptTagIndex = 0;
@@ -955,12 +982,17 @@ export function prepareHtmlDocument(
       const rel = (el.getAttribute('rel') ?? '').toLowerCase().split(/[\t\n\f\r ]+/);
       const href = (el.getAttribute('href') ?? '').trim();
       afterRemoved.set(el, el.nextSibling);
-      if (rel.includes('stylesheet') && !rel.includes('alternate') && href) {
+      // Nor is one that is switched off (`disabled`), until it is switched on.
+      if (rel.includes('stylesheet') && !rel.includes('alternate') && href && !el.hasAttribute('disabled')) {
         if (href === 'softn:ui.css' || href === '/runtime/ui.css') {
           usesSoftnUiCss = true;
           styles.push(SOFTN_UI_CSS);
+          // Its `:host` is the page's box, and its viewport the app's body.
+          sheetOf(el, { h: href, x: SOFTN_UI_CSS.replace(/:host\s*,\s*/g, '').replace(/\[data-softn-viewport\]/g, 'body') });
         } else {
           const cssPath = archive.resolveFrontendExistingPath(href, entryPath);
+          const file = cssPath ? { f: archive.toFrontendVfsPath(cssPath) } : /^(?:[a-z][\w+.-]*:|\/\/)/i.test(href) ? { k: 'away' as const } : { x: '' };
+          sheetOf(el, { h: href, ...file });
           if (cssPath) {
             const cacheKey = `${cssPath}|${netGranted ? '1' : '0'}`;
             const cachedCss = archive.getCachedCss(cacheKey);
@@ -984,7 +1016,9 @@ export function prepareHtmlDocument(
     if (tag === 'style') {
       afterRemoved.set(el, el.nextSibling);
       const rawCss = el.textContent ?? '';
-      if (rawCss.trim()) {
+      // A `<style>` of a type that is not CSS (less, a template) is text to a browser.
+      if (rawCss.trim() && /^(?:|text\/css)$/i.test((el.getAttribute('type') ?? '').trim())) {
+        sheetOf(el, { x: rawCss });
         styles.push(forMedia(sanitizeContainerCss(rawCss, entryPath, archive, permissions, netGranted), stylesheetMedia(el)));
       }
       el.remove();
@@ -1028,7 +1062,7 @@ export function prepareHtmlDocument(
               ? classified.language === 'typescript'
                 ? 'tsx'
                 : 'jsx'
-              : classified.language === 'typescript'
+              : classified.language === 'typescript' || (classified.kind === 'module' && /^(?:ts|typescript)$/i.test(el.getAttribute('lang') ?? ''))
                 ? 'ts'
                 : classified.language === 'python'
                   ? 'py'
@@ -1250,7 +1284,7 @@ export function prepareHtmlDocument(
     const seedAttrs: Record<string, string> = {};
     const hostAttrs: Record<string, string> = {};
     const inlineHandlers: Record<string, string> = {};
-    const context = { entryPath, archive, permissions, netGranted, ns, fontScope };
+    const context = { entryPath, archive, permissions, netGranted, ns, fontScope, savedLogins };
 
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name;
@@ -1458,6 +1492,7 @@ export function prepareHtmlDocument(
           if (h && !el.style.height) el.style.height = /^\d+$/.test(h) ? `${h}px` : h;
         }
       }
+      if (!savedLogins && el instanceof HTMLInputElement && el.type === 'password') withholdSavedLogins(el);
       // A media element the parser makes is muted by its `muted`; one made by script and given
       // the attribute is not (the attribute is only its default), and a browser plays no
       // unmuted video of itself: `<video autoplay muted loop>` stood still.
@@ -1483,6 +1518,8 @@ export function prepareHtmlDocument(
     scripts,
     placed,
     styles,
+    sheets,
+    gaps: [...gapsUnder].filter((el) => el !== parsed.head).map((el) => (el === parsed.body ? 1 : seedIds.get(el) ?? 1)),
     usesSoftnUiCss,
     meta: pageMeta,
     mountInitialDom,

@@ -58,7 +58,9 @@ var __softnShell = (function (win) {
   }
 
   var STATE = new WeakMap();
-  var BY_ID = Object.create(null);
+  // A Map: a node let go of is taken out of it at one cost, however many the page has (a key
+  // deleted from a plain object is looked for among all of them by this engine).
+  var BY_ID = new Map();
   var nextId = 2;
   var ops = [];
   var listening = Object.create(null);
@@ -109,7 +111,8 @@ var __softnShell = (function (win) {
   // their case, but for SVG's own (viewBox, linearGradient), which the page
   // draws only so. No on… name, in any case, is told.
   function hostName(r, name) {
-    if (/^on/i.test(name)) return null;
+    var first = name.charCodeAt(0);
+    if ((first === 111 || first === 79) && /^on/i.test(name)) return null;
     if (!r.ns) return name;
     var lower = name.toLowerCase();
     return r.ns === 'svg' ? SVG_ATTRS[lower] || lower : lower;
@@ -132,7 +135,7 @@ var __softnShell = (function (win) {
   // A subtree that joins the document is told to the host whole, as it is
   // now: what was done to it while it was apart was told to no one.
   function announce(r) {
-    if (!r.island) BY_ID[r.id] = r.node;
+    if (!r.island) BY_ID.set(r.id, r.node);
     if (r.type === 1) {
       var id = getAttr(r, 'id');
       if (id && !inShadow(r)) idIndex(id, r.node, true);
@@ -146,9 +149,9 @@ var __softnShell = (function (win) {
       if (r.value !== undefined) ops.push(['p', r.id, 'value', r.value]);
       if (r.checked !== undefined) ops.push(['p', r.id, 'checked', r.checked]);
       // A select's choice, made while it was apart (a framework fills a select and chooses
-      // before it puts either on the page) or before it was taken off and put back.
-      if (r.chosen !== undefined) ops.push(['p', r.id, 'chosen', r.chosen]);
-      else if (r.selectedIndex !== undefined) ops.push(['p', r.id, 'selectedIndex', r.selectedIndex]);
+      // before it puts either on the page) or before it was taken off and put back. The host's
+      // new one chooses by itself until it is told.
+      if (r.tag === 'select' && !r.ns) { r.shown = byItself(r.node); menuDue(r); }
       // Its shadow tree, with it: the root, then what is in the root.
       if (r.shadow) announceShadow(r);
     } else if (r.type === 3) {
@@ -190,12 +193,14 @@ var __softnShell = (function (win) {
       list[i].due = false;
       ops.push(['c', list[i].id, kidIds(list[i])]);
     }
+    tellMenus();
   }
 
   function attrChanged(r, name, value) {
     attrVersion++;
     var told = hostName(r, name);
     if (told !== null && isConnected(r)) ops.push(['a', r.id, told, value]);
+    if (r.tag === 'option' ? name === 'selected' : r.tag === 'select' && (name === 'multiple' || name === 'size')) choiceAttr(r, name, value !== null);
   }
 
   // Elements on the page by their id, for getElementById: a page that looked
@@ -252,7 +257,7 @@ var __softnShell = (function (win) {
   }
 
   function forget(r) {
-    if (BY_ID[r.id] === r.node) delete BY_ID[r.id];
+    if (BY_ID.get(r.id) === r.node) BY_ID.delete(r.id);
     if (r.type === 1) {
       var id = getAttr(r, 'id');
       if (id) idIndex(id, r.node, false);
@@ -285,6 +290,18 @@ var __softnShell = (function (win) {
     return register(node, r);
   }
 
+  // An element of a document read from XML: its name as it is written, in the namespace it is
+  // in. A selector asks for it by its name without the prefix, in its case.
+  function makeXml(uri, name) {
+    var node = makeElement(name, undefined, false, 'xml');
+    var r = rec(node);
+    r.uri = uri;
+    r.local = name.slice(name.indexOf(':') + 1);
+    return node;
+  }
+  function localTag(r) { return r.ns === 'xml' ? r.local : r.tag; }
+  function isTag(r, c) { return r.ns === 'xml' ? c.tag === r.local : c.lower === (r.ns ? r.tag.toLowerCase() : r.tag); }
+
   function domError(name, message) { return new DOMException(message, name); }
 
   function makeText(text, id) {
@@ -313,10 +330,12 @@ var __softnShell = (function (win) {
     var parent = c.parent;
     var p = rec(parent);
     var was = isConnected(p);
+    var menu = menuOf(p);
     var at = p.kids.indexOf(child);
     if (at >= 0) p.kids.splice(at, 1);
     c.parent = null;
     kidsChanged(p);
+    if (menu) optionsLeft(menu);
     if (was) forget(c);
     childrenChanged(p);
     mutated({ type: 'childList', target: parent, removedNodes: [child], previousSibling: p.kids[at - 1] || null, nextSibling: p.kids[at] || null });
@@ -373,10 +392,14 @@ var __softnShell = (function (win) {
         flat.push(n);
       }
     }
+    inPart = true;
     for (var k = 0; k < flat.length; k++) {
       if (flat[k] === ref) ref = nextSiblingOf(ref, flat);
       detach(flat[k]);
     }
+    inPart = false;
+    var menu = menuOf(p);
+    if (menu) lookAt(menu);
     var at = ref ? p.kids.indexOf(ref) : -1;
     if (at < 0) at = p.kids.length;
     for (var m = 0; m < flat.length; m++) {
@@ -384,6 +407,7 @@ var __softnShell = (function (win) {
       p.kids.splice(at + m, 0, flat[m]);
     }
     kidsChanged(p);
+    if (menu) optionsJoined(menu, flat);
     if (isConnected(p)) {
       for (var q = 0; q < flat.length; q++) announce(rec(flat[q]));
       childrenChanged(p);
@@ -409,12 +433,14 @@ var __softnShell = (function (win) {
     var p = rec(parent);
     var old = p.kids.slice();
     var was = isConnected(p);
+    var menu = menuOf(p);
     for (var i = 0; i < old.length; i++) {
       rec(old[i]).parent = null;
       if (was) forget(rec(old[i]));
     }
     p.kids = [];
     kidsChanged(p);
+    if (menu) optionsLeft(menu);
     var added = nodes.length > 0 ? insert(parent, nodes, null, true) : [];
     childrenChanged(p);
     if (old.length > 0 || added.length > 0) mutated({ type: 'childList', target: parent, removedNodes: old, addedNodes: added });
@@ -458,6 +484,12 @@ var __softnShell = (function (win) {
   // keep theirs (viewBox).
   function attrName(r, name) { return r.ns ? String(name) : String(name).toLowerCase(); }
 
+  // By a name known to be in lower case, as most of what is asked here is.
+  function own(r, name) {
+    var attrs = r.attrs;
+    for (var i = 0; i < attrs.length; i++) if (attrs[i][0] === name) return attrs[i][1];
+    return null;
+  }
   function getAttr(r, name) {
     name = attrName(r, name);
     for (var i = 0; i < r.attrs.length; i++) if (r.attrs[i][0] === name) return r.attrs[i][1];
@@ -486,12 +518,12 @@ var __softnShell = (function (win) {
     if (at >= 0) {
       if (was !== value) {
         r.attrs[at][1] = value;
-        if (name === 'id' && isConnected(r)) { idIndex(was, node, false); idIndex(value, node, true); }
+        if (name === 'id' && isConnected(r) && !inShadow(r)) { idIndex(was, node, false); idIndex(value, node, true); }
         attrChanged(r, name, value);
       }
     } else {
       r.attrs.push([name, value]);
-      if (name === 'id' && isConnected(r)) idIndex(value, node, true);
+      if (name === 'id' && isConnected(r) && !inShadow(r)) idIndex(value, node, true);
       attrChanged(r, name, value);
     }
     // Told to an observer even when it is the value it was, as a browser tells it.
@@ -604,12 +636,26 @@ var __softnShell = (function (win) {
     return parts.join(' ');
   }
 
+  // A value that reads back as it was written: nothing in it that ends or joins a declaration.
+  var PLAIN_VALUE = /^(?:[^;"'\\\[\]{}!()]|\([^;"'\\\[\]{}!()]*\))*$/;
   function styleOf(node) {
     var r = rec(node);
     if (r.style) return r.style;
-    function read() { return parseStyle(getAttr(r, 'style')); }
+    // Kept with the text it was read from: a thing moved in every frame was read from its text
+    // for each property set on it.
+    function read() {
+      var text = own(r, 'style') || '';
+      if (r.styleText !== text) { r.styleList = parseStyle(text); r.styleText = text; }
+      return r.styleList;
+    }
     // Emptied, the attribute stays, empty, as a browser leaves it.
-    function write(list) { setAttr(node, 'style', styleText(list)); }
+    // same: the text made of the list is known to read back as the list.
+    function write(list, same) {
+      var text = styleText(list);
+      r.styleText = same ? text : null;
+      r.styleList = list;
+      setAttr(node, 'style', text);
+    }
     function setOne(name, value, priority) {
       var list = read();
       var key = kebab(name);
@@ -626,7 +672,7 @@ var __softnShell = (function (win) {
       }
       if (!found && text === '') return;
       if (!found) list.push([key, text, important]);
-      write(list);
+      write(list, PLAIN_VALUE.test(text) && (found || /^[-\w]+$/.test(key)));
     }
     function find(name) {
       var key = kebab(name);
@@ -661,9 +707,16 @@ var __softnShell = (function (win) {
     return r.style;
   }
 
+  // Kept with the text they were read from, and only read by whoever asks for them.
+  var NO_CLASSES = [];
   function classesOf(r) {
-    var text = getAttr(r, 'class');
-    return text ? text.split(/[\t\n\f\r ]+/).filter(function (c) { return c !== ''; }) : [];
+    var text = own(r, 'class');
+    if (!text) return NO_CLASSES;
+    if (r.classText !== text) {
+      r.classNames = /[\t\n\f\r ]/.test(text) ? text.split(/[\t\n\f\r ]+/).filter(function (c) { return c !== ''; }) : [text];
+      r.classText = text;
+    }
+    return r.classNames;
   }
 
   // The class list as a browser keeps it: each class once, in order, read
@@ -671,7 +724,9 @@ var __softnShell = (function (win) {
   // none by taking away what it does not have.
   function tokenSet(r) {
     var list = classesOf(r);
-    return list.filter(function (c, i) { return list.indexOf(c) === i; });
+    var out = [];
+    for (var i = 0; i < list.length; i++) if (out.indexOf(list[i]) < 0) out.push(list[i]);
+    return out;
   }
   function checkToken(token) {
     token = String(token);
@@ -1127,8 +1182,8 @@ var __softnShell = (function (win) {
     if (c.anchor) return node === hasAnchor;
     var r = rec(node);
     if (!r || r.type !== 1 || c.none) return false;
-    if (c.tag !== null && c.lower !== (r.ns ? r.tag.toLowerCase() : r.tag)) return false;
-    if (c.id !== null && getAttr(r, 'id') !== c.id) return false;
+    if (c.tag !== null && !isTag(r, c)) return false;
+    if (c.id !== null && own(r, 'id') !== c.id) return false;
     if (c.classes.length > 0) {
       var list = classesOf(r);
       for (var i = 0; i < c.classes.length; i++) if (list.indexOf(c.classes[i]) < 0) return false;
@@ -1186,7 +1241,7 @@ var __softnShell = (function (win) {
       case 'root': return !!r.parent && rec(r.parent).type === 9;
       case 'scope': return node === scopeNode;
       case 'focus': return activeId !== 0 && activeId === r.id;
-      case 'focus-within': { var active = activeId ? BY_ID[activeId] : null; return !!active && contains(node, active); }
+      case 'focus-within': { var active = activeId ? BY_ID.get(activeId) : null; return !!active && contains(node, active); }
       case 'link': case 'any-link': return (r.tag === 'a' || r.tag === 'area') && getAttr(r, 'href') !== null;
       case 'target': {
         var hash = here && here.hash ? unescapeHash(here.hash.slice(1)) : '';
@@ -1308,8 +1363,10 @@ var __softnShell = (function (win) {
   // last read, so a loop that takes items off it as it goes comes to an end.
   // An HTMLCollection (named) answers to its elements' ids and names too
   // (namedItem, list.someId); lookup, given, finds what a name stands for.
-  function liveList(compute, stamp, named, lookup) {
+  // One that may be written to (a select's options) has put, and what else it does.
+  function liveList(compute, stamp, named, lookup, put, more) {
     var list = nodeList([]);
+    for (var key in more) Object.defineProperty(list, key, Object.assign({ enumerable: false, configurable: true }, more[key]));
     var at = null;
     function fresh() {
       var now = stamp();
@@ -1351,7 +1408,7 @@ var __softnShell = (function (win) {
       has: function (target, key) { fresh(); return Reflect.has(target, key); },
       ownKeys: function (target) { fresh(); return Reflect.ownKeys(target); },
       getOwnPropertyDescriptor: function (target, key) { fresh(); return Reflect.getOwnPropertyDescriptor(target, key); },
-      set: function () { return true; },
+      set: function (target, key, value) { if (put) put(key, value); return true; },
       deleteProperty: function () { return true; },
     });
   }
@@ -1372,13 +1429,60 @@ var __softnShell = (function (win) {
     return found;
   }
 
+  // Where one selector that names an id is looked for: at the one element of the page that has
+  // that id, or below it. null: no element has it. undefined: it is not known from that (no
+  // id in it, two elements with that id, a tree off the page or a shadow tree).
+  function placeById(from, parts) {
+    for (var at = parts.length - 1; at >= 0; at--) {
+      if (at < parts.length - 1 && parts[at].combinator !== ' ' && parts[at].combinator !== '>') return undefined;
+      if (parts[at].compound.id) break;
+    }
+    if (at < 0 || !isConnected(from) || inShadow(from)) return undefined;
+    var list = IDS.get(parts[at].compound.id);
+    return !list ? null : list.length === 1 ? list[0] : undefined;
+  }
+  // A tag, an id and classes alone, which is most of what is asked.
+  function findSimple(r, c, found, all) {
+    for (var i = 0; i < r.kids.length; i++) {
+      var k = STATE.get(r.kids[i]);
+      if (k.type !== 1) continue;
+      if ((c.tag === null || isTag(k, c)) && (c.id === null || own(k, 'id') === c.id)) {
+        var names = c.classes.length > 0 ? classesOf(k) : NO_CLASSES;
+        for (var j = 0; j < c.classes.length; j++) if (names.indexOf(c.classes[j]) < 0) break;
+        if (j === c.classes.length) { found.push(r.kids[i]); if (!all) return true; }
+      }
+      if (k.kids.length > 0 && !k.island && findSimple(k, c, found, all)) return true;
+    }
+    return false;
+  }
+
   // :scope is the element searched in; searching the document, its root
   // element; searching a fragment, nothing.
   function query(root, selector, all) {
     var groups = parseSelectors(selector);
     var found = [];
+    var from = rec(root);
+    if (groups.length === 1) {
+      var parts = groups[0];
+      var place = placeById(from, parts);
+      if (place) {
+        // In the tree searched, or around it: what is asked for is below it. Else it finds nothing.
+        if (contains(root, place)) from = rec(place);
+        else if (!contains(place, root)) place = null;
+      }
+      if (place === null) return all ? nodeList(found) : null;
+      var one = parts[0].compound;
+      if (parts.length === 1 && !place && !one.none && !one.element && one.attrs.length === 0 && one.pseudos.length === 0) {
+        findSimple(from, one, found, all);
+        return all ? nodeList(found) : found[0] || null;
+      }
+    }
     withScope(rec(root).type === 9 ? rec(root).kids[0] || null : root, function () {
-      walk(rec(root), function (node) {
+      if (place && parts[parts.length - 1].compound.id !== null) {
+        if (place !== root && contains(root, place) && matchesAny(place, groups)) found.push(place);
+        return;
+      }
+      walk(from, function (node) {
         if (matchesAny(node, groups)) {
           found.push(node);
           if (!all) return false;
@@ -1862,21 +1966,26 @@ var __softnShell = (function (win) {
   Event.CAPTURING_PHASE = 1;
   Event.AT_TARGET = 2;
   Event.BUBBLING_PHASE = 3;
-  function subEvent(defaults) {
+  function subEvent(defaults, Base) {
     function E(type, init) {
       Event.call(this, type, init);
       init = init || {};
       for (var key in defaults) this[key] = init[key] === undefined ? defaults[key] : init[key];
     }
-    E.prototype = Object.create(Event.prototype);
+    E.prototype = Object.create((Base || Event).prototype);
     E.prototype.constructor = E;
     return E;
   }
   var CustomEvent = subEvent({});
   var KeyboardEvent = subEvent({ key: '', code: '', ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, repeat: false });
   var MouseEvent = subEvent({ clientX: 0, clientY: 0, pageX: 0, pageY: 0, button: 0, buttons: 0, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false });
-  var PointerEvent = subEvent({ clientX: 0, clientY: 0, pageX: 0, pageY: 0, button: 0, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true, pressure: 0, width: 1, height: 1, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false });
-  var DragEvent = subEvent({ clientX: 0, clientY: 0, dataTransfer: null });
+  var PointerEvent = subEvent({ clientX: 0, clientY: 0, pageX: 0, pageY: 0, button: 0, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true, pressure: 0, width: 1, height: 1, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false }, MouseEvent);
+  var DragEvent = subEvent({ clientX: 0, clientY: 0, dataTransfer: null }, MouseEvent);
+  defineGetters(MouseEvent.prototype, { x: function () { return this.clientX; }, y: function () { return this.clientY; } });
+  // The keys held as it happened; a lock (CapsLock) is not told, and reads as off.
+  KeyboardEvent.prototype.getModifierState = MouseEvent.prototype.getModifierState = function (key) {
+    return !!this[{ Control: 'ctrlKey', Shift: 'shiftKey', Alt: 'altKey', Meta: 'metaKey' }[key]];
+  };
   var InputEvent = subEvent({ data: null, inputType: '' });
   var FocusEvent = subEvent({ relatedTarget: null });
   var SubmitEvent = subEvent({ submitter: null });
@@ -2236,7 +2345,7 @@ var __softnShell = (function (win) {
     if (r.type === 11) copy = makeFragment();
     else {
       if (r.island) warnOnce('island-clone', 'A part of the page SoftN draws is copied as an empty element of its kind.');
-      copy = makeElement(r.tag, undefined, false, r.ns);
+      copy = r.ns === 'xml' ? makeXml(r.uri, r.tag) : makeElement(r.tag, undefined, false, r.ns);
       for (var i = 0; i < r.attrs.length; i++) initAttr(copy, r.attrs[i][0], r.attrs[i][1]);
       var cr = rec(copy);
       if (r.value !== undefined) cr.value = r.value;
@@ -2365,9 +2474,9 @@ var __softnShell = (function (win) {
   class Element extends Node {
     get tagName() { var r = rec(this); return r.ns ? r.tag : r.tag.toUpperCase(); }
     get nodeName() { return this.tagName; }
-    get localName() { return rec(this).tag; }
-    get namespaceURI() { var ns = rec(this).ns; return ns === 'svg' ? SVG_NS : ns === 'math' ? MATH_NS : HTML_NS; }
-    get prefix() { return null; }
+    get localName() { return localTag(rec(this)); }
+    get namespaceURI() { var r = rec(this); return r.ns === 'svg' ? SVG_NS : r.ns === 'math' ? MATH_NS : r.ns ? r.uri : HTML_NS; }
+    get prefix() { var r = rec(this); return r.ns === 'xml' && r.local !== r.tag ? r.tag.slice(0, r.tag.indexOf(':')) : null; }
     get id() { return getAttr(rec(this), 'id') || ''; }
     set id(value) { setAttr(this, 'id', value); }
     get className() { return getAttr(rec(this), 'class') || ''; }
@@ -2573,7 +2682,55 @@ var __softnShell = (function (win) {
     ['href', 'href'], ['src', 'src'], ['alt', 'alt'], ['rel', 'rel'], ['target', 'target'], ['action', 'action'],
     ['method', 'method'], ['min', 'min'], ['max', 'max'], ['step', 'step'], ['pattern', 'pattern'], ['role', 'role'],
     ['htmlFor', 'for'], ['accept', 'accept'], ['autocomplete', 'autocomplete'], ['download', 'download'], ['label', 'label'],
+    ['inputMode', 'inputmode'], ['enterKeyHint', 'enterkeyhint'], ['loading', 'loading'], ['slot', 'slot'], ['ariaLabel', 'aria-label'],
   ]);
+  // Of a sheet and a source alone: media="print" onload="this.media='all'", a theme's sheet chosen by script.
+  var HAS_MEDIA = { style: 1, link: 1, source: 1, meta: 1 };
+  Object.defineProperty(HTMLElement.prototype, 'media', {
+    configurable: true,
+    get: function () { var r = rec(this); return HAS_MEDIA[r.tag] ? getAttr(r, 'media') || '' : undefined; },
+    set: function (value) {
+      if (HAS_MEDIA[rec(this).tag]) setAttr(this, 'media', value);
+      else Object.defineProperty(this, 'media', { value: value, configurable: true, enumerable: true, writable: true });
+    },
+  });
+  // Told to the page as attributes: a card to drag and a text to write in are the page's to make so.
+  [['maxLength', 'maxlength'], ['minLength', 'minlength']].forEach(function (pair) {
+    Object.defineProperty(HTMLElement.prototype, pair[0], {
+      configurable: true,
+      get: function () { var v = parseInt(getAttr(rec(this), pair[1]), 10); return v >= 0 ? v : -1; },
+      set: function (value) { setAttr(this, pair[1], String(Number(value) || 0)); },
+    });
+  });
+  Object.defineProperty(HTMLElement.prototype, 'draggable', {
+    configurable: true,
+    get: function () {
+      var r = rec(this);
+      var v = (getAttr(r, 'draggable') || '').toLowerCase();
+      return v === 'true' || (v !== 'false' && (r.tag === 'img' || (r.tag === 'a' && getAttr(r, 'href') !== null)));
+    },
+    set: function (value) { setAttr(this, 'draggable', value ? 'true' : 'false'); },
+  });
+  Object.defineProperty(HTMLElement.prototype, 'contentEditable', {
+    configurable: true,
+    get: function () {
+      var v = getAttr(rec(this), 'contenteditable');
+      return v === null ? 'inherit' : v === '' ? 'true' : v.toLowerCase();
+    },
+    set: function (value) {
+      var v = String(value).toLowerCase();
+      if (v === 'inherit') removeAttr(this, 'contenteditable');
+      else if (v === 'true' || v === 'false' || v === 'plaintext-only') setAttr(this, 'contenteditable', v);
+      else throw new DOMException("The value provided ('" + value + "') is not one of 'true', 'false', 'plaintext-only', or 'inherit'.", 'SyntaxError');
+    },
+  });
+  Object.defineProperty(HTMLElement.prototype, 'isContentEditable', {
+    configurable: true,
+    get: function () {
+      for (var n = this; n && n.nodeType === 1; n = n.parentNode) if (n.contentEditable !== 'inherit') return n.contentEditable !== 'false';
+      return false;
+    },
+  });
   reflectBoolean(HTMLElement.prototype, [
     ['disabled', 'disabled'], ['required', 'required'], ['readOnly', 'readonly'],
     ['multiple', 'multiple'], ['autofocus', 'autofocus'], ['open', 'open'], ['defaultChecked', 'checked'],
@@ -2625,6 +2782,7 @@ var __softnShell = (function (win) {
       if (r.tag === 'input') return inputType(r);
       if (r.tag === 'button') return buttonType(r);
       if (r.tag === 'select') return getAttr(r, 'multiple') !== null ? 'select-multiple' : 'select-one';
+      if (r.tag === 'textarea' || r.tag === 'fieldset' || r.tag === 'output') return r.tag;
       var v = getAttr(r, 'type');
       return v === null ? '' : v;
     },
@@ -2785,10 +2943,71 @@ var __softnShell = (function (win) {
     for (var up = r.parent; up; up = rec(up).parent) if (rec(up).tag === 'datalist') return false;
     return r.tag !== 'input' || !NOT_CHECKED[inputType(r)];
   }
+  // A field's value as the number a browser counts it by: a month by the months since January
+  // 1970, a week by its Monday, any other by milliseconds, and in no time zone.
+  var DAY = 86400000;
   function inputNumber(type, text) {
     if (text === '' || text === null) return NaN;
-    if (type === 'number' || type === 'range') return Number(text);
-    return Date.parse(type === 'time' ? '1970-01-01T' + text + 'Z' : text);
+    if (type === 'number' || type === 'range') return FLOAT.test(text) ? Number(text) : NaN;
+    if (!DATED.test(type) || !isDated(type, text)) return NaN;
+    if (type === 'month') return (text.slice(0, -3) - 1970) * 12 + Number(text.slice(-2)) - 1;
+    if (type !== 'week') return Date.parse(type === 'time' ? '1970-01-01T' + text + 'Z' : type === 'date' ? text : text.replace(' ', 'T') + 'Z');
+    // The Monday of the week 4 January is in, and on from there.
+    var first = new Date(0).setUTCFullYear(Number(text.slice(0, -4)), 0, 4);
+    return first - ((new Date(first).getUTCDay() + 6) % 7) * DAY + (text.slice(-2) - 1) * 7 * DAY;
+  }
+  // And that number as the field's text; nothing for a day no field holds.
+  function inputText(type, n) {
+    var two = function (part) { return String(part).padStart(2, '0'); };
+    var year = function (y) { return y < 1 || y > 275760 ? '' : String(y).padStart(4, '0'); };
+    if (type === 'number' || type === 'range') return String(n);
+    if (type === 'month') { n = Math.round(n); var y = year(1970 + Math.floor(n / 12)); return y && y + '-' + two((n % 12 + 12) % 12 + 1); }
+    var date = new Date(type === 'time' ? (n % DAY + DAY) % DAY : type === 'week' ? Math.floor((n + 3 * DAY) / (7 * DAY)) * 7 * DAY : n);
+    // A week is its Thursday's year's.
+    var of = isNaN(date) ? '' : year(date.getUTCFullYear());
+    if (!of) return '';
+    if (type === 'week') return of + '-W' + two(Math.floor((date - new Date(0).setUTCFullYear(date.getUTCFullYear(), 0, 1)) / (7 * DAY)) + 1);
+    var iso = date.toISOString().slice(-24);
+    if (type === 'date') return of + iso.slice(4, 10);
+    return (type === 'time' ? '' : of + iso.slice(4, 11)) + iso.slice(11, date % 60000 ? (date % 1000 ? 23 : 19) : 16);
+  }
+  // How far apart a field's values are, and where they are counted from: its least, or what it was written with.
+  var STEPS = { number: 1, range: 1, date: DAY, week: 7 * DAY, 'datetime-local': 60000, time: 60000, month: 1 };
+  function stepsOf(type, r) {
+    var step = getAttr(r, 'step');
+    var size = step === 'any' ? 0 : Number(step) > 0 ? Number(step) * (type === 'date' || type === 'week' ? STEPS[type] : type === 'time' || type === 'datetime-local' ? 1000 : 1) : STEPS[type];
+    var from = inputNumber(type, getAttr(r, 'min'));
+    if (isNaN(from)) from = inputNumber(type, getAttr(r, 'value'));
+    return { size: size, from: isNaN(from) ? (type === 'week' ? -3 * DAY : 0) : from };
+  }
+  // A range always stands somewhere: between its ends and at one of its steps, in the middle until it is moved.
+  function rangeValue(r, text) {
+    var end = function (name, otherwise) { var n = inputNumber('number', getAttr(r, name)); return isNaN(n) ? otherwise : n; };
+    var low = end('min', 0), high = Math.max(low, end('max', 100));
+    var n = inputNumber('number', text);
+    n = isNaN(n) ? (low + high) / 2 : Math.min(high, Math.max(low, n));
+    var by = stepsOf('range', r);
+    if (by.size) {
+      var at = Math.round((n - by.from) / by.size);
+      if (by.from + at * by.size > high) at = Math.floor((high - by.from) / by.size);
+      if (by.from + at * by.size >= low) n = by.from + at * by.size;
+    }
+    return String(Number(n.toPrecision(15)));
+  }
+  // Whether a date, a month, a week, a time or both is one its field takes: there is no
+  // 30 February, and a browser's field holds nothing instead.
+  var DATED = /^(?:date|month|week|time|datetime-local)$/;
+  var AS_DATE = /^(?:date|month|week|time)$/;
+  function isDated(type, text) {
+    if (type === 'time') return /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?$/.test(text);
+    if (type === 'datetime-local') { var at = text.search(/[T ]/); return at > 0 && isDated('date', text.slice(0, at)) && isDated('time', text.slice(at + 1)); }
+    var m = /^(\d{4,6})-(W?)(\d\d)(?:-(\d\d))?$/.exec(text);
+    if (!m || Number(m[1]) < 1 || !!m[2] !== (type === 'week') || (m[4] !== undefined) !== (type === 'date')) return false;
+    var part = Number(m[3]);
+    if (part < 1 || part > (m[2] ? 53 : 12)) return false;
+    // A year has a week 53 where it begins or ends on a Thursday.
+    if (part === 53 && new Date(Date.UTC(Number(m[1]), 0, 1)).getUTCDay() !== 4 && new Date(Date.UTC(Number(m[1]), 11, 31)).getUTCDay() !== 4) return false;
+    return type !== 'date' || (Number(m[4]) >= 1 && Number(m[4]) <= new Date(Date.UTC(Number(m[1]), part, 0)).getUTCDate());
   }
   // A radio's group: the radios of its name in its form (or, with none, in
   // the same tree and no form).
@@ -2832,18 +3051,18 @@ var __softnShell = (function (win) {
             }
           }
           var n = inputNumber(type, value);
-          if (/^(?:number|range|date|month|time|datetime-local)$/.test(type)) {
+          if (STEPS[type]) {
             if (isNaN(n)) v.badInput = type === 'number';
             else {
               var low = inputNumber(type, getAttr(r, 'min'));
               var high = inputNumber(type, getAttr(r, 'max'));
-              if (!isNaN(low) && n < low) v.rangeUnderflow = true;
-              if (!isNaN(high) && n > high) v.rangeOverflow = true;
-              var step = getAttr(r, 'step');
-              if ((type === 'number' || type === 'range') && step !== null && step !== 'any' && Number(step) > 0) {
-                var steps = (n - (isNaN(low) ? 0 : low)) / Number(step);
-                v.stepMismatch = Math.abs(steps - Math.round(steps)) > 1e-9;
-              }
+              // A time from the evening to the morning goes over midnight.
+              if (type === 'time' && high < low && (n >= low || n <= high)) low = high = NaN;
+              if (n < low) v.rangeUnderflow = true;
+              if (n > high) v.rangeOverflow = true;
+              var by = stepsOf(type, r);
+              var steps = by.size ? (n - by.from) / by.size : 0;
+              v.stepMismatch = Math.abs(steps - Math.round(steps)) > 1e-9 * Math.max(1, Math.abs(steps));
             }
           }
         }
@@ -2906,7 +3125,9 @@ var __softnShell = (function (win) {
       if (type === 'checkbox' || type === 'radio') { var on = getAttr(r, 'value'); return on === null ? 'on' : on; }
       if (VALUE_IS_ATTRIBUTE[type]) return getAttr(r, 'value') || '';
       var value = fieldValue(r);
-      return type === 'number' && value !== '' && !FLOAT.test(value) ? '' : value;
+      if (type === 'range') return rangeValue(r, value);
+      if (type === 'datetime-local') value = value.replace(' ', 'T');
+      return value !== '' && (type === 'number' ? !FLOAT.test(value) : DATED.test(type) && !isDated(type, value)) ? '' : value;
     }
     set value(v) {
       var r = rec(this);
@@ -2923,21 +3144,26 @@ var __softnShell = (function (win) {
     set indeterminate(v) { rec(this).indeterminate = !!v; }
     get valueAsNumber() {
       var type = inputType(rec(this));
-      if (/^(?:date|month|week|time|datetime-local)$/.test(type)) return inputNumber(type, this.value);
-      var n = parseFloat(this.value);
-      return isNaN(n) ? NaN : n;
+      return STEPS[type] ? inputNumber(type, this.value) : NaN;
     }
-    set valueAsNumber(n) { this.value = String(n); }
+    set valueAsNumber(n) {
+      var type = inputType(rec(this));
+      n = Number(n);
+      if (n === Infinity || n === -Infinity) throw new TypeError("Failed to set the 'valueAsNumber' property on 'HTMLInputElement': The value provided is infinite.");
+      if (!STEPS[type]) throw domError('InvalidStateError', "Failed to set the 'valueAsNumber' property on 'HTMLInputElement': This input element does not support Number values.");
+      this.value = isNaN(n) ? '' : inputText(type, n);
+    }
     get valueAsDate() {
       var type = inputType(rec(this));
-      var t = /^(?:date|month|week|time)$/.test(type) ? inputNumber(type, this.value) : NaN;
-      return isNaN(t) ? null : new Date(t);
+      var t = AS_DATE.test(type) ? inputNumber(type, this.value) : NaN;
+      return isNaN(t) ? null : new Date(type === 'month' ? new Date(0).setUTCFullYear(1970, t) : t);
     }
     set valueAsDate(date) {
       var type = inputType(rec(this));
-      if (date === null) { this.value = ''; return; }
-      var iso = new Date(date.getTime()).toISOString();
-      this.value = type === 'time' ? iso.slice(11, 16) : type === 'month' ? iso.slice(0, 7) : iso.slice(0, 10);
+      if (!AS_DATE.test(type)) throw domError('InvalidStateError', "Failed to set the 'valueAsDate' property on 'HTMLInputElement': This input element does not support Date values.");
+      if (date !== null && !(date instanceof Date)) throw new TypeError("Failed to set the 'valueAsDate' property on 'HTMLInputElement': The provided value is not a Date.");
+      var t = date === null || date === undefined ? NaN : type === 'month' ? (date.getUTCFullYear() - 1970) * 12 + date.getUTCMonth() : date.getTime();
+      this.value = isNaN(t) ? '' : inputText(type, t);
     }
     select() {}
     setSelectionRange() {}
@@ -2970,67 +3196,244 @@ var __softnShell = (function (win) {
     get text() { return textOf(rec(this)).replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, ''); }
     set text(v) { this.textContent = v; }
     get selected() {
-      var select = this.closest('select');
-      if (!select) return getAttr(rec(this), 'selected') !== null;
-      return chosenIndexes(select).indexOf(select.options.indexOf(this)) >= 0;
+      var select = selectOf(this);
+      return select && !several(rec(select)) ? chosenOption(select) === this : isOn(rec(this));
     }
     set selected(v) {
-      var select = this.closest('select');
-      if (!select) return;
-      var at = select.options.indexOf(this);
-      if (getAttr(rec(select), 'multiple') === null) { if (v) select.selectedIndex = at; return; }
-      var chosen = chosenIndexes(select).filter(function (i) { return i !== at; });
-      if (v) chosen.push(at);
-      choose(select, chosen.sort(function (a, b) { return a - b; }));
+      var select = selectOf(this);
+      var r = rec(this);
+      r.settled = true;
+      if (!select || several(rec(select))) r.on = !!v;
+      else if (v) pick(select, this);
+      else if (chosenOption(select) === this) { r.on = false; rec(select).chosen = null; chooseFirst(select); }
+      if (select) menuDue(rec(select), true);
     }
-    get index() { var select = this.closest('select'); return select ? select.options.indexOf(this) : 0; }
+    get index() { var select = selectOf(this); return select ? optionsOf(select).indexOf(this) : 0; }
   }
 
-  // What a select holds chosen: for one with multiple, every option chosen,
-  // as the page shows them; for any other, the one at selectedIndex.
-  function chosenIndexes(select) {
-    var r = rec(select);
-    if (getAttr(r, 'multiple') === null) { var i = select.selectedIndex; return i < 0 ? [] : [i]; }
-    if (r.chosen !== undefined) return r.chosen.slice();
-    var options = select.options;
-    var out = [];
-    for (var k = 0; k < options.length; k++) if (getAttr(rec(options[k]), 'selected') !== null) out.push(k);
-    return out;
+  // A select's choice is its options' own, as a browser has it: an option chosen stays so
+  // wherever it moves to, and one that comes or goes may change which is chosen. Kept by its
+  // place, the choice went to another option when one was put before it, and a choice of the
+  // list before it was still that of the next. An option's record has whether it is on (its
+  // selected attribute says, until something else has) and whether code or the person settled
+  // it (its attribute no longer does); a select of one has the one chosen (null: none;
+  // undefined: not looked at yet).
+  function isOn(o) { return o.on === undefined ? getAttr(o, 'selected') !== null : o.on; }
+  function several(r) { return getAttr(r, 'multiple') !== null; }
+  function selectOf(node) {
+    for (var n = rec(node).parent; n; n = rec(n).parent) if (rec(n).tag === 'select') return n;
+    return null;
   }
+  // The select whose options a parent's children are.
+  function menuOf(p) {
+    return p.tag === 'select' && !p.ns ? p.node : p.tag === 'optgroup' ? selectOf(p.node) : null;
+  }
+  // A select's options, looked for again only when the tree has changed.
+  function optionsOf(select) {
+    var r = rec(select);
+    if (r.optionsAt !== treeVersion) { r.options = query(select, 'option', true); r.optionsAt = treeVersion; }
+    return r.options;
+  }
+  // The first that can be chosen, where the select shows one at a time.
+  function firstIn(r) {
+    if (r.tag === 'select' && Number(getAttr(r, 'size')) > 1) return null;
+    for (var i = 0; i < r.kids.length; i++) {
+      var k = rec(r.kids[i]);
+      if (k.type !== 1 || k.island || ((k.tag === 'option' || k.tag === 'optgroup') && getAttr(k, 'disabled') !== null)) continue;
+      var found = k.tag === 'option' ? k.node : firstIn(k);
+      if (found) return found;
+    }
+    return null;
+  }
+  // The one chosen where nobody chose: the last with the attribute, else that first one.
+  function byItself(select) {
+    var written = optionsOf(select).filter(function (option) { return getAttr(rec(option), 'selected') !== null; });
+    return several(rec(select)) ? written : written.length > 0 ? written[written.length - 1] : firstIn(rec(select));
+  }
+  // None is on in a select looked at: the first is, as a browser goes back to it.
+  function chooseFirst(select) {
+    var r = rec(select);
+    r.chosen = firstIn(r);
+    if (r.chosen) rec(r.chosen).on = true;
+  }
+  function chosenOption(select) {
+    var r = rec(select);
+    if (r.chosen && !contains(select, r.chosen)) r.chosen = undefined;
+    if (r.chosen !== undefined) return r.chosen;
+    var options = optionsOf(select);
+    if (options.length === 0) return null;
+    for (var i = options.length - 1; i >= 0; i--) {
+      var o = rec(options[i]);
+      if (!isOn(o)) continue;
+      if (r.chosen) o.on = false;
+      else { r.chosen = options[i]; o.on = true; }
+    }
+    if (!r.chosen) chooseFirst(select);
+    return r.chosen;
+  }
+  // What a select has chosen, and shows, before its options change.
+  function lookAt(select) {
+    var r = rec(select);
+    if (several(r)) { if (!r.shown) r.shown = chosenOptions(select); return; }
+    chosenOption(select);
+    if (r.shown === undefined) r.shown = r.chosen;
+  }
+  // One option of a select of one, or none.
+  function pick(select, option) {
+    var r = rec(select);
+    var was = chosenOption(select);
+    if (was && was !== option) rec(was).on = false;
+    if (option) rec(option).on = true;
+    r.chosen = option;
+    r.beyond = undefined;
+  }
+  function optionsLeft(select) {
+    var r = rec(select);
+    if (!several(r) && r.chosen !== undefined && !(r.chosen && contains(select, r.chosen))) chooseFirst(select);
+    // With no options left it is as one new: the next to come is chosen.
+    if (!r.chosen && r.kids.length === 0) r.chosen = undefined;
+    menuDue(r);
+  }
+  function optionsJoined(select, nodes) {
+    var r = rec(select);
+    var one = !several(r);
+    for (var i = 0; i < nodes.length; i++) {
+      var o = rec(nodes[i]);
+      var inside = o.tag === 'option' ? [nodes[i]] : o.type === 1 ? query(nodes[i], 'option', true) : [];
+      for (var k = 0; k < inside.length; k++) {
+        if (!isOn(rec(inside[k]))) continue;
+        if (one && r.chosen !== undefined) pick(select, inside[k]);
+        menuDue(r, true);
+      }
+    }
+    if (one && r.chosen === null) chooseFirst(select);
+    menuDue(r);
+  }
+  // selected on an option nobody settled, or multiple or size on its select.
+  function choiceAttr(r, name, given) {
+    var select = name === 'selected' ? selectOf(r.node) : r.node;
+    if (name === 'selected') {
+      if (r.settled) return;
+      var was = select && !several(rec(select)) ? chosenOption(select) : null;
+      r.on = given;
+      if (select && !several(rec(select))) {
+        if (given) pick(select, r.node);
+        else if (was === r.node) { rec(select).chosen = null; chooseFirst(select); }
+      }
+    } else if (name === 'multiple') {
+      // Of several chosen, the first is the one kept.
+      var first = given ? undefined : optionsOf(select).filter(function (option) { return isOn(rec(option)); })[0];
+      r.chosen = undefined;
+      if (first) { optionsOf(select).forEach(function (option) { rec(option).on = option === first; }); r.chosen = first; }
+      r.shown = undefined;
+    } else if (!several(r) && r.chosen === null) chooseFirst(select);
+    if (select) menuDue(rec(select));
+  }
+  // The host is told once a turn, after the options are as they are, and only where what it
+  // shows would be another choice, or where the code chose.
+  var menus = [];
+  function menuDue(r, told) {
+    if (told) r.told = true;
+    if (r.menuDue || !isConnected(r)) return;
+    r.menuDue = true;
+    menus.push(r);
+  }
+  function tellMenus() {
+    var list = menus;
+    menus = [];
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      r.menuDue = false;
+      if (!isConnected(r)) continue;
+      var many = several(r);
+      var now = many ? chosenOptions(r.node) : chosenOption(r.node);
+      var same = many ? Array.isArray(r.shown) && r.shown.length === now.length && now.every(function (option, k) { return option === r.shown[k]; }) : r.shown === now;
+      if (r.told || !same) ops.push(['p', r.id, many ? 'chosen' : 'selectedIndex', many ? chosenIndexes(r.node) : r.node.selectedIndex]);
+      r.told = false;
+      r.shown = now;
+    }
+  }
+  function chosenOptions(select) {
+    if (several(rec(select))) return optionsOf(select).filter(function (option) { return isOn(rec(option)); });
+    var one = chosenOption(select);
+    return one ? [one] : [];
+  }
+  function chosenIndexes(select) {
+    var options = optionsOf(select);
+    return chosenOptions(select).map(function (option) { return options.indexOf(option); });
+  }
+  // The options at these places and no others, by the code or by the person.
   function choose(select, indexes) {
     var r = rec(select);
-    r.chosen = indexes;
-    r.selectedIndex = indexes.length ? indexes[0] : -1;
-    propChanged(r, 'chosen', indexes);
+    var options = optionsOf(select);
+    if (several(r)) {
+      for (var i = 0; i < options.length; i++) rec(options[i]).on = false;
+      indexes.forEach(function (at) { if (options[at]) { rec(options[at]).on = true; rec(options[at]).settled = true; } });
+      return;
+    }
+    var option = options[indexes[0]] || null;
+    if (option) rec(option).settled = true;
+    pick(select, option);
+    // One SoftN draws in it (an #each) is not among those the code sees: known by its place alone.
+    if (!option && indexes[0] >= 0 && r.kids.some(function (kid) { return rec(kid).island; })) r.beyond = indexes[0];
   }
 
   class HTMLSelectElement extends HTMLElement {
-    get options() { return query(this, 'option', true); }
+    get options() {
+      var select = this;
+      return cachedList(this, 'options', function () {
+        return liveList(function () { return optionsOf(select); }, structureStamp, true, null, function (key, value) {
+          if (key === 'length') select.length = value;
+          else if (key === 'selectedIndex') select.selectedIndex = value;
+          else if (/^\d+$/.test(key)) {
+            var old = optionsOf(select)[key];
+            if (value === null) { if (old) select.remove(Number(key)); return; }
+            // Past the end, with empty options between, as a browser fills them.
+            while (!old && select.length < Number(key)) select.appendChild(document.createElement('option'));
+            if (old) old.parentNode.replaceChild(value, old); else select.appendChild(value);
+          }
+        }, {
+          add: { value: function (option, before) { select.add(option, before); } },
+          remove: { value: function (at) { select.remove(Number(at)); } },
+          selectedIndex: { get: function () { return select.selectedIndex; } },
+        });
+      });
+    }
     get selectedIndex() {
       var r = rec(this);
-      if (r.selectedIndex !== undefined) return r.selectedIndex;
-      var options = this.options;
-      for (var i = 0; i < options.length; i++) if (getAttr(rec(options[i]), 'selected') !== null) return i;
-      return options.length > 0 ? 0 : -1;
+      if (r.beyond !== undefined) return r.beyond;
+      var one = several(r) ? chosenOptions(this)[0] : chosenOption(this);
+      return one ? optionsOf(this).indexOf(one) : -1;
     }
     set selectedIndex(i) {
-      var r = rec(this);
-      if (getAttr(r, 'multiple') !== null) { choose(this, Number(i) < 0 ? [] : [Number(i)]); return; }
-      r.selectedIndex = Number(i);
-      propChanged(r, 'selectedIndex', r.selectedIndex);
+      i = Number(i);
+      choose(this, i >= 0 ? [i] : []);
+      menuDue(rec(this), true);
     }
-    get selectedOptions() {
-      var options = this.options;
-      return nodeList(chosenIndexes(this).map(function (i) { return options[i]; }).filter(Boolean));
-    }
-    get value() { var o = this.options[this.selectedIndex]; return o ? o.value : ''; }
+    get selectedOptions() { return nodeList(chosenOptions(this)); }
+    get value() { var o = optionsOf(this)[this.selectedIndex]; return o ? o.value : ''; }
     set value(v) {
-      var options = this.options;
+      var options = optionsOf(this);
       for (var i = 0; i < options.length; i++) if (options[i].value === String(v)) { this.selectedIndex = i; return; }
       this.selectedIndex = -1;
     }
-    get length() { return this.options.length; }
-    add(option) { this.appendChild(option); }
+    get size() { return Number(getAttr(rec(this), 'size')) || 0; }
+    set size(n) { setAttr(this, 'size', Number(n) >>> 0); }
+    get length() { return optionsOf(this).length; }
+    set length(n) {
+      n = Number(n) >>> 0;
+      var options = optionsOf(this);
+      for (var i = options.length - 1; i >= n; i--) options[i].parentNode.removeChild(options[i]);
+      // As a browser: no more than so many at once.
+      if (n <= 100000) for (var k = options.length; k < n; k++) this.appendChild(document.createElement('option'));
+    }
+    // Before an option, given as itself or as its place; at the end with neither.
+    add(option, before) {
+      var ref = typeof before === 'number' ? optionsOf(this)[before] : before;
+      (ref ? ref.parentNode : this).insertBefore(option, ref || null);
+    }
+    // The option at a place; with no place, the select itself.
+    remove(at) { var gone = arguments.length === 0 ? this : optionsOf(this)[at]; if (gone && gone.parentNode) gone.parentNode.removeChild(gone); }
   }
 
   // A form's fields, each also under its name and its id (a list of them
@@ -3100,8 +3503,12 @@ var __softnShell = (function (win) {
         r.typed = false;
         if (r.value !== undefined) { delete r.value; propChanged(r, 'value', fieldValue(r)); }
         if (r.checked !== undefined) { delete r.checked; propChanged(r, 'checked', getAttr(r, 'checked') !== null); }
-        if (r.chosen !== undefined) { delete r.chosen; delete r.selectedIndex; propChanged(r, 'chosen', chosenIndexes(fields[i])); }
-        else if (r.selectedIndex !== undefined) { delete r.selectedIndex; propChanged(r, 'selectedIndex', fields[i].selectedIndex); }
+        if (r.tag === 'select') {
+          optionsOf(fields[i]).forEach(function (option) { rec(option).on = undefined; rec(option).settled = false; });
+          r.chosen = undefined;
+          r.beyond = undefined;
+          menuDue(r, true);
+        }
       }
     }
     checkValidity() {
@@ -3147,7 +3554,11 @@ var __softnShell = (function (win) {
   // <template>: what it holds is not on the page but in its content, a
   // fragment the page's code copies from.
   class HTMLTemplateElement extends HTMLElement {
-    get content() { var r = rec(this); return r.content || (r.content = makeFragment()); }
+    get content() {
+      var r = rec(this);
+      if (!r.content) { r.content = makeFragment(); rec(r.content).templateOf = this; }
+      return r.content;
+    }
   }
 
   // <dialog>: open, shown by show() where it is and by showModal() over the
@@ -3420,7 +3831,7 @@ var __softnShell = (function (win) {
     get title() { return rec(this).title || ''; }
     set title(value) { var r = rec(this); r.title = String(value); ops.push(['t', r.title]); }
     get readyState() { return rec(this).ready || 'loading'; }
-    get activeElement() { return BY_ID[activeId] || this.body; }
+    get activeElement() { return BY_ID.get(activeId) || this.body; }
     get defaultView() { return win; }
     get location() { return win && win.location; }
     // From the index of ids on the page; of several with one id, the first.
@@ -4168,8 +4579,26 @@ var __softnShell = (function (win) {
 
   // base64, of text whose characters are bytes, as a browser's are.
   var BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  // The engine's own, where it has them, for more than a few characters: a digit at a time here,
+  // a picture was a quarter of a second.
+  var to64 = Uint8Array.prototype.toBase64;
+  var from64 = Uint8Array.fromBase64;
+  var textBytes = typeof TextEncoder === 'function' ? new TextEncoder() : null;
   function btoa(text) {
     text = String(text);
+    if (to64 && textBytes && text.length > 48) {
+      // As long in UTF-8 as it is in characters: all of it ASCII, and those are its bytes.
+      var bytes = textBytes.encode(text);
+      if (bytes.length !== text.length) {
+        bytes = new Uint8Array(text.length);
+        for (var at = 0; at < bytes.length; at++) {
+          var unit = text.charCodeAt(at);
+          if (unit > 255) throw new DOMException('The string to be encoded contains characters outside of the Latin1 range.', 'InvalidCharacterError');
+          bytes[at] = unit;
+        }
+      }
+      return to64.call(bytes);
+    }
     var out = '';
     for (var i = 0; i < text.length; i += 3) {
       var a = text.charCodeAt(i);
@@ -4186,6 +4615,11 @@ var __softnShell = (function (win) {
     if (clean.length % 4 === 0) clean = clean.replace(/==?$/, '');
     if (clean.length % 4 === 1 || /[^A-Za-z0-9+\/]/.test(clean)) throw new DOMException('The string to be decoded is not correctly encoded.', 'InvalidCharacterError');
     var out = '';
+    if (from64 && clean.length > 48) {
+      var bytes = from64.call(Uint8Array, clean);
+      for (var at = 0; at < bytes.length; at += 4096) out += String.fromCharCode.apply(null, bytes.subarray(at, at + 4096));
+      return out;
+    }
     var bits = 0;
     var count = 0;
     for (var i = 0; i < clean.length; i++) {
@@ -4323,7 +4757,12 @@ var __softnShell = (function (win) {
   // code changes it, once the code's turn is over.
   var mutationObservers = [];
   var mutationsDue = false;
+  // What hears of each change as it is made (a web container's custom elements), and whether
+  // the change being made has more to it (a node moved: taken out, and not yet put in).
+  var heed = null;
+  var inPart = false;
   function mutated(record) {
+    if (heed) heed(record, inPart);
     if (mutationObservers.length === 0) return;
     for (var i = 0; i < mutationObservers.length; i++) {
       var o = mutationObservers[i];
@@ -4443,7 +4882,7 @@ var __softnShell = (function (win) {
   function boxesMeasured(list) {
     var changed = [];
     for (var i = 0; i < list.length; i++) {
-      var node = BY_ID[list[i][0]];
+      var node = BY_ID.get(list[i][0]);
       var r = node && rec(node);
       if (!r) continue;
       r.box = { x: list[i][1], y: list[i][2], w: list[i][3], h: list[i][4] };
@@ -4667,7 +5106,7 @@ var __softnShell = (function (win) {
     }
     rec(node).parent = parent;
     rec(parent).kids.push(node);
-    if (!inert) BY_ID[seed.i] = node;
+    if (!inert) BY_ID.set(seed.i, node);
     return node;
   }
 
@@ -4681,7 +5120,12 @@ var __softnShell = (function (win) {
     rec(html).parent = doc; d.kids.push(html);
     rec(head).parent = html; rec(html).kids.push(head);
     rec(body).parent = html; rec(html).kids.push(body);
-    BY_ID[1] = body;
+    BY_ID.set(1, body);
+    // What the markup says of the page as a whole: a theme's class on <html>, an id on <body>.
+    // The page shows them already; code that added a class to them had put them out.
+    for (var ofHtml in seed.htmlAttrs || {}) initAttr(html, ofHtml, String(seed.htmlAttrs[ofHtml]));
+    for (var ofBody in seed.bodyAttrs || {}) initAttr(body, ofBody, String(seed.bodyAttrs[ofBody]));
+    [html, body].forEach(function (node) { var id = getAttr(rec(node), 'id'); if (id) idIndex(id, node, true); });
     for (var i = 0; i < (seed.body || []).length; i++) build(seed.body[i], body);
     nextId = Math.max(nextId, seed.next || 2);
     if (seed.title) d.title = seed.title;
@@ -4742,13 +5186,13 @@ var __softnShell = (function (win) {
       if (c[0] === 'f') { activeId = c[1] || 0; continue; }
       if (c[0] === 'W') { viewportChanged(c[1]); continue; }
       if (c[0] === 'B') { boxesMeasured(c[1]); continue; }
-      var node = BY_ID[c[1]];
+      var node = BY_ID.get(c[1]);
       var r = node && rec(node);
       if (!r) continue;
-      if (c[0] === 'v') { r.value = String(c[2]); r.typed = true; }
+      // A select's is its option chosen, told beside it.
+      if (c[0] === 'v') { if (r.tag !== 'select') r.value = String(c[2]); r.typed = true; }
       else if (c[0] === 'k') r.checked = !!c[2];
-      else if (c[0] === 's') r.selectedIndex = Number(c[2]);
-      else if (c[0] === 'S') { r.chosen = c[2].slice(); r.selectedIndex = r.chosen.length ? r.chosen[0] : -1; }
+      else if (c[0] === 's' || c[0] === 'S') { choose(node, c[0] === 's' ? [Number(c[2])] : c[2]); r.shown = c[0] === 's' ? chosenOption(node) : chosenOptions(node); }
       else if (c[0] === 'A') {
         // An attribute SoftN draws from a {value}: told as the page shows it,
         // so classList.add on class={cls} adds to what is there.
@@ -4773,7 +5217,7 @@ var __softnShell = (function (win) {
     pointerenter: PointerEvent, pointerleave: PointerEvent, pointercancel: PointerEvent,
     dragstart: DragEvent, drag: DragEvent, dragend: DragEvent, dragenter: DragEvent, dragover: DragEvent, dragleave: DragEvent, drop: DragEvent,
   });
-  var OWN_EVENT_FIELDS = set('type target currentTarget bubbles cancelable defaultPrevented eventPhase isTrusted timeStamp srcElement cancelBubble returnValue');
+  var OWN_EVENT_FIELDS = set('type target currentTarget bubbles cancelable defaultPrevented eventPhase isTrusted timeStamp srcElement cancelBubble returnValue caret');
   var NOT_BUBBLING = set('focus blur mouseenter mouseleave load error scroll toggle invalid');
   // What stays inside the shadow tree it happened in, as a browser has it: the rest (a
   // click, a key, the focus) is heard outside too, as an event on the tree's host.
@@ -4814,7 +5258,7 @@ var __softnShell = (function (win) {
       return 0;
     }
     if (type === 'softn:boxes') { boxesMeasured(props.boxes); return 0; }
-    var target = id === -1 ? doc : BY_ID[id];
+    var target = id === -1 ? doc : BY_ID.get(id);
     if (!target) return 0;
     if (path && path.length) {
       // Built from the outside in: each one's parent is the one around it.
@@ -4826,7 +5270,7 @@ var __softnShell = (function (win) {
       if (OWN_EVENT_FIELDS[key]) continue;
       e[key] = props[key];
     }
-    if (type === 'submit') e.submitter = typeof props.submitter === 'number' ? BY_ID[props.submitter] || null : null;
+    if (type === 'submit') e.submitter = typeof props.submitter === 'number' ? BY_ID.get(props.submitter) || null : null;
     if (/^drag|^drop$/.test(type)) {
       if (type === 'dragstart' || !dragging) dragging = new DataTransfer();
       e.dataTransfer = dragging;
@@ -4866,9 +5310,11 @@ var __softnShell = (function (win) {
     this.effectAllowed = 'all';
     this.files = [];
   }
-  DataTransfer.prototype.setData = function (format, data) { this._data[String(format).toLowerCase()] = String(data); };
-  DataTransfer.prototype.getData = function (format) { var v = this._data[String(format).toLowerCase()]; return v === undefined ? '' : v; };
-  DataTransfer.prototype.clearData = function (format) { if (format === undefined) this._data = {}; else delete this._data[String(format).toLowerCase()]; };
+  // The two old names of a kind are the same kind as the new.
+  function kindOf(format) { var v = String(format).toLowerCase(); return v === 'text' ? 'text/plain' : v === 'url' ? 'text/uri-list' : v; }
+  DataTransfer.prototype.setData = function (format, data) { this._data[kindOf(format)] = String(data); };
+  DataTransfer.prototype.getData = function (format) { var v = this._data[kindOf(format)]; return v === undefined ? '' : v; };
+  DataTransfer.prototype.clearData = function (format) { if (format === undefined) this._data = {}; else delete this._data[kindOf(format)]; };
   DataTransfer.prototype.setDragImage = function () {};
   Object.defineProperty(DataTransfer.prototype, 'types', { get: function () { return Object.keys(this._data); } });
   function toResize() {
@@ -4943,7 +5389,15 @@ var __softnShell = (function (win) {
   var api = {
     init: init, take: take, sync: sync, event: event, ready: ready,
     // A node on the page by the id the host knows it by (what a layer over the shell is told by id).
-    byId: function (id) { return BY_ID[id] || null; },
+    byId: function (id) { return BY_ID.get(id) || null; },
+    xml: makeXml,
+    inputNumber: inputNumber, inputText: inputText, stepsOf: function (field) { return stepsOf(field.type, rec(field)); },
+    // A list as the document has it now: read again when the document has changed since.
+    live: function (read) { return liveList(read, structureAndAttrStamp, true); },
+    // Each in the order it asked.
+    heed: function (fn) { var first = heed; heed = first ? function (record, part) { first(record, part); fn(record, part); } : fn; },
+    // Whether a node is in what a <template> holds, which is no part of the page's document.
+    held: function (node) { return !!rec(node.getRootNode()).templateOf; },
     document: null,
     Node: Node, Element: Element, HTMLElement: HTMLElement, HTMLInputElement: HTMLInputElement,
     HTMLTextAreaElement: HTMLTextAreaElement, HTMLSelectElement: HTMLSelectElement, HTMLOptionElement: HTMLOptionElement,

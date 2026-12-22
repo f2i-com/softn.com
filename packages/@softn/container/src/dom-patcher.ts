@@ -11,6 +11,7 @@ import { blobWithin } from './capped-body';
 import { replayCanvasCommands } from './canvas-replay';
 import {
   DIRECT_EXTENSION_BINARY_RE,
+  FRAME_ALLOW,
   FRAME_CREDENTIALLESS,
   FRAME_REFERRER_DEFAULT,
   MATH_NS,
@@ -30,6 +31,9 @@ import {
   frameSandbox,
   guardFrame,
   hostAttributeValue,
+  isLoginHint,
+  isPasswordType,
+  withholdSavedLogins,
   hostElementName,
   hostTitle,
   isDeclaredElementProperty,
@@ -43,7 +47,10 @@ import {
   type EmbedBudget,
   type FontScopeContext,
 } from './host-policy';
-import { splitTopLevelCss } from './css-policy';
+import { namespaceContainerFonts, splitTopLevelCss } from './css-policy';
+import { TypedAhead } from './typed-ahead';
+import { PageInput, type InputOp } from './page-input';
+import { AppPlace } from './person-in-app';
 import {
   FRAME_WANTED_ATTR,
   NODE_ID_ATTR,
@@ -193,9 +200,6 @@ function preventDragFling(event: Event) {
   if (event.cancelable) event.preventDefault();
 }
 
-/** Live container DOM patchers on this page, used to scope global `window` keyboard forwarding cleanly. */
-const ACTIVE_PATCHERS = new Set<HostDomPatcher>();
-
 /** Events that change no field, and come many a second: a field's state is not read for them (see the event handler). */
 const FIELDLESS_EVENTS = new Set(['mousemove', 'pointermove', 'pointerrawupdate', 'touchmove', 'wheel', 'scroll']);
 
@@ -289,9 +293,12 @@ export class HostDomPatcher {
 
   private readonly listenedEvents = new Set<string>();
   private readonly cleanupFns: Array<() => void> = [];
-  private hasFocus = false;
+  /** The keys the app heard go down and not come up yet, by their place on the keyboard. */
+  private readonly keysDown = new Set<string>();
   private readonly seenWindowEvents = new WeakSet<Event>();
-  private pointerLockWasOwned = false;
+  /** The mouse held for the app and the gamepads read for it (page-input.ts). */
+  readonly input: PageInput;
+  private readonly typedAhead: TypedAhead;
   private activeDragNodeId: number | null = null;
   private activeDragPointerId: number | null = null;
   /**
@@ -309,7 +316,9 @@ export class HostDomPatcher {
    * app's is read from the archive and put there by the host's rule, and any other `rel`
    * (prefetch, preload, an icon) does nothing.
    */
-  private readonly links = new Map<Element, { rel: string; href: string }>();
+  private readonly links = new Map<Element, { rel: string; href: string; off?: boolean }>();
+  /** Stylesheets of the app's own that its script has switched off (`style.sheet.disabled`). */
+  private readonly sheetsOff = new WeakSet<Element>();
   /** Stylesheet links read (or not found) in the batch being applied, for the app's script to hear of. */
   private readonly linkNews = new Map<Element, 'load' | 'error'>();
   /** Structured values for a `<softn-*>` element whose class has not arrived yet. */
@@ -397,6 +406,8 @@ export class HostDomPatcher {
   private readonly hasArtifact?: (id: string) => boolean;
   /** Host-supplied runtime asset base URL for lazy UI extension engines (never guest-controlled). */
   private readonly runtimeUrl?: string;
+  /** Whether the app's fields may be filled with the logins saved for the site (host-policy.ts withholdSavedLogins). */
+  private readonly savedLogins: boolean;
   /** The frames the app's page has, each with the address the app last asked it for (as written). */
   private readonly frames = new Map<HTMLIFrameElement, string>();
   /** The frames made in the turn being applied: on no page yet, and not ones to let go of for room. */
@@ -459,6 +470,12 @@ export class HostDomPatcher {
     hasArtifact?: (id: string) => boolean;
     /** Host-supplied runtime asset base URL for lazy UI extension engines (never guest-controlled). */
     runtimeUrl?: string;
+    /** Whether the app's fields may be filled with the logins saved for the site. Not, unless said. */
+    savedLogins?: boolean;
+    /** False where nobody is at the app (a headless session): it is given no mouse to hold and no gamepad. */
+    attended?: boolean;
+    /** The app's place on the page, the mount's: the person is on this page if they were on the one before. One of its own when none is given. */
+    place?: AppPlace;
     callbacks: DomPatcherCallbacks;
   }) {
     this.viewportEl = params.viewportEl;
@@ -474,8 +491,25 @@ export class HostDomPatcher {
     this.budget = params.embedBudget ?? newEmbedBudget();
     this.hasArtifact = params.hasArtifact;
     this.runtimeUrl = params.runtimeUrl;
+    this.savedLogins = params.savedLogins === true;
     this.callbacks = params.callbacks;
     if (params.headEl) this.nodes.set(GUEST_HEAD_ID, params.headEl);
+    const place = params.place ?? new AppPlace();
+    if (!params.place) this.cleanupFns.push(() => place.dispose());
+    this.input = new PageInput({
+      root: this.docRootEl,
+      body: this.viewportEl,
+      enabled: params.attended !== false,
+      place,
+      nodeById: (id) => this.nodes.get(id),
+      idOf: (el) => this.findNearestNodeId(el),
+      originOf: (e) => this.originOf(e),
+      left: () => { this.clickFocus = this.clickFocusDeep = null; },
+      tell: (type, props, answered) => this.callbacks.onEvent(-1, type, props, [], answered),
+    });
+
+    this.typedAhead = new TypedAhead(this.docRootEl, (e) => this.originOf(e));
+    this.cleanupFns.push(() => this.typedAhead.dispose());
 
     this.installCoreInputSync();
     this.installResizeObserver();
@@ -1018,9 +1052,10 @@ export class HostDomPatcher {
     }, delay);
   }
 
-  /** Apply a batch of `ShellOp` operations produced by a Worker VM turn. */
-  applyOps(ops: readonly ShellOp[]): void {
+  /** Apply a batch of `ShellOp` operations produced by a Worker VM turn. `answering`: the `answered` of the event it answers. */
+  applyOps(ops: readonly ShellOp[], answering?: (eventBits: number) => void): void {
     if (this.disposed) return;
+    this.typedAhead.drawing();
 
     // What is asked of an element that depends on where it is and what is in it, kept until
     // the turn's tree is in place. The app's document tells each parent's children at the end
@@ -1038,6 +1073,7 @@ export class HostDomPatcher {
     };
     const started: Array<[string, number, unknown, unknown]> = [];
     const controlled: Array<[string, string]> = [];
+    const asks: InputOp[] = [];
 
     // A blob the script made an address for is kept before anything else in the turn is
     // read: the same turn that makes the address sets it on an image.
@@ -1578,6 +1614,10 @@ export class HostDomPatcher {
             }
             break;
           }
+
+          case 'input':
+            asks.push(op);
+            break;
         }
       }
     } finally {
@@ -1631,6 +1671,9 @@ export class HostDomPatcher {
     for (const [id, prop, val] of afterTree) this.applyProperty(id, prop, val);
     for (const [key, id, frames, timing] of started) this.startAnimation(key, id, frames, timing);
     for (const [key, action] of controlled) this.controlAnimation(key, action);
+    this.typedAhead.drawn(answering, this.focusedInApp());
+    this.input.checkElement();
+    for (const op of asks) this.input.take(op);
 
     if (this.linkNews.size > 0) {
       const news = [...this.linkNews];
@@ -1651,6 +1694,12 @@ export class HostDomPatcher {
     const lowerName = name.toLowerCase();
     if (lowerName === NODE_ID_ATTR) return;
 
+    // A password field says it takes no saved login before it is one, and the app does not take that back.
+    if (!this.savedLogins) {
+      if (isLoginHint(el, lowerName)) return;
+      if (val !== null && el instanceof HTMLInputElement && isPasswordType(lowerName, val)) withholdSavedLogins(el);
+    }
+
     // Three sends backing dimensions in the DOM batch before its bitmap arrives.
     // Even reassigning the same width clears a 2D surface. Keep the old picture
     // until presentWebGLFrame can resize and draw in one task. CSS sizing and
@@ -1665,6 +1714,7 @@ export class HostDomPatcher {
     if (link) {
       if (lowerName === 'rel') link.rel = val ?? '';
       else if (lowerName === 'href') link.href = val ?? '';
+      else if (lowerName === 'disabled') link.off = val !== null;
       else if (
         lowerName === 'media' ||
         lowerName === 'title' ||
@@ -1691,6 +1741,10 @@ export class HostDomPatcher {
       }
       if (val === null && lowerName === 'sandbox') {
         el.setAttribute('sandbox', frameSandbox());
+        return;
+      }
+      if (val === null && lowerName === 'allow') {
+        el.setAttribute('allow', FRAME_ALLOW);
         return;
       }
       if (val === null && lowerName === 'referrerpolicy') {
@@ -1740,6 +1794,7 @@ export class HostDomPatcher {
             ns: el.namespaceURI === MATH_NS ? 'math' : el.namespaceURI === SVG_NS ? 'svg' : undefined,
             fontScope: this.fontScope,
             hasArtifact: this.hasArtifact,
+            savedLogins: this.savedLogins,
           });
     // An address of another site's refused (or a part of the value taken out) before the app
     // was allowed the network: kept, to be read again when it is (applyRefusedForNet).
@@ -1954,7 +2009,7 @@ export class HostDomPatcher {
     if ((this.fontScope?.families.size ?? 0) !== familiesBefore) {
       this.inlineStyleCache.clear();
     }
-    sheet.textContent = sanitized;
+    sheet.textContent = this.sheetsOff.has(sheet) ? '' : sanitized;
     this.callbacks.onStyleFonts?.(sheet, extractSanitizedFontFaces(sanitized, this.fontScope?.prefix));
     this.writtenSheets.set(sheet, this.fontScope?.families.size ?? 0);
     if (scope === 'shadow') this.shadowSheets.add(sheet);
@@ -2340,9 +2395,9 @@ export class HostDomPatcher {
   }
 
   /** Fill the `<style>` standing in for a `<link>`: a stylesheet of the app's, by the host's rule, or nothing. */
-  private writeLinkedSheet(el: Element, link: { rel: string; href: string }): void {
+  private writeLinkedSheet(el: Element, link: { rel: string; href: string; off?: boolean }): void {
     let css = '';
-    if (/(?:^|\s)stylesheet(?:\s|$)/i.test(link.rel) && link.href.trim()) {
+    if (!link.off && /(?:^|\s)stylesheet(?:\s|$)/i.test(link.rel) && link.href.trim()) {
       const path = this.archive.resolveFrontendExistingPath(link.href, this.entryPath);
       const text = path ? this.archive.readText(path) : null;
       const scope = this.cssScope(el);
@@ -2444,8 +2499,24 @@ export class HostDomPatcher {
       case 'checked':
         if ('checked' in el) (el as HTMLInputElement).checked = Boolean(val);
         break;
+      case 'selection':
+        // The caret of a field: some browsers give the field the focus with it, so it is held to the rule 'focus' is.
+        if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && Array.isArray(val) && this.mayTakeFocus()) {
+          try {
+            this.input.appDoes(() => el.setSelectionRange(Number(val[0]), Number(val[1]), val[2] === 'forward' || val[2] === 'backward' ? val[2] : 'none'));
+          } catch {
+            // A field of a kind that has none
+          }
+        }
+        break;
       case 'indeterminate':
         if ('indeterminate' in el) (el as HTMLInputElement).indeterminate = Boolean(val);
+        break;
+      case 'sheetOff':
+        if (!this.styleSheets.has(el)) break;
+        if (val) this.sheetsOff.add(el);
+        else this.sheetsOff.delete(el);
+        this.dirtyStyleSheets.add(el);
         break;
       case 'selectedIndex':
         if ('selectedIndex' in el && typeof val === 'number') {
@@ -2476,7 +2547,7 @@ export class HostDomPatcher {
         // any time took the keys a person was typing into the page around it.
         if (!this.mayTakeFocus()) break;
         try {
-          el.focus({ preventScroll: true });
+          this.input.appDoes(() => el.focus({ preventScroll: true }));
         } catch {
           // Ignore focus errors in headless environments
         }
@@ -2487,21 +2558,6 @@ export class HostDomPatcher {
         } catch {
           // Ignore
         }
-        break;
-      case 'requestPointerLock':
-        if (!this.mayTakeFocus()) break;
-        try {
-          const rpl = (el as HTMLElement & { requestPointerLock?: () => unknown }).requestPointerLock;
-          if (typeof rpl === 'function') {
-            const res = rpl.call(el) as Promise<unknown> | undefined;
-            if (res && typeof res.catch === 'function') res.catch(() => {});
-          }
-        } catch {
-          // Ignore pointer lock rejection outside user gesture
-        }
-        break;
-      case 'exitPointerLock':
-        this.releaseOwnedPointerLock();
         break;
       case 'showModal':
         // Open, but not as the browser's modal: a modal dialog is drawn in the top layer,
@@ -2587,6 +2643,8 @@ export class HostDomPatcher {
     let root = this.docRootEl.getRootNode() as ShadowRoot | Document;
     const inside = root.activeElement;
     if (inside && this.owns(inside)) return true;
+    // A game is played with the focus on nothing: that is not nobody's while the person is in it.
+    if (this.input.othersTurn) return false;
     while (root instanceof ShadowRoot) {
       const host = root.host;
       const outer = host.getRootNode() as ShadowRoot | Document;
@@ -2653,7 +2711,7 @@ export class HostDomPatcher {
     this.movedFocus = null;
     if (focused !== null || typeof (el as HTMLElement).focus !== 'function' || !this.mayTakeFocus()) return;
     try {
-      (el as HTMLElement).focus({ preventScroll: true });
+      this.input.appDoes(() => (el as HTMLElement).focus({ preventScroll: true }));
     } catch {
       return;
     }
@@ -2738,8 +2796,25 @@ export class HostDomPatcher {
       const source = this.resolveDrawableImage(ref);
       if (source && !this.isOwnPicture(source)) this.unreadable.add(canvas);
       return source;
-    });
+    }, this.canvasFont);
   }
+
+  /** A canvas's font with the app's own fonts by the names the page has them under, as in its styles. */
+  private readonly canvasFonts = new Map<string, string>();
+  private canvasFontFamilies = 0;
+  private readonly canvasFont = (font: string): string => {
+    const families = this.fontScope?.families;
+    if (!this.fontScope || !families?.size) return font;
+    // A font declared since may be one of the names written before.
+    if (families.size !== this.canvasFontFamilies || this.canvasFonts.size > 1000) this.canvasFonts.clear();
+    this.canvasFontFamilies = families.size;
+    let named = this.canvasFonts.get(font);
+    if (named === undefined) {
+      named = namespaceContainerFonts(`font:${font}`, this.fontScope.prefix, families, true).slice('font:'.length);
+      this.canvasFonts.set(font, named);
+    }
+    return named;
+  };
 
   /**
    * Load an image that is on no page (`new Image()`, a game's sprites, a preloader), and tell
@@ -3037,9 +3112,16 @@ export class HostDomPatcher {
     return null;
   }
 
+  /** A link out of the app: the host's to answer, or a tab of its own. The person has the mouse back for either. */
+  private openExternal(href: string): void {
+    this.input.release();
+    if (this.callbacks.onExternalLink) this.callbacks.onExternalLink(href);
+    else if (typeof window !== 'undefined' && typeof window.open === 'function') window.open(href, '_blank', 'noopener,noreferrer');
+  }
+
   private followClickedLink(href: string): void {
     if (isExternalHref(href)) {
-      this.callbacks.onExternalLink?.(href);
+      this.openExternal(href);
     } else {
       // Sanitized static `<a href>` values are already resolved to archive-root paths
       // (e.g. `docs/other.html`); lead with `/` so navigating from `/docs/guide.html`
@@ -3195,7 +3277,7 @@ export class HostDomPatcher {
         return;
       }
       if (isExternalHref(href) && !this.callbacks.onExternalLink) {
-        if (typeof window !== 'undefined' && typeof window.open === 'function') window.open(href, '_blank', 'noopener,noreferrer');
+        this.openExternal(href);
         return;
       }
       // A link inside the app. Where the app's script listens for clicks, the link is its to
@@ -3214,8 +3296,7 @@ export class HostDomPatcher {
       const href = linkHrefOf(anchor);
       if (!href || href.startsWith('#')) return;
       if (isExternalHref(href)) {
-        if (this.callbacks.onExternalLink) this.callbacks.onExternalLink(href);
-        else if (typeof window !== 'undefined' && typeof window.open === 'function') window.open(href, '_blank', 'noopener,noreferrer');
+        this.openExternal(href);
         return;
       }
       this.afterGuestEvent(e, () => this.followClickedLink(href));
@@ -3224,6 +3305,8 @@ export class HostDomPatcher {
       // Heard by the app's script, the field's state goes with the event (the listener below).
       if (this.listenedEvents.has(e.type)) return;
       const changes = this.extractInputSync(this.originOf(e));
+      // Told with no event to answer: when the app has it is not known.
+      this.typedAhead.forget();
       const field = fileField(this.originOf(e));
       if (field) {
         // The files picked go with the field's change: read first, then told together.
@@ -3297,17 +3380,6 @@ export class HostDomPatcher {
       },
       true
     );
-    // A press or a click anywhere outside the app ends it: the person has moved on. (Heard at
-    // the document, an event inside the app's closed roots is seen as far as their hosts.)
-    ACTIVE_PATCHERS.add(this);
-    const isInsideThisHost = (e: Event): boolean => {
-      const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-      if (path.includes(this.docRootEl)) return true;
-      for (let root = this.docRootEl.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
-        if (path.includes(root.host)) return true;
-      }
-      return false;
-    };
     const onInternalPointerDown = (e: Event) => {
       const pointer = e as PointerEvent;
       if (pointer.isPrimary === false || pointer.button > 0) return;
@@ -3322,14 +3394,6 @@ export class HostDomPatcher {
       }
     };
     this.listen('pointerdown', oncePerEvent(onInternalPointerDown), true);
-    const trackInteract = (e: Event) => {
-      if (isInsideThisHost(e)) {
-        this.hasFocus = true;
-        return;
-      }
-      this.hasFocus = false;
-      this.clickFocus = this.clickFocusDeep = null;
-    };
     const onWinDragMove = (e: Event) => {
       if (this.disposed || this.activeDragNodeId === null || this.seenWindowEvents.has(e)) return;
       if (this.activeDragPointerId !== null && 'pointerId' in e && (e as PointerEvent).pointerId !== this.activeDragPointerId) return;
@@ -3355,12 +3419,6 @@ export class HostDomPatcher {
       const props = serializeDomEvent(e, el, this.findNearestNodeId.bind(this), this.origin(false));
       this.callbacks.onEvent(dragId, etype, props, []);
     };
-    if (typeof document !== 'undefined') {
-      for (const type of ['pointerdown', 'mousedown', 'focusin', 'keydown']) document.addEventListener(type, trackInteract, true);
-      this.cleanupFns.push(() => {
-        for (const type of ['pointerdown', 'mousedown', 'focusin', 'keydown']) document.removeEventListener(type, trackInteract, true);
-      });
-    }
     if (typeof window !== 'undefined') {
       window.addEventListener('pointermove', onWinDragMove);
       window.addEventListener('pointerup', onWinDragEnd);
@@ -3417,24 +3475,10 @@ export class HostDomPatcher {
 
     this.listenedEvents.add(eventType);
 
-    if (eventType === 'pointerlockchange' || eventType === 'pointerlockerror') {
-      if (typeof document !== 'undefined') {
-        const onPlEvent = () => {
-          if (this.disposed) return;
-          const root = this.docRootEl.getRootNode();
-          const shadowLocked = root instanceof ShadowRoot ? root.pointerLockElement : null;
-          const docLocked = document.pointerLockElement;
-          const ownedNow =
-            shadowLocked != null ||
-            (docLocked != null && (this.docRootEl.contains(docLocked) || docLocked === this.docRootEl));
-          if (!ownedNow && !this.pointerLockWasOwned) return;
-          this.pointerLockWasOwned = ownedNow;
-          const lockedId = ownedNow ? this.findNearestNodeId((shadowLocked ?? docLocked) as Element) : null;
-          this.callbacks.onEvent(-1, eventType, { locked: ownedNow, pointerLockElementId: lockedId ?? 0 }, []);
-        };
-        document.addEventListener(eventType, onPlEvent);
-        this.cleanupFns.push(() => document.removeEventListener(eventType, onPlEvent));
-      }
+    // Told by page-input.ts, whether listened for or not; listening for a gamepad asks for them.
+    if (eventType === 'pointerlockchange' || eventType === 'pointerlockerror') return;
+    if (eventType === 'gamepadconnected' || eventType === 'gamepaddisconnected') {
+      this.input.wantPads();
       return;
     }
 
@@ -3481,14 +3525,19 @@ export class HostDomPatcher {
       const activeId = activeEl instanceof Element && this.owns(activeEl) ? this.findNearestNodeId(activeEl) : null;
       syncChanges.push(['f', activeId ?? 0]);
 
+      if (eventType === 'keydown') this.keysDown.add(keyOf(e));
+      else if (eventType === 'keyup') this.keysDown.delete(keyOf(e));
       const allowCachedOrigin = eventType === 'mousemove' || eventType === 'pointermove' || eventType === 'touchmove';
       const props = serializeDomEvent(e, targetEl, this.findNearestNodeId.bind(this), this.origin(allowCachedOrigin));
+      const typed = !FIELDLESS_EVENTS.has(eventType) && this.typedAhead.untold(targetEl);
       const answered =
-        !held
+        !held && !typed
           ? undefined
           : (eventBits: number) => {
-              if (!this.disposed && !(eventBits & 1)) held();
+              if (typed) this.typedAhead.answered(answered);
+              if (!this.disposed && !(eventBits & 1)) held?.();
             };
+      if (typed) this.typedAhead.told(answered);
       // A file field that changed: its files are read (for an app allowed them) and told
       // with the event, so that input.files is true by the time the script hears of it.
       const field = eventType === 'change' || eventType === 'input' ? fileField(targetEl) : null;
@@ -3503,22 +3552,18 @@ export class HostDomPatcher {
 
     this.listen(eventType, oncePerEvent(handler), useCapture);
 
+    // Of the page the app is drawn in, which is a frame's in an editor's preview.
+    const view = this.docRootEl.ownerDocument.defaultView ?? window;
     // Scoped global `window` keyboard forwarding: allows `T` tablet, `WASD`, `Space`, `<Controls>`,
     // and `window.addEventListener('keydown'|'keyup', ...)` to work when focus sits on `document.body`
-    // or a non-focusable `<canvas>` / `<softn-scene3d>` without hijacking host inputs or sibling containers.
-    if ((eventType === 'keydown' || eventType === 'keyup') && typeof window !== 'undefined') {
+    // or a non-focusable `<canvas>` / `<softn-scene3d>`, for the app the person is in (person-in-app.ts).
+    if (eventType === 'keydown' || eventType === 'keyup') {
       const onWinKey = (ev: Event) => {
         if (this.disposed || this.seenWindowEvents.has(ev)) return;
-        const ownRoot = this.viewportEl.getRootNode() as ShadowRoot | Document;
-        // Never intercept keyboard input inside nested `<softn-app>` elements (including inside guest shadow roots).
-        let deepActive: Element | null = ownRoot.activeElement;
-        while (deepActive) {
-          if (isNestedAppElement(deepActive)) return;
-          const sr = deepActive.shadowRoot;
-          if (!sr || !this.shadowRoots.has(sr)) break;
-          deepActive = sr.activeElement;
-        }
-        if (typeof ev.composedPath === 'function') {
+        const key = keyOf(ev);
+        // A key the app heard go down comes up for it wherever the person is by then: they walked on for ever.
+        const released = eventType === 'keyup' && this.keysDown.delete(key);
+        if (!released && typeof ev.composedPath === 'function') {
           for (const node of ev.composedPath()) {
             if (node === this.viewportEl || node === this.docRootEl) break;
             if (node instanceof Element) {
@@ -3528,50 +3573,10 @@ export class HostDomPatcher {
             }
           }
         }
-        const active = typeof document !== 'undefined' ? document.activeElement : null;
-        let activeIsSelf = false;
-        let activeInOuterChrome = false;
-        if (active) {
-          if (this.docRootEl.contains(active)) {
-            activeIsSelf = true;
-          } else {
-            let chainMatches = true;
-            for (let r: Node = this.docRootEl.getRootNode(); r instanceof ShadowRoot; r = r.host.getRootNode()) {
-              const outer: Node = r.host.getRootNode();
-              const outerActive: Element | null = outer instanceof ShadowRoot ? outer.activeElement : active;
-              if (outerActive !== r.host) {
-                chainMatches = false;
-                if (outer instanceof ShadowRoot && outerActive !== null) {
-                  activeInOuterChrome = true;
-                }
-              }
-              if (r.host === active) {
-                activeIsSelf = chainMatches;
-                break;
-              }
-            }
-          }
-        }
-        if (activeInOuterChrome) return;
-        if (active && active !== document.body && active !== document.documentElement && !activeIsSelf) {
-          const tag = active.tagName;
-          if (
-            tag === 'INPUT' ||
-            tag === 'TEXTAREA' ||
-            tag === 'SELECT' ||
-            tag === 'BUTTON' ||
-            tag === 'A' ||
-            tag === 'SUMMARY' ||
-            tag === 'SOFTN-APP' ||
-            (active as HTMLElement).isContentEditable
-          ) {
-            return;
-          }
-        }
-        const multiContainerPage = ACTIVE_PATCHERS.size > 1;
-        if (multiContainerPage && !this.hasFocus && !activeIsSelf) return;
+        if (!released && !this.input.hears(ev)) return;
         this.seenWindowEvents.add(ev);
         if (eventType === 'keydown') {
+          this.keysDown.add(key);
           const ke = ev as KeyboardEvent;
           const isNavKey =
             ke.key === ' ' ||
@@ -3579,7 +3584,7 @@ export class HostDomPatcher {
             ke.key === 'ArrowDown' ||
             ke.key === 'ArrowLeft' ||
             ke.key === 'ArrowRight';
-          if (isNavKey && (this.hasFocus || activeIsSelf || !multiContainerPage)) {
+          if (isNavKey) {
             const rect = this.viewportEl.getBoundingClientRect();
             if (rect.width > 0 && rect.height > 0 && this.viewportEl.querySelector('softn-scene3d, canvas')) {
               ke.preventDefault();
@@ -3589,19 +3594,18 @@ export class HostDomPatcher {
         const props = serializeDomEvent(ev, this.viewportEl, this.findNearestNodeId.bind(this), this.origin(false));
         this.callbacks.onEvent(1, eventType, props, []);
       };
-      window.addEventListener(eventType, onWinKey);
-      this.cleanupFns.push(() => window.removeEventListener(eventType, onWinKey));
+      view.addEventListener(eventType, onWinKey);
+      this.cleanupFns.push(() => view.removeEventListener(eventType, onWinKey));
     }
 
     // Forward `window` blur so `<Controls>` releases held movement keys on tab/window switch.
-    if (eventType === 'blur' && typeof window !== 'undefined') {
+    if (eventType === 'blur') {
       const onWinBlur = () => {
         if (this.disposed) return;
-        this.hasFocus = false;
         this.callbacks.onEvent(-1, 'blur', {}, []);
       };
-      window.addEventListener('blur', onWinBlur);
-      this.cleanupFns.push(() => window.removeEventListener('blur', onWinBlur));
+      view.addEventListener('blur', onWinBlur);
+      this.cleanupFns.push(() => view.removeEventListener('blur', onWinBlur));
     }
 
     // An image of the first page may have loaded before the script asked to hear of it (its
@@ -3892,31 +3896,12 @@ export class HostDomPatcher {
     walk(root);
   }
 
-  private releaseOwnedPointerLock(): void {
-    try {
-      const root = this.docRootEl.getRootNode();
-      const shadowLocked = root instanceof ShadowRoot ? root.pointerLockElement : null;
-      const docLocked = typeof document !== 'undefined' ? document.pointerLockElement : null;
-      if (
-        shadowLocked != null ||
-        (docLocked != null && (this.docRootEl.contains(docLocked) || docLocked === this.docRootEl))
-      ) {
-        document.exitPointerLock?.();
-      }
-    } catch {
-      // Ignore
-    }
-  }
-
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    ACTIVE_PATCHERS.delete(this);
-    this.hasFocus = false;
-    this.pointerLockWasOwned = false;
     this.activeDragNodeId = null;
     this.activeDragPointerId = null;
-    this.releaseOwnedPointerLock();
+    this.input.dispose();
     for (const fn of this.cleanupFns) fn();
     this.cleanupFns.length = 0;
     if (this.scrollSettle !== null) clearTimeout(this.scrollSettle);
@@ -4003,6 +3988,9 @@ function deepestFocus(el: Element): Element {
   }
   return deep;
 }
+
+/** A key by its place on the keyboard: with Shift let go of in between, the letter that comes up is another. */
+const keyOf = (e: Event): string => (e as KeyboardEvent).code || (e as KeyboardEvent).key;
 
 /** Whether a person types into an element: a field, or a region of the page that is edited in place. */
 function typedInto(el: Element): boolean {
@@ -4106,6 +4094,9 @@ function touchPoints(list: TouchList | null | undefined, origin: AppOrigin): Arr
   }
   return points;
 }
+
+/** What a field hears as its caret moves, or as the person leaves it for a button that writes at it. */
+const CARET_EVENTS = new Set(['input', 'select', 'keydown', 'keyup', 'pointerup', 'mouseup', 'click', 'focusin', 'focusout', 'blur']);
 
 function serializeDomEvent(
   e: Event,
@@ -4228,9 +4219,19 @@ function serializeDomEvent(
     out.deltaZ = we.deltaZ;
     out.deltaMode = we.deltaMode;
   }
-  if ('data' in e && typeof (e as InputEvent).data === 'string') {
-    out.data = (e as InputEvent).data;
+  if ('data' in e && (typeof (e as InputEvent).data === 'string' || typeof (e as InputEvent).inputType === 'string')) {
+    // Nothing typed (a character deleted, a line begun) is null, and the kind of change says which.
+    out.data = (e as InputEvent).data ?? null;
     out.inputType = (e as InputEvent).inputType;
+  }
+  // Where the caret is in the field it happened in, for code that writes at it.
+  if (CARET_EVENTS.has(e.type) && (targetEl instanceof HTMLInputElement || targetEl instanceof HTMLTextAreaElement) && typeof targetEl.selectionStart === 'number') {
+    out.caret = [targetEl.selectionStart, targetEl.selectionEnd, targetEl.selectionDirection];
+  }
+  // What a transition or an animation was of, and how long it ran.
+  if ('elapsedTime' in e) {
+    const ran = e as unknown as Record<string, unknown>;
+    for (const name of ['propertyName', 'animationName', 'elapsedTime', 'pseudoElement']) if (ran[name] !== undefined) out[name] = ran[name];
   }
   // A <details> or a popover opened or closed: which it is now, and was.
   const toggled = e as Event & { newState?: unknown; oldState?: unknown };

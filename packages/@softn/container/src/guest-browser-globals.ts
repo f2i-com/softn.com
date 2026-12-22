@@ -261,13 +261,29 @@ export const GUEST_BROWSER_GLOBALS_SOURCE = String.raw`
   function Sheet(owner) {
     this.ownerNode = owner;
     this.cssRules = [];
-    this.disabled = false;
+    this._off = false;
     this.type = 'text/css';
     this.href = null;
     this.parentStyleSheet = null;
     this._text = null;
     this._due = false;
   }
+  // For the app's getComputedStyle, which reads a sheet as it is now and not as it was written
+  // into the page: the sheet of a <style>, and who is told of each change of one
+  // (guest-web-extras.ts, STYLES).
+  var watched = g.__softnSheets = { of: function (owner) { return sheets ? sheets.get(owner) : undefined; }, heard: null };
+  // With no place, all of the sheet is to be read again.
+  function changed(sheet, at, removed, text) { if (watched.heard) watched.heard(sheet, at, removed, text); }
+  Object.defineProperty(Sheet.prototype, 'disabled', {
+    configurable: true,
+    get: function () { return this._off; },
+    set: function (value) {
+      if (this._off === !!value) return;
+      this._off = !!value;
+      if (this.ownerNode && typeof g.__softnPushExtraOp === 'function') g.__softnPushExtraOp(['p', this.ownerNode.__softnNode, 'sheetOff', this._off]);
+      changed(this);
+    },
+  });
   Sheet.prototype.insertRule = function (rule, index) {
     var text = String(rule).trim();
     var at = index === undefined ? 0 : Number(index);
@@ -280,6 +296,7 @@ export const GUEST_BROWSER_GLOBALS_SOURCE = String.raw`
     var brace = text.indexOf('{');
     this.cssRules.splice(at, 0, { cssText: text, type: ruleType(text), selectorText: brace > 0 && text.charAt(0) !== '@' ? text.slice(0, brace).trim() : undefined, parentStyleSheet: this, style: {} });
     touch(this);
+    changed(this, at, 0, text);
     return at;
   };
   Sheet.prototype.deleteRule = function (index) {
@@ -287,6 +304,7 @@ export const GUEST_BROWSER_GLOBALS_SOURCE = String.raw`
     if (!(at >= 0 && at < this.cssRules.length)) throw failure('The index provided (' + index + ') is larger than the maximum index (' + (this.cssRules.length - 1) + ').', 'IndexSizeError');
     this.cssRules.splice(at, 1);
     touch(this);
+    changed(this, at, 1, null);
   };
   Sheet.prototype.addRule = function (selector, style, index) {
     this.insertRule(selector + '{' + style + '}', index === undefined ? this.cssRules.length : index);
@@ -381,6 +399,77 @@ export const GUEST_BROWSER_GLOBALS_SOURCE = String.raw`
   eventClass('ProgressEvent', 'Event', { lengthComputable: false, loaded: 0, total: 0 });
   eventClass('MessageEvent', 'Event', { data: null, origin: '', lastEventId: '', source: null, ports: [] });
   eventClass('CloseEvent', 'Event', { code: 0, reason: '', wasClean: false });
+
+  // ---------------------------------------------------------------------------
+  // 7b. What nobody caught, told to the app
+  // ---------------------------------------------------------------------------
+  // An error in a timer, a listener or a script, and a promise a callback returned that
+  // failed, are the window's to hear (window.onerror, an 'error' or 'unhandledrejection'
+  // listener), as a browser tells them. The host is told as well, whatever the app says of
+  // it: cancelling the event keeps nothing from the host. (A promise that fails with nobody
+  // holding it is not known here: the engine does not say.)
+  var FAILURES = { error: 1, unhandledrejection: 1 };
+  var failures = doc && typeof g.EventTarget === 'function' ? new g.EventTarget() : null;
+  if (failures) {
+    // Listeners of the window's own for these, each run apart from the others' errors.
+    var pageAdd = g.addEventListener;
+    var pageRemove = g.removeEventListener;
+    var pageDispatch = g.dispatchEvent;
+    g.addEventListener = function (type, listener, options) {
+      if (!FAILURES[type]) return pageAdd(type, listener, options);
+      failures.addEventListener(type, listener, options);
+      // An element's own error (an image that did not load) passes the window on its way down.
+      if (type === 'error' && (options === true || (options && options.capture))) doc.addEventListener(type, listener, options);
+    };
+    g.removeEventListener = function (type, listener, options) {
+      if (!FAILURES[type]) return pageRemove(type, listener, options);
+      failures.removeEventListener(type, listener, options);
+      if (type === 'error') doc.removeEventListener(type, listener, options);
+    };
+    g.dispatchEvent = function (event) {
+      if (!event || !FAILURES[event.type]) return pageDispatch(event);
+      ['target', 'currentTarget', 'srcElement'].forEach(function (name) {
+        try { Object.defineProperty(event, name, { configurable: true, get: function () { return g; }, set: function () {} }); } catch (e) {}
+      });
+      failures.dispatchEvent(event);
+      var handler = g['on' + event.type];
+      if (typeof handler === 'function' && event._stop !== 2) {
+        // window.onerror is given what went wrong, and says true to cancel; the other is an ordinary handler.
+        var error = event.type === 'error';
+        var said = error ? handler.call(g, event.message, event.filename, event.lineno, event.colno, event.error) : handler.call(g, event);
+        if (said === error) event.preventDefault();
+      }
+      return !event.defaultPrevented;
+    };
+    var telling = false;
+    g.__softnTellError = function (phase, reason) {
+      // An error in what hears errors is the host's alone, or it would be told of itself for good.
+      if (telling) return;
+      telling = true;
+      try {
+        if (phase === 'unhandledrejection') {
+          var promise = Promise.reject(reason);
+          promise.then(undefined, function () {});
+          g.dispatchEvent(new g.PromiseRejectionEvent(phase, { cancelable: true, reason: reason, promise: promise }));
+        } else {
+          var named = reason !== null && typeof reason === 'object' && typeof reason.message === 'string';
+          g.dispatchEvent(new g.ErrorEvent('error', {
+            cancelable: true, error: reason, filename: g.location ? String(g.location.href) : '',
+            message: 'Uncaught ' + (named ? (reason.name || 'Error') + (reason.message ? ': ' + reason.message : '') : String(reason)),
+          }));
+        }
+      } catch (error) {
+        if (typeof g.__softnReportError === 'function') g.__softnReportError('event', error, 0);
+      } finally {
+        telling = false;
+      }
+    };
+    define('reportError', function reportError(error) {
+      if (arguments.length === 0) throw new TypeError("Failed to execute 'reportError' on 'Window': 1 argument required, but only 0 present.");
+      if (typeof g.__softnReportError === 'function') g.__softnReportError('runtime', error, 0);
+      else g.console.error(error);
+    });
+  }
 
   // A list of nodes is an array here: asked whether it is a NodeList, it says what it is.
   ['NodeList', 'HTMLCollection'].forEach(function (name) {

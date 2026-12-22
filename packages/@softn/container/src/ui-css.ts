@@ -22,9 +22,9 @@ export const FRAME_BASE_CSS = `
 
 /** The app's page, in the root the page is drawn in. */
 export const PAGE_BASE_CSS = `
+/* As wide as a page's body is by itself, which leaves room for its margins, and as tall as the page. */
 [data-softn-viewport] {
-  width: 100%;
-  min-height: 100%;
+  min-height: var(--softn-page-fill, 100%);
   box-sizing: border-box;
 }
 `;

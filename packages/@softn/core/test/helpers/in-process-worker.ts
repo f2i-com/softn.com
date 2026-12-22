@@ -12,6 +12,15 @@ const workerScope = self as unknown as {
   onmessage: ((event: { data: unknown }) => unknown) | null;
 };
 
+/**
+ * How a message is handed over: in a turn of its own. A timer is one, and Windows gives a timer
+ * about 15 ms, however short it is asked for: a test of many messages in a row hands over
+ * setImmediate, which waits for nothing, as a real worker's messages do not.
+ */
+type Turn = (deliver: () => void) => unknown;
+const byTimer: Turn = (deliver) => setTimeout(deliver, 0);
+let turn = byTimer;
+
 /** Every worker made while a test runs, so the test's end can stop them all. */
 const made = new Set<InProcessWorker>();
 
@@ -24,7 +33,7 @@ export class InProcessWorker {
     made.add(this);
     workerScope.postMessage = (message: unknown) => {
       // Asked again when the timer fires: a real worker that was terminated delivers nothing more.
-      if (!this.terminated) setTimeout(() => { if (!this.terminated) this.onmessage?.({ data: message } as MessageEvent); }, 0);
+      if (!this.terminated) turn(() => { if (!this.terminated) this.onmessage?.({ data: message } as MessageEvent); });
     };
   }
   postMessage(message: unknown): void {
@@ -33,7 +42,7 @@ export class InProcessWorker {
     // script afterwards; when the test had ended by then, the script's answer went to the page's
     // own postMessage, which threw, and the run failed with every test passing (about one run in
     // three of the live-update tests, which end a worker and start another).
-    setTimeout(() => { if (!this.terminated) void workerScope.onmessage?.({ data: message }); }, 0);
+    turn(() => { if (!this.terminated) void workerScope.onmessage?.({ data: message }); });
   }
   terminate(): void {
     this.terminated = true;
@@ -44,8 +53,9 @@ export class InProcessWorker {
  * Run `body` with `Worker` standing for an InProcessWorker and the worker
  * script loaded, then put the page's `Worker` and `postMessage` back.
  */
-export async function withInProcessWorker<T>(body: () => Promise<T>): Promise<T> {
+export async function withInProcessWorker<T>(body: () => Promise<T>, by: Turn = byTimer): Promise<T> {
   const realPostMessage = workerScope.postMessage;
+  turn = by;
   vi.stubGlobal('Worker', InProcessWorker);
   await import('../../src/runtime/script-worker');
   try {
@@ -53,6 +63,7 @@ export async function withInProcessWorker<T>(body: () => Promise<T>): Promise<T>
   } finally {
     for (const worker of made) worker.terminate();
     made.clear();
+    turn = byTimer;
     vi.unstubAllGlobals();
     // The page's own postMessage is put back for what calls it as a page does (a message and a
     // target origin). A script still finishing a call it was handed before the test ended answers
