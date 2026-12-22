@@ -305,14 +305,15 @@ for (const [width, height] of [[390, 667], [320, 568], [667, 375]]) {
     const context = await browser.newContext({ baseURL, viewport: { width, height }, hasTouch: true, isMobile: true });
     const page = await context.newPage();
     await open(page);
-    const measure = () => page.evaluate(() => {
+    // Against the screen's own size: a phone's window grows with what sticks out of the page.
+    const measure = () => page.evaluate(([screenWidth, screenHeight]) => {
       const shown = [...document.querySelectorAll('button,a[href],input,select,summary')].filter(e => e.checkVisibility());
       const name = (e: Element) => e.getAttribute('aria-label') || e.getAttribute('title') || e.textContent!.trim();
       const small = shown.filter(e => { const { width, height } = (e.closest('label') ?? e).getBoundingClientRect(); return width < 39.5 || height < 39.5; });
       // Lists scroll. Everything else has to be on the screen.
-      const cut = shown.filter(e => { const r = e.getBoundingClientRect(); return !e.closest('.cards,.scroll,.tree-list') && (r.right > innerWidth + 1 || r.left < -1 || r.bottom > innerHeight + 1); });
-      return { small: small.map(name), cut: cut.map(name), wide: document.documentElement.scrollWidth > innerWidth };
-    });
+      const cut = shown.filter(e => { const r = e.getBoundingClientRect(); return !e.closest('.cards,.scroll,.tree-list') && (r.right > screenWidth + 1 || r.left < -1 || r.bottom > screenHeight + 1); });
+      return { small: small.map(name), cut: cut.map(name), wide: document.documentElement.scrollWidth > screenWidth };
+    }, [width, height]);
     expect(await measure()).toEqual({ small: [], cut: [], wide: false });
     for (const panel of ['Scene tree', 'Inspector']) {
       await button(page, panel).tap();

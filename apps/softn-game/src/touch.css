@@ -53,6 +53,8 @@
 }
 @media (pointer: coarse) and (max-width: 345px) {
   .expand { bottom: 68px }
+  /* Four buttons for a finger stand beside the name. */
+  .inspector .bar h2 svg { display: none }
 }
 @media (pointer: coarse) and (max-height: 490px) {
   main:not(.playing) { --header-size: 50px }
