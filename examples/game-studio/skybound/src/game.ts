@@ -1,13 +1,14 @@
 import {direct,finishShot,portrait} from './cinematics.ts'
 import {bindAudio,music,cue} from './audio.ts'
 import {updateActors,ringBell} from './actors.ts'
-import type {Game, GameHooks, GameTarget} from '@softn/game'
+import type {Game, GameHooks, GameTarget, GamepadButtonName} from '@softn/game'
 import {initial,validate,type Progress} from './save.ts'
 import {names,parts,sequence,missing,targets,dialogue,use} from './rules.ts'
 import {distance,navigator} from './navigation.ts'
 import {launch,fly,reset,clamp,type Flight} from './flight.ts'
 import {saveSlot} from './session.ts'
 import {interfaceFor,prefs,configure,storeOptions} from './ui.ts'
+import {backOf,commandOf,ways,wayKeys} from './pad.ts'
 import {updateWorld} from './atmosphere.ts'
 
 let play:ReturnType<typeof journey>
@@ -20,6 +21,7 @@ export function start(game:Game){
  play=journey(game,saved,ui)
 }
 export function update(_game:Game,dt:number){play.tick(dt)}
+export function gamepad(_game:Game,button:GamepadButtonName){return play.press(button)}
 
 /** The same campaign starts with a temporary journal only in a headless
  * session. Rendered play retains its title screen, controls and saved game. */
@@ -32,6 +34,7 @@ export function createHooks():GameHooks {
      run=journey(game)
    },
    update(game,dt){if(game.headless)run.tick(dt);else update(game,dt)},
+   gamepad:(game,button)=>!game.headless&&gamepad(game,button),
    interactions:game=>game.headless?run.interactions():[],
    use:(game,target)=>game.headless && run.useTarget(target),
    publicState:game=>game.headless?run.observe():{}
@@ -53,19 +56,21 @@ function journey(g:Game,restart?:Progress,ui?:ReturnType<typeof interfaceFor>){
  let arrivalPending=false
  const list=Object.keys(names).filter(id=>obj(id))
  let s=initial(),mode='',from='',action='',flight:Flight|undefined,showNav=false
- let footAt=0,called=false,missed=0,guide='',guideUntil=0,note='',noteUntil=0,hintAt=-4
+ let footAt=0,called=false,missed=0,guide='',guideUntil=0,note:string|(()=>string)='',noteUntil=0,hintAt=-4
  let focus=''
  let previous=new Set<string>(),shot='',clock=0,alive=true,walk=0,catMode='idle'
  let retry=()=>{},recover=()=>{},afterSave=()=>{}
  const slot=saveSlot(g,standalone,(message,conflict)=>{
    menu('failure','Journal unavailable',message,[[conflict?'l':'t',conflict?'L   Reload':'T   Retry'],['u','U   Session only']])
  })
- function menu(id:string,title='',body='',actions:string[][]=[],tag='Skybound'){
+ function menu(id:string,title='',body:string|(()=>string)='',actions:string[][]=[],tag='Skybound'){
    mode=id;g.paused=!!id&&id!=='title'
    ui?.menu(id,tag,title,body,actions,s.parts)
    if(id)ui?.hud(false,'','','',slot.status,'',false)
  }
- function flash(text:string,seconds=3){note=text;noteUntil=g.time+seconds}
+ function flash(text:string|(()=>string),seconds=3){note=text;noteUntil=g.time+seconds}
+ /** What a hint calls a key: its letter, or the button of a gamepad. */
+ const key=(k:string)=>ui?.key(k)??k.toUpperCase()
  function title(){
    const options=[['n','New Game    N'],['o','Settings    O']]
    if(slot.saved)options.unshift(['enter','Continue    ↵'])
@@ -156,7 +161,9 @@ function journey(g:Game,restart?:Progress,ui?:ReturnType<typeof interfaceFor>){
    }).concat([['p','Back']]))
  }
  function pause(){
-   menu('pause','Journey paused','WASD   Walk   /   Shift   Run   /   Space   Jump\nDrag   Look   /   F   North   /   N   Coordinates\nQ   Sinder   /   C   Chart   /   E   Use\nIn flight, reload returns to the departure dock.',[['p','Resume    P'],['o','Settings    O'],['c','Chart    C'],['n','New Game    N']])
+   menu('pause','Journey paused',()=>(g.input.device==='gamepad'?
+     'Left stick   Walk   •   '+key('shift')+'   Run   •   '+key(' ')+'   Jump\nRight stick   Look   •   '+key('f')+'   North   •   '+key('e')+'   Use\n'+key('q')+'   Sinder   •   '+key('c')+'   Chart':
+     'WASD   Walk   /   Shift   Run   /   Space   Jump\n'+(ui?.looks()==='Click'?'Mouse':'Drag')+'   Look   /   F   North   /   N   Coordinates\nQ   Sinder   /   C   Chart   /   E   Use')+'\nIn flight, reload returns to the departure dock.',[['p','Resume    P'],['o','Settings    O'],['c','Chart    C'],['n','New Game    N']])
  }
  function chart(){
    menu('chart','Courier’s log',Object.keys(parts).map(id=>((s.parts&parts[id])?'◆  ':'◇  ')+names[id]).join('\n')+
@@ -226,7 +233,8 @@ function journey(g:Game,restart?:Progress,ui?:ReturnType<typeof interfaceFor>){
    const gates=Array.from({length:bell?2:3},(_,i)=>pos('hoop'+(i+1)))
    flight=launch(ship.position,gates,bell?1:-1)
    g.player!.visible=false;ui?.clear()
-   flash(ui?.touch()?'Stick to steer and throttle   •   Rise or Dive':'W / S   Throttle     A / D   Steer     Space / Shift   Rise / Dive',4)
+   flash(()=>ui?.touch()?'Stick to steer and throttle   •   Rise or Dive':g.input.device==='gamepad'?
+     'Left stick   Steer and throttle   •   '+key(' ')+'   Rise   •   '+key('shift')+'   Dive':'W / S   Throttle     A / D   Steer     Space / Shift   Rise / Dive',4)
  }
  function interact(id:string){
    if(!id)return
@@ -263,7 +271,7 @@ function journey(g:Game,restart?:Progress,ui?:ReturnType<typeof interfaceFor>){
    }
    if(sequence.includes(id)){
      guide=''
-     if(!s.bellStep){missed++;flash(missed>=4?'Ask Sinder with Q for each bell':missed>=2?'The tune slipped. Check the chart with C.':'A dull clunk. Try again.')}
+     if(!s.bellStep){missed++;flash(missed>=4?'Ask Sinder with '+key('q')+' for each bell':missed>=2?'The tune slipped. Check the chart with '+key('c')+'.':'A dull clunk. Try again.')}
      else flash(s.bellStep===3?'The stair rises. Turn the lens.':names[id]+'   '+s.bellStep+' / 3')
      nav.unlock(s.bellStep===3)
    }
@@ -319,7 +327,8 @@ function journey(g:Game,restart?:Progress,ui?:ReturnType<typeof interfaceFor>){
  function walkTick(dt:number,x:number,z:number,k:string,dx:number,dy:number){
    if(k==='n')showNav=!showNav
    if(k==='c'){chart();return}
-   walk=nav.move(dt,x,z,g.keys.has('shift'),k===' ',dx,dy,k==='f')
+   // A drag moves the camera round the courier. A stick or a held mouse turns where one looks.
+   walk=nav.move(dt,x,z,g.keys.has('shift'),k===' ',dx-g.input.lookX,dy-g.input.lookY,k==='f')
    if(k===' ')cue('jump')
    if(walk&&g.time>footAt){cue('foot');footAt=g.time+(walk>.8?.31:.44)}
    if(!bell&&!called&&!s.repaired&&distance(p,pos('mara'))<4.7){
@@ -344,7 +353,7 @@ function journey(g:Game,restart?:Progress,ui?:ReturnType<typeof interfaceFor>){
    catMode=direct(g,shot,t)
    if(k==='e'||k==='escape'||!prefs.motion||t>(shot==='repair'?2:6)){
      finishShot(g,shot)
-     if(shot==='intro')flash(ui?.touch()?'Left thumb to walk    •    Drag right to look':'WASD    Walk     •     Drag    Look     •     Q    Ask Sinder     •     C    Chart',6)
+     if(shot==='intro')flash(()=>ui?.touch()?'Left thumb to walk    •    Drag right to look':(g.input.device==='gamepad'?'Left stick':'WASD')+'    Walk     •     '+(ui?.looks()??'Drag')+'    Look     •     '+key('q')+'    Ask Sinder     •     '+key('c')+'    Chart',6)
      if(shot==='end')end()
      shot='';ui?.clear()
    }
@@ -367,7 +376,8 @@ function journey(g:Game,restart?:Progress,ui?:ReturnType<typeof interfaceFor>){
    }
    if(shot){verb='Skip';status='';target=''}
    const loc=showNav&&!shot?(f||p).x.toFixed(1)+'  /  '+(f||p).z.toFixed(1):''
-   ui.hud(!mode,status,verb?(ui.touch()?'':'E    ')+verb:'',g.time<noteUntil&&!shot?note:target,slot.status,loc,!!f)
+   const said=typeof note==='string'?note:note()
+   ui.hud(!mode,status,verb?(ui.touch()?'':ui.key(shot&&g.input.device==='gamepad'?' ':'e')+'    ')+verb:'',g.time<noteUntil&&!shot?said:target,slot.status,loc,!!f)
  }
  function interactions():GameTarget[]{
    const command=mode==='dialogue'||mode==='end'?'continue':mode?'':shot?'skip':flight?'reset_flight':''
@@ -394,18 +404,40 @@ function journey(g:Game,restart?:Progress,ui?:ReturnType<typeof interfaceFor>){
      repaired:s.repaired,beaconLit:s.beaconLit,finished:s.finished,hints:s.hints,
      direction:guide && g.time<guideUntil?nav.bearing(pos(guide)):'',hoops:flight?.next??0}
   },
+  /** A button of a gamepad has gone down. True keeps it from what the SDK does with it. */
+  press(button:GamepadButtonName){
+   if(!ui)return false
+   // The first press in an open menu shows where one is, and moves nothing yet.
+   const fresh=ui.pad(true),way=ways[button]
+   if(mode){
+     if(way){if(!fresh)ui.step(...way)}
+     else if(button==='south'||button==='start'&&mode==='title')ui.pick()
+     else if(button==='east'||button==='start'||button==='select'&&mode==='chart')ui.tap(backOf[mode]||'')
+     return true
+   }
+   if(shot){
+     if(['south','west','east','start'].includes(button))ui.tap('e')
+     return true
+   }
+   const command=commandOf(button,!!flight)
+   if(command)ui.tap(command)
+   return command!==undefined
+  },
   restart(){alive=false;slot.abandon();return s===slot.data?slot.saved||s:undefined},
   tick(dt:number){
    const input=ui?.read()??{command:'',ax:0,az:0,yaw:0,pitch:0},held=(a:string,b:string)=>Number(g.keys.has(a)||g.keys.has(b))
    let k=input.command
    for(const key of g.keys)if(!previous.has(key)&&!k)k=key
+   const pad=g.input.device==='gamepad'
+   if(!ui?.pad(pad)&&mode&&pad)for(const [key,x,y] of wayKeys)if(g.keys.has(key)&&!previous.has(key))ui?.step(x,y)
    previous=new Set(g.keys)
    if(mode)modal(k)
    else if(shot)cinematic(dt,k)
    else if(k==='escape'||k==='p')pause()
    else{
-     const x=clamp(input.ax+held('d','arrowright')-held('a','arrowleft'),-1,1)
-     const z=clamp(input.az+held('s','arrowdown')-held('w','arrowup'),-1,1)
+     // A key is all the way, and a gamepad's stick as far as it leans.
+     const x=clamp(input.ax+(pad?g.input.moveX:held('d','arrowright')-held('a','arrowleft')),-1,1)
+     const z=clamp(input.az+(pad?-g.input.moveY:held('s','arrowdown')-held('w','arrowup')),-1,1)
      if(flight)crossing(flight,dt,x,z,Number(g.keys.has(' '))-Number(g.keys.has('shift')),k)
      else walkTick(dt,x,z,k,input.yaw,input.pitch)
    }

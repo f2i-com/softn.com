@@ -22,18 +22,21 @@ export function amberRun() {
     ...[[0,1.65],[0,-.1],[0,-2.15],[1.55,-2.15],[3.1,-2.15]].map(([x,z],i) =>
       makeNode('coin', 'amber'+i, { name: 'Amber '+(i+1), position: [x,.72,z], role: 'pickup' })),
   ];
-  project.code = `let round = 0, started = null, best = 0;
+  project.code = `let round = 0, started = null, best = 0, first = '';
 const say = text => { document.getElementById('message').textContent = text; };
+// The line before the run names a key, or a button of what the player has taken up.
+const ready = (game, text) => say((first = text) + '   ·   Hold ' + game.input.nameOf('forward'));
+export function device(game) { if (started === null) ready(game, first); }
 
 export function start(game) {
   const id = ++round;
   started = null;
-  say(best ? 'Best ' + best + '   ·   Hold W or ↑' : 'Collect five coins   ·   Hold W or ↑');
+  ready(game, best ? 'Best ' + best : 'Collect five coins');
   fetch('/api/scores').then(r => r.json()).then(data => {
     if (id !== round) return;
     best = data.scores[0]?.score || 0;
-    if (best && started === null) say('Best ' + best + '   ·   Hold W or ↑');
-  }).catch(() => { if (id === round && started === null) say('Offline practice   ·   Hold W or ↑'); });
+    if (best && started === null) ready(game, 'Best ' + best);
+  }).catch(() => { if (id === round && started === null) ready(game, 'Offline practice'); });
 }
 
 export function update(game) {
@@ -41,8 +44,8 @@ export function update(game) {
 }
 
 export function collect(game) {
-  if (game.score === 2) say('Turn right at the gate   ·   D or →');
-  if (game.score === 3) say('Two more   ·   Hold D or →');
+  if (game.score === 2) say('Turn right at the gate');
+  if (game.score === 3) say('Two more   ·   Keep right');
 }
 
 export function win(game) {

@@ -131,7 +131,6 @@ export function mantaSchool() {
       particles:{...createParticles('Fireflies'),count:52,size:.15,spread:.94,speed:.15,color:'#ffc444'}}));
   });
   project.code=`let collected, guide, school, boost;
-const touch=typeof matchMedia==='function' && matchMedia('(pointer: coarse)').matches;
 export function start(game) {
   collected=0;
   boost=0;
@@ -140,9 +139,12 @@ export function start(game) {
   document.getElementById('score').textContent='0 / 3';
   const button=document.getElementById('jump');
   if(button)button.textContent='Boost';
-  document.getElementById('message').textContent=touch
-    ?'Hold arrows to swim to the sun pearls'
-    :'Swim to the sun pearls   ·   WASD or arrows   ·   Hold Space to boost';
+  device(game);
+}
+// Again when the player goes over to a gamepad or back to the keys. A touch screen has a Boost button.
+export function device({input}) {
+  if(collected<3)document.getElementById('message').textContent='Swim to the sun pearls   ·   '+input.nameOf('move')+
+    (input.device==='touch' ? '' : '   ·   Hold '+input.nameOf('jump')+' to boost');
 }
 export function update(game,dt) {
   const {objects,keys,time,camera}=game;
@@ -174,9 +176,7 @@ export function update(game,dt) {
     if(!pearl.visible || pearl.position.distanceTo(p)>1.5)continue;
     pearl.visible=false;
     document.getElementById('score').textContent=++collected+' / 3';
-    if(collected===3)document.getElementById('message').textContent=touch
-      ?'Sun pearls recovered! Tap Restart to replay'
-      :'Sun pearls recovered!   ·   R to replay';
+    if(collected===3)document.getElementById('message').textContent='Sun pearls recovered!   ·   Restart to play again';
   }
 }`;
   return validateProject(project);

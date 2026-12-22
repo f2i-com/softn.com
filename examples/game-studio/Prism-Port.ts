@@ -63,7 +63,7 @@ export function prismPort(){
   points.forEach((pos,i)=>put('box','Prism-'+i,gold,pos,[.55,.55,.55],{rotation:[45,0,45],shader:glow(3.2)}));
   put('fox','Comet','#fc7120',[-4.25,0,1.75],[1.3,1.3,1.3],{rotation:[0,29,0],
     navigation:{type:'agent',target:'Prism-0',speed:5.5}});
-  p.code=`const prompts=['W  ·  Ascend','D  ·  Cross the gallery','S  ·  Return to the dock'];
+  p.code=`const ways=['forward','right','backward'], prompts=['Ascend','Cross the gallery','Return to the dock'];
 let count,travelling;
 function prompt(text) {
   document.getElementById('score').textContent=count+' / 3';
@@ -72,7 +72,11 @@ function prompt(text) {
 export function start(game) {
   count=0;travelling=false;
   game.navigation.stop('Comet');
-  prompt(prompts[0]);
+  device(game);
+}
+// Also when the player goes over to a gamepad or back to the keys.
+export function device(game) {
+  if(!travelling && count<3)prompt(game.input.nameOf(ways[count])+'  ·  '+prompts[count]);
 }
 export function update(game){
   for(let i=0;i<26;i++){
@@ -89,7 +93,8 @@ export function update(game){
     game.objects.get('Prism-'+count).visible=false;
     travelling=false;
     count++;
-    prompt(count===3?'All prisms delivered!   ·   R to restart':prompts[count]);
+    if(count===3)prompt('All prisms delivered!   ·   Restart to play again');
+    else device(game);
   }
 }`;
   return validateProject(p);

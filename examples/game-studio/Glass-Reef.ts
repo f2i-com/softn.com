@@ -140,7 +140,11 @@ export function start(game) {
   elapsed = 0;
   active = -1;
   document.getElementById('score').textContent = '0 / 3';
-  tell('Centre the lens over each pearl   ·   WASD or arrows');
+  device(game);
+}
+// Again when the player goes over to a gamepad or back to the keys.
+export function device(game) {
+  if (!caught.size) tell('Centre the lens over each pearl   ·   ' + game.input.nameOf('move'));
 }
 export function update(game, dt) {
   const {keys,objects,time} = game;
@@ -179,7 +183,7 @@ export function update(game, dt) {
   caught.add(match);
   objects.get('pearl'+match).visible = objects.get('shine'+match).visible = false;
   document.getElementById('score').textContent = caught.size+' / 3';
-  tell(caught.size === 3 ? 'Reef complete!   ·   R to replay' : 'Pearl collected!   ·   Find the next shell');
+  tell(caught.size === 3 ? 'Reef complete!   ·   Restart to play again' : 'Pearl collected!   ·   Find the next shell');
 }`;
   return validateProject(project);
 }

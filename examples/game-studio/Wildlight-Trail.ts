@@ -137,7 +137,14 @@ export function start(game) {
   object(game,'Companion').scale.set(size,size,size);
   follow(game);
   tally(game);
-  message(ridge ? 'Wildlight Ridge  ·  Hold W or ↑' : 'Follow the lights  ·  Hold W or ↑');
+  message((ridge ? 'Wildlight Ridge' : 'Follow the lights') + '  ·  Hold ' + game.input.nameOf('forward'));
+}
+// The player has gone over to a gamepad or back to the keys. On the trail every frame writes the line.
+export function device(game) { if (ready && !visited) arrived(game); }
+function arrived(game) {
+  const cross = game.input.nameOf('jump');
+  message(!ridge ? cross + ' for Wildlight Ridge' :
+    'Trail complete!  ·  ' + (game.levelId === 'ridge' ? cross + ' to return' : 'Restart to play again'));
 }
 export function collect(game,item) {
   object(game,'Burst').position.copy(object(game,item.id).position);
@@ -159,8 +166,7 @@ export function win(game) {
   arrival = game.time;
   game.speed = 0;
   game.setWeather(ridge ? {preset:'Dusk',snow:.1,fogDensity:.021,skyColor:'#473272'} : 'Dawn',1.6);
-  message(ridge ? (game.levelId === 'ridge' ? 'Trail complete!  ·  Space to return' : 'Trail complete!  ·  R to restart') :
-    'Space for Wildlight Ridge');
+  arrived(game);
 }
 export function update(game) {
   follow(game);
@@ -171,7 +177,7 @@ export function update(game) {
       game.travel(ridge ? 'home':'ridge',{fireflies:game.totalScore}).then(ok=>{
         if (!ok) {
           visited = false;
-          message('Link the ridge in Levels to travel  ·  R to restart');
+          message('Link the ridge in Levels to travel  ·  Restart to play again');
         }
       });
     }
@@ -186,9 +192,8 @@ export function update(game) {
     const dist = Math.hypot(p.x-light.position.x,p.z-light.position.z);
     if (dist < nearest) { nearest = dist; target = light.position.z; }
   }
-  if (Math.abs(p.x) > .51) message(p.x > 0 ? 'A or ←  ·  Back to the path' : 'D or →  ·  Back to the path');
-  else if (p.z < target-.55) message('S or ↓  ·  Turn back for a light');
-  else if(game.score || p.z < -1) message((ridge?'Wildlight Ridge':'Wildlight Trail')+'  ·  Hold W or ↑');
-  else message(ridge ? 'Wildlight Ridge  ·  Hold W or ↑' : 'Follow the lights  ·  Hold W or ↑');
+  if (Math.abs(p.x) > .51) message(p.x > 0 ? '←  ·  Back to the path' : '→  ·  Back to the path');
+  else if (p.z < target-.55) message('↓  ·  Turn back for a light');
+  else message((ridge ? 'Wildlight Ridge' : game.score || p.z < -1 ? 'Wildlight Trail' : 'Follow the lights') + '  ·  Hold ' + game.input.nameOf('forward'));
 }`;
 }

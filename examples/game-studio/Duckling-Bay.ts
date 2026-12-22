@@ -139,7 +139,11 @@ export function start(game) {
     attachments.push({ child, parent, offset:child.position.clone().sub(parent.position), rest:child.quaternion.clone() });
   }
   score(0);
-  say('Rescue the ducklings   ·   Hold D or → to sail   ·   W / S to steer');
+  device(game);
+}
+// Again when the player goes over to a gamepad or back to the keys.
+export function device(game) {
+  if (!saved.length) say('Rescue the ducklings   ·   Sail right   ·   ' + game.input.nameOf('move'));
 }
 export function update(game) {
   const { objects, time, keys, physics } = game;
@@ -161,7 +165,7 @@ export function update(game) {
     const id='Duck'+i, duck=objects.get(id).position;
     if (!saved.includes(id) && Math.hypot(duck.x-p.x,duck.z-p.z)<1.55 && physics.fluidState('Tug')) {
       saved.push(id); score(saved.length);
-      say(saved.length===3 ? 'All aboard!   ·   R to replay' : 'Duckling rescued!   ·   Keep sailing right');
+      say(saved.length===3 ? 'All aboard!   ·   Restart to play again' : 'Duckling rescued!   ·   Keep sailing right');
     }
     const index=saved.indexOf(id);
     // Give each rescue its own lane beside the hull before following the stern.

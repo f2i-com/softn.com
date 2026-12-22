@@ -118,10 +118,13 @@ export function lotusFalls() {
   project.code=`// Hold A or D to guide the pearl. Space releases it to the next pool.
 let level,flight,held,from,aimed;
 function hint(text){document.getElementById('message').textContent=text;}
+const release=game=>hint('Aligned   ·   Press '+game.input.nameOf('jump'));
+// Again when the player goes over to a gamepad or back to the keys.
+export function device(game){if(aimed && flight<0 && level<3)release(game);}
 function score(){document.getElementById('score').textContent=level+' / 3';}
 export function start(game) {
   level=0;flight=-1;held=false;aimed=false;
-  score();hint('Guide the pearl   ·   Hold D or → to reach the gold ring');
+  score();hint('Guide the pearl right to the gold ring');
 }
 export function update(game,dt){
   if(level===3)return;
@@ -135,21 +138,24 @@ export function update(game,dt){
     p.y=from.y-1.05*flight+4.6*flight*(1-flight);
     if(flight>=1) {
       flight=-1;level++;aimed=false;score();
-      hint(level===1 ? 'Middle pool   ·   Hold A or ←' : 'Last pool   ·   Hold D or →');
+      hint(level===1 ? 'Middle pool   ·   Guide it left' : 'Last pool   ·   Guide it right');
     }
   } else {
     const axis=Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'));
     p.x=Math.min(2.4,Math.max(-2.4,p.x+axis*dt*3.5));
     p.y=gate.position.y+.056*Math.sin(time*3);
     const ready=Math.abs(p.x-gate.position.x)<.36;
-    if(ready!==aimed) hint(ready ? 'Aligned   ·   Press Space or W' : 'Guide the pearl   ·   A / D or arrows');
+    if(ready!==aimed) {
+      if(ready)release(game);
+      else hint('Guide the pearl back to the gold ring');
+    }
     aimed=ready;
     if(ready && key && !held) {
       p.x=gate.position.x;
       objects.get('Beacon-'+level).visible=true;
       game.emit('Beacon-'+level);
       gate.visible=false;
-      if(level===2){level++;score();objects.get('Pearl').visible=false;hint('All three pools alight!   ·   R to replay');}
+      if(level===2){level++;score();objects.get('Pearl').visible=false;hint('All three pools alight!   ·   Restart to play again');}
       else {flight=0;from=p.clone();hint('Follow the falls');}
     }
   }

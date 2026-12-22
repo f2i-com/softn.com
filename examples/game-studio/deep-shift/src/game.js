@@ -8,6 +8,7 @@ import { START, PAD, MACHINES } from './scenario.js'
 import { hud, reached } from './hud.js'
 import { layout } from './layout.js'
 import { controls } from './input.js'
+import { gamepad } from './pad.js'
 import { terrain } from './terrain.js'
 import { machinery } from './machinery.js'
 
@@ -34,6 +35,7 @@ export function createHooks() {
       if (shift) shift.frame(dt)
       else update(game, dt)
     },
+    gamepad: (_, button) => !shift && session?.press(button) === true,
     commands: () => shift?.commands() ?? [],
     use: (_, id) => shift?.use(id) === true,
     publicState: () => shift?.observe() ?? {},
@@ -47,6 +49,7 @@ function mine(g) {
     bind = machinery(g)
   const draw = hud(act, cam, g.objects),
     reset = controls(cam, act, () => u, land.heights, g.objects)
+  const pad = gamepad(g, cam, act, () => u, draw, land.heights)
   const fx = effects(g),
     sound = audio(g),
     slot = createSlot()
@@ -552,6 +555,7 @@ function mine(g) {
       else if (u.tab === 'dig') region(s.cuts[0] ?? 395)
       else if (!u.tab && (viewport().compact || cam.height > wide() * 2)) home()
     }
+    pad.frame(dt)
     if (seenStatus !== slot.status) {
       seenStatus = slot.status
       u.dirty = true
@@ -587,10 +591,12 @@ function mine(g) {
       u.route = u.track && s.trucks.some((t) => t.id === u.track) ? info(s, u.track).route : []
       land.draw(s, u)
       draw(u)
+      if (pad.settle()) draw(u)
       u.dirty = false
     }
+    pad.show()
     fx.draw(u)
     sound.frame(s, !!u.menu || u.paused)
   }
-  return { title, frame }
+  return { title, frame, press: pad.press }
 }

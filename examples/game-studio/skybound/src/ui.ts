@@ -1,4 +1,5 @@
 import type {Game} from '@softn/game'
+import {buttonNames,toward} from './pad.ts'
 export const prefs={master:1,music:.6,effects:.8,assist:true,motion:true,contrast:false,subtitles:true,low:false,touch:false}
 export function configure(){
  let stored:unknown
@@ -62,14 +63,31 @@ export function interfaceFor(game:Game){
  })
  const actions=el('div','actions',card,'display:flex;flex-wrap:wrap;gap:7px')
  const button='position:static;letter-spacing:.5px;padding:11px 18px;min-height:44px;min-width:112px;background:#143c49;color:#ffecbb;border:1px solid #e7c48199;border-radius:5px;cursor:pointer;font:600 15px system-ui;pointer-events:auto;touch-action:none'
- const pad=el('div','controls',root,'position:absolute;inset:0;pointer-events:none')
+ const touches=el('div','controls',root,'position:absolute;inset:0;pointer-events:none')
  let command='',yaw=0,pitch=0,drag=-1,px=0,py=0,stick=-1,sx=0,sy=0,ax=0,az=0
  const tap=(key:string)=>{command=key}
  prompt.addEventListener('click',()=>tap('e'))
- let choices:string[]=[]
+ // Letters are for a keyboard. A gamepad marks one choice, and each menu keeps its mark until all are closed.
+ let choices:string[]=[],labels:string[]=[],tale:string|(()=>string)='',open='',pad=false,marked=-1,opened=false
+ const marks:Record<string,number>={}
+ const key=(k:string)=>!pad?k===' '?'Space':k.toUpperCase():k===' '?game.input.nameOf('jump'):k==='e'?game.input.nameOf('use'):buttonNames[k]
+ function words(){
+   body.textContent=typeof tale==='string'?tale:tale()
+   buttons.forEach((b,i)=>{b.textContent=pad?(labels[i]||'').replace(/^\S {3}| {3,}\S$/g,''):labels[i]||''})
+ }
+ function mark(next:number){
+   if(marked>=0)buttons[marked].style.outline='none'
+   marked=next
+   if(next<0)return
+   marks[open]=next
+   Object.assign(buttons[next].style,{outline:'3px solid #fffad9',outlineOffset:'3px'})
+   reveal()
+ }
+ const reveal=()=>buttons[marked]?.scrollIntoView?.({block:'nearest'})
+ const boxes=()=>choices.map((_,i)=>buttons[i].getBoundingClientRect())
  const buttons=Array.from({length:14},(_,i)=>{
    const b=el('button','option'+i,actions,button)
-   b.addEventListener('click',()=>tap(choices[i]))
+   b.addEventListener('click',()=>{if(mouse)again=true;tap(choices[i])})
    b.addEventListener('pointerenter',()=>{b.style.borderColor='#fffad9';b.style.transform='translateY(-2px)'})
    b.addEventListener('pointerleave',()=>{b.style.borderColor='#e7c48199';b.style.transform='none'})
    return b
@@ -81,24 +99,68 @@ export function interfaceFor(game:Game){
  }
  const touchButtons:Record<string,HTMLElement>={}
  for(const [key,label,pos] of [['p','Ⅱ','right:2%;top:3%'],['q','Cat','right:136px;bottom:22px'],['c','Chart','right:136px;bottom:80px'],['e','Use','right:20px;bottom:26px'],[' ','Jump','right:20px;bottom:86px'],['shift','Run','right:20px;bottom:146px'],['f','North','right:82px;top:3%']]){
-   const b=touchButtons[key]=el('button','key'+label,pad,button+';position:absolute;min-width:57px;'+pos)
+   const b=touchButtons[key]=el('button','key'+label,touches,button+';position:absolute;min-width:57px;'+pos)
    b.textContent=label
    b.addEventListener('pointerdown',e=>{e.preventDefault();game.setKey(key,true)})
    b.addEventListener('click',()=>canvas.focus())
    for(const type of ['pointerup','pointercancel','pointerleave'])b.addEventListener(type,()=>game.setKey(key,false))
  }
- const disc=el('div','stick',pad,'position:absolute;left:22px;bottom:24px;border-radius:50%;width:128px;height:128px;background:#06263388;border:2px solid #ffebbb99;touch-action:none;pointer-events:auto')
+ const disc=el('div','stick',touches,'position:absolute;left:22px;bottom:24px;border-radius:50%;width:128px;height:128px;background:#06263388;border:2px solid #ffebbb99;touch-action:none;pointer-events:auto')
  const thumb=el('div','thumb',disc,'position:absolute;top:42px;left:42px;width:44px;height:44px;border-radius:50%;background:#ffeaba;pointer-events:none')
  disc.addEventListener('pointerdown',e=>{stick=e.pointerId;sx=e.clientX;sy=e.clientY})
  const canvas=document.getElementById('view')!
  canvas.style.touchAction='none'
- canvas.addEventListener('pointerdown',e=>{drag=e.pointerId;px=e.clientX;py=e.clientY})
+ // The mouse is held from a click in the scene until Escape, and each movement turns the view.
+ // Where a browser keeps it to itself, and for a finger, dragging turns it.
+ let able=typeof canvas.requestPointerLock==='function',held=false,asking=false,settling=false
+ /** This page is letting go of it for a menu. */
+ let leaving=false
+ /** Take it again once the menus are closed. */
+ let again=false
+ let mouse=false,aimed=false,flying=false
+ function take(last=false){
+   if(!able||held||asking||open||flying)return
+   asking=true
+   Promise.resolve(canvas.requestPointerLock()).then(()=>{asking=false},(e?:Error)=>{
+     asking=false
+     if(e?.name==='NotSupportedError')able=false
+     // After Escape a browser refuses it for a little over a second.
+     else if(!last)setTimeout(()=>{if(drag<0)take(true)},1400)
+   })
+ }
+ document.addEventListener('pointerlockchange',()=>{
+   const now=document.pointerLockElement===canvas
+   if(now===held)return
+   held=settling=now
+   drag=-1
+   const own=leaving
+   leaving=false
+   if(now){if(open||flying)letGo()}
+   else if(!own){again=true;if(!open)tap('escape')}
+   else if(!open)resume()
+ })
+ function letGo(){if(held&&!leaving){again=leaving=true;document.exitPointerLock()}}
+ function resume(){if(again&&!leaving){again=false;take()}}
+ window.addEventListener('mousemove',e=>{
+   // It turns less for each pixel than a drag, to aim by. The first is the browser's own, to the middle.
+   if(held&&!settling)game.input.look(e.movementX*.4,e.movementY*.4)
+   settling=false
+ })
+ window.addEventListener('pointerdown',e=>{mouse=e.pointerType==='mouse'},true)
+ canvas.addEventListener('pointerdown',e=>{
+   aimed=held
+   if(held)return
+   drag=e.pointerId;px=e.clientX;py=e.clientY
+   if(mouse&&!e.button)take()
+ })
+ // With the mouse held there is no pointer to click the prompt with. Any click does.
+ canvas.addEventListener('click',()=>{if(aimed&&prompt.style.display!=='none')tap('e');aimed=false})
  window.addEventListener('pointermove',e=>{
    if(stick===e.pointerId){
      ax=(e.clientX-sx)/46;az=(e.clientY-sy)/46
      const m=Math.max(1,Math.hypot(ax,az));ax/=m;az/=m
      thumb.style.transform='translate('+ax*42+'px,'+az*42+'px)'
-   }else if(drag===e.pointerId){
+   }else if(drag===e.pointerId&&!asking){
      yaw+=(e.clientX-px)*.006;pitch+=(e.clientY-py)*.004;px=e.clientX;py=e.clientY
    }
  })
@@ -109,15 +171,44 @@ export function interfaceFor(game:Game){
  })
  function clear(){release();drag=-1;yaw=pitch=0;game.clearInput();command=''}
  window.addEventListener('blur',clear)
+ // The journey has a pause of its own, which opens with the next step. Without this the player's opens as well.
+ window.addEventListener('keydown',e=>{if(e.key==='Escape')e.preventDefault()},true)
  const coarse=typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches
  let cached=''
  return {
-  touch:()=>coarse||prefs.touch,
-  clear,read(){const input={command,yaw,pitch,ax,az};command='';yaw=pitch=0;return input},
-  menu(mode:string,label='',heading='',story='',options:string[][]=[],mask=0){
+  touch:()=>!pad&&(coarse||prefs.touch),
+  key,tap,
+  /** How the view turns, for a hint. */
+  looks:()=>pad?'Right stick':able&&game.input.device==='keys'?'Click':'Drag',
+  /** Whether a gamepad was used last. The words follow it, in an open menu too. True when that is new. */
+  pad(on:boolean){
+   if(pad===on)return false
+   pad=on
+   words()
+   mark(pad&&open&&choices.length?marks[open]??0:-1)
+   // The first answer to where a button is comes too late, so ask before it matters.
+   boxes()
+   return true
+  },
+  step(dx:number,dy:number){if(choices.length)mark(toward(boxes(),marked,dx,dy))},
+  pick(){tap(choices[Math.max(0,marked)]||'')},
+  clear,read(){
+   // The page scrolls a new menu to its top after everything else of the step that opened it.
+   if(opened){opened=false;reveal()}
+   const input={command,yaw,pitch,ax,az};command='';yaw=pitch=0;return input
+  },
+  menu(mode:string,label='',heading='',story:string|(()=>string)='',options:string[][]=[],mask=0){
    clear()
    shade.style.display=mode?'flex':'none'
-   if(!mode){canvas.focus();return}
+   open=mode
+   if(!mode){
+     mark(-1)
+     for(const id of Object.keys(marks))delete marks[id]
+     canvas.focus()
+     resume()
+     return
+   }
+   letGo()
    const cover=mode==='title',side=mode==='dialogue'||mode==='end'||mode==='credits'
    badge.style.display=cover&&window.innerHeight>460?'flex':'none'
    hull.style.display=mode==='chart'?'block':'none'
@@ -136,36 +227,42 @@ export function interfaceFor(game:Game){
    card.scrollTop=0
    tag.textContent=label
    title.textContent=heading
-   body.textContent=story
    title.style.fontSize=mode==='title'?'clamp(42px,7vw,100px)':'clamp(26px,4vw,46px)'
    shade.style.background=(cover||side)&&!prefs.contrast?'linear-gradient(90deg,#042436f5 1%,#0d2e3cc9 29%,#0d2a38a1 41%,transparent 65%)':prefs.contrast?'#041d2bf9':'#041d2be0'
-   choices=options.map(o=>o[0])
+   choices=options.map(o=>o[0]);labels=options.map(o=>o[1]);tale=story
+   words()
    buttons.forEach((b,i)=>{
      b.style.display=options[i]?'block':'none'
-     b.textContent=options[i]?.[1]||''
      b.style.background=i===0?'linear-gradient(140deg,#ffebad,#eab963 82%,#f4c678)':'linear-gradient(120deg,#104853ed,#0c2d3fed)'
      b.style.borderRadius=cover?'3px 13px 3px 13px':'5px'
      b.style.marginLeft=options[i]?.[0]==='n'&&mode!=='title'?'16px':'0'
      b.style.boxShadow='inset 0 0 0 2px #70502636,inset 0 0 0 3px #ffeca43b,0 3px 8px #06172440'
      b.style.color=i===0?'#142e36':'#ffedbf'
    })
+   mark(pad&&choices.length?marks[mode]??0:-1)
+   if(pad){opened=true;boxes()}
   },
   animate(time:number,cover:boolean){
     if(cover&&prefs.motion)wheel.style.transform='rotate('+Math.sin(time*.55)*14+'deg)'
   },
   hud(active:boolean,status:string,verb:string,note:string,state:string,loc:string,flight:boolean){
-    const view=[active,status,verb,note,state,loc,flight,prefs.touch,prefs.contrast,window.innerWidth].join('|')
+    // A ship is steered with keys, and the view goes with it.
+    if(flight&&!flying)letGo()
+    flying=flight
+    const view=[active,status,verb,note,state,loc,flight,pad,prefs.touch,prefs.contrast,window.innerWidth].join('|')
     if(cached===view)return
     cached=view
     write(quest,active?status:'');write(prompt,active?verb:'');write(cue,active?note:'')
     write(save,state);write(nav,active?loc:'')
-    pad.style.display=active?'block':'none'
-    const touch=coarse||prefs.touch
+    touches.style.display=active?'block':'none'
+    const touch=!pad&&(coarse||prefs.touch)
     const narrow=window.innerWidth<700
     if(!active)return
     quest.style.maxWidth=narrow?'48%':'60%'
-    cue.style.top=flight&&touch?'24%':flight?'4%':narrow?'27%':!touch&&note.startsWith('WASD')?'87%':'14%'
+    cue.style.top=flight&&(touch||pad&&narrow)?'24%':flight?'4%':narrow?'27%':!touch&&/^(WASD|Left stick)/.test(note)?'87%':'14%'
     cue.style.maxWidth=flight?'38%':'74%'
+    // The names of buttons are longer than letters. Half the width, which is all it takes by itself, is not enough.
+    cue.style.width=pad?'max-content':''
     prompt.style.bottom=touch&&narrow?'31%':'9%'
     root.style.fontSize=narrow?'13px':'15px'
     for(const n of [prompt,cue,quest])n.style.background=prefs.contrast?'#04141e':'linear-gradient(104deg,#062235f7,#113e4aec)'

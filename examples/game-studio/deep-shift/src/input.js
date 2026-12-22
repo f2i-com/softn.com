@@ -30,7 +30,7 @@ export function stroke(cells, to) {
   }
 }
 
-function adjacent(a, b) {
+export function adjacent(a, b) {
   return Math.abs((b % 32) - (a % 32)) + Math.abs((b >> 5) - (a >> 5)) <= 1
 }
 

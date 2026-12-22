@@ -82,7 +82,7 @@ export function lanternVale() {
   scene.code=`// Send Yuzu to each spirit. The moving screen changes the available routes.
 const names=['East-spirit','West-spirit','South-spirit'];
 const keys=['d','a','s'];
-const prompts=['D  ·  East','A  ·  West','S  ·  South'];
+const ways=['right','left','backward'], sides=['East','West','South'];
 let count, running, elapsed;
 function status(message) {
   document.getElementById('message').textContent=message;
@@ -91,7 +91,11 @@ function status(message) {
 export function start(game) {
   count=0;running=false;elapsed=0;
   game.navigation.stop('Yuzu');
-  status('Guide Yuzu   ·   '+prompts[0]);
+  device(game);
+}
+// Also when the player goes over to a gamepad or back to the keys.
+export function device(game) {
+  if(!running && count<3)status('Guide Yuzu   ·   '+game.input.nameOf(ways[count])+'  ·  '+sides[count]);
 }
 export function update(game,dt) {
   if(count===3)return;
@@ -109,11 +113,12 @@ export function update(game,dt) {
   game.objects.get('Sliding-screen').position.z=z;
   game.objects.get('Screen-trim').position.z=z;
   const state=game.navigation.state('Yuzu');
-  if(state.status==='blocked')status('Route blocked   ·   R to restart');
+  if(state.status==='blocked')status('Route blocked   ·   Restart to try again');
   if(state.status==='arrived'){
     game.objects.get(names[count]).visible=false;
     running=false;count++;
-    status(count===3 ? 'All spirits home!   ·   R to restart' : 'Guide Yuzu   ·   '+prompts[count]);
+    if(count===3)status('All spirits home!   ·   Restart to play again');
+    else device(game);
   }
 }`;
   return validateProject(scene);

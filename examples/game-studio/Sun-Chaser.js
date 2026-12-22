@@ -18,7 +18,12 @@ export function start(game) {
   });
   drops = [1,2,3].map(i => [object('Drop ' + i),object('Glint ' + i)]);
   angle = caught = 0;
-  announce('Reach left for rain   ·   A / D or arrows');
+  device(game);
+}
+
+// Again when the player goes over to a gamepad or back to the keys.
+export function device(game) {
+  if (!caught) announce('Reach left for rain   ·   ' + game.input.nameOf('move'));
 }
 
 export function update(game, dt) {
@@ -39,7 +44,7 @@ export function update(game, dt) {
   if (Math.hypot(tip[0]-goal.x, tip[1]-goal.y) < .24) {
     for (const part of drops[caught]) part.visible = false;
     caught++;
-    announce(caught === 3 ? 'Garden watered!   ·   R to restart' :
+    announce(caught === 3 ? 'Garden watered!   ·   Restart to play again' :
       caught === 1 ? 'Sweep right through the high drop' : 'One more   ·   Keep going right');
   } else if (Math.abs(angle) === 1 && Math.hypot(tip[0]-sun.position.x, tip[1]-sun.position.y) > .24) {
     announce('Too short   ·   Check Sprout IK and Max length');

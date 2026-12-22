@@ -4,11 +4,14 @@ import { NESW } from './routes.js'
 import { X, Z, clamp } from './camera.js'
 import { START, MACHINES } from './scenario.js'
 import { CROSSING, preview, info, obstruction, quietReady } from './sim.js'
+import { printed } from './pad.js'
 
 export const clock = (t) =>
   String(Math.floor(t / 600)).padStart(2, '0') +
   ':' +
   String(Math.floor(t / 10) % 60).padStart(2, '0')
+/** Round the button that a gamepad is on. */
+const ringed = 'outline:3px solid #fff4dc;outline-offset:2px;'
 export const amber = '#ffb547',
   ice = '#58e5d1',
   paper = '#fff4dc',
@@ -80,6 +83,26 @@ export function cutRisk(s, name, cells) {
   return cells.some((i) => s.map.shelf.includes(i)) ? 'Shelf in cut' : 'No shelf in cut'
 }
 
+/** What the buttons of a gamepad do just now. */
+function legend(u) {
+  const { ok, use, menu } = u.pad,
+    { back, speed, pause } = printed
+  const says = u.ring
+    ? [ok, 'Choose', back, 'Back', 'Left stick', 'To the mine']
+    : u.plan.length
+      ? [use, 'Confirm', back, 'Cancel', 'Hold ' + ok, u.tool === 'dig' ? 'Draw' : 'Move']
+      : u.tool === 'dig'
+        ? ['Hold ' + ok, 'Draw', 'D-pad', 'Buttons', back, 'Cancel']
+        : u.tool === 'build'
+          ? [ok, 'Place', 'D-pad', 'Buttons', back, 'Cancel']
+          : u.tab
+            ? ['D-pad', 'Buttons', back, 'Close', ok, 'Select']
+            : u.paused
+              ? [pause, 'Go on', ok, 'Select', 'D-pad', 'Buttons', menu, 'Menu']
+              : [ok, 'Select', use, 'Follow the hint', 'D-pad', 'Buttons', speed, 'Speed', menu, 'Menu']
+  return says.map((word, i) => (i ? (i % 2 ? '  ' : '   •   ') : '') + word).join('')
+}
+
 const phase = {
   idle: 'Standby',
   out: 'Outbound',
@@ -136,7 +159,9 @@ export function hud(act, cam, objects) {
     ';font:500 14px/1.38 system-ui,sans-serif'
   document.body.appendChild(root)
   const nodes = new Map()
-  let frame = 0
+  let frame = 0,
+    ring = '',
+    drawn = 0
   function el(parent, id, css, text = '', action = '') {
     let rec = nodes.get(id)
     if (!rec) {
@@ -157,6 +182,8 @@ export function hud(act, cam, objects) {
     const n = rec.node
     rec.action = action
     rec.frame = frame
+    rec.at = drawn++
+    if (id === ring) css = ringed + css
     if (rec.parent !== parent) {
       parent.appendChild(n)
       rec.parent = parent
@@ -189,6 +216,7 @@ export function hud(act, cam, objects) {
   }
   function draw(u) {
     frame++
+    ring = u.ring
     const { s, tool, tab } = u,
       { power: p } = s
     const w = window.innerWidth,
@@ -330,6 +358,13 @@ export function hud(act, cam, objects) {
         u.paused ? 'pause' : n[1],
         false,
         'color:' + ice + ';text-align:left;background:' + dark,
+      )
+    if (u.pad && !s.settings.skip && !flat)
+      el(
+        rows,
+        'padHint',
+        'padding:6px 10px;border-radius:6px;font-size:13px;color:' + dim + ';background:' + dark,
+        legend(u),
       )
     if (!compact && !tab) {
       const prod = el(root, 'plant', abs + right + bottom + group)
@@ -577,7 +612,9 @@ export function hud(act, cam, objects) {
         } else if (tab === 'dig') {
           text(
             'help',
-            compact
+            u.pad
+              ? 'Hold ' + u.pad.ok + ' at the end of a road and move into the basalt.'
+              : compact
               ? 'Tap adjacent tiles or drag from a road.'
               : 'Drag from a road into the basalt. Confirm the highlighted cut.',
           )
@@ -990,5 +1027,18 @@ export function hud(act, cam, objects) {
         rec.css = null
       }
   }
-  return draw
+  return Object.assign(draw, {
+    /** The buttons on the screen in the order they were drawn, for a gamepad. */
+    buttons: () =>
+      [...nodes]
+        .filter(([, rec]) => rec.action && rec.frame === frame)
+        .sort(([, a], [, b]) => a.at - b.at)
+        .map(([id, { node, action, parent }]) => ({
+          id,
+          node,
+          action,
+          panel: !!parent.closest('#ds-side') && parent.id !== 'ds-heading',
+        })),
+    reveal: (id) => nodes.get(id)?.node.scrollIntoView?.({ block: 'nearest' }),
+  })
 }

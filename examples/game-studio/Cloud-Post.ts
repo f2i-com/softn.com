@@ -209,7 +209,7 @@ export function start(game) {
   view = game.camera.position.clone();
   camera(game);
   fountains(game);
-  hud(game,'D or → to fly    ·    Space over gold');
+  hud(game,'Fly right    ·    Drop the mail over gold');
 }
 
 function packageAt(game,px,y,visible) {
@@ -280,11 +280,11 @@ export function update(game,dt) {
     part(game,'Sent-'+game.score).visible = true;
     game.score++;
     if (game.score === docks.length)
-      hud(game,(misses?'All mail delivered!':'Perfect delivery!')+'    ·    R to restart');
+      hud(game,(misses?'All mail delivered!':'Perfect delivery!')+'    ·    Restart to play again');
     return;
   }
   packageAt(game,x,3.47+bob,true);
-  const prompt = aligned ? 'Space to deliver' : distance < 0 ? '← Hold A to return' : 'Hold D →';
+  const prompt = aligned ? game.input.nameOf('jump') + ' to deliver' : distance < 0 ? '← Fly back' : 'Fly right →';
   hud(game,prompt + '    ·    Dock ' + (game.score+1) + ' / ' + docks.length);
 }`;
 }

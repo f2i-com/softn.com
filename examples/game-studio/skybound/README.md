@@ -10,16 +10,19 @@ Use this repository with the accompanying SDK, Game Studio and container changes
 
 ### Controls
 
-| Action | Keyboard and mouse | Touch |
-| --- | --- | --- |
-| Move, run, jump | WASD or arrows, Shift, Space | Stick, Run, Jump |
-| Look, face north | Drag the scene, F | Drag on the right, North |
-| Use, advance, skip | E or click the prompt | Use or tap the prompt |
-| Ask Sinder, journal | Q, C | Cat, Chart |
-| Pause, settings | P then O. Escape backs out in the player | Pause then Settings |
-| Flight | W/S throttle, A/D yaw, Space/Shift climb/dive | Stick, Rise, Dive |
-| Reset flight | E | Reset |
-| Coordinates, restart, statistics | N, R, F3 | Use pause for journey options |
+| Action | Keyboard and mouse | Gamepad | Touch |
+| --- | --- | --- | --- |
+| Move, run, jump | WASD or arrows, Shift, Space | Left stick, a shoulder button, A | Stick, Run, Jump |
+| Look, face north | Click the scene and move the mouse, F | Right stick, press it | Drag on the right, North |
+| Use, advance, skip | E or click the prompt | X | Use or tap the prompt |
+| Ask Sinder, journal | Q, C | Y, View | Cat, Chart |
+| Pause, settings | P then O. Escape backs out in the player | Start, then Settings | Pause then Settings |
+| Menus | The letter on the button, or click | D-pad or left stick, A chooses, B goes back | Tap |
+| Flight | W/S throttle, A/D yaw, Space/Shift climb/dive | Left stick, A climbs, a shoulder button dives | Stick, Rise, Dive |
+| Reset flight | E | X | Reset |
+| Coordinates, restart, statistics | N, R, F3 | Use pause for journey options | Use pause for journey options |
+
+The scene holds the mouse until Escape, which also opens the pause. A menu gives the mouse back and takes it again when it closes. Where a browser does not lend it, drag the scene to look. Hints name the buttons of what was used last. On a PlayStation controller A, B, X and Y are Cross, Circle, Square and Triangle, and View is Share.
 
 In editor Play, Escape may stop preview. Use P there. Release movement keys after boarding. The ship coasts to cruise speed. Flight assistance is on by default. Turn it off in Settings for direct steering. Reset preserves crossed hoops. Settings also control master, music and effects volume, optional captions, contrast, motion and touch buttons.
 

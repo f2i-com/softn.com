@@ -11,7 +11,12 @@ export function start(game) {
   lens = game.objects.get(find('Lens').id);
   arm = find('Arm');
   placed = false;
-  tell('Guide the beacon to the pad   ·   WASD or arrows');
+  device(game);
+}
+
+// Again when the player goes over to a gamepad or back to the keys.
+export function device(game) {
+  if (!placed) tell('Guide the beacon to the pad   ·   ' + game.input.nameOf('move'));
 }
 
 export function update(game, dt) {
@@ -33,6 +38,6 @@ export function update(game, dt) {
   const distance = Math.hypot(tip[0]-lens.position.x,tip[1]-.75,tip[2]-lens.position.z);
   if (distance < .09 && p.distanceTo(lens.position) < .52) {
     placed = true;
-    tell('Beacon online!   ·   R to restart');
+    tell('Beacon online!   ·   Restart to play again');
   }
 }

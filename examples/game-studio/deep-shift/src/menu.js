@@ -1,5 +1,6 @@
 import { layout } from './layout.js'
 import { clock, amber, ice, dim, ink, paper } from './hud.js'
+import { printed } from './pad.js'
 
 function report(s) {
   const r = s.result
@@ -34,6 +35,29 @@ const tips = [
     'Drag to pan. Scroll or pinch to zoom. With a tool selected, use two fingers to move the view. Q / E rotate. Home centres. D digs, B builds and F opens Fleet. Space pauses. 1 / 2 / 3 set speed. P opens the menu.',
   ],
 ]
+
+function padControls({ ok, use, menu }) {
+  const { back, speed, pause, zoom, turn } = printed
+  return (
+    'The left stick moves the marker, and the view at its edge. ' +
+    ok +
+    ' selects. With a tool, hold it and move to draw. ' +
+    use +
+    ' confirms a preview or follows the hint. ' +
+    back +
+    ' goes back. The d-pad goes through the buttons on the screen.\nThe right stick pans. ' +
+    zoom +
+    ' zoom. ' +
+    turn +
+    ' rotate. Press the left stick to centre and the right stick for the whole map. ' +
+    speed +
+    ' sets the speed. ' +
+    pause +
+    ' pauses. ' +
+    menu +
+    ' opens the menu.'
+  )
+}
 
 export function menu(u, root, el, button) {
   const { s, menu, slot } = u,
@@ -223,7 +247,9 @@ export function menu(u, root, el, button) {
       tag('topic' + i, heading, amber)
       copy(
         'tip' + i,
-        compact && heading === 'CONTROLS'
+        u.pad && heading === 'CONTROLS'
+          ? padControls(u.pad)
+          : compact && heading === 'CONTROLS'
           ? 'Tap to inspect. Drag to pan. Pinch to zoom and cancel a preview. Tap adjacent tiles to extend a cut, or tap the previous tile to undo. The speed button cycles 1×, 2× and 4×. Swipe up inside a panel for more options.'
           : body,
         paper,

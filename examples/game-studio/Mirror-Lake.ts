@@ -84,9 +84,11 @@ export function mirrorLake() {
   place('mesh','Pennant','#ff4222',start,[1,1,1],{shader:glow(1.28),
     mesh:{vertices:[[0,1.3,0],[.36,1.21,0],[0,1.12,0]],faces:[[0,1,2]]}});
   project.code=`function hint(text) { document.getElementById('message').textContent=text; }
-export function start() { hint('Sail through three stars   ·   WASD or arrows'); }
+export function start(game) { device(game); }
+// Again when the player goes over to a gamepad or back to the keys.
+export function device(game) { if(!game.score)hint('Sail through three stars   ·   '+game.input.nameOf('move')); }
 export function collect(game) { hint('Star aboard!   ·   Find the next glow'); }
-export function win() { hint('The lake is alight   ·   R to sail again'); }
+export function win() { hint('The lake is alight   ·   Restart to sail again'); }
 export function update(game) {
   const {player,objects,time}=game;
   const angle=.27+.12*Math.sin(time*.85);

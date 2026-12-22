@@ -33,14 +33,18 @@ Transfer the same `DeepShift.softn` to the phone, then use **Open file** in a So
 
 ## Controls
 
-| Action | Desktop | Touch |
-| --- | --- | --- |
-| Inspect and pan | I, click or drag | Tap or drag |
-| Zoom and rotate | Wheel, Q / E, Home to reset | Pinch, arrow and home buttons |
-| Plan work | D for Dig, B for Build, F for Fleet | Bottom tools, tap adjacent tiles or drag |
-| Accept or discard a preview | Enter or Escape | Confirm or Cancel. A second finger discards the stroke. |
-| Time | Space, 1 / 2 / 3 for 1× / 2× / 4× | Pause and speed controls |
-| Options and saving | P or menu | Menu |
+| Action | Desktop | Gamepad | Touch |
+| --- | --- | --- | --- |
+| Inspect and pan | I, click or drag | Left stick moves the marker and A selects. Right stick pans | Tap or drag |
+| Zoom and rotate | Wheel, Q / E, Home to reset | Triggers, shoulder buttons, press the left stick to reset | Pinch, arrow and home buttons |
+| Plan work | D for Dig, B for Build, F for Fleet | D-pad to a tool, then hold A and move the marker | Bottom tools, tap adjacent tiles or drag |
+| Follow the hint | Click it | X | Tap it |
+| Accept or discard a preview | Enter or Escape | X or B | Confirm or Cancel. A second finger discards the stroke. |
+| Buttons and menus | Click | D-pad goes through them, A chooses, B goes back | Tap |
+| Time | Space, 1 / 2 / 3 for 1× / 2× / 4× | View, Y for the next speed | Pause and speed controls |
+| Options and saving | P or menu | Start | Menu |
+
+With a gamepad a line under the hint says what its buttons do at the moment. Skip hints hides it. On a PlayStation controller A, B, X and Y are Cross, Circle, Square and Triangle, and View is Share. The mouse stays a pointer: it does not turn the view here.
 
 You can queue orders while paused. Resume to apply them in order. On short displays scroll the inspector for extra controls. Use the close button if Studio handles Escape. Settings include mute, reduced motion, low detail and skipping hints.
 

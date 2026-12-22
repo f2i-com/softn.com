@@ -130,7 +130,12 @@ export function start(game) {
   hint = digits = '';
   game.camera.position.set(0,3.14,6.5);
   game.camera.lookAt(0,1,-3.8);
-  hud(game,'Space or ↑ to launch    ·    Hit 6 gold gates');
+  device(game);
+}
+
+// Again when the player goes over to a gamepad or back to the keys.
+export function device(game) {
+  if (phase === 'ready') hud(game,game.input.nameOf('jump') + ' to launch    ·    Hit 6 gold gates');
 }
 
 export function contact(game,event) {
@@ -222,12 +227,12 @@ export function update(game,dt) {
       game.emit('Finish--1');
     }
     const result = game.score === 8 ? 'Perfect run!' : game.score >= 6 ? 'Summit medal!' : 'Get 6 gates for a medal';
-    hud(game,result + '    ·    R to retry');
+    hud(game,result + '    ·    Restart to race again');
     return;
   }
 
   const aim = lanes[next];
-  const cue = next === lanes.length ? 'Finish!' : aim < lane ? '← Tap A' : aim > lane ? 'Tap D →' : 'Stay in lane';
-  hud(game,stun > 0 ? 'Snow bank!    ·    Recovering' : cue + '    ·    W boost    ·    S brake');
+  const cue = next === lanes.length ? 'Finish!' : aim < lane ? '← Move left' : aim > lane ? 'Move right →' : 'Stay in lane';
+  hud(game,stun > 0 ? 'Snow bank!    ·    Recovering' : cue + '    ·    Up to boost    ·    Down to brake');
 }`;
 }
