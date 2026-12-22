@@ -313,7 +313,7 @@ my-web-app.softn                               my-ui-app.softn
 | Topic | Read next |
 | :--- | :--- |
 | **Full Guides** | [softn.com/docs](https://softn.com/docs/) — generated from [`docs/content/softn-docs.json`](docs/README.md) |
-| **v2 Web Containers** | [Web Containers guide](https://softn.com/docs/web-containers/) · [Architecture RFC](docs/rfcs/softn-v2-container.md) · [Showcase](examples/container-showcase) |
+| **v2 Web Containers** | [Web Containers guide](https://softn.com/docs/web-containers/) · [The browser an app is given](docs/engineering/WEB_CONTAINER_BROWSER.md) · [Architecture RFC](docs/rfcs/softn-v2-container.md) · [Showcase](examples/container-showcase) |
 | **Runtime Extensions** | [ZIPP Extensions architecture & licensing](docs/engineering/ZIPP_EXTENSIONS.md) · [Flash Arcade example](examples/flash-arcade) |
 | **App-Builder APIs** | [Platform capabilities (`softn:sqlite`, `softn:bundle`, `softn:apps`)](docs/engineering/APP-BUILDER-PLATFORM.md) · [Full-stack CRUD](examples/fullstack-crud) |
 | **Data & Loading** | [Builder data modeling](docs/engineering/BUILDER_DATA.md) · [Bundle loading](docs/engineering/BUNDLE_LOADING.md) · [Component loading](docs/engineering/COMPONENT_LOADING.md) · [Reopening local apps](docs/engineering/LOCAL_APP_REOPEN.md) |
