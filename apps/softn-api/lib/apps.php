@@ -365,7 +365,7 @@ final class Apps
         return $url;
     }
 
-    private static function parseBoolFlag(mixed $value): int
+    public static function parseBoolFlag(mixed $value): int
     {
         if (is_bool($value)) return $value ? 1 : 0;
         if (is_int($value)) return $value !== 0 ? 1 : 0;
@@ -499,20 +499,20 @@ final class Apps
             $verSha = (string) $r['sha256'];
             $verUrl = "/api/apps/$slug/bundle.softn?v=$verNum&sha256=$verSha";
             if ($withhold) {
+                // The client bundle's digest and size when it is made already.
+                // One that is not is made by withClientBundles, after the
+                // catalogue is let go; until it is, its digest is not known.
                 $srcPath = $appDir . '/' . (string) $r['file'];
                 $cachePath = Bundle::clientBundleFile($appDir, $verNum, $verSha);
                 $liveClients[basename($cachePath)] = true;
-                try {
-                    if (is_file($srcPath)) {
-                        $clientPath = Bundle::clientBundlePath($srcPath, $cachePath);
-                        $verSha = Bundle::clientBundleSha256($srcPath, $cachePath, $verSha);
-                        $verSize = (int) (@filesize($clientPath) ?: $verSize);
-                        $verUrl = "/api/apps/$slug/bundle.softn?v=$verNum&client=1&sha256=$verSha";
-                    } else {
-                        $verUrl = "/api/apps/$slug/bundle.softn?v=$verNum&client=1";
-                    }
-                } catch (Throwable) {
-                    $verUrl = "/api/apps/$slug/bundle.softn?v=$verNum&client=1";
+                $verUrl = "/api/apps/$slug/bundle.softn?v=$verNum&client=1";
+                $made = is_file($srcPath) ? Bundle::madeClientBundle($srcPath, $cachePath) : null;
+                if ($made !== null) {
+                    [$verSha, $verSize] = $made;
+                    $verUrl .= "&sha256=$verSha";
+                } else {
+                    $verSha = null;
+                    if (is_file($srcPath)) self::$unmade[$slug][count($versions)] = [$srcPath, $cachePath];
                 }
             }
             $versions[] = [
@@ -571,6 +571,42 @@ final class Apps
         }
         $card['manifest'] = $card['external'] ? null : self::manifestSummary($slug, (int) $row['latest_version']);
         return $card;
+    }
+
+    /** The client bundles the last detail of an app found not made yet: its place in `versions` => [bundle, cache path]. */
+    private static array $unmade = [];
+
+    /** How long an app's page may spend making the client bundles it lists. */
+    private const CLIENT_BUNDLE_SECONDS = 2.0;
+
+    /**
+     * An app's detail with the client bundles it lists made, the newest first.
+     * They were made inside `detail`, under the directory's one lock, and every
+     * other request waited while the first view of a withheld app packed all its
+     * versions again. So this lets the catalogue go first: nothing after it in a
+     * request may use the catalogue. A version whose bundle is not made in time
+     * keeps an address without a digest, which the bundle route answers.
+     *
+     * @param array<string, mixed> $app @return array<string, mixed>
+     */
+    public static function withClientBundles(array $app): array
+    {
+        $unmade = self::$unmade[(string) $app['slug']] ?? [];
+        if ($unmade === []) return $app;
+        try {
+            Storage::leaveCatalogue();
+            Bundle::makeClientBundles(dirname(reset($unmade)[1]), array_column($unmade, 0, 1), self::CLIENT_BUNDLE_SECONDS);
+        } catch (Throwable $e) {
+            error_log("softn-api: the client bundles of {$app['slug']} were not made: " . $e->getMessage());
+        }
+        clearstatcache();
+        foreach ($unmade as $i => [$srcPath, $cachePath]) {
+            $made = Bundle::madeClientBundle($srcPath, $cachePath);
+            if ($made === null) continue;
+            [$app['versions'][$i]['sha256'], $app['versions'][$i]['size']] = $made;
+            $app['versions'][$i]['bundle'] .= '&sha256=' . $made[0];
+        }
+        return $app;
     }
 
     /** The parts of the manifest worth showing: entry file and the file counts by kind. */
@@ -728,6 +764,7 @@ final class Apps
         }
         $hosting = self::parseHosting($opts['hosting'] ?? null, $backendRuntime !== null, $backendUrl, $allowPublicHosting);
         $withholdBackend = $hosting === 'server' ? self::parseBoolFlag($opts['withholdBackend'] ?? $opts['withhold_backend'] ?? 0) : 0;
+        if ($withholdBackend === 1) self::refuseUnplaced($info, $bundlePath);
 
         Catalog::boot();
         self::refuseKeysOf($info, 'bundle');
@@ -773,6 +810,20 @@ final class Apps
             try { Catalog::reclaimSlug($slug); } catch (Throwable $e) { error_log("softn-api: $slug is published again but still listed as retired: " . $e->getMessage()); }
         }
         return ['app' => self::card(self::row($slug)), 'editKey' => $editKey];
+    }
+
+    /**
+     * Withholding a backend promises that its source stays on the server, so a
+     * bundle with a file nothing places is refused before anything is written.
+     * `$info` says so (`unplaced`) when the bundle came through a route,
+     * which asked before it took the catalogue (Bundle::inspectUpload).
+     *
+     * @param array<string, mixed> $info
+     */
+    private static function refuseUnplaced(array $info, string $bundlePath): void
+    {
+        $why = array_key_exists('unplaced', $info) ? $info['unplaced'] : Bundle::unplaced($bundlePath);
+        if ($why !== null) throw new ApiError(400, $why);
     }
 
     /**
@@ -908,6 +959,7 @@ final class Apps
     public static function addVersion(string $slug, string $bundlePath, ?string $notes, bool $byAdmin = false, ?array $info = null, ?array $pushed = null): array {
         $row=self::row($slug,true);$info??=Bundle::inspect($bundlePath);$doc=Catalog::doc($slug);$before=$doc;
         self::refuseKeysOf($info,$pushed!==null?'commit':'bundle');
+        if((string)($row['hosting']??'')==='server'&&(int)($row['withhold_backend']??0)===1)self::refuseUnplaced($info,$bundlePath);
         $next=(int)$row['latest_version']+1;
         // What goes to make room. An app counts its versions and not their numbers, which carry on from the
         // latest, so a limit reached is a window that moves and not the end of the app. Version 1 stays: the
@@ -1027,8 +1079,42 @@ final class Apps
         unset($v);Catalog::put($slug,$doc);
     }
 
-    /** @param array<string, mixed> $fields @return array<string, mixed> */
-    public static function patch(string $slug, array $fields, bool $byAdmin = false): array
+    /**
+     * What Bundle::unplaced says of an app's live bundle, by the bundle's
+     * digest, for a save that asks for the backend to stay on the server from now
+     * on. Nothing for an app that withholds it already: its listing can still be
+     * changed, whatever its bundle is like. The bundle is copied while the
+     * catalogue is held and read once it is let go: the caller resolves the app
+     * again, and gives this to `patch`.
+     *
+     * @return array<string, string|null>
+     */
+    public static function liveUnplaced(string $slug): array
+    {
+        $row = self::row($slug, true);
+        if (self::playUrl($row) !== null || (int) ($row['withhold_backend'] ?? 0) === 1) return [];
+        $version = self::version($slug);
+        $copy = TempFiles::create();
+        try {
+            if (!@copy(self::dir($slug) . '/' . $version['file'], $copy)) throw new ApiError(503, 'The bundle could not be read.');
+            Catalog::release();
+            return [(string) $version['sha256'] => Bundle::unplaced($copy)];
+        } finally {
+            TempFiles::discard($copy);
+        }
+    }
+
+    /**
+     * `$byOwner` says the change came with the app's edit key and not from the
+     * site: an app keeps whether its owner took it down (`hidden_by`), because
+     * that is the only one its owner may bring back.
+     *
+     * `$unplaced` is what liveUnplaced found, for a change that asks for the
+     * backend to be withheld.
+     *
+     * @param array<string, mixed> $fields @param array<string, string|null> $unplaced @return array<string, mixed>
+     */
+    public static function patch(string $slug, array $fields, bool $byAdmin = false, bool $byOwner = false, array $unplaced = []): array
     {
         $row = self::row($slug, true);
         // Text, before it is read as text: a list or an object in one of
@@ -1084,8 +1170,14 @@ final class Apps
             $params[':primary'] = self::color((string) $fields['primary']);
         }
         if (array_key_exists('hidden', $fields)) {
+            $by = $row['hidden'] ? ($row['hidden_by'] ?? null) : null;
+            if ($byOwner && $row['hidden'] && !$fields['hidden'] && $by !== 'owner') {
+                throw new ApiError(403, 'The site owner took this app down, or it was unpublished before the directory kept who did. Ask the site owner to bring it back.');
+            }
             $sets[] = 'hidden = :hidden';
             $params[':hidden'] = $fields['hidden'] ? 1 : 0;
+            // Hidden already by the site, it stays the site's: an unpublish on top does not make it the owner's to undo.
+            $params[':hidden_by'] = $fields['hidden'] && $byOwner ? ($row['hidden'] ? $by : 'owner') : null;
         }
         $allowPublicHosting = $byAdmin || Config::get('allowPublicServerHosting', false) === true;
         $nextBackendUrl = $row['backend_url'] ?? null;
@@ -1116,6 +1208,14 @@ final class Apps
             }
             $sets[] = 'withhold_backend = :withhold_backend';
             $params[':withhold_backend'] = $nextHosting === 'server' ? self::parseBoolFlag($rawWithhold) : 0;
+            // One that withholds it already is not refused for what its live bundle
+            // holds: unticking the box to save a description would send out all of
+            // it. Its next version is held to the rule.
+            if ($params[':withhold_backend'] === 1 && (int) ($row['withhold_backend'] ?? 0) !== 1 && self::playUrl($row) === null) {
+                $sha = (string) self::version($slug)['sha256'];
+                if (!array_key_exists($sha, $unplaced)) throw new ApiError(409, 'A new version was published while this was being saved. Try again.');
+                if ($unplaced[$sha] !== null) throw new ApiError(400, $unplaced[$sha]);
+            }
         }
         $hiddenRemixes = array_key_exists('hiddenRemixes', $fields) ? self::hiddenRemixes($slug, $fields['hiddenRemixes']) : null;
         // The folder before anything is written, and the folder decides: in the
@@ -1246,6 +1346,7 @@ final class Apps
             if (is_file($tmp)) @unlink($tmp);
         }
         foreach (glob("$dir/thumb.*") ?: [] as $old) if (basename($old) !== $file) @unlink($old);
+        self::dropSmallPictures($dir, md5($bytes));
         // Keep v= numeric, stable across catalogue refreshes and specific
         // to the picture even if a slug is retired and later re-used.
         return ['thumb' => $file, 'thumb_revision' => (int) hexdec(substr(hash('sha256', $bytes), 0, 13))];
@@ -1372,8 +1473,11 @@ final class Apps
         $row = self::row($slug);
         $dir = Catalog::path($slug);
         $cache = ['Cache-Control' => 'public, max-age=600'] + Response::USER_CONTENT;
+        // These two widths alone: any other would be one more file to make and keep for every app.
+        $width = match ($req?->query['w'] ?? null) { '320' => 320, '640' => 640, default => 0 };
         foreach ([$row['thumb'], $row['icon']] as $file) {
-            if (self::servableImage($dir, $file)) return self::picture("$dir/$file", $cache, $req);
+            if (!self::servableImage($dir, $file)) continue;
+            return $width === 0 ? self::picture("$dir/$file", $cache, $req) : self::smallPicture($dir, $file, $width, $cache, $req);
         }
         return Response::bytes(self::placeholderSvg((string) $row['name'], $row['primary_color'] ?: null), 'image/svg+xml', $cache);
     }
@@ -1398,9 +1502,102 @@ final class Apps
     private static function picture(string $path, array $headers, ?Request $req): Response
     {
         $type = Images::mimeForExtension(pathinfo($path, PATHINFO_EXTENSION));
-        $headers += ['ETag' => '"' . md5_file($path) . '"'];
+        $headers['ETag'] ??= '"' . md5_file($path) . '"';
         if ($req !== null && $req->ifNoneMatch($headers['ETag'])) return Response::notModified($headers + ['Content-Type' => $type]);
         return Response::file($path, $type, $headers);
+    }
+
+    /**
+     * An app's picture `$width` pixels wide, made the first time it is asked for
+     * and kept in the app's `backend-cache/`, which goes with the app and is in no
+     * export. It is named by the picture's digest, so one of a picture since
+     * replaced is never sent. The picture itself is the answer wherever there is
+     * no smaller one; an empty file says so without trying again.
+     *
+     * One picture at a time is decoded for the whole directory (`pictures.lock`):
+     * it is work a stranger can ask for, and a site has only so many PHP processes.
+     * Whoever comes meanwhile gets the picture itself, at once.
+     *
+     * @param array<string, string> $headers
+     */
+    private static function smallPicture(string $dir, string $file, int $width, array $headers, ?Request $req): Response
+    {
+        $digest = (string) md5_file("$dir/$file");
+        $small = "$dir/backend-cache/picture-w$width-$digest.webp";
+        $sized = ['ETag' => "\"$digest-w$width\""] + $headers;
+        $headers = ['ETag' => "\"$digest\""] + $headers;
+        if ((int) @filesize($small) > 0) return self::picture($small, $sized, $req);
+        $lock = Images::canShrink() ? @fopen(Config::dataDir() . '/pictures.lock', 'c') : false;
+        if ($lock === false) return self::picture("$dir/$file", $headers, $req);
+        try {
+            $noted = is_file($small);
+            if (!flock($lock, ($noted ? LOCK_SH : LOCK_EX) | LOCK_NB)) {
+                // The next view asks again, and does not keep the large one for ten minutes.
+                return self::picture("$dir/$file", ['Cache-Control' => 'public, no-cache'] + $headers, $req);
+            }
+            if ($noted) return self::picture("$dir/$file", $headers, $req);
+            $made = self::makeSmallPicture($dir, $file, $digest, $width, $small);
+        } catch (Throwable $e) {
+            error_log("softn-api: a smaller picture of $dir/$file was not made: " . $e->getMessage());
+            $made = null;
+        } finally {
+            fclose($lock);
+        }
+        if ($made === null) return self::picture("$dir/$file", $headers, $req);
+        return $made[1] === ''
+            ? Response::bytes($made[0], Images::mimeForExtension(pathinfo($file, PATHINFO_EXTENSION)), $headers)
+            : Response::bytes($made[1], 'image/webp', $sized);
+    }
+
+    /**
+     * Make a picture's smaller copy: the picture and the copy, which is empty when
+     * there is none. Null when the picture could not be read or a copy not be
+     * kept, and the catalogue is held still; otherwise it has been let go.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private static function makeSmallPicture(string $dir, string $file, string $digest, int $width, string $small): ?array
+    {
+        $bytes = @file_get_contents("$dir/$file");
+        // Replaced since this request read its digest.
+        if ($bytes === false || md5($bytes) !== $digest || !Config::hasRoom()) return null;
+        $cache = dirname($small);
+        if (!is_dir($cache) && !@mkdir($cache, 0775, true) && !is_dir($cache)) return null;
+        // storeThumbnail drops those of the picture it replaces. Not one put in the folder by hand, nor an icon.
+        self::dropSmallPictures($dir, $digest);
+        // Written before the decoding: a picture that ends the process it is decoded in does so once.
+        if (@file_put_contents($small, '') === false) return null;
+        // Nothing a purge, a backup or another request waits for is held from here:
+        // no lock but the one on decoding, and no file of the app open.
+        Catalog::release();
+        $plain = Images::shrinkable($bytes, $width);
+        // Not a matter of the picture but of this host, which may be given more.
+        if ($plain === null) @unlink($small);
+        if (!is_array($plain)) return [$bytes, ''];
+        $made = Images::shrink($plain, $width);
+        if (strlen($made) >= strlen($bytes)) $made = '';
+        if ($made !== '') self::keepSmallPicture($small, $made);
+        return [$bytes, $made];
+    }
+
+    /** Put a copy in the place its note keeps. No note: the app was removed or refiled meanwhile, or its picture replaced. */
+    private static function keepSmallPicture(string $small, string $made): void
+    {
+        $quiet = @fopen(Config::dataDir() . '/storage.lock', 'c');
+        if ($quiet === false || !flock($quiet, LOCK_SH)) return;
+        clearstatcache();
+        $tmp = dirname($small) . '/picture-new.tmp';
+        if (is_file($small) && (@file_put_contents($tmp, $made) !== strlen($made) || !@rename($tmp, $small))) {
+            @unlink($tmp);
+            @unlink($small);
+        }
+        fclose($quiet);
+    }
+
+    /** Remove an app's smaller pictures, all but those of the picture with this digest. */
+    private static function dropSmallPictures(string $dir, string $digest): void
+    {
+        foreach (glob("$dir/backend-cache/picture-w*.webp") ?: [] as $old) if (!str_ends_with($old, "-$digest.webp")) @unlink($old);
     }
 
     /**

@@ -194,6 +194,12 @@ final class Config
         return self::visitorHash(Net::limitBucket($ip, 56));
     }
 
+    /** The network a visitor is in (Net::network), as limitKey has the visitor. */
+    public static function networkKey(string $ip): string
+    {
+        return self::visitorHash(Net::network($ip));
+    }
+
     /**
      * Refuse a write of `$bytes` that would leave the data directory's disk
      * with less than `minFreeBytes` free (256 MiB unless config.json says;

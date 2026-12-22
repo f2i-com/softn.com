@@ -136,8 +136,7 @@ final class AgentMcp
      * Return errors from the callback to preserve rate counters on a failed attempt. */
     private static function transaction(Request $req, string $action, int $limit, callable $work): Response
     {
-        $bucket = $action . ':' . Config::limitKey($req->ip);
-        return AgentAccess::locked(static function (array &$state) use ($bucket, $limit, $work): Response {
+        return AgentAccess::locked(static function (array &$state) use ($req, $action, $limit, $work): Response {
             $now = time();
             $state['oauth'] ??= [];
             $db = &$state['oauth'];
@@ -145,9 +144,7 @@ final class AgentMcp
                 $db[$key] ??= [];
                 foreach ($db[$key] as $id => $entry) if ($entry['expires'] <= $now) unset($db[$key][$id]);
             }
-            if (!isset($db['rates'][$bucket]) && count($db['rates']) >= 2048) return self::error('temporarily_unavailable', 429);
-            $db['rates'][$bucket] ??= ['expires' => $now + 60, 'count' => 0];
-            if (++$db['rates'][$bucket]['count'] > $limit) return self::error('temporarily_unavailable', 429);
+            if (AgentAccess::count($db['rates'], $req, $action, $limit, 60) !== null) return self::error('temporarily_unavailable', 429);
             return $work($db, $state);
         });
     }
@@ -193,19 +190,19 @@ final class AgentMcp
             || (isset($input->response_types) && (!is_array($input->response_types) || !in_array('code', $input->response_types, true))))
             return self::error('invalid_client_metadata');
 
-        return self::transaction($req, 'register', 12, static function (array &$db) use ($redirects, $auth, $name): Response {
-            // Anyone may register, so what they fill gives way: the oldest that
-            // the owner never approved. Refused at the limit instead, strangers'
+        $network = Config::networkKey($req->ip);
+        return self::transaction($req, 'register', 12, static function (array &$db) use ($redirects, $auth, $name, $network): Response {
+            // Anyone may register, so what they fill gives way, all but what the
+            // owner approved. Refused at the limit instead, strangers'
             // registrations shut the owner's next client out for thirty days.
-            if (count($db['clients']) >= self::MAX_CLIENTS) {
-                foreach ($db['clients'] as $old => $client) if (empty($client['approved'])) { unset($db['clients'][$old]); break; }
-                if (count($db['clients']) >= self::MAX_CLIENTS) return self::error('temporarily_unavailable', 503);
-            }
+            if (count($db['clients']) >= self::MAX_CLIENTS
+                && !AgentAccess::makeRoom($db['clients'], static fn(array $client): bool => !empty($client['approved'])))
+                return self::error('temporarily_unavailable', 503);
             $id = self::random();
             $secret = $auth === 'none' ? null : self::random();
             $expires = time() + 30 * 86400;
             $db['clients'][$id] = [
-                'name' => $name, 'uris' => $redirects, 'auth' => $auth, 'expires' => $expires,
+                'name' => $name, 'uris' => $redirects, 'auth' => $auth, 'expires' => $expires, 'network' => $network,
                 'digest' => $secret === null ? null : hash('sha256', $secret),
             ];
             $out = [
@@ -228,16 +225,17 @@ final class AgentMcp
         if (($p['scope'] ?? self::SCOPE) !== self::SCOPE) return self::error('invalid_scope');
         if (($p['code_challenge_method'] ?? '') !== 'S256' || !preg_match('/^[a-zA-Z0-9_-]{43}$/D', $p['code_challenge'] ?? '')
             || strlen($p['state'] ?? '') > 1024 || isset($p['request']) || isset($p['request_uri'])) return self::error('invalid_request');
-        return self::transaction($req, 'authorize', 40, static function (array &$db) use ($p, $resource): Response {
+        $network = Config::networkKey($req->ip);
+        return self::transaction($req, 'authorize', 40, static function (array &$db) use ($p, $resource, $network): Response {
             $id = $p['client_id'] ?? '';
             $client = $db['clients'][$id] ?? null;
             $uri = $p['redirect_uri'] ?? '';
             if (!$client || !self::matches($uri, $client['uris'])) return self::error('invalid_request');
-            if (count($db['forms']) >= 256) return self::error('temporarily_unavailable', 503);
+            if (count($db['forms']) >= 256) AgentAccess::makeRoom($db['forms']);
             $ticket = self::random();
             $db['forms'][hash('sha256', $ticket)] = [
                 'client' => $id, 'uri' => $uri, 'state' => $p['state'] ?? null, 'resource' => $resource,
-                'challenge' => $p['code_challenge'], 'expires' => time() + 120,
+                'challenge' => $p['code_challenge'], 'expires' => time() + 120, 'network' => $network,
             ];
             return self::consent($ticket, $client['name'], $id, $uri);
         });
@@ -346,6 +344,7 @@ HTML;
                 $apps = $grant['apps'];
                 if ($apps !== '*' && $apps && array_diff($apps, array_column(AgentAccess::apps(), 'slug')))
                     return self::error('invalid_scope');
+                // Only the owner's password makes one of these, so there is no flood to give way.
                 if (count($db['codes']) >= 256) return self::error('temporarily_unavailable', 503);
                 $fields['code'] = self::random();
                 $form['grant'] = $grant;

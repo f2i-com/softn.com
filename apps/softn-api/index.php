@@ -434,7 +434,7 @@ function handle(string $handler, array $args, Request $req): Response
                     'GET /api/apps/{slug}',
                     'GET /api/apps/{slug}/bundle.softn?v=&sha256=&download=1&client=1',
                     'ANY /api/apps/{slug}/backend/{path}  (multi-user ZIPP safe-sandbox backend when hosting is server or hybrid)',
-                    'GET /api/apps/{slug}/thumbnail',
+                    'GET /api/apps/{slug}/thumbnail?w=320|640',
                     'GET /api/apps/{slug}/source?v=',
                     'GET /api/apps/{slug}/comments?page=',
                     'GET /api/apps/{slug}/rating',
@@ -575,7 +575,9 @@ function handle(string $handler, array $args, Request $req): Response
             // the parent takes the catalogue lock, and the check reads every
             // file in the bundle, which held every other request meanwhile.
             // A file that holds secrets is refused, as a push refuses it.
-            $info = Bundle::inspectUpload($file, presented_keys($req));
+            $withhold = $req->field('withholdBackend') ?? $req->field('withhold_backend');
+            $mayWithhold = $isAdmin || Config::get('allowPublicServerHosting', false) === true;
+            $info = Bundle::inspectUpload($file, presented_keys($req), $mayWithhold && Apps::parseBoolFlag($withhold) === 1);
             $parent = $req->field('parent');
             $parentSlug = is_string($parent) && $parent !== '' ? Apps::resolveParent($parent) : null;
             $result = Apps::create($file, [
@@ -583,7 +585,7 @@ function handle(string $handler, array $args, Request $req): Response
                 'category' => $req->field('category'), 'subcategory' => $req->field('subcategory'), 'tags' => $req->field('tags'), 'notes' => $req->field('notes'),
                 'primary' => $req->field('primary'), 'hosting' => $req->field('hosting'),
                 'backendUrl' => $req->field('backendUrl') ?? $req->field('backend_url'),
-                'withholdBackend' => $req->field('withholdBackend') ?? $req->field('withhold_backend'),
+                'withholdBackend' => $withhold,
             ], $parentSlug !== null ? 'remix' : ($req->contentType() === 'multipart/form-data' ? 'upload' : 'api'), $parentSlug, $info, $isAdmin);
             return Apps::created($result, $image ?? $info['thumbnail']);
         }
@@ -597,7 +599,7 @@ function handle(string $handler, array $args, Request $req): Response
             // hold the directory's one lock for every app page. Who is
             // asking is settled first, since that is the catalogue's to say.
             $app['storage'] = Storage::summaryOutsideCatalogue($slug, Storage::actor($req, $slug), Config::limitKey($req->ip));
-            return Response::json(['ok' => true, 'app' => $app]);
+            return Response::json(['ok' => true, 'app' => Apps::withClientBundles($app)]);
         }
 
         case 'patchApp': {
@@ -609,17 +611,26 @@ function handle(string $handler, array $args, Request $req): Response
                 if ($v !== null && !array_key_exists($f, $fields)) $fields[$f] = $v;
             }
             $isAdmin = Config::isAdmin($req->credential('x-admin-key', 'adminKey'));
-            if (!$isAdmin) unset($fields['hidden']);
-            return Response::json(['ok' => true, 'app' => Apps::patch($slug, $fields, $isAdmin)]);
+            // An owner hides an app by unpublishing it (DELETE), and brings back here one they unpublished.
+            if (!$isAdmin && (($fields['hidden'] ?? true) || !Apps::row($slug, true)['hidden'])) unset($fields['hidden']);
+            $unplaced = [];
+            if (Apps::parseBoolFlag($fields['withholdBackend'] ?? $fields['withhold_backend'] ?? 0) === 1) {
+                // This may let the catalogue go to read the bundle, so what was settled above is settled again.
+                $unplaced = Apps::liveUnplaced($slug);
+                $slug = Apps::resolveSlug($args[0]);
+                Apps::requireOwner($req, $slug);
+            }
+            return Response::json(['ok' => true, 'app' => Apps::withClientBundles(Apps::patch($slug, $fields, $isAdmin, !$isAdmin, $unplaced))]);
         }
 
         case 'deleteApp': {
             $slug = Apps::resolveSlug($args[0]);
             Apps::requireOwner($req, $slug);
-            if (Config::isAdmin($req->credential('x-admin-key', 'adminKey')) && ($req->query['purge'] ?? '') === '1') {
+            $isAdmin = Config::isAdmin($req->credential('x-admin-key', 'adminKey'));
+            if ($isAdmin && ($req->query['purge'] ?? '') === '1') {
                 Apps::remove($slug);
             } else {
-                Apps::patch($slug, ['hidden' => true]);
+                Apps::patch($slug, ['hidden' => true], $isAdmin, !$isAdmin);
             }
             return Response::noContent();
         }
@@ -835,13 +846,13 @@ function handle(string $handler, array $args, Request $req): Response
             Config::requireRoom((int) @filesize($file));
             // With the key it came with: a bundle that holds its own app's
             // edit key would hand the app to whoever reads the source.
-            $info = Bundle::inspectUpload($file, presented_keys($req));
+            $info = Bundle::inspectUpload($file, presented_keys($req), true);
             $info['thumbnail'] = Apps::uploadedThumbnail($req, presented_keys($req)) ?? $info['thumbnail'];
             $slug = Apps::resolveSlug($args[0]);
             Apps::requireOwner($req, $slug);
             // A linked app takes no bundle: remove play_url from its app.json first.
             Apps::requireBundle($slug);
-            return Response::json(['ok' => true, 'app' => Apps::addVersion($slug, $file, $req->field('notes'), $byAdmin, $info)], 201);
+            return Response::json(['ok' => true, 'app' => Apps::withClientBundles(Apps::addVersion($slug, $file, $req->field('notes'), $byAdmin, $info))], 201);
         }
 
         case 'gitRefs':

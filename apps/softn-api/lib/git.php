@@ -723,7 +723,7 @@ final class GitRemote
         Config::requireRoom((int) filesize($bundle));
         try {
             // With the key the push came with: a file that holds it, a backup of keys, a private key under any name.
-            $info = Bundle::inspect($bundle, new Secrets(['edit' => $req->basicPassword()]));
+            $info = Bundle::inspect($bundle, new Secrets(['edit' => $req->basicPassword()])) + ['unplaced' => Bundle::unplaced($bundle)];
         } catch (SecretFound $e) {
             throw new GitRefused($e->words('commit'));
         }

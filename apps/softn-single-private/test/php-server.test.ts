@@ -918,6 +918,62 @@ describe.skipIf(!available)('softn-serve over php -S', () => {
       expect((await request('?entry=data/ledger.bin')).status).toBe(404);
     });
 
+    // An entry at the root names no folder, so only the entry itself stayed: its modules were in the pack.
+    it.each(['public', 'dist', 'static', 'frontend'])('takes %s/ for the front end when the main page is in it and the backend starts at the root', async (folder) => {
+      install("'backendUrl' => '/',", zipSync({
+        'manifest.json': strToU8(JSON.stringify({
+          engine: 2, name: 'Notes', main: `${folder}/index.html`,
+          backend: { runtime: 'javascript', entry: 'server.js', mode: 'api', routes: ['/api/'] },
+        })),
+        [`${folder}/index.html`]: strToU8(page),
+        'server.js': strToU8('import { check } from "./auth.js";'),
+        'auth.js': strToU8('export const check = "private-rule";'),
+        'routes/users.js': strToU8('export default {};'),
+        'data/ledger.bin': strToU8('private-bytes'),
+      }));
+      const pack = await (await request('?source')).json();
+      expect(pack.text).toEqual({ [`${folder}/index.html`]: page });
+      expect(pack.entries).toEqual({});
+      // It decides what leaves the server, and changes nothing about where the app finds its files.
+      expect(pack.manifest.frontendRoot).toBeUndefined();
+      expect((await request('?entry=data/ledger.bin')).status).toBe(404);
+    });
+
+    it('sends the files the shared cases say, and no other', async () => {
+      const shared = JSON.parse(readFileSync(new URL('../../softn-api/test/withheld-files.json', import.meta.url), 'utf8')) as {
+        cases: { name: string; manifest: object; files: Record<string, [string, string]> }[];
+      };
+      expect(shared.cases.length).toBeGreaterThan(20);
+      for (const { name, manifest: said, files: given } of shared.cases) {
+        const contents = Object.entries(given).map(([path, [, text]]) => [path, strToU8(text)]);
+        install("'backendUrl' => '/', 'withhold' => [],", zipSync({ 'manifest.json': strToU8(JSON.stringify({ engine: 2, name: 'Ledger', ...said })), ...Object.fromEntries(contents) }));
+        const response = await request('?source');
+        expect(response.status, name).toBe(200);
+        const pack = await response.json();
+        // Nothing is published here, so a file that has no place is sent, as the app has it.
+        const wanted = Object.keys(given).filter((path) => given[path][0] !== 'back');
+        expect([...Object.keys(pack.text), ...Object.keys(pack.entries)].sort(), name).toEqual(wanted.sort());
+        for (const key of ['backend', 'databases', 'withhold']) expect(pack.manifest, name).not.toHaveProperty(key);
+        for (const path of Object.keys(given).filter((path) => given[path][0] === 'back').slice(0, 4)) {
+          expect((await request('?entry=' + encodeURIComponent(path))).status, `${name}: ${path}`).toBe(404);
+        }
+      }
+      // The last of them has files with no place, and the operator has been told.
+      const last = createHash('sha256').update(readFileSync(join(root, 'private/policy.softn'))).digest('hex');
+      expect(readFileSync(join(root, 'private/files.noted'), 'utf8').trim()).toBe(last);
+    }, 60_000);
+
+    it('has the rule for those files word for word as the directory has it', () => {
+      const rule = (file: string) => {
+        const text = readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+        const [from, to] = [text.indexOf('    // ── The rule ──\n'), text.indexOf('    // ── The end of the rule ──\n')];
+        expect(to, file).toBeGreaterThan(from);
+        expect(from, file).toBeGreaterThan(0);
+        return text.slice(from, to);
+      };
+      expect(rule('../php/softn-serve.php')).toBe(rule('../../softn-api/lib/client_files.php'));
+    });
+
     it('keeps the files of declared migrations on the server, whatever they are called', async () => {
       install("'backendUrl' => '/',", zipSync({
         'manifest.json': strToU8(JSON.stringify({
@@ -1289,6 +1345,28 @@ describe.skipIf(!available)('softn-serve over php -S', () => {
     expect(reported, r.stdout + r.stderr).toBeDefined();
     return JSON.parse(reported);
   }
+
+  it('tells the operator what the rule for a backend\'s files left open, once for each bundle', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'softn-serve-note-'));
+    try {
+      const lines = inServe(
+        `ini_set('error_log', $argv[1] . '/log'); ini_set('log_errors', '1');
+         foreach (['index.html', 'public/index.html'] as $main) {
+           $files = [$main, 'server.js', 'db.js', 'customers.csv'];
+           $rule = new SoftnClientFiles($files, ['main' => $main, 'backend' => ['entry' => 'server.js']], fn() => '');
+           for ($i = 0; $i < 3; $i++) softn_note_files($rule, hash('sha256', $main), $argv[1]);
+         }
+         softn_note_files(new SoftnClientFiles(['index.html', 'server.js'], ['main' => 'index.html', 'backend' => ['entry' => 'server.js']], fn() => ''), 'c', $argv[1]);
+         return file($argv[1] . '/log');`,
+        dir
+      ) as string[];
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toMatch(/they go to visitors: customers\.csv, db\.js\./);
+      expect(lines[1]).toMatch(/stay on the server: customers\.csv, db\.js\./);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it('gives every first visitor the same secret, whichever of them wrote it', () => {
     const dir = mkdtempSync(join(tmpdir(), 'softn-serve-secret-'));

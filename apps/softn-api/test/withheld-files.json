@@ -1,0 +1,438 @@
+{
+  "about": [
+    "Which files of an app whose backend stays on the server go to its visitors. The directory (apps/softn-api/lib/client_files.php), the private PHP host (apps/softn-single-private/php/softn-serve.php) and the Rust host (apps/softn-host-rust/src/client_files.rs) each have this rule, and the tests of all three read this file.",
+    "Each case is a manifest.json, to which engine 2 and a name are added, and the other files of the bundle: path => [place, text]. A place is front (goes to visitors), back (stays) or unplaced (nothing says which). The directory refuses a new publish that has an unplaced file and names the files. For an app that is live, and on the private PHP host, an unplaced file is still sent, and the log names it. The Rust host refuses it to visitors, and its log names it."
+  ],
+  "rule": [
+    "Paths are compared in lower case, with no empty or \".\" segment and \"..\" taking the segment before it, never past the top.",
+    "Always back: the backend's entry; backend.root, or without one the folder the entry is in, unless that is a front folder; the databases, seeds and migrations the manifest declares; server/, backend/, private/, db/, database/ and migrations/ at the top; and what no app serves (.php, .py, .rs, .sql, .sqlite, .env, .htaccess, .pem and the like).",
+    "main is the file the manifest names, when it is there and is not the backend's. Otherwise it is index.html, then app.html, then the first .html or .htm file, those at the top before those in folders and then by name; that last not when backend.mode is ssr or backend.runtime is php, which have no such page.",
+    "1. What the manifest says is the whole answer. frontendRoot: that folder is front and the rest is back. withhold, a list of paths, folders (\"routes/\") and names with * (any characters, / too) and ? (one): those are back and the rest is front, also when the list is empty. With both, front is what is in the folder and not in the list. A backend with a folder of its own (backend.root, or an entry in a folder that is no front folder) is that folder: the rest is front.",
+    "2. Otherwise a file is front when it is main; when the first folder of its path is a front folder; when it is in main's own folder and that folder's last name is a front folder (app/dist); or when it is a page asset by its ending. frontFolders and pageAssets below are the whole lists.",
+    "3. Of the rest, a file is front when a page loads it. The pages are main, the .html and .htm files that rule 2 makes front, and the pages those link to; and, wherever they are, the pages a server fills in (.php .phtml .tpl .twig .ejs .hbs .jinja .jinja2 .j2), which are not made front by it. A page loads what a src or href attribute of a tag names, and what the scripts written in it load. A script loads what is written out as: import … from \"x\", import \"x\", export … from \"x\", import(\"x\"), fetch(\"x\") (also window., self. and globalThis.), new Worker(\"x\") and new URL(\"x\", import.meta.url), with any of the three quotes. A script a page loads is read in turn. Comments, strings, text between tags, and any other attribute or call count for nothing.",
+    "   An address is read from the folder of the page; an import and a new URL in a script file, from that script's folder; what a worker, or a script named by new URL, fetches, from its own folder; in a page a server fills in, from its folder and then from the top. \"/x\" is from the top. ? and # end it, and %20 is decoded. One with a scheme, or that starts with //, is none. An import that starts with neither ./ nor ../ nor / is a package. An import that names no file is tried with .js .mjs .ts .tsx .jsx, then as a folder with /index and .js .ts .tsx .jsx, then .vue and /index.vue. A src or href may name a folder with an index.html.",
+    "   At most 8 MB of text is read (the pages first, in the order they are found) and 100,000 names are looked up. A file that does not fit in what is left is passed over. When something was left unread, a file that would be back by rule 4 is unplaced.",
+    "4. What is left: a name that starts with a dot, or lies in such a folder, is back. When the backend's entry is at the top and main is in a front folder, the top is the backend's own and the rest is back. A project's own papers at the top are front: package.json, package-lock.json, tsconfig.json, jsconfig.json, and readme, license, licence, changelog or notice alone, with .md or with .txt. Everything else is unplaced."
+  ],
+  "frontFolders": ["assets","css","dist","fonts","frontend","images","js","public","static"],
+  "pageAssets": ["png","jpg","jpeg","gif","webp","avif","svg","ico","bmp","tif","tiff","hdr","exr","woff","woff2","ttf","otf","eot","css","mp3","wav","ogg","opus","aac","flac","m4a","mp4","webm","glb","gltf","obj","fbx","stl"],
+  "limits": {"text": 8388608, "names": 100000},
+  "cases": [
+    {
+      "name": "frontendRoot is the whole answer",
+      "manifest": {"main":"site/index.html","frontendRoot":"./site/","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "site/index.html": ["front","<script src=\"../js/app.js\"></script>"],
+        "site/rows.json": ["front","[]"],
+        "site/lib/deep.js": ["front",""],
+        "js/app.js": ["back",""],
+        "logo.png": ["back",""],
+        "server.js": ["back",""],
+        "db.js": ["back",""],
+        "customers.csv": ["back",""]
+      }
+    },
+    {
+      "name": "withhold is the whole answer",
+      "manifest": {"main":"index.html","withhold":["db.js","./routes/","*.csv","notes-?.txt"],"backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "index.html": ["front","<script type=\"module\" src=\"db.js\"></script>"],
+        "notes.json": ["front","{}"],
+        "templates/admin.html": ["front",""],
+        "mydb.js": ["front",""],
+        "notes-10.txt": ["front",""],
+        "db.js": ["back",""],
+        "routes/users.js": ["back",""],
+        "customers.csv": ["back",""],
+        "data/Old.CSV": ["back",""],
+        "notes-1.txt": ["back",""],
+        "server.js": ["back",""]
+      }
+    },
+    {
+      "name": "an empty withhold gives visitors all that is not the backend's by itself",
+      "manifest": {"main":"public/index.html","withhold":[],"backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "public/index.html": ["front",""],
+        "db.js": ["front",""],
+        "data/rows.json": ["front",""],
+        "server.js": ["back",""],
+        "server/keys.js": ["back",""],
+        "schema.sql": ["back",""]
+      }
+    },
+    {
+      "name": "with both, front is what is in the folder and not in the list",
+      "manifest": {"main":"public/index.html","frontendRoot":"public","withhold":["public/drafts/"],"backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "public/index.html": ["front",""],
+        "public/app.js": ["front",""],
+        "public/drafts/next.js": ["back",""],
+        "db.js": ["back",""],
+        "server.js": ["back",""]
+      }
+    },
+    {
+      "name": "a withhold that is no list says nothing",
+      "manifest": {"main":"index.html","withhold":"db.js","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "index.html": ["front",""],
+        "db.js": ["unplaced",""],
+        "auth.js": ["unplaced",""],
+        "server.js": ["back",""]
+      }
+    },
+    {
+      "name": "a backend with a folder of its own is that folder",
+      "manifest": {"main":"index.html","backend":{"runtime":"javascript","entry":"api/server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "index.html": ["front","<script src=\"api/keys.js\"></script>"],
+        "levels/1.json": ["front",""],
+        "lib/util.js": ["front",""],
+        "rows.csv": ["front",""],
+        "api/server.js": ["back",""],
+        "api/keys.js": ["back",""],
+        "api/logo.png": ["back",""],
+        "api/public/page.html": ["back",""]
+      }
+    },
+    {
+      "name": "backend.root is the backend's folder",
+      "manifest": {"main":"index.html","backend":{"runtime":"javascript","entry":"src/server/main.js","mode":"api","routes":["/api/"],"root":"src/server"}},
+      "files": {
+        "index.html": ["front",""],
+        "src/app.js": ["front",""],
+        "src/server/main.js": ["back",""],
+        "src/server/db.js": ["back",""]
+      }
+    },
+    {
+      "name": "folders and files that are always the backend's, whatever a page names",
+      "manifest": {"main":"index.html","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]},"databases":[{"name":"app","file":"store/app.bin","seedJson":"store/first.json","migrations":[{"version":1,"file":"store/one.txt"}]}]},
+      "files": {
+        "index.html": ["front","<script src=\"server/a.js\"></script><script type=\"module\">import \"./server.js\"; fetch(\"store/first.json\"); fetch(\"schema.sql\")</script><a href=\"store/one.txt\">1</a>"],
+        "server.js": ["back",""],
+        "server/a.js": ["back",""],
+        "backend/b.json": ["back",""],
+        "private/c.txt": ["back",""],
+        "db/d.json": ["back",""],
+        "database/e.png": ["back",""],
+        "migrations/f.json": ["back",""],
+        "store/app.bin": ["back",""],
+        "store/first.json": ["back",""],
+        "store/one.txt": ["back",""],
+        "schema.sql": ["back",""],
+        "lib/tool.py": ["back",""],
+        ".env": ["back",""]
+      }
+    },
+    {
+      "name": "front folders are front, at the top of the bundle alone",
+      "manifest": {"main":"index.html","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "index.html": ["front",""],
+        "server.js": ["back",""],
+        "assets/some/rows.json": ["front",""],
+        "css/some/rows.json": ["front",""],
+        "dist/some/rows.json": ["front",""],
+        "fonts/some/rows.json": ["front",""],
+        "frontend/some/rows.json": ["front",""],
+        "images/some/rows.json": ["front",""],
+        "js/some/rows.json": ["front",""],
+        "public/some/rows.json": ["front",""],
+        "static/some/rows.json": ["front",""],
+        "Assets/Big.JSON": ["front",""],
+        "lib/public/rows.json": ["unplaced",""],
+        "publicity/rows.json": ["unplaced",""],
+        "js.json": ["unplaced",""]
+      }
+    },
+    {
+      "name": "page assets are front by their ending, and nothing else is",
+      "manifest": {"main":"index.html","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "index.html": ["front",""],
+        "server.js": ["back",""],
+        "things/a.png": ["front",""],
+        "things/a.jpg": ["front",""],
+        "things/a.jpeg": ["front",""],
+        "things/a.gif": ["front",""],
+        "things/a.webp": ["front",""],
+        "things/a.avif": ["front",""],
+        "things/a.svg": ["front",""],
+        "things/a.ico": ["front",""],
+        "things/a.bmp": ["front",""],
+        "things/a.tif": ["front",""],
+        "things/a.tiff": ["front",""],
+        "things/a.hdr": ["front",""],
+        "things/a.exr": ["front",""],
+        "things/a.woff": ["front",""],
+        "things/a.woff2": ["front",""],
+        "things/a.ttf": ["front",""],
+        "things/a.otf": ["front",""],
+        "things/a.eot": ["front",""],
+        "things/a.css": ["front",""],
+        "things/a.mp3": ["front",""],
+        "things/a.wav": ["front",""],
+        "things/a.ogg": ["front",""],
+        "things/a.opus": ["front",""],
+        "things/a.aac": ["front",""],
+        "things/a.flac": ["front",""],
+        "things/a.m4a": ["front",""],
+        "things/a.mp4": ["front",""],
+        "things/a.webm": ["front",""],
+        "things/a.glb": ["front",""],
+        "things/a.gltf": ["front",""],
+        "things/a.obj": ["front",""],
+        "things/a.fbx": ["front",""],
+        "things/a.stl": ["front",""],
+        "Logo.PNG": ["front",""],
+        "things/b.bin": ["unplaced",""],
+        "things/b.csv": ["unplaced",""],
+        "things/b.json": ["unplaced",""],
+        "things/b.json5": ["unplaced",""],
+        "things/b.jsonc": ["unplaced",""],
+        "things/b.js": ["unplaced",""],
+        "things/b.mjs": ["unplaced",""],
+        "things/b.ts": ["unplaced",""],
+        "things/b.tsx": ["unplaced",""],
+        "things/b.html": ["unplaced",""],
+        "things/b.ejs": ["unplaced",""],
+        "things/b.xml": ["unplaced",""],
+        "things/b.txt": ["unplaced",""],
+        "things/b.md": ["unplaced",""],
+        "things/b.pdf": ["unplaced",""],
+        "things/b.wasm": ["unplaced",""],
+        "things/b.properties": ["unplaced",""],
+        "things/b.ndjson": ["unplaced",""],
+        "things/b.dat": ["unplaced",""],
+        "things/noending": ["unplaced",""],
+        "png": ["unplaced",""]
+      }
+    },
+    {
+      "name": "the pages in a front folder and the backend at the top: the top is the backend's",
+      "manifest": {"main":"public/index.html","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "public/index.html": ["front","<link rel=\"stylesheet\" href=\"../assets/site.css\"><script src=\"../js/app.js\"></script><script type=\"module\" src=\"app.js\"></script>"],
+        "public/app.js": ["front","import { format } from \"../shared/format.js\";"],
+        "public/rows.json": ["front",""],
+        "assets/site.css": ["front",""],
+        "js/app.js": ["front",""],
+        "logo.png": ["front",""],
+        "shared/format.js": ["front","export { names } from \"./names\""],
+        "shared/names.js": ["front",""],
+        "shared/secret.js": ["back",""],
+        "server.js": ["back","import { rows } from \"./db.js\";"],
+        "db.js": ["back",""],
+        "routes/users.js": ["back",""],
+        "customers.csv": ["back",""],
+        "data/ledger.bin": ["back",""],
+        "templates/admin.html": ["back",""],
+        "package.json": ["back","{}"],
+        "README.md": ["back",""]
+      }
+    },
+    {
+      "name": "the main page's own folder is front when its last name is a front folder",
+      "manifest": {"main":"app/dist/index.html","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "app/dist/index.html": ["front",""],
+        "app/dist/rows.json": ["front",""],
+        "app/src/main.ts": ["back",""],
+        "server.js": ["back",""],
+        "db.js": ["back",""]
+      }
+    },
+    {
+      "name": "a main page nobody named is found, and its folder with it",
+      "manifest": {"backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "public/index.html": ["front",""],
+        "public/rows.json": ["front",""],
+        "server.js": ["back",""],
+        "db.js": ["back",""]
+      }
+    },
+    {
+      "name": "a main that is the backend's entry is no page",
+      "manifest": {"main":"server.js","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "public/index.html": ["front",""],
+        "public/rows.json": ["front",""],
+        "server.js": ["back",""],
+        "db.js": ["back",""]
+      }
+    },
+    {
+      "name": "the pages and the backend both at the top: what no page loads is not placed",
+      "manifest": {"main":"index.html","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "index.html": ["front","<script src=\"app.js\"></script>"],
+        "app.js": ["front","fetch(\"/api/rows\")"],
+        "site.css": ["front",""],
+        "server.js": ["back","import { rows } from \"./db.js\"; import { check } from \"./auth.js\";"],
+        ".gitignore": ["back",""],
+        ".github/notes.json": ["back",""],
+        "db.js": ["unplaced",""],
+        "auth.js": ["unplaced",""],
+        "routes/users.js": ["unplaced",""],
+        "config.json": ["unplaced",""],
+        "config.json5": ["unplaced",""],
+        "customers.csv": ["unplaced",""],
+        "data/ledger.bin": ["unplaced",""],
+        "data/rows.ndjson": ["unplaced",""],
+        "secrets.properties": ["unplaced",""],
+        "templates/admin.html": ["unplaced",""],
+        "views/invoice.ejs": ["unplaced",""],
+        "package.json": ["front","{}"],
+        "package-lock.json": ["front","{}"],
+        "tsconfig.json": ["front","{}"],
+        "README.md": ["front",""],
+        "LICENSE": ["front",""],
+        "Changelog.txt": ["front",""],
+        "docs/README.md": ["unplaced",""]
+      }
+    },
+    {
+      "name": "the pages in a folder of another name, and the backend at the top",
+      "manifest": {"main":"site/index.html","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "site/index.html": ["front","<script src=\"app.js\"></script>"],
+        "site/app.js": ["front",""],
+        "site/rows.json": ["unplaced",""],
+        "server.js": ["back",""],
+        "db.js": ["unplaced",""]
+      }
+    },
+    {
+      "name": "a backend that starts in a front folder has no folder of its own",
+      "manifest": {"main":"index.html","backend":{"runtime":"javascript","entry":"js/server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "index.html": ["front",""],
+        "js/server.js": ["back",""],
+        "js/app.js": ["front",""],
+        "lib/db.js": ["unplaced",""]
+      }
+    },
+    {
+      "name": "what the markup of a page names",
+      "manifest": {"main":"index.html","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "index.html": ["front","<!doctype html><SCRIPT SRC=one.js></SCRIPT><script defer src = './two.js?v=2#x'></script><script\n  async\n  src=\"/three.js\"></script><link rel=\"modulepreload\" href=\"lib/four.js\"/><a class=\"a > b\" href=\"about.html#team\">About</a><iframe src=\"help/\"></iframe><a href=\"a%20list.csv\">List</a><img src=\"x.png\" alt=\"<\"><script src=\"lib/../five.js\">"],
+        "one.js": ["front",""],
+        "two.js": ["front",""],
+        "three.js": ["front",""],
+        "lib/four.js": ["front",""],
+        "five.js": ["front",""],
+        "a list.csv": ["front",""],
+        "about.html": ["front","<script src=\"team.js\"></script>"],
+        "team.js": ["front",""],
+        "help/index.html": ["front","<script src=\"help.js\"></script><script src=\"../help.js\"></script>"],
+        "help/help.js": ["front",""],
+        "help.js": ["front",""],
+        "server.js": ["back",""],
+        "db.js": ["unplaced",""],
+        "lib/help.js": ["unplaced",""]
+      }
+    },
+    {
+      "name": "what a script loads",
+      "manifest": {"main":"index.html","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "index.html": ["front","<script type=\"module\" src=\"lib/app.js\"></script><script>import(\"./inline.js\")</script>"],
+        "inline.js": ["front",""],
+        "lib/app.js": ["front","import a, { b as c } from \"./a.js\";\nimport \"./b\";\nimport*as d from'./d';export*from\"./e.mjs\"\nexport { f } from `./f.ts`;\nconst g = await import('../g');\nimport( /* later */ \"./h.js\", {});\nfetch(\"rows.json\").then((r) => r.json()); window.fetch('/more.json?x=1', { cache: \"no-store\" });\nnew Worker(\"work.js\"); new Worker(new URL(\"./near.js\", import.meta.url), { type: \"module\" });\nimport type { T } from \"./types\";"],
+        "lib/a.js": ["front",""],
+        "lib/b.js": ["front",""],
+        "lib/d/index.ts": ["front",""],
+        "lib/e.mjs": ["front",""],
+        "lib/f.ts": ["front",""],
+        "g.tsx": ["front",""],
+        "lib/h.js": ["front",""],
+        "lib/types.ts": ["front",""],
+        "rows.json": ["front","[\"db.js\"]"],
+        "more.json": ["front",""],
+        "lib/rows.json": ["unplaced",""],
+        "work.js": ["front","fetch(\"work.json\")"],
+        "work.json": ["front",""],
+        "lib/near.js": ["front","fetch(\"near.json\")"],
+        "lib/near.json": ["front",""],
+        "near.json": ["unplaced",""],
+        "server.js": ["back",""],
+        "db.js": ["unplaced",""]
+      }
+    },
+    {
+      "name": "names in text, in comments and in other attributes count for nothing",
+      "manifest": {"main":"index.html","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "index.html": ["front","<!-- <script src=\"auth.js\"></script> --><title><script src=\"auth.js\"></script></title><p>Edit <code>\"auth.js\"</code> or &lt;script src=\"auth.js\"&gt;, href=\"auth.js\"</p><textarea><script src=\"auth.js\"></script></textarea><a href=\"/api/export\" download=\"users.json\" data-src=\"auth.js\" data-href=\"auth.js\">Export</a><script type=\"text/template\">import \"./auth.js\"</script><script type=\"application/json\">{\"src\":\"auth.js\"}</script><style>/* <a href=\"auth.js\"> */</style><a href=\"//auth.js\">a</a><a href=\"https://example.com/auth.js\">b</a>"],
+        "server.js": ["back",""],
+        "auth.js": ["unplaced",""],
+        "users.json": ["unplaced",""]
+      }
+    },
+    {
+      "name": "names in a script's strings and comments, and in other calls, count for nothing",
+      "manifest": {"main":"index.html","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "index.html": ["front","<script src=\"app.js\"></script>"],
+        "app.js": ["front","// import \"./auth.js\"\n/* import \"./auth.js\"\n fetch(\"users.json\") */\nconst sample = \"import x from './auth.js'\"; const other = 'fetch(\"users.json\")';\nconst page = `<script src=\"auth.js\"></scr` + `ipt> import \"./auth.js\" ${ones.map((o) => `fetch(\"users.json\") ${o}`)} from \"./auth.js\"`;\na.download = \"users.json\"; const file = \"auth.js\"; open(\"auth.js\"); xhr.open(\"GET\", \"users.json\");\nfetch(\"users\" + \".json\"); fetch(`users.${kind}`); import(\"./auth\" + end); fetch(file, \"users.json\");\nstore.fetch(\"users.json\"); Buffer.from(\"./auth.js\"); prefetch(\"users.json\"); const m = { import: \"./auth.js\", from: \"./auth.js\" };\nnew URL(\"./auth.js\", location.href); new Workerish(\"auth.js\"); import \"auth\"; import \"auth.js\"; require(\"./auth.js\"); important(\"./auth.js\");"],
+        "server.js": ["back",""],
+        "auth.js": ["unplaced",""],
+        "users.json": ["unplaced",""]
+      }
+    },
+    {
+      "name": "a script is read past its quotes, templates, expressions and divisions",
+      "manifest": {"main":"index.html","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "index.html": ["front","<script src=\"app.js\"></script><script src=\"view.jsx\"></script>"],
+        "app.js": ["front","// it's a comment\nimport \"./a.js\";\nconst quote = /[\"'`]/g, slash = /[/\"]/, half = total / 2; import(\"./b.js\"); const third = (a + b) / 3, line = \"a\\\"b\\\\\"; import(\"./c.js\");\nconst t = `one ${ { a: `two ${ await import(\"./d.js\") } }` }.a } three`; import(\"./e.js\");\nconst r = x.replace(/\\//g, \"'\"); i++ / 2; import(\"./f.js\"); return /`/.test(s) || import(\"./g.js\");"],
+        "view.jsx": ["front","export const View = () => <p title=\"x\">Don't <b>stop</b></p>;\nimport(\"./h.js\");"],
+        "a.js": ["front",""],
+        "b.js": ["front",""],
+        "c.js": ["front",""],
+        "d.js": ["front",""],
+        "e.js": ["front",""],
+        "f.js": ["front",""],
+        "g.js": ["front",""],
+        "h.js": ["front",""],
+        "server.js": ["back",""],
+        "i.js": ["unplaced",""]
+      }
+    },
+    {
+      "name": "a page that no page loads, and the server's own strings, make nothing front",
+      "manifest": {"main":"index.html","backend":{"runtime":"javascript","entry":"server.js","mode":"api","routes":["/api/"]}},
+      "files": {
+        "index.html": ["front",""],
+        "server.js": ["back","res.end('<script src=\"auth.js\"></script>');"],
+        "auth.js": ["unplaced",""],
+        "templates/admin.html": ["unplaced","<script src=\"admin.js\"></script><a href=\"base.html\">b</a>"],
+        "templates/admin.js": ["unplaced",""],
+        "templates/base.html": ["unplaced",""]
+      }
+    },
+    {
+      "name": "the pages a server fills in are pages, and stay where they are",
+      "manifest": {"backend":{"runtime":"php","entry":"index.php","mode":"ssr"}},
+      "files": {
+        "index.php": ["back","<?php require \"parts/head.php\"; ?><script src=\"app.js\"></script><?php echo $row[\"file\"]; ?>"],
+        "parts/head.php": ["back","<link rel=\"manifest\" href=\"site.webmanifest\"><script src=\"menu.js\"></script>"],
+        "views/home.twig": ["unplaced","<script type=\"module\" src=\"/home.js\"></script>"],
+        "app.js": ["front","fetch(\"open.json\")"],
+        "open.json": ["front",""],
+        "site.webmanifest": ["front",""],
+        "parts/menu.js": ["front",""],
+        "menu.js": ["unplaced",""],
+        "home.js": ["front","import \"./lib/x.js\""],
+        "lib/x.js": ["front",""],
+        "orders.json": ["unplaced",""],
+        "config/app.json": ["unplaced",""],
+        "photo.jpg": ["front",""]
+      }
+    }
+  ]
+}

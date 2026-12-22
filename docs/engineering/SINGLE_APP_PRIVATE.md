@@ -57,6 +57,22 @@ and nested binary `.softn` archives, even in a mixed or static bundle. With
 and filters server files, database files and known secret files. Routing
 hints may remain so the client can reach the server.
 
+With `backendUrl` configured, say in `manifest.json` which files are the pages':
+
+- `"frontendRoot": "public"` sends that folder and nothing else.
+- `"withhold": ["db.js", "routes/", "*.csv"]` sends everything but what it lists: paths, folders and names with `*` or `?`.
+- With both, visitors get what is in the folder and not in the list.
+
+A backend with a folder of its own (`backend.root`, or an entry such as
+`server/main.js`) is withheld as a whole. When a backend starts at the root of
+the archive (`"entry": "server.js"`) and the manifest says no more, PHP sends
+`main`, the folders `assets`, `css`, `dist`, `fonts`, `frontend`, `images`,
+`js`, `public` and `static`, pictures and other page assets, and what the pages
+load. A file that nothing places is sent, and the log names it. The directory
+refuses a new publish that has one, and the Rust host refuses the file to
+visitors. The rule, with its cases, is in
+[withheld-files.json](../../apps/softn-api/test/withheld-files.json).
+
 In browser execution mode, a bundled binary `.softn` can also reach the
 viewer as a complete nested archive. Review its contents before opting in.
 

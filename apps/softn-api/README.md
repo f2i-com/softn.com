@@ -19,7 +19,7 @@ An independent `checkpoint` pairing with a Studio `mode` allows `list`, `save` a
 
 ## Requirements
 
-- PHP 8.1 or newer with `zip`, `zlib` and `mbstring`; `pdo_sqlite` is needed only for legacy migration and apps that use server-side storage, and `dom` for SVG icons (without it every SVG icon is dropped). `GET /api/health` lists all five under `extensions` and names any that is missing under `warnings`. `zlib` is needed since the bundle checks under "What a bundle has to be"; nearly every PHP build has it, and without it nothing is published or listed
+- PHP 8.1 or newer with `zip`, `zlib` and `mbstring`; `pdo_sqlite` is needed only for legacy migration and apps that use server-side storage, and `dom` for SVG icons (without it every SVG icon is dropped). `GET /api/health` lists all five under `extensions` and names any that is missing under `warnings`. `zlib` is needed since the bundle checks under "What a bundle has to be"; nearly every PHP build has it, and without it nothing is published or listed. `gd` with WebP is optional: with it the directory sends [smaller pictures](#smaller-pictures)
 - A writable `data/` directory beside `api/` (the build creates it; `GET /api/health` reports whether it is writable)
 - Upload limits large enough for a bundle; `api/.user.ini` asks for 64 MB on PHP-FPM and CGI hosts, and `GET /api/health` says whether the host agreed (see "Limits")
 
@@ -60,6 +60,7 @@ data/
   page-cache/            disposable rendered pages of each app's current version; see Concurrency and cache
   catalog.lock           stable process lock; never delete it while serving
   storage.lock           held by requests working in an app's storage; see Concurrency
+  pictures.lock          held while an app's picture is decoded; see Smaller pictures
   config.json            private site configuration and keys
 ```
 
@@ -177,7 +178,7 @@ Optional `app.json` fields inside `app`:
 ```
 
 - `backend_url` (or `backendUrl`): optional override pointing the app's frontend at a backend of its own, on another origin, instead of `/api/apps/<slug>/backend`. One rule says whether the address is used, wherever the app is opened: an address elsewhere is used only where `siteOrigin` is set (see "The site's own address"), and an address on this site (a path, or a URL on `siteOrigin` or on the name the request came to) is never used, whoever set it and whether or not the app is `trusted`, except the app's own `/api/apps/<slug>/backend`. That one, as a path or in full on this site and with or without a trailing `/`, is the same as naming none: the app is hosted (and its `hosting.sandbox` is `zipp-safe-sandbox`) when it has an embedded backend and `allowServerHosting` is on, and the route answers it as it answers any hosted app. The API gives the address in use as `hosting.backendUrl`, `null` when the stored one is not used, and the stored one as `hosting.customBackendUrl`. `/web/app/<slug>` reaches a backend elsewhere; `/play/<slug>` does not, because its shell takes a backend on its own origin only, and opens the app without one.
-- `withhold_backend` (or `withholdBackend`): when `hosting` is `"server"`, strips `server/`, `backend/`, `.php`, `.rs`, `.sql`, `.sqlite`, and secrets from the client bundle served by `/bundle.softn` and `/source`. The stripped bundle of each version is kept in the app's `backend-cache/` as `client-v<N>-<digest>.softn` with its `.sha256`, because the app's page lists every version with that bundle's digest and size. One that no listed version names any more (a version dropped at `maxVersionsPerApp` or removed from the folder, a version whose bytes were replaced, every one once the app stops withholding its backend) is removed by the next read of the app's details (`GET /api/apps/<slug>`, or the answer to a `PATCH` or a new version) once it has gone unused for two minutes, the same grace an extracted backend of a replaced version has. A hosted backend's own `backend-cache/v<N>-<digest>/` folders are pruned when the next version is first extracted.
+- `withhold_backend` (or `withholdBackend`): when `hosting` is `"server"`, strips `server/`, `backend/`, the folder `backend.entry` is in, `.php`, `.rs`, `.sql`, `.sqlite`, and secrets from the client bundle served by `/bundle.softn` and `/source`. Which other files stay is described under "Which files a withheld backend keeps" below. The stripped bundle of each version is kept in the app's `backend-cache/` as `client-r<rules>-v<N>-<digest>.softn` with its `.sha256`, because the app's page lists every version with that bundle's digest and size. The page makes the ones that are missing after it has let the catalogue go, one request at a time for each app (`backend-cache/client.lock`) and for two seconds at most; a version whose client bundle is not made yet is listed with `sha256: null` and an address without a digest, which makes it when it is asked for. One that no listed version names any more (a version dropped at `maxVersionsPerApp` or removed from the folder, a version whose bytes were replaced, every one once the app stops withholding its backend) is removed by the next read of the app's details (`GET /api/apps/<slug>`, or the answer to a `PATCH` or a new version) once it has gone unused for two minutes, the same grace an extracted backend of a replaced version has. A hosted backend's own `backend-cache/v<N>-<digest>/` folders are pruned when the next version is first extracted.
 - Manage `data/apps/` entries from the command line with `node scripts/demos/manage-data.mjs`.
 - A hosted backend's answers go out under the directory's own host name, so the headers a browser keeps for a whole origin are withheld from them, and so are `WWW-Authenticate` and `Proxy-Authenticate`: a `401` keeps its status and body, and does not raise the browser's sign-in dialog, which would name the directory and hand what was typed to the app. A hosted app signs its users in with a form of its own, a cookie (scoped to `/api/apps/<slug>/backend`) or an `Authorization` token its frontend sends. That header is passed on to the app's backend unless its scheme is `Basic` or `Digest` (in any case): those are the sign-in a browser keeps for the whole origin and sends with every request, so on a directory behind a password of its own (HTTP auth on the whole site) they are the site's password, and no hosted app is handed it. `Bearer` and any other scheme reach the app as sent. The directory's own routes are not affected: `git push` still signs in with Basic.
 
@@ -203,6 +204,17 @@ and replacing the file. An ordinary editor or file-copy command does not
 participate in the API's locking protocol and can overwrite newer counters.
 Back up while requests are stopped or hold that same lock for a consistent
 snapshot. Do not replace the whole app.json just to change a category.
+
+#### Which files a withheld backend keeps
+
+The backend's entry, the folder it is in or `backend.root`, `server/`, `backend/`, `private/`, `db/`, `database/`, `migrations/`, declared databases with their seeds and migrations, `.php`, `.rs`, `.py`, `.sql`, database files and files that hold secrets always stay on the server. For the rest:
+
+1. `manifest.json` can say it, and then nothing is guessed. `"frontendRoot": "public"` sends that folder, the icon, the thumbnail and `permission.json`, and nothing else. `"withhold": ["db.js", "routes/", "*.csv"]` keeps those files, folders and patterns, and sends the rest; `"withhold": []` keeps nothing more. A backend with a folder of its own (`backend.root`, or an entry such as `api/server.js`) says it as well: that folder stays and the rest is sent.
+2. A backend that starts at the top of the bundle (`"entry": "server.js"`) has its modules among the pages' files. A file is then the pages' when it is in `assets/`, `css/`, `dist/`, `fonts/`, `frontend/`, `images/`, `js/`, `public/` or `static/`, or is a picture, font, style sheet, sound, video or model by its ending.
+3. So is a file a page loads: named in a `src` or `href` of its markup, or by an `import`, `export … from`, `import()`, `fetch()`, `new Worker()` or `new URL(…, import.meta.url)` in its scripts, with the address written out. A name in text, in a string or in a `download` attribute does not count. A module that both sides import is sent with everything it imports.
+4. When `main` is in one of the folders above, every other file stays. Otherwise nothing says whose the other files are (scripts, JSON, CSV, templates), and withholding is refused with `400` on a publish, a new version, a `git push` and a `PATCH` that turns it on. The answer names the files and gives the `withhold` line to put in `manifest.json`.
+
+An app that withholds its backend already goes on sending what no rule places, and the server's log names those files; its listing can still be changed. At most 8 MB of page and script text and 100,000 names are read for step 3, before the catalogue is locked. Past that the files count as not placed, and the answer says so. The rule and its cases are in `test/withheld-files.json`, which the tests of the private PHP host and the Rust host read too.
 
 ## What a bundle has to be
 
@@ -654,7 +666,7 @@ files are unchanged.
 
 There are no user accounts. Publishing returns a 40-character **edit key**;
 whoever holds it can update the listing, upload a new version, replace the
-thumbnail or unpublish. The server stores only a hash of the key. The site
+thumbnail, unpublish, or bring back an app they unpublished. The server stores only a hash of the key. The site
 keeps the keys it has been given in the browser's local storage, which is how
 "Your apps" on the publish page finds them again.
 
@@ -737,6 +749,37 @@ metadata, and pass through the credential checks. Invalid declarations,
 missing files and invalid images are refused before a version is accepted.
 Read the returned app's `thumbnail` URL after an update. Its cache key
 changes even if two replacements arrive within the same second.
+
+### Smaller pictures
+
+`GET /api/apps/{slug}/thumbnail` with `w=320` or `w=640` answers with a WebP
+that many pixels wide. PHP's GD makes it the first time it is asked for and it
+is kept as `backend-cache/picture-w<width>-<digest>.webp` in the app's folder,
+where it goes when the picture is replaced or the app is removed, and is in no
+export. The 35 demo pictures come to 2,816 KB, 798 KB at 640 and 284 KB at 320.
+
+The picture itself is sent when it is no wider than that, when it is an SVG, a
+GIF, an animated PNG or WebP, or a photo its Exif shows turned, and when the
+copy comes out no smaller. An empty file records that, so it is tried once. The
+file is written before the picture is decoded: one that ends the PHP process is
+not tried again.
+
+Anyone may publish a picture, and the libraries that decode it use time and
+memory that PHP does not limit. So the file is read first, and only an ordinary
+one is decoded: a JPEG of at most 20 scans, a lossy WebP without transparency,
+and a PNG whose data is no more than its size calls for. A PNG or a WebP goes to
+the decoder without its text, colour profile and other metadata. Every other
+picture is sent as it is. The slowest of 16 megapixels, the most an upload
+may have, took two seconds, and the process 154 MB.
+
+The picture itself is also sent when the host has no GD with WebP or
+`memory_limit` is too low: the size is read from the header first. A PNG or a
+WebP takes 8 bytes a pixel to decode and a progressive JPEG 10, so 128 MB is
+enough for about 11 megapixels. One picture at a time is decoded for the whole
+directory (`pictures.lock`). No other lock is held meanwhile. Others get the
+picture itself, marked `no-cache` so that the next view asks again. To have no
+uploaded picture decoded on the server, put `imagecreatefromstring` in PHP's
+`disable_functions`.
 
 Run `node --test test/publishing-integrity.test.mjs test/git-push.test.mjs`
 from this directory with PHP and Git on PATH. The tests use temporary
@@ -1010,7 +1053,7 @@ push can be here.
 | `GET /api/apps` | Search and browse. `q=`, `category=`, `tag=`, `author=`, `cap=nonet\|none\|storage\|worker`, `sort=trending\|newest\|top\|remixed\|runs\|name`, `page=`, `perPage=` |
 | `GET /api/apps/{slug}` | One listing, with its versions |
 | `GET /api/apps/{slug}/bundle.softn` | The bundle. `v=` picks a version, `sha256=` pins its digest (a 404 when the version's bytes are no longer those), `download=1` sends it as an attachment. Carries an `ETag` and answers `If-None-Match` with a 304; `HEAD` gives the headers alone. See "Caching a bundle" |
-| `GET /api/apps/{slug}/thumbnail`, `/icon` | Pictures. The URLs carry an opaque `?v=` cache key because pictures are cached for ten minutes. The server sends `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and `X-Content-Type-Options: nosniff` to prevent active content on the site's origin. |
+| `GET /api/apps/{slug}/thumbnail`, `/icon` | Pictures. `w=320` or `w=640` asks for the thumbnail that many pixels wide; any other value is ignored. See [Smaller pictures](#smaller-pictures). The URLs carry an opaque `?v=` cache key because pictures are cached for ten minutes. The server sends `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and `X-Content-Type-Options: nosniff` to prevent active content on the site's origin. |
 | `GET /api/apps/{slug}/source` | The bundle's source files, for the app page's viewer |
 | `GET /api/apps/{slug}/comments`, `/rating` | Comments (paged) and the rating summary |
 | `GET /api/categories` | Categories with counts. The site-owned ones (Games, Examples, …) are refreshed on every request so renamed core categories reach existing directories |
@@ -1020,7 +1063,7 @@ push can be here.
 | `POST /api/git/{slug}.git/info/lfs/objects/batch` | Always 404 with a `message` that git-lfs shows: files kept in LFS are not taken. See "Publishing with git" |
 | `PATCH /api/apps/{slug}` | Change the listing's fields (`X-Edit-Key`). `hiddenRemixes`, a list of the app's remixes, takes those off its page and out of its remix count (in trending too) without changing `updated_at`; it is the whole list, and a name in it that is not a remix of the app is dropped. The page's detail names them as `hiddenRemixes`, so the owner can put them back. In the categorized layout a new `category` or `subcategory` moves the app's folder, and answers `409` with nothing changed when the folder cannot move there |
 | `POST /api/apps/{slug}/thumbnail` | Replace the picture (`X-Edit-Key`) |
-| `DELETE /api/apps/{slug}` | Unpublish (`X-Edit-Key`): the app is hidden and keeps its slug. With `?purge=1` and `X-Admin-Key`, its folder is removed, and its slug is listed in `retired-slugs.json` and never given to another app: visitors' browsers keep a `/play/` app's records and settings by its address, so the next app of that name would have had them. A demo the seed retired takes its own slug back when it is filed again |
+| `DELETE /api/apps/{slug}` | Unpublish (`X-Edit-Key`): the app is hidden and keeps its slug, its versions and its key, and `PATCH` with `{"hidden": false}` and the same key brings it back. An app the site owner took down (with the admin key or by hand), or one unpublished before the directory kept who did (`app.hidden_by`), is theirs to bring back: the edit key is answered `403`. With `?purge=1` and `X-Admin-Key`, its folder is removed, and its slug is listed in `retired-slugs.json` and never given to another app: visitors' browsers keep a `/play/` app's records and settings by its address, so the next app of that name would have had them. A demo the seed retired takes its own slug back when it is filed again |
 | `POST /api/apps/{slug}/key` | Replace the edit key (`X-Edit-Key`, or `X-Admin-Key` for a lost one). Answers with the new key; the old one is refused from then on. See "Ownership" |
 | `POST /api/apps/{slug}/remix` | Publish a new app that records this one as its parent. Same fields as publish; the bundle is optional and defaults to the parent's |
 | `POST /api/apps/{slug}/comments` | `{name, body}` |
@@ -1274,7 +1317,10 @@ digest in the address a bundle is cached under, the storage quota in bytes, a st
 sync leaving a visitor's app alone; `review.test.mjs` a slow body holding no catalogue lock, a storage request holding none while it works (and an export and an unpublish waiting for it),
 trust dropped by a publisher's new version, one rating per /64, duplicate
 archive entries, the extension report, and no file in `api/` or a dotfile
-served as itself; `user-content.test.mjs` the SVG icon check against
+served as itself; `thumbnail-sizes.test.mjs` the smaller pictures, with
+and without GD and at 128 MB; `withheld-files.test.mjs` which files of a
+withheld backend's app its visitors get; `agent-tables.test.mjs` that the owner can pair
+and sign in with the tables behind agent access full; `user-content.test.mjs` the SVG icon check against
 script-capable payloads, the sandboxing headers on icons, thumbnails and
 bundles, literal names on the share page, and a 503 that names no path. Each
 starts servers of its own under the system temp directory, with the ini

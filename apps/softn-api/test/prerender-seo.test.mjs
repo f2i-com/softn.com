@@ -12,9 +12,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { startServer, skip } from './helpers/harness.mjs';
+import { startServer, runPhp, skip, apiDir } from './helpers/harness.mjs';
 
 const require = createRequire(import.meta.url);
 const { zipSync, strToU8 } = require('fflate');
@@ -258,6 +259,82 @@ test('hosted /app and /play pages emit sanitized View-Source SSR HTML, JSON-LD, 
     body: { name: uiSlug, description: 'Attempted hijack' },
   });
   assert.equal(collide.status, 409, collide.text);
+});
+
+/** `Prerender` on its own, as a host whose PCRE has no JIT runs it: `$pages` in, `$out` as JSON back. */
+function prerender(script, pages) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'softn-prerender-'));
+  try {
+    const r = runPhp({
+      dataDir,
+      ini: { 'pcre.jit': '0', 'xdebug.mode': 'off' },
+      stdin: JSON.stringify(pages),
+      script: `require ${JSON.stringify(apiDir.replace(/\\/g, '/') + '/lib/prerender.php')};
+$pages = json_decode(stream_get_contents(STDIN), true);
+$out = [];
+${script}
+echo json_encode($out);`,
+    });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    return JSON.parse(r.stdout);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+}
+
+test('a page of opening tags that are never closed takes no longer to render than another of its size', skip, () => {
+  // Each opener was followed to the end of the page, so the time grew with the
+  // square of the size: 256 KB of `<data>` held a worker for five seconds, and
+  // for over a minute where PCRE has no JIT. Anyone who may publish can send one.
+  const fill = (piece, end = '') => piece.repeat(Math.floor(65536 / piece.length)) + end;
+  const pages = Object.fromEntries(
+    [
+      ['<data>'], ['<data ', '<b>'], ['<data><logic><script><style><import>'], ['<!--', '->'], ['\n '], ['\n'],
+      ['<body>'], ['<head>', '</head'], ['<title>', '</title'], ['<script>', '</script'], ['<style>'], ['<a ', '='], ['<script type=', ' python'], ['<template>', '>'],
+    ].map(([piece, end]) => [JSON.stringify(piece), fill(piece, end)])
+  );
+  const slow = prerender(
+    `foreach ($pages as $name => $page) {
+  foreach ([
+    'renderUi' => static fn() => Prerender::renderUi('<App><Text>Hi</Text>' . $page),
+    'sanitizeHtml' => static fn() => Prerender::sanitizeHtml($page),
+    'extractHtmlPageMeta' => static fn() => Prerender::extractHtmlPageMeta($page),
+    'isLegacySoftNMarkup' => static fn() => (new ReflectionMethod('Prerender', 'isLegacySoftNMarkup'))->invoke(null, $page),
+    'htmlHasRunnableScript' => static fn() => (new ReflectionMethod('Prerender', 'htmlHasRunnableScript'))->invoke(null, $page),
+  ] as $by => $render) {
+    $start = hrtime(true);
+    $render();
+    $ms = (hrtime(true) - $start) / 1e6;
+    if ($ms > 1500) $out[] = "$by, page of $name: " . round($ms) . ' ms';
+  }
+}`,
+    pages
+  );
+  assert.deepEqual(slow, []);
+});
+
+test('what a .ui page renders to without its code: blocks closed in any case, an unclosed one, comments and directives', skip, () => {
+  const [ui, html] = prerender(
+    `$out = [Prerender::renderUi($pages[0]), Prerender::sanitizeHtml($pages[1])];`,
+    [
+      `<!-- <Text>commented</Text> --><logic>let a = "<Text>in logic</Text>"</LOGIC >
+<App>
+<style>.a{}</style><Text>one</Text>
+
+   // a note <Text>in a note</Text>
+#if (a)
+<Text>two</Text>
+/if
+<import X from="x.ui" /><Text>three</Text>
+<data><Text>in data</Text></data x></data><Text>four</Text>
+<script>never closed <Text>five</Text>
+<Data><Text>six</Text></App>`,
+      `<head><title>T</title></head><p>before</p><BODY class="x"><p>one</p><body><p>two</p></Body ><p>after</p></body>`,
+    ]
+  );
+  assert.deepEqual([...ui.matchAll(/<p>([^<]*)<\/p>/g)].map((m) => m[1]), ['one', 'two', 'three', 'four', 'five', 'six']);
+  assert.doesNotMatch(ui, /commented|in logic|in a note|in data|\/if/);
+  assert.deepEqual([...html.matchAll(/<p>([^<]*)<\/p>/g)].map((m) => m[1]), ['one', 'two']);
 });
 
 test('/sitemap-apps.xml returns 404 when siteOrigin is not configured', skip, async () => {

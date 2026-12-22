@@ -49,7 +49,10 @@ all client files, even when you require sign-in.
   location, use its same-origin base path. PHP withholds server files,
   database files and known secret files and removes backend and database
   settings from the client manifest. This mode takes precedence over
-  `allowBrowserBackend`.
+  `allowBrowserBackend`. If the backend starts at the root of the archive, name
+  the pages' folder as `frontendRoot` in `manifest.json`, or list the backend's
+  own files under `withhold`: a file that nothing places is sent, and the log
+  names it.
 - **Browser demo.** Only for v2 apps whose backend code and bundled data
   may be shared, omit `backendUrl` and set `'allowBrowserBackend' => true`.
   Visitors can then read the backend files that run in their browsers.

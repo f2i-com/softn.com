@@ -94,6 +94,56 @@ final class AgentAccess
         }
     }
 
+    /** Addresses counted at once, in attempts.json and in the MCP server's rates. */
+    private const MAX_COUNTED = 2048;
+
+    /**
+     * Take one entry out of a full table that strangers' requests write to: the
+     * oldest of the network that holds the most, so a flood pushes out its own
+     * and the owner's entry is the last to go. Refusing at the limit instead
+     * shut the owner out, and dropping the oldest of all would drop the
+     * owner's. False when `$keep` holds on to every one.
+     */
+    public static function makeRoom(array &$table, ?callable $keep = null): bool
+    {
+        $held = [];
+        foreach ($table as $key => $entry) if (!$keep || !$keep($entry)) $held[$entry['network'] ?? ''][] = $key;
+        $most = [];
+        foreach ($held as $keys) if (count($keys) > count($most)) $most = $keys;
+        if ($most === []) return false;
+        unset($table[$most[0]]);
+        return true;
+    }
+
+    /**
+     * Count a request of this kind from its address, and from its network, which
+     * may make ten times as many: an address is cheap to change inside one.
+     * Null when it may go on, otherwise the seconds until it may. One that is
+     * refused is not counted: the network's share would then be used up by one
+     * address, and its neighbours refused with it.
+     */
+    public static function count(array &$table, Request $req, string $purpose, int $maximum, int $period): ?int
+    {
+        $now = time();
+        $network = Config::networkKey($req->ip);
+        $shared = 0;
+        $until = $now + $period;
+        foreach ($table as $id => $entry) {
+            // One written before entries had names says none, and is let go.
+            if (($entry['expires'] ?? 0) <= $now) { unset($table[$id]); continue; }
+            if (($entry['network'] ?? '') !== $network || !str_starts_with((string) $id, "$purpose:")) continue;
+            $shared += $entry['count'];
+            $until = min($until, $entry['expires']);
+        }
+        if ($shared >= 10 * $maximum) return $until - $now;
+        $key = "$purpose:" . Config::limitKey($req->ip);
+        if (!isset($table[$key]) && count($table) >= self::MAX_COUNTED) self::makeRoom($table);
+        $table[$key] ??= ['expires' => $now + $period, 'count' => 0, 'network' => $network];
+        if ($table[$key]['count'] >= $maximum) return $table[$key]['expires'] - $now;
+        $table[$key]['count']++;
+        return null;
+    }
+
     /** Count before the costly password check. A separate short-lived file
      * means unauthenticated login probes never parse source diffs. */
     private static function limit(Request $req, string $purpose, int $maximum, int $period): void
@@ -103,12 +153,8 @@ final class AgentAccess
         if (!$lock || !flock($lock, LOCK_EX)) throw new ApiError(503, 'Cannot check access limit.');
         try {
             $values = Catalog::readJson($file);
-            $now = time();
-            foreach ($values as $k => $v) if ($v[0] <= $now) unset($values[$k]);
-            $key = $purpose . '-' . Config::limitKey($req->ip);
-            $values[$key] ??= [$now + $period, 0];
-            if (count($values) > 2048 || ++$values[$key][1] > $maximum)
-                throw new ApiError(429, 'Try again later.', ['retryAfter' => $values[$key][0] - $now]);
+            $wait = self::count($values, $req, $purpose, $maximum, $period);
+            if ($wait !== null) throw new ApiError(429, 'Try again later.', ['retryAfter' => $wait]);
             Catalog::writeJson($file, $values);
         } finally {
             flock($lock, LOCK_UN);
@@ -402,8 +448,11 @@ final class AgentAccess
             $challenge = $body['challenge'] ?? '';
             if (!is_string($challenge) || !preg_match('/^[A-Za-z0-9_-]{43}$/D', $challenge))
                 throw new ApiError(400, 'Invalid pairing challenge.');
-            return self::locked(static function (array &$state) use ($challenge, $purpose, $mode) {
-                if (count($state['pairs']) >= 64) throw new ApiError(429, 'Too many pairing requests.');
+            $network = Config::networkKey($req->ip);
+            return self::locked(static function (array &$state) use ($challenge, $purpose, $mode, $network) {
+                // One the owner has granted stays until its browser claims it.
+                if (count($state['pairs']) >= 64 && !self::makeRoom($state['pairs'], static fn(array $pair): bool => isset($pair['grant'])))
+                    throw new ApiError(429, 'Too many pairing requests.');
                 $id = bin2hex(random_bytes(16));
                 do { $code = strtoupper(bin2hex(random_bytes(4))); }
                 while (in_array($code, array_column($state['pairs'], 'code'), true));
@@ -415,7 +464,7 @@ final class AgentAccess
                     $pair['mode'] = $mode;
                     $client = 'Private checkpoints · ' . self::STUDIO_CLIENTS[$mode] . ' · ' . $code;
                 }
-                $state['pairs'][$id] = $pair + compact('challenge', 'client');
+                $state['pairs'][$id] = $pair + compact('challenge', 'client', 'network');
                 return $pair;
             });
         }

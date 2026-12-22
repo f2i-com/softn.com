@@ -673,6 +673,41 @@ test('a visitor can suggest a category and use it at once; the admin approves it
   assert.ok(stats.json.apps >= 15);
 });
 
+test('an owner can bring back an app they unpublished, and not one the site\'s owner took down', skip, async () => {
+  // The route answered 200 to `{"hidden": false}` and left the app hidden, so an unpublish could not be undone.
+  const admin = { 'X-Admin-Key': adminKey };
+  const pub = await api('POST', '/api/apps', { raw: makeBundle('Back Again'), headers: { ...admin, 'Content-Type': 'application/octet-stream' } });
+  assert.equal(pub.status, 201, JSON.stringify(pub.json));
+  const at = `/api/apps/${pub.json.app.slug}`;
+  const owner = { 'X-Edit-Key': pub.json.editKey };
+  const patch = (body, headers) => api('PATCH', at, { body, headers });
+  const shown = async () => (await api('GET', at)).status;
+
+  assert.equal((await api('DELETE', at, { headers: owner })).status, 204);
+  assert.equal(await shown(), 404);
+  assert.equal((await patch({ hidden: false }, { 'X-Edit-Key': 'wrong' })).status, 403);
+  const back = await patch({ hidden: false }, owner);
+  assert.equal(back.status, 200, JSON.stringify(back.json));
+  assert.equal(await shown(), 200);
+
+  // Taken down by the site's owner: neither asking for it nor unpublishing it first brings it back.
+  assert.equal((await patch({ hidden: true }, admin)).status, 200);
+  const refused = await patch({ hidden: false, name: 'Renamed' }, owner);
+  assert.equal(refused.status, 403, JSON.stringify(refused.json));
+  assert.match(refused.json.error, /site owner/);
+  assert.equal((await api('DELETE', at, { headers: owner })).status, 204);
+  assert.equal((await patch({ hidden: false, hidden_by: 'owner', hiddenBy: 'owner' }, owner)).status, 403);
+  assert.equal(await shown(), 404);
+  assert.equal((await patch({ hidden: false }, admin)).json.app.name, 'Back Again', 'a refused change changes nothing');
+  assert.equal(await shown(), 200);
+
+  // One the owner unpublished and the site's owner then takes down as well is theirs to bring back.
+  assert.equal((await api('DELETE', at, { headers: owner })).status, 204);
+  assert.equal((await patch({ hidden: true }, admin)).status, 200);
+  assert.equal((await patch({ hidden: false }, owner)).status, 403);
+  assert.equal((await api('DELETE', at, { headers: admin, query: 'purge=1' })).status, 204);
+});
+
 test('hiding an app takes it out of the directory; the admin can purge it', skip, async () => {
   const del = await api('DELETE', '/api/apps/test-snake-2', { headers: { 'X-Edit-Key': 'wrong' } });
   assert.equal(del.status, 403);

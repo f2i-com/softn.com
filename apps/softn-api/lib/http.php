@@ -790,8 +790,7 @@ final class Request
      * are held to `maxThumbnailBytes` before they exist in full, the same
      * three ways as a bundle; then the header is read for the dimensions the
      * image declares, and one past the side or pixel budget is refused
-     * before anything would decode it. The directory decodes no image today
-     * — it stores and serves the file — but a thumbnail is shown by every
+     * before anything would decode it: Images::shrink does, and so does every
      * browser that lists the app, and a header claiming ten gigapixels is
      * not a picture.
      *
@@ -936,6 +935,17 @@ final class Net
         $bytes = intdiv(max(8, min(128, $v6Bits)), 8);
         $prefix = inet_ntop(substr($packed, 0, $bytes) . str_repeat("\0", 16 - $bytes));
         return (is_string($prefix) ? $prefix : $normal) . '/' . ($bytes * 8);
+    }
+
+    /**
+     * The network an address is in, wider than what a rate limit counts it as:
+     * the /24 of an IPv4 address, the /48 of an IPv6 one. A site is given a
+     * whole /48, and so 65,536 of limitBucket's /64s.
+     */
+    public static function network(string $ip): string
+    {
+        $bucket = self::limitBucket($ip, 48);
+        return preg_match('/^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/D', $bucket, $m) === 1 ? $m[1] . '.0/24' : $bucket;
     }
 
     /** `1.2.3.4:5678` and `[2001:db8::1]:443` without their ports; anything else as it was. */
@@ -1194,6 +1204,220 @@ final class Images
         if ($w > $side || $h > $side || $w * $h > $pixels) {
             throw new ApiError(422, "The image declares itself $w × $h pixels; the directory accepts up to $side on a side and " . number_format($pixels / 1000000, 1) . ' megapixels.', ['width' => $w, 'height' => $h, 'maxSide' => $side, 'maxPixels' => $pixels]);
         }
+    }
+
+    /** Whether this host can make smaller copies of pictures: PHP's GD with WebP, neither function disabled. */
+    public static function canShrink(): bool
+    {
+        return function_exists('imagecreatefromstring') && function_exists('imagewebp');
+    }
+
+    /**
+     * The most scans a JPEG may have and be decoded here. GD goes over the whole
+     * picture once for each. A progressive file has ten, or eighteen in four
+     * colours; 120 KB can hold 4,000, and those took a minute.
+     */
+    private const SCANS = 20;
+
+    /**
+     * What GD is to decode for a copy `$width` pixels wide, and how large it is.
+     * Empty when the picture itself is the one to send: it is no wider, it moves,
+     * it is turned by its Exif, or it is not one whose own header says what the
+     * decoding costs. Null when this host has not the memory for it, or its budget
+     * is for smaller pictures.
+     *
+     * The bytes are anybody's, and the decoders take time and memory that PHP
+     * neither counts nor limits. So the parts of the file are read here first, and
+     * a file with anything in it but an ordinary picture is not handed over.
+     *
+     * @return array{bytes: string, width: int, height: int}|string|null
+     */
+    public static function shrinkable(string $bytes, int $width): array|string|null
+    {
+        $plain = match (self::sniff($bytes)) {
+            'image/png' => self::plainPng($bytes),
+            'image/jpeg' => self::turned($bytes) ? null : self::plainJpeg($bytes),
+            'image/webp' => self::plainWebp($bytes),
+            default => null,
+        };
+        if ($plain === null || $plain['width'] <= $width) return '';
+        ['width' => $w, 'height' => $h] = $plain;
+        try {
+            self::checkBudget([$w, $h]);
+        } catch (ApiError) {
+            return null;
+        }
+        // Past memory_limit PHP stops with a fatal error, so the room is worked out
+        // first, with what the decoders take beside it. The small picture is held as
+        // well as its file.
+        $limit = Limits::iniBytes('memory_limit');
+        $need = $plain['perPixel'] * $w * $h + 8 * $width * self::heightAt($width, $w, $h) + 3 * strlen($bytes) + 8 * 1024 * 1024;
+        if ($limit !== null && memory_get_usage(true) + $need > $limit) return null;
+        return isset($plain['data']) && !self::inflatesTo($plain['data'], $plain['rows']) ? '' : $plain;
+    }
+
+    /**
+     * A picture `shrinkable` gave, as a WebP `$width` pixels wide. Empty when it
+     * does not decode.
+     *
+     * @param array{bytes: string, width: int, height: int} $plain
+     */
+    public static function shrink(array $plain, int $width): string
+    {
+        $from = @imagecreatefromstring($plain['bytes']);
+        if ($from === false) return '';
+        $height = self::heightAt($width, $plain['width'], $plain['height']);
+        $to = imagecreatetruecolor($width, $height);
+        imagealphablending($to, false);
+        imagesavealpha($to, true);
+        imagecopyresampled($to, $from, 0, 0, 0, 0, $width, $height, imagesx($from), imagesy($from));
+        unset($from);
+        ob_start();
+        $made = @imagewebp($to, null, 80);
+        $out = (string) ob_get_clean();
+        return $made ? $out : '';
+    }
+
+    private static function heightAt(int $width, int $w, int $h): int
+    {
+        return max(1, (int) round($h * $width / $w));
+    }
+
+    /**
+     * A PNG with only the chunks that draw it. libpng inflates the text and the
+     * colour profile as well, into memory PHP does not count: 1.8 MB of them took
+     * 1.8 GB. It also inflates the picture's data to its end, however much more
+     * than the picture that is: `rows` is the most it may come to (inflatesTo).
+     * Null for one that moves, that is cut short or that needs a chunk not known
+     * here.
+     *
+     * @return array{bytes: string, width: int, height: int, perPixel: int, data: string, rows: int|float}|null
+     */
+    private static function plainPng(string $bytes): ?array
+    {
+        if (substr($bytes, 8, 8) !== "\0\0\0\x0dIHDR" || strlen($bytes) < 33) return null;
+        [, $w, $h] = unpack('N2', $bytes, 16);
+        $kept = substr($bytes, 0, 33);
+        $data = '';
+        for ($at = 33, $end = strlen($bytes); $at + 12 <= $end; $at += 12 + $length) {
+            $length = unpack('N', $bytes, $at)[1];
+            if ($length < 0 || $length > $end - $at - 12) return null;
+            $type = substr($bytes, $at + 4, 4);
+            if ($type === 'acTL') return null;
+            if (in_array($type, ['PLTE', 'tRNS', 'IDAT', 'IEND'], true)) $kept .= substr($bytes, $at, 12 + $length);
+            // A capital first letter says the picture cannot be drawn without it.
+            elseif ($type[0] >= 'A' && $type[0] <= 'Z') return null;
+            if ($type === 'IDAT') $data .= substr($bytes, $at + 8, $length);
+            if ($type !== 'IEND') continue;
+            $bits = ord($bytes[24]) * ([2 => 3, 4 => 2, 6 => 4][ord($bytes[25])] ?? 1);
+            return [
+                'bytes' => $kept, 'width' => $w, 'height' => $h,
+                // The most GD took, with an alpha channel.
+                'perPixel' => 8,
+                'data' => $data,
+                // A byte before each row. Sent in passes there are more rows, all shorter.
+                'rows' => 2 * $h * (1 + $w * $bits / 8),
+            ];
+        }
+        return null;
+    }
+
+    /** Whether a PNG's data is no more than `$most` bytes when it is inflated. */
+    private static function inflatesTo(string $data, int|float $most): bool
+    {
+        $inflate = inflate_init(ZLIB_ENCODING_DEFLATE);
+        // 4 KB of it is 4 MB at the most.
+        for ($at = 0; $inflate !== false && $at < strlen($data); $at += 4096) {
+            $rows = @inflate_add($inflate, substr($data, $at, 4096), ZLIB_SYNC_FLUSH);
+            if ($rows === false || ($most -= strlen($rows)) < 0) return false;
+            if (inflate_get_status($inflate) === ZLIB_STREAM_END) return true;
+        }
+        return $inflate !== false;
+    }
+
+    /**
+     * A JPEG as it is, when it is whole, of one of the ordinary kinds and has no
+     * more scans than those have. The markers are read as libjpeg reads them.
+     *
+     * @return array{bytes: string, width: int, height: int, perPixel: int}|null
+     */
+    private static function plainJpeg(string $bytes): ?array
+    {
+        $frame = null;
+        $parts = 0;
+        $scans = 0;
+        for ($at = 2, $end = strlen($bytes); $at < $end; ) {
+            $fill = strspn($bytes, "\xFF", $at);
+            $at += $fill;
+            if ($fill === 0 || $at >= $end) return null;
+            $marker = ord($bytes[$at++]);
+            if ($marker === 0xD9) return $frame === null || $scans === 0 ? null : ['bytes' => $bytes] + $frame;
+            if ($at + 2 > $end) return null;
+            $length = unpack('n', $bytes, $at)[1];
+            if ($length < 2 || $at + $length > $end) return null;
+            if ($marker >= 0xC0 && $marker <= 0xC2) {
+                if ($frame !== null || $length < 8) return null;
+                $parts = ord($bytes[$at + 7]);
+                if (!in_array($parts, [1, 3, 4], true)) return null;
+                // Four bytes a pixel is GD's own picture.
+                $frame = ['width' => unpack('n', $bytes, $at + 5)[1], 'height' => unpack('n', $bytes, $at + 3)[1], 'perPixel' => 4];
+            } elseif ($marker === 0xDA) {
+                if ($frame === null || ++$scans > self::SCANS) return null;
+                // A file of several scans is held beside it until the last is read, at two for each colour.
+                if ($scans > 1 || ord($bytes[$at + 2]) < $parts) $frame['perPixel'] = 4 + 2 * $parts;
+            } elseif (!in_array($marker, [0xC4, 0xDB, 0xDD, 0xFE], true) && ($marker < 0xE0 || $marker > 0xEF)) {
+                return null;
+            }
+            $at += $length;
+            if ($marker !== 0xDA) continue;
+            // The scan's data, up to the next marker that is not part of it.
+            do {
+                $at = strpos($bytes, "\xFF", $at);
+                if ($at === false) return null;
+                $next = $at + strspn($bytes, "\xFF", $at);
+                if ($next >= $end) return null;
+                $inside = $bytes[$next] === "\0" || ($bytes[$next] >= "\xD0" && $bytes[$next] <= "\xD7");
+                if ($inside) $at = $next + 1;
+            } while ($inside);
+        }
+        return null;
+    }
+
+    /**
+     * A WebP with its lossy picture alone. The lossless kind, which is also how one
+     * keeps what is see-through, says nothing of its cost where it can be read:
+     * 300 KB of it can ask for hundreds of megabytes of tables.
+     *
+     * @return array{bytes: string, width: int, height: int, perPixel: int}|null
+     */
+    private static function plainWebp(string $bytes): ?array
+    {
+        for ($at = 12, $end = strlen($bytes); $at + 8 <= $end; $at += 8 + $length + ($length & 1)) {
+            $length = unpack('V', $bytes, $at + 4)[1];
+            if ($length < 0 || $length > $end - $at - 8) return null;
+            $type = substr($bytes, $at, 4);
+            if (in_array($type, ['VP8X', 'ICCP', 'EXIF', 'XMP '], true)) continue;
+            if ($type !== 'VP8 ' || $length < 10 || substr($bytes, $at + 11, 3) !== "\x9d\x01\x2a") return null;
+            [, $w, $h] = unpack('v2', $bytes, $at + 14);
+            $chunk = substr($bytes, $at, 8 + $length) . ($length & 1 ? "\0" : '');
+            return ['bytes' => 'RIFF' . pack('V', 4 + strlen($chunk)) . 'WEBP' . $chunk, 'width' => $w & 0x3fff, 'height' => $h & 0x3fff, 'perPixel' => 8];
+        }
+        return null;
+    }
+
+    /** Whether a JPEG's Exif has it shown turned or mirrored. GD reads the picture without that, and it would lie on its side. */
+    private static function turned(string $jpeg): bool
+    {
+        if (preg_match('/Exif\0\0(?=II\*\0|MM\0\*)/', substr($jpeg, 0, 131072), $m, PREG_OFFSET_CAPTURE) !== 1) return false;
+        $tiff = substr($jpeg, $m[0][1] + 6, 65536);
+        [$short, $long] = $tiff[0] === 'I' ? ['v', 'V'] : ['n', 'N'];
+        $read = static fn(string $as, int $at): int => $at + ($as === $long ? 4 : 2) <= strlen($tiff) ? unpack($as, $tiff, $at)[1] : 0;
+        $directory = $read($long, 4);
+        for ($i = 0, $n = $read($short, $directory); $i < $n; $i++) {
+            $entry = $directory + 2 + 12 * $i;
+            if ($read($short, $entry) === 0x0112) return $read($short, $entry + 8) > 1;
+        }
+        return false;
     }
 
     public static function extension(string $mime): string

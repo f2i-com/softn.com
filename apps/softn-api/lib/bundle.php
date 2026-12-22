@@ -12,6 +12,8 @@
  */
 declare(strict_types=1);
 
+require_once __DIR__ . '/client_files.php';
+
 final class Bundle
 {
     public const MAX_ENTRIES = 4000;
@@ -489,45 +491,12 @@ final class Bundle
     }
 
     /**
-     * Whether a bundle path belongs to the server-side backend or database and
-     * must be omitted from a client-only bundle when an operator withholds the
-     * backend source on a server-hosted app.
-     *
-     * @param array<string, true> $exactPrivate
-     */
-    private static function normRelPath(mixed $value): string
-    {
-        if (!is_string($value)) return '';
-        // As the runtimes read a path the manifest names (the container's
-        // normalizeManifestPath): no empty or `.` segment, `..` taking the one before it.
-        $parts = [];
-        foreach (explode('/', str_replace('\\', '/', trim($value))) as $part) {
-            if ($part === '' || $part === '.') continue;
-            if ($part === '..') array_pop($parts);
-            else $parts[] = $part;
-        }
-        return strtolower(implode('/', $parts));
-    }
-
-    private static function isBackendPrivatePath(string $name, string $backendRoot = '', array $exactPrivate = []): bool
-    {
-        $lower = self::normRelPath($name);
-        if ($lower === '') return true;
-        if (isset($exactPrivate[$lower])) return true;
-        $rootLower = self::normRelPath($backendRoot);
-        if ($rootLower !== '' && ($lower === $rootLower || str_starts_with($lower, $rootLower . '/'))) return true;
-        if (preg_match('#^(?:__softn_generated__/)?(?:server|backend|private|db|database|migrations)/#', $lower) === 1) return true;
-        if (preg_match('#(?:^|/)\.git(?:/|$)#', $lower) === 1) return true;
-        return preg_match('#(?:^|/)(?:\.htaccess|\.htpasswd|\.env(?:\.[^/]*)?|\.npmrc|\.yarnrc|\.pypirc|\.netrc|cargo\.toml|cargo\.lock|composer\.json|composer\.lock|(?:database\.)?seed\.json)$|\.(?:php|phtml|php5|php7|php8|pht|phps|phar|inc|tpl|rs|py|logic|db|sqlite|sqlite3|sql|ini|bak|log|sh|pem|key|secret|toml|yaml|yml)$|\.(?:db|sqlite|sqlite3)-(?:wal|shm|journal)$#i', $lower) === 1;
-    }
-
-    /**
      * What decides which files a client bundle holds, by number. It is in the
      * bundle's name, so one made under an earlier rule is not served again
      * (pruneClientBundles takes it away): raise it with any change to what
-     * clientBundlePath leaves out.
+     * ClientFiles leaves out.
      */
-    private const CLIENT_BUNDLE_RULES = 2;
+    private const CLIENT_BUNDLE_RULES = 4;
 
     /** Where an app's `backend-cache/` keeps the client bundle of a version, given the version's own digest. */
     public static function clientBundleFile(string $appDir, int $version, string $sha256): string
@@ -540,92 +509,141 @@ final class Bundle
      * databases, and server secrets, for a server-hosted app with
      * `withhold_backend: true`. Cached at `$cachePath` with its SHA-256 cached
      * at `$cachePath . '.sha256'` so repeated requests avoid re-hashing the ZIP.
+     *
+     * One request at a time makes an app's client bundles (`client.lock` beside
+     * them); the others wait for it here and use what it made. It reads and
+     * packs the whole bundle, so the catalogue is let go first
+     * (Storage::leaveCatalogue), whose shared lock also keeps the app's folder
+     * where it is meanwhile.
      */
     public static function clientBundlePath(string $bundlePath, string $cachePath): string
     {
-        if (is_file($cachePath) && @filemtime($cachePath) >= @filemtime($bundlePath) && self::clientBundleInUse($cachePath)) {
-            return $cachePath;
+        if (self::clientBundleCurrent($bundlePath, $cachePath)) return $cachePath;
+        $lock = self::clientBundleLock(dirname($cachePath), LOCK_EX);
+        try {
+            clearstatcache();
+            if (self::clientBundleCurrent($bundlePath, $cachePath)) return $cachePath;
+            return self::buildClientBundle($bundlePath, $cachePath);
+        } finally {
+            if ($lock !== null) fclose($lock);
         }
+    }
+
+    /**
+     * The digest and size of a version's client bundle when it is made and
+     * hashed already, or null. It makes nothing, so it may be asked with the
+     * catalogue locked.
+     *
+     * @return array{0: string, 1: int}|null
+     */
+    public static function madeClientBundle(string $bundlePath, string $cachePath): ?array
+    {
+        if (!self::clientBundleCurrent($bundlePath, $cachePath)) return null;
+        $sha = self::cachedClientSha256($cachePath);
+        $size = @filesize($cachePath);
+        return $sha === null || $size === false ? null : [$sha, $size];
+    }
+
+    /**
+     * Make the client bundles of `$wanted` (cache path => the version's bundle)
+     * in that order, for a page that only lists them. When another request is
+     * making this app's, none are made and nothing waits; and none is started
+     * after `$seconds`, so an app with many large versions does not keep its
+     * page. What is left is made when it is asked for, or by the next view.
+     *
+     * @param array<string, string> $wanted
+     */
+    public static function makeClientBundles(string $dir, array $wanted, float $seconds): void
+    {
+        $until = microtime(true) + $seconds;
+        $lock = self::clientBundleLock($dir, LOCK_EX | LOCK_NB);
+        if ($lock === null) return;
+        try {
+            clearstatcache();
+            foreach ($wanted as $cachePath => $bundlePath) {
+                if (microtime(true) >= $until) return;
+                try {
+                    if (!self::clientBundleCurrent($bundlePath, $cachePath)) self::buildClientBundle($bundlePath, $cachePath);
+                    if (self::cachedClientSha256($cachePath) === null) self::hashClientBundle($cachePath);
+                } catch (Throwable) {
+                    // Refused (no front end of its own, no room): whoever asks for this one is told why.
+                }
+            }
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    /** `client.lock` in an app's `backend-cache/`, taken as `$how` says, or null when it was not. Closing it lets it go. */
+    private static function clientBundleLock(string $dir, int $how)
+    {
+        if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
+            throw new ApiError(503, 'Cannot create client bundle cache folder.');
+        }
+        $lock = @fopen($dir . '/client.lock', 'c');
+        if ($lock === false) return null;
+        if (flock($lock, $how)) return $lock;
+        fclose($lock);
+        return null;
+    }
+
+    private static function clientBundleCurrent(string $bundlePath, string $cachePath): bool
+    {
+        return is_file($cachePath) && @filemtime($cachePath) >= @filemtime($bundlePath) && self::clientBundleInUse($cachePath);
+    }
+
+    /**
+     * Why an app of this bundle cannot keep its backend on the server: files
+     * nothing places (ClientFiles). Null when every file has its place, or the
+     * bundle has no backend. It reads what the pages load, which can take a
+     * second or two for a bundle made to be slow, so it is asked before the
+     * catalogue is opened.
+     */
+    public static function unplaced(string $bundlePath): ?string
+    {
+        $zip = new ZipArchive();
+        if ($zip->open($bundlePath, ZipArchive::RDONLY) !== true) throw new ApiError(400, 'The bundle could not be read.');
+        try {
+            [, $prefix, $manifest] = self::manifestOf($zip);
+            return is_array($manifest['backend'] ?? null) ? ClientFiles::inBundle($zip, $prefix, $manifest)->refusal() : null;
+        } finally {
+            $zip->close();
+        }
+    }
+
+    /**
+     * Where an open bundle has its manifest, the folder it was zipped as ('' at the top), and what the manifest says.
+     *
+     * @return array{0: string|null, 1: string, 2: array<string, mixed>|null}
+     */
+    private static function manifestOf(ZipArchive $zip): array
+    {
+        $entry = self::manifestName($zip);
+        if ($entry === null) return [null, '', null];
+        $raw = $zip->getFromName($entry, self::MAX_MANIFEST_BYTES);
+        $manifest = is_string($raw) ? json_decode(self::jsonText($raw), true, 32) : null;
+        return [$entry, str_contains($entry, '/') ? substr($entry, 0, strrpos($entry, '/') + 1) : '', is_array($manifest) ? $manifest : null];
+    }
+
+    private static function buildClientBundle(string $bundlePath, string $cachePath): string
+    {
         Config::requireRoom((int) (@filesize($bundlePath) ?: 0));
         $src = new ZipArchive();
         if ($src->open($bundlePath, ZipArchive::RDONLY) !== true) {
             throw new ApiError(500, 'Could not read bundle to build client package.');
         }
-        $manifestEntry = self::manifestName($src);
-        $prefix = $manifestEntry !== null && str_contains($manifestEntry, '/') ? substr($manifestEntry, 0, strrpos($manifestEntry, '/') + 1) : '';
-        $manifest = null;
-        if ($manifestEntry !== null) {
-            $raw = $src->getFromName($manifestEntry, self::MAX_MANIFEST_BYTES);
-            if (is_string($raw)) {
-                $decoded = json_decode(self::jsonText($raw), true, 32);
-                if (is_array($decoded)) $manifest = $decoded;
-            }
+        [$manifestEntry, $prefix, $manifest] = self::manifestOf($src);
+        $files = ClientFiles::inBundle($src, $prefix, $manifest);
+        $app = basename(dirname($bundlePath)) . '/' . basename($bundlePath);
+        // Refused where the owner can act on it (unplaced); an app that is live
+        // already stays so, and its operator is told.
+        if (($names = $files->unplaced()) !== []) {
+            error_log("softn-api: the backend of $app is withheld, and nothing says who these files are for, so they go to its visitors: " . ClientFiles::some($names) . '. Its manifest needs a "withhold" or a "frontendRoot".');
         }
-        $backendRoot = '';
-        $exactPrivate = [];
-        $normRel = static fn(mixed $v): string => self::normRelPath($v);
-        // `frontend.root` is the other way the container lets a manifest say it.
-        $frontendRoot = is_string($manifest['frontendRoot'] ?? null)
-            ? $normRel($manifest['frontendRoot'])
-            : (is_array($manifest['frontend'] ?? null) ? $normRel($manifest['frontend']['root'] ?? null) : '');
-        $allowedRootFiles = ['permission.json' => true];
-        foreach (['icon', 'thumbnail'] as $metaKey) {
-            $metaVal = $normRel($manifest[$metaKey] ?? null);
-            if ($metaVal !== '') $allowedRootFiles[$metaVal] = true;
+        if (($names = $files->keptAtTop()) !== []) {
+            error_log("softn-api: the backend of $app starts at the top of the bundle and its pages are in a folder, so these files stay on the server: " . ClientFiles::some($names) . '. If a page needs one, a "withhold" in its manifest names the files that stay.');
         }
-        if (is_array($manifest['applicationRuntime'] ?? null)) {
-            $rtEntry = $normRel($manifest['applicationRuntime']['entry'] ?? null);
-            if ($rtEntry !== '') $allowedRootFiles[$rtEntry] = true;
-        }
-        if (is_array($manifest['backend'] ?? null)) {
-            if (is_string($manifest['backend']['root'] ?? null)) {
-                $backendRoot = $normRel($manifest['backend']['root']);
-            } elseif (is_string($manifest['backend']['entry'] ?? null)) {
-                $entryClean = $normRel($manifest['backend']['entry']);
-                $lastSlash = strrpos($entryClean, '/');
-                if ($lastSlash !== false) {
-                    $entryDir = substr($entryClean, 0, $lastSlash);
-                    $feRoots = ['assets', 'css', 'js', 'public', 'static', 'dist', 'frontend'];
-                    if ($entryDir !== '' && $entryDir !== $frontendRoot && !in_array($entryDir, $feRoots, true)) {
-                        $backendRoot = $entryDir;
-                    }
-                }
-            }
-            $entryRel = $normRel($manifest['backend']['entry'] ?? null);
-            if ($entryRel !== '') $exactPrivate[$entryRel] = true;
-        }
-        if (is_array($manifest['server'] ?? null)) {
-            $srvEntry = $normRel($manifest['server']['entry'] ?? null);
-            if ($srvEntry !== '') $exactPrivate[$srvEntry] = true;
-        }
-        $ssrEntry = $normRel($manifest['ssrEntry'] ?? null);
-        if ($ssrEntry !== '') $exactPrivate[$ssrEntry] = true;
-        if (is_array($manifest['databases'] ?? null)) {
-            foreach ($manifest['databases'] as $dbCfg) {
-                if (!is_array($dbCfg)) continue;
-                $dbFile = $normRel($dbCfg['file'] ?? null);
-                if ($dbFile !== '') {
-                    $exactPrivate[$dbFile] = true;
-                    $exactPrivate[$dbFile . '-wal'] = true;
-                    $exactPrivate[$dbFile . '-shm'] = true;
-                    $exactPrivate[$dbFile . '-journal'] = true;
-                }
-                $seedSql = $normRel($dbCfg['seedSql'] ?? null);
-                if ($seedSql !== '') $exactPrivate[$seedSql] = true;
-                $seedJson = $normRel($dbCfg['seedJson'] ?? null);
-                if ($seedJson !== '') $exactPrivate[$seedJson] = true;
-                foreach (is_array($dbCfg['migrations'] ?? null) ? $dbCfg['migrations'] : [] as $migration) {
-                    $file = is_array($migration) ? $normRel($migration['file'] ?? null) : '';
-                    if ($file !== '') $exactPrivate[$file] = true;
-                }
-            }
-        }
-        $dir = dirname($cachePath);
-        if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
-            $src->close();
-            throw new ApiError(503, 'Cannot create client bundle cache folder.');
-        }
-        $tmp = $dir . '/.client-' . bin2hex(random_bytes(6)) . '.softn';
+        $tmp = dirname($cachePath) . '/.client-' . bin2hex(random_bytes(6)) . '.softn';
         $dst = new ZipArchive();
         if ($dst->open($tmp, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
             $src->close();
@@ -638,7 +656,7 @@ final class Bundle
                 $scanName = (string) $src->getNameIndex($i);
                 if ($scanName === '' || str_ends_with($scanName, '/')) continue;
                 $scanRel = $prefix !== '' && str_starts_with($scanName, $prefix) ? substr($scanName, strlen($prefix)) : $scanName;
-                $scanLower = $normRel($scanRel);
+                $scanLower = ClientFiles::path($scanRel);
                 if (str_ends_with($scanLower, '.html') || str_ends_with($scanLower, '.htm')) {
                     $hasHtmlEntry = true;
                 }
@@ -673,7 +691,7 @@ final class Bundle
                     $origSsrEntry = ($cleanManifest['ssrEntry'] ?? false) === true
                         || (is_string($cleanManifest['ssrEntry'] ?? null) && trim($cleanManifest['ssrEntry']) !== '');
                     $origMain = is_string($cleanManifest['main'] ?? null) ? strtolower(trim($cleanManifest['main'])) : '';
-                    unset($cleanManifest['backend'], $cleanManifest['server'], $cleanManifest['databases'], $cleanManifest['ssrEntry']);
+                    unset($cleanManifest['backend'], $cleanManifest['server'], $cleanManifest['databases'], $cleanManifest['ssrEntry'], $cleanManifest['withhold']);
                     if ($origBackend !== null) {
                         $clientRouting = [];
                         if (isset($origBackend['mode']) && in_array($origBackend['mode'], ['api', 'ssr'], true)) {
@@ -712,16 +730,7 @@ final class Bundle
                     $written++;
                     continue;
                 }
-                if (self::isBackendPrivatePath($rel, $backendRoot, $exactPrivate)) continue;
-                // When the manifest declares an explicit frontendRoot, allowlist only files
-                // inside frontendRoot plus root metadata/icons so sibling backend JS/TS modules
-                // outside frontendRoot can never leak into a withheld client bundle.
-                if ($frontendRoot !== '') {
-                    $relLower = $normRel($rel);
-                    if (!str_starts_with($relLower, $frontendRoot . '/') && !isset($allowedRootFiles[$relLower])) {
-                        continue;
-                    }
-                }
+                if (!$files->goes($i)) continue;
                 $stat = $src->statIndex($i);
                 if (!is_array($stat)) continue;
                 $declared = (int) ($stat['size'] ?? -1);
@@ -866,19 +875,24 @@ final class Bundle
     public static function clientBundleSha256(string $bundlePath, string $cachePath, string $fallbackSha = ''): string
     {
         $path = self::clientBundlePath($bundlePath, $cachePath);
+        return self::cachedClientSha256($path) ?? self::hashClientBundle($path) ?? $fallbackSha;
+    }
+
+    /** The digest kept beside a client bundle, or null when there is none or it is older than the bundle. */
+    private static function cachedClientSha256(string $path): ?string
+    {
         $shaFile = $path . '.sha256';
-        if (is_file($shaFile) && @filemtime($shaFile) >= @filemtime($path)) {
-            $cached = trim((string) @file_get_contents($shaFile));
-            if (preg_match('/^[a-f0-9]{64}$/', $cached) === 1) {
-                return $cached;
-            }
-        }
+        if (!is_file($shaFile) || @filemtime($shaFile) < @filemtime($path)) return null;
+        $cached = trim((string) @file_get_contents($shaFile));
+        return preg_match('/^[a-f0-9]{64}$/', $cached) === 1 ? $cached : null;
+    }
+
+    private static function hashClientBundle(string $path): ?string
+    {
         $sha = hash_file('sha256', $path);
-        if (is_string($sha) && strlen($sha) === 64) {
-            self::writeShaFileAtomically($shaFile, $sha);
-            return $sha;
-        }
-        return $fallbackSha;
+        if (!is_string($sha) || strlen($sha) !== 64) return null;
+        self::writeShaFileAtomically($path . '.sha256', $sha);
+        return $sha;
     }
 
     /**
@@ -1158,15 +1172,17 @@ final class Bundle
      * that holds secrets is refused as a push refuses it, with what to do.
      * `$presented` is the keys that came with the request, the edit key and
      * the admin key, either of which may be missing: a file that holds one of
-     * them would hand the app, or the directory, to whoever reads it.
+     * them would hand the app, or the directory, to whoever reads it. With
+     * `$withheld`, for an app that keeps its backend on the server or may,
+     * `unplaced` comes with it.
      *
      * @param list<string|null> $presented
      * @return array<string, mixed>
      */
-    public static function inspectUpload(string $path, array $presented = []): array
+    public static function inspectUpload(string $path, array $presented = [], bool $withheld = false): array
     {
         try {
-            return self::inspect($path, new Secrets($presented));
+            return self::inspect($path, new Secrets($presented)) + ($withheld ? ['unplaced' => self::unplaced($path)] : []);
         } catch (SecretFound $e) {
             throw new ApiError(400, $e->words('bundle'));
         }

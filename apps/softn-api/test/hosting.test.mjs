@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { HAVE_PHP, skip, copyDir, freePort, waitFor, startServer, makeBundle } from './helpers/harness.mjs';
+import { HAVE_PHP, skip, copyDir, freePort, waitFor, startServer, startPhp, makeBundle } from './helpers/harness.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const apiDir = path.resolve(here, '..');
@@ -413,6 +413,234 @@ test('a withheld backend stays on the server however the front end folder is wri
   }
 });
 
+/** A container bundle whose backend starts at the root of the archive, with the files given. */
+function rootBackend(files, manifest = {}, version = '1.0.0') {
+  return zipSync({
+    'manifest.json': strToU8(JSON.stringify({
+      engine: 2, name: 'Root Ledger', version, main: 'index.html', ...manifest,
+      backend: { runtime: 'javascript', entry: 'server.js', mode: 'api', routes: ['/api/'], ...manifest.backend },
+    })),
+    'server.js': strToU8('import { rows } from "./db.js"; import { check } from "./auth.js"; import users from "./routes/users.js";'),
+    'db.js': strToU8('export const rows = [];'),
+    'auth.js': strToU8('export const check = "made-up-pepper";'),
+    'routes/users.js': strToU8('export default {};'),
+    ...Object.fromEntries(Object.entries(files).map(([name, text]) => [name, strToU8(text)])),
+  });
+}
+
+test('a withheld backend whose entry is at the root keeps its other modules when the pages are in a folder of their own', skip, async () => {
+  // Only server.js itself was private: db.js, auth.js and routes/users.js went to every visitor.
+  const s = await startServer({ prefix: 'softn-root-backend-' });
+  try {
+    const admin = { 'X-Admin-Key': s.adminKey };
+    for (const folder of ['public', 'dist', 'static', 'frontend']) {
+      const bytes = rootBackend({ [`${folder}/index.html`]: '<!doctype html><script src="app.js"></script>', [`${folder}/app.js`]: 'fetch("/api/rows")', 'data/prices.csv': 'a,1', 'LICENSE.txt': 'x' }, { main: `${folder}/index.html` });
+      const slug = `notes-${folder}`;
+      fs.mkdirSync(path.join(s.dataDir, 'apps', slug), { recursive: true });
+      fs.writeFileSync(path.join(s.dataDir, 'apps', slug, 'v1.softn'), bytes);
+      const set = await s.api('PATCH', `/api/apps/${slug}`, { headers: admin, body: { hosting: 'server', withholdBackend: true } });
+      assert.equal(set.status, 200, set.text);
+      const wanted = ['manifest.json', `${folder}/app.js`, `${folder}/index.html`].sort();
+      const res = await fetch(`${s.base}/api/apps/${slug}/bundle.softn`);
+      assert.deepEqual(Object.keys(unzipSync(new Uint8Array(await res.arrayBuffer()))).sort(), wanted);
+      const source = await s.api('GET', `/api/apps/${slug}/source`);
+      assert.deepEqual(source.json.files.map((f) => f.path).sort(), wanted);
+    }
+  } finally {
+    await s.stop();
+  }
+});
+
+test('withholding a backend is refused when nothing says which files are the pages\' and which are the backend\'s', skip, async () => {
+  const s = await startServer({ prefix: 'softn-root-refused-' });
+  try {
+    const admin = { 'X-Admin-Key': s.adminKey };
+    const b64 = (bytes) => Buffer.from(bytes).toString('base64');
+    const pages = {
+      'index.html': '<!doctype html><script type="module" src="app.js?v=2"></script><script src=/legacy.js></script>',
+      'app.js': 'import { format } from "./lib/format"; fetch("data/levels.json"); new Worker(new URL("./worker.mjs", import.meta.url));',
+      'legacy.js': '',
+      'lib/format.js': "export * from '../shared/names.js'",
+      'shared/names.js': '',
+      'worker.mjs': '',
+      'data/levels.json': '[]',
+      'css/site.css': '',
+      'js/not-named-anywhere.js': '',
+      'package.json': '{}',
+    };
+    const publish = (bytes, fields = {}) => s.api('POST', '/api/apps', { headers: admin, body: { name: 'Root Ledger', hosting: 'server', withholdBackend: true, bundleBase64: b64(bytes), ...fields } });
+
+    // db.js is quoted in the server's own code, which is no page: that does not make it one of the pages' files.
+    const refused = await publish(rootBackend(pages));
+    assert.equal(refused.status, 400, refused.text);
+    assert.match(refused.json.error, /auth\.js, db\.js, routes\/users\.js\./);
+    assert.match(refused.json.error, /frontendRoot/);
+    assert.doesNotMatch(refused.json.error, /app\.js|format|levels|worker|legacy|not-named|package\.json/);
+    assert.deepEqual((await s.api('GET', '/api/apps')).json.apps, [], 'nothing was published');
+
+    // Published without it, the listing cannot turn it on either; the rest of the listing can still change.
+    const open = await publish(rootBackend(pages), { withholdBackend: false });
+    assert.equal(open.status, 201, open.text);
+    const slug = open.json.app.slug;
+    const on = await s.api('PATCH', `/api/apps/${slug}`, { headers: admin, body: { withholdBackend: true } });
+    assert.equal(on.status, 400, on.text);
+    assert.match(on.json.error, /auth\.js, db\.js, routes\/users\.js\./);
+    assert.equal((await s.api('PATCH', `/api/apps/${slug}`, { headers: admin, body: { description: 'Changed', withholdBackend: false } })).status, 200);
+
+    // Each of the ways out the message names.
+    const said = await publish(rootBackend({ 'site/index.html': '<p>Hello</p>' }, { main: 'site/index.html', frontendRoot: 'site' }));
+    assert.equal(said.status, 201, said.text);
+    const moved = await publish(zipSync({
+      'manifest.json': strToU8(JSON.stringify({ engine: 2, name: 'Moved', version: '1.0.0', main: 'index.html', backend: { runtime: 'javascript', entry: 'server/server.js' } })),
+      'index.html': strToU8('<script src="app.js"></script>'), 'app.js': strToU8(''), 'server/server.js': strToU8(''), 'server/db.js': strToU8(''),
+    }));
+    assert.equal(moved.status, 201, moved.text);
+
+    // A new version of a withheld app is held to it too, and the one that is live stays.
+    const next = await s.api('POST', `/api/apps/${said.json.app.slug}/versions`, { headers: admin, body: { bundleBase64: b64(rootBackend(pages, {}, '2.0.0')) } });
+    assert.equal(next.status, 400, next.text);
+    assert.match(next.json.error, /auth\.js, db\.js/);
+    assert.equal((await s.api('GET', `/api/apps/${said.json.app.slug}`)).json.app.version, 1);
+
+    // A backend of one file, beside pages that name all of theirs, needs neither.
+    const alone = { ...pages }; for (const name of ['db.js', 'auth.js', 'routes/users.js']) alone[name] = '';
+    const all = zipSync(Object.fromEntries(Object.entries(unzipSync(rootBackend(alone))).filter(([name]) => !['db.js', 'auth.js', 'routes/users.js'].includes(name))));
+    const whole = await publish(all);
+    assert.equal(whole.status, 201, whole.text);
+  } finally {
+    await s.stop();
+  }
+});
+
+test('an app that already withholds such a backend still opens, and the log names what goes to its visitors', skip, async () => {
+  const s = await startServer({ prefix: 'softn-root-live-', ini: { error_log: '' } });
+  try {
+    const dir = path.join(s.dataDir, 'apps', 'ledger');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'v1.softn'), rootBackend({ 'index.html': '<p>Hello</p>' }));
+    assert.equal((await s.api('PATCH', '/api/apps/ledger', { headers: { 'X-Admin-Key': s.adminKey }, body: { hosting: 'server' } })).status, 200);
+    const file = path.join(dir, 'app.json');
+    const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+    doc.app.withhold_backend = 1;
+    fs.writeFileSync(file, JSON.stringify(doc));
+    const res = await fetch(`${s.base}/api/apps/ledger/bundle.softn`);
+    assert.equal(res.status, 200);
+    assert.ok(Object.keys(unzipSync(new Uint8Array(await res.arrayBuffer()))).includes('index.html'));
+    const named = (line) => /ledger\/v1\.softn.*auth\.js, db\.js, routes\/users\.js/.test(line);
+    for (let i = 0; i < 40 && !s.log.some(named); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(s.log.some(named), s.log.join('\n'));
+  } finally {
+    await s.stop();
+  }
+});
+
+/** A withheld app put in the folder by hand, with a front end of `size` bytes that do not compress. */
+function dropWithheldApp(s, slug, versions, size = 100) {
+  const dir = path.join(s.dataDir, 'apps', slug);
+  fs.mkdirSync(dir, { recursive: true });
+  for (let v = 1; v <= versions; v++) {
+    fs.writeFileSync(path.join(dir, `v${v}.softn`), zipSync({
+      'manifest.json': strToU8(JSON.stringify({
+        engine: 2, name: slug, version: `1.0.${v}`, main: 'public/index.html', frontendRoot: 'public',
+        backend: { runtime: 'javascript', entry: 'server/main.js', mode: 'api', routes: ['/api/'] },
+      })),
+      'public/index.html': strToU8('<!doctype html><title>Notes</title><p>Hello</p>'),
+      'public/photo.bin': [crypto.randomBytes(size), { level: 0 }],
+      'server/main.js': strToU8('//'),
+    }));
+  }
+  return path.join(dir, 'backend-cache');
+}
+
+test('the client bundles an app\'s page names are made without the directory-wide lock', skip, async () => {
+  // They were made for every version while the page held the catalogue lock:
+  // with six versions of 10 MB, every other request to the site waited one and a half seconds.
+  const s = await startServer({ prefix: 'softn-client-lock-' });
+  try {
+    const cache = dropWithheldApp(s, 'notes', 2, 6_000_000);
+    const admin = { 'X-Admin-Key': s.adminKey };
+    // Looks for a client bundle being written, and asks for the catalogue lock while it is.
+    const watch = async (request) => {
+      const { process: probe, done } = startPhp({
+        dataDir: s.dataDir,
+        args: [cache],
+        script: `
+$lock = fopen($argv[1] . '/catalog.lock', 'c');
+echo "ready\\n";
+for ($until = microtime(true) + 20; microtime(true) < $until; usleep(500)) {
+  $writing = static fn() => (bool) preg_grep('/^\\.client-/', @scandir($argv[2]) ?: []);
+  if (!$writing()) continue;
+  $free = flock($lock, LOCK_EX | LOCK_NB);
+  if ($free) flock($lock, LOCK_UN);
+  if (!$free && !$writing()) continue;
+  echo $free ? 'free' : 'held';
+  exit;
+}
+echo 'never written';`,
+      });
+      await new Promise((resolve) => probe.stdout.once('data', resolve));
+      const res = await request();
+      return [res, (await done).out.replace('ready', '').trim()];
+    };
+    const [set, first] = await watch(() => s.api('PATCH', '/api/apps/notes', { headers: admin, body: { hosting: 'server', withholdBackend: true } }));
+    assert.equal(set.status, 200, set.text);
+    assert.equal(first, 'free', 'while a change to the listing makes them');
+
+    fs.rmSync(cache, { recursive: true });
+    const [page, second] = await watch(() => s.api('GET', '/api/apps/notes'));
+    assert.equal(page.status, 200, page.text);
+    assert.equal(second, 'free', 'while the page makes them');
+    // The page still names each by its digest and size, and they are what the address answers.
+    for (const v of page.json.app.versions) {
+      const res = await fetch(s.base + v.bundle);
+      assert.equal(res.status, 200, v.bundle);
+      const bytes = Buffer.from(await res.arrayBuffer());
+      assert.match(v.bundle, new RegExp(`client=1&sha256=${v.sha256}$`));
+      assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'), v.sha256);
+      assert.equal(bytes.length, v.size);
+    }
+
+    const next = Buffer.from(zipSync({ 'manifest.json': strToU8(JSON.stringify({ engine: 2, name: 'notes', version: '1.0.3', main: 'public/index.html', frontendRoot: 'public', backend: { runtime: 'javascript', entry: 'server/main.js' } })), 'public/index.html': strToU8('<p>Three</p>'), 'public/photo.bin': [crypto.randomBytes(6_000_000), { level: 0 }], 'server/main.js': strToU8('//') }));
+    const [added, third] = await watch(() => s.api('POST', '/api/apps/notes/versions', { headers: { ...admin, 'Content-Type': 'application/octet-stream' }, raw: next }));
+    assert.equal(added.status, 201, added.text);
+    assert.equal(third, 'free', 'while a new version makes its own');
+    assert.match(added.json.app.versions[0].bundle, /v=3&client=1&sha256=[0-9a-f]{64}$/);
+  } finally {
+    await s.stop();
+  }
+});
+
+test('an app\'s page does not wait for client bundles another request is making', skip, async () => {
+  const s = await startServer({ prefix: 'softn-client-wait-' });
+  try {
+    const cache = dropWithheldApp(s, 'notes', 2);
+    const set = await s.api('PATCH', '/api/apps/notes', { headers: { 'X-Admin-Key': s.adminKey }, body: { hosting: 'server', withholdBackend: true } });
+    assert.equal(set.status, 200, set.text);
+    for (const name of fs.readdirSync(cache)) if (name.startsWith('client-')) fs.rmSync(path.join(cache, name));
+    const other = startPhp({ dataDir: s.dataDir, args: [cache], script: `$f = fopen($argv[2] . '/client.lock', 'c'); echo flock($f, LOCK_EX) ? 'making' : 'no'; sleep(60);` });
+    try {
+      assert.equal(String(await new Promise((resolve) => other.process.stdout.once('data', resolve))), 'making');
+      const page = await s.api('GET', '/api/apps/notes');
+      assert.equal(page.status, 200, page.text);
+      // No digest yet, so the address says none, and neither does the listing.
+      assert.deepEqual(page.json.app.versions.map((v) => [v.bundle, v.sha256]), [2, 1].map((n) => [`/api/apps/notes/bundle.softn?v=${n}&client=1`, null]));
+      // Asked for itself, the bundle waits for the one being made rather than making it twice.
+      const waited = fetch(`${s.base}/api/apps/notes/bundle.softn?v=2&client=1`);
+      assert.equal(await Promise.race([waited.then(() => 'answered'), new Promise((r) => setTimeout(r, 700, 'waiting'))]), 'waiting');
+      other.process.kill();
+      const res = await waited;
+      assert.equal(res.status, 200);
+      assert.deepEqual(Object.keys(unzipSync(new Uint8Array(await res.arrayBuffer()))).sort(), ['manifest.json', 'public/index.html', 'public/photo.bin']);
+    } finally {
+      other.process.kill();
+    }
+    const after = await s.api('GET', '/api/apps/notes');
+    for (const v of after.json.app.versions) assert.match(v.bundle, /&sha256=[0-9a-f]{64}$/);
+  } finally {
+    await s.stop();
+  }
+});
+
 test('a client bundle no version of a withheld app names any more is pruned once it is not in use, and one a version names is kept', skip, async () => {
   // backend-cache/client-v<N>-<sha>.softn and its .sha256 were never removed:
   // the client bundle of a version dropped at maxVersionsPerApp, of bytes
@@ -432,7 +660,7 @@ test('a client bundle no version of a withheld app names any more is pruned once
     assert.ok(fs.existsSync(path.join(appDir, 'v1.softn')));
     const cacheRoot = path.join(appDir, 'backend-cache');
     const clients = () => (fs.existsSync(cacheRoot) ? fs.readdirSync(cacheRoot) : []).filter((n) => n.startsWith('client-')).sort();
-    const of = (n, bytes) => [`client-r2-v${n}-${sha12(bytes)}.softn`, `client-r2-v${n}-${sha12(bytes)}.softn.sha256`];
+    const of = (n, bytes) => [`client-r4-v${n}-${sha12(bytes)}.softn`, `client-r4-v${n}-${sha12(bytes)}.softn.sha256`];
     const sorted = (...pairs) => pairs.flat().sort();
     const unused = (...names) => {
       const then = new Date(Date.now() - 600_000);

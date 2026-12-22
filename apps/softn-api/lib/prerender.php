@@ -446,7 +446,7 @@ final class Prerender
                 }
             }
         }
-        return preg_match('/<[a-zA-Z][^>]*\son[a-z]{2,20}\s*=/i', $html) === 1;
+        return self::tagHolds($html, '[a-z]', '\son[a-z]{2,20}\s*=');
     }
 
     /**
@@ -492,8 +492,8 @@ final class Prerender
                 // Zero-React `.ui` compiler always emits `__legacy_ui_entry.js` (requires lite WASM).
                 $hasScript = true;
             }
-            if (preg_match('/<script\b[^>]*\btype\s*=\s*["\']?(?:text\/)?python\b/i', $src) === 1) return 'full';
-            if (preg_match('/<script\b[^>]*\btype\s*=\s*["\']?(?:text\/|module\/)?(?:ts|tsx|typescript)\b/i', $src) === 1) {
+            if (self::tagHolds($src, 'script\b', '\btype\s*=\s*["\']?(?:text\/)?python\b')) return 'full';
+            if (self::tagHolds($src, 'script\b', '\btype\s*=\s*["\']?(?:text\/|module\/)?(?:ts|tsx|typescript)\b')) {
                 $hasScript = true;
                 $hasTs = true;
             }
@@ -576,14 +576,8 @@ final class Prerender
     {
         // Strip HTML comments, <script>, and <style> blocks before inspecting for SoftN v1 tags
         // so code samples or commented notes inside plain HTML never trigger legacy mode.
-        $cleaned = preg_replace('/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script\s*>|<style\b[^>]*>[\s\S]*?<\/style\s*>/i', '', $html);
-        if (!is_string($cleaned)) {
-            $cleaned = $html;
-        }
+        $cleaned = self::dropBlocks($html, '!--|script|style');
         if (preg_match('/<logic\b|<collection\b|<import\b|#(?:if|each)\s*\(/i', $cleaned) === 1) {
-            return true;
-        }
-        if (preg_match('/<data\b[^>]*>[\s\S]*?<collection\b/i', $cleaned) === 1) {
             return true;
         }
         if (
@@ -1207,8 +1201,9 @@ final class Prerender
             $filesScanned++;
 
             if ($cand['ext'] === 'vue') {
-                if (preg_match('/<template\b[^>]*>([\s\S]*?)<\/template>/i', $src, $vm) === 1) {
-                    $cleaned = preg_replace('/\{\{[\s\S]*?\}\}/', '', $vm[1]) ?? $vm[1];
+                $template = self::firstBlock($src, 'template');
+                if ($template !== null) {
+                    $cleaned = preg_replace('/\{\{[\s\S]*?\}\}/', '', $template) ?? $template;
                     $chunks[] = $cleaned;
                     $totalBytes += strlen($cleaned);
                 }
@@ -1474,16 +1469,16 @@ final class Prerender
             }
         }
 
-        $head = $clean;
-        if (preg_match('/<head\b[^>]*>([\s\S]*?)<\/head\s*>/i', $clean, $hm) === 1) {
-            $head = $hm[1];
-        } elseif (($bodyPos = stripos($clean, '<body')) !== false) {
-            $head = substr($clean, 0, $bodyPos);
+        $head = self::firstBlock($clean, 'head');
+        if ($head === null) {
+            $bodyPos = stripos($clean, '<body');
+            $head = $bodyPos !== false ? substr($clean, 0, $bodyPos) : $clean;
         }
 
         $title = null;
-        if (preg_match('/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i', $head, $tm) === 1) {
-            $t = self::cleanTextNode($tm[1]);
+        $rawTitle = self::firstBlock($head, 'title');
+        if ($rawTitle !== null) {
+            $t = self::cleanTextNode($rawTitle);
             if ($t !== '') {
                 $title = self::clipUtf8($t, 160);
             }
@@ -1595,6 +1590,58 @@ final class Prerender
         $clipped = preg_replace('/^(.{0,' . $maxChars . '})[\s\S]*$/u', '$1', $text);
         if (is_string($clipped) && $clipped !== '') return trim($clipped);
         return trim(substr($text, 0, $maxChars));
+    }
+
+    /**
+     * `$raw` without each `<tag ...>` of `$tags` (`!--` for a comment) and what
+     * follows it, up to and with its closer. One with no closer stays as it is.
+     *
+     * One pass over the text. As a pattern, `<(a|b)[^>]*>[\s\S]*?</\1>`, each
+     * opener was followed to the end of a text that never closes it. Here the
+     * first that finds no closer settles it for every later one of its name.
+     */
+    private static function dropBlocks(string $raw, string $tags): string
+    {
+        $out = '';
+        $kept = 0;
+        $from = 0;
+        $unclosed = [];
+        while (preg_match('/<(' . $tags . ')(?:\b|(?<=-))/i', $raw, $m, PREG_OFFSET_CAPTURE, $from) === 1) {
+            $start = $m[0][1];
+            $tag = strtolower($m[1][0]);
+            $gt = strpos($raw, '>', $start);
+            // Without a `>` in the rest there is no whole tag there, and no closer.
+            if ($gt === false) break;
+            $inside = $tag === '!--' ? $start + 4 : $gt + 1;
+            $closer = $tag === '!--' ? '/-->/' : '/<\/' . $tag . '\s*+>/i';
+            if (isset($unclosed[$tag]) || preg_match($closer, $raw, $c, PREG_OFFSET_CAPTURE, $inside) !== 1) {
+                $unclosed[$tag] = true;
+                $from = $start + 1;
+                continue;
+            }
+            $out .= substr($raw, $kept, $start - $kept);
+            $kept = $from = $c[0][1] + strlen($c[0][0]);
+        }
+        return $out . substr($raw, $kept);
+    }
+
+    /** What the first `<tag ...>` holds, up to its closer, or null when it is not there or never closed. Reads the text once, as dropBlocks does. */
+    private static function firstBlock(string $raw, string $tag): ?string
+    {
+        if (preg_match('/<' . $tag . '\b/i', $raw, $m, PREG_OFFSET_CAPTURE) !== 1) return null;
+        $gt = strpos($raw, '>', $m[0][1]);
+        if ($gt === false || preg_match('/<\/' . $tag . '\s*+>/i', $raw, $c, PREG_OFFSET_CAPTURE, $gt + 1) !== 1) return null;
+        return substr($raw, $gt + 1, $c[0][1] - $gt - 1);
+    }
+
+    /** Whether a `<$tag` is followed by `$inner` before the next `>`. Each stretch without a `>` is read once, from its first such tag. */
+    private static function tagHolds(string $html, string $tag, string $inner): bool
+    {
+        foreach (explode('>', $html) as $stretch) {
+            if (preg_match('/<' . $tag . '/i', $stretch, $m, PREG_OFFSET_CAPTURE) !== 1) continue;
+            if (preg_match('/' . $inner . '/i', $stretch, $x, 0, $m[0][1] + strlen($m[0][0])) === 1) return true;
+        }
+        return false;
     }
 
     /**
@@ -1713,15 +1760,7 @@ final class Prerender
         // cannot hijack extraction and unclosed tags fail closed to EOF.
         $raw = self::stripNonContentHtml($raw);
         // Extract body contents when a full document is supplied.
-        $bodyMatch = preg_match('/<body\b[^>]*>([\s\S]*?)<\/body\s*>/i', $raw, $m);
-        if ($bodyMatch === false) return '';
-        if ($bodyMatch === 1) {
-            $raw = $m[1];
-        } else {
-            $strippedHead = preg_replace('/<head\b[^>]*>[\s\S]*?<\/head\s*>/i', '', $raw);
-            if ($strippedHead === null) return '';
-            $raw = $strippedHead;
-        }
+        $raw = self::firstBlock($raw, 'body') ?? self::dropBlocks($raw, 'head');
 
         $hasH1 = preg_match('/<h1(?:\s|>)/i', $raw) === 1;
         $root = ['tag' => '#root', 'attrs' => '', 'children' => []];
@@ -1820,12 +1859,13 @@ final class Prerender
         if (strlen($raw) > self::MAX_ENTRY_BYTES) {
             $raw = substr($raw, 0, self::MAX_ENTRY_BYTES);
         }
-        $raw = preg_replace('/<!--[\s\S]*?-->/', '', $raw) ?? $raw;
-        $raw = preg_replace('/^\s*\/\/[^\n]*$/m', '', $raw) ?? $raw;
-        $raw = preg_replace('/<(logic|script|style|data|import)\b[^>]*>[\s\S]*?<\/\1\s*>/i', '', $raw) ?? $raw;
+        $raw = self::dropBlocks($raw, '!--');
+        // The space before is the line's own: `\s*` ran on over every empty line after it, from each of them.
+        $raw = preg_replace('/^[^\S\n]*+\/\/[^\n]*$/m', '', $raw) ?? $raw;
+        $raw = self::dropBlocks($raw, 'logic|script|style|data|import');
         $raw = preg_replace('/<(logic|script|style|data|import)\b[^>]*\/?>/i', '', $raw) ?? $raw;
         // Remove SoftN template control directives (#if, #else, #each, #end, /if, /each).
-        $raw = preg_replace('/^\s*[#\/](?:if|else|elseif|elif|each|for|end|slot)\b[^\n]*$/mi', '', $raw) ?? $raw;
+        $raw = preg_replace('/^[^\S\n]*+[#\/](?:if|else|elseif|elif|each|for|end|slot)\b[^\n]*$/mi', '', $raw) ?? $raw;
 
         $root = ['tag' => '#root', 'attrs' => '', 'children' => []];
         $stack = [&$root];

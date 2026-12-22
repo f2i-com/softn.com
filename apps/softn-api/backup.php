@@ -57,7 +57,7 @@ final class Backup
      * back from. A restore replaces the ones the archive also holds and keeps
      * the rest.
      */
-    private const HARMLESS = ['catalog.lock', 'config.lock', 'storage.lock', 'ratelimits.lock', 'seed.lock', 'README.txt', '.htaccess', '.env'];
+    private const HARMLESS = ['catalog.lock', 'config.lock', 'storage.lock', 'pictures.lock', 'ratelimits.lock', 'seed.lock', 'README.txt', '.htaccess', '.env'];
 
     // ── Command line ───────────────────────────────────────────────────────
 
@@ -254,7 +254,7 @@ final class Backup
         // is data, and the counters are rewritten outside the catalogue lock
         // (Db::rateLimit has its own), so a request arriving during an export
         // could change one between its being listed and its being copied.
-        if (in_array($rel, ['ratelimits.json', 'ratelimits.lock', 'seed.lock', 'seeded', '.auto-thumb.lock'], true)) return true;
+        if (in_array($rel, ['ratelimits.json', 'ratelimits.lock', 'pictures.lock', 'seed.lock', 'seeded', '.auto-thumb.lock'], true)) return true;
         if ($name === '.auto-thumb.json') return true;
         // Never restore old authorisations, drafts, or local deployment credentials.
         if ($rel === '.env' || $rel === 'agent-access') return true;
