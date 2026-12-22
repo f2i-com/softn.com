@@ -2733,7 +2733,7 @@
                 },
                 {
                   "term": "config.server.url",
-                  "description": "The sync server the app’s records are replicated through: a softn-server host (`apps/softn-host-rust/PRIVATE_BACKEND.md`). An `https` or `wss` address, with `/sync` added to its path unless it ends there; an `http` or `ws` address works only for this computer (`localhost`, `127.0.0.1`). SoftN Web and the desktop runtime connect to it; a single-app page does not. It connects only when `permission.json` declares `sync` and the person allows it, and when `net` lists allowed_hosts, the server’s host must be one of them."
+                  "description": "The sync server the app’s records are replicated through: a softn-server host (`apps/softn-host-rust/PRIVATE_BACKEND.md`). An `https` or `wss` address, with `/sync` added to its path unless it ends there; an `http` or `ws` address works only for this computer (`localhost`, `127.0.0.1`), which `net` must then name in its allowed_hosts. SoftN Web and the desktop runtime connect to it; a single-app page does not. It connects only when `permission.json` declares `sync` and the person allows it, and when `net` lists allowed_hosts, the server’s host must be one of them."
                 },
                 {
                   "term": "config.server.token",
@@ -4800,7 +4800,7 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "The component library includes Camera, Microphone and AudioStream. Capture needs host support and the camera or mic capability, and the browser may also ask the person for consent."
+              "text": "The component library includes Camera, Microphone and AudioStream. Capture needs host support and the camera or mic capability, and the browser may also ask the person for consent. The camera and the microphone are let go of while the browser’s tab is hidden, and taken up again when it is shown."
             },
             {
               "type": "paragraph",
@@ -5957,7 +5957,7 @@
               "items": [
                 {
                   "term": "net",
-                  "description": "Network: may call the internet, limited to allowed_hosts; the runtime asks first. This computer and its local network (localhost, 192.168.…, a .local name) are reached only when allowed_hosts names them. A host is named exactly as a URL writes it, in lower case, with no port and no wildcard: `example.com` does not cover `api.example.com`. Only `https` addresses are allowed unless the entry also says `\"allow_http\": true`, which a machine on the local network reached at an `http://` address needs as well as its name in allowed_hosts."
+                  "description": "Network: may call the internet, limited to allowed_hosts; the runtime asks first. This computer and its local network (localhost, 192.168.…, a .local name), and the site the app is opened on, are reached only when allowed_hosts names them. A host is named exactly as a URL writes it, in lower case, with no port and no wildcard: `example.com` does not cover `api.example.com`. Only `https` addresses are allowed unless the entry also says `\"allow_http\": true`, which a machine on the local network reached at an `http://` address needs as well as its name in allowed_hosts."
                 },
                 {
                   "term": "camera",
@@ -7131,7 +7131,7 @@
             },
             {
               "type": "paragraph",
-              "text": "On the Rust and PHP hosts, client logic reaches such an operation through one of the manifest’s `/api/` routes, with `softn.net.fetch` and the site’s own absolute URL (`https://your.site/api/tasks`), so its `permission.json` needs `net` and, when it lists allowed_hosts, the site’s host. `softn.backend.call(action, input, callback)`, in JavaScript or Python, reaches a backend that the page supplies to the app itself: a single-app host module or FormLogic, where the action names are yours (a web-container app on FormLogic has `nativeRequest` with a `url` under `/api/` for its own routes, `formlogicUpload`, and FormLogic’s page actions `formlogicWallet`, `formlogicHost`, `formlogicDictate` and `formlogicAddApp`; any other name is refused). Anywhere else, the Rust and PHP hosts included, it answers `{ error: \"This app has no connected backend.\" }`."
+              "text": "On the Rust and PHP hosts, client logic reaches such an operation through one of the manifest’s `/api/` routes, with `softn.net.fetch` and the site’s own absolute URL (`https://your.site/api/tasks`). The site an app is opened on is refused to it until its `permission.json` names that site, even when `net` lists no hosts: `{ \"permissions\": { \"net\": { \"enabled\": true, \"allowed_hosts\": [\"your.site\"] } } }`, with every other host the app reaches beside it. The request carries none of the visitor’s cookies, so an operation that must know who is asking takes a token the app sends in a header. `softn.backend.call(action, input, callback)`, in JavaScript or Python, reaches a backend that the page supplies to the app itself: a single-app host module or FormLogic, where the action names are yours (a web-container app on FormLogic has `nativeRequest` with a `url` under `/api/` for its own routes, `formlogicUpload`, and FormLogic’s page actions `formlogicWallet`, `formlogicHost`, `formlogicDictate` and `formlogicAddApp`; any other name is refused). Anywhere else, the Rust and PHP hosts included, it answers `{ error: \"This app has no connected backend.\" }`."
             }
           ]
         },
