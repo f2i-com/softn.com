@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { scopeAppCss } from '../src/loader/scope-css';
-import { sanitizeBundleCSS } from '../src/loader/SoftNRenderer';
+import { sanitizeBundleCSS } from '../src/loader/sanitize-bundle-css';
 
 const FACE = '@font-face { font-family: "Brand"; src: url(fonts/brand.woff2) } @keyframes turn { to { rotate: 1turn } } ';
 

@@ -7,9 +7,26 @@
  * as every app in use that talks to one already does.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { describeNetDestination, isLocalHostname } from '../src/runtime/egress-policy';
+import { netReach } from '../src/runtime/capabilities';
+import { describeHostAllowlist, describeNetDestination, isLocalHostname } from '../src/runtime/egress-policy';
 
 const anyHost = { enabled: true, allow_http: true };
+
+describe('the sites a declaration names', () => {
+  it('are held to as the person was asked about them, however they are written', () => {
+    for (const entry of [' API.Example.com ', 'api.example.com...', 'a_b.example.com', '-x.example.com']) {
+      const net = { enabled: true, allowed_hosts: [entry] };
+      const [site] = netReach(net).sites;
+      expect(describeNetDestination(`https://${site}/`, net), entry).toEqual({ allowed: true });
+      expect(describeHostAllowlist(`wss://${site}/`, net), entry).toEqual({ allowed: true });
+    }
+    // A list whose every entry is no site's name is still a list: it opens nothing, and not everything.
+    const unread = { enabled: true, allowed_hosts: ['https://api.example.com/', ''] };
+    expect(netReach(unread)).toMatchObject({ any: false, sites: [], unread: 2 });
+    for (const url of ['https://api.example.com/', 'https://example.org/']) expect(describeNetDestination(url, unread).allowed, url).toBe(false);
+    expect(describeHostAllowlist('wss://example.org/', unread).allowed).toBe(false);
+  });
+});
 
 describe('the person’s own computer and network', () => {
   it('are not reached with net alone', () => {

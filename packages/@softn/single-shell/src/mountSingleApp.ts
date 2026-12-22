@@ -7,7 +7,9 @@
  * legacy SoftN v1 `.ui` + `.logic` + `.xdb` bundles execute natively through `@softn/container`
  * (powered by `crates/softn-wasm`).
  */
-import { describeCapability, inspectDeclaration, type Capability } from '@softn/bundle-format/capabilities';
+import { ASK_GUARD_MS, inspectDeclaration, permissionAsk, type AskPart, type Capability } from '@softn/bundle-format/capabilities';
+import { CONSENT_BAR_STYLES } from '@softn/runtime-shell/consentStyles';
+import { withRemix } from '@softn/bundle-format/links';
 import { directoryBundlePath } from '@softn/bundle-format/url';
 import type { PermissionConfig, PythonProject } from '@softn/core';
 import type { ContainerPageMeta, SoftNContainerHandle } from '@softn/container/mount';
@@ -321,6 +323,15 @@ function buildMarkSvg(): SVGSVGElement {
   return svg;
 }
 
+/** Whether the app is a compiled program, which Builder has nothing to show of. */
+function isCompiled(textFiles: ReadonlyMap<string, string>): boolean {
+  try {
+    return Boolean((JSON.parse(textFiles.get('manifest.json') ?? '{}') as { applicationRuntime?: unknown }).applicationRuntime);
+  } catch {
+    return false;
+  }
+}
+
 function buildFrameBarEl(
   app: RunnableApplication,
   slug: string,
@@ -468,8 +479,11 @@ function buildFrameBarEl(
   };
 
   addMenuLink('App page', `/app/${encodedSlug}`);
-  addMenuLink('Edit in Agent', `/studio/?open=${bundleQuery}`);
-  addMenuLink('Edit in Builder', `/builder/?open=${bundleQuery}`);
+  // `client=1` is the file without the part the app keeps on its server: a copy of that would not work.
+  if (new URL(bundle, window.location.href).searchParams.get('client') !== '1') {
+    addMenuLink('Change it with AI', withRemix(`/studio/?open=${bundleQuery}`, slug));
+    if (!isCompiled(app.textFiles)) addMenuLink('Change it by hand', withRemix(`/builder/?open=${bundleQuery}`, slug));
+  }
   addMenuLink('Download .softn', bundle + (bundle.includes('?') ? '&' : '?') + 'download=1');
 
   const mobileFsBtn = addMenuAction(
@@ -589,107 +603,147 @@ function buildFrameBarEl(
   return { el: bar, hideBtn, menuBtn };
 }
 
-function buildPermissionBarEl(
-  app: RunnableApplication,
-  requested: readonly Capability[],
-  state: { folded: boolean },
-  onAllow: () => void
-): HTMLElement {
+/** The mark the permission question and the frame bar share. */
+const SHIELD_SVG =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V6z"/></svg>';
+
+/** The question's words as nodes: the host's as text, the app's each in an element of its own. */
+function askNodes(parts: readonly AskPart[]): Array<string | HTMLElement> {
+  return parts.map((part) => {
+    if (typeof part === 'string') return part;
+    const own = document.createElement('bdi');
+    own.textContent = part.own;
+    return own;
+  });
+}
+
+interface PermissionAskEl {
+  /** The question, or after "Not now" the strip that leads back to it. */
+  bar: HTMLElement;
+  /**
+   * The same, for the frame bar when there is one: while the question is up,
+   * the mark that says the host is asking (the app can draw a row like the
+   * question in its own box, and cannot draw in the frame bar); after "Not
+   * now", the way back, in place of a strip that takes a row from the app.
+   */
+  mark: HTMLButtonElement;
+  /** Whether the frame bar with `mark` in it is on screen. */
+  setFramed: (framed: boolean) => void;
+}
+
+function buildPermissionAskEl(app: RunnableApplication, requested: readonly Capability[], onAllow: () => void): PermissionAskEl {
   const bar = document.createElement('div');
-  bar.className = 'permission-bar softn-consent-bar';
   bar.setAttribute('data-softn-host', '');
-  bar.setAttribute('role', 'region');
-  bar.setAttribute('aria-label', `${app.config.title} permissions`);
-  bar.style.cssText =
-    'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;' +
-    'background:var(--ink-2, #161a20);color:var(--paper, #f2f0ec);border-bottom:1px solid var(--line, #262c36);' +
-    'font:500 13px/1.35 var(--body, system-ui, sans-serif);';
+  const mark = document.createElement('button');
+  mark.type = 'button';
+  mark.className = 'softn-frame-btn softn-frame-permission';
+  const button = (label: string, className: string) => {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = className;
+    el.textContent = label;
+    return el;
+  };
+  let folded = false;
+  let framed = false;
+  let guard: ReturnType<typeof setTimeout> | null = null;
+  const ask = permissionAsk(app.config.title, requested, app.declared, {
+    storedAt: location.hostname ? `on ${location.hostname}` : 'on this site',
+  });
 
-  const allowedHosts = Array.isArray(app.declared?.permissions?.net?.allowed_hosts)
-    ? app.declared.permissions.net.allowed_hosts.filter((h): h is string => typeof h === 'string' && h.length > 0)
-    : [];
+  const fold = (to: boolean) => {
+    folded = to;
+    render();
+    // The button that was pressed is gone: focus goes to the one in its place.
+    if (folded) (framed ? mark : bar.querySelector('button'))?.focus();
+    else bar.querySelector<HTMLElement>('.softn-consent-later')?.focus();
+  };
+  mark.addEventListener('click', () => {
+    if (folded) fold(false);
+    else bar.querySelector<HTMLElement>('.softn-consent-later')?.focus();
+  });
 
-  const render = (moveFocus = false) => {
+  const render = () => {
+    if (guard !== null) clearTimeout(guard);
+    guard = null;
+    const name = folded ? 'Review permissions' : 'Permission request';
+    mark.innerHTML = SHIELD_SVG;
+    const words = document.createElement('span');
+    words.className = 'softn-frame-permission-label';
+    words.textContent = name;
+    mark.append(words);
+    mark.setAttribute('aria-label', name);
+    mark.title = folded
+      ? 'What this app asked for is off. Look at it again.'
+      : 'This app is asking for something, in the row SoftN shows with it.';
+    mark.toggleAttribute('data-softn-consent', folded && framed);
+
     bar.replaceChildren();
-    // A game that holds the mouse lets go of it while the bar asks (@softn/container's person-asked.ts).
-    bar.setAttribute('data-softn-consent', state.folded ? '' : 'asking');
-    if (state.folded) {
-      const msg = document.createElement('span');
-      msg.textContent = `${app.config.title} is running with restricted permissions.`;
-      const reviewBtn = document.createElement('button');
-      reviewBtn.type = 'button';
-      reviewBtn.textContent = 'Review permissions';
-      reviewBtn.style.cssText =
-        'background:transparent;border:1px solid var(--line-strong, #333b47);color:var(--paper, #f2f0ec);padding:6px 10px;border-radius:6px;cursor:pointer;font:inherit;';
-      reviewBtn.addEventListener('click', () => {
-        state.folded = false;
-        render(true);
-      });
-      bar.append(msg, reviewBtn);
-      if (moveFocus) reviewBtn.focus();
+    bar.hidden = folded && framed;
+    if (bar.hidden) {
+      bar.className = '';
+      bar.removeAttribute('data-softn-consent');
       return;
     }
-
-    const labels = requested.map((cap) => {
-      const info = describeCapability(cap);
-      return info?.label || cap;
-    });
-
-    const leftCol = document.createElement('div');
-    leftCol.style.cssText = 'display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 240px;';
-
-    const text = document.createElement('span');
-    text.textContent = `${app.config.title} requests access to: ${labels.join(', ')}`;
-
-    const details = document.createElement('details');
-    details.style.cssText = 'font-size:12px;color:var(--dim, #8b94a2);';
-    const summary = document.createElement('summary');
-    summary.textContent = 'What this means';
-    summary.style.cssText = 'cursor:pointer;user-select:none;';
-    const list = document.createElement('ul');
-    list.style.cssText = 'margin:6px 0 2px;padding-left:18px;display:flex;flex-direction:column;gap:4px;';
-    for (const cap of requested) {
-      const info = describeCapability(cap);
-      const li = document.createElement('li');
-      const hostSuffix =
-        cap === 'net' && allowedHosts.length > 0 ? ` (${allowedHosts.join(', ')})` : '';
-      li.textContent = `${info?.label || cap}: ${info?.summary || 'requested by this app'}${hostSuffix}`;
-      list.appendChild(li);
+    // A game that holds the mouse lets go of it while the bar asks (@softn/container's person-asked.ts).
+    bar.setAttribute('data-softn-consent', folded ? '' : 'asking');
+    if (folded) {
+      bar.className = 'softn-consent-chip-strip';
+      bar.removeAttribute('role');
+      const note = document.createElement('span');
+      note.className = 'softn-consent-chip-note';
+      note.textContent = 'Running with permissions off.';
+      const review = button('', 'softn-consent-chip');
+      review.innerHTML = SHIELD_SVG;
+      review.append('Review permissions');
+      review.addEventListener('click', () => fold(false));
+      bar.append(note, review);
+      return;
     }
-    details.append(summary, list);
-    leftCol.append(text, details);
-
+    bar.className = 'softn-consent-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Permission request');
+    const icon = document.createElement('span');
+    icon.className = 'softn-consent-icon';
+    icon.innerHTML = SHIELD_SVG;
+    const message = document.createElement('div');
+    message.className = 'softn-consent-msg';
+    message.append(...askNodes(ask.question));
+    if (ask.items.length > 0) {
+      const list = document.createElement('ul');
+      list.className = 'softn-consent-items';
+      for (const item of ask.items) {
+        const line = document.createElement('li');
+        line.append(...askNodes(item));
+        list.append(line);
+      }
+      message.append(list);
+    }
     const actions = document.createElement('div');
     actions.className = 'softn-consent-actions';
-    actions.style.cssText = 'display:flex;align-items:center;gap:8px;flex-shrink:0;';
-
-    const allowBtn = document.createElement('button');
-    allowBtn.type = 'button';
-    allowBtn.className = 'softn-consent-allow';
-    allowBtn.textContent = 'Allow';
-    allowBtn.style.cssText =
-      'background:var(--paper, #f2f0ec);border:1px solid var(--paper, #f2f0ec);color:var(--ink, #101317);' +
-      'padding:6px 12px;border-radius:6px;cursor:pointer;font:600 12px/1.2 var(--body, system-ui, sans-serif);';
-    allowBtn.addEventListener('click', onAllow);
-
-    const denyBtn = document.createElement('button');
-    denyBtn.type = 'button';
-    denyBtn.textContent = 'Not now';
-    denyBtn.style.cssText =
-      'background:transparent;border:1px solid var(--line-strong, #333b47);color:var(--paper, #f2f0ec);' +
-      'padding:6px 10px;border-radius:6px;cursor:pointer;font:inherit;font-size:12px;';
-    denyBtn.addEventListener('click', () => {
-      state.folded = true;
-      render(true);
-    });
-
-    actions.append(denyBtn, allowBtn);
-    bar.append(leftCol, actions);
-    if (moveFocus) allowBtn.focus();
+    const later = button('Not now', 'softn-consent-btn softn-consent-later');
+    later.addEventListener('click', () => fold(true));
+    const allow = button('Allow', 'softn-consent-btn softn-consent-allow');
+    allow.addEventListener('click', onAllow);
+    // The question comes up where the app is, or was: a press on its way to
+    // the app may put it away, and may not answer yes to it.
+    allow.disabled = true;
+    guard = setTimeout(() => { allow.disabled = false; }, ASK_GUARD_MS);
+    actions.append(later, allow);
+    bar.append(icon, message, actions);
   };
 
-  render(false);
-  return bar;
+  render();
+  return {
+    bar,
+    mark,
+    setFramed: (to) => {
+      if (framed === to) return;
+      framed = to;
+      // The question stands as it is, whether or not the frame bar is there.
+      if (folded) render();
+    },
+  };
 }
 
 const VISITOR_TOKEN_KEY = 'softn.storage.visitor';
@@ -886,10 +940,9 @@ function mountNormal(
   contentEl.append(loadingOverlay, containerHostEl);
 
   let peekBtn: HTMLButtonElement | null = null;
-  let permBarEl: HTMLElement | null = null;
+  let permAsk: PermissionAskEl | null = null;
   let storageNoticeEl: HTMLElement | null = null;
   let failureNoticeEl: HTMLElement | null = null;
-  const permState = { folded: false };
   const frameBarCleanups: Array<() => void> = [];
   const runFrameBarCleanups = () => {
     while (frameBarCleanups.length > 0) {
@@ -955,23 +1008,30 @@ function mountNormal(
     }
 
     if (!granted && requested.length > 0) {
-      if (!permBarEl) {
-        permBarEl = buildPermissionBarEl(app, requested, permState, () => {
-          saveGrant(app.grantKey);
-          granted = true;
-          layoutEl.className = 'application-layout';
-          permBarEl?.remove();
-          permBarEl = null;
-          containerHandle?.setGrantedCapabilities([...requested]);
-          contentEl.focus();
-        });
-      }
-      chromeEl.appendChild(permBarEl);
+      permAsk ??= buildPermissionAskEl(app, requested, () => {
+        saveGrant(app.grantKey);
+        granted = true;
+        layoutEl.className = 'application-layout';
+        permAsk?.bar.remove();
+        permAsk?.mark.remove();
+        permAsk = null;
+        containerHandle?.setGrantedCapabilities([...requested]);
+        contentEl.focus();
+      });
+      const actions = chromeEl.querySelector('.softn-frame-right');
+      actions?.prepend(permAsk.mark);
+      permAsk.setFramed(actions !== null);
+      chromeEl.appendChild(permAsk.bar);
     }
     if (storageNoticeEl) chromeEl.appendChild(storageNoticeEl);
     if (failureNoticeEl) chromeEl.appendChild(failureNoticeEl);
   };
 
+  if (!granted) {
+    const consentStyle = document.createElement('style');
+    consentStyle.textContent = CONSENT_BAR_STYLES;
+    layoutEl.append(consentStyle);
+  }
   layoutEl.append(chromeEl, contentEl);
   root.replaceChildren(layoutEl);
   renderChrome();

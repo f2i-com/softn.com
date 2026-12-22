@@ -23,6 +23,8 @@ import { declaresContainer } from './engine';
 
 export interface BundleReportLine {
   level: 'error' | 'warn';
+  /** Of use where the app is listed or published, and no trouble to the app itself. */
+  listing?: true;
   text: string;
 }
 
@@ -506,6 +508,7 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
   const report: BundleReportLine[] = [];
   const error = (text: string) => report.push({ level: 'error', text });
   const warn = (text: string) => report.push({ level: 'warn', text });
+  const listing = (text: string) => report.push({ level: 'warn', text, listing: true });
   const finish = (partial: Partial<BundleInspection>): BundleInspection => ({
     ...nothingRead(),
     ...partial,
@@ -632,7 +635,7 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
   }
   if (!main && manifest.applicationRuntime === undefined) error('The manifest names no entry file (main).');
   else if (main && !resolved.has(main) && !resolved.has(fromRoot(main) ?? '')) error(`The manifest's entry file is not in the bundle: ${main}`);
-  if (!description) warn('No description in the bundle. You can add one to the listing.');
+  if (!description) listing('No description in the bundle. You can add one to the listing.');
 
   // Files the manifest promises must be there; the runtime resolves them by
   // these paths, and the directory checks the archive against them.
@@ -721,7 +724,7 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
           'Move them to a permission.json to declare them the current way.'
       );
     } else {
-      warn('No permission.json: the app declares nothing and gets no capability. Fine for an app that needs none.');
+      listing('No permission.json: the app declares nothing and gets no capability. Fine for an app that needs none.');
     }
   }
 
@@ -760,7 +763,7 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
         if (iconDataUrl) break;
       }
     }
-    if (!thumbnailDataUrl && !iconDataUrl) warn('No icon in the bundle. Without a thumbnail the card uses the first letter of the name.');
+    if (!thumbnailDataUrl && !iconDataUrl) listing('No icon in the bundle. Without a thumbnail the card uses the first letter of the name.');
   }
 
   const backendObj = manifest.backend && typeof manifest.backend === 'object' ? (manifest.backend as Record<string, unknown>) : null;

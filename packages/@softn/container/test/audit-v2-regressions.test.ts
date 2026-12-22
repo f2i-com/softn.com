@@ -1183,10 +1183,10 @@ describe('SoftN v2 Round-2 Security Audit Regressions', () => {
 
   it('Round-7 security hardening: consent-bar wildcards, Alibaba IMDS, passive host URLs, SMIL/CSS top-layer, WebGL delete/VRAM bounds', async () => {
     // 1. Consent bar accurately reports `*`, `*.domain`, trailing-dot hosts, and IPv6 instead of `'no site'`
-    const starBar = renderConsentBar(['net'], 'TestApp', () => {}, ['*']);
+    const starBar = renderConsentBar(['net'], 'TestApp', () => {}, { permissions: { net: { enabled: true, allowed_hosts: ['*'] } } });
     expect(starBar.textContent).toContain('any site');
     expect(starBar.textContent).not.toContain('no site');
-    const wildBar = renderConsentBar(['net'], 'TestApp', () => {}, ['*.api.example.com.', '[::1]']);
+    const wildBar = renderConsentBar(['net'], 'TestApp', () => {}, { permissions: { net: { enabled: true, allowed_hosts: ['*.api.example.com.', '[::1]'] } } });
     expect(wildBar.textContent).toContain('*.api.example.com');
     expect(wildBar.textContent).toContain('[::1]');
     expect(wildBar.textContent).not.toContain('no site');

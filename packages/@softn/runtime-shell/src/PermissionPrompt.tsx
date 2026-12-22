@@ -1,7 +1,7 @@
 /**
  * PermissionPrompt — the full disclosure behind the consent bar.
  *
- * Opened from "What this means", never on arrival: the app is already on
+ * Opened from "Details", never on arrival: the app is already on
  * screen and already running with its declared capabilities withheld, so this
  * gates nothing. It names every capability the bundle asked for, including any
  * this build has no description for, and offers the same Allow the bar does.
@@ -13,9 +13,10 @@
  */
 
 import React, { useEffect, useId, useRef } from 'react';
-import { describeStoragePolicy, inspectDeclaration } from '@softn/bundle-format/capabilities';
+import { CAPABILITY_INFO, describeStoragePolicy, inspectDeclaration, netReach, unreadSites } from '@softn/bundle-format/capabilities';
 import type { PermissionConfig } from '@softn/core';
-import { CONSENT_STYLES } from './consentStyles';
+import { CONSENT_DIALOG_STYLES } from './consentDialogStyles';
+import { CONSENT_BAR_STYLES } from './consentStyles';
 import type { ConsentWording } from './PermissionBar';
 
 export interface PermissionPromptProps {
@@ -53,8 +54,8 @@ const UNDESCRIBED_ICON = svg(
  */
 export const PERMISSION_INFO: Record<string, { label: string; description: string; icon: React.ReactNode }> = {
   net: {
-    label: 'Network access',
-    description: 'Send and receive data over the internet (fetch, WebSocket).',
+    label: CAPABILITY_INFO.net.label,
+    description: 'Send data to other sites and get data from them.',
     icon: svg(
       <>
         <circle cx="12" cy="12" r="10" />
@@ -64,7 +65,7 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
     ),
   },
   camera: {
-    label: 'Camera',
+    label: CAPABILITY_INFO.camera.label,
     description: 'Use your device camera to capture photos or video.',
     icon: svg(
       <>
@@ -74,7 +75,7 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
     ),
   },
   mic: {
-    label: 'Microphone',
+    label: CAPABILITY_INFO.mic.label,
     description: 'Listen through your device microphone and record what it hears.',
     icon: svg(
       <>
@@ -86,13 +87,13 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
     ),
   },
   files: {
-    label: 'File chooser & saving',
+    label: CAPABILITY_INFO.files.label,
     description:
       'Ask you to pick a file using a file chooser, or save files the app creates to your device. It cannot browse or read your folders on its own.',
     icon: svg(<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />),
   },
   qr: {
-    label: 'QR code scanner',
+    label: CAPABILITY_INFO.qr.label,
     description: 'Scan QR codes using your device camera.',
     icon: svg(
       <>
@@ -112,7 +113,7 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
   // devices, peer to peer and through the sync server its manifest names, which
   // starts only with this declaration and the person's yes.
   ai: {
-    label: 'AI models',
+    label: CAPABILITY_INFO.ai.label,
     description: 'Download and run machine-learning models in your browser.',
     icon: svg(
       <>
@@ -124,8 +125,8 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
     ),
   },
   gpu: {
-    label: 'GPU compute',
-    description: 'Run computations on your graphics hardware via WebGPU.',
+    label: CAPABILITY_INFO.gpu.label,
+    description: 'Use your graphics card for calculations.',
     icon: svg(
       <>
         <rect x="4" y="4" width="16" height="16" rx="2" />
@@ -135,7 +136,7 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
     ),
   },
   sync: {
-    label: 'Sync',
+    label: CAPABILITY_INFO.sync.label,
     description: "Replicate this app's database to your other devices, directly or through its sync server.",
     icon: svg(
       <>
@@ -146,8 +147,8 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
     ),
   },
   accel: {
-    label: 'Host acceleration',
-    description: "Run the numeric code it generates (an emulator, a signal kernel) on your browser's own engine, bound to its own data only, so it runs many times faster.",
+    label: CAPABILITY_INFO.accel.label,
+    description: "Run the calculation code it generates (an emulator, a signal kernel) directly in your browser, on its own data only, so it runs many times faster.",
     icon: svg(<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />),
   },
   // Who may read and change the records depends on the collection: shared by
@@ -156,7 +157,7 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
   // used to call every collection one "anyone running the app can read and
   // add to", a private one included.
   storage: {
-    label: 'Server storage',
+    label: CAPABILITY_INFO.storage.label,
     description: "Keep records in this app's own database on this site, such as a scoreboard or notes.",
     icon: svg(
       <>
@@ -167,8 +168,8 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
     ),
   },
   bluetooth: {
-    label: 'Bluetooth',
-    description: 'Discover and communicate with nearby Bluetooth Low Energy peripherals.',
+    label: CAPABILITY_INFO.bluetooth.label,
+    description: 'Find and connect to Bluetooth devices near you.',
     icon: svg(
       <>
         <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5" />
@@ -176,8 +177,8 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
     ),
   },
   location: {
-    label: 'Location',
-    description: 'Read your device GPS or network location.',
+    label: CAPABILITY_INFO.location.label,
+    description: 'See where you are, exactly or roughly.',
     icon: svg(
       <>
         <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
@@ -186,8 +187,8 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
     ),
   },
   haptics: {
-    label: 'Haptics',
-    description: 'Trigger tactile feedback and vibration on your device.',
+    label: CAPABILITY_INFO.haptics.label,
+    description: 'Make your device vibrate.',
     icon: svg(
       <>
         <rect x="7" y="4" width="10" height="16" rx="2" />
@@ -196,7 +197,7 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
     ),
   },
   notifications: {
-    label: 'Notifications',
+    label: CAPABILITY_INFO.notifications.label,
     description: 'Show local notifications on your device.',
     icon: svg(
       <>
@@ -206,8 +207,8 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
     ),
   },
   'sqlite-workspace': {
-    label: 'Temporary databases',
-    description: 'Create isolated temporary SQLite databases in memory for local data migration and processing.',
+    label: CAPABILITY_INFO['sqlite-workspace'].label,
+    description: 'Make temporary databases for its own work.',
     icon: svg(
       <>
         <ellipse cx="12" cy="5" rx="8" ry="3" />
@@ -217,8 +218,8 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
     ),
   },
   'app-preview': {
-    label: 'App previews',
-    description: 'Run generated SoftN applications inside an isolated temporary preview sandbox.',
+    label: CAPABILITY_INFO['app-preview'].label,
+    description: 'Run apps it makes, each in a sandbox of its own.',
     icon: svg(
       <>
         <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -227,8 +228,8 @@ export const PERMISSION_INFO: Record<string, { label: string; description: strin
     ),
   },
   'app-deploy': {
-    label: 'App publishing',
-    description: 'Offer generated applications to the host platform. The host always asks for your confirmation before installing.',
+    label: CAPABILITY_INFO['app-deploy'].label,
+    description: 'Publish apps it makes. You are asked each time.',
     icon: svg(
       <>
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -327,19 +328,23 @@ function getRequestedPermissions(config: PermissionConfig, wording?: ConsentWord
     // In words, not the declaration's tokens: "Scopes: user_selected" told a
     // reader nothing.
     const details: React.ReactNode[] = [];
-    if (key === 'net' && 'allowed_hosts' in value && Array.isArray(value.allowed_hosts) && value.allowed_hosts.length > 0) {
-      const hosts = value.allowed_hosts.filter((host): host is string => typeof host === 'string');
-      details.push(
-        <>
-          Only these sites:{' '}
-          {hosts.map((host, i) => (
-            <React.Fragment key={host}>
-              {i > 0 ? ', ' : null}
-              <span className="softn-consent-host">{wrappableHost(host)}</span>
-            </React.Fragment>
-          ))}
-        </>
-      );
+    if (key === 'net') {
+      const { any, sites, unread } = netReach(value);
+      if (any) details.push('Any site on the internet');
+      if (!any && sites.length > 0) {
+        details.push(
+          <>
+            Only these sites:{' '}
+            {sites.map((site, i) => (
+              <React.Fragment key={site}>
+                {i > 0 ? ', ' : null}
+                <bdi className="softn-consent-host">{wrappableHost(site)}</bdi>
+              </React.Fragment>
+            ))}
+          </>
+        );
+      }
+      if (!any && unread > 0) details.push(capitalise(unreadSites(unread)));
     }
     if (key === 'files' && 'scopes' in value && Array.isArray(value.scopes) && value.scopes.length > 0) {
       const words = listInWords(value.scopes);
@@ -450,7 +455,7 @@ export function PermissionPrompt({ appName, appIcon, permissions, onAllow, onClo
     // 640px-tall viewport made a 763px card, and centring put both buttons
     // and the app name off-screen with no way to scroll to them.
     <div className="softn-consent-overlay" data-softn-consent="asking">
-      <style dangerouslySetInnerHTML={{ __html: CONSENT_STYLES }} />
+      <style dangerouslySetInnerHTML={{ __html: CONSENT_BAR_STYLES + CONSENT_DIALOG_STYLES }} />
       <div
         ref={cardRef}
         className="softn-consent-dialog"

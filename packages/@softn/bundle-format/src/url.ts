@@ -83,3 +83,24 @@ export function bundleNameFromUrl(url: URL): string {
     return name || 'app';
   }
 }
+
+/**
+ * Whether a receiver at `target` shares this page's origin — the only case
+ * in which it can see what this page stages for it (./handoff). Relative targets always do.
+ */
+export function sameOriginTarget(target: string, origin: string = typeof location !== 'undefined' ? location.origin : ''): boolean {
+  try {
+    const base = origin || 'http://localhost';
+    const parsedBase = new URL(base);
+    if ((parsedBase.protocol !== 'http:' && parsedBase.protocol !== 'https:') || parsedBase.origin === 'null') {
+      return false;
+    }
+    const parsedTarget = new URL(target, parsedBase.origin);
+    if (parsedTarget.protocol !== 'http:' && parsedTarget.protocol !== 'https:') {
+      return false;
+    }
+    return parsedTarget.origin === parsedBase.origin;
+  } catch {
+    return false;
+  }
+}

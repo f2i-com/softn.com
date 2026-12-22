@@ -84,7 +84,7 @@ export function QRReader({
   const scannerAllowed = isCapabilityAllowed(qrGrant) || isCapabilityAllowed(cameraGrant);
   const consentPending = !scannerAllowed && (qrGrant === 'pending' || cameraGrant === 'pending');
   const refusal = consentPending
-    ? 'Scanning stays off until you choose Allow in the permission bar at the top of this app.'
+    ? 'Scanning stays off until you choose Allow in the permission bar.'
     : !scannerAllowed
       ? 'This app has not declared camera or QR access. Its permission.json needs { "qr": { "enabled": true } }.'
       : null;

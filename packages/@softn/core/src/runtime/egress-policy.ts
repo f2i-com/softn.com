@@ -26,6 +26,7 @@
  */
 
 import { isRemoteUrl, parseSrcSet, type MarkupUrlJudge } from '../renderer/sanitize-html';
+import { allowedHost } from './capabilities';
 
 export interface NetPermission {
   enabled?: boolean;
@@ -76,12 +77,8 @@ export function describeNetDestination(
       `HTTP not allowed (only HTTPS). Set net.allow_http in permission.json to allow: ${url}`
     );
   }
-  const hostLower = parsed.hostname.toLowerCase().replace(/\.$/, '');
-  const allowedLower = Array.isArray(net?.allowed_hosts)
-    ? net.allowed_hosts
-        .filter((h): h is string => typeof h === 'string')
-        .map((h) => h.trim().toLowerCase().replace(/\.$/, ''))
-    : [];
+  const hostLower = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  const allowedLower = hostList(net);
   const listed = allowedLower.includes(hostLower);
   if (allowedLower.length > 0 && !listed) {
     return deny(`Host not allowed: ${parsed.hostname}`);
@@ -252,6 +249,17 @@ export function describeSocketDestination(
  * wrong here — but a bundle that scoped itself to a host list is held to it
  * for the server too. With no list declared, every host passes.
  */
+/**
+ * The hosts a `net` entry names, read as the question to the person reads them.
+ * One that is no address's host stays in the list as '', which is no host's
+ * name: a list of nothing else still names nowhere, and is not a missing list.
+ */
+function hostList(net: NetPermission | undefined): string[] {
+  return Array.isArray(net?.allowed_hosts)
+    ? net.allowed_hosts.filter((h): h is string => typeof h === 'string').map((h) => allowedHost(h) ?? '')
+    : [];
+}
+
 export function describeHostAllowlist(url: string, net: NetPermission | undefined): EgressVerdict {
   if (!Array.isArray(net?.allowed_hosts) || net.allowed_hosts.length === 0) return ALLOW;
   let parsed: URL;
@@ -260,10 +268,8 @@ export function describeHostAllowlist(url: string, net: NetPermission | undefine
   } catch {
     return deny(`Invalid URL: ${url}`);
   }
-  const hostLower = parsed.hostname.toLowerCase().replace(/\.$/, '');
-  const allowedLower = net.allowed_hosts
-    .filter((h): h is string => typeof h === 'string')
-    .map((h) => h.trim().toLowerCase().replace(/\.$/, ''));
+  const hostLower = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  const allowedLower = hostList(net);
   if (!allowedLower.includes(hostLower)) {
     return deny(`Host not allowed: ${parsed.hostname}`);
   }

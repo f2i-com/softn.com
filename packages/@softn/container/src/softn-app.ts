@@ -3298,7 +3298,7 @@ export async function mountSoftNContainer(
         } else {
           consentDenied = true;
         }
-      }, (permissions.permissions?.net?.allowed_hosts ?? []).filter((host): host is string => typeof host === 'string'));
+      }, permissions);
       const consentEl = document.createElement('div');
       consentEl.setAttribute('data-softn-container-consent', '');
       consentEl.style.cssText = CONSENT_STYLE;

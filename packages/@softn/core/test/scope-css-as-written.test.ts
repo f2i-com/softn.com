@@ -15,7 +15,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { scopeAppCss } from '../src/loader/scope-css';
-import { sanitizeBundleCSS } from '../src/loader/SoftNRenderer';
+import { sanitizeBundleCSS } from '../src/loader/sanitize-bundle-css';
 
 /** What the browser reads besides what was written, for a text it and SoftN read differently. */
 let alsoRead: string[] = [];

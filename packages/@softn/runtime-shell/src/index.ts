@@ -37,7 +37,8 @@ export {
   saveGrant,
 } from './consent';
 export type { CapabilityChange, PreviousBuild } from './consent';
-export { PermissionBar, CAPABILITY_PHRASE, DESKTOP_WORDING } from './PermissionBar';
+export { PermissionBar, DESKTOP_WORDING } from './PermissionBar';
+export { PermissionSlot } from './permissionSlot';
 export type { ConsentRequest, ConsentWording, PermissionBarProps } from './PermissionBar';
 export { PermissionPrompt, PERMISSION_INFO, BROWSER_DEVICE_NOTE } from './PermissionPrompt';
 export type { PermissionPromptProps } from './PermissionPrompt';

@@ -70,12 +70,13 @@ describe('PermissionBar', () => {
     expect(asking).toEqual([false, true]);
   });
 
-  it('is marked as asking until it is put away, and its details are', () => {
+  it('is marked as asking until it is put away, and its details are', async () => {
     const marks = () => [...host.ownerDocument.querySelectorAll('[data-softn-consent]')].map((el) => el.getAttribute('data-softn-consent'));
     act(() => root.render(bar()));
     // What a game that holds the mouse lets go of it for (@softn/container's person-asked.ts).
     expect(marks()).toEqual(['asking']);
-    act(() => button('What this means').click());
+    // The details are a part of their own, fetched when they are asked for.
+    await act(async () => { button('Details').click(); await import('../src/PermissionPrompt'); });
     expect(marks()).toEqual(['asking', 'asking']);
     act(() => button('Not now').click());
     act(() => root.render(<></>));
@@ -86,7 +87,10 @@ describe('PermissionBar', () => {
 
   it('says the app is waiting for the answer, and for what', () => {
     act(() => root.render(bar({ waiting: ['net'] })));
-    expect(host.querySelector('[data-softn-consent-waiting]')?.textContent?.trim()).toBe('It is waiting for your answer to use the internet.');
+    expect(host.querySelector('[data-softn-consent-waiting]')?.textContent?.trim()).toBe('It is waiting for your answer to connect to api.example.com.');
+    // One thing asked is one thing waited for: the question has just said it.
+    act(() => root.render(bar({ waiting: ['net'], capabilities: ['net'] })));
+    expect(host.querySelector('[data-softn-consent-waiting]')?.textContent?.trim()).toBe('It is waiting for your answer.');
     act(() => root.render(bar({ waiting: [] })));
     expect(host.querySelector('[data-softn-consent-waiting]')).toBeNull();
   });

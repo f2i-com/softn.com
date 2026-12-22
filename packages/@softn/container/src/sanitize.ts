@@ -12,6 +12,7 @@
  *   and enforces `net.allowed_hosts` egress policy on external URLs
  */
 
+import { allowedHost } from '@softn/bundle-format/capabilities';
 import { ContainerArchive, addressOfName, readRunnableModule, RUNTIME_BLOB_URL, VIRTUAL_ORIGIN } from './archive';
 import { closeOpenCss, collectFontFaceFamilies, extractFontFaces, namespaceContainerFonts, rewriteCss, transformContainerCss } from './css-policy';
 import { MATH_NS, ROOT_ATTRIBUTE, SVG_NS, createHostElement, flashEmbedSource, hostAttributeValue, hostElementName, isExternalHref, isLinkElement, withholdSavedLogins, type EmbedAllowance, type FontScopeContext } from './host-policy';
@@ -293,7 +294,8 @@ export function isExternalUrlAllowed(
     return !isPrivate && !isEmbeddingHost;
   }
   return hosts.some((rule) => {
-    const cleanRule = rule.trim().toLowerCase().replace(/\.+$/, '');
+    // As the question to the person read it: what is no address's host there lets nothing out here.
+    const cleanRule = allowedHost(rule);
     if (!cleanRule) return false;
     if (cleanRule === '*') {
       return !isPrivate && !isEmbeddingHost;

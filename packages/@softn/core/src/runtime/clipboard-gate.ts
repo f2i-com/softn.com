@@ -27,7 +27,7 @@ export interface ClipboardBridgeOptions {
  */
 export function clipboardWriteRefusal(consentPending: boolean, owner: object): string | null {
   if (consentPending) {
-    return 'Copying to the clipboard waits until you answer the permission bar at the top of the app.';
+    return 'Copying to the clipboard waits until you answer the permission bar.';
   }
   const activation =
     typeof navigator === 'undefined' ? undefined : (navigator as { userActivation?: { isActive?: boolean } }).userActivation;

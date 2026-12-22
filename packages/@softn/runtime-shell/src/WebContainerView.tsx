@@ -157,7 +157,7 @@ export function WebContainerView({
     let cancelled = false;
     const abortController = new AbortController();
     setBooting(true);
-    setBootStatus({ phase: 'opening', message: 'Loading container runtime…', percent: 5 });
+    setBootStatus({ phase: 'opening', message: 'Opening the app…', percent: 5 });
     setFatalError(null);
 
     void (async () => {

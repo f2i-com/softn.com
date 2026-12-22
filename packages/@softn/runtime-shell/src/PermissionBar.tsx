@@ -10,22 +10,27 @@
  * One bar for every host that runs one bundle — the web runtime, the desktop
  * loader and the single-app shell — so a bundle is asked in the same words
  * wherever it is opened. What differs between hosts (a browser asks separately
- * for the camera; "on this site" means nothing on a desktop) is `wording`.
+ * for the camera; "on this site" means nothing on a desktop) is `wording`. The
+ * question itself is @softn/bundle-format's (`permissionAsk`), which the
+ * container's bar and the single-app shell's ask too.
  */
 
-import React, { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import React, { useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { ASK_GUARD_MS, askEffect, permissionAsk, type AskPart, type AskWords } from '@softn/bundle-format/capabilities';
 import type { Capability, PermissionConfig } from '@softn/core';
 import { diffCapabilities, type PreviousBuild } from './consent';
-import { CONSENT_STYLES } from './consentStyles';
-import { PermissionPrompt } from './PermissionPrompt';
+import { CONSENT_BAR_STYLES } from './consentStyles';
+import type { PermissionPrompt } from './PermissionPrompt';
+import { PermissionSlot } from './permissionSlot';
 
 /**
  * The words that differ between hosts. Everything left out is the browser
  * host's wording, which is what the web runtime and the single-app shell use.
  */
 export interface ConsentWording {
-  /** How the bar's sentence names a capability ("the internet", "your files"). */
-  phrases?: Partial<Record<Capability, string>>;
+  /** Where the question says things are kept and run. */
+  words?: AskWords;
   /** The detail dialog's label and description for a capability. */
   details?: Partial<Record<Capability, { label?: string; description?: string }>>;
   /**
@@ -85,54 +90,18 @@ export interface PermissionBarProps extends ConsentRequest {
   wording?: ConsentWording;
   /** Added to the bar's class, for a host that styles or finds it by its own name. */
   className?: string;
+  /** The app is not the one under the host's own bar: nothing of its question goes there. */
+  offScreen?: boolean;
 }
-
-/**
- * Capability names as a visitor would say them, in a browser.
- *
- * Camera, mic and qr are phrased as what the app receives rather than as a
- * device being switched on. <Camera>, <Microphone> and <QRReader> call
- * getUserMedia themselves and permission.json does not describe that call, so
- * they are held on consent state instead — for a bundle that raises this bar,
- * Allow is what releases them. It is not the browser's own camera prompt and
- * not the operating system's camera switch, and must not read as either.
- *
- * Keyed by `Capability`, so a capability added to the schema without words
- * here is a build error instead of a bar that says 'a capability called
- * "webusb"'.
- */
-export const CAPABILITY_PHRASE: Record<Capability, string> = {
-  net: 'the internet',
-  camera: 'pictures from your camera',
-  mic: 'recordings from your microphone',
-  files: 'a file chooser to open or save files',
-  qr: 'QR codes it scans',
-  ai: 'AI models it downloads',
-  gpu: 'your graphics card',
-  sync: 'your other devices',
-  storage: 'its own database on this site',
-  accel: "your browser's engine for the code it generates",
-  bluetooth: 'nearby Bluetooth devices',
-  location: 'your approximate or GPS location',
-  haptics: 'device vibration feedback',
-  notifications: 'local notifications',
-  'sqlite-workspace': 'isolated temporary SQLite databases',
-  'app-preview': 'isolated previews of generated applications',
-  'app-deploy': 'publishing generated applications to the host',
-};
 
 /** The desktop loader's words: no browser, no site. */
 export const DESKTOP_WORDING: ConsentWording = {
-  phrases: {
-    storage: 'its own database online',
-    accel: "this computer's engine for the code it generates",
-  },
+  words: { storedAt: 'online', runsIn: 'on this computer' },
   details: {
     ai: { description: 'Download and run machine-learning models on this computer.' },
-    gpu: { description: 'Run computations on your graphics hardware.' },
     accel: {
       description:
-        'Run the numeric code it generates (an emulator, a signal kernel) on the runtime’s own engine, bound to its own data only, so it runs many times faster.',
+        'Run the calculation code it generates (an emulator, a signal kernel) directly on this computer, on its own data only, so it runs many times faster.',
     },
     // Who may read and change the records is the declaration's, per
     // collection, and is listed under this (PermissionPrompt).
@@ -144,15 +113,17 @@ export const DESKTOP_WORDING: ConsentWording = {
     'Your system may ask you separately before the camera or microphone turns on. This covers what the app’s own code may do with what it gets.',
 };
 
-function describe(capabilities: string[], wording?: ConsentWording): string {
-  const phrases = capabilities.map(
-    // Naming it badly beats not naming it — the same call PermissionPrompt
-    // makes for an undescribed row, and loud enough that the gap gets noticed.
-    (key) =>
-      wording?.phrases?.[key as Capability] ?? CAPABILITY_PHRASE[key as Capability] ?? `a capability called "${key}"`,
-  );
-  if (phrases.length <= 1) return phrases[0] ?? '';
-  return `${phrases.slice(0, -1).join(', ')} and ${phrases[phrases.length - 1]}`;
+/** The question's words: the host's as text, the app's each in an element of its own, whichever way it reads. */
+function Words({ parts }: { parts: readonly AskPart[] }): React.ReactElement {
+  return <>{parts.map((part, i) => (typeof part === 'string' ? part : <bdi key={i}>{part.own}</bdi>))}</>;
+}
+
+/** What several capabilities let the app do, one after another in a sentence. */
+function effects(capabilities: readonly string[], effect: (capability: string) => AskPart[]): AskPart[] {
+  return capabilities.flatMap((capability, i): AskPart[] => [
+    i === 0 ? '' : i === capabilities.length - 1 ? ', and ' : ', ',
+    ...effect(capability),
+  ]);
 }
 
 const SHIELD = (
@@ -216,13 +187,40 @@ export function PermissionBar({
   appRootRef,
   wording,
   className,
+  offScreen,
 }: PermissionBarProps): React.ReactElement | null {
+  const place = useContext(PermissionSlot);
+  const slot = offScreen ? null : place;
   const [collapsed, setCollapsed] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  // The dialog is most of what this bar weighs, and few people open it: it is fetched on the press.
+  const [Prompt, setPrompt] = useState<typeof PermissionPrompt | null>(null);
+  const [noDetails, setNoDetails] = useState(false);
+  const openDetails = (): void => {
+    setShowDetails(true);
+    setNoDetails(false);
+    import('./PermissionPrompt').then(
+      (loaded) => setPrompt(() => loaded.PermissionPrompt),
+      () => {
+        setShowDetails(false);
+        setNoDetails(true);
+      },
+    );
+  };
   const barRef = useRef<HTMLDivElement>(null);
   const chipRef = useRef<HTMLButtonElement>(null);
-  const firstBtnRef = useRef<HTMLButtonElement>(null);
+  const laterRef = useRef<HTMLButtonElement>(null);
   const restoredRef = useRef(false);
+
+  // The bar comes up where the app is, or was: a press on its way to the app
+  // may put the question away, and may not answer yes to it.
+  const [guarded, setGuarded] = useState(true);
+  useEffect(() => {
+    if (collapsed) return;
+    setGuarded(true);
+    const timer = setTimeout(() => setGuarded(false), ASK_GUARD_MS);
+    return () => clearTimeout(timer);
+  }, [collapsed]);
 
   // Measured, never assumed. The height feeds --softn-tab-bar-height, which is
   // how @softn/components sizes an app root; a CSS guess that is wrong by one
@@ -241,7 +239,7 @@ export function PermissionBar({
     const ro = new ResizeObserver(report);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [collapsed, onHeightChange]);
+  }, [collapsed, slot, onHeightChange]);
 
   // Both controls that change this state unmount themselves in doing so.
   // Without this, focus falls to <body> and a keyboard user is dropped at the
@@ -250,7 +248,7 @@ export function PermissionBar({
   // which is the modal behaviour being removed.
   useEffect(() => {
     if (collapsed) chipRef.current?.focus();
-    else if (restoredRef.current) firstBtnRef.current?.focus();
+    else if (restoredRef.current) laterRef.current?.focus();
   }, [collapsed]);
 
   // Where focus goes after Allow. The last thing inside the app to take focus
@@ -295,7 +293,8 @@ export function PermissionBar({
   // withhold the bar in that case, and this is the second line of it.
   if (capabilities.length === 0) return null;
 
-  const sentence = describe(capabilities, wording);
+  const words = wording?.words;
+  const ask = permissionAsk(appName, capabilities, config, words);
   // Against the build opened before this one, when there was one: what an
   // update adds is the part that must not slide past a familiar request.
   const change = previous ? diffCapabilities(capabilities, previous.capabilities) : null;
@@ -308,37 +307,50 @@ export function PermissionBar({
     : previous.sameDeclaration
       ? `The same as v${previous.version}.`
       : `What it may reach has changed since v${previous.version}.`;
-  const waitingText =
-    waiting && waiting.length > 0 ? `It is waiting for your answer to use ${describe([...waiting], wording)}.` : '';
-  const changeText = !change || !previous
-    ? ''
-    : change.added.length > 0
-      ? `New since v${previous.version}: ${describe(change.added, wording)}.`
-      : change.removed.length > 0
-        ? `No longer asks for ${describe(change.removed, wording)}, as v${previous.version} did.`
-        : unchangedText;
+  const now = (names: readonly string[]): React.ReactElement => <Words parts={effects(names, (name) => askEffect(name, config, words))} />;
+  // Which sites the build before named, and whose its records were, is not kept, so neither is said.
+  const before = (names: readonly string[]): React.ReactElement => (
+    <Words
+      parts={effects(names, (name) =>
+        name === 'net' ? ['connect to the internet'] : name === 'storage' ? [`save records ${words?.storedAt ?? 'on this site'}`] : askEffect(name, null, words),
+      )}
+    />
+  );
+  const review = (): void => {
+    restoredRef.current = true;
+    setCollapsed(false);
+    onAsking?.(true);
+  };
 
   return (
     <>
-      <style dangerouslySetInnerHTML={{ __html: CONSENT_STYLES }} />
+      <style dangerouslySetInnerHTML={{ __html: CONSENT_BAR_STYLES }} />
+      {slot && createPortal(
+        <button
+          ref={chipRef}
+          type="button"
+          className="softn-frame-btn softn-frame-permission"
+          data-softn-consent={collapsed ? '' : undefined}
+          title={collapsed ? 'What this app asked for is off. Look at it again.' : 'This app is asking for something, in the row SoftN shows with it.'}
+          aria-label={collapsed ? 'Review permissions' : 'Permission request'}
+          onClick={() => (collapsed ? review() : laterRef.current?.focus())}
+        >
+          {SHIELD}
+          {/* The question is written right under it: while that is up, the mark alone. */}
+          {collapsed && <span className="softn-frame-mobile-label">Review permissions</span>}
+        </button>,
+        slot,
+      )}
       {collapsed ? (
-        <div ref={barRef} className="softn-consent-chip-strip" data-softn-consent="">
-          <span className="softn-consent-chip-note">Running with permissions off.</span>
-          <button
-            ref={chipRef}
-            type="button"
-            className="softn-consent-chip"
-            title={`${appName} asked to use ${sentence}`}
-            onClick={() => {
-              restoredRef.current = true;
-              setCollapsed(false);
-              onAsking?.(true);
-            }}
-          >
-            {SHIELD}
-            Review permissions
-          </button>
-        </div>
+        !slot && (
+          <div ref={barRef} className="softn-consent-chip-strip" data-softn-consent="">
+            <span className="softn-consent-chip-note">Running with permissions off.</span>
+            <button ref={chipRef} type="button" className="softn-consent-chip" onClick={review}>
+              {SHIELD}
+              Review permissions
+            </button>
+          </div>
+        )
       ) : (
         // status, not alert: alert is assertive and would interrupt the screen
         // reader at the exact moment the app is announcing its own content, on
@@ -353,40 +365,42 @@ export function PermissionBar({
           data-softn-consent="asking"
         >
           <span className="softn-consent-icon">{SHIELD}</span>
-          <span className="softn-consent-msg" title={`This app wants to use ${sentence}.${changeText ? ` ${changeText}` : ''}`}>
-            This app wants to use <b>{sentence}</b>.
-            {change && change.added.length > 0 && (
-              <>
-                {' '}
-                New since v{previous!.version}: <b>{describe(change.added, wording)}</b>.
-              </>
+          <div className="softn-consent-msg">
+            <Words parts={ask.question} />
+            {ask.items.length > 0 && (
+              <ul className="softn-consent-items">
+                {ask.items.map((item, i) => (
+                  <li key={capabilities[i]}><Words parts={item} /></li>
+                ))}
+              </ul>
             )}
-            {change && change.added.length === 0 && change.removed.length > 0 && <> No longer asks for {describe(change.removed, wording)}, as v{previous!.version} did.</>}
+            {change && change.added.length > 0 && <> New since v{previous!.version}: {now(change.added)}.</>}
+            {change && change.added.length === 0 && change.removed.length > 0 && <> It no longer asks to {before(change.removed)}, as v{previous!.version} did.</>}
             {sameNames && unchangedText && <> {unchangedText}</>}
             {/* The one time the app is waiting on the bar: it asked for
                 something the person has just had it do, and that is kept
                 until they answer. Said, or the press looks like it did
                 nothing. */}
-            {waitingText && <span data-softn-consent-waiting=""> {waitingText}</span>}
-            {restartOnAllow && <span data-softn-consent-restart=""> Allowing starts it again.</span>}
-          </span>
-          <span className="softn-consent-actions">
-            <button
-              ref={firstBtnRef}
-              type="button"
-              className="softn-consent-btn softn-consent-more"
-              onClick={() => setShowDetails(true)}
-            >
-              What this means
+            {waiting && waiting.length > 0 && (
+              <span data-softn-consent-waiting=""> It is waiting for your answer{ask.items.length > 0 && <> to {now(waiting)}</>}.</span>
+            )}
+            {restartOnAllow && <span data-softn-consent-restart=""> Allowing starts it again.</span>}{' '}
+            <button type="button" className="softn-consent-more" onClick={openDetails}>
+              Details
             </button>
+            {noDetails && <> The details could not be loaded. Check your connection and try again.</>}
+          </div>
+          <span className="softn-consent-actions">
             {/* "Not now", not "Deny": nothing is refused and nothing aborts —
                 the app carries on with its capabilities withheld, exactly as it
                 already was, and the dismissal is not recorded anywhere. */}
             <button
+              ref={laterRef}
               type="button"
               className="softn-consent-btn softn-consent-later"
               onClick={() => {
                 restoredRef.current = false;
+                setShowDetails(false);
                 setCollapsed(true);
                 // What the app asked for and was kept for this answer is
                 // refused now, and so is what it asks for while the bar is away.
@@ -395,14 +409,14 @@ export function PermissionBar({
             >
               Not now
             </button>
-            <button type="button" className="softn-consent-btn softn-consent-allow" onClick={allow}>
+            <button type="button" className="softn-consent-btn softn-consent-allow" disabled={guarded} onClick={allow}>
               Allow
             </button>
           </span>
         </div>
       )}
-      {showDetails && (
-        <PermissionPrompt
+      {showDetails && Prompt && (
+        <Prompt
           appName={appName}
           appIcon={appIcon}
           permissions={config}

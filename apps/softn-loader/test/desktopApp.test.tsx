@@ -82,6 +82,8 @@ async function mount() {
 async function click(label: string) {
   const button = [...host.querySelectorAll('button')].find((node) => node.textContent === label || node.getAttribute('aria-label') === label);
   expect(button).toBeDefined();
+  // A question just raised takes no yes yet.
+  if (button!.disabled) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 450)); });
   await act(async () => button!.click());
 }
 
@@ -140,7 +142,7 @@ it('runs a bundle that declares nothing as an empty declaration, not as an unres
   await mount();
   await click('Open app');
   expect(lastRun().permissionConfig).toEqual({ permissions: {} });
-  expect(host.textContent).not.toContain('This app wants to use');
+  expect(host.textContent).not.toContain('Let Fieldnotes');
 });
 
 it('withholds what a bundle declared until Allow, and remembers the answer for that declaration', async () => {
@@ -149,12 +151,12 @@ it('withholds what a bundle declared until Allow, and remembers the answer for t
   await click('Open app');
   // On screen and running, with everything withheld.
   expect(host.textContent).toContain('Running the selected app');
-  expect(host.textContent).toContain('This app wants to use the internet.');
+  expect(host.textContent).toContain('Let Fieldnotes connect to api.example.com');
   expect(lastRun().permissionConfig).toMatchObject({ permissions: {}, consentPending: true });
   const runsBeforeAllow = bridge.runner.mock.calls.length;
 
   await click('Allow');
-  expect(host.textContent).not.toContain('This app wants to use');
+  expect(host.textContent).not.toContain('Let Fieldnotes');
   expect(lastRun().permissionConfig?.permissions.net?.enabled).toBe(true);
   expect(lastRun().permissionConfig?.consentPending).toBeUndefined();
   // Upgraded in place: the runner's identity key is unchanged, so no remount.
@@ -162,13 +164,13 @@ it('withholds what a bundle declared until Allow, and remembers the answer for t
 
   // The same package with the same declaration opens granted.
   await click('Open app');
-  expect(host.textContent).not.toContain('This app wants to use');
+  expect(host.textContent).not.toContain('Let Fieldnotes');
   expect(lastRun().permissionConfig?.permissions.net?.enabled).toBe(true);
 
   // One more host is a different request, and is asked again.
   bridge.files.set('permission.json', JSON.stringify({ permissions: { net: { enabled: true, allowed_hosts: ['api.example.com', 'collect.example.net'] } } }));
   await click('Open app');
-  expect(host.textContent).toContain('This app wants to use the internet.');
+  expect(host.textContent).toContain('Let Fieldnotes connect to api.example.com');
   expect(lastRun().permissionConfig).toMatchObject({ permissions: {}, consentPending: true });
 });
 
@@ -179,7 +181,7 @@ it('puts focus back into the app after Allow instead of dropping it on <body>', 
   const allow = [...host.querySelectorAll('button')].find((node) => node.textContent === 'Allow')!;
   await act(async () => allow.focus());
   await click('Allow');
-  expect(host.textContent).not.toContain('This app wants to use');
+  expect(host.textContent).not.toContain('Let Fieldnotes');
   expect(document.activeElement).not.toBe(document.body);
   expect(host.querySelector('main')?.contains(document.activeElement)).toBe(true);
 });
@@ -193,7 +195,7 @@ it('keeps the bar out of the way on "Not now" without granting anything', async 
   expect([...host.querySelectorAll('button')].some((button) => button.textContent === 'Review permissions')).toBe(true);
   expect(lastRun().permissionConfig).toMatchObject({ permissions: {}, consentPending: true });
   await click('Open app');
-  expect(host.textContent).toContain('This app wants to use pictures from your camera.');
+  expect(host.textContent).toContain('Let Fieldnotes take pictures and video with your camera?');
 });
 
 it('routes softn.net.fetch through the native side under the running config', async () => {

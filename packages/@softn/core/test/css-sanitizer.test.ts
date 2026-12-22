@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { sanitizeBundleCSS } from '../src/loader/SoftNRenderer';
+import { sanitizeBundleCSS } from '../src/loader/sanitize-bundle-css';
 import { cssResourceReferences, isRemoteUrl } from '../src/renderer/sanitize-html';
 
 describe('remote url() references', () => {

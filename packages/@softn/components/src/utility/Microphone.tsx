@@ -658,7 +658,7 @@ export function Microphone({
   // button turns it on instead — or, for a bundle that never declared the
   // device, which line its author has to add.
   const refusal = consentPending
-    ? 'The microphone stays off until you choose Allow in the permission bar at the top of this app.'
+    ? 'The microphone stays off until you choose Allow in the permission bar.'
     : !isCapabilityAllowed(micGrant)
       ? 'This app has not declared microphone access. Its permission.json needs { "mic": { "enabled": true } }.'
       : null;

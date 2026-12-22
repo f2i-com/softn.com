@@ -67,62 +67,67 @@ export interface CapabilityInfo {
   sensitive: boolean;
 }
 
+/**
+ * Written for the person running the app: what it can then do to them or for
+ * them. The names in `permission.json` are the author's. A summary may say
+ * more than a capability gives, never less.
+ */
 export const CAPABILITY_INFO: Record<Capability, CapabilityInfo> = {
-  net: { label: 'Network', summary: 'may call the internet; the runtime asks you first', sensitive: true },
-  camera: { label: 'Camera', summary: 'may take pictures, with your permission', sensitive: true },
-  mic: { label: 'Microphone', summary: 'may record audio, with your permission', sensitive: true },
+  net: { label: 'Internet', summary: 'sends data to other sites and gets data from them; you are asked first', sensitive: true },
+  camera: { label: 'Camera', summary: 'takes pictures and video with your camera, when you allow it', sensitive: true },
+  mic: { label: 'Microphone', summary: 'records with your microphone, when you allow it', sensitive: true },
   files: {
-    label: 'File chooser & saving',
-    summary: 'may open files you pick via a file chooser or save files it creates (cannot browse your folders)',
+    label: 'Files you choose',
+    summary: 'opens files you choose and saves files it makes; it cannot look through your folders',
     sensitive: true,
   },
   qr: { label: 'QR codes', summary: 'scans QR codes with your camera', sensitive: false },
-  ai: { label: 'AI models', summary: 'downloads and runs a model in your browser', sensitive: false },
-  gpu: { label: 'GPU', summary: 'uses your graphics card for compute', sensitive: false },
-  sync: { label: 'Sync', summary: 'replicates its data to your other devices and to peers', sensitive: false },
+  ai: { label: 'AI models', summary: 'downloads AI models and runs them on your device', sensitive: false },
+  gpu: { label: 'Graphics card', summary: 'uses your graphics card for calculations', sensitive: false },
+  sync: { label: 'Sync', summary: 'shares its records with other devices, yours and other people’s', sensitive: false },
   storage: {
-    label: 'Server storage',
-    summary: 'keeps records in its own database on this site, shared with everyone running the app unless a collection says otherwise',
+    label: 'Online records',
+    summary: 'saves records on this site, where everyone using the app can see and change them unless it says otherwise',
     sensitive: false,
   },
   accel: {
-    label: 'Host acceleration',
-    summary: "runs the numeric code it generates on your browser's own engine, bound to its own data",
+    label: 'Faster code',
+    summary: 'runs calculation code it generates directly in your browser, on its own data only',
     sensitive: false,
   },
   bluetooth: {
     label: 'Bluetooth',
-    summary: 'scans and connects to nearby Bluetooth Low Energy devices, with your permission',
+    summary: 'finds and connects to Bluetooth devices near you, when you allow it',
     sensitive: true,
   },
   location: {
     label: 'Location',
-    summary: 'reads your device GPS or approximate location, with your permission',
+    summary: 'sees where you are, exactly or roughly, when you allow it',
     sensitive: true,
   },
   haptics: {
-    label: 'Haptics',
-    summary: 'triggers device vibration and tactile feedback',
+    label: 'Vibration',
+    summary: 'makes your device vibrate',
     sensitive: false,
   },
   notifications: {
     label: 'Notifications',
-    summary: 'displays local notifications on your device',
+    summary: 'shows notifications on your device',
     sensitive: false,
   },
   'sqlite-workspace': {
     label: 'Temporary databases',
-    summary: 'creates isolated temporary SQLite databases for local data processing and migration',
+    summary: 'makes temporary databases for its own work',
     sensitive: false,
   },
   'app-preview': {
     label: 'App previews',
-    summary: 'runs generated SoftN applications inside an isolated temporary preview sandbox',
+    summary: 'runs apps it makes, each in a sandbox of its own',
     sensitive: false,
   },
   'app-deploy': {
-    label: 'App publishing',
-    summary: 'offers generated applications to the host platform with your confirmation',
+    label: 'Publishing apps',
+    summary: 'publishes apps it makes to this site, asking you each time',
     sensitive: true,
   },
 };
@@ -160,8 +165,8 @@ export interface StoragePolicyInfo {
 
 export const STORAGE_POLICY_INFO: Record<StoragePolicy, StoragePolicyInfo> = {
   public: { label: 'shared', summary: 'anyone running the app can read, change and remove every record' },
-  'append-only': { label: 'append-only', summary: 'anyone can add and read records; only the publisher can change or remove them' },
-  'owner-write': { label: 'owner-write', summary: 'anyone can read; a record is changed or removed only by whoever added it, or the publisher' },
+  'append-only': { label: 'can be added, not changed', summary: 'anyone can add and read records; only the publisher can change or remove them' },
+  'owner-write': { label: 'changed only by whoever added it', summary: 'anyone can read; a record is changed or removed only by whoever added it, or the publisher' },
   private: { label: 'private to you', summary: 'each visitor sees and changes only the records they added; nobody else can read them' },
   publisher: { label: 'publisher only', summary: 'reading and writing need the edit key; the app cannot reach it from a visitor' },
 };
@@ -284,4 +289,181 @@ export function storagePolicyFor(policies: Record<string, StoragePolicy> | undef
   const declared = (name: string): StoragePolicy | undefined =>
     policies && Object.prototype.hasOwnProperty.call(policies, name) ? policies[name] : undefined;
   return declared(collection) ?? declared('*') ?? 'public';
+}
+
+// ── The sites `net` reaches ────────────────────────────────────────────
+
+/** What the host in an address never holds: a space, anything unseen or not ASCII, and the marks that end a host or are refused in one. */
+const NOT_IN_A_HOST = /[^!-~]|[#/:<>?@[\\\]^|]/;
+/** The one host with a colon in it: an IPv6 address in brackets. */
+const IPV6_HOST = /^\[[0-9a-f:.]+\]$/;
+
+/**
+ * One entry of `allowed_hosts` as it is compared with the host in an address,
+ * or null for an entry that is no address's host.
+ *
+ * What asks a person about the sites and what then holds the app to them both
+ * read an entry here. When each had a rule of its own, the question said of
+ * `a_b.example.com` that it was not a site's name, and the app could send
+ * data there. So this asks only what an address can hold. Whether a name looks
+ * like one is no reason to leave it out: `-x.example.com` and `a!b.example.com`
+ * are looked up like any other.
+ */
+export function allowedHost(entry: unknown): string | null {
+  if (typeof entry !== 'string') return null;
+  const host = entry.trim().toLowerCase().replace(/\.+$/, '');
+  return host !== '' && (IPV6_HOST.test(host) || !NOT_IN_A_HOST.test(host)) ? host : null;
+}
+
+/** Where a `net` entry lets an app go, for a page or a bar that says so. */
+export interface NetReach {
+  /** Any site on the internet: no list, or a `*` in it. */
+  any: boolean;
+  /** Every site named, each once, as an address has it; `*.` and a domain is the domain and all under it. */
+  sites: string[];
+  /** Entries that are no address's host, and so let the app reach nothing. */
+  unread: number;
+}
+
+/** `unread` in words. It is never said to be nothing: that is for the check to be right about, not for the question to promise. */
+export function unreadSites(count: number): string {
+  return count === 1 ? 'a site whose name SoftN cannot read' : `${count} sites whose names SoftN cannot read`;
+}
+
+export function netReach(net: unknown): NetReach {
+  const declared = (net as { allowed_hosts?: unknown } | null | undefined)?.allowed_hosts;
+  const entries = (Array.isArray(declared) ? declared : []).filter((entry) => typeof entry === 'string');
+  const hosts = entries.map(allowedHost);
+  const sites = [...new Set(hosts.filter((host): host is string => host !== null))];
+  return { any: entries.length === 0 || sites.includes('*'), sites, unread: hosts.filter((host) => host === null).length };
+}
+
+// ── The question ───────────────────────────────────────────────────────
+
+/**
+ * What the bar over a running app asks, in the words every host uses: what
+ * the app will be able to do, as a question whose answer is Allow or Not now.
+ *
+ * It is made here, once, because the bars are three (the container's, the
+ * single-app shell's, the runtime's) and each had words of its own: the same
+ * app asked for "Server storage" in one and "its own database on this site"
+ * in another. The rule for the words is that they never say less than Allow
+ * gives. Where what is given depends on the declaration (which sites, who
+ * else sees the records), the declaration is read and the widest of it said.
+ */
+
+/**
+ * A piece of the question. A string is the host's; `own` is a word of the
+ * app's (its name, a site it names), which a bar draws set apart in an
+ * element of its own, so that whatever it says and whichever way it reads,
+ * it cannot run on into the host's words.
+ */
+export type AskPart = string | { readonly own: string };
+
+/** The words that differ between hosts. Left out, they are a web page's. */
+export interface AskWords {
+  /** Where `storage` keeps the records: "on this site". */
+  storedAt?: string;
+  /** Where `accel` runs what the app generates: "in your browser". */
+  runsIn?: string;
+}
+
+export interface PermissionAsk {
+  /** The whole question when one thing is asked, and what the list answers to when several are. */
+  question: AskPart[];
+  /** One line for each thing asked, when there are several. Empty when the question says it. */
+  items: AskPart[][];
+}
+
+/** How long a bar is on screen before Allow can be pressed: a press already on its way to the app is not a yes. */
+export const ASK_GUARD_MS = 400;
+
+
+/** The most of an app's name a question shows. */
+const SHOWN_APP_NAME = 40;
+
+/** Marks no name needs and some abuse: unseen ones, ones that turn the text after them around, line breaks. */
+const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\u115f\u1160\u2800\u3164\uffa0]/gu;
+
+/** An app's name as the question shows it: one line, nothing unseen in it, and short. */
+export function askedAppName(name: unknown): string {
+  const text = (typeof name === 'string' ? name : '')
+    .replace(UNSEEN, ' ')
+    .replace(/(\p{M}{2})\p{M}+/gu, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const letters = Array.from(text);
+  if (letters.length === 0) return 'this app';
+  return letters.length > SHOWN_APP_NAME ? `${letters.slice(0, SHOWN_APP_NAME - 1).join('').trimEnd()}…` : text;
+}
+
+function listed(items: readonly AskPart[]): AskPart[] {
+  return items.flatMap((item, i): AskPart[] => (i === 0 ? [item] : [i === items.length - 1 ? ' and ' : ', ', item]));
+}
+
+/**
+ * The sites `net` reaches, every one of them: a list cut short is where the
+ * one that matters would be. An entry that is no address is counted, not
+ * shown: it is the app's text, and could read as the host's.
+ */
+function reach(net: unknown): AskPart[] {
+  const { any, sites, unread } = netReach(net);
+  if (any) return ['connect to any site on the internet'];
+  return ['connect to ', ...listed([...sites.map((own) => ({ own })), ...(unread > 0 ? [unreadSites(unread)] : [])])];
+}
+
+/** Who else sees the records `storage` keeps: the widest of the policies declared, since one yes covers them all. */
+function storageEffect(declared: unknown, at: string): string {
+  const policies = inspectDeclaration(declared).storagePolicies;
+  // A collection the declaration does not name takes the default, and the
+  // app may use one whenever it likes: `*`, or shared, counts with the rest.
+  const all = new Set<StoragePolicy>([...Object.values(policies), storagePolicyFor(policies, '*')]);
+  if (all.has('public')) return `save records ${at} that everyone using it can see and change`;
+  if (all.has('append-only') || all.has('owner-write')) return `save records ${at} that everyone using it can see`;
+  if (all.has('private')) return `save records ${at} that other people using it cannot see`;
+  return `save records ${at} that only its publisher can see`;
+}
+
+/** What an app may do once `capability` is allowed, as the words after "Let the app". */
+export function askEffect(capability: string, declared: unknown, words: AskWords = {}): AskPart[] {
+  // Not known to this build, it is said to be so. Naming it badly beats not naming it.
+  if (!isCapability(capability)) return ['use something this version of SoftN cannot describe: ', { own: askedAppName(capability) }];
+  const permissions = (declared as { permissions?: Record<string, unknown> } | null | undefined)?.permissions;
+  switch (capability) {
+    case 'net': return reach(permissions?.net);
+    case 'camera': return ['take pictures and video with your camera'];
+    case 'mic': return ['record with your microphone'];
+    case 'files': return ['open files you choose and save files it makes'];
+    case 'qr': return ['scan QR codes with your camera'];
+    case 'ai': return ['download AI models and run them on this device'];
+    case 'gpu': return ['use your graphics card for calculations'];
+    case 'sync': return ['share its records with other devices, yours and other people’s'];
+    case 'storage': return [storageEffect(declared, words.storedAt ?? 'on this site')];
+    case 'accel': return [`run code it generates directly ${words.runsIn ?? 'in your browser'}, to go faster`];
+    case 'bluetooth': return ['find and connect to Bluetooth devices near you'];
+    case 'location': return ['see where you are'];
+    case 'haptics': return ['make this device vibrate'];
+    case 'notifications': return ['show notifications on this device'];
+    case 'sqlite-workspace': return ['make temporary databases for its own work'];
+    case 'app-preview': return ['run apps it makes, each in a sandbox of its own'];
+    case 'app-deploy': return ['publish apps it makes, asking you each time'];
+  }
+}
+
+/** The question a bar asks for `requested`, from the declaration they come from. */
+export function permissionAsk(appName: unknown, requested: readonly string[], declared: unknown, words: AskWords = {}): PermissionAsk {
+  const app: AskPart = { own: askedAppName(appName) };
+  if (requested.length === 1) return { question: ['Let ', app, ' ', ...askEffect(requested[0], declared, words), '?'], items: [] };
+  return {
+    question: ['Let ', app, ` do these ${requested.length} things?`],
+    items: requested.map((capability) => {
+      const [first, ...rest] = askEffect(capability, declared, words);
+      return typeof first === 'string' ? [first.charAt(0).toUpperCase() + first.slice(1), ...rest] : [first, ...rest];
+    }),
+  };
+}
+
+/** A question, or a line of one, as plain text. */
+export function askText(parts: readonly AskPart[]): string {
+  return parts.map((part) => (typeof part === 'string' ? part : part.own)).join('');
 }

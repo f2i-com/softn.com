@@ -74,7 +74,7 @@ export function requirePermission(config: PermissionConfig | null, capability: s
     // user cannot act on.
     throw new ConsentPendingError(
       `${capability} access not permitted yet: this app has asked for it and you have not allowed it. ` +
-        `Choose Allow in the permission bar at the top of the app to grant it.`,
+        `Choose Allow in the permission bar to grant it.`,
       capability,
       Array.isArray(config.consentAsking) && config.consentAsking.includes(capability)
     );

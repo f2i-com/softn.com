@@ -131,6 +131,8 @@ describe('pointer lock', () => {
     const own = await open('', GAME, worker, files);
     await play(own);
     expect(own.out()).toBe('NotAllowedError');
+    // The question takes no answer in its first moments: a press meant for the game is none.
+    await settle(450);
     press('Not now');
     await play(own);
     expect(own.out()).toBe('NotAllowedError held');

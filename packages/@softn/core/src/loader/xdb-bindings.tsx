@@ -433,7 +433,7 @@ export function createXDBHelpers(
       if (permissionConfig?.consentPending === true) {
         throw new Error(
           'Sync not permitted yet: this app has asked to use your other devices and you ' +
-            'have not allowed it. Choose Allow in the permission bar at the top of the app.'
+            'have not allowed it. Choose Allow in the permission bar.'
         );
       }
       if (permissionConfig?.permissions?.sync?.enabled !== true) {
@@ -461,7 +461,7 @@ export function createXDBHelpers(
           if (reason === 'pending') {
             throw new Error(
               'Sync not permitted yet: this app has asked to use your other devices and you ' +
-                'have not allowed it. Choose Allow in the permission bar at the top of the app.'
+                'have not allowed it. Choose Allow in the permission bar.'
             );
           }
           throw new Error(

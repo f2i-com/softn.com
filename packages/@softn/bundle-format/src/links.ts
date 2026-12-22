@@ -9,6 +9,17 @@
  * directory name and nothing more; the server decides whether it may be one.
  */
 
+/**
+ * The two smaller copies the directory keeps of a picture, and the picture
+ * itself, which is up to 1280 wide. Only for the directory's own pictures: any
+ * other address is a file nobody made smaller copies of.
+ */
+export function thumbSrcSet(url: string): string | undefined {
+  if (!/^\/api\/apps\/[^/?#]+\/thumbnail(?:\?[^#]*)?$/.test(url)) return undefined;
+  const sized = (width: number) => `${url}${url.includes('?') ? '&' : '?'}w=${width} ${width}w`;
+  return `${sized(320)}, ${sized(640)}, ${url} 1280w`;
+}
+
 export type IdeaKind = 'app' | 'game';
 export interface Idea {
   text: string;

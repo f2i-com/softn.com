@@ -3,84 +3,104 @@
  * Non-blocking: the app renders and stays interactive below the bar while the visitor decides.
  */
 
-import { describeCapability, type Capability } from '@softn/bundle-format/capabilities';
+import { ASK_GUARD_MS, permissionAsk, type AskPart, type Capability } from '@softn/bundle-format/capabilities';
+
+/**
+ * The bars' look. Inline and literal: a bar is host chrome in a shadow root of its own, and
+ * nothing of the app's or the page's may colour it. The colours are the brand's dark ones
+ * (packages/@softn/brand/src/tokens.css), as the runtime's permission bar has them.
+ */
+const BAR_STYLE = [
+  'display:flex',
+  'align-items:center',
+  'justify-content:space-between',
+  'flex-wrap:wrap',
+  'gap:0.5rem 0.75rem',
+  'padding:0.5rem 0.875rem',
+  'background:#161a20',
+  'color:#f2f0ec',
+  'border-bottom:1px solid #333b47',
+  'font-size:0.8125rem',
+  'line-height:1.4',
+  'font-family:"IBM Plex Sans",system-ui,-apple-system,sans-serif',
+].join(';');
+
+/** One look for every answer: neither yes nor no is drawn as the one to press. */
+const BUTTON_STYLE =
+  'box-sizing:border-box;min-width:4.5rem;padding:0 0.75rem;border-radius:8px;border:1px solid #333b47;background:#1d222a;color:#f2f0ec;font:inherit;font-weight:600;white-space:nowrap;cursor:pointer';
+
+function barButton(label: string): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  // A finger needs 44 pixels.
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  button.style.cssText = `${BUTTON_STYLE};height:${coarse ? 44 : 32}px`;
+  return button;
+}
+
+function actionsOf(...buttons: HTMLElement[]): HTMLElement {
+  const actions = document.createElement('div');
+  actions.style.cssText = 'display:flex;gap:0.5rem;align-items:center;margin-left:auto;flex:none';
+  actions.append(...buttons);
+  return actions;
+}
+
+/** The question's words as nodes: the host's as text, the app's each in an element of its own. */
+function wordsOf(parts: readonly AskPart[]): Array<string | HTMLElement> {
+  return parts.map((part) => (typeof part === 'string' ? part : ownWord(part.own, true)));
+}
 
 export function renderConsentBar(
   requested: readonly Capability[],
   appName: string,
   onDecision: (granted: boolean) => void,
-  /** The hosts the app's network grant names; none listed means any site, and the bar says so. */
-  netHosts: readonly string[] = []
+  /** The app's `permission.json`: which sites it may reach and who sees the records it saves are read from it. */
+  declared: { permissions?: object }
 ): HTMLElement {
   const bar = document.createElement('div');
   bar.setAttribute('data-softn-consent-bar', '');
-  bar.style.cssText = [
-    'display:flex',
-    'align-items:center',
-    'justify-content:space-between',
-    'flex-wrap:wrap',
-    'gap:0.75rem',
-    'padding:0.55rem 0.9rem',
-    'background:#0f172a',
-    'color:#f8fafc',
-    'border-bottom:1px solid #334155',
-    'font-size:0.8125rem',
-    'font-family:system-ui,-apple-system,sans-serif',
-    'z-index:2147483647',
-  ].join(';');
+  bar.setAttribute('role', 'region');
+  bar.setAttribute('aria-label', 'Permission request');
+  bar.style.cssText = `${BAR_STYLE};z-index:2147483647`;
 
-  // Normalize hosts identically to `sanitize.ts:isExternalUrlAllowed` so a rule that
-  // actually grants network access (e.g. `*`, `*.example.com`, `API.EXAMPLE.COM.`, `[::1]`)
-  // is never misrepresented as `'no site'` in the consent prompt.
-  const normalizedHosts = netHosts
-    .map((host) => host.trim().toLowerCase().replace(/\.+$/, ''))
-    .filter((host) => host.length > 0);
-  const grantsAnySite = netHosts.length === 0 || normalizedHosts.includes('*');
-  const named = normalizedHosts.filter((host) => host !== '*' && HOST_NAME.test(host));
-  const unrecognizedCount = normalizedHosts.length - named.length - (grantsAnySite ? normalizedHosts.filter((h) => h === '*').length : 0);
-  const reach = grantsAnySite
-    ? 'any site'
-    : named.length === 0
-      ? unrecognizedCount > 0
-        ? `${unrecognizedCount} custom host rule${unrecognizedCount === 1 ? '' : 's'}`
-        : 'no site'
-      : named.slice(0, 6).join(', ') +
-        (named.length > 6 ? `, and ${named.length - 6} more` : '') +
-        (unrecognizedCount > 0 ? ` (+${unrecognizedCount} other rule${unrecognizedCount === 1 ? '' : 's'})` : '');
-  const labels = requested.map((c) => (c === 'net' ? `${describeCapability(c).label} (${reach})` : describeCapability(c).label)).join(', ');
-  const msg = document.createElement('span');
-  msg.append(ownWord(appName), ` requests access to: ${labels}`);
+  // A page that shows an app keeps its records on whatever server the page names, not always its own.
+  const ask = permissionAsk(appName, requested, declared, { storedAt: 'online' });
+  const words = document.createElement('div');
+  // What is asked is never cut: more of it than fits is scrolled to, and the buttons stay in sight.
+  words.style.cssText = `flex:1 1 ${ask.items.length > 0 ? 18 : 11}rem;min-width:0;max-height:40vh;overflow:auto;overflow-wrap:anywhere`;
+  const question = document.createElement('span');
+  question.append(...wordsOf(ask.question));
+  words.append(question);
+  if (ask.items.length > 0) {
+    const list = document.createElement('ul');
+    list.style.cssText = 'display:flex;flex-wrap:wrap;gap:0 1.5rem;margin:0.125rem 0 0;padding:0 0 0 1rem';
+    for (const item of ask.items) {
+      const line = document.createElement('li');
+      line.append(...wordsOf(item));
+      list.append(line);
+    }
+    words.append(list);
+  }
 
-  const actions = document.createElement('div');
-  actions.style.cssText = 'display:flex;gap:0.5rem;align-items:center';
-
-  const allowBtn = document.createElement('button');
-  allowBtn.type = 'button';
-  allowBtn.textContent = 'Allow';
-  allowBtn.style.cssText =
-    'padding:0.28rem 0.7rem;border-radius:6px;border:none;background:#2563eb;color:#fff;font-size:0.78rem;font-weight:600;cursor:pointer';
-  allowBtn.addEventListener('click', () => {
+  const denyBtn = barButton('Not now');
+  const allowBtn = barButton('Allow');
+  const answer = (granted: boolean) => () => {
     bar.remove();
-    onDecision(true);
-  });
+    onDecision(granted);
+  };
+  denyBtn.addEventListener('click', answer(false));
+  allowBtn.addEventListener('click', answer(true));
+  // The bar comes up where the app is, or was. A press on its way to the app is no answer,
+  // and here neither answer can be taken back.
+  for (const button of [denyBtn, allowBtn]) button.disabled = true;
+  setTimeout(() => {
+    for (const button of [denyBtn, allowBtn]) button.disabled = false;
+  }, ASK_GUARD_MS);
 
-  const denyBtn = document.createElement('button');
-  denyBtn.type = 'button';
-  denyBtn.textContent = 'Not now';
-  denyBtn.style.cssText =
-    'padding:0.28rem 0.7rem;border-radius:6px;border:1px solid #475569;background:transparent;color:#cbd5e1;font-size:0.78rem;cursor:pointer';
-  denyBtn.addEventListener('click', () => {
-    bar.remove();
-    onDecision(false);
-  });
-
-  actions.append(allowBtn, denyBtn);
-  bar.append(msg, actions);
+  bar.append(words, actionsOf(denyBtn, allowBtn));
   return bar;
 }
-
-/** A site's name as an address has it (exact host, `*.domain` wildcard, or bracketed IPv6 literal). */
-const HOST_NAME = /^(?:(?:\*\.)?[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?|\[[0-9a-f:.]{2,45}\])$/i;
 
 /**
  * A word of the app's own (its name, a file's name) among the bar's words: kept to itself,
@@ -89,7 +109,7 @@ const HOST_NAME = /^(?:(?:\*\.)?[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?|\[[0-9a-f
 function ownWord(text: string, strong = false): HTMLElement {
   const word = document.createElement('bdi');
   word.textContent = text;
-  if (strong) word.style.cssText = 'font-weight:600';
+  word.style.cssText = strong ? 'font-weight:600' : '';
   return word;
 }
 
@@ -106,9 +126,6 @@ export function shownFileName(name: string): string {
   if (letters.length <= SHOWN_NAME_LENGTH) return name;
   return `${letters.slice(0, SHOWN_NAME_LENGTH - 25).join('')}…${letters.slice(-24).join('')}`;
 }
-
-/** How long the bar is up before its Save button answers: a click already on its way to the app is not a yes. */
-const SAVE_GUARD_MS = 400;
 
 /** A size as a person reads one. */
 function sizeLabel(bytes: number): string {
@@ -130,19 +147,7 @@ export function renderSaveBar(appName: string, fileName: string, bytes: number, 
   bar.setAttribute('data-softn-save-bar', '');
   bar.setAttribute('role', 'alertdialog');
   bar.setAttribute('aria-label', 'Save a file');
-  bar.style.cssText = [
-    'display:flex',
-    'align-items:center',
-    'justify-content:space-between',
-    'flex-wrap:wrap',
-    'gap:0.75rem',
-    'padding:0.55rem 0.9rem',
-    'background:#0f172a',
-    'color:#f8fafc',
-    'border-bottom:1px solid #334155',
-    'font-size:0.8125rem',
-    'font-family:system-ui,-apple-system,sans-serif',
-  ].join(';');
+  bar.style.cssText = BAR_STYLE;
 
   const msg = document.createElement('span');
   msg.style.cssText = 'overflow-wrap:anywhere;min-width:0';
@@ -150,33 +155,24 @@ export function renderSaveBar(appName: string, fileName: string, bytes: number, 
   // text, the file's between marks so it reads as one.
   msg.append(ownWord(appName), ' wants to save a file to this device: “', ownWord(shownFileName(fileName), true), `” (${sizeLabel(bytes)})`);
 
-  const actions = document.createElement('div');
-  actions.style.cssText = 'display:flex;gap:0.5rem;align-items:center';
   // The bar appears where the app was a moment ago. A click that was on its way to the app
   // lands on the bar: it may say no, and may not say yes.
   const shownAt = performance.now();
   const answer = (save: boolean) => () => {
-    if (save && performance.now() - shownAt < SAVE_GUARD_MS) return;
+    if (save && performance.now() - shownAt < ASK_GUARD_MS) return;
     bar.remove();
     onDecision(save);
   };
 
-  const saveBtn = document.createElement('button');
-  saveBtn.type = 'button';
-  saveBtn.textContent = 'Save';
+  const saveBtn = barButton('Save');
   saveBtn.setAttribute('data-softn-save-allow', '');
-  saveBtn.style.cssText = 'padding:0.28rem 0.7rem;border-radius:6px;border:none;background:#2563eb;color:#fff;font-size:0.78rem;font-weight:600;cursor:pointer';
   saveBtn.addEventListener('click', answer(true));
 
-  const denyBtn = document.createElement('button');
-  denyBtn.type = 'button';
-  denyBtn.textContent = 'Not now';
+  const denyBtn = barButton('Not now');
   denyBtn.setAttribute('data-softn-save-deny', '');
-  denyBtn.style.cssText = 'padding:0.28rem 0.7rem;border-radius:6px;border:1px solid #475569;background:transparent;color:#cbd5e1;font-size:0.78rem;cursor:pointer';
   denyBtn.addEventListener('click', answer(false));
 
-  actions.append(saveBtn, denyBtn);
-  bar.append(msg, actions);
+  bar.append(msg, actionsOf(denyBtn, saveBtn));
   return bar;
 }
 

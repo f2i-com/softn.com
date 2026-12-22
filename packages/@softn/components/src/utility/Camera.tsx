@@ -136,7 +136,7 @@ export function Camera({
   const audioAllowed = !wantsAudio || micAllowed;
   const permitted = active && appShown && pageVisible && cameraAllowed && audioAllowed;
   const refusal = consentPending
-    ? 'The camera stays off until you choose Allow in the permission bar at the top of this app.'
+    ? 'The camera stays off until you choose Allow in the permission bar.'
     : !cameraAllowed
       ? 'This app has not declared camera access. Its permission.json needs { "camera": { "enabled": true } }.'
       : !audioAllowed

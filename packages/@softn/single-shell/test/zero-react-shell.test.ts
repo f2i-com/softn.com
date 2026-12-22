@@ -204,13 +204,18 @@ describe('zero-React single-shell (assembleContainer, loadPageContainerApplicati
     expect(shellCss).not.toContain('--surface');
     expect(root.querySelector('.softn-frame-home')).not.toBeNull();
 
-    // PermissionBar has consent attributes & "What this means" with allowed_hosts
+    // The question names what each thing asked for does, and every site
     const permBar = root.querySelector('[data-softn-consent]') as HTMLElement;
     expect(permBar).not.toBeNull();
     expect(permBar.classList.contains('softn-consent-bar')).toBe(true);
     expect(permBar.querySelector('.softn-consent-allow')).not.toBeNull();
-    expect(permBar.textContent).toContain('What this means');
-    expect(permBar.textContent).toContain('api.example.com');
+    expect(permBar.textContent).toContain('Let Demo App do these 2 things?');
+    expect([...permBar.querySelectorAll('li')].map((line) => line.textContent)).toEqual([
+      'Connect to api.example.com',
+      'Save records on localhost that everyone using it can see and change',
+    ]);
+    // The frame bar, where no app can draw, says that the host is asking
+    expect(frameBar.querySelector('.softn-frame-permission')?.getAttribute('aria-label')).toBe('Permission request');
 
     // Light app ground is painted immediately without dark flash & .softn-app class exists
     const content = root.querySelector('.application-content') as HTMLElement;
@@ -331,6 +336,13 @@ describe('zero-React single-shell (assembleContainer, loadPageContainerApplicati
     expect(moreBtn.getAttribute('aria-expanded')).toBe('true');
     expect(morePopup.hidden).toBe(false);
 
+    // Both editors are given the release that runs, and the app it is a copy of
+    const ways = () => [...document.querySelectorAll<HTMLAnchorElement>('.softn-frame-menu a')].filter((link) => link.textContent?.startsWith('Change it'));
+    expect(ways().map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['Change it with AI', '/studio/?open=%2Fapi%2Fapps%2Fmenu-test%2Fbundle.softn&remix=menu-test'],
+      ['Change it by hand', '/builder/?open=%2Fapi%2Fapps%2Fmenu-test%2Fbundle.softn&remix=menu-test'],
+    ]);
+
     // Escape closes menu and returns focus to the button
     morePopup.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(morePopup.hidden).toBe(true);
@@ -363,6 +375,9 @@ describe('zero-React single-shell (assembleContainer, loadPageContainerApplicati
     peekBtn.click();
     expect(root.querySelector('[data-softn-consent]')?.textContent).toContain('Review permissions');
     expect(root.querySelector('.softn-consent-allow')).toBeNull();
+    // With the frame bar there, the way back is in it, and no strip takes a row from the app
+    expect(root.querySelector('.softn-frame-bar [data-softn-consent]')).not.toBeNull();
+    expect(root.querySelector('.softn-consent-chip-strip')).toBeNull();
     dispose();
 
     // 2. Unframed app sets data-theme on <html> and restores original value on dispose()
@@ -380,6 +395,71 @@ describe('zero-React single-shell (assembleContainer, loadPageContainerApplicati
     dispose2();
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     document.documentElement.removeAttribute('data-theme');
+  });
+
+  it('offers no editor a copy that would not work: part of the app stays on its server, or it is a compiled program', () => {
+    const offered = (bundle: string, manifest: object) => {
+      const root = document.createElement('div');
+      document.body.appendChild(root);
+      const dispose = mountApplication(root, {
+        config: { id: 'desk', title: 'Desk', theme: 'dark', loadingText: 'Loading…', permissionMode: 'prompt', bundle, directory: { runs: '/api/apps/desk/runs' } },
+        declared: { permissions: {} },
+        grantKey: 'single-grant:desk',
+        appId: 'single:desk',
+        textFiles: new Map([['index.html', '<!doctype html><p>Hi</p>'], ['manifest.json', JSON.stringify(manifest)]]),
+        execution: 'worker',
+        source: '',
+        preIncludedLogicPaths: [],
+        assets: Object.assign(() => '', { pathOf: () => undefined, dispose: () => {} }),
+      });
+      const labels = [...root.querySelectorAll('.softn-frame-menu [role="menuitem"]')].map((item) => item.textContent).filter((label) => label?.startsWith('Change it'));
+      dispose();
+      root.remove();
+      return labels;
+    };
+    expect(offered('/api/apps/desk/bundle.softn?v=2', {})).toEqual(['Change it with AI', 'Change it by hand']);
+    expect(offered('/api/apps/desk/bundle.softn?v=2&client=1', {})).toEqual([]);
+    expect(offered('/api/apps/desk/bundle.softn?v=2', { applicationRuntime: { name: 'zipp-flash' } })).toEqual(['Change it with AI']);
+  });
+
+  it('asks on a page with no frame bar too: no yes from a press meant for the app, and a strip back after Not now', () => {
+    vi.useFakeTimers();
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const app: RunnableApplication = {
+      config: { id: 'plain-ask', title: 'Service Desk', theme: 'dark', loadingText: 'Loading…', permissionMode: 'prompt' },
+      declared: { permissions: { files: { enabled: true } } },
+      grantKey: 'single-grant:plain-ask',
+      appId: 'single:plain-ask',
+      textFiles: new Map([['index.html', '<!doctype html><html><body>Hi</body></html>']]),
+      execution: 'worker',
+      themeMode: 'dark',
+      source: '',
+      preIncludedLogicPaths: [],
+      assets: Object.assign(() => '', { pathOf: () => undefined, dispose: () => {} }),
+    };
+    const dispose = mountApplication(root, app);
+    try {
+      const press = (label: string) =>
+        [...root.querySelectorAll('button')].find((b) => b.textContent === label)!.click();
+      expect(root.querySelector('.softn-consent-bar')?.textContent).toContain('Let Service Desk open files you choose and save files it makes?');
+      press('Allow');
+      expect(root.querySelector('.softn-consent-bar')).not.toBeNull();
+      expect(localStorage.getItem('single-grant:plain-ask')).toBeNull();
+      press('Not now');
+      expect(root.querySelector('.softn-consent-chip-strip')?.textContent).toContain('Running with permissions off.');
+      press('Review permissions');
+      expect(document.activeElement?.textContent).toBe('Not now');
+      vi.advanceTimersByTime(400);
+      press('Allow');
+      expect(root.querySelector('.softn-consent-bar, .softn-consent-chip-strip')).toBeNull();
+      expect(localStorage.getItem('single-grant:plain-ask')).not.toBeNull();
+    } finally {
+      dispose();
+      root.remove();
+      localStorage.removeItem('single-grant:plain-ask');
+      vi.useRealTimers();
+    }
   });
 
   it('loadPageContainerApplication loads multi-page sub-routes when manifest.json specifies main: "index.html"', async () => {

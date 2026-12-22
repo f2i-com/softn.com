@@ -42,7 +42,7 @@ export const HANDOFF_TTL_MS = 10 * 60 * 1000;
 /** The query parameter carrying the hand-off id. */
 export const HANDOFF_PARAM = 'handoff';
 
-export type HandoffDestination = 'publish' | 'runtime' | 'studio' | 'builder';
+export type HandoffDestination = 'publish' | 'runtime' | 'studio' | 'builder' | 'game';
 export type HandoffSource = 'builder' | 'studio' | 'runtime' | 'site' | 'game';
 
 export interface BundleHandoff {
@@ -121,7 +121,7 @@ function committed(tx: IDBTransaction): Promise<void> {
 }
 
 function isDestination(value: unknown): value is HandoffDestination {
-  return value === 'publish' || value === 'runtime' || value === 'studio' || value === 'builder';
+  return value === 'publish' || value === 'runtime' || value === 'studio' || value === 'builder' || value === 'game';
 }
 
 function isSource(value: unknown): value is HandoffSource {
@@ -291,49 +291,14 @@ export function handoffIdFrom(search: string, to: HandoffDestination): { opened:
   return { opened: true, id: id && /^[A-Za-z0-9-]{16,64}$/.test(id) ? id : null };
 }
 
-/**
- * Whether a receiver at `target` shares this page's origin — the only case
- * in which it can see what this page stages. Relative targets always do.
- */
-export function sameOriginTarget(target: string, origin: string = typeof location !== 'undefined' ? location.origin : ''): boolean {
-  try {
-    const base = origin || 'http://localhost';
-    const parsedBase = new URL(base);
-    if ((parsedBase.protocol !== 'http:' && parsedBase.protocol !== 'https:') || parsedBase.origin === 'null') {
-      return false;
-    }
-    const parsedTarget = new URL(target, parsedBase.origin);
-    if (parsedTarget.protocol !== 'http:' && parsedTarget.protocol !== 'https:') {
-      return false;
-    }
-    return parsedTarget.origin === parsedBase.origin;
-  } catch {
-    return false;
-  }
-}
+export { sameOriginTarget } from './url';
 
-/** What to tell the person at the receiving page. */
+/** What to tell the person at the receiving page. Any page may have made the copy, so none is named. */
 export function describeHandoffFailure(reason: HandoffFailure, to: HandoffDestination): string {
-  if (to === 'studio' || to === 'builder') {
-    const why = reason === 'expired' ? 'This game link expired after ten minutes.'
-      : reason === 'storage' ? 'This browser could not read the game from local storage.'
-      : reason === 'wrong-destination' ? 'This game link belongs to another app.'
-      : reason === 'corrupt' ? 'The game copy failed its integrity check.'
-      : 'This game link has already been used or is unavailable.';
-    return why + ' Open the game from Game Studio again or import its .softn file.';
-  }
-  const page = to === 'publish' ? 'the publish page' : 'the runtime';
-  switch (reason) {
-    case 'no-id':
-    case 'unknown':
-      return `Nothing was handed to ${page}: the hand-off was already taken, or was never staged here. Open it from Builder or Agent again, or choose the bundle file.`;
-    case 'expired':
-      return `The hand-off to ${page} was staged more than ten minutes ago and has been discarded. Open it from Builder or Agent again, or choose the bundle file.`;
-    case 'wrong-destination':
-      return `That hand-off was made for another page, and has been left for it. Open it from Builder or Agent again for ${page}, or choose the bundle file.`;
-    case 'corrupt':
-      return `The handed-over bundle did not match what was staged and has been refused. Open it from Builder or Agent again, or choose the bundle file.`;
-    case 'storage':
-      return `This browser could not read the hand-off from its storage. Export the bundle and choose the file instead.`;
-  }
+  const why = reason === 'expired' ? 'This copy was made more than ten minutes ago and is gone.'
+    : reason === 'storage' ? 'This browser could not read the copy from its storage.'
+    : reason === 'wrong-destination' ? 'This copy was made for another page.'
+    : reason === 'corrupt' ? 'This copy was damaged on its way here and is not opened.'
+    : 'This copy was opened already, or was not made in this browser.';
+  return `${why} Open it again from the page you came from, or ${to === 'studio' || to === 'builder' || to === 'game' ? 'open its .softn file here' : 'choose the file here'}.`;
 }

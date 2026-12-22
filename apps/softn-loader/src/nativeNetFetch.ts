@@ -28,7 +28,7 @@ function refuseUngranted(config: PermissionConfig): Error | null {
   if (config.consentPending) {
     return new Error(
       'net access not permitted yet: this app has asked for it and you have not allowed it. ' +
-        'Choose Allow in the permission bar at the top of the app to grant it.'
+        'Choose Allow in the permission bar to grant it.'
     );
   }
   if (config.permissions?.net?.enabled !== true) {

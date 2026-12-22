@@ -86,9 +86,15 @@ html.softn-play-framed body {
 .loading button:focus-visible {
   outline-color: currentColor;
 }
-/* The permission bar is the shared one from @softn/runtime-shell, which
-   carries its own styles; it sits in .application-chrome and is measured
-   with it. */
+/* The permission bar has the runtime's styles (runtime-shell's
+   CONSENT_BAR_STYLES, which mountSingleApp.ts adds); it sits in
+   .application-chrome and is measured with it. Its words line up with this
+   frame bar's, not the runtime's. */
+@media (min-width: 561px) {
+  .application-chrome :is(.softn-consent-bar, .softn-consent-chip-strip) {
+    padding-inline: 16px 10px;
+  }
+}
 /* The shell's own buttons only. A bare `button` reached the app's as well:
    a <button> in a page was drawn dark here and as the browser draws it in
    every other host, and a component's button with no padding of its own took
@@ -202,6 +208,9 @@ button:where(.chrome-peek):focus-visible {
 .softn-frame-menu-btn:hover {
   border-color: var(--line-strong, #333b47);
 }
+.softn-frame-permission {
+  gap: 6px;
+}
 .softn-frame-menu-wrap {
   position: relative;
 }
@@ -251,6 +260,7 @@ button:where(.chrome-peek):focus-visible {
 @media (max-width: 560px) {
   .softn-frame-home-label,
   .softn-frame-sep,
+  .softn-frame-permission-label,
   .softn-frame-desktop-only {
     display: none;
   }
@@ -355,6 +365,7 @@ html.softn-layout-page #root,
   contain: paint;
   isolation: isolate;
 }
+
 .single-app.layout-page .application-content > div,
 .single-app.layout-page .application-content > [data-softn-app] > div {
   height: auto !important;
