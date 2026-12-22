@@ -58,7 +58,7 @@ crossbeam-channel = "0.5"
 subtle = "2"
 r2d2 = "0.8"
 r2d2_sqlite = "0.36"
-rusqlite = { version = "0.41", features = ["bundled", "hooks", "limits"] }
+rusqlite = { version = "0.41", features = ["backup", "bundled", "hooks", "limits"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 sha2 = "0.10.9"
 hmac = "0.12"

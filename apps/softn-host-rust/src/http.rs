@@ -1408,7 +1408,7 @@ async fn serve_container_request(
     let method_str = method.as_str().to_owned();
     let req_path = uri.path().to_owned();
     let query = uri.query().unwrap_or("").to_owned();
-    let https = request_scheme(&headers, peer_is_proxy) == "https";
+    let https = request_scheme(&headers, peer_is_proxy) == Some("https");
     let host_hdr = if peer_is_proxy {
         rightmost_forwarded_header(&headers, "x-forwarded-host")
     } else {
@@ -2224,21 +2224,21 @@ async fn guard_host(
     }
 }
 
-fn request_scheme(headers: &axum::http::HeaderMap, behind_trusted_proxy: bool) -> &'static str {
+/// The scheme of the address a visitor used, where a trusted proxy says it. None where nobody
+/// does: this host speaks plain HTTP, but a proxy in front of it may end TLS and forward `Host`
+/// alone, so a page's own `https://` origin must not be refused for the scheme.
+fn request_scheme(headers: &axum::http::HeaderMap, behind_trusted_proxy: bool) -> Option<&'static str> {
     if behind_trusted_proxy {
         if let Some(last) = rightmost_forwarded_header(headers, "x-forwarded-proto") {
-            if last.eq_ignore_ascii_case("http") {
-                return "http";
-            }
-            return "https";
+            return Some(if last.eq_ignore_ascii_case("http") { "http" } else { "https" });
         }
         // Behind a trusted proxy forwarding a public hostname via X-Forwarded-Host without
         // X-Forwarded-Proto, require HTTPS so a plain HTTP origin cannot downgrade TLS.
         if headers.contains_key("x-forwarded-host") {
-            return "https";
+            return Some("https");
         }
     }
-    "http"
+    None
 }
 
 /// Refuse a request from a page the policy does not allow, before any
@@ -2247,7 +2247,7 @@ fn check_origin(policy: &RequestPolicy, headers: &axum::http::HeaderMap, behind_
     let origin = headers.get(axum::http::header::ORIGIN)?;
     let expected_scheme = request_scheme(headers, behind_trusted_proxy);
     let allowed = origin.to_str().is_ok_and(|origin| {
-        policy.origin_allowed_for_scheme(origin, &request_hosts(headers, None, behind_trusted_proxy), Some(expected_scheme))
+        policy.origin_allowed_for_scheme(origin, &request_hosts(headers, None, behind_trusted_proxy), expected_scheme)
     });
     (!allowed).then(|| json_error(StatusCode::FORBIDDEN, "Origin not allowed.", "origin_not_allowed"))
 }
@@ -2273,7 +2273,7 @@ fn authorize_sync_upgrade(
     };
     if let Some(origin) = origin {
         let expected_scheme = request_scheme(headers, behind_trusted_proxy);
-        if !policy.origin_allowed_for_scheme(origin, &request_hosts(headers, None, behind_trusted_proxy), Some(expected_scheme)) {
+        if !policy.origin_allowed_for_scheme(origin, &request_hosts(headers, None, behind_trusted_proxy), expected_scheme) {
             return Err((StatusCode::FORBIDDEN, "Origin not allowed"));
         }
     }
@@ -3588,8 +3588,39 @@ mod sync_upgrade_tests {
         h.append("x-forwarded-proto", "http".parse().unwrap());
         h.append("x-forwarded-proto", "https".parse().unwrap());
         assert_eq!(rightmost_forwarded_header(&h, "x-forwarded-host"), Some("app.example"));
-        assert_eq!(request_scheme(&h, true), "https");
+        assert_eq!(request_scheme(&h, true), Some("https"));
         assert_eq!(request_hosts(&h, None, true), vec!["app.example"]);
+    }
+
+    /// A proxy that ends TLS and forwards `Host` alone, which is what PRIVATE_BACKEND.md asks of
+    /// one: this host does not know the page's scheme, so the page's own `https://` origin is not
+    /// refused for it. Every call its script made with an `Origin` was a 403.
+    #[test]
+    fn a_page_behind_tls_calls_its_own_host_whatever_the_proxy_says_of_the_scheme() {
+        let manifest: crate::bundle::ServerManifest = serde_json::from_value(serde_json::json!({"name":"x","version":"1"})).unwrap();
+        let policy = RequestPolicy::from_manifest(&manifest, &test_options(false));
+        let refused = |origin: &str, trusted: bool, forwarded: &[(&'static str, &str)]| {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert("host", "app.example".parse().unwrap());
+            headers.insert("origin", origin.parse().unwrap());
+            for (name, value) in forwarded {
+                headers.insert(*name, value.parse().unwrap());
+            }
+            check_origin(&policy, &headers, trusted).is_some()
+        };
+        for trusted in [false, true] {
+            assert!(!refused("https://app.example", trusted, &[]), "trusted: {trusted}");
+            assert!(!refused("http://app.example", trusted, &[]), "trusted: {trusted}");
+            assert!(refused("https://other.example", trusted, &[]), "trusted: {trusted}");
+        }
+        // A trusted proxy that says what the scheme is, is believed.
+        let https = [("x-forwarded-proto", "https")];
+        assert!(!refused("https://app.example", true, &https));
+        assert!(refused("http://app.example", true, &https), "a plain page of the same name is another site");
+        assert!(refused("https://app.example", true, &[("x-forwarded-proto", "http")]));
+        assert!(refused("http://app.example", true, &[("x-forwarded-host", "app.example")]));
+        // From anyone else the header says nothing.
+        assert!(!refused("https://app.example", false, &[("x-forwarded-proto", "http")]));
     }
 
     #[test]

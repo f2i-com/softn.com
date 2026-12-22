@@ -1500,6 +1500,8 @@ struct SqlStorageConfig {
     db_dir: PathBuf,
     databases: Vec<ContainerDatabaseConfig>,
     db_fs_lock: Arc<Mutex<()>>,
+    /// The databases the bundle carries, by their paths in it (`bundled_databases`).
+    bundled: Arc<HashMap<String, Vec<u8>>>,
 }
 
 impl SqlStorageConfig {
@@ -1534,6 +1536,22 @@ impl SqlStorageConfig {
 
     fn resolve_db_path(&self, raw: &str) -> Result<Option<PathBuf>, String> {
         self.resolve_db_path_inner(raw, true)
+    }
+
+    fn bundled_databases(vfs: &HashMap<String, Vec<u8>>) -> Arc<HashMap<String, Vec<u8>>> {
+        let databases = vfs.iter().filter(|(_, bytes)| bytes.starts_with(b"SQLite format 3\0"));
+        Arc::new(databases.map(|(path, bytes)| (path.clone(), bytes.clone())).collect())
+    }
+
+    /// Whether a name the manifest does not declare is a database of its own: one the bundle
+    /// carries, or one the app made, a copy it took. An empty file is not one.
+    fn is_separate_database(&self, key: &str) -> bool {
+        self.bundled.contains_key(&normalize_vfs_key(key))
+            || self.database_file(key).is_ok_and(|path| {
+                path.exists()
+                    && Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+                        .is_ok_and(|conn| conn.busy_timeout(Duration::from_secs(3)).is_ok() && holds_app_tables(&conn))
+            })
     }
 
     fn resolve_exact_db_path(&self, raw: &str) -> Result<Option<PathBuf>, String> {
@@ -1585,15 +1603,20 @@ impl SqlStorageConfig {
                 break;
             }
         }
-        // Single-DB aliasing (matches XdbSqlManager in @softn/container)
-        if allow_single_alias && !matched_cfg && self.databases.len() == 1 {
+        // Any other name is the one declared database (a PHP app's `DB_NAME`), as in the browser's
+        // container, unless there is a database of that name.
+        if allow_single_alias && !matched_cfg && self.databases.len() == 1 && !self.is_separate_database(&key) {
             let cfg = &self.databases[0];
             let cfg_target = cfg.file.as_deref().unwrap_or(&cfg.name);
             let (cfg_key, _) = Self::normalize_db_key(cfg_target);
             chosen_key = cfg_key;
         }
 
-        // Flatten to safe filename under `<data_dir>/databases/`
+        self.database_file(&chosen_key).map(Some)
+    }
+
+    /// Where a database is kept: its name flattened to a safe one under `<data_dir>/databases/`.
+    fn database_file(&self, chosen_key: &str) -> Result<PathBuf, String> {
         if chosen_key.starts_with('.') || chosen_key.ends_with('.') || chosen_key.ends_with(|c: char| c.is_ascii_whitespace()) {
             return Err("Invalid database name".into());
         }
@@ -1652,10 +1675,28 @@ impl SqlStorageConfig {
         for suffix in ["-wal", "-shm", "-journal"] {
             reject_symlink(&PathBuf::from(format!("{}{suffix}", path.display())))?;
         }
-        Ok(Some(path))
+        Ok(path)
+    }
+
+    /// Unpacks a database the bundle carries where the app opens it, the first time it does.
+    fn unpack_bundled(&self, raw: &str, path: &Path) -> Result<(), String> {
+        let (key, _) = Self::normalize_db_key(raw);
+        let Some(bytes) = self.bundled.get(&normalize_vfs_key(&key)).filter(|_| !path.exists()) else {
+            return Ok(());
+        };
+        let unfinished = PathBuf::from(format!("{}.softn_new", path.display()));
+        fs::write(&unfinished, bytes)
+            .and_then(|()| fs::rename(&unfinished, path))
+            .map_err(|e| format!("Failed to unpack bundled DB {key}: {e}"))
     }
 
     fn open_configured_connection(path: Option<&Path>) -> Result<(Connection, Arc<AtomicBool>), String> {
+        Self::open_connection_with_ledger(path).map(|(conn, in_host_savepoint, _)| (conn, in_host_savepoint))
+    }
+
+    /// As `open_configured_connection`, with the flag that lets this host's own statements at the
+    /// ledger of declared migrations while it is set. Never set it around the app's SQL.
+    fn open_connection_with_ledger(path: Option<&Path>) -> Result<(Connection, Arc<AtomicBool>, Arc<AtomicBool>), String> {
         let mut conn = match path {
             Some(p) => Connection::open(p).map_err(|e| format!("Cannot open SQLite DB: {e}"))?,
             None => Connection::open_in_memory().map_err(|e| format!("Cannot open memory SQLite DB: {e}"))?,
@@ -1682,10 +1723,23 @@ impl SqlStorageConfig {
         let _ = conn.set_limit(Limit::SQLITE_LIMIT_LIKE_PATTERN_LENGTH, LIKE_PATTERN_LIMIT);
         let in_host_savepoint = Arc::new(AtomicBool::new(false));
         let in_sp = Arc::clone(&in_host_savepoint);
+        let at_ledger = Arc::new(AtomicBool::new(false));
+        let ledger = Arc::clone(&at_ledger);
         // Install SQLite semantic authorizer blocking host-filesystem ATTACH/DETACH,
         // extension loading, virtual tables, host-reserved `_*` objects, unsafe PRAGMAs,
         // and transaction/savepoint tampering while a host DDL savepoint guard is active.
         conn.authorizer(Some(move |ctx: AuthContext<'_>| {
+            // `accessor` names the trigger or view a read or write comes from: this host's own come from none.
+            if ledger.load(Ordering::Acquire) && ctx.accessor.is_none() && ctx.database_name == Some("main") {
+                if let AuthAction::Read { table_name, .. }
+                | AuthAction::Insert { table_name }
+                | AuthAction::CreateTable { table_name } = ctx.action
+                {
+                    if table_name == MIGRATION_LEDGER {
+                        return Authorization::Allow;
+                    }
+                }
+            }
             // Check `AlterTable` BEFORE `ctx.database_name`: SQLite passes the dropped column
             // name in `ctx.database_name` for `ALTER TABLE ... DROP COLUMN`.
             if let AuthAction::AlterTable { database_name, table_name } = ctx.action {
@@ -1803,7 +1857,23 @@ impl SqlStorageConfig {
             }
         }))
         .map_err(|e| format!("Cannot install SQLite authorizer: {e}"))?;
-        Ok((conn, in_host_savepoint))
+        Ok((conn, in_host_savepoint, at_ledger))
+    }
+
+    /// Seeds each declared database that is new, then upgrades each by its declared migrations.
+    fn prepare_databases(&self, vfs: &HashMap<String, Vec<u8>>) -> Result<(), String> {
+        let mut upgrades = Vec::new();
+        for cfg in &self.databases {
+            if let Some(path) = self.resolve_db_path(cfg.file.as_deref().unwrap_or(&cfg.name))? {
+                let existed_before = path.exists();
+                upgrades.push((cfg, path, existed_before));
+            }
+        }
+        self.preseed_all(vfs)?;
+        for (cfg, path, existed_before) in upgrades {
+            apply_declared_migrations(cfg, &path, vfs, existed_before)?;
+        }
+        Ok(())
     }
 
     fn preseed_all(&self, vfs: &HashMap<String, Vec<u8>>) -> Result<(), String> {
@@ -1975,6 +2045,202 @@ impl SqlStorageConfig {
         }
         Ok(())
     }
+}
+
+/// Where the migrations a database has had are written down. The browser's container keeps the same
+/// table, so a database taken from one to the other goes on from where it is.
+const MIGRATION_LEDGER: &str = "_softn_migrations";
+
+/// One upgrade a manifest declares for a database.
+struct DeclaredMigration {
+    version: i64,
+    /// Where in the bundle its SQL is. It is taken before `sql` where both are given.
+    file: Option<String>,
+    sql: Option<String>,
+}
+
+impl DeclaredMigration {
+    /// Its text as the browser reads it, whose checksum is in the ledger: no byte order mark.
+    fn text(&self, vfs: &HashMap<String, Vec<u8>>) -> Option<String> {
+        match &self.file {
+            Some(file) => {
+                let bytes = vfs.get(&normalize_vfs_key(file))?;
+                Some(String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).into_owned())
+            }
+            None => self.sql.clone(),
+        }
+    }
+}
+
+fn positive_integer(value: Option<&Value>) -> Option<i64> {
+    let value = value?;
+    value
+        .as_i64()
+        .or_else(|| value.as_f64().filter(|n| n.fract() == 0.0 && n.abs() < 9e15).map(|n| n as i64))
+        .filter(|n| *n >= 1)
+}
+
+/// The migrations of a database in the order of their versions. What is no migration is passed
+/// over, as the browser's container passes it over (`archive.ts` `parseExplicitDatabases`).
+fn declared_migrations(cfg: &ContainerDatabaseConfig) -> Vec<DeclaredMigration> {
+    let mut migrations: Vec<DeclaredMigration> = cfg
+        .migrations
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let version = positive_integer(item.get("version"))?;
+            let file = item
+                .get("file")
+                .and_then(Value::as_str)
+                .filter(|file| !file.trim().is_empty())
+                .map(|file| file.replace('\\', "/").trim_start_matches('/').to_owned());
+            let sql = item.get("sql").and_then(Value::as_str).filter(|sql| !sql.is_empty()).map(str::to_owned);
+            (file.is_some() || sql.is_some()).then_some(DeclaredMigration { version, file, sql })
+        })
+        .collect();
+    migrations.sort_by_key(|migration| migration.version);
+    migrations
+}
+
+/// What `prepare_databases` finds a database to have had: its version, and the checksums by version.
+fn applied_migrations(conn: &Connection) -> rusqlite::Result<(i64, HashMap<i64, String>)> {
+    let mut version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let ledgers: i64 = conn.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
+        [MIGRATION_LEDGER],
+        |row| row.get(0),
+    )?;
+    let mut applied = HashMap::new();
+    if ledgers > 0 {
+        let mut stmt = conn.prepare(&format!("SELECT version, checksum FROM {MIGRATION_LEDGER}"))?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let number: i64 = row.get(0)?;
+            version = version.max(number);
+            applied.insert(number, row.get(1)?);
+        }
+    }
+    Ok((version.max(0), applied))
+}
+
+/// Upgrades a database by the migrations its manifest declares and it has not had, under the rules
+/// of the browser's container (`xdb-sql-bridge.ts` `applyDeclaredMigrations`). All of them are one
+/// transaction: where one fails the database is as it was, and the app does not start.
+fn apply_declared_migrations(
+    cfg: &ContainerDatabaseConfig,
+    path: &Path,
+    vfs: &HashMap<String, Vec<u8>>,
+    existed_before: bool,
+) -> Result<(), String> {
+    let migrations = declared_migrations(cfg);
+    let Some(lowest) = migrations.first().map(|migration| migration.version) else {
+        return Ok(());
+    };
+    let failed = |e: rusqlite::Error| format!("Cannot upgrade DB '{}': {e}", cfg.name);
+    let (mut conn, in_host_savepoint, at_ledger) = SqlStorageConfig::open_connection_with_ledger(Some(path))?;
+    at_ledger.store(true, Ordering::Release);
+    // Another process of this app may be at it too: what is pending is read inside the transaction.
+    // Foreign keys are off, which SQLite takes only before one begins: with them on, a migration
+    // that makes a table anew and drops the old one deletes every row that refers to it.
+    conn.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE").map_err(failed)?;
+    let outcome = (|| {
+        let (mut current, applied) = applied_migrations(&conn).map_err(failed)?;
+        if current == 0 && applied.is_empty() && existed_before && lowest > 1 {
+            // Made by a version of the app from before it declared any: that is version 1.
+            current = 1;
+        }
+        let checksum = |text: &str| format!("{:x}", Sha256::digest(text.as_bytes()));
+        for migration in &migrations {
+            let (Some(had), Some(text)) = (applied.get(&migration.version), migration.text(vfs)) else {
+                continue;
+            };
+            let now = checksum(&text);
+            if !had.is_empty() && *had != now {
+                return Err(format!(
+                    "Migration v{} checksum mismatch for DB '{}' (applied with {had:.12}, the bundle has {now:.12})",
+                    migration.version, cfg.name
+                ));
+            }
+        }
+        let pending: Vec<_> = migrations
+            .iter()
+            .filter(|migration| migration.version > current && !applied.contains_key(&migration.version))
+            .collect();
+        if pending.is_empty() {
+            return Ok(false);
+        }
+        conn.execute_batch(&format!(
+            "CREATE TABLE IF NOT EXISTS {MIGRATION_LEDGER} (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, file TEXT, applied_at TEXT NOT NULL)"
+        ))
+        .map_err(failed)?;
+        // A migration may have a large table to go through, so it has longer than a seed, and an end.
+        let deadline = Instant::now() + Duration::from_secs(120);
+        conn.progress_handler(1000, Some(move || Instant::now() >= deadline)).map_err(failed)?;
+        for migration in pending {
+            let named = match &migration.file {
+                Some(file) => format!("Migration v{} ({file}) for DB '{}'", migration.version, cfg.name),
+                None => format!("Migration v{} for DB '{}'", migration.version, cfg.name),
+            };
+            if migration.version > i64::from(i32::MAX) {
+                return Err(format!("{named} has a version SQLite cannot hold"));
+            }
+            let text = migration.text(vfs).filter(|text| !text.trim().is_empty());
+            let text = text.ok_or_else(|| format!("{named} has missing or empty SQL"))?;
+            let reserved_before = reserved_sqlite_objects(&conn)?;
+            at_ledger.store(false, Ordering::Release);
+            let ran = {
+                in_host_savepoint.store(true, Ordering::Release);
+                let _guard = SavepointFlagReset(&in_host_savepoint);
+                run_to_the_end(&conn, &text)
+            };
+            at_ledger.store(true, Ordering::Release);
+            ran.map_err(|e| format!("{named} failed: {e}"))?;
+            // The authorizer is shown the old name of `ALTER TABLE t RENAME TO x`, never x.
+            if !reserved_sqlite_objects(&conn)?.is_subset(&reserved_before) {
+                return Err(format!("{named} attempted to create or rename a host-reserved _-prefixed object"));
+            }
+            conn.execute(
+                &format!("INSERT INTO {MIGRATION_LEDGER} (version, checksum, file, applied_at) VALUES (?, ?, ?, ?)"),
+                rusqlite::params![
+                    migration.version,
+                    checksum(&text),
+                    migration.file,
+                    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                ],
+            )
+            .map_err(|e| format!("{named} could not be recorded: {e}"))?;
+            current = migration.version;
+        }
+        let target = positive_integer(cfg.schema_version.as_ref()).unwrap_or(0).max(current);
+        if target > i64::from(i32::MAX) {
+            return Err(format!("DB '{}' declares a schemaVersion SQLite cannot hold", cfg.name));
+        }
+        conn.execute_batch(&format!("PRAGMA user_version = {target}")).map_err(failed)?;
+        Ok(true)
+    })();
+    let finished = match outcome {
+        Ok(true) => conn.execute_batch("COMMIT").map_err(failed),
+        Ok(false) => Ok(()),
+        Err(e) => Err(e),
+    };
+    if !conn.is_autocommit() {
+        let _ = conn.execute_batch("ROLLBACK");
+    }
+    finished
+}
+
+/// Runs every statement of a script, each to its last row, as the browser's engine and the PHP
+/// host do: `execute_batch` steps once, so a query whose second row fails had succeeded.
+fn run_to_the_end(conn: &Connection, sql: &str) -> rusqlite::Result<()> {
+    use rusqlite::fallible_iterator::FallibleIterator as _;
+    let mut batch = rusqlite::Batch::new(conn, sql);
+    while let Some(mut statement) = batch.next()? {
+        let mut rows = statement.raw_query();
+        while rows.next()?.is_some() {}
+    }
+    Ok(())
 }
 
 /// Whether a database holds a table of the app's own: one whose name begins neither with
@@ -2556,9 +2822,47 @@ fn apply_seed_json(
     run
 }
 
+/// Copies a database as it is committed, whatever other requests are reading or writing: SQLite takes
+/// it in one piece, and puts it in the place of one that is there for whoever has that open. (The file
+/// alone, copied, is without what is still in its log, and may be no database at all.) Its size.
+fn copy_database(from: &Path, to: &Path) -> rusqlite::Result<i64> {
+    let existed = to.exists();
+    let copied = (|| {
+        // Never made where it is missing.
+        let source = Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let mut target = Connection::open(to)?;
+        source.busy_timeout(Duration::from_secs(3))?;
+        target.busy_timeout(Duration::from_secs(3))?;
+        // A database with a write-ahead log takes no pages of another size.
+        let page_size = |conn: &Connection| conn.query_row("PRAGMA page_size", [], |row| row.get::<_, i64>(0));
+        if page_size(&source)? != page_size(&target)? {
+            target.query_row("PRAGMA journal_mode=DELETE", [], |_| Ok(()))?;
+        }
+        let deadline = Instant::now() + Duration::from_secs(3);
+        {
+            let backup = rusqlite::backup::Backup::new(&source, &mut target)?;
+            while backup.step(-1)? != rusqlite::backup::StepResult::Done {
+                if Instant::now() >= deadline {
+                    return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY), None));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        target.query_row("SELECT page_count * page_size FROM pragma_page_count, pragma_page_size", [], |row| row.get(0))
+    })();
+    if copied.is_err() && !existed {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let _ = fs::remove_file(format!("{}{suffix}", to.display()));
+        }
+    }
+    copied
+}
+
 struct RequestSqlBridge {
     config: SqlStorageConfig,
     handles: HashMap<u64, (Connection, Arc<AtomicBool>, Option<PathBuf>)>,
+    /// The copies this request took: each is a database of its own, an empty one's too.
+    copies: HashSet<PathBuf>,
     next_id: u64,
     abort: Arc<AtomicBool>,
 }
@@ -2568,8 +2872,16 @@ impl RequestSqlBridge {
         Self {
             config,
             handles: HashMap::new(),
+            copies: HashSet::new(),
             next_id: 1,
             abort,
+        }
+    }
+
+    fn resolve_db_path(&self, raw: &str) -> Result<Option<PathBuf>, String> {
+        match self.config.resolve_exact_db_path(raw) {
+            Ok(Some(path)) if self.copies.contains(&path) => Ok(Some(path)),
+            _ => self.config.resolve_db_path(raw),
         }
     }
 
@@ -2613,11 +2925,14 @@ impl RequestSqlBridge {
                     return json!({ "error": "cannot open SQLite sidecar file directly", "code": 1, "unique": false }).to_string();
                 }
                 let _fs_guard = self.config.db_fs_lock.lock().unwrap_or_else(|e| e.into_inner());
-                match self.config.resolve_db_path(arg(0)) {
+                match self.resolve_db_path(arg(0)) {
                     Ok(path) => {
                         if let Some(ref p) = path {
                             if !p.exists() && self.count_db_files() >= MAX_CONTAINER_DATABASES {
                                 return json!({ "error": format!("database file limit exceeded (max {MAX_CONTAINER_DATABASES})"), "code": 18, "unique": false }).to_string();
+                            }
+                            if let Err(e) = self.config.unpack_bundled(arg(0), p) {
+                                return classify_sqlite_error(&e).to_string();
                             }
                         }
                         match SqlStorageConfig::open_configured_connection(path.as_deref()) {
@@ -2680,13 +2995,17 @@ impl RequestSqlBridge {
                     return json!({ "error": "cannot copy to SQLite sidecar file", "code": 1, "unique": false }).to_string();
                 }
                 let _fs_guard = self.config.db_fs_lock.lock().unwrap_or_else(|e| e.into_inner());
-                match (self.config.resolve_db_path(from), self.config.resolve_exact_db_path(to)) {
+                match (self.resolve_db_path(from), self.config.resolve_exact_db_path(to)) {
                     (Ok(Some(src)), Ok(Some(dst))) => {
                         if self.config.is_configured_db_path(&dst) {
                             return json!({ "error": "cannot overwrite configured primary database", "code": 1, "unique": false }).to_string();
                         }
                         if !dst.exists() && self.count_db_files() >= MAX_CONTAINER_DATABASES {
                             return json!({ "error": format!("database file limit exceeded (max {MAX_CONTAINER_DATABASES})"), "code": 18, "unique": false }).to_string();
+                        }
+                        // One the bundle carries is there to copy before it is ever opened.
+                        if let Err(e) = self.config.unpack_bundled(from, &src) {
+                            return classify_sqlite_error(&e).to_string();
                         }
                         if !src.exists() {
                             return json!({ "error": "source database does not exist", "code": 14, "unique": false }).to_string();
@@ -2697,16 +3016,9 @@ impl RequestSqlBridge {
                         }
                         // Close open handles pointing at `dst` before overwriting on disk (prevents SQLITE_CORRUPT).
                         self.handles.retain(|_, (_, _, p)| p.as_deref() != Some(dst.as_path()));
-                        // Flush WAL journal on source DB before copying (never create missing src).
-                        if let Ok(ckpt) = Connection::open_with_flags(&src, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE) {
-                            let _ = ckpt.execute_batch("PRAGMA busy_timeout=3000; PRAGMA wal_checkpoint(TRUNCATE);");
-                        }
-                        match fs::copy(&src, &dst) {
+                        match copy_database(&src, &dst) {
                             Ok(bytes) => {
-                                let dst_str = dst.to_string_lossy();
-                                for suffix in ["-wal", "-shm", "-journal"] {
-                                    let _ = fs::remove_file(format!("{dst_str}{suffix}"));
-                                }
+                                self.copies.insert(dst);
                                 json!({ "bytes": bytes }).to_string()
                             }
                             Err(e) => classify_sqlite_error(&e.to_string()).to_string(),
@@ -2737,6 +3049,7 @@ impl RequestSqlBridge {
                         }
                         // Close open handles pointing at `path` before unlinking (prevents Windows lock errors / SQLITE_IOERR).
                         self.handles.retain(|_, (_, _, p)| p.as_deref() != Some(path.as_path()));
+                        self.copies.remove(&path);
                         let removed = if path.exists() {
                             fs::remove_file(&path).is_ok()
                         } else {
@@ -2898,13 +3211,40 @@ impl RequestSqlBridge {
         exec_res
     }
 
+    /// The engine sends here whatever answers rows (`INSERT … RETURNING` too) and whatever begins
+    /// with `WITH`. One that writes also says what `execute` says of a write, which PDO's
+    /// `rowCount` and `lastInsertId` read.
     fn run_query(conn: &Connection, sql: &str, params_raw: &str) -> Result<Value, String> {
         let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
-        if !stmt.readonly() {
-            return Err("SQLite query() only permits read-only statements; use execute() for writes/DDL".into());
+        if stmt.readonly() {
+            return Self::read_rows(&mut stmt, params_raw);
         }
+        let analysis = analyze_sql_keywords(sql);
+        if analysis.may_mutate_schema || analysis.has_tx_control {
+            return Err("SQLite query() does not change a schema or a transaction; use execute()".into());
+        }
+        // Its rows are changed before the first is answered, so an answer refused (too large to
+        // give) is undone, or the app would be told a write failed that was made.
+        const GUARD: &str = "softn_query_write";
+        conn.execute_batch(&format!("SAVEPOINT {GUARD}")).map_err(|e| e.to_string())?;
+        let answer = Self::read_rows(&mut stmt, params_raw);
+        drop(stmt);
+        let (changed, last_id) = (conn.changes(), conn.last_insert_rowid());
+        let answer = answer.and_then(|mut answer| {
+            conn.execute_batch(&format!("RELEASE {GUARD}")).map_err(|e| e.to_string())?;
+            answer["rows_affected"] = json!(changed);
+            answer["last_insert_rowid"] = json!(last_id);
+            Ok(answer)
+        });
+        if answer.is_err() {
+            let _ = conn.execute_batch(&format!("ROLLBACK TO {GUARD}; RELEASE {GUARD}"));
+        }
+        answer
+    }
+
+    fn read_rows(stmt: &mut rusqlite::Statement<'_>, params_raw: &str) -> Result<Value, String> {
         let columns: Vec<String> = stmt.column_names().map(str::to_owned).collect();
-        Self::bind_params(&mut stmt, params_raw)?;
+        Self::bind_params(stmt, params_raw)?;
         let mut rows = stmt.raw_query();
         let mut out_rows: Vec<Value> = Vec::new();
         let mut approx_bytes = 2usize;
@@ -3043,49 +3383,6 @@ const MAX_OVERLAY_ENTRIES: usize = 4096;
 const MAX_OVERLAY_KEY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OVERLAY_JSON_BYTES: u64 = (MAX_OVERLAY_BYTES as u64) * 2 + 8 * 1024 * 1024;
 
-fn sanitize_php_overlay(ov: &mut PhpVfsOverlay, backend_entry: &str) {
-    strip_protected_php_overlay_paths(ov, backend_entry);
-    let mut total_val_bytes = 0usize;
-    let mut total_key_bytes = 0usize;
-    let mut count = 0usize;
-    let mut keys: Vec<String> = ov.writes.keys().cloned().collect();
-    keys.sort();
-    for k in keys {
-        let val_len = ov.writes.get(&k).map(Vec::len).unwrap_or(0);
-        if count < MAX_OVERLAY_ENTRIES
-            && total_val_bytes.saturating_add(val_len) <= MAX_OVERLAY_BYTES
-            && total_key_bytes.saturating_add(k.len()) <= MAX_OVERLAY_KEY_BYTES
-        {
-            total_val_bytes += val_len;
-            total_key_bytes += k.len();
-            count += 1;
-        } else {
-            ov.writes.remove(&k);
-        }
-    }
-    let mut del_keys: Vec<String> = ov.deleted.iter().cloned().collect();
-    del_keys.sort();
-    ov.deleted.clear();
-    for k in del_keys {
-        if count < MAX_OVERLAY_ENTRIES && total_key_bytes.saturating_add(k.len()) <= MAX_OVERLAY_KEY_BYTES {
-            total_key_bytes += k.len();
-            count += 1;
-            ov.deleted.insert(k);
-        }
-    }
-    let mut dir_keys: Vec<String> = ov.dirs.iter().cloned().collect();
-    dir_keys.sort();
-    ov.dirs.clear();
-    for k in dir_keys {
-        if count < MAX_OVERLAY_ENTRIES && total_key_bytes.saturating_add(k.len()) <= MAX_OVERLAY_KEY_BYTES {
-            total_key_bytes += k.len();
-            count += 1;
-            ov.dirs.insert(k);
-        }
-    }
-    ov.total_bytes = total_val_bytes;
-}
-
 /// Normalizes the overlay's paths and drops the ones a request may never write. It applies no
 /// size cap: what a request's overlay lacks is taken as deleted by that request, so trimming
 /// it to fit here would delete stored files the request never touched.
@@ -3142,9 +3439,54 @@ impl PhpOverlayChanges {
         PhpOverlayChanges { removed, deleted, undeleted, written, dirs_added, dirs_removed }
     }
 
+    /// Whether the stored overlay has room for all of it, counted before any of it is applied.
+    /// What makes the store no larger always has: a store at its limit, or past one that an
+    /// earlier version did not have, can still be written over and emptied.
+    fn check_room(&self, shared: &PhpVfsOverlay) -> Result<(), String> {
+        let mut bytes = shared.total_bytes as i64;
+        let mut entries = 0i64;
+        let mut key_bytes = 0i64;
+        let mut count = |path: &str, by: i64| {
+            entries += by;
+            key_bytes += by * path.len() as i64;
+        };
+        let mut gone: HashSet<&str> = HashSet::new();
+        for path in self.removed.iter().chain(&self.deleted) {
+            if let Some(old) = shared.writes.get(path).filter(|_| gone.insert(path)) {
+                bytes -= old.len() as i64;
+                count(path, -1);
+            }
+        }
+        self.deleted.iter().filter(|path| !shared.deleted.contains(*path)).for_each(|path| count(path, 1));
+        self.undeleted.iter().filter(|path| shared.deleted.contains(*path)).for_each(|path| count(path, -1));
+        for (path, content) in &self.written {
+            match shared.writes.get(path).filter(|_| !gone.contains(path.as_str())) {
+                Some(old) => bytes -= old.len() as i64,
+                None => count(path, 1),
+            }
+            bytes += content.len() as i64;
+            if shared.deleted.contains(path) {
+                count(path, -1);
+            }
+        }
+        self.dirs_added.iter().filter(|path| !shared.dirs.contains(*path)).for_each(|path| count(path, 1));
+        self.dirs_removed.iter().filter(|path| shared.dirs.contains(*path)).for_each(|path| count(path, -1));
+
+        let had: usize = shared.writes.len() + shared.deleted.len() + shared.dirs.len();
+        let had_key_bytes: usize = shared.writes.keys().chain(&shared.deleted).chain(&shared.dirs).map(String::len).sum();
+        if entries > 0 && had as i64 + entries > MAX_OVERLAY_ENTRIES as i64 {
+            return Err(format!("the app's files would be more than {MAX_OVERLAY_ENTRIES}"));
+        }
+        if key_bytes > 0 && had_key_bytes as i64 + key_bytes > MAX_OVERLAY_KEY_BYTES as i64 {
+            return Err(format!("the names of the app's files would be more than {} MiB", MAX_OVERLAY_KEY_BYTES >> 20));
+        }
+        if bytes > shared.total_bytes as i64 && bytes > MAX_OVERLAY_BYTES as i64 {
+            return Err(format!("the app's files would be more than {} MiB", MAX_OVERLAY_BYTES >> 20));
+        }
+        Ok(())
+    }
+
     /// Onto the stored overlay, which other requests may have changed since this one began.
-    /// Deletions first to reclaim quota, then only the new and updated writes that fit
-    /// within MAX_OVERLAY_BYTES, so incoming writes can never evict existing files.
     fn apply(self, shared: &mut PhpVfsOverlay) {
         for k in &self.removed {
             if let Some(old) = shared.writes.remove(k) {
@@ -3162,15 +3504,9 @@ impl PhpOverlayChanges {
         }
         for (k, v) in self.written {
             let old_len = shared.writes.get(&k).map(Vec::len).unwrap_or(0);
-            let next_total = shared
-                .total_bytes
-                .saturating_sub(old_len)
-                .saturating_add(v.len());
-            if next_total <= MAX_OVERLAY_BYTES {
-                shared.deleted.remove(&k);
-                shared.writes.insert(k, v);
-                shared.total_bytes = next_total;
-            }
+            shared.total_bytes = shared.total_bytes.saturating_sub(old_len).saturating_add(v.len());
+            shared.deleted.remove(&k);
+            shared.writes.insert(k, v);
         }
         for d in self.dirs_added {
             shared.dirs.insert(d);
@@ -3181,25 +3517,30 @@ impl PhpOverlayChanges {
     }
 }
 
+/// Keeps what a request wrote, all of it or none: an error says why none of it was, and the store
+/// and its file are as they were. PHP was told each write succeeded, so the request must then fail.
 fn merge_and_save_php_overlay(
     path: &Path,
     shared_overlay: &Mutex<Arc<PhpVfsOverlay>>,
     initial: Arc<PhpVfsOverlay>,
     mut final_req: PhpVfsOverlay,
     backend_entry: &str,
+    bundle: &HashMap<String, Vec<u8>>,
     last_saved: &Mutex<Vec<u8>>,
-) {
-    // Only the protected paths come out of the request's overlay here. Whether a write fits is
-    // decided per file below, against what is stored: capping this copy first dropped the
-    // files that sort last, and the merge then deleted them from the store as if the request
-    // had. The Node runner evicts nothing either (it skips a save that would not fit).
+) -> Result<(), String> {
+    // Only a file of the bundle has to be remembered as deleted. The engine lists those the app made
+    // itself too, and an app's temporary files filled the store with their names for good.
+    final_req.deleted.retain(|path| bundle.contains_key(path));
+    // Only the protected paths come out of the request's overlay here. Whether it fits is decided
+    // below, against what is stored: capping this copy first dropped the files that sort last,
+    // and the merge then deleted them from the store as if the request had.
     strip_protected_php_overlay_paths(&mut final_req, backend_entry);
     // Fast path: if this request made no sanitized overlay changes, skip locking/encoding/disk I/O.
     if final_req.writes == initial.writes
         && final_req.deleted == initial.deleted
         && final_req.dirs == initial.dirs
     {
-        return;
+        return Ok(());
     }
     let changes = PhpOverlayChanges::between(&initial, final_req);
     // The request lets go of the overlay it started from before the store is touched. That
@@ -3208,8 +3549,9 @@ fn merge_and_save_php_overlay(
     // anything copied all of it, up to 16 MiB, with the lock held.
     drop(initial);
     let Ok(mut shared_guard) = shared_overlay.lock() else {
-        return;
+        return Err("the store of the app's files stopped working".into());
     };
+    changes.check_room(&shared_guard)?;
     // In place when no request in flight is reading this overlay. A copy when one is: that
     // request keeps what it started from, and the store goes on to the copy.
     let mut owned_copy: Option<PhpVfsOverlay> = None;
@@ -3221,39 +3563,48 @@ fn merge_and_save_php_overlay(
         }
     };
     changes.apply(shared);
-    sanitize_php_overlay(shared, backend_entry);
-    save_php_overlay(path, shared, backend_entry, last_saved);
+    let saved = save_php_overlay(path, shared, last_saved);
+    if saved.is_err() {
+        // What was last saved is what the store was before this request.
+        let before = last_saved.lock().map(|bytes| parse_php_overlay(&bytes, backend_entry).unwrap_or_default());
+        *shared = before.unwrap_or_default();
+    }
     if let Some(updated) = owned_copy {
         *shared_guard = Arc::new(updated);
     }
+    saved
 }
 
+#[cfg(test)]
 fn load_php_overlay(path: &Path, backend_entry: &str) -> PhpVfsOverlay {
-    load_php_overlay_with_raw(path, backend_entry).0
+    load_php_overlay_with_raw(path, backend_entry).unwrap().0
 }
 
-fn load_php_overlay_with_raw(path: &Path, backend_entry: &str) -> (PhpVfsOverlay, Vec<u8>) {
+/// The files the app's PHP has saved, and the text they were read from. A file of them that cannot
+/// be understood is put aside, where the next save does not write over it; one that cannot be read
+/// at all, or put aside, stops the start for the same reason.
+fn load_php_overlay_with_raw(path: &Path, backend_entry: &str) -> Result<(PhpVfsOverlay, Vec<u8>), String> {
     if reject_symlink(path).is_err() {
-        return (PhpVfsOverlay::default(), Vec::new());
+        return Ok((PhpVfsOverlay::default(), Vec::new()));
     }
-    let Ok(meta) = fs::metadata(path) else {
-        return (PhpVfsOverlay::default(), Vec::new());
+    let unread = |e: std::io::Error| format!("Cannot read the files the app saved ({}): {e}", path.display());
+    let meta = match fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((PhpVfsOverlay::default(), Vec::new())),
+        Err(e) => return Err(unread(e)),
     };
-    if !meta.file_type().is_file() || meta.len() > MAX_OVERLAY_JSON_BYTES {
-        return (PhpVfsOverlay::default(), Vec::new());
+    let bytes = if meta.is_file() && meta.len() <= MAX_OVERLAY_JSON_BYTES { fs::read(path).map_err(unread)? } else { Vec::new() };
+    if let Some(overlay) = parse_php_overlay(&bytes, backend_entry) {
+        return Ok((overlay, bytes));
     }
-    let Ok(f) = fs::File::open(path) else {
-        return (PhpVfsOverlay::default(), Vec::new());
-    };
-    let mut text = String::new();
-    if std::io::Read::read_to_string(&mut std::io::Read::take(f, MAX_OVERLAY_JSON_BYTES + 1), &mut text).is_err()
-        || text.len() as u64 > MAX_OVERLAY_JSON_BYTES
-    {
-        return (PhpVfsOverlay::default(), Vec::new());
-    }
-    let Ok(val) = serde_json::from_str::<Value>(&text) else {
-        return (PhpVfsOverlay::default(), Vec::new());
-    };
+    let aside = path.with_extension(format!("unreadable-{}.json", chrono::Utc::now().format("%Y%m%d%H%M%S%3f")));
+    fs::rename(path, &aside).map_err(unread)?;
+    tracing::error!("The files the app saved could not be understood. The app starts without them; they are kept in {}", aside.display());
+    Ok((PhpVfsOverlay::default(), Vec::new()))
+}
+
+fn parse_php_overlay(text: &[u8], backend_entry: &str) -> Option<PhpVfsOverlay> {
+    let val: Value = serde_json::from_slice(text).ok()?;
     let mut ov = PhpVfsOverlay::default();
     if let Some(writes) = val.get("writes").and_then(|v| v.as_object()) {
         for (k, v) in writes {
@@ -3263,10 +3614,7 @@ fn load_php_overlay_with_raw(path: &Path, backend_entry: &str) -> (PhpVfsOverlay
             }
             if let Some(b64) = v.as_str() {
                 if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
-                    if ov.total_bytes.saturating_add(bytes.len()) <= MAX_OVERLAY_BYTES {
-                        ov.total_bytes += bytes.len();
-                        ov.writes.insert(norm, bytes);
-                    }
+                    ov.writes.insert(norm, bytes);
                 }
             }
         }
@@ -3288,25 +3636,19 @@ fn load_php_overlay_with_raw(path: &Path, backend_entry: &str) -> (PhpVfsOverlay
             }
         }
     }
-    sanitize_php_overlay(&mut ov, backend_entry);
-    (ov, text.into_bytes())
+    strip_protected_php_overlay_paths(&mut ov, backend_entry);
+    Some(ov)
 }
 
-fn save_php_overlay(
-    path: &Path,
-    overlay: &mut PhpVfsOverlay,
-    backend_entry: &str,
-    last_saved: &Mutex<Vec<u8>>,
-) {
-    sanitize_php_overlay(overlay, backend_entry);
+fn save_php_overlay(path: &Path, overlay: &PhpVfsOverlay, last_saved: &Mutex<Vec<u8>>) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("the app's files could not be written to the disk: {e}");
+    let mut prev = last_saved.lock().unwrap_or_else(|e| e.into_inner());
     if overlay.writes.is_empty() && overlay.deleted.is_empty() && overlay.dirs.is_empty() {
-        if let Ok(mut prev) = last_saved.lock() {
-            if !prev.is_empty() || path.exists() {
-                let _ = fs::remove_file(path);
-                prev.clear();
-            }
+        match fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failed(e)),
+            _ => prev.clear(),
         }
-        return;
+        return Ok(());
     }
     let mut keys: Vec<&String> = overlay.writes.keys().collect();
     keys.sort();
@@ -3328,17 +3670,13 @@ fn save_php_overlay(
         "deleted": deleted,
         "dirs": dirs,
     });
-    if let Ok(bytes) = serde_json::to_vec(&payload) {
-        if let Ok(mut prev) = last_saved.lock() {
-            if *prev == bytes {
-                return;
-            }
-            let tmp = path.with_extension("json.tmp");
-            if fs::write(&tmp, &bytes).is_ok() && fs::rename(&tmp, path).is_ok() {
-                *prev = bytes;
-            }
-        }
+    let bytes = serde_json::to_vec(&payload).map_err(|e| format!("the app's files could not be written out: {e}"))?;
+    if *prev != bytes {
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, &bytes).and_then(|()| fs::rename(&tmp, path)).map_err(failed)?;
+        *prev = bytes;
     }
+    Ok(())
 }
 
 // ── Per-request ZIPP `safe-sandbox` execution helpers ──
@@ -4431,23 +4769,37 @@ fn is_fingerprinted_asset_path(rel: &str) -> bool {
     let ext_lower = ext.to_ascii_lowercase();
     if !matches!(
         ext_lower.as_str(),
+        // Kept for a year without asking: see the rule below for what a hash looks like.
         "js" | "mjs" | "css" | "wasm" | "woff2" | "woff" | "ttf" | "otf" | "png" | "jpg" | "jpeg"
             | "webp" | "avif" | "gif" | "svg" | "ico"
     ) {
         return false;
     }
-    // Match Vite/Webpack/esbuild content hashes (`app-Ab12Cd34.js`, `chunk.a1b2c3d4.css`)
+    // A hash as Webpack writes it (hexadecimal: `chunk.a1b2c3d4.css`) or esbuild (`chunk-5QGRTX5M.js`)
+    // is told by itself. Vite's eight characters of any case are taken for one only in the folder it
+    // writes to, and with both cases and a digit in them: a picture named `hero-1280x720.jpg` or
+    // `logo-version2.png` is one its author will replace. What is missed is asked for by its ETag.
+    let has = |suffix: &str, test: fn(&u8) -> bool| suffix.as_bytes().iter().any(test);
     if let Some((_, suffix)) = stem.rsplit_once(['-', '.']) {
-        if suffix.len() >= 8
-            && suffix.len() <= 32
-            && suffix.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            && suffix.bytes().any(|b| b.is_ascii_digit())
-            && suffix.bytes().any(|b| b.is_ascii_alphabetic())
-        {
+        let hexadecimal = (8..=64).contains(&suffix.len())
+            && suffix.len() % 4 == 0
+            && suffix.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && has(suffix, u8::is_ascii_alphabetic);
+        let base32 = suffix.len() == 8 && suffix.bytes().all(|b| matches!(b, b'A'..=b'Z' | b'2'..=b'7'));
+        if (hexadecimal || base32) && has(suffix, u8::is_ascii_digit) {
             return true;
         }
     }
-    false
+    // Vite's may hold a hyphen or an underscore of its own.
+    let bytes = stem.as_bytes();
+    let in_assets = rel.rsplit('/').nth(1).is_some_and(|folder| folder == "assets" || folder == "_assets");
+    in_assets && bytes.len() > 9 && bytes[bytes.len() - 9] == b'-' && {
+        let suffix = &bytes[bytes.len() - 8..];
+        suffix.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            && suffix.iter().any(u8::is_ascii_digit)
+            && suffix.iter().any(u8::is_ascii_lowercase)
+            && suffix.iter().any(u8::is_ascii_uppercase)
+    }
 }
 
 pub enum StaticOrBackend {
@@ -4562,6 +4914,9 @@ impl ContainerBackendRuntime {
                         private_exact_paths.insert(ns);
                     }
                 }
+                for file in declared_migrations(db).into_iter().filter_map(|migration| migration.file) {
+                    private_exact_paths.insert(normalize_vfs_key(&file).to_ascii_lowercase());
+                }
             }
         }
 
@@ -4569,8 +4924,9 @@ impl ContainerBackendRuntime {
             db_dir: data_dir.join("databases"),
             databases: manifest.databases.clone().unwrap_or_default(),
             db_fs_lock: Arc::new(Mutex::new(())),
+            bundled: SqlStorageConfig::bundled_databases(&vfs),
         };
-        sql_cfg.preseed_all(&vfs)?;
+        sql_cfg.prepare_databases(&vfs)?;
 
         // Parse any `.htaccess` files in the bundle (keyed case-insensitively on lowercase dir prefix)
         let mut htaccess_map = HashMap::new();
@@ -4588,7 +4944,7 @@ impl ContainerBackendRuntime {
         let htaccess_arc = Arc::new(htaccess_map);
 
         let overlay_path = data_dir.join("php-overlay.json");
-        let (loaded_overlay, loaded_overlay_bytes) = load_php_overlay_with_raw(&overlay_path, &entry_key);
+        let (loaded_overlay, loaded_overlay_bytes) = load_php_overlay_with_raw(&overlay_path, &entry_key)?;
         let php_overlay = Arc::new(Mutex::new(Arc::new(loaded_overlay)));
         let last_saved_overlay = Arc::new(Mutex::new(loaded_overlay_bytes));
 
@@ -4731,7 +5087,7 @@ impl ContainerBackendRuntime {
                                         .map(|ov| Arc::clone(&ov))
                                         .unwrap_or_else(|_| Arc::new(PhpVfsOverlay::default()));
                                     let req_ov = Arc::new(Mutex::new(clone_php_overlay(&initial_ov)));
-                                    let out = execute_php_request(
+                                    let mut out = execute_php_request(
                                         &job.req,
                                         &backend_cfg,
                                         frontend_root_bg.as_deref(),
@@ -4747,14 +5103,23 @@ impl ContainerBackendRuntime {
                                         if let Ok(mut guard) = req_ov.lock() {
                                             let final_ov = std::mem::take(&mut *guard);
                                             drop(guard);
-                                            merge_and_save_php_overlay(
+                                            let kept = merge_and_save_php_overlay(
                                                 &overlay_path,
                                                 &php_overlay,
                                                 initial_ov,
                                                 final_ov,
                                                 &backend_cfg.entry,
+                                                &vfs,
                                                 &last_saved_overlay,
                                             );
+                                            if let Err(reason) = kept {
+                                                tracing::error!("Refused what {} {} saved: {reason}", job.req.method, job.req.path);
+                                                out = ContainerHttpResponse {
+                                                    status: 500,
+                                                    headers: vec![("Content-Type".into(), "text/plain; charset=utf-8".into())],
+                                                    body: b"The app could not save its files.".to_vec(),
+                                                };
+                                            }
                                         }
                                     }
                                     out
@@ -5667,6 +6032,7 @@ def handle_request(req):
             db_dir: tmp_dir.clone(),
             databases: vec![],
             db_fs_lock: Arc::new(Mutex::new(())),
+            bundled: Arc::default(),
         };
         let mut bridge = RequestSqlBridge::new(sql_cfg, Arc::new(AtomicBool::new(false)));
         let open_res: Value = serde_json::from_str(&bridge.call("open", &[":memory:".into()])).unwrap();
@@ -5752,12 +6118,13 @@ def handle_request(req):
         stored.total_bytes = 15 * MIB;
         let shared = Mutex::new(Arc::new(stored));
         let last_saved = Mutex::new(Vec::new());
+        let bundle = HashMap::from([("uploads/b.bin".to_owned(), b"the bundle's".to_vec())]);
         // One request: it starts from the stored overlay, changes its own copy, and merges back.
         let request = |change: &dyn Fn(&mut PhpVfsOverlay)| {
             let initial = Arc::clone(&shared.lock().unwrap());
             let mut mine = clone_php_overlay(&initial);
             change(&mut mine);
-            merge_and_save_php_overlay(&path, &shared, initial, mine, "index.php", &last_saved);
+            merge_and_save_php_overlay(&path, &shared, initial, mine, "index.php", &bundle, &last_saved)
         };
         let stored_files = || {
             let now = shared.lock().unwrap();
@@ -5768,16 +6135,18 @@ def handle_request(req):
 
         // 2 MiB more does not fit beside 15 MiB. The new file is the one left out: it sorts
         // first, and `uploads/b.bin`, which sorts last, used to be deleted to make room.
-        request(&|ov| {
+        let refused = request(&|ov| {
             ov.writes.insert("cache/x.bin".into(), vec![3u8; 2 * MIB]);
         });
+        assert!(refused.is_err());
         assert_eq!(stored_files(), (vec!["uploads/a.bin".into(), "uploads/b.bin".into()], 15 * MIB));
 
         // A write that fits lands beside them, and a protected path never does.
         request(&|ov| {
             ov.writes.insert("cache/y.bin".into(), vec![4u8; MIB / 2]);
             ov.writes.insert("cache/shell.php".into(), b"<?php".to_vec());
-        });
+        })
+        .unwrap();
         assert_eq!(
             stored_files(),
             (vec!["cache/y.bin".into(), "uploads/a.bin".into(), "uploads/b.bin".into()], 15 * MIB + MIB / 2)
@@ -5788,7 +6157,8 @@ def handle_request(req):
             ov.writes.remove("uploads/b.bin");
             ov.deleted.insert("uploads/b.bin".into());
             ov.writes.insert("cache/x.bin".into(), vec![3u8; 2 * MIB]);
-        });
+        })
+        .unwrap();
         let kept: Vec<String> = vec!["cache/x.bin".into(), "cache/y.bin".into(), "uploads/a.bin".into()];
         assert_eq!(stored_files(), (kept.clone(), 11 * MIB + MIB / 2));
 
@@ -5829,13 +6199,15 @@ def handle_request(req):
             (initial, mine)
         };
 
+        let bundle: HashMap<String, Vec<u8>> =
+            ["tmp/old.txt", "uploads/a.bin"].map(|name| (name.to_owned(), b"the bundle's".to_vec())).into();
         // On its own: the stored overlay is the one that was there, changed. Not a copy of it.
         let before = stored_at();
         let (initial, mut mine) = begin();
         mine.writes.insert("uploads/b.bin".into(), vec![2u8; 100]);
         mine.deleted.insert("tmp/old.txt".into());
         mine.dirs.insert("tmp".into());
-        merge_and_save_php_overlay(&path, &shared, initial, mine, "index.php", &last_saved);
+        merge_and_save_php_overlay(&path, &shared, initial, mine, "index.php", &bundle, &last_saved).unwrap();
         assert_eq!(stored_at(), before, "the stored overlay was copied to be changed");
         {
             let now = shared.lock().unwrap();
@@ -5852,7 +6224,7 @@ def handle_request(req):
         mine.writes.remove("uploads/a.bin");
         mine.deleted.insert("uploads/a.bin".into());
         mine.writes.insert("uploads/c.bin".into(), vec![3u8; 10]);
-        merge_and_save_php_overlay(&path, &shared, initial, mine, "index.php", &last_saved);
+        merge_and_save_php_overlay(&path, &shared, initial, mine, "index.php", &bundle, &last_saved).unwrap();
         assert_ne!(stored_at(), before);
         assert_eq!(names(&other_initial), vec!["uploads/a.bin".to_string(), "uploads/b.bin".to_string()]);
         assert_eq!(other_initial.total_bytes, 4196);
@@ -5861,7 +6233,7 @@ def handle_request(req):
         // The other request finishes: its own change goes in beside the first one's.
         let before = stored_at();
         other_mine.writes.insert("uploads/d.bin".into(), vec![4u8; 5]);
-        merge_and_save_php_overlay(&path, &shared, other_initial, other_mine, "index.php", &last_saved);
+        merge_and_save_php_overlay(&path, &shared, other_initial, other_mine, "index.php", &bundle, &last_saved).unwrap();
         assert_eq!(stored_at(), before, "nothing else was reading it by then");
         {
             let now = shared.lock().unwrap();
@@ -5876,9 +6248,240 @@ def handle_request(req):
 
         // A request that changed nothing does not touch the store at all.
         let (initial, mine) = begin();
-        merge_and_save_php_overlay(&path, &shared, initial, mine, "index.php", &last_saved);
+        merge_and_save_php_overlay(&path, &shared, initial, mine, "index.php", &bundle, &last_saved).unwrap();
         assert_eq!(stored_at(), before);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// What a PHP script was told it saved is there afterwards, and what it was not told is not:
+    /// a store at its limit keeps every file it has, and the request that would pass the limit
+    /// is refused whole. The files past 4,096 used to be the ones that went, with a 200.
+    #[test]
+    fn php_overlay_at_its_limit_loses_nothing_and_says_so() {
+        let dir = crate::test_dirs::temp_path("softn-php-overlay-limit", "");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("php-overlay.json");
+        let shared = Mutex::new(Arc::new(PhpVfsOverlay::default()));
+        let last_saved = Mutex::new(Vec::new());
+        let bundle = HashMap::new();
+        let request = |change: &dyn Fn(&mut PhpVfsOverlay)| {
+            let initial = Arc::clone(&shared.lock().unwrap());
+            let mut mine = clone_php_overlay(&initial);
+            change(&mut mine);
+            merge_and_save_php_overlay(&path, &shared, initial, mine, "index.php", &bundle, &last_saved)
+        };
+        let has = |name: &str| shared.lock().unwrap().writes.contains_key(name);
+        request(&|ov| {
+            ov.writes.insert("uploads/zoe.txt".into(), b"invoice".to_vec());
+            for i in 0..MAX_OVERLAY_ENTRIES - 1 {
+                ov.writes.insert(format!("cache/{i}.txt"), vec![b'x']);
+            }
+        })
+        .unwrap();
+        let full = request(&|ov| {
+            ov.writes.insert("cache/one-more.txt".into(), vec![b'x']);
+            ov.writes.insert("cache/0.txt".into(), b"changed with it".to_vec());
+        });
+        assert!(full.is_err(), "one file too many was taken");
+        assert!(has("uploads/zoe.txt") && !has("cache/one-more.txt"));
+        assert_eq!(shared.lock().unwrap().writes["cache/0.txt"], b"x", "a refused request leaves nothing behind");
+        // What needs no more room still works: a file written over, and one put in another's place.
+        request(&|ov| {
+            ov.writes.insert("uploads/zoe.txt".into(), b"paid".to_vec());
+        })
+        .unwrap();
+        request(&|ov| {
+            ov.writes.remove("cache/1.txt");
+            ov.writes.insert("cache/one-more.txt".into(), vec![b'x']);
+        })
+        .unwrap();
+        assert_eq!(shared.lock().unwrap().writes["uploads/zoe.txt"], b"paid");
+        assert_eq!(load_php_overlay(&path, "index.php").writes.len(), MAX_OVERLAY_ENTRIES);
+
+        // A store the disk did not take goes back to what is on the disk.
+        fs::create_dir_all(path.with_extension("json.tmp")).unwrap();
+        let unsaved = request(&|ov| {
+            ov.writes.insert("uploads/zoe.txt".into(), b"never written".to_vec());
+        });
+        assert!(unsaved.is_err(), "a save the disk refused was reported as done");
+        assert_eq!(shared.lock().unwrap().writes["uploads/zoe.txt"], b"paid");
+        fs::remove_dir_all(path.with_extension("json.tmp")).unwrap();
+
+        // Files that cannot be read back are put aside, not written over by the next save.
+        fs::write(&path, b"{\"writes\":{\"uploads/zoe.txt\":").unwrap();
+        assert!(load_php_overlay(&path, "index.php").writes.is_empty());
+        let aside: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with("php-overlay.unreadable-"))
+            .collect();
+        assert_eq!(aside.len(), 1, "{aside:?}");
+        assert!(fs::read(dir.join(&aside[0])).unwrap().starts_with(b"{\"writes\""));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The visitor of a request whose files could not be kept is told it failed.
+    #[tokio::test]
+    async fn a_php_request_whose_files_cannot_be_kept_is_an_error() {
+        let (root, rt) = one_file_backend(
+            "php-full",
+            "php",
+            "backend/index.php",
+            "<?php $n = (int) basename($_SERVER['REQUEST_URI']); file_put_contents('/uploads/' . $n . '.bin', str_repeat('x', 6000000)); echo 'saved';",
+        );
+        let mut answers = Vec::new();
+        for n in 1..=3 {
+            let resp = rt.dispatch(get_request(&format!("/api/{n}"), "localhost", false, &[])).await;
+            answers.push((resp.status, String::from_utf8_lossy(&resp.body).into_owned()));
+        }
+        assert_eq!(answers[..2], [(200, "saved".to_owned()), (200, "saved".to_owned())]);
+        assert_eq!(answers[2].0, 500, "{answers:?}");
+        assert!(!answers[2].1.contains("saved"), "{answers:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A file the app made and deleted is gone, and only one of the bundle's has to be remembered as
+    /// deleted. Each temporary file left its name in the store for good, and counts against its limit.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn temporary_files_leave_nothing_in_the_store() {
+        let (root, rt) = one_file_backend(
+            "php-temporary",
+            "php",
+            "backend/index.php",
+            "<?php $n = basename($_SERVER['REQUEST_URI']); $f = '/uploads/' . $n . '.tmp';
+             if ($n === 'page') { unlink('/index.html'); } else { file_put_contents($f, 'x'); }
+             if ($n !== 'kept') { @unlink($f); }
+             echo file_exists($f) ? 'there' : 'gone', file_exists('/index.html') ? '+page' : '';",
+        );
+        let mut answers = Vec::new();
+        for name in ["1", "2", "kept", "page", "3"] {
+            let resp = rt.dispatch(get_request(&format!("/api/{name}"), "localhost", false, &[])).await;
+            answers.push(String::from_utf8_lossy(&resp.body).into_owned());
+        }
+        assert_eq!(answers, ["gone+page", "gone+page", "there+page", "gone", "gone"]);
+        let stored: Value = serde_json::from_slice(&fs::read(root.join("data/php-overlay.json")).unwrap()).unwrap();
+        assert_eq!(stored["deleted"], json!(["index.html"]), "{stored}");
+        assert_eq!(stored["writes"].as_object().unwrap().keys().collect::<Vec<_>>(), ["uploads/kept.tmp"], "{stored}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A copy an app takes of its one database is whole, and is what the app opens by its name.
+    /// Opened, it was the database itself, and what was tried on the copy was done to the records.
+    /// And it was the file alone, without what another request's reading kept in the log: a row
+    /// short, or no database at all.
+    #[test]
+    fn a_copy_is_whole_and_opens_as_the_copy() {
+        let dir = crate::test_dirs::temp_path("softn-sql-copy", "");
+        fs::create_dir_all(&dir).unwrap();
+        let maps = dir.join("made-elsewhere.db");
+        Connection::open(&maps).unwrap().execute_batch("PRAGMA page_size=1024; CREATE TABLE places(name); INSERT INTO places VALUES('here')").unwrap();
+        let bundle = HashMap::from([("maps.db".to_owned(), fs::read(&maps).unwrap())]);
+        fs::remove_file(&maps).unwrap();
+        let sql_cfg = SqlStorageConfig {
+            db_dir: dir.clone(),
+            databases: vec![serde_json::from_value(json!({ "name": "shop", "file": "shop.db" })).unwrap()],
+            db_fs_lock: Arc::new(Mutex::new(())),
+            bundled: SqlStorageConfig::bundled_databases(&bundle),
+        };
+        let request = |steps: &[(&str, &str, &str)]| -> Vec<Value> {
+            let mut bridge = RequestSqlBridge::new(sql_cfg.clone(), Arc::new(AtomicBool::new(false)));
+            let mut call = |op: &str, args: &[&str]| -> Value {
+                serde_json::from_str(&bridge.call(op, &args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>())).unwrap()
+            };
+            steps
+                .iter()
+                .map(|(op, database, sql)| {
+                    if *op == "copy" {
+                        return call(op, &[database, sql]);
+                    }
+                    let handle = call("open", &[database])["id"].as_u64().unwrap().to_string();
+                    let answer = call(op, &[&handle, sql, "[]"]);
+                    if answer["error"].is_string() { answer } else { answer["rows"].clone() }
+                })
+                .collect()
+        };
+        let count = "SELECT count(*) FROM notes";
+        request(&[("execute", "shop.db", "CREATE TABLE notes(title)"), ("execute", "shop.db", "INSERT INTO notes VALUES('one')")]);
+        let reader = Connection::open(dir.join("shop.db")).unwrap();
+        reader.execute_batch("BEGIN").unwrap();
+        reader.query_row(count, [], |row| row.get::<_, i64>(0)).unwrap();
+        request(&[("execute", "shop.db", "INSERT INTO notes VALUES('two')")]);
+
+        let copied = request(&[
+            ("copy", "shop.db", "shop-draft.db"),
+            ("query", "shop-draft.db", count),
+            ("execute", "shop-draft.db", "DELETE FROM notes"),
+            ("query", "shop.db", count),
+        ]);
+        assert!(copied[0]["bytes"].as_u64().unwrap() > 0, "{copied:?}");
+        assert_eq!((&copied[1], &copied[3]), (&json!([[2]]), &json!([[2]])), "{copied:?}");
+        // To a later request too; and a copy goes over an earlier one, or is taken of one.
+        assert_eq!(request(&[("query", "shop-draft.db", count)]), [json!([[0]])]);
+        let again = request(&[("copy", "shop.db", "shop-draft.db"), ("copy", "shop-draft.db", "third.db"), ("query", "third.db", count)]);
+        assert_eq!(again[2], json!([[2]]), "{again:?}");
+        reader.execute_batch("COMMIT").unwrap();
+        // One the bundle carries, never opened, over a copy whose pages have another size.
+        let places = request(&[("copy", "maps.db", "third.db"), ("query", "third.db", "SELECT name FROM places")]);
+        assert_eq!(places[1], json!([["here"]]), "{places:?}");
+        // A name that is no database of its own is the one declared, as in the browser.
+        assert_eq!(request(&[("query", "my_database", count), ("query", "maps.db", "SELECT name FROM places")]), [json!([[2]]), json!([["here"]])]);
+        drop(reader);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// `INSERT … RETURNING` answers its rows, as in the browser: the engine sends whatever answers
+    /// rows, and whatever begins with `WITH`, as a query. This host refused each that writes.
+    #[test]
+    fn a_query_that_writes_answers_its_rows() {
+        let dir = crate::test_dirs::temp_path("softn-sql-returning", "");
+        fs::create_dir_all(&dir).unwrap();
+        let sql_cfg = SqlStorageConfig { db_dir: dir.clone(), databases: vec![], db_fs_lock: Arc::new(Mutex::new(())), bundled: Arc::default() };
+        let mut bridge = RequestSqlBridge::new(sql_cfg, Arc::new(AtomicBool::new(false)));
+        let mut call = |op: &str, args: &[&str]| -> Value {
+            serde_json::from_str(&bridge.call(op, &args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>())).unwrap()
+        };
+        let h = call("open", &["app.db"])["id"].as_u64().unwrap().to_string();
+        call("execute", &[&h, "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT UNIQUE)", "[]"]);
+        let added = call("query", &[&h, "INSERT INTO items (name) VALUES (?), (?) RETURNING id, name", r#"["a","b"]"#]);
+        assert_eq!(added, json!({ "columns": ["id", "name"], "rows": [[1, "a"], [2, "b"]], "rows_affected": 2, "last_insert_rowid": 2 }));
+        let with = call("query", &[&h, "WITH more(name) AS (SELECT 'c') INSERT INTO items (name) SELECT name FROM more", "[]"]);
+        assert_eq!((&with["rows"], &with["rows_affected"], &with["last_insert_rowid"]), (&json!([]), &json!(1), &json!(3)), "{with}");
+        // A query that reads says nothing of rows changed.
+        assert_eq!(call("query", &[&h, "SELECT count(*) FROM items", "[]"]), json!({ "columns": ["count(*)"], "rows": [[3]] }));
+        // One that fails, or whose answer is too large to give, has changed nothing.
+        assert!(call("query", &[&h, "INSERT INTO items (name) VALUES ('d'), ('a') RETURNING id", "[]"])["error"].is_string());
+        let many = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000) INSERT INTO items (name) SELECT 'n' || i FROM n RETURNING id";
+        assert!(call("query", &[&h, many, "[]"])["error"].as_str().unwrap_or("").contains("row limit"));
+        for refused in [
+            "CREATE TABLE copy AS SELECT ' RETURNING ' AS x",
+            "UPDATE sqlite_master SET sql = '' RETURNING name",
+            "INSERT INTO _softn_migrations VALUES (1, '', '', '') RETURNING version",
+        ] {
+            assert!(call("query", &[&h, refused, "[]"])["error"].is_string(), "{refused}");
+        }
+        assert_eq!(call("query", &[&h, "SELECT count(*) FROM items", "[]"])["rows"], json!([[3]]));
+        // Inside the app's own transaction it is that transaction's to keep or undo.
+        call("execute", &[&h, "BEGIN", "[]"]);
+        call("query", &[&h, "DELETE FROM items WHERE name = 'a' RETURNING id", "[]"]);
+        call("execute", &[&h, "ROLLBACK", "[]"]);
+        assert_eq!(call("query", &[&h, "SELECT count(*) FROM items", "[]"])["rows"], json!([[3]]));
+        drop(bridge);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Only a name a bundler made from the file's contents is kept for a year without asking
+    /// again: a picture an author names `-1920x1080` or `-version2` is one they will replace.
+    #[test]
+    fn only_a_bundlers_names_are_immutable() {
+        for name in ["assets/index-Ab12Cd34.js", "assets/index-Zy9_xW-1.css", "assets/logo-DkP3x9aB.png", "chunk-5QGRTX5M.js", "static/js/main.a1b2c3d4.js", "app.0123456789abcdef0123.css"] {
+            assert!(is_fingerprinted_asset_path(name), "{name}");
+        }
+        for name in [
+            "hero-1920x1080.jpg", "hero-1280x720.jpg", "assets/hero-1280x720.jpg", "logo-version2.png", "assets/logo-version2.png",
+            "photo-20261222.jpg", "IMG-IMG_2034.JPG", "report-Summer24.png", "fonts/inter-regular400.woff2", "app.js",
+        ] {
+            assert!(!is_fingerprinted_asset_path(name), "{name}");
+        }
     }
 
     fn root_htaccess_denies(source: &str, method: &str, path: &str) -> bool {
@@ -6756,6 +7359,121 @@ echo json_encode([
         drop(ContainerBackendRuntime::load(&manifest, &bundle, &data, Some(1)).unwrap().unwrap());
         assert_eq!(column(&database, "SELECT name FROM items ORDER BY rowid"), ["from-seed"]);
         assert_eq!(column(&database, "SELECT label FROM tags ORDER BY rowid"), ["seeded"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Version two of the seeded app: the same database, upgraded by `migrations`.
+    fn declare_migrations(bundle: &Path, schema_version: i64, migrations: &str) -> ServerManifest {
+        write_file(
+            bundle,
+            "manifest.json",
+            &format!(
+                r#"{{"id":"com.test.seeded","name":"Seeded","version":"2.0.0","engine":2,"main":"index.html",
+                   "backend":{{"runtime":"javascript","entry":"backend/server.js","mode":"api","routes":["/api/"]}},
+                   "databases":[{{"name":"app","engine":"sqlite","file":"app.db","seedSql":"seed.sql","seedJson":"seed.json",
+                     "schemaVersion":{schema_version},"migrations":{migrations}}}]}}"#
+            ),
+        );
+        crate::bundle::load_manifest(bundle).unwrap()
+    }
+
+    fn number(database: &Path, sql: &str) -> i64 {
+        Connection::open(database).unwrap().query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    fn start(manifest: &ServerManifest, bundle: &Path, data: &Path) -> Result<Arc<ContainerBackendRuntime>, String> {
+        ContainerBackendRuntime::load(manifest, bundle, data, Some(1)).map(|runtime| runtime.unwrap())
+    }
+
+    /// An update's `databases[].migrations` run on the database the version before it left, once,
+    /// under the browser container's rules (`xdb-sql-bridge.ts` `applyDeclaredMigrations`). This
+    /// host read none of them, so the new version met the old tables: "no such column".
+    #[test]
+    fn declared_migrations_upgrade_a_live_database_once() {
+        let (root, bundle, data, database) = seeded_app("migrate-live", r#"{"tags":[{"label":"seeded"}]}"#);
+        let first = crate::bundle::load_manifest(&bundle).unwrap();
+        drop(start(&first, &bundle, &data).unwrap());
+        Connection::open(&database).unwrap().execute("INSERT INTO items (name) VALUES ('mine')", []).unwrap();
+
+        // A byte order mark is not part of the text, in the browser's reading or its checksum.
+        let sql = "ALTER TABLE items ADD COLUMN priority INTEGER NOT NULL DEFAULT 3; UPDATE items SET priority = 5 WHERE name = 'mine';";
+        write_file(&bundle, "migrations/002.txt", &format!("\u{feff}{sql}"));
+        let second = declare_migrations(&bundle, 3, r#"[{"version":2,"file":"/migrations/002.txt"},{"nonsense":true}]"#);
+        for start_number in 1..=2 {
+            let runtime = start(&second, &bundle, &data).unwrap();
+            assert!(!matches!(runtime.resolve_static_asset("/migrations/002.txt"), Ok(Some(_))), "a migration is the server's own");
+            drop(runtime);
+            assert_eq!(column(&database, "SELECT name || priority FROM items ORDER BY rowid"), ["from-seed3", "mine5"], "start {start_number}");
+        }
+        assert_eq!(
+            column(&database, "SELECT version || ' ' || file || ' ' || checksum FROM _softn_migrations"),
+            [format!("2 migrations/002.txt {:x}", Sha256::digest(sql.as_bytes()))]
+        );
+        assert_eq!(number(&database, "PRAGMA user_version"), 3, "schemaVersion is where the last migration leaves it");
+
+        // An applied migration is history: another text under its number stops the app.
+        write_file(&bundle, "migrations/002.txt", "ALTER TABLE items ADD COLUMN other TEXT;");
+        let refused = start(&second, &bundle, &data).err().unwrap_or_default();
+        assert!(refused.contains("v2") && refused.contains("checksum"), "{refused}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A new database is seeded and then given every migration, the first included.
+    #[test]
+    fn declared_migrations_run_after_the_seeds_of_a_new_database() {
+        let (root, bundle, data, database) = seeded_app("migrate-new", r#"{"tags":[{"label":"seeded"}]}"#);
+        let manifest = declare_migrations(&bundle, 1, r#"[
+            {"version":3,"sql":"UPDATE items SET note = note || '3';"},
+            {"version":1,"sql":"ALTER TABLE items ADD COLUMN note TEXT DEFAULT '1';"}]"#);
+        drop(start(&manifest, &bundle, &data).unwrap());
+        assert_eq!(column(&database, "SELECT note FROM items"), ["13"]);
+        assert_eq!(number(&database, "PRAGMA user_version"), 3);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// One that fails puts back those before it in the same start, and says which it was.
+    #[test]
+    fn a_failed_migration_leaves_the_database_as_it_was() {
+        let (root, bundle, data, database) = seeded_app("migrate-failed", r#"{"tags":[{"label":"seeded"}]}"#);
+        let first = crate::bundle::load_manifest(&bundle).unwrap();
+        drop(start(&first, &bundle, &data).unwrap());
+        for (sql, says) in [
+            ("UPDATE missing SET x = 1;", "no such table"),
+            // The second row of a query fails, which a statement stepped once never reaches.
+            ("SELECT abs(value) FROM (SELECT 1 AS value UNION ALL SELECT -9223372036854775807 - 1);", "overflow"),
+            ("COMMIT; UPDATE items SET name = 'x';", "not authorized"),
+            ("DELETE FROM _softn_migrations;", "not authorized"),
+            ("CREATE TABLE taken (x); ALTER TABLE taken RENAME TO _taken;", "reserved"),
+            ("  ", "empty"),
+        ] {
+            let manifest = declare_migrations(&bundle, 1, &serde_json::to_string(&json!([
+                { "version": 2, "sql": "ALTER TABLE items ADD COLUMN priority INTEGER DEFAULT 3;" },
+                { "version": 3, "sql": sql },
+            ])).unwrap());
+            let failed = start(&manifest, &bundle, &data).err().unwrap_or_default();
+            assert!(failed.contains("v3") && failed.contains(says), "{sql}: {failed}");
+            assert_eq!(number(&database, "SELECT count(*) FROM pragma_table_info('items')"), 1, "{sql}");
+            assert_eq!(number(&database, "PRAGMA user_version"), 0, "{sql}");
+            assert_eq!(number(&database, "SELECT count(*) FROM sqlite_master WHERE substr(name, 1, 1) = '_'"), 0, "{sql}");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The usual way to change a table SQLite cannot alter, make another and drop the first, keeps
+    /// the rows that refer to it: migrations run with foreign keys off, as in the browser. With
+    /// them on, dropping the parent deletes every child.
+    #[test]
+    fn a_migration_that_rebuilds_a_parent_table_keeps_its_children() {
+        let (root, bundle, data, database) = seeded_app("migrate-rebuild", r#"{"tags":[{"label":"seeded"}]}"#);
+        write_file(&bundle, "seed.sql", "CREATE TABLE lists (id INTEGER PRIMARY KEY);
+            CREATE TABLE items (name TEXT, list INTEGER REFERENCES lists(id) ON DELETE CASCADE);
+            INSERT INTO lists VALUES (1); INSERT INTO items VALUES ('kept', 1);");
+        let first = crate::bundle::load_manifest(&bundle).unwrap();
+        drop(start(&first, &bundle, &data).unwrap());
+        let second = declare_migrations(&bundle, 2, r#"[{"version":2,"sql":"CREATE TABLE lists2 (id INTEGER PRIMARY KEY, title TEXT); INSERT INTO lists2 (id) SELECT id FROM lists; DROP TABLE lists; ALTER TABLE lists2 RENAME TO lists;"}]"#);
+        drop(start(&second, &bundle, &data).unwrap());
+        assert_eq!(column(&database, "SELECT name FROM items"), ["kept"]);
+        assert_eq!(number(&database, "SELECT count(*) FROM pragma_table_info('lists')"), 2);
         let _ = fs::remove_dir_all(&root);
     }
 

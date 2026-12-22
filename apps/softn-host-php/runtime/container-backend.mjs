@@ -23,7 +23,7 @@ import {
   openSync,
   closeSync,
 } from 'node:fs';
-import {join, dirname, relative, isAbsolute, resolve} from 'node:path';
+import {join, dirname, basename, relative, isAbsolute, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {SQL_LIMITS} from './sql.mjs';
@@ -301,6 +301,8 @@ function normalizeDbKey(rawUrl) {
   return {key: segs.join('/'), inMemory: false};
 }
 
+/** What SQLite and this host keep beside a database: never a database of the app's own. */
+const DB_SIDECAR_RE = /(?:-wal|-shm|-journal|\.softn_seeded|\.softn_new)$/i;
 const WINDOWS_RESERVED_DB_STEM_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 function safeDbFilename(key) {
@@ -383,7 +385,8 @@ function applySeedJson(db, payload) {
   let tablesSeeded = 0;
   let rowsInserted = 0;
   let statementsExecuted = 0;
-  db.exec('BEGIN');
+  // A savepoint, not BEGIN: a database is seeded inside a transaction of the host's (`seed`).
+  db.exec('SAVEPOINT softn_seed_json');
   try {
     for (const [tableName, rows] of Object.entries(tables)) {
       if (!Array.isArray(rows) || rows.length === 0) continue;
@@ -426,9 +429,9 @@ function applySeedJson(db, payload) {
       }
       tablesSeeded++;
     }
-    db.exec('COMMIT');
+    db.exec('RELEASE softn_seed_json');
   } catch (err) {
-    try { db.exec('ROLLBACK'); } catch {}
+    try { db.exec('ROLLBACK TO softn_seed_json; RELEASE softn_seed_json'); } catch {}
     throw err;
   }
   return {tablesCreated, tablesSeeded, rowsInserted, statementsExecuted};
@@ -451,48 +454,39 @@ function parseSqlParams(paramsJson) {
   return {kind: 'none'};
 }
 
-function isMultiStatementOrControl(sql) {
-  const trimmed = stripSqlCommentsPreservingQuotes(sql).trim();
-  if (/^(?:BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE|PRAGMA|VACUUM)\b/i.test(trimmed)) return true;
-  // Detect multiple statements separated by `;` outside string literals and quoted identifiers
-  let inSingle = false;
-  let inDouble = false;
-  let inBacktick = false;
-  let inBracket = false;
-  for (let i = 0; i < trimmed.length - 1; i++) {
-    const ch = trimmed[i];
-    if (inSingle) {
-      if (ch === "'") {
-        if (trimmed[i + 1] === "'") { i++; continue; }
-        inSingle = false;
-      }
-      continue;
-    }
-    if (inDouble) {
-      if (ch === '"') {
-        if (trimmed[i + 1] === '"') { i++; continue; }
-        inDouble = false;
-      }
-      continue;
-    }
-    if (inBacktick) {
-      if (ch === '`') {
-        if (trimmed[i + 1] === '`') { i++; continue; }
-        inBacktick = false;
-      }
-      continue;
-    }
-    if (inBracket) {
-      if (ch === ']') inBracket = false;
-      continue;
-    }
-    if (ch === "'") inSingle = true;
-    else if (ch === '"') inDouble = true;
-    else if (ch === '`') inBacktick = true;
-    else if (ch === '[') inBracket = true;
-    else if (ch === ';' && trimmed.slice(i + 1).trim() !== '') return true;
+/**
+ * Whether anything follows the first statement of `sql`. SQLite says where that one ends: a trigger's
+ * body has statements of its own, and a quote or a semicolon can stand where a scan of the text does
+ * not look for one.
+ */
+function hasMoreStatements(db, sql) {
+  const text = String(sql ?? '');
+  if (!/;\s*\S/.test(text)) return false;
+  let first;
+  try {
+    first = db.prepare(text).sourceSQL;
+  } catch (err) {
+    // Nothing before the first semicolon: `exec` goes past it.
+    if (err?.code === 'ERR_INVALID_STATE') return true;
+    throw err;
   }
-  return false;
+  return /[^\s;]/.test(stripSqlCommentsPreservingQuotes(text.slice(first.length)));
+}
+
+/** Whether a statement of this batch opens or ends a transaction or savepoint. A trigger's `END` does not. */
+function hasTransactionControl(uncommented) {
+  const words = /\btrigger\b/i.test(uncommented) ? 'savepoint|release|commit|rollback|begin' : 'savepoint|release|commit|rollback|begin|end';
+  return new RegExp(`(?:^|;)\\s*(?:${words})\\b`, 'i').test(uncommented);
+}
+
+/** What the last write of this connection changed, for PDO's rowCount() and lastInsertId(). */
+function lastWrite(db) {
+  return asHost(db, () => {
+    const stmt = db.prepare('SELECT changes() AS changes, last_insert_rowid() AS id, total_changes() AS total');
+    stmt.setReadBigInts(true);
+    const row = stmt.get();
+    return {changes: Number(row.changes), id: Number(row.id), total: Number(row.total)};
+  });
 }
 
 const MAX_SQL_RESULT_ROWS = 10_000;
@@ -506,6 +500,7 @@ const CONTAINER_SQL_LIMITS = Object.freeze({
   compoundSelect: 50,
 });
 const MAX_OVERLAY_BYTES = 16 * 1024 * 1024;
+const MAX_OVERLAY_ENTRIES = 4096;
 const MAX_CONTAINER_DATABASES = 8;
 const MAX_OPEN_DB_HANDLES = 32;
 const MAX_MEMORY_DB_HANDLES = 4;
@@ -527,6 +522,8 @@ function isHostReservedTable(name) {
 
 function containerSqlAuthorizer(action, a, b, database, state) {
   const C = SQLITE_CONST;
+  // The host's own statements on its migration ledger (`asHost`), which no app may touch.
+  if (state && state.host) return C.SQLITE_OK;
   if (state && state.inHostSavepoint && (action === C.SQLITE_TRANSACTION || action === C.SQLITE_SAVEPOINT)) {
     return C.SQLITE_DENY;
   }
@@ -732,7 +729,45 @@ function withOverlayLock(lockPath, fn) {
   }
 }
 
-function mergeAndPersistOverlay(overlayPath, initialJson, exportedJson, isProtected) {
+/**
+ * What a store of written files comes to: its files and empty folders, and the bytes they take. The
+ * engine also lists the folder a file was written in, which is there because the file is.
+ */
+function overlaySize({writes, dirs}, inBundle) {
+  const implied = dirs.length > 0 ? pathsOf(Object.keys(writes)) : inBundle;
+  let entries = 0;
+  let bytes = 0;
+  for (const key in writes) {
+    entries += 1;
+    bytes += Buffer.byteLength(key, 'utf8') + writes[key].length + 6;
+  }
+  for (const dir of dirs) {
+    if (implied.has(dir) || inBundle.has(dir)) continue;
+    entries += 1;
+    bytes += Buffer.byteLength(dir, 'utf8') + 3;
+  }
+  return {entries, bytes};
+}
+
+/** These files and every folder they are in. */
+function pathsOf(files) {
+  const paths = new Set();
+  for (const name of files) {
+    for (let path = normalizeVfsKey(name); path && !paths.has(path); path = path.slice(0, Math.max(0, path.lastIndexOf('/')))) paths.add(path);
+  }
+  return paths;
+}
+
+/**
+ * Save what a request changed in the app's files onto the stored ones, which other requests may have
+ * changed since. `initialJson` is what the engine's export is measured from: the overlay it was given,
+ * or '' when the export holds only what the request itself changed.
+ *
+ * Throws, with the store as it was, when the changes cannot be kept: past a limit, or no disk to write.
+ * A stored file is never dropped to make room. A store already at or past a limit can still be written
+ * over and deleted from: only a request that makes it grow past one is refused.
+ */
+function mergeAndPersistOverlay(overlayPath, initialJson, exportedJson, isProtected, bundleFiles) {
   const nextSanitized = sanitizeOverlayObj(exportedJson, isProtected);
   const nextStr =
     Object.keys(nextSanitized.writes).length === 0 &&
@@ -748,6 +783,8 @@ function mergeAndPersistOverlay(overlayPath, initialJson, exportedJson, isProtec
         ? readFileSync(overlayPath, 'utf8')
         : '';
     const merged = sanitizeOverlayObj(rawCurrent, isProtected);
+    const inBundle = pathsOf(bundleFiles);
+    const before = overlaySize(merged, inBundle);
     const delSet = new Set(merged.deleted);
     const dirSet = new Set(merged.dirs);
     const initDel = new Set(initObj.deleted);
@@ -769,6 +806,7 @@ function mergeAndPersistOverlay(overlayPath, initialJson, exportedJson, isProtec
     for (const d of nextDel) {
       if (!initDel.has(d)) {
         delSet.add(d);
+        dirSet.delete(d);
         delete merged.writes[d];
       }
     }
@@ -784,16 +822,36 @@ function mergeAndPersistOverlay(overlayPath, initialJson, exportedJson, isProtec
       if (!nextDirs.has(d)) dirSet.delete(d);
     }
 
-    const finalObj = {writes: merged.writes, deleted: [...delSet], dirs: [...dirSet]};
+    // Only a file of the bundle has to be remembered as deleted. The engine also lists files the app
+    // made itself, and an app that writes and deletes temporary files would have filled the store.
+    const finalObj = {writes: merged.writes, deleted: [...delSet].filter(d => inBundle.has(d)), dirs: [...dirSet]};
     if (Object.keys(finalObj.writes).length === 0 && finalObj.deleted.length === 0 && finalObj.dirs.length === 0) {
-      try { rmSync(overlayPath, {force: true}); } catch {}
+      rmSync(overlayPath, {force: true});
       return;
     }
-    const finalJson = JSON.stringify(finalObj);
-    if (Buffer.byteLength(finalJson, 'utf8') <= MAX_OVERLAY_BYTES) {
-      atomicWriteJson(overlayPath, finalJson);
+    const after = overlaySize(finalObj, inBundle);
+    if (after.entries > MAX_OVERLAY_ENTRIES && after.entries > before.entries) {
+      throw new Error(`the app's files would be ${after.entries}, more than the ${MAX_OVERLAY_ENTRIES} kept`);
     }
+    if (after.bytes > MAX_OVERLAY_BYTES && after.bytes > before.bytes) {
+      throw new Error(`the app's files would take ${after.bytes} bytes, more than the ${MAX_OVERLAY_BYTES} kept`);
+    }
+    atomicWriteJson(overlayPath, JSON.stringify(finalObj));
   });
+}
+
+/**
+ * The answer to a request whose files could not be kept, in place of the app's own: the app was told
+ * they were written, and what it answers would say so.
+ */
+function filesNotKept(err, method) {
+  const reason = String(err?.code ?? err?.message ?? err).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 300);
+  try { process.stderr.write(`softn: container files not saved: ${reason}\n`); } catch {}
+  return {
+    status: 500,
+    headers: [['Content-Type', 'application/json; charset=utf-8']],
+    bodyBase64: method === 'HEAD' ? '' : Buffer.from(JSON.stringify({error: 'The files this request wrote could not be saved.', code: 'files_not_saved'}), 'utf8').toString('base64'),
+  };
 }
 
 function clampContainerStatus(raw) {
@@ -946,9 +1004,126 @@ function assertNoSymlinkWithSidecars(filePath) {
   }
 }
 
+/**
+ * Put a connection in WAL mode. On a new file SQLite answers "database is locked" at once when
+ * another process is doing the same, whatever `busy_timeout` says, so requests that arrived together
+ * at a new app were refused. Nothing but the first change of a file ever waits here.
+ */
+function switchToWal(db) {
+  const deadline = Date.now() + 3000;
+  for (;;) {
+    try {
+      db.exec('PRAGMA journal_mode=WAL');
+      return;
+    } catch (err) {
+      if ((err?.errcode & 255) !== 5 || Date.now() >= deadline) throw err;
+      Atomics.wait(SLEEP_ARRAY, 0, 0, 10);
+    }
+  }
+}
+
+/** How long a request waits for another process to make, seed or migrate a database. */
+const SETUP_LOCK_WAIT_MS = 5000;
+
+/**
+ * Run `fn` as the only process that makes, seeds or migrates the database at `dbFile`. The lock is
+ * SQLite's own write lock on an empty side database, which the system lets go of when its holder
+ * ends, however it ends, and keeps for as long as the holder runs. So a killed process shuts nobody
+ * out, and a long migration is never taken for a dead one, as judging a lock file by its age would.
+ * A wait that runs out is SQLite's "database is locked", which is answered as the retryable busy.
+ */
+function withSetupLock(lockDir, dbFile, waitMs, fn) {
+  mkdirSync(lockDir, {recursive: true, mode: 0o700});
+  const lockFile = join(lockDir, `${basename(dbFile)}.lock`);
+  assertNoSymlinkWithSidecars(lockFile);
+  const lock = new DatabaseSync(lockFile, {allowExtension: false});
+  try {
+    try { chmodSync(lockFile, 0o600); } catch {}
+    lock.exec(`PRAGMA busy_timeout=${waitMs}; BEGIN IMMEDIATE;`);
+    return fn();
+  } finally {
+    lock.close();
+  }
+}
+
+function removeDatabaseFiles(file) {
+  for (const suffix of ['', '-wal', '-shm', '-journal']) rmSync(file + suffix, {force: true});
+}
+
+/** Rename a finished database into place. Windows refuses while a scanner still holds the new file. */
+function renameIntoPlace(from, to) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (err) {
+      if (attempt >= 20 || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err;
+      Atomics.wait(SLEEP_ARRAY, 0, 0, 25);
+    }
+  }
+}
+
+/**
+ * Copy a database as it is committed, whatever other processes are doing to it. The file alone is
+ * without what is still in its log, and is no database at all while the log is being written into it.
+ * A read of ours holds the log where it is: all that reaches the file meanwhile is in there too.
+ */
+function copyCommitted(from, to) {
+  const db = new DatabaseSync(from, {allowExtension: false});
+  try {
+    db.exec('PRAGMA busy_timeout=3000; BEGIN; SELECT count(*) FROM sqlite_master;');
+    copyFileSync(from, to);
+    if (existsSync(`${from}-wal`)) copyFileSync(`${from}-wal`, `${to}-wal`);
+  } finally {
+    db.close();
+  }
+}
+
+function asHost(db, fn) {
+  db.__softnAuthState.host = true;
+  try {
+    return fn();
+  } finally {
+    db.__softnAuthState.host = false;
+  }
+}
+
+// By the names' first characters: `_` is LIKE's wildcard for one character, so
+// `NOT LIKE '_%'` named no table at all and the seeds ran over the records again.
+function holdsAppTables(db) {
+  const row = db.prepare("SELECT count(*) AS cnt FROM sqlite_master WHERE type='table' AND substr(name, 1, 7) <> 'sqlite_' AND substr(name, 1, 1) <> '_'").get();
+  return Number(row?.cnt || 0) > 0;
+}
+
+/**
+ * The migrations a `databases` entry declares, oldest first, read as the browser's container reads
+ * them (archive.ts `parseExplicitDatabases`): an entry without a whole version of 1 or more, or
+ * with neither a file nor SQL, is not one.
+ */
+function declaredMigrations(cfg) {
+  const out = [];
+  for (const entry of Array.isArray(cfg?.migrations) ? cfg.migrations : []) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    if (!Number.isInteger(entry.version) || entry.version < 1) continue;
+    const file = typeof entry.file === 'string' && entry.file.trim()
+      ? entry.file.replace(/\\/g, '/').replace(/^\/+/, '')
+      : '';
+    const sql = typeof entry.sql === 'string' ? entry.sql : '';
+    if (file || sql) out.push({version: entry.version, file, sql});
+  }
+  return out.sort((a, b) => a.version - b.version);
+}
+
+const MAX_USER_VERSION = 0x7fffffff;
+
 class NodeSqlManager {
-  constructor({dbDir, databases, vfs, primaryDbFile = null}) {
+  constructor({dbDir, databases, vfs, bundleDir = null, primaryDbFile = null, migrationWatch = null, lockWaitMs = SETUP_LOCK_WAIT_MS}) {
     this.dbDir = dbDir;
+    this.lockDir = join(dirname(dbDir), 'container-locks');
+    this.lockWaitMs = lockWaitMs;
+    this.migrationWatch = migrationWatch;
+    this.bundleDir = bundleDir;
+    this.copies = new Set();
     this.databases = Array.isArray(databases) ? databases : [];
     this.vfs = vfs;
     this.primaryDbFile = primaryDbFile;
@@ -972,8 +1147,41 @@ class NodeSqlManager {
         const cfgName = String(cfg.name || '').toLowerCase();
         const cfgFileBase = cfgFile.replace(/\.db$|\.sqlite3?$/i, '');
         return lower === cfgFile || lower === cfgName || base === cfgName || base === cfgFileBase;
-      }) || (this.databases.length === 1 && !lower.includes('sim') ? this.databases[0] : undefined)
+      }) || (this.databases.length === 1 && !this.isSeparateDatabase(key) ? this.databases[0] : undefined)
     );
+  }
+
+  /** A database file the bundle carries, by its exact path. */
+  bundledDatabase(key) {
+    const bytes = this.vfs.get(key) ?? (this.bundleDir ? loadSelectedBundleVfs(this.bundleDir, [key]).get(key) : undefined);
+    return bytes && (bytes.byteLength === 0 || bytes.subarray(0, 16).toString('latin1') === 'SQLite format 3\0') ? bytes : null;
+  }
+
+  /**
+   * Whether a name the manifest does not declare is a database of its own. An app with one declared
+   * database reaches it by any other name (a PHP app's `DB_NAME`), as in the browser's container,
+   * unless the bundle carries a database by that name or the app made one: a copy it took, in this
+   * request or an earlier one. An empty file is not one: opening an unknown name used to leave it.
+   */
+  isSeparateDatabase(key) {
+    if (this.copies.has(key) || this.bundledDatabase(key)) return true;
+    let file;
+    try {
+      file = this.dbPathFor(key);
+      if (!existsSync(file)) return false;
+    } catch {
+      return false;
+    }
+    let db;
+    try {
+      db = new DatabaseSync(file, {allowExtension: false});
+      db.exec('PRAGMA busy_timeout=3000');
+      return holdsAppTables(db);
+    } catch {
+      return true;
+    } finally {
+      db?.close();
+    }
   }
 
   resolveCanonicalKey(rawKey) {
@@ -1004,19 +1212,25 @@ class NodeSqlManager {
 
   openConfigured(filePath) {
     const db = new DatabaseSync(filePath, {allowExtension: false, limits: CONTAINER_SQL_LIMITS});
-    if (filePath === ':memory:') {
-      db.exec('PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA max_page_count=8192;');
-    } else {
-      try { chmodSync(filePath, 0o600); } catch {}
-      db.exec(
-        'PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF; PRAGMA max_page_count=131072;'
-      );
+    try {
+      if (filePath === ':memory:') {
+        db.exec('PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA max_page_count=8192;');
+      } else {
+        try { chmodSync(filePath, 0o600); } catch {}
+        db.exec('PRAGMA busy_timeout=3000');
+        switchToWal(db);
+        db.exec('PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF; PRAGMA max_page_count=131072;');
+      }
+    } catch (err) {
+      // Not a database, or no disk to write: an open handle would keep Windows from removing the file.
+      try { db.close(); } catch {}
+      throw err;
     }
     if (typeof db.setAuthorizer !== 'function') {
       try { db.close(); } catch {}
       throw new Error('Node sqlite setAuthorizer is required for sandboxed container SQL');
     }
-    const authState = {inHostSavepoint: false};
+    const authState = {inHostSavepoint: false, host: false};
     db.setAuthorizer((action, a, b, database) => containerSqlAuthorizer(action, a, b, database, authState));
     db.__softnAuthState = authState;
     return db;
@@ -1027,7 +1241,7 @@ class NodeSqlManager {
     try {
       for (const entry of readdirSync(this.dbDir, {withFileTypes: true})) {
         if (!entry.isFile()) continue;
-        if (/(?:-wal|-shm|-journal|\.softn_seeded)$/i.test(entry.name)) continue;
+        if (DB_SIDECAR_RE.test(entry.name)) continue;
         count++;
       }
     } catch {}
@@ -1037,7 +1251,7 @@ class NodeSqlManager {
   isProtectedDbKey(key, filePath) {
     const safeName = (() => { try { return safeDbFilename(key); } catch { return ''; } })();
     const safeLower = safeName.toLowerCase();
-    if (/(?:-wal|-shm|-journal|\.softn_seeded)$/i.test(key) || /(?:-wal|-shm|-journal|\.softn_seeded)$/i.test(safeName)) {
+    if (DB_SIDECAR_RE.test(key) || DB_SIDECAR_RE.test(safeName)) {
       return true;
     }
     const lower = key.toLowerCase();
@@ -1065,95 +1279,270 @@ class NodeSqlManager {
     return false;
   }
 
+  /** Make, seed and migrate every declared database that is not yet as this version of the app declares it. */
   preseedAll() {
     for (const cfg of this.databases) {
-      const target = normalizeDbKey(cfg.file || `${cfg.name}.db`);
-      if (target.inMemory) continue;
-      const path = this.dbPathFor(target.key);
-      const marker = path + '.softn_seeded';
-      if (existsSync(marker)) continue;
-      const existedBefore = existsSync(path);
-      if (!existedBefore && typeof cfg.file === 'string') {
-        const norm = normalizeVfsKey(cfg.file);
-        const bundled = this.vfs.get(norm);
-        if (bundled) {
-          writeFileSync(path, bundled, {mode: 0o600});
-        }
-      }
+      const {key, inMemory} = normalizeDbKey(cfg.file || `${cfg.name}.db`);
+      if (inMemory) continue;
+      const schemaVersion = Number.isInteger(cfg.schemaVersion) && cfg.schemaVersion >= 1 ? cfg.schemaVersion : 0;
+      const setup = {cfg, key, path: this.dbPathFor(key), migrations: declaredMigrations(cfg), schemaVersion};
+      if (this.isPrepared(setup)) continue;
+      withSetupLock(this.lockDir, setup.path, this.lockWaitMs, () => {
+        // Another process may have done it all while this one waited.
+        if (!this.isPrepared(setup)) this.prepareDatabase(setup);
+      });
+    }
+  }
+
+  /**
+   * Seeded, and no migration left to run. Asked on every request, before any lock: two looks at the
+   * disk and, for an app that declares migrations, a read of the ledger on the connection the
+   * request then uses. The ledger is the database's own, so one restored from an older backup is
+   * migrated again, whatever its mark says.
+   */
+  isPrepared(setup) {
+    if (!existsSync(`${setup.path}.softn_seeded`) || !existsSync(setup.path)) return false;
+    if (!setup.migrations.length) return true;
+    const db = this.openConfigured(setup.path);
+    let prepared = false;
+    try {
+      prepared = this.migrationPlan(db, setup, true).pending.length === 0;
+      if (prepared) this.byKey.set(setup.key, {key: setup.key, db, ephemeral: false});
+      return prepared;
+    } finally {
+      if (!prepared) db.close();
+    }
+  }
+
+  /** Under the database's setup lock, and only there. */
+  prepareDatabase(setup) {
+    const {cfg, path} = setup;
+    const marker = `${path}.softn_seeded`;
+    if (!existsSync(path)) {
+      const bundled = typeof cfg.file === 'string' ? this.vfs.get(normalizeVfsKey(cfg.file)) : undefined;
+      this.publishDatabase(path, bundled, db => {
+        this.seed(db, cfg);
+        this.migrate(db, setup, false);
+      });
+    } else {
       const db = this.openConfigured(path);
-      let seeded = false;
       try {
-        // If a database file already existed (for example from a FormLogic backup restore)
-        // and already contains user tables, do not re-run seed inserts over restored data.
-        // By the names' first characters: `_` is LIKE's wildcard for one character, so
-        // `NOT LIKE '_%'` named no table at all and the seeds ran over the records again.
-        const existingTables = existedBefore
-          ? db.prepare("SELECT count(*) AS cnt FROM sqlite_master WHERE type='table' AND substr(name, 1, 7) <> 'sqlite_' AND substr(name, 1, 1) <> '_'").get()
-          : {cnt: 0};
-        const alreadyPopulated = Number(existingTables?.cnt || 0) > 0;
-        if (!alreadyPopulated && typeof cfg.seedSql === 'string' && cfg.seedSql.trim()) {
-          const norm = normalizeVfsKey(cfg.seedSql);
-          const bundledSql = this.vfs.get(norm);
-          const sqlText = bundledSql ? bundledSql.toString('utf8') : cfg.seedSql;
-          if (sqlText.trim()) {
-            assertSafeSqlStatement(sqlText);
-            const strippedLower = stripSqlCommentsPreservingQuotes(sqlText).toLowerCase();
-            const hasRename = /\brename\b/.test(strippedLower);
-            const hasExplicitTx = /\b(?:begin|commit|rollback|savepoint|release|end)\b/.test(strippedLower);
-            if (hasRename && hasExplicitTx) {
-              throw new Error('Seed SQL cannot mix transaction/savepoint control with RENAME');
-            }
-            const reservedBefore = this.reservedObjects(db);
-            // Always wrap seedSql inside a host savepoint so no DDL/RENAME can commit into
-            // the host-reserved `_` namespace before the post-execution diff runs.
-            const useSp = true;
-            db.exec('SAVEPOINT softn_seed_guard');
-            try {
-              if (useSp && db.__softnAuthState) db.__softnAuthState.inHostSavepoint = true;
-              try {
-                db.exec(sqlText);
-              } finally {
-                if (db.__softnAuthState) db.__softnAuthState.inHostSavepoint = false;
-              }
-              for (const name of this.reservedObjects(db)) {
-                if (!reservedBefore.has(name)) {
-                  throw new Error('Seed SQL cannot create or rename objects in host-reserved _ namespace');
-                }
-              }
-              if (useSp) db.exec('RELEASE softn_seed_guard');
-            } catch (seedErr) {
-              if (useSp) {
-                try { db.exec('ROLLBACK TO softn_seed_guard; RELEASE softn_seed_guard'); } catch {}
-              }
-              throw seedErr;
-            }
-          }
-        }
-        if (!alreadyPopulated && cfg.seedJson !== undefined && cfg.seedJson !== null) {
-          let payload = cfg.seedJson;
-          if (typeof payload === 'string') {
-            const norm = normalizeVfsKey(payload);
-            const bundledJson = this.vfs.get(norm);
-            if (bundledJson) payload = bundledJson.toString('utf8');
-          }
-          if (typeof payload !== 'string' || payload.trim()) {
-            applySeedJson(db, payload);
-          }
-        }
-        seeded = true;
+        // A database file that already existed (for example from a FormLogic backup restore)
+        // and holds the app's tables is not seeded again: its records are the app's now.
+        const persisted = existsSync(marker) || holdsAppTables(db);
+        if (!persisted) this.seed(db, cfg);
+        this.migrate(db, setup, persisted);
       } finally {
         db.close();
-        // A seed that failed on a database it made (seedSql or seedJson) leaves none behind, as
-        // the Rust host does: the next attempt starts from nothing. Left, the database had the
-        // seed SQL's rows and no mark, and would be taken for one restored from a backup.
-        if (!seeded && !existedBefore) {
-          for (const file of [path, `${path}-wal`, `${path}-shm`, `${path}-journal`]) {
-            try { rmSync(file, {force: true}); } catch {}
+      }
+    }
+    writeFileSync(marker, '1', {mode: 0o600});
+  }
+
+  /**
+   * Make a database beside its place, from its bytes or by a function that writes it, and rename it
+   * there once it is whole. Nothing is ever deleted from its place: a seed that failed, or a process
+   * that was killed, leaves only the unfinished file, which the next process to hold the lock clears
+   * away and starts again.
+   */
+  publishDatabase(path, bytes, fill) {
+    const unfinished = `${path}.softn_new`;
+    assertNoSymlinkWithSidecars(unfinished);
+    removeDatabaseFiles(unfinished);
+    try {
+      if (typeof bytes === 'function') bytes(unfinished);
+      else if (bytes) writeFileSync(unfinished, bytes, {mode: 0o600});
+      const db = this.openConfigured(unfinished);
+      try {
+        fill(db);
+      } finally {
+        db.close();
+      }
+      // The last connection to close writes the log into the database. One left would hold commits.
+      if (existsSync(`${unfinished}-wal`)) throw new Error('The new database was not written out whole');
+      // With no database beside them these are nobody's, and SQLite would replay them into this one.
+      for (const suffix of ['-wal', '-shm', '-journal']) rmSync(path + suffix, {force: true});
+      renameIntoPlace(unfinished, path);
+    } catch (err) {
+      try { removeDatabaseFiles(unfinished); } catch {}
+      throw err;
+    }
+  }
+
+  /** The app's declared seeds, all or nothing. */
+  seed(db, cfg) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (typeof cfg.seedSql === 'string' && cfg.seedSql.trim()) {
+        const bundledSql = this.vfs.get(normalizeVfsKey(cfg.seedSql));
+        const sqlText = bundledSql ? bundledSql.toString('utf8') : cfg.seedSql;
+        if (sqlText.trim()) {
+          const words = stripSqlCommentsPreservingQuotes(sqlText).toLowerCase();
+          if (/\brename\b/.test(words) && /\b(?:begin|commit|rollback|savepoint|release|end)\b/.test(words)) {
+            throw new Error('Seed SQL cannot mix transaction/savepoint control with RENAME');
           }
+          this.runAppSql(db, sqlText, 'Seed SQL');
         }
       }
-      writeFileSync(marker, '1', {mode: 0o600});
+      if (cfg.seedJson !== undefined && cfg.seedJson !== null) {
+        let payload = cfg.seedJson;
+        if (typeof payload === 'string') {
+          const bundledJson = this.vfs.get(normalizeVfsKey(payload));
+          if (bundledJson) payload = bundledJson.toString('utf8');
+        }
+        if (typeof payload !== 'string' || payload.trim()) applySeedJson(db, payload);
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      try { if (db.isTransaction) db.exec('ROLLBACK'); } catch {}
+      throw err;
     }
+  }
+
+  /**
+   * Run SQL the bundle carries, a seed or a migration, inside a transaction of the host's. It is the
+   * app's SQL and is held to what the app's own requests are: the authorizer's rules, no transaction
+   * of its own (so nothing can be committed before the check that follows it), and no object in the
+   * host's `_` namespace, by any name it is given.
+   */
+  runAppSql(db, sqlText, what) {
+    assertSafeSqlStatement(sqlText);
+    const reservedBefore = this.reservedObjects(db);
+    // One INSERT of many thousand rows compiles to more than a request's statement may
+    // (migrations.mjs `applyMigration` lifts the same limit, for the same reason).
+    const limits = db.limits;
+    const held = limits?.vdbeOp;
+    if (held !== undefined) limits.vdbeOp = 250_000_000;
+    db.exec('SAVEPOINT softn_app_sql');
+    try {
+      db.__softnAuthState.inHostSavepoint = true;
+      try {
+        db.exec(sqlText);
+      } finally {
+        db.__softnAuthState.inHostSavepoint = false;
+        if (held !== undefined) limits.vdbeOp = held;
+      }
+      for (const name of this.reservedObjects(db)) {
+        if (!reservedBefore.has(name)) {
+          throw new Error(`${what} cannot create or rename objects in host-reserved _ namespace`);
+        }
+      }
+      db.exec('RELEASE softn_app_sql');
+    } catch (err) {
+      try { db.exec('ROLLBACK TO softn_app_sql; RELEASE softn_app_sql'); } catch {}
+      throw err;
+    }
+  }
+
+  /** A migration's SQL, as the browser's container decodes it, or null when the bundle has no such file. */
+  migrationSql(migration) {
+    if (!migration.file) return migration.sql;
+    const bytes = this.vfs.get(migration.file);
+    return bytes ? new TextDecoder().decode(bytes) : null;
+  }
+
+  /**
+   * Which declared migrations this database still needs. The rules, the ledger and its columns are
+   * the browser container's (xdb-sql-bridge.ts `applyDeclaredMigrations`), so a database can move
+   * between the two. A migration that was applied and has changed since is refused.
+   */
+  migrationPlan(db, {key, migrations, schemaVersion}, persisted) {
+    const applied = new Map();
+    const hasLedger = asHost(db, () => {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='_softn_migrations'").get()) return false;
+      for (const row of db.prepare('SELECT version, checksum FROM _softn_migrations').all()) {
+        const version = Number(row.version);
+        if (Number.isInteger(version) && version > 0) applied.set(version, String(row.checksum ?? ''));
+      }
+      return true;
+    });
+    let current = Math.max(0, Number(db.prepare('PRAGMA user_version').get()?.user_version) || 0, ...applied.keys());
+    // A database from before the app declared any migration is its first version.
+    if (!hasLedger && current === 0 && persisted && migrations[0].version > 1) current = 1;
+    for (const migration of migrations) {
+      const recorded = applied.get(migration.version);
+      const sqlText = recorded ? this.migrationSql(migration) : null;
+      if (sqlText === null) continue;
+      const checksum = createHash('sha256').update(sqlText, 'utf8').digest('hex');
+      if (recorded !== checksum) {
+        throw Object.assign(
+          new Error(`Migration v${migration.version} checksum mismatch for database "${key}" (already applied with ${recorded.slice(0, 12)}, manifest provides ${checksum.slice(0, 12)})`),
+          {startupStage: 'database_migrations'}
+        );
+      }
+    }
+    return {
+      current,
+      target: Math.max(schemaVersion, migrations.at(-1).version),
+      pending: migrations.filter(m => m.version > current && !applied.has(m.version)),
+    };
+  }
+
+  /**
+   * Bring a database to the version the manifest declares: every pending migration, or none of them.
+   * Each is recorded with the SHA-256 of its text in the ledger, which only the host may touch.
+   */
+  migrate(db, setup, persisted) {
+    if (!setup.migrations.length) return;
+    // Off, as the browser's container has them, and only outside a transaction does it take: a table
+    // is changed by filling a new one and dropping the old, and with foreign keys on that DROP
+    // deletes every row that refers to it.
+    db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;');
+    let running = null;
+    try {
+      const {pending, current, target} = this.migrationPlan(db, setup, persisted);
+      if (pending.length) {
+        asHost(db, () => db.exec(
+          'CREATE TABLE IF NOT EXISTS _softn_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL, file TEXT, applied_at TEXT NOT NULL)'
+        ));
+        let reached = current;
+        for (const migration of pending) {
+          running = migration;
+          if (migration.version > MAX_USER_VERSION) throw new Error('its version is not one SQLite can record');
+          const sqlText = this.migrationSql(migration);
+          if (sqlText === null || !sqlText.trim()) throw new Error('its SQL is missing or empty');
+          const checksum = createHash('sha256').update(sqlText, 'utf8').digest('hex');
+          this.migrationWatch?.starting({
+            name: `${setup.key} v${migration.version}`,
+            file: migration.file ? basename(migration.file) : `v${migration.version} of ${setup.key}`,
+            sha256: checksum,
+          });
+          this.runAppSql(db, sqlText, `Migration v${migration.version}`);
+          asHost(db, () => db
+            .prepare('INSERT INTO _softn_migrations (version, checksum, file, applied_at) VALUES (?, ?, ?, ?)')
+            .run(migration.version, checksum, migration.file || null, new Date().toISOString()));
+          db.exec(`PRAGMA user_version=${migration.version}`);
+          this.migrationWatch?.finished();
+          reached = migration.version;
+        }
+        running = null;
+        if (target > reached) {
+          if (target > MAX_USER_VERSION) throw new Error(`Invalid target schema version (${target}) for database "${setup.key}"`);
+          db.exec(`PRAGMA user_version=${target}`);
+        }
+      }
+      db.exec('COMMIT');
+    } catch (err) {
+      try { if (db.isTransaction) db.exec('ROLLBACK'); } catch {}
+      const named = running && !err.startupStage
+        // Its name without its folders: the log takes a path for one of the server's and leaves it out.
+        ? new Error(`Migration v${running.version}${running.file ? ` (${basename(running.file)})` : ''} for database "${setup.key}" failed: ${err.message}`, {cause: err})
+        : err;
+      throw Object.assign(named, {startupStage: err.startupStage || 'database_migrations'});
+    } finally {
+      try { db.exec('PRAGMA foreign_keys=ON'); } catch {}
+    }
+    this.migrationWatch?.applied();
+  }
+
+  /** Put a database the bundle carries where it is kept, the first time it is asked for. */
+  placeBundled(key, filePath) {
+    if (existsSync(filePath)) return;
+    const bundled = this.bundledDatabase(key);
+    if (!bundled?.byteLength) return;
+    withSetupLock(this.lockDir, filePath, this.lockWaitMs, () => {
+      if (!existsSync(filePath)) this.publishDatabase(filePath, bundled, () => {});
+    });
   }
 
   open(rawUrl) {
@@ -1173,7 +1562,7 @@ class NodeSqlManager {
         return {id};
       }
       const safeName = safeDbFilename(canonical);
-      if (/(?:-wal|-shm|-journal|\.softn_seeded)$/i.test(canonical) || /(?:-wal|-shm|-journal|\.softn_seeded)$/i.test(safeName)) {
+      if (DB_SIDECAR_RE.test(canonical) || DB_SIDECAR_RE.test(safeName)) {
         return {error: 'cannot open SQLite sidecar file directly', code: 1, unique: false};
       }
       let shared = this.byKey.get(canonical);
@@ -1182,6 +1571,7 @@ class NodeSqlManager {
         if (this.byKey.size >= MAX_CONTAINER_DATABASES || (!existsSync(filePath) && this.countDbFiles() >= MAX_CONTAINER_DATABASES)) {
           return {error: `database file limit exceeded (max ${MAX_CONTAINER_DATABASES})`, code: 18, unique: false};
         }
+        this.placeBundled(canonical, filePath);
         shared = {key: canonical, db: this.openConfigured(filePath), ephemeral: false};
         this.byKey.set(canonical, shared);
       }
@@ -1216,6 +1606,40 @@ class NodeSqlManager {
     return names;
   }
 
+  /**
+   * Run a guest's statement: with `savepoint` inside one of the host's, in which it cannot end the
+   * transaction, and with `check` refused (and put back) when an object in the host's `_` namespace
+   * is there after it that was not before, by whatever name it was given.
+   */
+  guarded(db, {savepoint, check}, run) {
+    const reservedBefore = check ? this.reservedObjects(db) : null;
+    const spName = savepoint ? `softn_ddl_${Math.random().toString(16).slice(2, 10)}` : null;
+    if (spName) db.exec(`SAVEPOINT ${spName}`);
+    try {
+      let out;
+      try {
+        if (spName && db.__softnAuthState) db.__softnAuthState.inHostSavepoint = true;
+        out = run();
+      } finally {
+        if (db.__softnAuthState) db.__softnAuthState.inHostSavepoint = false;
+      }
+      if (reservedBefore) {
+        for (const name of this.reservedObjects(db)) {
+          if (!reservedBefore.has(name)) {
+            throw new Error('Creating or renaming a table into the host-reserved _ namespace is not permitted');
+          }
+        }
+      }
+      if (spName) db.exec(`RELEASE ${spName}`);
+      return out;
+    } catch (err) {
+      if (spName) {
+        try { db.exec(`ROLLBACK TO ${spName}; RELEASE ${spName}`); } catch {}
+      }
+      throw err;
+    }
+  }
+
   execute(handleId, sql, paramsJson) {
     const managed = this.handles.get(handleId);
     if (!managed) return {error: `invalid sqlite connection handle ${handleId}`, code: 21, unique: false};
@@ -1224,62 +1648,37 @@ class NodeSqlManager {
       const uncommented = stripSqlCommentsPreservingQuotes(String(sql ?? ''));
       const lower = uncommented.toLowerCase();
       const params = parseSqlParams(paramsJson);
-      const multi = params.kind === 'none' && isMultiStatementOrControl(uncommented);
+      // PDO sends an empty list for a statement with no parameters.
+      const bare = params.kind === 'none'
+        || (params.kind === 'array' ? params.values.length === 0 : Object.keys(params.values).length === 0);
+      const multi = bare && hasMoreStatements(managed.db, sql);
       const mayMutateSchema = lower.includes('alter') || lower.includes('create') || lower.includes('rename');
-      const hasTxControl = /\b(?:savepoint|release|commit|rollback|begin|end)\b/i.test(lower);
+      const hasTxControl = hasTransactionControl(uncommented);
       if (mayMutateSchema && multi && hasTxControl) {
         return {error: 'Cannot mix transaction/savepoint control with multi-statement DDL', code: 23, unique: false};
       }
       // Guard both detected DDL and all non-tx multi-statement batches with a host savepoint
       // (failing closed if SAVEPOINT cannot open), and check reserved objects on every multi-statement batch.
       const guardReserved = mayMutateSchema || (multi && !hasTxControl);
-      const checkReserved = guardReserved || multi;
-      const reservedBefore = checkReserved ? this.reservedObjects(managed.db) : null;
-      const spName = guardReserved ? `softn_ddl_${Math.random().toString(16).slice(2, 10)}` : null;
-      let spOpen = false;
-      if (spName) {
-        managed.db.exec(`SAVEPOINT ${spName}`);
-        spOpen = true;
-      }
-      let out;
-      try {
-        if (spOpen && managed.db.__softnAuthState) managed.db.__softnAuthState.inHostSavepoint = true;
-        try {
-          if (multi) {
-            managed.db.exec(sql);
-            out = {rows_affected: 0, last_insert_rowid: 0};
-          } else {
-            const stmt = managed.db.prepare(sql);
-            if (typeof stmt.setAllowBareNamedParameters === 'function') stmt.setAllowBareNamedParameters(true);
-            const info =
-              params.kind === 'array'
-                ? stmt.run(...params.values)
-                : params.kind === 'object'
-                  ? stmt.run(params.values)
-                  : stmt.run();
-            out = {
-              rows_affected: Number(info?.changes ?? 0),
-              last_insert_rowid: Number(info?.lastInsertRowid ?? 0),
-            };
-          }
-        } finally {
-          if (managed.db.__softnAuthState) managed.db.__softnAuthState.inHostSavepoint = false;
+      return this.guarded(managed.db, {savepoint: guardReserved, check: guardReserved || multi}, () => {
+        if (multi) {
+          managed.db.exec(sql);
+          const last = lastWrite(managed.db);
+          return {rows_affected: last.changes, last_insert_rowid: last.id};
         }
-        if (reservedBefore) {
-          for (const name of this.reservedObjects(managed.db)) {
-            if (!reservedBefore.has(name)) {
-              throw new Error('Creating or renaming a table into the host-reserved _ namespace is not permitted');
-            }
-          }
-        }
-        if (spOpen) managed.db.exec(`RELEASE ${spName}`);
-        return out;
-      } catch (innerErr) {
-        if (spOpen) {
-          try { managed.db.exec(`ROLLBACK TO ${spName}; RELEASE ${spName}`); } catch {}
-        }
-        throw innerErr;
-      }
+        const stmt = managed.db.prepare(sql);
+        if (typeof stmt.setAllowBareNamedParameters === 'function') stmt.setAllowBareNamedParameters(true);
+        const info =
+          params.kind === 'array'
+            ? stmt.run(...params.values)
+            : params.kind === 'object'
+              ? stmt.run(params.values)
+              : stmt.run();
+        return {
+          rows_affected: Number(info?.changes ?? 0),
+          last_insert_rowid: Number(info?.lastInsertRowid ?? 0),
+        };
+      });
     } catch (err) {
       return classifySqlError(err);
     }
@@ -1290,49 +1689,63 @@ class NodeSqlManager {
     if (!managed) return {error: `invalid sqlite connection handle ${handleId}`, code: 21, unique: false};
     try {
       assertSafeSqlStatement(sql);
-      const params = parseSqlParams(paramsJson);
-      const stmt = managed.db.prepare(sql);
-      if (typeof stmt.readOnly === 'boolean' && !stmt.readOnly) {
-        return {error: 'SQLite query() only permits read-only statements; use execute() for writes/DDL', code: 23, unique: false};
-      }
-      if (typeof stmt.setAllowBareNamedParameters === 'function') stmt.setAllowBareNamedParameters(true);
-      if (typeof stmt.setReturnArrays === 'function') stmt.setReturnArrays(true);
-      const colMeta = typeof stmt.columns === 'function' ? stmt.columns() : [];
-      const columns = colMeta.map(c => String(c.name ?? c.column ?? ''));
-      const iter =
-        typeof stmt.iterate === 'function'
-          ? (params.kind === 'array'
-              ? stmt.iterate(...params.values)
-              : params.kind === 'object'
-                ? stmt.iterate(params.values)
-                : stmt.iterate())
-          : (params.kind === 'array'
-              ? stmt.all(...params.values)
-              : params.kind === 'object'
-                ? stmt.all(params.values)
-                : stmt.all());
-      const rows = [];
-      let approxBytes = 0;
-      for (const row of iter) {
-        if (rows.length >= MAX_SQL_RESULT_ROWS) {
-          return {error: `SQL query exceeded row limit (${MAX_SQL_RESULT_ROWS})`, code: 18, unique: false};
-        }
-        const mapped = Array.isArray(row) ? row.map(fromSqlValue) : columns.map(col => fromSqlValue(row[col]));
-        for (const v of mapped) {
-          if (typeof v === 'string') approxBytes += v.length * 2;
-          else if (v && typeof v === 'object' && typeof v.hex === 'string') approxBytes += v.hex.length + 16;
-          else if (v && typeof v === 'object') approxBytes += 64;
-          else approxBytes += 8;
-        }
-        if (approxBytes > MAX_SQL_RESULT_BYTES) {
-          return {error: `SQL query exceeded result byte limit (${MAX_SQL_RESULT_BYTES})`, code: 18, unique: false};
-        }
-        rows.push(mapped);
-      }
-      return {columns, rows};
+      const uncommented = stripSqlCommentsPreservingQuotes(String(sql ?? ''));
+      // A write is let through as the browser's container lets it (`INSERT ... RETURNING` through
+      // PDO's query() or a prepared statement), under the rules execute() holds it to.
+      const schema = /^[\s;]*(?:alter|create)\b/i.test(uncommented);
+      const writes = /\b(?:insert|update|delete|replace)\b/i.test(uncommented);
+      return this.guarded(managed.db, {savepoint: schema || writes, check: schema}, () => {
+        const answer = this.readRows(managed.db, sql, writes, parseSqlParams(paramsJson));
+        // SQLite has written everything before the first row: an answer too large to give undoes it.
+        if (answer.error) throw Object.assign(new Error(answer.error), {answer});
+        return answer;
+      });
     } catch (err) {
-      return classifySqlError(err);
+      return err?.answer ?? classifySqlError(err);
     }
+  }
+
+  /** The columns and rows a statement answers and, when it wrote, what PDO reads of a write. */
+  readRows(db, sql, writes, params) {
+    const totalBefore = writes ? lastWrite(db).total : 0;
+    const stmt = db.prepare(sql);
+    if (typeof stmt.setAllowBareNamedParameters === 'function') stmt.setAllowBareNamedParameters(true);
+    if (typeof stmt.setReturnArrays === 'function') stmt.setReturnArrays(true);
+    const colMeta = typeof stmt.columns === 'function' ? stmt.columns() : [];
+    const columns = colMeta.map(c => String(c.name ?? c.column ?? ''));
+    const iter =
+      typeof stmt.iterate === 'function'
+        ? (params.kind === 'array'
+            ? stmt.iterate(...params.values)
+            : params.kind === 'object'
+              ? stmt.iterate(params.values)
+              : stmt.iterate())
+        : (params.kind === 'array'
+            ? stmt.all(...params.values)
+            : params.kind === 'object'
+              ? stmt.all(params.values)
+              : stmt.all());
+    const rows = [];
+    let approxBytes = 0;
+    for (const row of iter) {
+      if (rows.length >= MAX_SQL_RESULT_ROWS) {
+        return {error: `SQL query exceeded row limit (${MAX_SQL_RESULT_ROWS})`, code: 18, unique: false};
+      }
+      const mapped = Array.isArray(row) ? row.map(fromSqlValue) : columns.map(col => fromSqlValue(row[col]));
+      for (const v of mapped) {
+        if (typeof v === 'string') approxBytes += v.length * 2;
+        else if (v && typeof v === 'object' && typeof v.hex === 'string') approxBytes += v.hex.length + 16;
+        else if (v && typeof v === 'object') approxBytes += 64;
+        else approxBytes += 8;
+      }
+      if (approxBytes > MAX_SQL_RESULT_BYTES) {
+        return {error: `SQL query exceeded result byte limit (${MAX_SQL_RESULT_BYTES})`, code: 18, unique: false};
+      }
+      rows.push(mapped);
+    }
+    const last = writes ? lastWrite(db) : null;
+    if (last === null || last.total === totalBefore) return {columns, rows};
+    return {columns, rows, rows_affected: last.changes, last_insert_rowid: last.id};
   }
 
   seedJson(handleId, payload) {
@@ -1361,19 +1774,11 @@ class NodeSqlManager {
       ) {
         return {error: `database file limit exceeded (max ${MAX_CONTAINER_DATABASES})`, code: 18, unique: false};
       }
+      this.placeBundled(fromKey, srcPath);
       if (!existsSync(srcPath)) {
         return {error: 'source database does not exist', code: 14, unique: false};
       }
       if (srcPath === dstPath) return {bytes: lstatSync(srcPath).size};
-      // Flush WAL journal on source DB before file copy so the destination sees all committed writes.
-      try {
-        const ckpt = new DatabaseSync(srcPath, {allowExtension: false, limits: CONTAINER_SQL_LIMITS});
-        try {
-          ckpt.exec('PRAGMA busy_timeout=3000; PRAGMA wal_checkpoint(TRUNCATE);');
-        } finally {
-          ckpt.close();
-        }
-      } catch {}
       const existing = this.byKey.get(toNorm.key);
       if (existing) {
         try { existing.db.close(); } catch {}
@@ -1382,11 +1787,10 @@ class NodeSqlManager {
           if (m === existing) this.handles.delete(hid);
         }
       }
-      copyFileSync(srcPath, dstPath);
-      for (const suffix of ['-wal', '-shm', '-journal']) {
-        try { rmSync(dstPath + suffix, {force: true}); } catch {}
-      }
-      try { chmodSync(dstPath, 0o600); } catch {}
+      withSetupLock(this.lockDir, dstPath, this.lockWaitMs, () => {
+        this.publishDatabase(dstPath, file => copyCommitted(srcPath, file), () => {});
+      });
+      this.copies.add(toNorm.key);
       return {bytes: lstatSync(dstPath).size};
     } catch (err) {
       return classifySqlError(err);
@@ -1397,7 +1801,7 @@ class NodeSqlManager {
     const {key, inMemory} = normalizeDbKey(rawUrl);
     if (inMemory) return {ok: true, removed: false};
     // Reject sidecar files BEFORE dbPathFor(key) so `this.primaryKey` is never bound to a sidecar name.
-    if (/(?:-wal|-shm|-journal|\.softn_seeded)$/i.test(key) || /(?:-wal|-shm|-journal|\.softn_seeded)$/i.test(safeDbFilename(key))) {
+    if (DB_SIDECAR_RE.test(key) || DB_SIDECAR_RE.test(safeDbFilename(key))) {
       return {ok: false, removed: false};
     }
     let file;
@@ -1418,6 +1822,7 @@ class NodeSqlManager {
         if (m === existing) this.handles.delete(hid);
       }
     }
+    this.copies.delete(key);
     let removed = false;
     try {
       if (existsSync(file)) {
@@ -1565,6 +1970,7 @@ function collectSeedKeys(backend, databases) {
     if (typeof cfg.file === 'string') keys.push(cfg.file);
     if (typeof cfg.seedSql === 'string') keys.push(cfg.seedSql);
     if (typeof cfg.seedJson === 'string') keys.push(cfg.seedJson);
+    for (const {file} of declaredMigrations(cfg)) if (file) keys.push(file);
   }
   return keys;
 }
@@ -1717,7 +2123,7 @@ function atomicWriteJson(filePath, content) {
   const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   try {
     writeFileSync(tmp, content, {mode: 0o600});
-    renameSync(tmp, filePath);
+    renameIntoPlace(tmp, filePath);
   } catch (err) {
     try { rmSync(tmp, {force: true}); } catch {}
     throw err;
@@ -1733,7 +2139,9 @@ function checkContainerRateLimit({data, manifest, request, markLimited}) {
   const db = new DatabaseSync(rateFile, {allowExtension: false, limits: SQL_LIMITS});
   try {
     try { chmodSync(rateFile, 0o600); } catch {}
-    db.exec('PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA trusted_schema=OFF; PRAGMA max_page_count=4096;');
+    db.exec('PRAGMA busy_timeout=3000');
+    switchToWal(db);
+    db.exec('PRAGMA trusted_schema=OFF; PRAGMA max_page_count=4096;');
     db.exec('CREATE TABLE IF NOT EXISTS _request_limits(ip TEXT PRIMARY KEY, minute INTEGER NOT NULL, count INTEGER NOT NULL) STRICT');
     const rateKey = typeof request.rate_key === 'string' && request.rate_key ? request.rate_key : request.client_ip || '0.0.0.0';
     const minute = Math.floor(Date.now() / 60000);
@@ -2501,7 +2909,12 @@ function resolvePhpScript(vfs, backend, targetPath, frontendRoot = '') {
   return null;
 }
 
-export async function handleContainerRequest({root, bundle, data, manifest, config, request, hostContext = null, markLimited}) {
+/**
+ * `migrationWatch` hears of each declared migration before it starts, when it finished and when a
+ * database's are all applied (request-worker.mjs, for the runner's deadline). `lockWaitMs` is how
+ * long to wait for another process that is preparing a database.
+ */
+export async function handleContainerRequest({root, bundle, data, manifest, config, request, hostContext = null, markLimited, migrationWatch = null, lockWaitMs}) {
   const backend = manifest.backend;
   const runtime = String(backend.runtime).toLowerCase();
 
@@ -2533,7 +2946,10 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
       dbDir: join(data, 'databases'),
       databases: manifest.databases || [],
       vfs,
+      bundleDir: bundle,
       primaryDbFile,
+      migrationWatch,
+      lockWaitMs,
     });
     try {
       sqlManager.preseedAll();
@@ -2566,7 +2982,10 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
     dbDir: join(data, 'databases'),
     databases: manifest.databases || [],
     vfs,
+    bundleDir: bundle,
     primaryDbFile,
+    migrationWatch,
+    lockWaitMs,
   });
 
   try {
@@ -2784,8 +3203,14 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
         const mergedPhpEnv = {...safeBackendEnv, ...hostEnv};
         if (Object.keys(mergedPhpEnv).length > 0) app.setEnv(mergedPhpEnv);
         app.mountFiles(vfsObj);
+        let startOverlay = initialOverlay;
         if (initialOverlay) {
-          try { app.importOverlayJson(initialOverlay); } catch {}
+          try {
+            app.importOverlayJson(initialOverlay);
+          } catch {
+            // Not given to the app, so what it lacks was not deleted by it: only what it writes is saved.
+            startOverlay = '';
+          }
         }
         const raw = app.handleRequest(scriptToRun, sapiReqJson);
         const meta = JSON.parse(raw.metaJson || '{}');
@@ -2801,8 +3226,10 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
             : raw.bodyBase64 || Buffer.from(String(meta.body ?? ''), 'utf8').toString('base64');
         if (status < 500) {
           try {
-            mergeAndPersistOverlay(overlayPath, initialOverlay, app.exportOverlayJson(), k => isProtectedPhpOverlayPath(k, entryKey));
-          } catch {}
+            mergeAndPersistOverlay(overlayPath, startOverlay, app.exportOverlayJson(), k => isProtectedPhpOverlayPath(k, entryKey), Object.keys(vfsObj));
+          } catch (err) {
+            return filesNotKept(err, method);
+          }
         }
         return {
           status,
@@ -2907,6 +3334,7 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
       const overlayPath = join(data, 'rust-overlay.json');
       const rawInitialOverlay = existsSync(overlayPath) && !lstatSync(overlayPath).isSymbolicLink() ? readFileSync(overlayPath, 'utf8') : '';
       const initialOverlay = sanitizeRustOverlayJson(rawInitialOverlay, relEntry);
+      const bundleFiles = Object.keys(vfsObj);
       if (initialOverlay) {
         try {
           const ov = JSON.parse(initialOverlay);
@@ -2941,9 +3369,13 @@ export async function handleContainerRequest({root, bundle, data, manifest, conf
         if (status < 500) {
           try {
             if (typeof engine.exportRustOverlayJson === 'function') {
-              mergeAndPersistOverlay(overlayPath, initialOverlay, engine.exportRustOverlayJson(), k => isProtectedRustSourcePath(k, relEntry));
+              // What changed since the program started, on top of the files put back above, and not the
+              // whole of them: read as all there is, every request but the writer's own emptied the store.
+              mergeAndPersistOverlay(overlayPath, '', engine.exportRustOverlayJson(), k => isProtectedRustSourcePath(k, relEntry), bundleFiles);
             }
-          } catch {}
+          } catch (err) {
+            return filesNotKept(err, method);
+          }
         }
         return {
           status,

@@ -69,6 +69,12 @@ pub struct ContainerDatabaseConfig {
     pub seed_json: Option<serde_json::Value>,
     #[allow(dead_code)]
     pub persist: Option<bool>,
+    /// The version the database is at once its migrations have run. Read, as `migrations` is, by
+    /// `container_backend.rs`, which passes over what the browser's container passes over.
+    #[serde(rename = "schemaVersion")]
+    pub schema_version: Option<serde_json::Value>,
+    /// `[{ "version": 2, "file": "migrations/002.sql" } | { "version": 2, "sql": "…" }]`.
+    pub migrations: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]

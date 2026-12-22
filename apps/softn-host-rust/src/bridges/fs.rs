@@ -52,6 +52,9 @@ fn is_windows_reserved_name(segment: &str) -> bool {
 const MAX_SANDBOX_FILE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SANDBOX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_SANDBOX_ENTRIES: usize = 4096;
+/// How far a folder is counted. Past the limit above by this much, the bytes counted are too few,
+/// which only the byte limit reads.
+const MAX_SCANNED_ENTRIES: usize = 100_000;
 const MAX_LIST_DIR_ENTRIES: usize = 10_000;
 const MAX_PATH_BYTES: usize = 1024;
 const MAX_PATH_DEPTH: usize = 32;
@@ -97,7 +100,7 @@ fn dir_usage(root: &Path) -> Result<(u64, usize), String> {
                 continue;
             }
             entries += 1;
-            if entries > MAX_SANDBOX_ENTRIES {
+            if entries > MAX_SCANNED_ENTRIES {
                 return Ok((total_bytes, entries));
             }
             if meta.is_dir() {
@@ -352,13 +355,15 @@ impl FsBridge for NativeFsBridge {
             .map(|p| count_missing_ancestors(&canonical_root, p))
             .unwrap_or(0);
         let new_entries = missing_dirs.saturating_add(if existing_meta.is_some() { 0 } else { 1 });
-        if used_entries.saturating_add(new_entries) > MAX_SANDBOX_ENTRIES {
+        // The limits hold the store from growing: one past them from before there were any can
+        // still be written over, and brought back under them.
+        if new_entries > 0 && used_entries.saturating_add(new_entries) > MAX_SANDBOX_ENTRIES {
             return Err("Sandbox file count quota exceeded".into());
         }
         let next_total = used_bytes
             .saturating_sub(existing_len)
             .saturating_add(content.len() as u64);
-        if next_total > MAX_SANDBOX_TOTAL_BYTES {
+        if next_total > MAX_SANDBOX_TOTAL_BYTES && next_total > used_bytes {
             return Err("Sandbox total storage quota exceeded".into());
         }
         // Some of the directories may have been made before the one that failed: count
@@ -412,11 +417,13 @@ impl FsBridge for NativeFsBridge {
             .map(|p| count_missing_ancestors(&canonical_root, p))
             .unwrap_or(0);
         let new_entries = missing_dirs.saturating_add(if existing_meta.is_some() { 0 } else { 1 });
-        if used_entries.saturating_add(new_entries) > MAX_SANDBOX_ENTRIES {
+        // The limits hold the store from growing: one past them from before there were any can
+        // still be written over, and brought back under them.
+        if new_entries > 0 && used_entries.saturating_add(new_entries) > MAX_SANDBOX_ENTRIES {
             return Err("Sandbox file count quota exceeded".into());
         }
         let next_total = used_bytes.saturating_add(content.len() as u64);
-        if next_total > MAX_SANDBOX_TOTAL_BYTES {
+        if next_total > MAX_SANDBOX_TOTAL_BYTES && next_total > used_bytes {
             return Err("Sandbox total storage quota exceeded".into());
         }
         if let Err(e) = self.ensure_parent(&resolved) {
@@ -491,7 +498,7 @@ impl FsBridge for NativeFsBridge {
             }
         };
         let new_dirs = count_missing_ancestors(&canonical_root, &resolved);
-        if used_entries.saturating_add(new_dirs) > MAX_SANDBOX_ENTRIES {
+        if new_dirs > 0 && used_entries.saturating_add(new_dirs) > MAX_SANDBOX_ENTRIES {
             return Err("Sandbox file count quota exceeded".into());
         }
         if new_dirs > 0 {
@@ -522,8 +529,31 @@ fn count_missing_ancestors(canonical_root: &Path, target: &Path) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::NativeFsBridge;
+    use super::{NativeFsBridge, MAX_SANDBOX_ENTRIES};
     use crate::bridges::FsBridge;
+
+    /// The limits hold the store from growing. One that is past them already, from before this
+    /// host had any, goes on being used: with 5,000 files even writing over one was refused.
+    #[test]
+    fn a_store_past_its_limits_can_still_be_changed_and_emptied() {
+        let root = crate::test_dirs::temp_path("softn-fs-over-quota", "");
+        std::fs::create_dir_all(&root).unwrap();
+        for i in 0..MAX_SANDBOX_ENTRIES + 10 {
+            std::fs::write(root.join(format!("{i}.txt")), b"old").unwrap();
+        }
+        let mut files = NativeFsBridge::new(root.clone());
+        files.write_file("1.txt", "newer").unwrap();
+        files.append_file("1.txt", ", and more").unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("1.txt")).unwrap(), "newer, and more");
+        assert!(files.write_file("another.txt", "x").unwrap_err().contains("quota"));
+        assert!(files.append_file("another.txt", "x").unwrap_err().contains("quota"));
+        assert!(files.mkdir("folder").unwrap_err().contains("quota"));
+        for i in 0..11 {
+            files.delete_file(&format!("{i}.txt")).unwrap();
+        }
+        files.write_file("another.txt", "x").unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn sandbox(tag: &str) -> std::path::PathBuf {
         let dir = crate::test_dirs::temp_path(&format!("softn-fs-{tag}"), "");

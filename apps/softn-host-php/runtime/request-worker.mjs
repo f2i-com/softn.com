@@ -34,6 +34,25 @@ function markLimited(minute,bucket) {
     for(const name of readdirSync(all))if(name!==String(minute))rmSync(join(all,name),{recursive:true,force:true});
   } catch { /* see above */ }
 }
+/** What a migration the runner's deadline stopped too often is refused with, and how it is started again. */
+const migrationStopped=(file,stops)=>new Error(`Migration ${file} was stopped at the deadline ${stops} times and is not started again until it changes or migration-stopped.json is removed from the private data folder, or setup.php is run with --migration-deadline=SECONDS to apply it`);
+/**
+ * The same watch over the migrations a container app declares for its databases (container-backend.mjs)
+ * as over the private-sqlite ones below: the runner is told which one is running, writes down one its
+ * deadline stopped, and after three stops only setup.php's own run starts it again.
+ */
+function containerMigrationWatch(data) {
+  const marker=join(data,'migration-stopped.json');
+  let stopped=null;try{stopped=JSON.parse(readFileSync(marker,'utf8'));}catch{}
+  return {
+    starting({name,file,sha256}) {
+      if(setupDeadlineMs(process.env)===null&&stopped?.name===name&&stopped.sha256===sha256&&stopped.stops>=MIGRATION_ATTEMPTS)throw Object.assign(migrationStopped(file,stopped.stops),{startupStage:'migration_stopped'});
+      parentPort?.postMessage({migration:{name,file,sha256,marker,attempts:MIGRATION_ATTEMPTS}});
+    },
+    finished(){parentPort?.postMessage({migration:null});},
+    applied(){if(stopped)rmSync(marker,{force:true});},
+  };
+}
 // The answer PHP reads: exactly `{"status":N,"body":...}`, status first and
 // body last, so http.php passes the body's JSON text through untouched
 // (runtime/request.php softn_runner_result). Anything else is a host error.
@@ -86,7 +105,9 @@ try {
     if(!request||typeof request.path!=='string'||!request.path.startsWith('/')||typeof request.method!=='string')throw new Error('Invalid request');
     startupStage='container_backend';
     const hostContext=config.enableHostContext===true?JSON.parse(process.env.SOFTN_HOST_CONTEXT||'{}'):null;
-    const containerResult=await handleContainerRequest({root,bundle,data,manifest,config,request,hostContext,markLimited});
+    const containerResult=await handleContainerRequest({root,bundle,data,manifest,config,request,hostContext,markLimited,migrationWatch:containerMigrationWatch(data),
+      // setup.php's own run waits out any request that holds a database's setup lock: none may for longer than the runner's twenty seconds.
+      ...(setupDeadlineMs(process.env)===null?{}:{lockWaitMs:30_000})});
     if(containerResult.isMeta)emit({status:containerResult.status,body:containerResult.body});
     else emitContainer(containerResult);
   } else {
@@ -197,7 +218,7 @@ try {
       // somebody acts, so /api/meta and setup.php have to say what on.
       if(!operatorRun&&stopped?.name===name&&stopped.sha256===hash&&stopped.stops>=MIGRATION_ATTEMPTS) {
         startupStage='migration_stopped';
-        throw new Error(`Migration ${fileName} was stopped at the deadline ${stopped.stops} times and is not started again until it changes or migration-stopped.json is removed from the private data folder, or setup.php is run with --migration-deadline=SECONDS to apply it`);
+        throw migrationStopped(fileName,stopped.stops);
       }
       parentPort?.postMessage({migration:{name,file:fileName,sha256:hash,marker:stoppedNote,attempts:MIGRATION_ATTEMPTS}});
       applyMigration(db,sql);db.prepare('INSERT INTO _migrations VALUES(?,?,?)').run(name,hash,Math.floor(Date.now()/1000));
@@ -260,8 +281,10 @@ try {
   }
 } catch(e) {
   // A busy database is a moment's load, not something to look into.
-  if(!busy(e))logFailure('startup stage '+startupStage,e);
+  // A container app's migration names its own stage: it runs inside 'container_backend'.
+  const stage=typeof e?.startupStage==='string'?e.startupStage:startupStage;
+  if(!busy(e))logFailure('startup stage '+stage,e);
   emit(busy(e)?{status:503,body:{error:'The server is busy. Please retry.',code:'database_busy'}}
     :unwritable(e)?{status:503,body:{error:'The backend cannot write its database: the disk may be full or read-only, or the database may be at its size limit.',code:'backend_unavailable',diagnostic:'database_unwritable'}}
-    :{status:503,body:{error:'The backend is unavailable. Check its private configuration.',code:'backend_unavailable',diagnostic:startupStage}});
+    :{status:503,body:{error:'The backend is unavailable. Check its private configuration.',code:'backend_unavailable',diagnostic:stage}});
 } finally {try{db?.close();}catch{}}

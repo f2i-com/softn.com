@@ -180,7 +180,11 @@ Sync is on unless the manifest turns it off, so who may open `/sync` matters:
   runs. CORS only hides a cross-site answer; a `text/plain` POST from another
   site used to run the handler. Same-origin pages are unaffected; behind a
   proxy that rewrites `Host`, forward it (`proxy_set_header Host $host`) or
-  send `X-Forwarded-Host` from a `--trusted-proxy` peer.
+  send `X-Forwarded-Host` from a `--trusted-proxy` peer. A proxy that ends TLS
+  should be a `--trusted-proxy` and say so too
+  (`proxy_set_header X-Forwarded-Proto $scheme`): the page must then be the
+  `https://` one, where without it a plain `http://` page of the same name is
+  also taken for the app's own.
 - A page on a listed origin is answered for its browser as it is served. A
   preflight is told the header names it asked for are allowed, as the PHP
   host tells it (the answer used to be `*`, which browsers do not take to
@@ -434,6 +438,23 @@ meant for both should stay inside each:
   row, so on a table past roughly half a million rows such a migration
   needs splitting (several files, each within the limit), or the work done
   with the server stopped.
+
+A container app (`"engine": 2` with a `backend`) declares its upgrades per
+database instead, in `databases[].migrations`, and they run here under the
+browser container's rules, so a database may move between the two. The seeds
+come first, on a new database; then every migration the database's
+`_softn_migrations` ledger does not hold, by `version`, in one transaction
+with foreign keys off. One that fails puts them all back and stops the start,
+as does an applied one whose text has changed. A database from before the app
+declared any counts as version 1 where the first declared is above 1. A start
+has 120 seconds for them.
+
+What an app saves outside its database is bounded, and is never dropped to
+make room. A legacy bundle's `fs` holds 4,096 files and folders and 256 MiB;
+a write that would pass either is an error for the script. The files a
+container's PHP writes are 4,096 at most and 16 MiB together; a request that
+would pass that, or that the disk does not take, is answered 500 and nothing
+it wrote to a file is kept. A saved file can always be made smaller or deleted.
 
 A handler's request carries `client_ip` only when the app requires the
 `trusted-client-ip` capability (legacy bundles always get it), as on the PHP
