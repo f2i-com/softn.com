@@ -375,6 +375,14 @@ describe.skipIf(!built)('softn-web build graph', () => {
     expect([...precached]).toContainEqual(expect.stringMatching(/^workers\/zipWorker-[\w-]+\.js$/));
   });
 
+  it('installs a web app for offline use with none of the classic renderer’s files', () => {
+    const config = JSON.parse(/^self\.__SOFTN_SW__=(.+);$/m.exec(readFileSync(resolve(dist, 'sw.js'), 'utf8'))![1]);
+    const classic = new Set((config.classicAssets.renderer as string[]).map((file) => file.replace(/^\/shared\//, '')));
+    expect(classic.size).toBeGreaterThan(0);
+    const install = staticClosure(manifest, ['src/lib/containerOfflineInstall.ts']);
+    expect([...install.values()].map((chunk) => chunk.file).filter((file) => classic.has(file))).toEqual([]);
+  });
+
   it('precaches the entry closure and not the feature chunks', () => {
     const precached = precachedUrls();
 

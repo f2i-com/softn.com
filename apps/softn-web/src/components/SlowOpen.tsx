@@ -42,7 +42,7 @@ const STYLES = `
     cursor: pointer;
   }
   .softn-slow-open-cancel:hover { border-color: var(--dimmer); background: var(--ink-3); }
-  .softn-slow-open-cancel:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+  .softn-slow-open-cancel:focus-visible { outline: 2px solid var(--focus, var(--paper)); outline-offset: 2px; }
   @media (pointer: coarse) { .softn-slow-open-cancel { min-height: 44px; } }
 `;
 

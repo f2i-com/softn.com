@@ -30,6 +30,7 @@ import { extractPermissions, processBundle, readZip, requestedCapabilities } fro
 import { unwrapContainerZipEntries } from '@softn/runtime-shell/containerBundle';
 import { declarationKey, grantRecord } from '@softn/runtime-shell/consent';
 import { cacheApp, copyAppData, forgetSyncNotes, getCachedApps, recordPermissionGrant, renameCachedApp } from '../lib/appCache';
+import { creditOf } from '../lib/changeApp';
 import { planOpenAppUpdate, updateOpenApp, type OpenAppUpdate, type RevisedTabFields } from '../lib/liveUpdate';
 import type { OpenTab } from '../lib/openBundle';
 import { bundleWith, damagedFile } from './bundle';
@@ -102,6 +103,8 @@ export interface EditStore {
     allowed: boolean;
     declaration: string;
     from: string;
+    /** The app in the directory it is a copy of. */
+    remixOf?: string;
   }): Promise<string | null>;
 }
 
@@ -115,8 +118,8 @@ export const libraryStore: EditStore = {
   // Both names of each: the one it is shown under, and its bundle's own where the person has renamed it.
   libraryNames: async () => (await getCachedApps()).flatMap((app) => (app.ownName !== undefined ? [app.name, app.ownName] : [app.name])),
   renameApp: async (origin, name) => (await renameCachedApp(origin, name))?.ownName,
-  saveCopy: async ({ bytes, name, version, description, icon, requested, allowed, declaration, from }) => {
-    const record = await cacheApp(bytes, { name, version, description }, icon, undefined, requested);
+  saveCopy: async ({ bytes, name, version, description, icon, requested, allowed, declaration, from, remixOf }) => {
+    const record = await cacheApp(bytes, { name, version, description, remixOf }, icon, undefined, requested);
     if (!record?.origin) return null;
     // What the person allowed the app, their copy of it is allowed too: it
     // asks for the same things, and it is theirs. What a later edit adds is
@@ -712,8 +715,8 @@ export class EditSession {
       // An ending the runtime does not know (.csv, .mjs, .ts) is text
       // to the person who wrote it, and bytes to the runtime.
       return sort.kind === 'binary'
-        ? 'A file with that ending is carried as it is and not read as text, so it cannot be written here. Add it in Agent or the Builder.'
-        : 'That is a picture, a sound or another file that is not text. Add it in Agent or the Builder.';
+        ? 'A file with that ending is carried as it is and not read as text, so it cannot be written here. Add it in Agent or Builder.'
+        : 'That is a picture, a sound or another file that is not text. Add it in Agent or Builder.';
     }
     if (kindOf(name, true) === 'other') return 'Give it an ending the app reads: .ui, .html, .logic, .js, .css or .json.';
     this.files.set(name, text);
@@ -1155,6 +1158,7 @@ export class EditSession {
       allowed: allowed && !asks,
       declaration: declarationKey(declared),
       from: origin,
+      remixOf: creditOf(tab),
     });
     if (copy === null) return this.refuseCopy();
 
@@ -1191,7 +1195,7 @@ export class EditSession {
 
     // A new run under a new identity: its own records, its own answers, and
     // none of the published app's address, page or server storage.
-    const identity = { appId: copy, bundleData: bytes, name, addressName: undefined, directorySlug: undefined, bundleUrl: undefined, mine: true, edited: false, shownPage: undefined };
+    const identity = { appId: copy, bundleData: bytes, name, addressName: undefined, directorySlug: undefined, remixOf: creditOf(tab), bundleUrl: undefined, mine: true, edited: false, shownPage: undefined };
     this.copied = name;
     let live: LiveApp | undefined;
     if (asks) {

@@ -17,6 +17,12 @@ export interface CachedApp {
   format?: 'web' | 'classic';
   /** A Game Studio export is still a web container. Only affects presentation. */
   gameStudio?: boolean;
+  /** Runs a compiled program under one of ZIPP's extensions, which Builder cannot show. */
+  compiled?: boolean;
+  /** Whether the directory keeps a part of the app on its server, so that this file is not the whole of it. Absent where nobody asked. */
+  withheld?: boolean;
+  /** The app in the directory this one was made from, where the page that handed it over said: who a copy credits. */
+  remixOf?: string;
   bundleData: Uint8Array;
   cachedAt: number;
   lastOpened: number;

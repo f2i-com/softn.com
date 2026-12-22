@@ -6,9 +6,9 @@ export async function openHandoff(search: string) {
   const { id } = handoffIdFrom(search, 'runtime');
   const result = await takeBundleHandoff(id, 'runtime');
   if (!result.ok) throw new Error(describeHandoffFailure(result.reason, 'runtime'));
-  const { name, bytes, from } = result.handoff;
+  const { name, bytes, from, remixOf } = result.handoff;
   if (from === 'site') {
     return { data: await localBundleBytes(name, bytes), fileName: localArchiveName(name) };
   }
-  return { data: bytes, fileName: `${name || 'app'}.softn` };
+  return { data: bytes, fileName: `${name || 'app'}.softn`, remixOf };
 }

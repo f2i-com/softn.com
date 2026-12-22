@@ -19,6 +19,7 @@ vi.mock('../src/lib/appCache', async (original) => ({
   updateLastOpened: vi.fn(async () => {}),
 }));
 
+import { pressInMenu } from './helpers/menus';
 import App from '../src/App';
 import { cacheApp, getCachedAppByAddress, getCachedAppByName } from '../src/lib/appCache';
 
@@ -101,10 +102,10 @@ describe('runtime entry and navigation ownership', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => String(input).endsWith('/Example.softn') ? response(bundle('Example')) : emptyDirectory()));
     await mount('/?open=/Example.softn&back=%2F%23games');
     await click('.softn-frame-home');
-    await click('[aria-label="Open Local game"]');
+    await click('[aria-label="Run Local game"]');
     expect(window.location.pathname).toBe('/app/~Local%20game');
     expect(new URLSearchParams(window.location.search).has('back')).toBe(false);
-    expect(container.querySelector('.softn-frame-close')?.getAttribute('title')).toContain('runtime');
+    expect(container.querySelector('.softn-frame-close')?.getAttribute('title')).toContain('Runtime');
     await click('.softn-frame-close');
     await click('.softn-launcher-run-open');
     expect(window.location.pathname).toBe('/app/~Example');
@@ -134,7 +135,7 @@ describe('runtime entry and navigation ownership', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => String(input).endsWith('/Slow.softn') ? pending : emptyDirectory()));
     await mount('/?open=/Slow.softn');
     await click('.softn-frame-home');
-    await click('[aria-label="Open Newer selection"]');
+    await click('[aria-label="Run Newer selection"]');
     await act(async () => deliver(response(bundle('Older download'))));
     await settle();
     expect(container.querySelectorAll('.softn-launcher-run')).toHaveLength(2);
@@ -175,7 +176,7 @@ describe('runtime entry and navigation ownership', () => {
     vi.mocked(getCachedAppByAddress).mockImplementationOnce(() => new Promise((resolve) => { deliver = resolve; }));
     vi.stubGlobal('fetch', vi.fn(async () => emptyDirectory()));
     await mount('/app/Older%20cached%20app');
-    await click('[aria-label="Open Newer selection"]');
+    await click('[aria-label="Run Newer selection"]');
     await act(async () => deliver(older));
     await settle();
     expect(container.querySelectorAll('.softn-launcher-run')).toHaveLength(2);
@@ -305,12 +306,12 @@ describe('runtime entry and navigation ownership', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => String(input).endsWith('/api/apps/older-published/bundle.softn') ? pending : emptyDirectory()));
     await mount('/app/Older%20published%20app');
     await click('.softn-frame-home');
-    if (destination === 'newer app') await click('[aria-label="Open Newer selection"]');
+    if (destination === 'newer app') await click('[aria-label="Run Newer selection"]');
     await act(async () => deliver(new Response('offline', { status: 503 })));
     await settle();
     expect(container.querySelector('[aria-label="Stop Older published app"]')).toBeTruthy();
     expect(container.querySelector('[role="alert"]')).toBeNull();
-    expect(document.title).toBe(destination === 'Home' ? 'SoftN Web' : 'Newer selection');
+    expect(document.title).toBe(destination === 'Home' ? 'Runtime · SoftN' : 'Newer selection');
     expect(window.location.pathname).toBe(destination === 'Home' ? '/' : '/app/~Newer%20selection');
   });
 
@@ -322,10 +323,7 @@ describe('runtime entry and navigation ownership', () => {
     vi.stubGlobal('URL', class extends NativeURL { static createObjectURL = createObjectURL; static revokeObjectURL = vi.fn(); });
     const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     await mount('/?open=/Uncached.softn');
-    await click('[aria-haspopup="menu"]');
-    const menu = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent?.includes('Download Uncached app.softn'))!;
-    expect(menu).toBeTruthy();
-    act(() => menu.click());
+    await pressInMenu(container, '.softn-frame-menu-btn', 'Download .softn');
     await settle();
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(createObjectURL.mock.calls[0]?.[0]).toMatchObject({ size: bytes.byteLength, type: 'application/octet-stream' });
@@ -347,7 +345,7 @@ describe('runtime entry and navigation ownership', () => {
     cache.apps = [{ id: 'notes', name: 'Notes', version: '1.0.0', bundleData: bundle('Notes'), cachedAt: 1, lastOpened: 1 }];
     vi.stubGlobal('fetch', vi.fn(async () => emptyDirectory()));
     await mount('/');
-    const card = container.querySelector<HTMLElement>('[aria-label="Open Notes"]')!;
+    const card = container.querySelector<HTMLElement>('[aria-label="Run Notes"]')!;
     act(() => press(card));
     await settle();
     await click('.softn-frame-home');
@@ -365,8 +363,8 @@ describe('runtime entry and navigation ownership', () => {
     ];
     vi.stubGlobal('fetch', vi.fn(async () => emptyDirectory()));
     await mount('/');
-    const alpha = container.querySelector<HTMLElement>('[aria-label="Open Alpha"]')!;
-    const beta = container.querySelector<HTMLElement>('[aria-label="Open Beta"]')!;
+    const alpha = container.querySelector<HTMLElement>('[aria-label="Run Alpha"]')!;
+    const beta = container.querySelector<HTMLElement>('[aria-label="Run Beta"]')!;
     act(() => {
       alpha.click();
       beta.click();
@@ -386,7 +384,7 @@ describe('runtime entry and navigation ownership', () => {
     ];
     vi.stubGlobal('fetch', vi.fn(async () => emptyDirectory()));
     await mount('/');
-    await click('[aria-label="Open Alpha"]');
+    await click('[aria-label="Run Alpha"]');
     expect(window.location.pathname).toBe('/app/~Alpha');
     await click('.softn-frame-close');
     expect(window.location.pathname).toBe('/');
@@ -396,8 +394,8 @@ describe('runtime entry and navigation ownership', () => {
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     await settle();
-    expect(container.querySelector('[aria-label="Open Beta"]')).toBeTruthy();
-    await click('[aria-label="Open Beta"]');
+    expect(container.querySelector('[aria-label="Run Beta"]')).toBeTruthy();
+    await click('[aria-label="Run Beta"]');
     // Opening reads the cached bundle first, which on a loaded machine (CI)
     // takes more turns than settle() gives it.
     await vi.waitFor(() => expect(document.title).toBe('Beta'));

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { currentBuildId, groupByApp, hasContainerIndexedDbData, hasStoredData, holdsNothingOfItsOwn, isOfflineReady, storedKeys, type CachedApp } from '../lib/appCache';
 import { useOnline } from './useOnline';
+import { ChangeMenu, MenuButton, menuStyles, type ChangeWay } from '@softn/runtime-shell/MenuButton';
+import { changeWays, playWord } from '../lib/changeApp';
 import { LOCAL_APP_ACCEPT } from '../lib/localBundle';
 
 /*
@@ -15,7 +17,7 @@ import './Launcher.css';
 // file access and the local library still work if a chunk is unavailable.
 const DirectoryShelf = React.lazy(() => import('./DirectoryShelf')
   .then(({ DirectoryShelf }) => ({ default: DirectoryShelf }))
-  .catch(() => ({ default: () => <p role="status">The directory is unavailable. You can still open a file or use your saved apps.</p> })));
+  .catch(() => ({ default: () => <p role="status">The apps couldn’t be loaded. You can still open a file or use the apps saved on this device.</p> })));
 
 const StarterShelf = React.lazy(() => import('./StarterShelf').catch(() => ({
   default: () => <p role="status">Examples couldn’t load. Reload the page to try again.</p>,
@@ -55,6 +57,8 @@ export interface RunningApp {
 
 interface LauncherProps {
   apps: CachedApp[];
+  /** What is saved here is still being read, and `apps` does not say yet. */
+  reading?: boolean;
   /** Cache records an offline install is running for right now. */
   installing?: ReadonlySet<string>;
   /** Apps still running behind this screen; the way back to each, and the way to stop it. */
@@ -65,6 +69,8 @@ interface LauncherProps {
   onOpenFile: (file: File) => void | Promise<void>;
   onOpenFolder: (files: File[]) => void | Promise<void>;
   onOpenCached: (app: CachedApp) => void;
+  /** Open a copy of a saved app in an editor. */
+  onChange: (app: CachedApp, way: ChangeWay) => void;
   /** Open a directory bundle without leaving this runtime's running apps. */
   onOpenUrl?: (url: string) => void;
   onRemove: (id: string) => void;
@@ -107,6 +113,7 @@ function RemoveIcon() {
   </svg>;
 }
 
+/** The engines saved with an app, which is for the title of "Offline ready" to say, and not for its card. */
 function installedEngines(features: readonly string[]): string[] {
   const labels: string[] = [];
   if (features.includes('engine:lite')) labels.push('Lite JavaScript');
@@ -146,12 +153,14 @@ function offlineStatus(
   }
   if (isOfflineReady(app)) {
     const online = app.offline?.optionalOnline ?? [];
+    const engines = installedEngines(app.offline?.features ?? []);
+    const says = online.includes('ai')
+      ? 'Opens without a connection, with a model it has loaded before. A model it has not loaded yet is a download.'
+      : 'The app and what it needs to run are saved on this device. Online services still need a connection.';
     return {
       state: 'ready',
       label: 'Offline ready',
-      title: online.includes('ai')
-        ? 'Opens without a connection, with a model it has loaded before. A model it has not loaded yet is a download.'
-        : 'The app and its required runtime files are saved in this browser. Online services still need a connection.',
+      title: engines.length > 0 ? `${says} Saved with it: ${engines.join(' + ')}.` : says,
     };
   }
   // Three different reasons, and they used to share one sentence: an install
@@ -172,6 +181,7 @@ function offlineStatus(
 
 export function Launcher({
   apps,
+  reading,
   installing,
   running = [],
   onResume,
@@ -180,6 +190,7 @@ export function Launcher({
   onOpenFile,
   onOpenFolder,
   onOpenCached,
+  onChange,
   onOpenUrl,
   onRemove,
   onRemoveAll,
@@ -266,6 +277,7 @@ export function Launcher({
 
   return (
     <>
+      <style dangerouslySetInnerHTML={{ __html: menuStyles }} />
       <input
         ref={importInputRef}
         type="file"
@@ -280,13 +292,13 @@ export function Launcher({
           if (importInputRef.current) importInputRef.current.value = '';
         }}
       />
-      <div className="softn-launcher">
+      {/* Focusable, so returning Home from an app, or a skip link, puts keyboard
+          focus here rather than on <body> (see App's focus effect). */}
+      <main className="softn-launcher" id="softn-workspace" tabIndex={-1} aria-labelledby="softn-workspace-title">
         <div className="softn-launcher-inner">
           <div className="softn-launcher-head">
             <div>
-              {/* Focusable, so returning Home from an app puts keyboard focus here
-                  rather than on <body> (see App's focus effect). */}
-              <h1 className="softn-launcher-title" id="softn-workspace" tabIndex={-1}>Your app workspace</h1>
+              <h1 className="softn-launcher-title" id="softn-workspace-title">Your apps</h1>
               <p className="softn-launcher-sub">
                 <span id="softn-open-file-hint">Open or drop a <code>.softn</code>, <code>.zip</code> or <code>.game.json</code> file.</span>
                 {canChooseFolder && (
@@ -306,7 +318,7 @@ export function Launcher({
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M12 15V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
                 </svg>
-                Open file
+                Open a file
               </button>
               {canChooseFolder && (
                 <>
@@ -332,7 +344,7 @@ export function Launcher({
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="M2 7a2 2 0 0 1 2-2h5l2.5 2.5H20a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z" />
                     </svg>
-                    Open folder
+                    Open a folder
                   </button>
                 </>
               )}
@@ -400,7 +412,7 @@ export function Launcher({
             <section className="softn-launcher-section" style={{ marginTop: running.length > 0 ? undefined : 0 }}>
               <div className="softn-launcher-section-head softn-library-head">
                 <div className="softn-launcher-section-heading">
-                  <h2 className="softn-launcher-section-title">Your apps</h2>
+                  <h2 className="softn-launcher-section-title">Saved on this device</h2>
                   <span className="softn-launcher-section-count" role="status">
                     {filtered ? `${visibleGroups.length} of ${groups.length}` : groups.length}
                   </span>
@@ -473,93 +485,73 @@ export function Launcher({
                       ? olderVersions.find((v) => !holdsNothing(v.origin))
                       : undefined;
                   const offline = offlineStatus(app, installing);
-                  const engines = offline.state === 'ready' ? installedEngines(app.offline?.features ?? []) : [];
                   const describedBy = `softn-launcher-card-${app.id}`;
+                  const play = playWord(app);
                   return (
-                    // The card was a `role="button"` div holding real buttons
-                    // — Remove, Export data, a version chip — and a button
-                    // inside a button is announced as one control and is not
-                    // valid HTML. Opening is a real button now, and the card's
-                    // other controls are its siblings. The button's ::after
-                    // covers the card (Launcher.css), so a press anywhere on it
-                    // still opens the app, as it did.
-                    <div key={app.id} className="softn-launcher-card" data-game={app.gameStudio}>
-                      <button
-                        type="button"
-                        className="softn-launcher-card-open"
-                        aria-label={`Open ${app.name}`}
-                        aria-describedby={`${describedBy}-meta ${describedBy}`}
-                        onClick={() => onOpenCached(app)}
-                      >
-                        {/* Phrasing content only, as a button may hold. */}
-                        <span className="softn-launcher-card-row">
-                          <span className="softn-launcher-icon">
-                            {app.icon ? <img src={app.icon} alt="" /> : app.gameStudio ? <GamepadIcon/> : <span>{app.name.charAt(0).toUpperCase()}</span>}
-                          </span>
-                          <span style={{ minWidth: 0 }}>
-                            <span className="softn-launcher-card-name">{app.name}</span>
-                            <span id={`${describedBy}-meta`} className="softn-launcher-card-meta">
-                              v{app.version}{app.gameStudio ? ' · Game' : app.format === 'web' ? ' · Web app' : app.format === 'classic' && ' · Classic SoftN'}
-                              {engines.length > 0 && ` · ${engines.join(' + ')}`}
-                            </span>
-                          </span>
-                          {app.gameStudio && (
-                            <span className="softn-launcher-game-action" aria-hidden="true">
-                              <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M2 1 11 6 2 11Z"/></svg>
-                              Open
-                            </span>
-                          )}
+                    // Play is the card's one way in, and its ::after covers the
+                    // card (Launcher.css), so a press anywhere on it that is not
+                    // another control's opens the app.
+                    <div key={app.id} className="softn-launcher-card" data-game={app.gameStudio} data-format={app.format}>
+                      <div className="softn-launcher-card-row">
+                        <span className="softn-launcher-icon">
+                          {app.icon ? <img src={app.icon} alt="" /> : app.gameStudio ? <GamepadIcon/> : <span>{app.name.charAt(0).toUpperCase()}</span>}
                         </span>
-                        <span id={describedBy} className="softn-launcher-card-text">
-                          {/* The manifest's own words, cached as they came: one written
-                              as `{ "en": "…" }` threw here, and Home, and with it the
-                              whole runtime, went blank on every load. */}
-                          {typeof app.description === 'string' && app.description && (
-                            <span className="softn-launcher-card-desc">{app.description}</span>
-                          )}
-                          <span className="softn-launcher-card-foot">
-                            Opened {formatDate(app.lastOpened).toLowerCase()}{' '}
-                            <span className="softn-launcher-offline" data-state={offline.state} title={offline.title}>
-                              {offline.label}
-                            </span>
-                          </span>
-                        </span>
-                      </button>
-
-                      <button
-                        className="softn-launcher-remove"
-                        type="button"
-                        onClick={() => onRemove(app.id)}
-                        title={`Remove ${app.name} from this browser`}
-                        aria-label={`Remove ${app.name}`}
-                      >
-                        <RemoveIcon />
-                      </button>
-
-                      {/* A build's records as a file: to keep, to move, to put
-                          back. Import replaces, whole or not at all, and never
-                          leaves an app emptier than the file it was given. */}
-                      <div className="softn-launcher-data">
-                        {hasData(app.origin) && (
-                          <button
-                            type="button"
-                            className="softn-launcher-data-btn"
-                            aria-label={`Export data for ${app.name}`}
-                            onClick={() => onExportData(app)}
-                            title={`Save the records of v${app.version} as a file you can keep or move to another browser`}
-                          >
-                            Export data
-                          </button>
+                        <div style={{ minWidth: 0 }}>
+                          <h3 className="softn-launcher-card-name">{app.name}</h3>
+                          <p id={`${describedBy}-meta`} className="softn-launcher-card-meta">
+                            v{app.version}{app.gameStudio && ' · Game'}
+                          </p>
+                        </div>
+                      </div>
+                      <div id={describedBy} className="softn-launcher-card-text">
+                        {/* The manifest's own words, cached as they came: one written
+                            as `{ "en": "…" }` threw here, and Home, and with it the
+                            whole runtime, went blank on every load. */}
+                        {typeof app.description === 'string' && app.description && (
+                          <p className="softn-launcher-card-desc">{app.description}</p>
                         )}
+                        <p className="softn-launcher-card-foot">
+                          Opened {formatDate(app.lastOpened).toLowerCase()}{' '}
+                          <span className="softn-launcher-offline" data-state={offline.state} title={offline.title}>
+                            {offline.label}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="softn-launcher-card-actions">
+                        {/* The visible word starts each name, so a voice user can say what they see (WCAG 2.5.3). */}
                         <button
                           type="button"
-                          className="softn-launcher-data-btn"
-                          aria-label={`Import data for ${app.name}`}
-                          onClick={() => pickImport(app)}
-                          title={`Replace the records of v${app.version} with a file exported here`}
+                          className="softn-explore-primary softn-launcher-card-open"
+                          aria-label={`${play} ${app.name}`}
+                          aria-describedby={`${describedBy}-meta ${describedBy}`}
+                          onClick={() => onOpenCached(app)}
                         >
-                          Import data…
+                          {play}
                         </button>
+                        <ChangeMenu app={app.name} name={`Change it: ${app.name}`} ways={changeWays(app)} onChange={(way) => onChange(app, way)} className="softn-explore-secondary" />
+                        <MenuButton label="⋯" name={`More for ${app.name}`} title={`More for ${app.name}`} menuLabel={`More for ${app.name}`}>
+                          {(close) => (
+                            // A build's records as a file: to keep, to move, to put
+                            // back. Import replaces, whole or not at all, and never
+                            // leaves an app emptier than the file it was given.
+                            <>
+                              {hasData(app.origin) && (
+                                <button type="button" role="menuitem" className="softn-frame-menu-item" onClick={() => { close(); onExportData(app); }}>
+                                  Export data
+                                  <small>Saves its records as a file</small>
+                                </button>
+                              )}
+                              <button type="button" role="menuitem" className="softn-frame-menu-item" onClick={() => { close(); pickImport(app); }}>
+                                Import data…
+                                <small>Replaces its records with an exported file</small>
+                              </button>
+                              <button type="button" role="menuitem" className="softn-frame-menu-item" onClick={() => { close(); onRemove(app.id); }}>
+                                Remove
+                                <small>Takes it and its data off this device</small>
+                              </button>
+                            </>
+                          )}
+                        </MenuButton>
                       </div>
 
                       {olderVersions.length > 0 && (
@@ -646,37 +638,21 @@ export function Launcher({
                   );
                 })}
               </div>
-              <button
-                type="button"
-                className="softn-launcher-dropcard"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M12 15V4" />
-                  <path d="m7 9 5-5 5 5" />
-                  <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
-                </svg>
-                <span>
-                  <strong>Open another app or game</strong> by dropping a file here or choosing one from your device.
-                </span>
-              </button>
             </section>
           )}
           {onOpenUrl && <LibraryExamples onOpen={onOpenUrl} />}
           </div>}
-          {!running.length && !groups.length && onOpenUrl && (
+          {/* The shelves come together, and after the library: what was drawn first moved down the page, or was
+              taken away again, as the rest arrived. */}
+          {onOpenUrl && !reading && (
             <React.Suspense fallback={null}>
-              <StarterShelf onOpen={onOpenUrl} />
-            </React.Suspense>
-          )}
-          {onOpenUrl && (
-            <React.Suspense fallback={null}>
+              {!running.length && !groups.length && <StarterShelf onOpen={onOpenUrl} />}
               <DirectoryShelf onOpen={onOpenUrl} />
             </React.Suspense>
           )}
           </div>
         </div>
-      </div>
+      </main>
     </>
   );
 }

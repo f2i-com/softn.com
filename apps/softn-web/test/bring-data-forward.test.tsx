@@ -101,7 +101,7 @@ describe('the offer on Home', () => {
           onOpenFile={vi.fn()}
           onOpenFolder={vi.fn()}
           onOpenCached={vi.fn()}
-          onRemove={vi.fn()}
+          onRemove={vi.fn()} onChange={vi.fn()}
           onExportData={vi.fn()}
           onImportData={vi.fn()}
           onAdoptData={onAdoptData}

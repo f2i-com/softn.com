@@ -24,11 +24,6 @@
   background: var(--ink);
   color: var(--paper);
 }
-/* The frame bar is one row at every width, where the product bar it
-   replaces grows to two on a phone. */
-.softn-shell.softn-shell--playing {
-  --softn-chrome-base: 3rem;
-}
 /* A classic app can load a global a:hover rule after the product bar. */
 .softn-shell .softn-bar-mark:is(:hover, :focus) {
   color: var(--paper);
@@ -69,7 +64,7 @@
   transition: opacity 160ms ease;
 }
 .softn-chrome-peek:hover, .softn-chrome-peek:focus-visible { opacity: 1; color: var(--paper); }
-.softn-chrome-peek:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+.softn-chrome-peek:focus-visible { outline: 2px solid var(--focus, var(--paper)); outline-offset: 2px; }
 .softn-chrome-peek span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -94,9 +89,14 @@
 /* With the bar folded, the corner tab sits over the top of the tab — which
    is where a pending permission bar is, and it covered the end of the
    sentence saying what the app wants. The bar steps down below it. */
-.softn-shell--bare .softn-consent-bar,
 .softn-shell--bare .softn-consent-chip-strip {
   padding-top: 2rem;
+}
+/* On a phone the question is over the app's lower edge, well clear of it. */
+@media (min-width: 561px) {
+  .softn-shell--bare .softn-consent-bar {
+    padding-top: 2rem;
+  }
 }
 /* A line on Home: mint for something that went right, the plain edge for
    something to do first. */
@@ -126,6 +126,9 @@
 }
 .softn-shell-notice-text { flex: 1 1 16rem; }
 .softn-shell-notice-action {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
   min-height: 2rem;
   padding: 0 0.75rem;
   border-radius: 7px;
@@ -145,7 +148,7 @@
   font-size: 1rem;
 }
 .softn-shell-notice-action:focus-visible,
-.softn-shell-notice-dismiss:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+.softn-shell-notice-dismiss:focus-visible { outline: 2px solid var(--focus, var(--paper)); outline-offset: 2px; }
 /* Floating toast for instant removals and Undo feedback (no layout shift). */
 @keyframes softn-toast-in {
   from { opacity: 0; transform: translateY(12px) scale(0.98); }
@@ -204,7 +207,7 @@
 }
 .softn-toast-dismiss:hover { color: var(--paper); }
 .softn-toast-undo:focus-visible,
-.softn-toast-dismiss:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+.softn-toast-dismiss:focus-visible { outline: 2px solid var(--focus, var(--paper)); outline-offset: 2px; }
 @media (max-width: 600px) {
   .softn-toast {
     left: 0.75rem;
@@ -238,6 +241,6 @@
 }
 .softn-skip-link:focus {
   position: static;
-  outline: 2px solid var(--mint);
+  outline: 2px solid var(--focus, var(--paper));
   outline-offset: 2px;
 }

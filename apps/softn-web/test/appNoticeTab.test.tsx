@@ -101,14 +101,14 @@ describe('a line over a running app about that app', () => {
     });
     await settle();
 
-    press('[aria-label="Open Edited"]');
+    press('[aria-label="Run Edited"]');
     await settle();
     expect(onScreen()).toBe('Edited');
     expect(notice()).toContain('without the changes you made');
 
     press('.softn-frame-home');
     await settle();
-    press('[aria-label="Open Other"]');
+    press('[aria-label="Run Other"]');
     await settle();
     expect(onScreen()).toBe('Other');
     expect(notice()).toBeNull();

@@ -94,7 +94,7 @@ const errorCardStyles = `
   .softn-shell-error-btn:hover { border-color: var(--dimmer); background: var(--ink-3); }
   .softn-shell-error-btn--primary { background: var(--paper); border-color: var(--paper); color: var(--ink); }
   .softn-shell-error-btn--primary:hover { background: var(--invert-hover); border-color: var(--invert-hover); }
-  .softn-shell-error-btn:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+  .softn-shell-error-btn:focus-visible { outline: 2px solid var(--focus, var(--paper)); outline-offset: 2px; }
   @media (pointer: coarse) { .softn-shell-error-btn { min-height: 44px; } }
   @media (prefers-reduced-motion: reduce) { .softn-shell-error { animation: none; } }
 `;

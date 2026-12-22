@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
 import type { CachedApp } from '../src/lib/appCache';
+import { pressInMenu } from './helpers/menus';
 
 const cache = vi.hoisted(() => ({ apps: [] as CachedApp[] }));
 vi.mock('../src/lib/appCache', async (importOriginal) => {
@@ -68,7 +69,7 @@ async function click(selector: string) {
   await settle();
 }
 async function startAndReturnHome() {
-  await click('[aria-label="Open Data guard test"]');
+  await click('[aria-label="Run Data guard test"]');
   expect(container.querySelector('[aria-label="Stop Data guard test"]')).toBeTruthy();
   await click('.softn-frame-home');
 }
@@ -79,10 +80,13 @@ function dataFile(app: CachedApp, text?: () => Promise<string>): File {
   Object.defineProperty(file, 'text', { value: text ?? (async () => JSON.stringify(snapshot)) });
   return file;
 }
+const CARD_MENU = '[aria-label="More for Data guard test"]';
+async function pressRemove() {
+  await pressInMenu(container, CARD_MENU, 'Remove');
+  await settle();
+}
 async function chooseImport(file: File) {
-  const button = [...container.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Import data…')!;
-  expect(button).toBeTruthy();
-  act(() => button.click());
+  await pressInMenu(container, CARD_MENU, 'Import data…');
   const input = container.querySelector<HTMLInputElement>('input[accept=".json,application/json"]')!;
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   act(() => input.dispatchEvent(new Event('change', { bubbles: true })));
@@ -130,13 +134,13 @@ describe('runtime app-data actions', () => {
     }));
     await mount();
     await startAndReturnHome();
-    await click('[aria-label="Run Earlier build"]');
+    await click('[aria-label="Play Earlier build"]');
     expect(container.querySelector('[role="alert"]')).toBeNull();
     await click('.softn-frame-home');
     expect(container.querySelectorAll('.softn-launcher-run')).toHaveLength(2);
     const requestCount = requests.filter((url) => url.endsWith('/api/apps/older-build/bundle.softn')).length;
     expect(requestCount).toBe(1);
-    await click('[aria-label="Run Earlier build"]');
+    await click('[aria-label="Play Earlier build"]');
     await click('.softn-frame-home');
     expect(container.querySelectorAll('.softn-launcher-run')).toHaveLength(2);
     expect(requests.filter((url) => url.endsWith('/api/apps/older-build/bundle.softn'))).toHaveLength(1);
@@ -149,7 +153,7 @@ describe('runtime app-data actions', () => {
     localStorage.setItem(dataKey(current), 'original note');
     await mount();
     await startAndReturnHome();
-    await click('[aria-label="Remove Data guard test"]');
+    await pressRemove();
     // Said on Home, in the words of the section it names, not as an error card over it.
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(notice()?.textContent).toContain('“Data guard test” is still running. Stop it under Running now');
@@ -163,14 +167,14 @@ describe('runtime app-data actions', () => {
     localStorage.setItem(dataKey(current), 'original note');
     await mount();
     await startAndReturnHome();
-    await click('[aria-label="Remove Data guard test"]');
+    await pressRemove();
     const stop = [...(notice()?.querySelectorAll('button') ?? [])].find((button) => button.textContent === 'Stop “Data guard test”');
     expect(stop).toBeDefined();
     await act(async () => stop!.click());
     await settle();
     expect(notice()).toBeNull();
     expect(container.querySelectorAll('.softn-launcher-run')).toHaveLength(0);
-    await click('[aria-label="Remove Data guard test"]');
+    await pressRemove();
     expect(confirm).not.toHaveBeenCalled();
     expect(removeCachedApp).toHaveBeenCalledWith(current.id);
     expect(localStorage.getItem(dataKey(current))).toBeNull();
@@ -238,7 +242,7 @@ describe('runtime app-data actions', () => {
     await click('[aria-label="Stop Data guard test"]');
 
     // Remove current version — no confirm box, instant removal + toast with Undo.
-    await click('[aria-label="Remove Data guard test"]');
+    await pressRemove();
     expect(confirm).not.toHaveBeenCalled();
     expect(localStorage.getItem(dataKey(current))).toBeNull();
     expect(removeCachedApp).toHaveBeenCalledWith(current.id);
@@ -251,8 +255,8 @@ describe('runtime app-data actions', () => {
     expect(container.querySelector('.softn-toast')?.textContent).toContain('Restored “Data guard test” v2.0.0');
 
     // Removing two apps in sequence only allows undoing the last one removed.
-    await click('[aria-label="Remove Data guard test"]');
-    await click('[aria-label="Remove Data guard test"]');
+    await pressRemove();
+    await pressRemove();
     expect(cache.apps).toHaveLength(0);
     await click('.softn-toast-undo');
     expect(cache.apps.map((a) => a.id)).toEqual([older.id]);
@@ -311,7 +315,7 @@ describe('runtime app-data actions', () => {
     localStorage.setItem(`xdb-sync-active-room:${older.origin}`, 'lobby');
     confirm.mockReturnValue(true);
     await mount();
-    await click('[aria-label="Remove Data guard test"]');
+    await pressRemove();
     expect(removeCachedApp).toHaveBeenCalledWith(current.id);
     expect(localStorage.getItem(`xdb-sync-active-room:${current.origin}`)).toBeNull();
     expect(localStorage.getItem(`xdb-sync-shared:${current.origin}:lobby`)).toBeNull();

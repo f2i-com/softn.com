@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
+import { thumbSrcSet } from '@softn/bundle-format/links';
 import { useOnline } from './useOnline';
 import { appDetailsBase, productUrls } from '../lib/siteUrls';
 import type { AppCard } from '../../../softn-site/src/lib/api';
+
+/** How wide a row draws the picture (Launcher.css), so that the browser takes the directory's smallest copy. */
+const PICTURE_SIZES = '88px';
 
 /** Use the site's API client so this shelf and the directory show the same apps. */
 export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void }) {
@@ -43,45 +47,38 @@ export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void })
   return (
     <section className="softn-launcher-section softn-explore" aria-labelledby="softn-explore-title">
       <div className="softn-launcher-section-head">
-        <div>
-          <h2 className="softn-launcher-section-title" id="softn-explore-title">
-            Explore apps
-          </h2>
-        </div>
+        <h2 className="softn-launcher-section-title" id="softn-explore-title">
+          Explore apps
+        </h2>
         {online && (
-          <div className="softn-explore-links">
-            <a className="softn-explore-pill" href={`${productUrls.apps}?category=business`}>
-              Business apps
-            </a>
-            <a className="softn-explore-pill" href={productUrls.apps}>
-              Browse all apps <span aria-hidden="true">↗</span>
-            </a>
-          </div>
+          <a className="softn-explore-link" href={productUrls.apps}>
+            Browse all apps
+          </a>
         )}
       </div>
       {!online ? (
         <div className="softn-explore-message" role="status">
           <div>
             <strong>You’re offline.</strong>
-            <p>Open a local file or an app saved for offline use. The directory will return when you reconnect.</p>
+            <p>Open a file, or an app that is offline ready. These come back when you reconnect.</p>
           </div>
         </div>
       ) : loading ? (
         <div className="softn-explore-message" role="status">
-          Loading apps from the directory…
+          Loading apps…
         </div>
       ) : error ? (
         <div className="softn-explore-message" role="status">
           <div>
-            <strong>The directory is unavailable right now.</strong>
-            <p>You can still open a file or use your saved apps.</p>
+            <strong>The apps couldn’t be loaded.</strong>
+            <p>You can still open a file or use the apps saved on this device.</p>
           </div>
           <button
             className="softn-explore-secondary"
             type="button"
             onClick={() => setAttempt((value) => value + 1)}
           >
-            Retry directory
+            Try again
           </button>
         </div>
       ) : apps.length === 0 ? (
@@ -101,6 +98,8 @@ export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void })
             const external = app.external ? webUrl(app.external.url) : null;
             const bundle = !app.external ? webUrl(app.urls?.bundle, true) : null;
             const picture = webUrl(app.thumbnail);
+            const srcSet = picture && app.thumbnailKind === 'image' ? thumbSrcSet(app.thumbnail) : undefined;
+
             return (
               <article className="softn-explore-card" key={app.slug}>
                 <a
@@ -112,6 +111,8 @@ export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void })
                   <span>{app.name.charAt(0).toUpperCase()}</span>
                   {picture && (
                     <img
+                      // The set before the address: WebKit starts on `src` as soon as it is there.
+                      {...(srcSet ? { sizes: PICTURE_SIZES, srcSet } : {})}
                       src={picture}
                       alt=""
                       loading="lazy"
@@ -141,16 +142,16 @@ export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void })
                       Visit app <span aria-hidden="true">↗</span>
                     </a>
                   ) : bundle ? (
-                    // The visible word starts the name ("Run" in "Run
+                    // The visible word starts the name ("Play" in "Play
                     // Blockfall"), so a voice user can say what they see
-                    // (WCAG 2.5.3); "Run app" was not in "Run Blockfall".
+                    // (WCAG 2.5.3).
                     <button
                       type="button"
                       className="softn-explore-primary"
                       onClick={() => onOpen(bundle)}
-                      aria-label={`Run ${app.name}`}
+                      aria-label={`Play ${app.name}`}
                     >
-                      Run <span aria-hidden="true">→</span>
+                      Play
                     </button>
                   ) : (
                     <span className="softn-explore-description">View details to open</span>
@@ -168,21 +169,21 @@ export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void })
           })}
         </div>
       )}
-      <div className="softn-explore-create" role="group" aria-label="Create with SoftN">
-        <div>
-          <strong>Make it your own.</strong>
-          <span>Create an app or game, then bring it here to run.</span>
+      {/* Below a list of a length not known yet: drawn under the loading line, it was pushed down the page. */}
+      {!(online && loading) && (
+        <div className="softn-explore-create" role="group" aria-labelledby="softn-make-title">
+          <strong id="softn-make-title">Make your own</strong>
+          <a className="softn-explore-secondary" href={productUrls.studio} aria-label="Make an app with AI">
+            An app with AI
+          </a>
+          <a className="softn-explore-secondary" href={productUrls.builder} aria-label="Make an app by hand">
+            An app by hand
+          </a>
+          <a className="softn-explore-secondary" href={productUrls.game} aria-label="Make a 3D game">
+            A 3D game
+          </a>
         </div>
-        <a className="softn-explore-secondary" href={productUrls.studio}>
-          Create with Agent
-        </a>
-        <a className="softn-explore-secondary" href={productUrls.game}>
-          Open Game Studio
-        </a>
-        <a className="softn-explore-secondary" href={productUrls.builder}>
-          Open Builder
-        </a>
-      </div>
+      )}
     </section>
   );
 }

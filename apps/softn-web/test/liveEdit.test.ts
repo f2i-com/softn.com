@@ -474,6 +474,16 @@ describe('someone else’s app, from the directory or a link', () => {
     expect(fromLibrary).toMatchObject({ mine: false, edited: false });
   });
 
+  it('credits the app of the directory it is a copy of, when it is published or changed further', async () => {
+    const app = runtime();
+    const tab = await app.open({ data: bundleOf(), directorySlug: 'notes', fromLink: true });
+    const session = await edit(app.editing, tab.id);
+    await type(session, 'ui/main.ui', '>Notes<', '>My notes<');
+    const copy = app.tab(tab.id);
+    expect(copy).toMatchObject({ mine: true, directorySlug: undefined, remixOf: 'notes' });
+    expect((await getCachedAppByOrigin(copy.appId!))?.remixOf).toBe('notes');
+  });
+
   it('gives its copy what the person allowed it, for the same things and no others', async () => {
     const app = runtime();
     const data = bundleOf({ 'permission.json': JSON.stringify({ permissions: { net: { enabled: true } } }) });

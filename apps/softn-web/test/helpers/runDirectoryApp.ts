@@ -6,8 +6,8 @@ import { vi } from 'vitest';
 export async function runDirectoryApp(container: HTMLElement, name: string) {
   const button = await vi.waitFor(async () => {
     await act(async () => { await vi.dynamicImportSettled(); });
-    const run = container.querySelector<HTMLButtonElement>(`[aria-label="Run ${name}"]`);
-    if (!run) throw new Error(`The directory has not shown Run ${name} yet`);
+    const run = container.querySelector<HTMLButtonElement>(`[aria-label="Play ${name}"]`);
+    if (!run) throw new Error(`The directory has not shown Play ${name} yet`);
     return run;
   }, { interval: 10, timeout: 3000 });
   // Never retry the click itself. Each press must join just one download.

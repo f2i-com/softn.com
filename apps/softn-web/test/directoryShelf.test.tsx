@@ -39,13 +39,28 @@ afterEach(() => {
 });
 
 describe('runtime directory integration', () => {
+  it('takes the small copy of a picture where the directory has one, and any other as it is', async () => {
+    const pictures: Record<string, { thumbnail: string; thumbnailKind: string }> = {
+      drawn: { thumbnail: '/api/apps/drawn/thumbnail?v=3', thumbnailKind: 'image' },
+      icon: { thumbnail: '/api/apps/icon/icon.svg', thumbnailKind: 'icon' },
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => reply(Object.entries(pictures).map(([slug, picture]) => ({ ...card(slug), ...picture })))));
+    act(() => root.render(<DirectoryShelf onOpen={vi.fn()} />));
+    await settle();
+    const [drawn, icon] = Array.from(container.querySelectorAll<HTMLImageElement>('.softn-explore-picture img'));
+    expect(drawn.getAttribute('srcset')).toMatch(/w=320 320w, .*w=640 640w/);
+    expect(drawn.sizes).toBe('88px');
+    expect(new URL(drawn.src).pathname).toBe('/api/apps/drawn/thumbnail');
+    expect(icon.hasAttribute('srcset')).toBe(false);
+  });
+
   it('keeps examples available on demand after launching an app and hides the picker offline', async () => {
     const onOpen = vi.fn();
     vi.stubGlobal('fetch', vi.fn(async () => reply([])));
     const connection = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(true);
     try {
       act(() => root.render(<Launcher apps={[]} running={[{ id: '1', name: 'Notes' }]} onOpenUrl={onOpen}
-        onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onOpenCached={vi.fn()} onRemove={vi.fn()}
+        onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onOpenCached={vi.fn()} onRemove={vi.fn()} onChange={vi.fn()}
         onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />));
       await settle();
       const toggle = container.querySelector<HTMLButtonElement>('.softn-library-examples button')!;
@@ -70,16 +85,23 @@ describe('runtime directory integration', () => {
     const onOpen = vi.fn();
     vi.stubGlobal('fetch', vi.fn(async () => reply([])));
     act(() => root.render(<Launcher apps={[]} onOpenUrl={onOpen} onOpenFile={vi.fn()} onOpenFolder={vi.fn()}
-      onOpenCached={vi.fn()} onRemove={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />));
+      onOpenCached={vi.fn()} onRemove={vi.fn()} onChange={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />));
     await settle();
     const cards = Array.from(container.querySelectorAll('.softn-starter'));
     expect(cards).toHaveLength(3);
     for (const card of cards) act(() => card.querySelector('button')!.click());
     expect(onOpen.mock.calls).toEqual([['/examples/Maple-Shrine.softn'], ['/examples/TrailPack.softn'], ['/examples/RatioBar.softn']]);
-    const links = cards.map(card => new URL(card.querySelector('a')!.href));
-    expect(links.map(url => url.port)).toEqual(['1425', '1423', '1422']);
-    expect(links[0].searchParams.get('example')).toBe('maple-shrine');
-    for (const index of [1, 2]) expect(links[index].searchParams.get('open')).toBe(onOpen.mock.calls[index][0]);
+    const ways = cards.map(card => {
+      act(() => card.querySelector<HTMLButtonElement>('.softn-starter-change-btn')!.click());
+      return [...card.querySelectorAll<HTMLAnchorElement>('a[role="menuitem"]')].map(a => [a.firstChild!.textContent, new URL(a.href)] as const);
+    });
+    expect(ways.map(all => all.map(([label, url]) => label + ' ' + url.port))).toEqual([
+      ['In 3D 1425', 'With AI 1423', 'By hand 1422'], ['With AI 1423', 'By hand 1422'], ['With AI 1423', 'By hand 1422']]);
+    expect([...ways[0][0][1].searchParams]).toEqual([['example', 'maple-shrine']]);
+    // Nothing else: Builder asked for its preview alone shows no code, and nothing to change.
+    for (const [index, all] of ways.entries()) for (const [label, url] of all) {
+      if (label !== 'In 3D') expect([...url.searchParams]).toEqual([['open', onOpen.mock.calls[index][0]]]);
+    }
     const offline = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
     act(() => window.dispatchEvent(new Event('offline')));
     expect(container.querySelector('.softn-starter')).toBeNull();
@@ -101,12 +123,12 @@ describe('runtime directory integration', () => {
       expect(fetch).not.toHaveBeenCalled();
       changeConnection(true);
       await settle();
-      expect(container.querySelector('[aria-label="Run Fieldnotes"]')).toBeTruthy();
+      expect(container.querySelector('[aria-label="Play Fieldnotes"]')).toBeTruthy();
       changeConnection(false);
-      expect(container.querySelector('[aria-label="Run Fieldnotes"]')).toBeNull();
+      expect(container.querySelector('[aria-label="Play Fieldnotes"]')).toBeNull();
       changeConnection(true);
       await settle();
-      expect(container.querySelector('[aria-label="Run second"]')).toBeTruthy();
+      expect(container.querySelector('[aria-label="Play second"]')).toBeTruthy();
       expect(fetch).toHaveBeenCalledTimes(2);
     } finally {
       connection.mockRestore();
@@ -120,7 +142,7 @@ describe('runtime directory integration', () => {
     const location = window.location.href;
     act(() => root.render(<DirectoryShelf onOpen={onOpen} />));
     await settle();
-    const run = container.querySelector<HTMLButtonElement>('[aria-label="Run Fieldnotes"]')!;
+    const run = container.querySelector<HTMLButtonElement>('[aria-label="Play Fieldnotes"]')!;
     expect(run).toBeTruthy();
     act(() => run.click());
     expect(onOpen).toHaveBeenCalledWith(
@@ -157,8 +179,8 @@ describe('runtime directory integration', () => {
     expect(link.href).toBe('https://example.com/app');
     expect(link.target).toBe('_blank');
     expect(link.rel).toContain('noopener');
-    expect(container.querySelector('[aria-label="Run unsafe"]')).toBeNull();
-    expect(container.querySelector('[aria-label="Run offsite"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Play unsafe"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Play offsite"]')).toBeNull();
     expect(onOpen).not.toHaveBeenCalled();
   });
 
@@ -180,7 +202,7 @@ describe('runtime directory integration', () => {
           onOpenFile={vi.fn()}
           onOpenFolder={vi.fn()}
           onOpenCached={vi.fn()}
-          onRemove={vi.fn()}
+          onRemove={vi.fn()} onChange={vi.fn()}
           onExportData={vi.fn()}
           onImportData={vi.fn()}
           onAdoptData={vi.fn()}
@@ -189,18 +211,18 @@ describe('runtime directory integration', () => {
       )
     );
     await settle();
-    expect(container.textContent).toContain('The directory is unavailable');
+    expect(container.textContent).toContain('The apps couldn’t be loaded.');
     expect(container.querySelector('.softn-launcher-open')).toBeTruthy();
     act(() => container.querySelector<HTMLButtonElement>('[title="Back to Notes"]')!.click());
     expect(onResume).toHaveBeenCalledWith('running');
     act(() =>
       [...container.querySelectorAll('button')]
-        .find((button) => button.textContent === 'Retry directory')!
+        .find((button) => button.textContent === 'Try again')!
         .click()
     );
     await settle();
-    expect(container.querySelector('[aria-label="Run Fieldnotes"]')).toBeTruthy();
-    expect(container.textContent).not.toContain('The directory is unavailable');
+    expect(container.querySelector('[aria-label="Play Fieldnotes"]')).toBeTruthy();
+    expect(container.textContent).not.toContain('The apps couldn’t be loaded.');
   });
 
   it('keeps an empty catalogue distinct from a failed request', async () => {
@@ -211,16 +233,48 @@ describe('runtime directory integration', () => {
     act(() => root.render(<DirectoryShelf onOpen={vi.fn()} />));
     await settle();
     expect(container.textContent).toContain('No published apps yet');
-    expect(container.textContent).not.toContain('Retry directory');
+    expect(container.textContent).not.toContain('Try again');
     // This runtime is on its standalone Vite origin. Relative product links
     // there looped back to the runtime instead of opening the selected editor.
     const links = [...container.querySelectorAll('a')];
-    const href = (name: string) => links.find(a => a.textContent?.startsWith(name))?.getAttribute('href');
-    expect(href('Create with Agent')).toBe('http://localhost:1423');
-    expect(href('Open Game Studio')).toBe('http://localhost:1425/game/');
-    expect(href('Open Builder')).toBe('http://localhost:1422');
+    const href = (name: string) => links.find(a => (a.getAttribute('aria-label') ?? a.textContent)?.startsWith(name))?.getAttribute('href');
+    expect(href('Make an app with AI')).toBe('http://localhost:1423');
+    expect(href('Make a 3D game')).toBe('http://localhost:1425/game/');
+    expect(href('Make an app by hand')).toBe('http://localhost:1422');
     expect(href('Publish an app')).toBe('http://localhost:1421/publish');
     expect(href('Browse all apps')).toBe('http://localhost:1421/apps');
+  });
+
+  it('draws nothing it would push down the page afterwards', async () => {
+    let answer!: (value: ReturnType<typeof reply>) => void;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { answer = resolve; })));
+    // Each time a part of the page is added: with something under it already, that something moved.
+    const moved: string[] = [];
+    const seen = new MutationObserver((changes) => {
+      for (const { addedNodes, nextSibling } of changes)
+        for (const node of addedNodes) if (node instanceof HTMLElement && nextSibling instanceof HTMLElement) moved.push(`${nextSibling.className} by ${node.className}`);
+    });
+    seen.observe(container, { childList: true, subtree: true });
+    act(() => root.render(<Launcher apps={[]} onOpenUrl={vi.fn()} onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onChange={vi.fn()}
+      onOpenCached={vi.fn()} onRemove={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />));
+    await settle();
+    expect(container.querySelectorAll('.softn-starter')).toHaveLength(3);
+    expect(container.querySelector('.softn-explore')?.textContent).toContain('Loading apps…');
+    expect(container.querySelector('.softn-explore-create')).toBeNull();
+    await act(async () => answer(reply([card()])));
+    await settle();
+    expect(container.querySelector('.softn-explore-card')).not.toBeNull();
+    expect(container.querySelector('.softn-explore-create')).not.toBeNull();
+    seen.disconnect();
+    expect(moved).toEqual([]);
+  });
+
+  it('says Play for everything in the directory, as its own pages do', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => reply([{ ...card('Hopper'), category: 'games' }, { ...card('Ledger'), category: 'business' }])));
+    act(() => root.render(<DirectoryShelf onOpen={vi.fn()} />));
+    await settle();
+    expect([...container.querySelectorAll('.softn-explore-card-actions button')].map(b => [b.textContent, b.getAttribute('aria-label')]))
+      .toEqual([['Play', 'Play Hopper'], ['Play', 'Play Ledger']]);
   });
 
   it('aborts disposed shelves and ignores late replies after a fresh mount', async () => {
@@ -244,8 +298,8 @@ describe('runtime directory integration', () => {
     await act(async () => {
       finishOld(reply([card('stale')]));
     });
-    expect(container.querySelector('[aria-label="Run Fieldnotes"]')).toBeTruthy();
-    expect(container.querySelector('[aria-label="Run stale"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Play Fieldnotes"]')).toBeTruthy();
+    expect(container.querySelector('[aria-label="Play stale"]')).toBeNull();
   });
 });
 
@@ -271,7 +325,7 @@ describe('an app on Home whose manifest description is not text', () => {
           onOpenFile={vi.fn()}
           onOpenFolder={vi.fn()}
           onOpenCached={vi.fn()}
-          onRemove={vi.fn()}
+          onRemove={vi.fn()} onChange={vi.fn()}
           onExportData={vi.fn()}
           onImportData={vi.fn()}
           onAdoptData={vi.fn()}

@@ -1,7 +1,7 @@
 .softn-starter-shelf { container: starters / inline-size; }
 .softn-starters-hint, .softn-starter-detail {
   color: var(--dim);
-  font-size: .8125rem;
+  font-size: .875rem;
   line-height: 1.4;
 }
 .softn-starters {
@@ -13,9 +13,8 @@
   background: var(--ink-2);
   border: 1px solid var(--line);
   border-radius: 14px;
-  overflow: hidden;
 }
-.softn-starter button {
+.softn-starter > button {
   width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -37,6 +36,7 @@
   object-fit: cover;
   object-position: left top;
   border-bottom: 1px solid var(--line-soft);
+  border-radius: 13px 13px 0 0;
 }
 .softn-starter[data-game=true] img { object-position: center; }
 @container starters (min-width: 761px) {
@@ -57,32 +57,37 @@
   font: 600 .8125rem/1.25 var(--body);
   background: var(--ink);
 }
-.softn-starter button:is(:hover, :focus-visible) .softn-starter-run {
+.softn-starter > button:is(:hover, :focus-visible) .softn-starter-run {
   color: var(--ink);
   background: var(--paper);
   border-color: var(--paper);
 }
-.softn-starter a {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: .55rem .875rem;
+.softn-starter-change {
+  padding: 0 .25rem;
   border-top: 1px solid var(--line-soft);
-  color: var(--dim);
-  font: 500 .8125rem/1.4 var(--body);
-  text-decoration: none;
 }
-.softn-starter a:is(:hover, :focus-visible) { color: var(--paper); background: var(--inset); }
-.softn-starter :is(a, button):focus-visible { outline: 2px solid var(--mint); outline-offset: -3px; }
+.softn-starter-change-btn {
+  padding: .55rem .625rem;
+  color: var(--dim);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  font: 500 .8125rem/1.4 var(--body);
+  cursor: pointer;
+}
+.softn-starter-change-btn:is(:hover, [aria-expanded=true]) { color: var(--paper); }
+.softn-starter .softn-frame-menu-list { right: auto; left: 0; }
+.softn-starter > button:focus-visible, .softn-starter-change-btn:focus-visible { outline: 2px solid var(--focus, var(--paper)); outline-offset: -3px; }
 @media (pointer: coarse) {
-  .softn-starter a { min-height: 44px; }
+  .softn-starter-change-btn { min-height: 44px; }
 }
 @container starters (max-width: 760px) {
   .softn-starters { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
   .softn-starter { position: relative; }
-  .softn-starter button { grid-template-columns: minmax(0, 1fr) auto; padding: .625rem .75rem .375rem 33%; }
-  .softn-starter img { position: absolute; inset: 0 auto 0 0; width: 30%; height: 100%; margin: 0; border: 0; }
-  .softn-starter a { padding: .45rem .75rem .45rem 0; margin-left: 33%; }
+  .softn-starter > button { grid-template-columns: minmax(0, 1fr) auto; padding: .625rem .75rem .375rem 33%; }
+  .softn-starter img { position: absolute; inset: 0 auto 0 0; width: 30%; height: 100%; margin: 0; border: 0; border-radius: 13px 0 0 13px; }
+  .softn-starter-change { padding: 0; margin-left: 33%; }
+  .softn-starter-change-btn { padding: .45rem .75rem .45rem 0; }
   .softn-starter-run { padding: .4rem .55rem; }
 }
 @container starters (max-width: 380px) {

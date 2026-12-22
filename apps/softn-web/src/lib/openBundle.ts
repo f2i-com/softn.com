@@ -134,6 +134,12 @@ export interface OpenTab {
   webContainer?: boolean;
   /** Presentation hint for Game Studio's HUD and library card. */
   gameStudio?: boolean;
+  /** Runs a compiled program, which Builder cannot show (CachedApp.compiled). */
+  compiled?: boolean;
+  /** Whether a part of the app stays on its server, as far as is known (CachedApp.withheld). */
+  withheld?: boolean;
+  /** The app in the directory this one was made from (CachedApp.remixOf). */
+  remixOf?: string;
   /** Optional hosted ZIPP safe-sandbox backend URL when running a server-hosted container app. */
   backendUrl?: string;
   /** First-screen binary asset warm-up handle, aborted when the tab closes or reopens. */
@@ -205,6 +211,10 @@ export interface OpenBundleRequest {
    * here), nothing when this open did not ask.
    */
   backendUrl?: string | null;
+  /** Whether the directory keeps a part of the app on its server; nothing when this open did not ask. */
+  withheld?: boolean;
+  /** The app in the directory these bytes were made from, where the page that handed them over said. */
+  remixOf?: string;
   /**
    * The tab the caller put in the bar while the bytes were on their way; this
    * open adopts that tab and no other. A placeholder used to be found by name
@@ -593,10 +603,14 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
     // remove them with. Origin dedup means opening it again is an update.
     // The record comes back for the offline install below, which is keyed
     // by it and writes its outcome onto it.
+    const compiled = Boolean((manifest as { applicationRuntime?: unknown }).applicationRuntime);
     const cachedRecord = await cacheApp(data, {
       name: manifest.name, version: manifest.version, description: manifest.description,
       format: containerCheck.isWebContainer ? 'web' : 'classic',
       ...(gameStudio && { gameStudio: true }),
+      ...(compiled && { compiled: true }),
+      withheld: request.withheld,
+      remixOf: request.remixOf,
     }, icon, directorySlug, requested, request.fromLink, backendUrl);
 
     if (cachedAppId) {
@@ -786,6 +800,9 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
       edited,
       webContainer: containerCheck.isWebContainer || undefined,
       gameStudio: gameStudio || undefined,
+      compiled: compiled || undefined,
+      withheld: request.withheld ?? cachedApp?.withheld,
+      remixOf: request.remixOf ?? cachedApp?.remixOf,
       ...(addressName !== undefined ? { addressName } : {}),
     };
     host.setOpenTabs((prev) => {

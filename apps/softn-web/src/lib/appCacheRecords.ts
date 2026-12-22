@@ -64,7 +64,7 @@ export function groupByApp(apps: CachedApp[]): AppVersions[] {
 /** Cache a new app, or update the one with these exact contents. */
 export async function cacheApp(
   bundleData: Uint8Array,
-  manifest: Pick<CachedApp, 'name' | 'version' | 'description' | 'format' | 'gameStudio'>,
+  manifest: Pick<CachedApp, 'name' | 'version' | 'description' | 'format' | 'gameStudio' | 'compiled' | 'withheld' | 'remixOf'>,
   icon?: string,
   directorySlug?: string,
   requestedCapabilities?: string[],
@@ -121,6 +121,9 @@ export async function cacheApp(
         description,
         format: manifest.format ?? existing.format,
         gameStudio: manifest.gameStudio ?? existing.gameStudio,
+        compiled: manifest.compiled ?? existing.compiled,
+        withheld: manifest.withheld ?? existing.withheld,
+        remixOf: manifest.remixOf ?? existing.remixOf,
         bundleData,
         lastOpened: Date.now(),
         icon: icon ?? existing.icon,
@@ -157,6 +160,9 @@ export async function cacheApp(
       description,
       format: manifest.format,
       gameStudio: manifest.gameStudio,
+      compiled: manifest.compiled,
+      withheld: manifest.withheld,
+      remixOf: manifest.remixOf,
       bundleData,
       cachedAt: Date.now(),
       lastOpened: Date.now(),

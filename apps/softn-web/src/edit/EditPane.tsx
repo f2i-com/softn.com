@@ -15,8 +15,8 @@
 
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CodeEditorProps } from '@softn/components/editors';
-import { handoffUrl, stageBundleHandoff } from '@softn/bundle-format/handoff';
 import { createEditMarks } from '@softn/core/edit';
+import { creditOf, handOver } from '../lib/changeApp';
 import type { OpenTab } from '../lib/openBundle';
 import { downloadBundle } from './bundle';
 import type { EditHost } from './host';
@@ -42,6 +42,13 @@ interface EditPaneProps {
 interface Selection extends Picked {
   /** Where its name begins in the running text, which is where the app's elements are traced to. */
   shownStart: number;
+}
+
+/** The folder every one of these files is in, written once by their group's name and not under each file's. */
+function sharedFolder(paths: readonly string[]): string {
+  let shared = paths[0].slice(0, paths[0].lastIndexOf('/') + 1);
+  while (shared && !paths.every((path) => path.startsWith(shared))) shared = shared.slice(0, shared.lastIndexOf('/', shared.length - 2) + 1);
+  return shared;
 }
 
 const GROUPS: Array<{ kind: FileEntry['kind']; label: string }> = [
@@ -502,49 +509,21 @@ export default function EditPane({ tabId, tab, host, shown }: EditPaneProps): Re
     setNotice(session?.holding() ? 'Downloaded the version that is running. The change that is not showing yet is not in it.' : '');
   };
 
-  /**
-   * Hand the app to the site's publish page, in a window of its own. The
-   * runtime itself never goes there: every app open in it would be closed.
-   *
-   * A browser lets a page open a window while a press is being answered and
-   * not after, and making the bundle takes longer than that. So the window
-   * is opened now, empty, and given its address once the app is ready. Where
-   * the browser keeps even that from opening, the address is offered as a
-   * link, which the person's own press opens.
-   */
+  /** Hand the app to the site's publish page, in a window of its own; where the browser keeps that from opening, as a link. */
   const publish = (): void => {
     if (!session) return;
     setPublishLink('');
-    let opened: Window | null = null;
-    try {
-      opened = window.open('', '_blank');
-    } catch {
-      opened = null;
-    }
-    void (async () => {
-      try {
-        const bytes = await session.bundle();
-        const staged = bytes ? await stageBundleHandoff(bytes, tab.name, 'runtime', 'publish') : null;
-        if (!staged) {
-          opened?.close();
-          setNotice('This browser could not hand the app to the publish page. Download it, and choose the file there.');
-          return;
-        }
-        const address = handoffUrl('/', 'publish', staged.id);
-        if (opened && !opened.closed) {
-          // The publish page is not handed a way back into the runtime.
-          opened.opener = null;
-          opened.location.replace(address);
-          setNotice('');
-        } else {
-          setPublishLink(address);
-          setNotice('Your browser kept the publish page from opening. The app is ready for it:');
-        }
-      } catch (problem) {
-        opened?.close();
-        setNotice(problem instanceof Error ? problem.message : String(problem));
-      }
-    })();
+    handOver(() => session.bundle(), tab.name, 'publish', creditOf(tab)).then(
+      (result) => {
+        if (result.kind === 'blocked') setPublishLink(result.url);
+        setNotice(
+          result.kind === 'opened' ? ''
+            : result.kind === 'blocked' ? 'Your browser kept the publish page from opening. The app is ready for it:'
+              : 'This browser could not hand the app to the publish page. Download it, and choose the file there.'
+        );
+      },
+      (problem: unknown) => setNotice(problem instanceof Error ? problem.message : String(problem))
+    );
   };
 
   const discard = (): void => {
@@ -684,7 +663,7 @@ export default function EditPane({ tabId, tab, host, shown }: EditPaneProps): Re
             </button>
           </span>
         ) : (
-          <strong className="softn-edit-title">Edit</strong>
+          <strong className="softn-edit-title">Files</strong>
         )}
         <span className="softn-edit-actions">
           <button
@@ -750,7 +729,7 @@ export default function EditPane({ tabId, tab, host, shown }: EditPaneProps): Re
                 <button type="button" role="menuitem" className="softn-edit-menu-item" disabled={!session?.runningChanges() && !session?.holding()} onClick={discard}>
                   Discard my changes
                 </button>
-                <p className="softn-edit-menu-note">For bigger work, download it and open the file in Agent or the Builder.</p>
+                <p className="softn-edit-menu-note">For bigger work, download it and open the file in Agent or Builder.</p>
               </div>
             )}
           </span>
@@ -781,13 +760,12 @@ export default function EditPane({ tabId, tab, host, shown }: EditPaneProps): Re
               {GROUPS.map((group) => {
                 const members = entries.filter((entry) => entry.kind === group.kind);
                 if (members.length === 0) return null;
+                const folder = sharedFolder(members.map((entry) => entry.path));
                 return (
                   <div key={group.kind} className="softn-edit-group">
                     <span className="softn-edit-group-name">{group.label}</span>
                     {members.map((entry) => {
-                      const slash = entry.path.lastIndexOf('/');
-                      const dir = slash >= 0 ? entry.path.slice(0, slash + 1) : '';
-                      const base = slash >= 0 ? entry.path.slice(slash + 1) : entry.path;
+                      const name = entry.path.slice(folder.length);
                       return entry.text ? (
                         <span key={entry.path} className="softn-edit-file-row">
                           <button
@@ -797,10 +775,7 @@ export default function EditPane({ tabId, tab, host, shown }: EditPaneProps): Re
                             title={entry.path}
                             onClick={() => setFile(entry.path)}
                           >
-                            <span className="softn-edit-file-label">
-                              {dir && <span className="softn-edit-file-dir">{dir}</span>}
-                              <span className="softn-edit-file-name">{base}</span>
-                            </span>
+                            <span className="softn-edit-file-name">{name}</span>
                             {(entry.held || entry.changed) && (
                               // The dot is for the eye; the words beside it, drawn off screen, are what is read out with the file's name.
                               <>
@@ -817,10 +792,7 @@ export default function EditPane({ tabId, tab, host, shown }: EditPaneProps): Re
                         </span>
                       ) : (
                         <span key={entry.path} className="softn-edit-file softn-edit-file--named" title={entry.path}>
-                          <span className="softn-edit-file-label">
-                            {dir && <span className="softn-edit-file-dir">{dir}</span>}
-                            <span className="softn-edit-file-name">{base}</span>
-                          </span>
+                          <span className="softn-edit-file-name">{name}</span>
                         </span>
                       );
                     })}
@@ -881,7 +853,7 @@ export default function EditPane({ tabId, tab, host, shown }: EditPaneProps): Re
                   // what was measured).
                   <>
                     <p className="softn-edit-large">
-                      {file} is too long to edit here (about {(text.length / 1_000_000).toFixed(1)} million characters). It is shown as it is. To change it, download the app and open it in Agent or the Builder.
+                      {file} is too long to edit here (about {(text.length / 1_000_000).toFixed(1)} million characters). It is shown as it is. To change it, download the app and open it in Agent or Builder.
                     </p>
                     <textarea key={file} className="softn-edit-plain" readOnly value={text} spellCheck={false} aria-label={`${file}, shown and not edited`} />
                   </>

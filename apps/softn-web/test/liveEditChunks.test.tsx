@@ -26,6 +26,7 @@ vi.mock('../src/edit/drafts', () => {
 });
 
 import { resetFakeIdb } from './helpers/fakeIdb';
+import { editItem, pressEdit } from './helpers/menus';
 import { computeAppOrigin, resetAppCacheAvailability } from '../src/lib/appCache';
 import { forgetEdits } from '../src/lib/editIndex';
 import { openBundle, type OpenBundleHost, type OpenTab } from '../src/lib/openBundle';
@@ -88,7 +89,7 @@ afterEach(() => {
 });
 
 describe('a part of the editor that cannot be fetched', () => {
-  it('leaves the running app on screen when Edit is pressed, puts the editor away, and says so', async () => {
+  it('leaves the running app on screen when it is asked for, puts the editor away, and says so', async () => {
     window.history.replaceState({}, '', '/?open=/demos/plain.softn');
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -103,9 +104,7 @@ describe('a part of the editor that cannot be fetched', () => {
 
     let thrown: unknown = null;
     try {
-      await act(async () => {
-        container.querySelector<HTMLButtonElement>('.softn-frame-edit')!.click();
-      });
+      await pressEdit(container);
       await settle(10);
     } catch (problem) {
       thrown = problem;
@@ -121,15 +120,13 @@ describe('a part of the editor that cannot be fetched', () => {
     const said = container.querySelector('.softn-shell-notice--over-app')?.textContent ?? '';
     // The line and its Dismiss are the runtime's own: an app is told of no press on them.
     const marked = container.querySelector('.softn-shell-notice--over-app')?.getAttribute('data-softn-host');
-    const editPressed = container.querySelector('.softn-frame-edit')?.getAttribute('aria-pressed');
+    const offered = await editItem(container);
     const editorDrawn = container.querySelector('.softn-edit') !== null;
 
     // Pressed again, it is asked for again (and here fails again): not remembered as failed for good, and still nothing is lost.
     let again: unknown = null;
     try {
-      await act(async () => {
-        container.querySelector<HTMLButtonElement>('.softn-frame-edit')?.click();
-      });
+      await pressEdit(container);
       await settle(10);
     } catch (problem) {
       again = problem;
@@ -143,7 +140,7 @@ describe('a part of the editor that cannot be fetched', () => {
     }
     container.remove();
     expect(left).toEqual({ appStillDrawn: true, barStillDrawn: true, runtimeMarkupLength: expect.any(Number), thrown: null });
-    expect({ sameApp, editPressed, editorDrawn }).toEqual({ sameApp: true, editPressed: 'false', editorDrawn: false });
+    expect({ sameApp, offered, editorDrawn }).toEqual({ sameApp: true, offered: 'Here, while it runs', editorDrawn: false });
     expect(said).toMatch(/^The editor could not be loaded just now/);
     expect(marked).toBe('');
     expect(afterSecond).toEqual({ appStillDrawn: true, thrown: null });

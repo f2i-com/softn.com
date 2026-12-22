@@ -220,6 +220,12 @@ export async function bundleWith(bundle: Uint8Array, textFiles: ReadonlyMap<stri
   }
 }
 
+/** A bundle's text files, by the names the app is opened with. */
+export function bundleText(bundle: Uint8Array): Map<string, string> {
+  const { textFiles, binaryFiles } = readZip(bundle);
+  return unwrapContainerZipEntries(textFiles, binaryFiles).textFiles;
+}
+
 /** Offer `bytes` to the person as a file called `name`. */
 export function downloadBundle(bytes: Uint8Array, name: string): void {
   const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/octet-stream' }));

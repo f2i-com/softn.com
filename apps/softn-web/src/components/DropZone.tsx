@@ -127,7 +127,7 @@ export function DropZone({ onFile, onError, children }: DropZoneProps): React.Re
       if (softnFile) {
         await onFile(softnFile);
       } else if (files.length > 0) {
-        onError(new Error('Drop a .softn, .zip or .game.json file here, or use Open file to choose one.'));
+        onError(new Error('Drop a .softn, .zip or .game.json file here, or use Open a file to choose one.'));
       }
     },
     [onFile, onError]

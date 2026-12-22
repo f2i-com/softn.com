@@ -8,13 +8,13 @@ import { ErrorCard } from './components/ErrorCard';
 import { Launcher } from './components/Launcher';
 import { AppRunner } from './components/AppRunner';
 import { FrameBar } from '@softn/runtime-shell/FrameBar';
+import { PermissionSlot } from '@softn/runtime-shell/permissionSlot';
 import { ProductBar } from '@softn/brand';
 import { productUrls } from './lib/siteUrls';
 import { carryAppSync, debug, forgetAppSync } from '@softn/core/web-host';
 import { randomUUID } from '@softn/bundle-format/crypto';
 
 import type { OfflineInstallApp, OfflineInstallResult } from './lib/offlineInstall';
-import { installContainerOffline } from './lib/containerOfflineInstall';
 import { whenIdle } from './lib/idle';
 import {
   captureAppStorageBackup,
@@ -52,18 +52,20 @@ import { parseAppPath, buildAppPath, publicPath, savedOnlyName, tabAddress, tabL
 import { resolveBundleUrl, fetchRemoteBundle, bundleNameFromUrl, directorySlugOf } from './lib/remoteBundle';
 import { usableBackendUrl } from './lib/hostedBackend';
 import { forgetEdits, peekEdits, restoreEdits } from './lib/editIndex';
+import { changeWays, creditOf, handOver, runningAppFile, savedAppFile, wholeHere } from './lib/changeApp';
+import type { ChangeWay } from '@softn/runtime-shell/MenuButton';
 import { reopenTab } from './lib/reopenTab';
 import type { EditHost } from './edit/host';
 import type { AppUpdateResult } from '@softn/core';
 
 // The editor for a running app: its source beside it, changed while it runs.
 // Everything of it (the pane, the code editor, what traces an element to its
-// source, the store its changes are kept in) is fetched when a person presses
-// Edit and not before: none of it is in what the runtime starts with.
+// source, the store its changes are kept in) is fetched when a person asks for
+// it and not before: none of it is in what the runtime starts with.
 const lazyEditPane = () => React.lazy(() => import('./edit/EditPane'));
 
 /**
- * Round the editor, whose code is fetched when Edit is pressed. A fetch that
+ * Round the editor, whose code is fetched when it is asked for. A fetch that
  * fails (no network; a deployment replaced the file under this page) throws
  * where the editor would be drawn: caught here, it puts the editor away and
  * nothing else. Without it the whole runtime went, and every running app.
@@ -321,13 +323,28 @@ interface RuntimeToast {
   canUndo?: boolean;
 }
 
+/** A page a line points to, for the person's own press to open. */
+interface NoticeLink {
+  href: string;
+  label: string;
+}
+
 /** A line on Home, and the one thing to do about it when there is one. */
 interface HomeNotice {
   text: string;
+  link?: NoticeLink;
   /** Something to do first, rather than something that went right. */
   warning?: boolean;
   /** Stop a running app, which is what the line asks for. */
   stop?: { tabId: string; label: string };
+}
+
+function NoticeAction({ link, onPress }: { link: NoticeLink; onPress: () => void }): React.ReactElement {
+  return (
+    <a className="softn-shell-notice-action" href={link.href} target="_blank" rel="noopener noreferrer" onClick={onPress}>
+      {link.label}
+    </a>
+  );
 }
 
 // ── App Component ────────────────────────────────────────────────
@@ -344,6 +361,8 @@ function App(): React.ReactElement {
   const handoff = !!urlInit.openValue && typeof urlInit.openValue !== 'string';
   // The tab bar can be folded away for a game that wants the whole viewport;
   // the choice is remembered, and a fresh session keeps it.
+  /** Where the bar over the app holds the permission bar's mark (FrameBar): there while that bar is. */
+  const [permissionSlot, setPermissionSlot] = useState<HTMLElement | null>(null);
   const [chromeHidden, setChromeHiddenState] = useState<boolean>(() => {
     try {
       return localStorage.getItem('softn.web.chromeHidden') === '1';
@@ -375,6 +394,8 @@ function App(): React.ReactElement {
   });
   const [activeTabId, setActiveTabId] = useState<string | null>(urlTabId); // skeleton tab or Home
   const [apps, setApps] = useState<CachedApp[]>([]);
+  /** Whether what is saved here has been looked for: until then, no apps is not yet an answer. */
+  const [libraryRead, setLibraryRead] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   // A Studio transfer can spend several frames loading its reader and
   // claiming the archive from IndexedDB before it has a named tab.
@@ -393,7 +414,7 @@ function App(): React.ReactElement {
    * (`tabId`) is said over that app alone: said over whichever app was on
    * screen, it named "this app" over another one.
    */
-  const [appNotice, setAppNotice] = useState<{ text: string; tabId?: string } | null>(null);
+  const [appNotice, setAppNotice] = useState<{ text: string; tabId?: string; link?: NoticeLink } | null>(null);
   // Nothing here queues consent any more. A permission request used to park
   // processBundleData on a promise the modal resolved, which is why it needed a
   // queue at all — two bundles asking at once could strand each other's load.
@@ -502,13 +523,16 @@ function App(): React.ReactElement {
     } catch (err) {
       console.warn('[SoftN Web] Could not check for interrupted imports:', err);
     }
-    getCachedApps().then(setApps).catch(console.error);
+    getCachedApps().then(setApps).catch(console.error).finally(() => setLibraryRead(true));
+    // The read can wait on another tab that has the library open in an older version.
+    const timer = setTimeout(() => setLibraryRead(true), 1000);
+    return () => clearTimeout(timer);
   }, []);
 
   // Update document title when active tab changes
   useEffect(() => {
     if (activeTabId === null) {
-      document.title = 'SoftN Web';
+      document.title = 'Runtime · SoftN';
     } else {
       const tab = openTabs.find((t) => t.id === activeTabId);
       if (tab) document.title = tab.name;
@@ -615,7 +639,9 @@ function App(): React.ReactElement {
   /** A web container: the container's Worker, the engines its pages start on, what it draws with (lib/containerOfflineInstall.ts). */
   const beginContainerInstall = useCallback(
     (tabId: string, record: CachedApp, archive: Uint8Array): void =>
-      runOfflineInstall(tabId, record, (signal) => installContainerOffline({ id: record.id, source: archive }, { signal })),
+      runOfflineInstall(tabId, record, async (signal) =>
+        (await import('./lib/containerOfflineInstall')).installContainerOffline({ id: record.id, source: archive }, { signal })
+      ),
     [runOfflineInstall]
   );
 
@@ -777,18 +803,20 @@ function App(): React.ReactElement {
         // The app's hosted backend as the directory says it now: an address, `null` for none
         // (which the app's record then keeps none of), and nothing where it could not be asked.
         let hostedBackendUrl: string | null | undefined;
+        // Whether a part of the app stays on that backend; nothing where it could not be asked.
+        let withheld: boolean | undefined;
         try {
           // Resolve optional server-hosted ZIPP safe-sandbox backend metadata in parallel
           // for directory apps (respecting `?mode=local` for hybrid apps).
           const forceLocal =
             typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'local';
-          const hostingPromise: Promise<string | null | undefined> = directorySlug
+          const hostingPromise: Promise<{ backendUrl?: string | null; withheld?: boolean }> = directorySlug
             ? fetch(`/api/apps/${encodeURIComponent(directorySlug)}`, {
                 signal: controller.signal,
                 credentials: 'same-origin',
               })
                 .then(async (res) => {
-                  if (!res.ok) return undefined;
+                  if (!res.ok) return {};
                   const json = (await res.json()) as {
                     app?: {
                       slug?: unknown;
@@ -801,20 +829,21 @@ function App(): React.ReactElement {
                     };
                   };
                   const h = json?.app?.hosting;
-                  if (!h?.serverHosted || typeof h.backendUrl !== 'string' || !h.backendUrl) return null;
-                  if (forceLocal && h.browserSupported && !h.withholdBackend) return null;
+                  const withheld = Boolean(h?.withholdBackend);
+                  if (!h?.serverHosted || typeof h.backendUrl !== 'string' || !h.backendUrl) return { backendUrl: null, withheld };
+                  if (forceLocal && h.browserSupported && !withheld) return { backendUrl: null, withheld };
                   // Not as it came: on this origin an app is pointed at its own hosted backend and
                   // at nothing else (lib/hostedBackend.ts). The slug is the directory's own word for
                   // the app, where the address may only have spelt it; the open asks again, of this
                   // and of an address a record kept.
-                  return usableBackendUrl(h.backendUrl, typeof json.app?.slug === 'string' ? json.app.slug : directorySlug);
+                  return { backendUrl: usableBackendUrl(h.backendUrl, typeof json.app?.slug === 'string' ? json.app.slug : directorySlug), withheld };
                 })
-                .catch(() => undefined)
-            : Promise.resolve(undefined);
+                .catch(() => ({}))
+            : Promise.resolve({});
 
           // Named for the loading screen's progress only when this tab is the
           // one on screen: a tab restored in the background is not.
-          const [fetched, resolvedBackend] = await Promise.all([
+          const [fetched, hosting] = await Promise.all([
             fetchRemoteBundle(url, controller.signal, isForeground() ? displayName : undefined).catch(async error => {
               // Offline, a saved build with the same name or slug can be a
               // different release. A directory pin gives us its exact cache key.
@@ -828,7 +857,8 @@ function App(): React.ReactElement {
           ]);
           data = fetched.data;
           slug = fetched.directorySlug ?? directorySlug;
-          hostedBackendUrl = resolvedBackend;
+          hostedBackendUrl = hosting.backendUrl;
+          withheld = hosting.withheld;
         } catch (err) {
           // An abort is the user closing the tab, not a failure to report.
           if (controller.signal.aborted) return null;
@@ -857,6 +887,7 @@ function App(): React.ReactElement {
             initialPage,
             directorySlug: slug,
             backendUrl: hostedBackendUrl,
+            withheld,
             placeholderId: skeletonTabId,
             backTo: returnPath,
             isForeground,
@@ -1176,19 +1207,37 @@ function App(): React.ReactElement {
   }, [dismissToast, showToast]);
 
   /**
-   * Hand the running app's bundle back as a file. What is downloaded is the
-   * exact bytes that were opened — the cache keeps them — so what someone
-   * takes away is what they were running, not a re-export of it.
+   * Open a copy of an app in one of the editors, or on the publish page, in a
+   * window of its own. Said where the press was: over the app in `tabId`, or on Home.
    */
+  const openCopy = useCallback(async (file: () => Promise<Uint8Array>, name: string, to: ChangeWay | 'publish', credit: string | undefined, tabId?: string) => {
+    const say = (text: string, link?: NoticeLink) => (tabId === undefined ? setNotice({ text, link, warning: true }) : setAppNotice({ text, link, tabId }));
+    const page = { studio: 'Agent', builder: 'Builder', game: 'Game Studio', publish: 'the publish page' }[to];
+    try {
+      const result = await handOver(file, name, to, credit);
+      if (result.kind === 'blocked') say(`Your browser kept ${page} from opening. The copy is ready.`, { href: result.url, label: `Open ${page}` });
+      else if (result.kind === 'failed') say(`This browser has no room to hand the app over. Download it, and open the file in ${page}.`);
+    } catch (problem) {
+      say(problem instanceof Error ? problem.message : String(problem));
+    }
+  }, []);
+
+  const copyTab = useCallback((tabId: string, to: ChangeWay | 'publish') => {
+    const tab = openTabsRef.current.find((t) => t.id === tabId);
+    if (tab?.appId) void openCopy(() => runningAppFile(tab), tab.name, to, creditOf(tab), tabId);
+  }, [openCopy]);
+
+
+  const copySaved = useCallback((app: CachedApp, to: ChangeWay) => {
+    void openCopy(() => savedAppFile(app), app.name, to, creditOf(app));
+  }, [openCopy]);
+
+  /** Hand the running app's bundle back as a file, not a re-export of it. */
   const handleDownloadTab = useCallback(async (tabId: string) => {
     const tab = openTabsRef.current.find((t) => t.id === tabId);
     if (!tab || !tab.appId) return;
     try {
-      const opened = tab.bundleData ?? (await getCachedAppByOrigin(tab.appId))?.bundleData;
-      if (!opened) throw new Error('The bundle is no longer available. Open the original file and try again.');
-      // An app running with the person's changes is handed back with them:
-      // what they take away is what they are running.
-      const bytes = tab.edited && tab.textFiles ? await (await import('./edit/bundle')).bundleWith(opened, tab.textFiles) : opened;
+      const bytes = await runningAppFile(tab);
       const blob = new Blob([bytes as BlobPart], { type: 'application/octet-stream' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1318,21 +1367,20 @@ function App(): React.ReactElement {
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   /**
    * The editor, fetched when it is first drawn. Made anew after a fetch that
-   * failed: a lazy component remembers its failure for good, and Edit
-   * pressed again once the network is back has to ask again.
+   * failed: a lazy component remembers its failure for good, and asking for
+   * the editor once the network is back has to fetch it again.
    */
   const [EditPane, setEditPane] = useState(lazyEditPane);
   const editorFailed = useCallback(() => {
     setEditingTabId(null);
     setEditPane(lazyEditPane);
     // Some browsers remember a file that failed to arrive for as long as the
-    // page is open, so pressing Edit again may not be enough: said as it is.
-    setAppNotice({ text: 'The editor could not be loaded just now, so it is put away. Your apps are running as they were. Press Edit again when you are online; if it still does not open, reload this page.' });
+    // page is open, so asking for it again may not be enough: said as it is.
+    setAppNotice({ text: 'The editor could not be loaded just now, so it is put away. Your apps are running as they were. Choose Edit this app again when you are online; if it still does not open, reload this page.' });
   }, []);
 
-  // Put away, the editor hands the keyboard back to what opened it: Edit on
-  // the bar, or the app's menu where a narrow screen has Edit in it. Only
-  // when the keyboard was in the editor: a person who has put it elsewhere
+  // Put away, the editor hands the keyboard back to what opened it:
+  // "Change it" on the bar. Only when the keyboard was in the editor: a person who has put it elsewhere
   // keeps it there.
   const editingBeforeRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1341,16 +1389,13 @@ function App(): React.ReactElement {
     if (before === null || editingTabId !== null) return;
     const focused = document.activeElement;
     if (focused && focused !== document.body && focused.isConnected) return;
-    const shell = shellRef.current;
-    const edit = shell?.querySelector<HTMLElement>('.softn-frame-edit');
-    const target = edit && getComputedStyle(edit).display !== 'none' ? edit : shell?.querySelector<HTMLElement>('.softn-frame-menu-btn');
-    target?.focus({ preventScroll: true });
+    shellRef.current?.querySelector<HTMLElement>('.softn-frame-change')?.focus({ preventScroll: true });
   }, [editingTabId]);
   /** Whoever is listening for what an app answered to a newer version of itself: the editor, for its status line. */
   const appUpdateRef = useRef<Parameters<EditHost['onAppUpdate']>[0] | null>(null);
   /** The editor's say in being put away from the bar: false where it has a question waiting on the person. */
   const closeGuardRef = useRef<(() => boolean) | null>(null);
-  /** Edit on the bar: opens the editor on that tab, or puts away the one that is open on it, if the editor has nothing waiting. */
+  /** The bar's menu: opens the editor on that tab, or puts away the one that is open on it, if the editor has nothing waiting. */
   const editingNowRef = useRef<string | null>(null);
   editingNowRef.current = editingTabId;
   const toggleEditor = useCallback((id: string) => {
@@ -1689,19 +1734,19 @@ function App(): React.ReactElement {
     if (!shell) return;
     let target: HTMLElement | null = null;
     if (activeTabId === null) {
-      target = shell.querySelector<HTMLElement>('.softn-launcher-title');
-      // Home kept the scroll it had when an app was opened over it, and the
-      // heading focused with preventScroll was then above the fold: focus
-      // somewhere the person cannot see. Home opens at its top instead.
+      target = shell.querySelector<HTMLElement>('#softn-workspace');
+      // Home kept the scroll it had when an app was opened over it, and what
+      // is focused with preventScroll was then above the fold: focus somewhere
+      // the person cannot see. Home opens at its top instead.
       if (homeRef.current) homeRef.current.scrollTop = 0;
     } else if (previous.tab === activeTabId && previous.hidden !== chromeHidden && previous.failed === failed &&
         !openTabsRef.current.find(tab => tab.id === activeTabId)?.gameStudio) {
-      // The bar was folded or brought back: to whichever replaced it.
-      // Hide bar, which undoes what was just done; not Edit, which stands
-      // before it and on a narrow screen is in the app's menu, not the bar.
+      // The bar was folded or brought back: to whichever replaced it. Hide
+      // bar, which undoes what was just done; on a phone it is in the menu.
+      const hide = shell.querySelector<HTMLElement>('.softn-frame-bar [aria-label="Hide bar"]');
       target = chromeHidden
         ? shell.querySelector<HTMLElement>('.softn-chrome-peek')
-        : shell.querySelector<HTMLElement>('.softn-frame-bar .softn-frame-btn:not(.softn-frame-edit)');
+        : hide && getComputedStyle(hide).display !== 'none' ? hide : shell.querySelector<HTMLElement>('.softn-frame-menu-btn');
     } else {
       // Games need focus back on their tab after folding the bar. Otherwise
       // the reveal button consumes Space and keeps WASD out of the game.
@@ -1780,7 +1825,7 @@ function App(): React.ReactElement {
 
       <div
         ref={shellRef}
-        className={`softn-shell${embedded ? ' softn-shell--embedded' : ''}${!isHome ? ' softn-shell--playing' : ''}${!isHome && chromeHidden ? ' softn-shell--bare' : ''}`}
+        className={`softn-shell${embedded ? ' softn-shell--embedded' : ''}${!isHome && chromeHidden ? ' softn-shell--bare' : ''}`}
       >
         {/* Home wears the same product bar as the site, Studio and Builder. A
             running app takes the whole window under the same slim frame bar
@@ -1794,7 +1839,7 @@ function App(): React.ReactElement {
         {!embedded && isHome && !loadingTabId && !error && (
           <div className="softn-skip-links">
             <a className="softn-skip-link" href="#softn-workspace" onClick={skipTo('#softn-workspace')}>
-              Skip to your workspace
+              Skip to your apps
             </a>
             <a className="softn-skip-link" href="#softn-explore-title" onClick={skipTo('#softn-explore-title')}>
               Skip to Explore apps
@@ -1823,17 +1868,22 @@ function App(): React.ReactElement {
         )}
         {!embedded && !isHome && activeTab && !chromeHidden && (
           <FrameBar
-            tab={{ id: activeTab.id, name: activeTab.name, icon: activeTab.icon, directorySlug: activeTab.directorySlug, bundleUrl: activeTab.bundleUrl }}
+            tab={{ id: activeTab.id, name: activeTab.name, icon: activeTab.icon, directorySlug: activeTab.directorySlug }}
             onHome={() => handleSelectTab(null)}
             closeTitle={activeTab.backTo ? 'Stop the app and return to the page that opened it' : undefined}
             onClose={() => closeAndLeave(activeTab.id)}
             onHide={() => setChromeHidden(true)}
             fullscreenTarget={shellRef}
-            onDownload={handleDownloadTab}
+            // An app still opening has no file yet, and nothing is known of it.
+            onDownload={activeTab.source ? handleDownloadTab : undefined}
+            changeWays={activeTab.source ? changeWays(activeTab) : undefined}
+            onChange={copyTab}
+            onPublish={activeTab.source ? (id) => copyTab(id, 'publish') : undefined}
             // The runtime's own editor, opened by the person from the bar and
             // by nothing else: no app, address or message opens it.
-            onEdit={activeTab.webContainer ? undefined : toggleEditor}
+            onEdit={!activeTab.source || activeTab.webContainer || !wholeHere(activeTab) ? undefined : toggleEditor}
             editing={editingTabId === activeTab.id}
+            permissionSlotRef={setPermissionSlot}
           />
         )}
 
@@ -1841,6 +1891,7 @@ function App(): React.ReactElement {
         {!embedded && !isHome && appNotice && (appNotice.tabId === undefined || appNotice.tabId === activeTabId) && (
           <div className="softn-shell-notice softn-shell-notice--warning softn-shell-notice--over-app" role="status" data-softn-host="">
             <span className="softn-shell-notice-text">{appNotice.text}</span>
+            {appNotice.link && <NoticeAction link={appNotice.link} onPress={() => setAppNotice(null)} />}
             <button type="button" className="softn-shell-notice-dismiss" onClick={() => setAppNotice(null)} aria-label="Dismiss">
               &times;
             </button>
@@ -1916,6 +1967,7 @@ function App(): React.ReactElement {
             {notice && (
               <div className={`softn-shell-notice${notice.warning ? ' softn-shell-notice--warning' : ''}`} role="status">
                 <span className="softn-shell-notice-text">{notice.text}</span>
+                {notice.link && <NoticeAction link={notice.link} onPress={() => setNotice(null)} />}
                 {notice.stop && (
                   <button
                     type="button"
@@ -1936,6 +1988,7 @@ function App(): React.ReactElement {
             )}
             <Launcher
               apps={apps}
+              reading={!libraryRead}
               installing={installing}
               running={openTabs.map((t) => ({ id: t.id, name: displayNameFor(t, openTabs), icon: t.icon, gameStudio: t.gameStudio }))}
               onResume={(id) => handleSelectTab(id)}
@@ -1944,6 +1997,7 @@ function App(): React.ReactElement {
               onOpenFile={openLocalFile}
               onOpenFolder={openLocalFile}
               onOpenCached={handleOpenCached}
+              onChange={copySaved}
               onOpenUrl={(url) => { void openFromUrl(url, claimNavigation()); }}
               onRemove={handleRemove}
               onRemoveAll={() => { void handleRemoveAll(); }}
@@ -1954,9 +2008,11 @@ function App(): React.ReactElement {
           </div>
 
           {/* All open app tabs — stay mounted, toggled via display */}
-          {openTabs.map((tab) => (
-            <TabRunner key={tab.id} tab={tab} active={activeTabId === tab.id && !error} host={runnerHost} />
-          ))}
+          <PermissionSlot.Provider value={permissionSlot}>
+            {openTabs.map((tab) => (
+              <TabRunner key={tab.id} tab={tab} active={activeTabId === tab.id && !error} host={runnerHost} />
+            ))}
+          </PermissionSlot.Provider>
         </div>
         {/* Kept while its app is open, and drawn while that app is the one on
             screen: going Home and back does not lose what was being typed. */}

@@ -15,6 +15,7 @@ import { strToU8, zipSync } from 'fflate';
 vi.mock('idb', () => import('./helpers/fakeIdb'));
 
 import { resetFakeIdb } from './helpers/fakeIdb';
+import { pressEdit, pressStopEditing } from './helpers/menus';
 import { resetAppCacheAvailability } from '../src/lib/appCache';
 import { resetDraftStore } from '../src/edit/drafts';
 import App from '../src/App';
@@ -60,7 +61,6 @@ async function until(what: () => unknown, label: string, tries = 400): Promise<v
 }
 
 const code = (): HTMLTextAreaElement | null => container.querySelector<HTMLTextAreaElement>('.softn-edit textarea');
-const editButton = (): HTMLButtonElement | null => container.querySelector('.softn-frame-edit');
 const kept = (): Array<[string, { file?: string; caret?: number }]> => JSON.parse(localStorage.getItem('softn.web.editor') ?? '[]');
 
 beforeEach(() => {
@@ -109,7 +109,7 @@ describe('where the editor was left', () => {
     });
     await until(() => container.querySelector('.softn-runner-app #title'), 'the app is drawn');
 
-    await act(async () => editButton()!.click());
+    await pressEdit(container);
     await until(() => code(), 'the editor opened');
     const caret = MAIN.indexOf('Some words') + 5;
     await act(async () => {
@@ -118,13 +118,13 @@ describe('where the editor was left', () => {
     });
 
     // Put away from the bar.
-    await act(async () => editButton()!.click());
+    await pressStopEditing(container);
     await settle();
     expect(code()).toBeNull();
     expect(kept().map(([, place]) => place)).toEqual([{ file: 'ui/main.ui', caret }]);
 
     // Opened again: where it was.
-    await act(async () => editButton()!.click());
+    await pressEdit(container);
     await until(() => code(), 'the editor opened again');
     await until(() => code()!.selectionStart === caret, `the caret is back at ${caret} (it is at ${code()?.selectionStart})`, 80);
   });

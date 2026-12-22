@@ -63,7 +63,7 @@ describe('Home, drawing a card for each saved app', () => {
     ];
     const draw = (installing = new Set<string>()) => act(() => root.render(
       <Launcher apps={apps} installing={installing} onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onOpenCached={vi.fn()}
-        onRemove={vi.fn()} onRemoveAll={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />
+        onRemove={vi.fn()} onChange={vi.fn()} onRemoveAll={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />
     ));
     const names = () => [...container.querySelectorAll('.softn-launcher-card-name')].map(item => item.textContent);
     const click = (selector: string) => act(() => container.querySelector<HTMLButtonElement>(selector)!.click());
@@ -83,13 +83,30 @@ describe('Home, drawing a card for each saved app', () => {
     expect(document.activeElement).toBe(container.querySelector('.softn-library-search'));
   });
 
+  it('is one landmark called Your apps, and leaves engine names to the title of Offline ready', () => {
+    const [app] = library();
+    const offline = { ready: true, build: currentBuildId(), at: Date.now(), features: ['engine:lite', 'engine:full'] };
+    act(() => root.render(
+      <Launcher apps={[{ ...app, format: 'web', offline }]} onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onOpenCached={vi.fn()}
+        onRemove={vi.fn()} onChange={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />
+    ));
+    const main = container.querySelectorAll('main');
+    expect(main).toHaveLength(1);
+    expect([main[0].id, main[0].tabIndex, container.querySelector('#' + main[0].getAttribute('aria-labelledby'))?.textContent])
+      .toEqual(['softn-workspace', -1, 'Your apps']);
+    expect([...main[0].querySelectorAll('h2')].map(h => h.textContent)).toContain('Saved on this device');
+    const saved = main[0].querySelector('.softn-launcher-card')!;
+    expect(saved.textContent).not.toMatch(/engine|JavaScript|Web app|Classic/);
+    expect(saved.querySelector('.softn-launcher-offline')?.getAttribute('title')).toMatch(/Saved with it: Lite JavaScript \+ Full engine\.$/);
+  });
+
   it('keeps a game and a same-titled app separate, including earlier versions and filters', () => {
     const [current, old, other] = library();
     const game = { ...old, gameStudio: true };
     const open = vi.fn();
     act(() => root.render(
       <Launcher apps={[current, game, other]} onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onOpenCached={open}
-        onRemove={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />
+        onRemove={vi.fn()} onChange={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />
     ));
     expect(container.querySelectorAll('.softn-launcher-card')).toHaveLength(2);
     expect(container.querySelectorAll('.softn-launcher-chip')).toHaveLength(1);
@@ -106,7 +123,7 @@ describe('Home, drawing a card for each saved app', () => {
     act(() => root.render(
       <Launcher apps={[game]} running={[{ id: 'running', name: game.name, gameStudio: true }]}
         onResume={resume} onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onOpenCached={open}
-        onRemove={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />
+        onRemove={vi.fn()} onChange={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />
     ));
     const button = container.querySelector<HTMLButtonElement>('.softn-launcher-run-open')!;
     expect(button.textContent).toContain('Resume');
@@ -121,7 +138,7 @@ describe('Home, drawing a card for each saved app', () => {
     const open = vi.fn();
     const render = (apps: CachedApp[]) => act(() => root.render(
       <Launcher apps={apps} onOpenFile={vi.fn()} onOpenFolder={vi.fn()} onOpenCached={open}
-        onRemove={vi.fn()} onRemoveAll={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />
+        onRemove={vi.fn()} onChange={vi.fn()} onRemoveAll={vi.fn()} onExportData={vi.fn()} onImportData={vi.fn()} onAdoptData={vi.fn()} />
     ));
     render([game, app]);
     const toggle = container.querySelector<HTMLButtonElement>('.softn-library-games')!;
@@ -131,7 +148,7 @@ describe('Home, drawing a card for each saved app', () => {
     expect(container.querySelectorAll('.softn-launcher-card')).toHaveLength(1);
     expect(container.querySelector('.softn-launcher-card-meta')?.textContent).toContain('Game');
     expect(container.querySelector<HTMLButtonElement>('.softn-launcher-section-action--danger')!.disabled).toBe(true);
-    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Open Amber Run"]')!.click());
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Play Amber Run"]')!.click());
     expect(open).toHaveBeenCalledWith(game);
     render([app]);
     expect(container.querySelector('.softn-library-games')).toBeNull();
@@ -145,7 +162,7 @@ describe('Home, drawing a card for each saved app', () => {
     const noop = () => {};
     const draw = () =>
       root.render(
-        <Launcher apps={apps} installing={new Set()} running={[]} onOpenFile={noop} onOpenFolder={noop} onOpenCached={noop} onRemove={noop} onExportData={noop} onImportData={noop} onAdoptData={noop} />
+        <Launcher apps={apps} installing={new Set()} running={[]} onOpenFile={noop} onOpenFolder={noop} onOpenCached={noop} onRemove={noop} onChange={vi.fn()} onExportData={noop} onImportData={noop} onAdoptData={noop} />
       );
     act(() => draw());
     const names = vi.spyOn(Object.getPrototypeOf(localStorage) as Storage, 'key');
@@ -155,7 +172,11 @@ describe('Home, drawing a card for each saved app', () => {
     // What the cards say: every build here holds data of its own, so each has
     // its export, each older build says so, and nothing offers to bring data forward.
     expect(container.querySelectorAll('.softn-launcher-card')).toHaveLength(4);
-    expect([...container.querySelectorAll('.softn-launcher-data-btn')].filter((b) => b.textContent === 'Export data')).toHaveLength(4);
+    const exports = [...container.querySelectorAll<HTMLButtonElement>('[aria-label^="More for"]')].filter((more) => {
+      act(() => more.click());
+      return [...more.parentElement!.querySelectorAll('[role="menuitem"]')].some((item) => item.textContent?.startsWith('Export data'));
+    });
+    expect(exports).toHaveLength(4);
     expect([...container.querySelectorAll('.softn-launcher-chip > button:first-child')].map((b) => b.textContent?.endsWith(' · has data'))).toEqual(Array(8).fill(true));
     expect(container.querySelector('.softn-launcher-adopt')).toBeNull();
   });
@@ -167,7 +188,7 @@ describe('Home, drawing a card for each saved app', () => {
     const noop = () => {};
     act(() =>
       root.render(
-        <Launcher apps={apps} installing={new Set()} running={[]} onOpenFile={noop} onOpenFolder={noop} onOpenCached={noop} onRemove={noop} onExportData={noop} onImportData={noop} onAdoptData={noop} />
+        <Launcher apps={apps} installing={new Set()} running={[]} onOpenFile={noop} onOpenFolder={noop} onOpenCached={noop} onRemove={noop} onChange={vi.fn()} onExportData={noop} onImportData={noop} onAdoptData={noop} />
       )
     );
     const offers = [...container.querySelectorAll('.softn-launcher-adopt')].map((b) => b.textContent);

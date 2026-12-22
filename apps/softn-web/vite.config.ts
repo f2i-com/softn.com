@@ -60,9 +60,9 @@ export default defineConfig({
       // `base`. Every URL in here is relative for the same reason: an installed
       // copy served from /web/ must not launch itself at the site root.
       manifest: {
-        name: 'SoftN Web',
+        name: 'SoftN Runtime',
         short_name: 'SoftN',
-        description: 'Run .softn application bundles in the browser',
+        description: 'Open a .softn file and run it. The apps you open are saved on this device.',
         start_url: '.',
         scope: '.',
         display: 'standalone',
@@ -86,6 +86,8 @@ export default defineConfig({
           '../../packages/@softn/container/dist/mount.js',
           '../../packages/@softn/container/dist/backend.js',
           '../../packages/@softn/container/dist/runtime-needs.js',
+          // A web app's own install. What it shares with the classic one is the shell's.
+          'src/lib/containerOfflineInstall.ts',
         ],
         // Every document the worker serves gets the isolation headers, from
         // the precache as much as from the network — see public/coi.js.

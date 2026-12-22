@@ -542,7 +542,7 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
                 <div className="softn-runner-error-wrap" role="alert">
                   <RunnerErrorCard
                     title="This app couldn’t start"
-                    hint="The container runtime could not open or execute this web app. Check the technical reason below."
+                    hint="This web app could not be opened or did not start. The reason is below."
                     detail={err.message}
                   />
                 </div>
@@ -654,6 +654,7 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
           restartOnAllow={consentStatus.restartOnAllow}
           onHeightChange={handleBarHeight}
           appRootRef={hostRef}
+          offScreen={!active}
         />
       )}
       {/* Nothing in this shell says it is saving, so a record that is not kept

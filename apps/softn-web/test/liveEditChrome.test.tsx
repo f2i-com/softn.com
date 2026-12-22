@@ -4,7 +4,7 @@
  * The editor for a running app is the runtime's own (src/edit/EditPane.tsx).
  *
  * Pinned here, in the runtime as it is mounted: it is not there until the
- * person presses Edit on the bar, and nothing an app or another page can do
+ * person chooses Edit in the bar's menu, and nothing an app or another page can do
  * brings it up; it is drawn outside the app's box, which is what an app can
  * paint in, read and listen in; opening it writes nothing on the app's page;
  * and an app shown in someone else's page, which has no bar, has no editor.
@@ -22,6 +22,7 @@ import { strToU8, zipSync } from 'fflate';
 vi.mock('idb', () => import('./helpers/fakeIdb'));
 
 import { fakeRows, resetFakeIdb } from './helpers/fakeIdb';
+import { editItem, pressEdit, pressStopEditing } from './helpers/menus';
 import { resetAppCacheAvailability } from '../src/lib/appCache';
 import { resetDraftStore, writeDraft } from '../src/edit/drafts';
 import App from '../src/App';
@@ -100,7 +101,6 @@ async function mountAt(address: string): Promise<void> {
 
 const pane = (): HTMLElement | null => container.querySelector('.softn-edit');
 const box = (): HTMLElement => container.querySelector<HTMLElement>('.softn-runner-app')!;
-const editButton = (): HTMLButtonElement | null => container.querySelector('.softn-frame-edit');
 /** The editor's own field: the code of the file showing. */
 const code = (): HTMLTextAreaElement | null => container.querySelector<HTMLTextAreaElement>('.softn-edit textarea');
 const status = (): string => container.querySelector('.softn-edit-status [role="status"]')?.textContent ?? '';
@@ -138,10 +138,7 @@ async function press(target: Element): Promise<void> {
 }
 
 async function openEditor(): Promise<void> {
-  await act(async () => {
-    editButton()!.focus();
-    editButton()!.click();
-  });
+  await pressEdit(container);
   await until(() => code(), 'the editor opened with the app’s source');
 }
 
@@ -173,10 +170,10 @@ afterEach(() => {
 });
 
 describe('the editor for a running app', () => {
-  it('is not there until the person presses Edit, whatever an app or another page does', async () => {
+  it('is not there until the person asks for it, whatever an app or another page does', async () => {
     await mountAt('/?open=/demos/plain.softn');
     expect(pane()).toBeNull();
-    expect(editButton()?.getAttribute('aria-pressed')).toBe('false');
+    expect(await editItem(container)).toBe('Here, while it runs');
 
     // What a page can do from outside, and what an app could try from inside its box.
     await act(async () => {
@@ -189,7 +186,7 @@ describe('the editor for a running app', () => {
     });
     await settle();
     expect(pane()).toBeNull();
-    expect(editButton()?.getAttribute('aria-pressed')).toBe('false');
+    expect(await editItem(container)).toBe('Here, while it runs');
   });
 
   it('is drawn outside the app’s box, and opening it writes nothing on the app’s page', async () => {
@@ -198,11 +195,9 @@ describe('the editor for a running app', () => {
     const own = (element: Element) => Object.keys(element).filter((key) => !key.startsWith('__react'));
     const ownBefore = Array.from(box().querySelectorAll('*')).map(own);
 
-    await act(async () => {
-      editButton()!.click();
-    });
+    await pressEdit(container);
     await until(() => container.querySelector('.softn-edit textarea'), 'the editor opened with the app’s source');
-    expect(editButton()?.getAttribute('aria-pressed')).toBe('true');
+    expect(await editItem(container)).toBe('Stop editing');
     expect(container.querySelector<HTMLTextAreaElement>('.softn-edit textarea')!.value).toContain('<h1 id="title">Plain</h1>');
 
     // Beside the app, not in it: no part of the editor is inside the box the app paints in.
@@ -223,9 +218,7 @@ describe('the editor for a running app', () => {
     expect(Array.from(box().querySelectorAll('*')).map(own)).toEqual(ownBefore);
 
     // Put away, it is gone, and the page is still the page it was.
-    await act(async () => {
-      editButton()!.click();
-    });
+    await pressStopEditing(container);
     await settle();
     expect(pane()).toBeNull();
     expect(box().innerHTML).toBe(before);
@@ -233,9 +226,7 @@ describe('the editor for a running app', () => {
 
   it('says whose app it is before anything is changed', async () => {
     await mountAt('/?open=/demos/plain.softn');
-    await act(async () => {
-      editButton()!.click();
-    });
+    await pressEdit(container);
     await until(() => container.querySelector('.softn-edit-whose')?.textContent, 'the editor says whose app it is');
     // Opened by a link: someone else's.
     expect(container.querySelector('.softn-edit-whose')!.textContent).toMatch(/someone else/);
@@ -244,7 +235,6 @@ describe('the editor for a running app', () => {
 
   it('is not offered where the app is shown in someone else’s page', async () => {
     await mountAt('/?open=/demos/plain.softn&embed=1');
-    expect(editButton()).toBeNull();
     expect(container.querySelector('.softn-frame-bar')).toBeNull();
     expect(pane()).toBeNull();
   });
@@ -270,7 +260,7 @@ describe('the runtime’s own controls, with an app on screen', () => {
     const withEditor = unmarkedControls();
     // The bar folded away: the corner tab that brings it back.
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('.softn-frame-bar .softn-frame-btn:not(.softn-frame-edit)')!.click();
+      container.querySelector<HTMLButtonElement>('.softn-frame-bar [aria-label="Hide bar"]')!.click();
     });
     await settle(4);
     const barHidden = unmarkedControls();
@@ -280,7 +270,7 @@ describe('the runtime’s own controls, with an app on screen', () => {
 });
 
 describe('the editor, asked to go while another tab’s changes wait on a choice', () => {
-  it('stays, says why, and puts the keyboard on the first answer: from its × and from Edit on the bar', async () => {
+  it('stays, says why, and puts the keyboard on the first answer: from its × and from the bar’s menu', async () => {
     await mountAt('/?open=/demos/plain.softn');
     await openEditor();
     // A first change: the person's own copy, with their changes kept beside it.
@@ -309,14 +299,11 @@ describe('the editor, asked to go while another tab’s changes wait on a choice
     expect(pane()).not.toBeNull();
     expect(status()).toMatch(/The editor stays open until you choose: take those changes, or keep yours\./);
     expect((document.activeElement as HTMLElement).textContent?.trim()).toBe('Take those changes');
-    // Edit on the bar.
-    await act(async () => {
-      code()!.focus();
-      editButton()!.click();
-    });
+    // The bar's menu.
+    await act(async () => code()!.focus());
+    await pressStopEditing(container);
     await settle(4);
     expect(pane()).not.toBeNull();
-    expect(editButton()?.getAttribute('aria-pressed')).toBe('true');
     expect((document.activeElement as HTMLElement).textContent?.trim()).toBe('Take those changes');
     // What was typed since is still in the editor, and nothing of the other tab's was written over.
     expect(code()!.value).toContain('Plain, mine, and more');
@@ -365,14 +352,14 @@ describe('the keyboard, while the editor is open', () => {
 
     // The file is marked as changed in words as well as by its dot, and the menu now offers the edited app.
     const current = container.querySelector('.softn-edit-file[aria-current="true"]')!;
-    expect(current.textContent).toBe('ui/main.ui, changed');
+    expect(current.textContent).toBe('main.ui, changed');
     expect(current.querySelector('.softn-edit-dot')?.getAttribute('aria-hidden')).toBe('true');
     expect(current.querySelector('[aria-label]')).toBeNull();
     await press(editorButton('More'));
     expect(menuItems()[0].textContent).toBe('Download the edited app');
   }, 60_000);
 
-  it('goes back to Edit on the bar when the editor is closed from the keyboard', async () => {
+  it('goes back to “Change it” when the editor is closed from the keyboard', async () => {
     await mountAt('/?open=/demos/plain.softn');
     await openEditor();
     const close = container.querySelector<HTMLButtonElement>('.softn-edit-close')!;
@@ -383,14 +370,12 @@ describe('the keyboard, while the editor is open', () => {
     await settle(10);
     expect(pane()).toBeNull();
     const active = document.activeElement as HTMLElement;
-    expect(active === document.body ? 'body (lost)' : `${active.tagName.toLowerCase()}.${active.className}`).toBe('button.softn-frame-btn softn-frame-edit');
+    expect(active === document.body ? 'body (lost)' : `${active.tagName.toLowerCase()}.${active.className}`).toBe('button.softn-frame-btn softn-frame-change');
   }, 60_000);
 
-  it('goes to Hide bar, not Edit, when the bar is brought back: the control that undoes what was just done', async () => {
+  it('goes to Hide bar, not to what stands before it, when the bar is brought back: the control that undoes what was just done', async () => {
     await mountAt('/?open=/demos/plain.softn');
     const hide = container.querySelector<HTMLButtonElement>('.softn-frame-bar [aria-label="Hide bar"]')!;
-    // Edit stands before it in the bar, and on a narrow screen is not in the bar at all.
-    expect(container.querySelector('.softn-frame-bar .softn-frame-btn')).toBe(editButton());
     await act(async () => {
       hide.click();
     });
