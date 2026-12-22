@@ -541,8 +541,8 @@ export interface PageFacts {
   rem: number;
   /** What the app's page inherits from the site's, by the property. */
   base: Record<string, string>;
-  /** The element the pointer is over, by its id in the app's document; 0 for none. */
-  over: number;
+  /** The element the pointer is over and all it is in, by their ids in the app's document, the innermost first; none where it is over nothing. */
+  over: number[];
   /** Whether a button, a finger or a key is held down in the app. */
   down: boolean;
 }

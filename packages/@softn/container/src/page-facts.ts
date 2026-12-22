@@ -49,15 +49,16 @@ export function followFacts(box: HTMLElement, docRoot: HTMLElement, tell: (facts
       queries.push(...all.map(([, query]) => query));
     }
   }
-  let over = 0;
+  let over: number[] = [];
   let down = false;
-  const idOf = (node: Element | null | undefined): number => {
+  const pathOf = (node: Element | null | undefined): number[] => {
+    const path: number[] = [];
     for (let el = node; el; el = el.parentElement ?? ((el.getRootNode() as ShadowRoot).host as Element | undefined)) {
       const id = Number(el.getAttribute(NODE_ID_ATTR));
-      if (id > 0) return id;
-      if (el === docRoot) return 0;
+      if (id > 0) path.push(id);
+      if (el === docRoot) break;
     }
-    return 0;
+    return path;
   };
   const read = (): PageFacts => {
     const style = getComputedStyle(box);
@@ -82,7 +83,7 @@ export function followFacts(box: HTMLElement, docRoot: HTMLElement, tell: (facts
   };
   // Under the pointer already, before it has moved.
   const hovered = docRoot.matches(':hover') ? docRoot.querySelectorAll(':hover') : [];
-  over = hovered.length ? idOf(hovered[hovered.length - 1]) : 0;
+  if (hovered.length) over = pathOf(hovered[hovered.length - 1]);
   let now = read();
   let told = JSON.stringify(now);
   let due = false;
@@ -99,9 +100,9 @@ export function followFacts(box: HTMLElement, docRoot: HTMLElement, tell: (facts
     });
   };
   /** The pointer alone, which moves often: nothing else is read again for it. */
-  const pointed = (id: number, held: boolean) => {
-    if (id === over && held === down) return;
-    over = id;
+  const pointed = (path: number[], held: boolean) => {
+    if (held === down && path.length === over.length && path.every((id, i) => id === over[i])) return;
+    over = path;
     down = held;
     now = { ...now, over, down };
     told = JSON.stringify(now);
@@ -112,8 +113,8 @@ export function followFacts(box: HTMLElement, docRoot: HTMLElement, tell: (facts
     target.addEventListener(type, run, { capture: true, passive: true });
     stops.push(() => target.removeEventListener(type, run, { capture: true }));
   };
-  on(docRoot, 'mouseover', (event) => pointed(idOf(event.composedPath()[0] as Element), down));
-  on(docRoot, 'mouseout', (event) => { const to = (event as MouseEvent).relatedTarget; if (!(to instanceof Node) || !docRoot.contains(to)) { if (!docRoot.matches(':hover')) pointed(0, down); } });
+  on(docRoot, 'mouseover', (event) => pointed(pathOf(event.composedPath()[0] as Element), down));
+  on(docRoot, 'mouseout', (event) => { const to = (event as MouseEvent).relatedTarget; if (!(to instanceof Node) || !docRoot.contains(to)) { if (!docRoot.matches(':hover')) pointed([], down); } });
   on(docRoot, 'pointerdown', () => pointed(over, true));
   on(docRoot, 'keydown', (event) => { if (/^(?: |Enter)$/.test((event as KeyboardEvent).key)) pointed(over, true); });
   for (const type of ['pointerup', 'pointercancel', 'dragend', 'keyup', 'blur']) on(window, type, () => pointed(over, false));

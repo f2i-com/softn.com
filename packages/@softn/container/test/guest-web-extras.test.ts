@@ -151,6 +151,48 @@ describe('an event from the page', () => {
   });
 });
 
+describe('the style of an element, by what only the page knows', () => {
+  /** What the app says of its elements' style when it is asked by a click. */
+  const asked = async (body: string, script: string, over: string | null) => {
+    const app = await open(`<button id="ask">ask</button>${body}`, `document.getElementById('ask').addEventListener('click', function () { ${script} });`);
+    if (over) app.get(over).dispatchEvent(new MouseEvent('mouseover', { bubbles: true, composed: true }));
+    await settle();
+    app.get('#ask').dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+    await expect.poll(app.out).not.toBe('');
+    const said = app.out();
+    app.handle.dispose();
+    return said;
+  };
+
+  it('goes by what the pointer is over: an element, what it is in, and the field of its label', async () => {
+    const body = `<style>.h{color:rgb(1,1,1)} .h:hover{color:rgb(2,2,2)}</style>
+      <div class="h" id="around"><p class="h" id="on"><b id="deep">a</b></p></div><p class="h" id="off">b</p>
+      <label id="named"><i id="word">x</i><input class="h" id="field"></label><label for="far" id="far-label">y</label><input class="h" id="far">`;
+    const say = `say(['around', 'on', 'off', 'field', 'far'].map(function (id) { return getComputedStyle(document.getElementById(id)).color.slice(4, 5) || '?'; }).join(''));`;
+    expect(await asked(body, say, null)).toBe('11111');
+    expect(await asked(body, say, '#deep')).toBe('22111');
+    expect(await asked(body, say, '#off')).toBe('11211');
+    expect(await asked(body, say, '#word')).toBe('11121');
+    expect(await asked(body, say, '#far-label')).toBe('11112');
+    // Taken away under the pointer: what it was in is under it now, and not what is put in its place.
+    const gone = `document.getElementById('on').remove(); var put = document.createElement('p'); put.className = 'h'; put.id = 'on'; document.getElementById('around').append(put); `;
+    expect(await asked(body, gone + say, '#deep')).toBe('21111');
+  });
+
+  it('answers the colour an app that sets none is drawn in, which is the site\'s', async () => {
+    const plain = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, part) => {
+      const style = plain(el, part);
+      const read = style.getPropertyValue.bind(style);
+      style.getPropertyValue = (name) => (name === 'color' ? 'rgb(242, 240, 236)' : read(name));
+      return style;
+    });
+    expect(await asked('<p id="p" style="border-top:1px solid">a</p><p id="q" style="color:rgb(1, 2, 3)">b</p>',
+      `say([getComputedStyle(document.body).color, getComputedStyle(document.getElementById('p')).borderTopColor, getComputedStyle(document.getElementById('q')).color].join('|'));`, null))
+      .toBe('rgb(242, 240, 236)|rgb(242, 240, 236)|rgb(1, 2, 3)');
+  });
+});
+
 describe('an app hears its own errors', () => {
   it('on window, with what was thrown, and the host is told as well', async () => {
     const app = await open('<button id="b">b</button>', `

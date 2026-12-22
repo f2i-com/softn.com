@@ -53,6 +53,12 @@ for (const set of ['basics', 'more', 'parts']) {
       fs.writeFileSync(ANSWERS, JSON.stringify({ ...answers, [set]: native }, null, 1) + '\n');
     }
 
+    // An app that sets no colour is drawn in the site's text colour, and told so. The plain page's is black.
+    await page.addInitScript(() => addEventListener('DOMContentLoaded', () => {
+      const black = document.createElement('style');
+      black.textContent = 'body, body * { color: #000 !important }';
+      document.head.append(black);
+    }));
     await keepShadowRoots(page);
     await openBundle(page, `${set}.softn`, containerBundle(files));
     const said = () => page.evaluate(() =>

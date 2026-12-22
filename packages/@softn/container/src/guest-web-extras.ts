@@ -1252,8 +1252,8 @@ const STYLES = String.raw`
   var plainRunning = g.__softnScriptRunning;
   if (typeof plainRunning === 'function') g.__softnScriptRunning = function (id) { running = Number(id) || 0; heard.turn = 0; return plainRunning(id); };
 
-  // What the page has told the Worker: its version, and the element the pointer is over.
-  var heard = { turn: 0, version: -1, over: 0, down: 0 };
+  // What the page has told the Worker: its version, and the element the pointer is over with all it is in.
+  var heard = { turn: 0, version: -1, over: [], down: 0 };
   var listen = function () {
     if (heard.turn === turn) return;
     heard.turn = turn;
@@ -1489,13 +1489,37 @@ const STYLES = String.raw`
     }
     return list;
   };
+  // What the pointer is over: the element the page named, all it is in, and the field of a label among them.
+  // Taken out of the page meanwhile, it leaves what it was in: a browser says the same. Null where nothing of it is left.
+  var pointed = { tick: -1, all: null };
+  var FIELD = 'input:not([type="hidden" i]), button, select, textarea, meter, output, progress';
+  var pointedAt = function () {
+    if (pointed.tick === tick) return pointed.all;
+    pointed.tick = tick;
+    var el = null;
+    for (var i = 0; i < heard.over.length && !(el && el.isConnected); i++) el = heard.over[i] === 1 ? doc.body : __softnShell.byId(heard.over[i]);
+    if (el && !el.isConnected) el = null;
+    pointed.all = el ? [] : null;
+    for (; el; el = above(el)) {
+      pointed.all.push(el);
+      if (el.localName !== 'label') continue;
+      var named = el.getAttribute('for');
+      var field = named === null ? el.querySelector(FIELD) : rootOf(el).getElementById(named);
+      if (field && field.matches(FIELD)) pointed.all.push(field);
+    }
+    return pointed.all;
+  };
   // 1 where the selector fits, 2 where it may.
   var fits = function (el, asked) {
     if (asked === 0) return 1;
     try {
       if (typeof asked === 'string') return el.matches(asked) ? 1 : 0;
       var kind = asked[2];
-      if (kind === 'over') return el.matches(asked[heard.chain.indexOf(el) >= 0 ? 0 : 1]) ? 1 : 0;
+      if (kind === 'over') {
+        var under = pointedAt();
+        if (!under) return el.matches(asked[0]) || el.matches(asked[1]) ? 2 : 0;
+        return el.matches(asked[under.indexOf(el) >= 0 ? 0 : 1]) ? 1 : 0;
+      }
       if (kind === 'focus' && (!doc.activeElement || doc.activeElement === doc.body)) return el.matches(asked[3]) ? 1 : 0;
       if (kind === 'near' && gaps.indexOf(el.parentNode === doc.body ? 1 : el.parentNode && el.parentNode.__softnNode) < 0) return el.matches(asked[0]) ? 1 : 0;
       if (kind !== 'near' && kind !== 'far' && el.matches(asked[0])) return 1;

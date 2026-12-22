@@ -827,7 +827,7 @@ export class StyleReader {
     // A script that waits for the markup has all of it before it.
     if (this.late.has(running)) running = 0;
     if (this.running !== running) { this.running = running; this.factsVersion++; }
-    return [this.factsVersion, this.facts?.over ?? 0, this.facts?.down ? 1 : 0];
+    return [this.factsVersion, this.facts?.over ?? [], this.facts?.down ? 1 : 0];
   }
 
   // ---- The sheets ----
@@ -968,9 +968,10 @@ export class StyleReader {
     const found = PROPS[prop];
     if (!found) return { h: false, i: null, m: false, k };
     let initial = found.initial;
-    if (prop === 'color') initial = 'rgb(0, 0, 0)';
-    // What the app's page inherits from the site's is not always what a page of its own begins with.
-    if (found.inherited && initial !== null && initial !== 'currentcolor' && (!this.facts || (this.facts.base[prop] ?? initial) !== initial)) initial = null;
+    // An app that sets no colour is drawn on the site's ground in the site's: that is what its text has.
+    if (prop === 'color') initial = this.facts?.base.color ?? null;
+    // What else the app's page inherits from the site's is not always what a page of its own begins with.
+    else if (found.inherited && initial !== null && initial !== 'currentcolor' && (!this.facts || (this.facts.base[prop] ?? initial) !== initial)) initial = null;
     // Which font a page begins with is the person's to choose: one with a name of its own is all that is known of it.
     if (prop === 'font-family' && this.facts && this.facts.base[prop] !== 'monospace') initial = '';
     return { h: found.inherited, i: initial, m: found.moves, k };
@@ -1050,7 +1051,7 @@ export class StyleReader {
       if (selector.alone) return 0;
       return this.hollow && selector.placed ? [text, loosely(text), selector.placed === 1 ? 'near' : 'far'] : text;
     }
-    const over = (this.facts?.over ?? 0) !== 0 || !this.facts;
+    const over = !this.facts || this.facts.over.length > 0;
     const down = this.facts?.down === true || !this.facts;
     // eslint-disable-next-line no-control-regex
     const fill = (at: (kind: string, not: boolean) => boolean): string => text.replace(/:\u0001([HAFU])([-+])/g, (_, kind: string, sign: string) => (at(kind, sign === '-') ? ':is(*)' : ':not(*)'));
