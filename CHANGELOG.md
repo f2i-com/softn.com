@@ -8,6 +8,14 @@ section here. Write the section before tagging. Headings are the tag
 
 ## Unreleased
 
+- **A clearer site.** The front page asks what you want to make and shows apps that run, then says how SoftN works in three steps. The front page, Apps, Runtime, Agent, Builder and Game Studio have the same bar, type, buttons and words, in light and dark and on phones. Every control shows where the keyboard is.
+- **One "Change it" menu** on the front page and in Runtime offers the same choices with the same words: tell Agent, open it in Builder or Game Studio, or edit it in Runtime while it runs.
+- **Agent** begins with one question, says before you start that it needs an AI, and shows whoever has none the finished apps they can change by hand.
+- **Builder** starts from a finished web app, a page to design by dragging, a 3D game or a file. On a phone its files, code and preview each get the whole screen.
+- **Runtime** keeps the apps you opened with one button to run them and one to change them. An app's data can be exported and brought back from the same menu.
+- **Run, Publish and Download .softn** are called the same in every editor.
+- **Example apps** say in one sentence what they are for, and are found by the words people search with.
+- **Guides.** The first guide changes one line of a working app and keeps the file, with new pictures throughout.
 - **Mouse and gamepads.** A web app or game can hold the mouse and read gamepads with the browser's own `requestPointerLock()` and `navigator.getGamepads()`, rumble included. Both work only while the person is using that app. The mouse is held only just after a click, a touch or a key in it and never while SoftN asks something. Escape always gives it back, and the app needs a new click to take it again. Frames inside an app get no gamepads.
 - **Games.** Every Game Studio game can be played with a gamepad, with no setting, and "Mouse moves the view" lets a click look around. Skybound, Bellspire and Deep Shift can be played with a gamepad alone. A following camera looks past what stands in between. Hints name the key or button in hand. A touch screen shows a Use button. A starting game shows its name, and says so if it cannot start.
 - **Game Studio** has sections for sky, sound, screens, controls and camera, starters for a new scene, folders, copies and snapping, editing of several objects at once, a console and warnings while playing, and undo from every field. Logic reads as blocks and has **Player falls below**. An interaction can be used again.
