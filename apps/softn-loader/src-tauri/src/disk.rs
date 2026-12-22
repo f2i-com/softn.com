@@ -1,27 +1,79 @@
-//! Room on a disk, for the pre-upgrade snapshot (`backup_database` in scoped_xdb.rs).
+//! Room on a disk, for what an app saves and for the pre-upgrade snapshot of it
+//! (`backup_database` in scoped_xdb.rs).
 //!
 //! A snapshot is a whole copy of an app's database, written beside it, and the page asks for
 //! one: before an upgrade, but nothing stops it asking again. Each is kept, since a rollback
 //! or a recovery needs the one its record names, so a page asking in a loop filled the disk
 //! the databases share, and every app's next write failed with it. A snapshot is now written
-//! only while it leaves `SNAPSHOT_FLOOR_BYTES` free.
+//! only while it leaves `DISK_FLOOR_BYTES` free.
+//!
+//! An app saving records in a loop did the same, and with no snapshot to ask for. What it adds
+//! is held to the same floor, and to a size of its own (`Room`).
 
 use std::path::Path;
 
-/// What a snapshot must leave free on its disk.
-pub const SNAPSHOT_FLOOR_BYTES: u64 = 512 * 1024 * 1024;
+/// What a snapshot, and an app that keeps much, must leave free on the disk.
+pub const DISK_FLOOR_BYTES: u64 = 512 * 1024 * 1024;
+
+const MB: u64 = 1024 * 1024;
+
+/// What an app may take of the disk for its records.
+#[derive(Debug, Clone, Copy)]
+pub struct Room {
+    /// The most one app may keep.
+    pub app_limit: u64,
+    /// What must stay free on the disk.
+    pub floor: u64,
+    /// An app that keeps no more than this may save on a disk with less than `floor` free: a
+    /// person's notes are not what fills it.
+    pub small: u64,
+}
+
+impl Default for Room {
+    fn default() -> Self {
+        Room { app_limit: 4096 * MB, floor: DISK_FLOOR_BYTES, small: 64 * MB }
+    }
+}
+
+impl Room {
+    /// Why an app may not add `added` bytes to the `used` it keeps and goes on keeping, or
+    /// nothing. What is added is on the disk twice for a while: in the database's log, and then
+    /// in the database.
+    /// `free` reads the bytes free there, which takes longer than the rest of this, so it is
+    /// called only where the answer matters.
+    pub fn refusal(&self, used: u64, added: u64, free: impl FnOnce() -> u64) -> Option<String> {
+        let then = used.saturating_add(added);
+        if then > self.app_limit {
+            return Some(format!(
+                "one app may keep {} MB, and with this it would keep {} MB",
+                self.app_limit / MB,
+                then.div_ceil(MB)
+            ));
+        }
+        if then <= self.small {
+            return None;
+        }
+        let free = free();
+        (free.saturating_sub(added.saturating_mul(2)) < self.floor).then(|| {
+            format!(
+                "the disk has {} MB free, and {} MB of it is kept for everything else on it",
+                free / MB,
+                self.floor.div_ceil(MB)
+            )
+        })
+    }
+}
 
 /// Why a snapshot of `size` bytes cannot be written where `free` bytes are free, or nothing.
 pub fn snapshot_refusal(free: u64, size: u64) -> Option<String> {
-    if free.saturating_sub(size) >= SNAPSHOT_FLOOR_BYTES {
+    if free.saturating_sub(size) >= DISK_FLOOR_BYTES {
         return None;
     }
-    let mb = |bytes: u64| bytes.div_ceil(1024 * 1024);
     Some(format!(
         "the disk has {} MB free, and the backup takes about {} MB and must leave {} MB",
-        free / (1024 * 1024),
-        mb(size),
-        mb(SNAPSHOT_FLOOR_BYTES)
+        free / MB,
+        size.div_ceil(MB),
+        DISK_FLOOR_BYTES / MB
     ))
 }
 
@@ -72,8 +124,6 @@ pub fn free_bytes(directory: &Path) -> std::io::Result<u64> {
 mod tests {
     use super::*;
 
-    const MB: u64 = 1024 * 1024;
-
     #[test]
     fn a_snapshot_is_refused_when_it_would_leave_less_than_the_floor() {
         assert_eq!(snapshot_refusal(2048 * MB, 100 * MB), None);
@@ -85,6 +135,33 @@ mod tests {
         // A database larger than the free space, and a full disk.
         assert!(snapshot_refusal(100 * MB, 4096 * MB).is_some());
         assert!(snapshot_refusal(0, 0).is_some());
+    }
+
+    #[test]
+    fn an_app_may_save_while_it_and_the_disk_have_room() {
+        let room = Room::default();
+        assert_eq!(room.refusal(100 * MB, MB, || 100_000 * MB), None);
+        // Its own size, whatever the disk has.
+        assert_eq!(room.refusal(4095 * MB, MB, || u64::MAX), None);
+        assert_eq!(
+            room.refusal(4095 * MB, 2 * MB, || u64::MAX).as_deref(),
+            Some("one app may keep 4096 MB, and with this it would keep 4097 MB")
+        );
+        // Rounded up: it is over the limit, if by a byte.
+        assert_eq!(
+            room.refusal(4096 * MB, 1, || u64::MAX).as_deref(),
+            Some("one app may keep 4096 MB, and with this it would keep 4097 MB")
+        );
+        // The disk's floor, what the write itself takes counted.
+        assert_eq!(room.refusal(100 * MB, MB, || 514 * MB), None);
+        assert_eq!(
+            room.refusal(100 * MB, MB, || 513 * MB).as_deref(),
+            Some("the disk has 513 MB free, and 512 MB of it is kept for everything else on it")
+        );
+        // An app that keeps little saves on a disk that is nearly full, but nothing large.
+        assert_eq!(room.refusal(3 * MB, 1024, || 20 * MB), None);
+        assert!(room.refusal(3 * MB, 62 * MB, || 20 * MB).is_some());
+        assert!(room.refusal(0, u64::MAX, || 0).is_some());
     }
 
     #[test]

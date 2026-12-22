@@ -2,16 +2,16 @@
 
 The desktop and Android runtime for `.softn` apps: a Tauri shell around the
 same renderer, ZIPP engine and XDB that the browser runtime uses, with
-records kept in a local SQLite database and optional peer sync over the
-local network. Open a file, drop one onto the window, or double-click a
-`.softn` file once the file association is installed.
+records kept in a local SQLite database on this device. Open a file, drop one
+onto the window, or double-click a `.softn` file once the file association is
+installed.
 
 - Develop: `npm run dev` (web view only) or `npm run tauri dev` (the desktop
   shell, with the web inspector available as in every debug build).
 - Build: `npm run tauri build` from this directory; the Rust side takes XDB
   from this repository (`crates/softn-xdb`, by path).
-- Test: `npx vitest run` here; `cargo test --offline` in `src-tauri/` (CI
-  runs `cargo test --locked`).
+- Test: `npx vitest run` here; `cargo test --locked` in `src-tauri/` and in
+  `shell-extension/` (CI runs neither of the two).
 
 The bundle pipeline (reading the archive, composing, seeding XDB, resolving
 assets and imports, the sync server address) is `@softn/runtime-shell`'s, the
@@ -49,7 +49,8 @@ the version that has it, before any bundle had been read.
 | `backup_database(appId)` | The app open now only. Writes a `pre-upgrade-*.sqlite` snapshot beside the database and returns its path; the page never chooses a location. Refused when the snapshot would leave less than 512 MiB free on that disk (`src-tauri/src/disk.rs`): snapshots are kept for rollbacks, and the disk is every app's. |
 | `restore_database(appId, backup)` | The app open now only. Restores only such a snapshot from the database's own directory, local scope. |
 | `net_fetch(request)` | Desktop: the person is asked once per bundle about the `net` rules the request names. Every host name is looked up natively and the request goes to those addresses only; an unlisted name that leads to this computer or the local network is refused, and a listed one that looks public but leads there is a second question (`src-tauri/src/net.rs`). |
-| XDB record commands | The data bound for the app open now, and only when the page names that app's id; see `src-tauri/src/scoped_xdb.rs`. A `delete_record` that names its collection deletes from that collection only. |
+| XDB record commands | The data bound for the app open now, and only when the page names that app's id; see `src-tauri/src/scoped_xdb.rs`. A `delete_record` that names its collection deletes from that collection only. What adds to the data is refused past 4 GB for one app, and for an app over 64 MB when less than 512 MB of the disk would stay free (`src-tauri/src/disk.rs`). |
+| `set_network_enabled(enabled)` | XDB's peer sync, which carries only the shared default database. Refused to an app that has its own, as every app opened from a file has, before the person is asked. |
 
 The raw `get_db_path`, `export_database` and `import_database` commands are
 not registered, on the desktop or on Android.

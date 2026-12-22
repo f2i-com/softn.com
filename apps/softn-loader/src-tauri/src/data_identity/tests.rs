@@ -344,6 +344,75 @@ fn a_record_set_aside_is_rebuilt_from_the_data_folders() {
 /// Once the runtime has started the app on its data, what runs in the page may be the
 /// bundle: it cannot move the binding to other data, even data this bundle was let use
 /// before, nor raise the question at a moment of its choosing.
+/// The record held so that nobody else can read it, as a scanner or a backup may for a moment.
+#[cfg(windows)]
+fn hold(file: &Path) -> impl FnOnce() + Send + 'static {
+    use std::os::windows::fs::OpenOptionsExt;
+    let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(file).unwrap();
+    move || drop(held)
+}
+
+/// No other program can do that to a file here: a folder of its name cannot be read either.
+#[cfg(not(windows))]
+fn hold(file: &Path) -> impl FnOnce() + Send + 'static {
+    let (file, away) = (file.to_path_buf(), file.with_extension("held"));
+    std::fs::rename(&file, &away).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    move || {
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&away, &file).unwrap();
+    }
+}
+
+/// A folder whose record says the person let Notes 2 use the data of Notes 1; the two digests.
+fn upgraded(name: &str) -> (Folder, String, String) {
+    let folder = Folder::new(name);
+    let identity = DataIdentity::open(&folder.0);
+    let v1 = open(&identity, "notes-1.softn", b"notes 1");
+    identity.prepare_bind(&v1, &v1, Some("Notes"), Some("1.0"), true).unwrap();
+    std::fs::create_dir_all(folder.0.join("apps").join(&v1)).unwrap();
+    let v2 = open(&identity, "notes-2.softn", b"notes 2");
+    identity.decide_choose(&v2, &[v1.clone()], |_| Answer::UseData).unwrap();
+    (folder, v1, v2)
+}
+
+/// It was written over with one rebuilt from the data folders: the app's name and the person's
+/// yes were gone, and no copy was kept.
+#[test]
+fn a_record_that_cannot_be_read_is_left_as_it_is() {
+    let (folder, v1, v2) = upgraded("held");
+    let before = folder.stored();
+    let release = hold(&folder.0.join(REGISTRY_FILE));
+    let identity = DataIdentity::open(&folder.0);
+    release();
+    // The run goes on: another app opens, and Notes 1 has its own data.
+    let other = open(&identity, "other.softn", b"other");
+    assert_eq!(identity.decide_bind(&other, &other, never), Ok(()));
+    let notes = open(&identity, "notes-1.softn", b"notes 1");
+    assert_eq!(identity.decide_bind(&notes, &v1, never), Ok(()));
+    assert_eq!(folder.stored(), before);
+    // The next start has the whole record again, and asks nothing that was answered.
+    let identity = DataIdentity::open(&folder.0);
+    open(&identity, "notes-2.softn", b"notes 2");
+    assert_eq!(identity.decide_bind(&v2, &v1, never), Ok(()));
+}
+
+/// Held for a tenth of a second as SoftN starts: it is read when it is let go.
+#[cfg(windows)]
+#[test]
+fn a_record_held_for_a_moment_is_waited_for() {
+    let (folder, v1, v2) = upgraded("held-a-moment");
+    let release = hold(&folder.0.join(REGISTRY_FILE));
+    let holding = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        release();
+    });
+    let identity = DataIdentity::open(&folder.0);
+    holding.join().unwrap();
+    open(&identity, "notes-2.softn", b"notes 2");
+    assert_eq!(identity.decide_bind(&v2, &v1, never), Ok(()));
+}
+
 #[test]
 fn a_started_app_binds_no_other_data_and_raises_no_question() {
     let folder = Folder::new("started");

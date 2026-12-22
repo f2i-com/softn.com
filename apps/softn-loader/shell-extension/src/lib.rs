@@ -16,6 +16,10 @@ use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::Mutex;
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -48,6 +52,18 @@ const MAX_SVG_EMBEDDED_IMAGES: usize = 8;
 const MAX_SVG_EMBEDDED_PIXELS_BYTES: usize = 32 * 1024 * 1024;
 /// The stack an SVG icon is parsed and drawn on.
 const SVG_STACK_BYTES: usize = 64 * 1024 * 1024;
+/// The most elements an SVG icon may have. The XML parser goes a call deeper for each element inside
+/// another, so this is also the deepest it can be led: SVG_STACK_BYTES holds 80,000 of those calls in a
+/// release build, and over 10,000 in a debug one.
+const MAX_SVG_ELEMENTS: usize = 10_000;
+/// The most filter steps in one SVG icon, a filter counted at every shape that has it.
+const MAX_SVG_FILTER_STEPS: usize = 32;
+/// How long an SVG icon is waited for. Windows shows its own icon where there is none.
+const SVG_ICON_TIME: Duration = Duration::from_secs(1);
+/// How many icons that were given up may still be drawing.
+const MAX_LATE_ICONS: usize = 2;
+/// Those icons.
+static LATE_ICONS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
 /// Minimal manifest structure — only the icon field is needed
 #[derive(Deserialize)]
@@ -106,14 +122,69 @@ impl SoftNThumbnailProvider {
         // of some 700 nested groups (16 KB) overflowed the shell's 1 MB
         // thread stack and ended the process showing the folder.
         let svg = svg_data.to_vec();
-        let pixels = std::thread::Builder::new()
-            .stack_size(SVG_STACK_BYTES)
-            .spawn(move || render_svg(&svg, cx))
-            .ok()?
-            .join()
-            .ok()??;
+        let pixels = in_time(&LATE_ICONS, SVG_ICON_TIME, move || render_svg(&svg, cx))?;
         self.raw_bgra_to_hbitmap(&pixels, cx, cx)
     }
+}
+
+/// What `draw` makes on a thread with a large stack, if it is done within `time`. One that is not
+/// draws on, as a thread cannot be ended from outside: while `MAX_LATE_ICONS` do, no other is begun.
+fn in_time<T: Send + 'static>(
+    late: &Mutex<Vec<JoinHandle<()>>>,
+    time: Duration,
+    draw: impl FnOnce() -> Option<T> + Send + 'static,
+) -> Option<T> {
+    {
+        let mut late = late.lock().ok()?;
+        late.retain(|thread| !thread.is_finished());
+        if late.len() >= MAX_LATE_ICONS {
+            return None;
+        }
+    }
+    let (done, drawn) = channel();
+    let thread = std::thread::Builder::new()
+        .stack_size(SVG_STACK_BYTES)
+        .spawn(move || {
+            let _ = done.send(draw());
+        })
+        .ok()?;
+    match drawn.recv_timeout(time) {
+        Err(RecvTimeoutError::Timeout) => {
+            late.lock().ok()?.push(thread);
+            None
+        }
+        result => result.ok().flatten(),
+    }
+}
+
+/// Whether an SVG icon can be parsed at all: more elements inside each other than the stack holds end
+/// the process. An entity may stand for any number of them, so an icon that declares one is refused.
+fn may_be_parsed(svg: &str) -> bool {
+    let elements = svg.as_bytes().windows(2).filter(|two| two[0] == b'<' && !matches!(two[1], b'/' | b'!' | b'?'));
+    !svg.contains("<!ENTITY") && elements.take(MAX_SVG_ELEMENTS + 1).count() <= MAX_SVG_ELEMENTS
+}
+
+/// The steps of every filter in `group` are added to `steps`, and false is the answer where they are too
+/// many or one is of a kind that has no bound: the work of those three grows with a number they are given,
+/// not with the size of the picture, and a hundred bytes of them took five seconds.
+fn filters_are_quick(group: &resvg::usvg::Group, steps: &mut usize) -> bool {
+    use resvg::usvg::filter::Kind;
+    let primitives = || group.filters().iter().flat_map(|filter| filter.primitives());
+    *steps += primitives().count();
+    if *steps > MAX_SVG_FILTER_STEPS
+        || primitives().any(|step| matches!(step.kind(), Kind::Morphology(_) | Kind::Turbulence(_) | Kind::ConvolveMatrix(_)))
+    {
+        return false;
+    }
+    group.children().iter().all(|node| {
+        let mut quick = match node {
+            resvg::usvg::Node::Group(inner) => filters_are_quick(inner, steps),
+            _ => true,
+        };
+        // What clips, masks and fills it is drawn as well.
+        node.subroots(|root| quick = quick && filters_are_quick(root, steps));
+        quick
+    })
 }
 
 /// An SVG icon names images only inside itself (`data:` URLs), bounded by per-image
@@ -167,7 +238,15 @@ fn render_svg(svg_data: &[u8], cx: u32) -> Option<Vec<u8>> {
     if cx == 0 || cx > MAX_ICON_SIDE {
         return None;
     }
-    let tree = resvg::usvg::Tree::from_data(svg_data, &svg_options()).ok()?;
+    // As text only: usvg also takes a compressed SVG, and inflates it to any size.
+    let svg = std::str::from_utf8(svg_data).ok()?;
+    if !may_be_parsed(svg) {
+        return None;
+    }
+    let tree = resvg::usvg::Tree::from_str(svg, &svg_options()).ok()?;
+    if !filters_are_quick(tree.root(), &mut 0) {
+        return None;
+    }
     let size = tree.size();
     let max_dim = size.width().max(size.height());
     if !max_dim.is_finite() || max_dim <= 0.0 {

@@ -22,7 +22,7 @@ use tracing::info;
 
 mod consent;
 pub mod data_identity;
-mod disk;
+pub mod disk;
 mod net;
 pub mod scoped_xdb;
 #[cfg(desktop)]
@@ -476,7 +476,8 @@ fn turns_peer_sync_on(
 /// XDB's `set_network_enabled`, behind a question. Turning peer sync on makes this machine
 /// announce itself and share app data on the local network, and the setting is kept across
 /// restarts. The call can come from anything running in the page, so the person is asked
-/// here first (consent.rs). Turning it off, or leaving it as it is, needs no question.
+/// here first (consent.rs). Turning it off, or leaving it as it is, needs no question. An app
+/// that has its own database is refused before any question: nothing of it would be shared.
 #[tauri::command]
 async fn set_network_enabled(
     app: tauri::AppHandle,
@@ -488,6 +489,9 @@ async fn set_network_enabled(
     discovery: Option<bool>,
     listen: Option<bool>,
 ) -> Result<xdb::tauri::NetworkSettings, String> {
+    if let Some(refusal) = scoped_xdb::peer_sync_refusal(identity.bound().as_deref()).filter(|_| enabled) {
+        return Err(refusal);
+    }
     if turns_peer_sync_on(&control.settings(), enabled, discovery, listen) {
         let opened = consent.opened();
         if !identity.open_started() || consent.opened() != opened {
@@ -733,6 +737,7 @@ pub fn run() {
         })
         .manage(OpenableFiles::default())
         .manage(consent::Consent::default())
+        .manage(disk::Room::default())
         // A drop onto the window is a choice made with the pointer, outside
         // the page: record it before the webview's own drop handler can ask
         // to read it (Tauri forwards the event to the page asynchronously,

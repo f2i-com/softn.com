@@ -42,6 +42,35 @@ runtime do not automatically share those records. The native runtime identifies
 an app by its bundle content, so a changed bundle gets a separate storage
 identity. Keep a data backup before moving between app versions or hosts.
 
+What an app may take of the disk is decided by the native side
+(`apps/softn-loader/src-tauri/src/disk.rs`), before each write that adds something:
+
+- One app may keep 4 GB. At that size it can still read, shorten and remove what
+  it has. Pages a removal freed count as free, though the file does not shrink.
+  A record counts whole, with its id, its dates and its collection's name. A
+  change, and an import that replaces a collection, count for what they add to
+  what they take the place of. CRDT documents that an older version kept beside
+  the records are not counted.
+- An app that keeps more than 64 MB saves only while 512 MB of the disk stay
+  free, as a backup before an upgrade does. A smaller one saves on.
+
+There is no limit on one record: apps keep pictures in them, and a photo is
+several megabytes. The page's storage notice shows a refusal with its reason.
+
+Which package may use which app's data is kept in `installations.json`
+(`data_identity.rs`). A damaged one is moved aside and rebuilt from the data
+folders. One that cannot be read, as when a virus scanner holds it, is tried for
+half a second and then left alone: that run saves nothing over it, and asks
+again next time what was answered in it.
+
+## Icons in Windows folders
+
+`apps/softn-loader/shell-extension` draws an app's icon as soon as its folder is
+shown, before anybody opens the app. An SVG icon is therefore held to 10,000
+elements, 32 filter steps and one second; entities, compressed SVG and the filters
+`feMorphology`, `feTurbulence` and `feConvolveMatrix` are not drawn. Windows shows
+its own icon for an app whose icon is refused.
+
 ## Run the desktop apps locally
 
 Install Node and the Rust toolchain, including the Windows C++ build tools and

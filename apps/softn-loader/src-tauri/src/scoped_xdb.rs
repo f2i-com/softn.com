@@ -7,6 +7,10 @@
 //! its restore (`restore_database` in lib.rs) is held to the same app.
 
 use crate::data_identity::DataIdentity;
+use crate::disk::Room;
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::LazyLock;
@@ -15,21 +19,147 @@ use xdb::tauri::{
     CreateRecordPayload, NetworkStatus, PendingRestore, RecoveryOutcome, SharedDbManager,
     SharedNetworkControl, SharedNetworkState, UpdateRecordPayload,
 };
-use xdb::{CollectionImport, DbStats, ImportSummary, Record};
+use xdb::{CollectionImport, DbStats, ImportSummary, Record, XdbDatabase};
 
 static BACKUP_SEQ: AtomicU64 = AtomicU64::new(0);
 static BACKUP_LOCK: LazyLock<tauri::async_runtime::Mutex<()>> =
     LazyLock::new(|| tauri::async_runtime::Mutex::new(()));
+
+/// The bytes of `value` as JSON, counted and not kept.
+fn json_bytes(value: &(impl Serialize + ?Sized)) -> u64 {
+    struct Count(u64);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len() as u64;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    let _ = serde_json::to_writer(&mut count, value);
+    count.0
+}
+
+/// The bytes of a field in its record: `"name":value,`.
+fn field_bytes(name: &str, value: &Value) -> u64 {
+    json_bytes(name) + json_bytes(value) + 2
+}
+
+/// What a command writes of one record, as far as its size goes.
+enum Write<'a> {
+    /// Fields put into a record that is there, and the names of those taken out of it.
+    Update { id: &'a str, data: &'a Value, remove: &'a [String] },
+    /// A whole record, over the one its collection has under its id, if any. What the store
+    /// gives itself (a new record's dates, and its id when the page names none) is empty.
+    Record { id: &'a str, collection: &'a str, dates: [&'a str; 2], data: &'a Value },
+}
+
+impl<'a> Write<'a> {
+    fn update(payload: &'a UpdateRecordPayload) -> Self {
+        Write::Update { id: &payload.id, data: &payload.data, remove: &payload.remove }
+    }
+
+    fn record(record: &'a Record) -> Self {
+        Write::Record {
+            id: &record.id,
+            collection: &record.collection,
+            dates: [&record.created_at, &record.updated_at],
+            data: &record.data,
+        }
+    }
+
+    fn id(&self) -> &'a str {
+        match self {
+            Write::Update { id, .. } | Write::Record { id, .. } => id,
+        }
+    }
+
+    /// The bytes written.
+    fn bytes(&self) -> u64 {
+        match self {
+            Write::Update { data: Value::Object(fields), .. } => fields.iter().map(|(name, value)| field_bytes(name, value)).sum(),
+            Write::Update { data, .. } => json_bytes(data),
+            Write::Record { id, collection, dates, data } => {
+                XdbDatabase::label_bytes(id, collection, dates[0], dates[1]) + json_bytes(data)
+            }
+        }
+    }
+
+    /// The bytes that go with it: those of the fields written over or taken out, or of the
+    /// record written over. Where the import empties the record's collection first (`emptied`)
+    /// its data is counted there, and not here again.
+    fn replaces(&self, db: &XdbDatabase, emptied: &HashSet<&str>) -> u64 {
+        match self {
+            Write::Update { id, data, remove } => {
+                let Ok(record) = db.get_record(id) else { return 0 };
+                let (Value::Object(fields), Value::Object(held)) = (data, &record.data) else {
+                    return json_bytes(&record.data);
+                };
+                let removed: HashSet<&str> = remove.iter().map(String::as_str).collect();
+                held.iter()
+                    .filter(|(name, _)| fields.contains_key(*name) || removed.contains(name.as_str()))
+                    .map(|(name, value)| field_bytes(name, value))
+                    .sum()
+            }
+            Write::Record { id, collection, .. } => match db.record_bytes(collection, id) {
+                Ok(Some((labels, _))) if emptied.contains(collection) => labels,
+                Ok(Some((labels, data))) => labels + data,
+                _ => 0,
+            },
+        }
+    }
+}
+
+/// Refuse a write there is no room for (disk.rs). It is weighed by what the app then keeps:
+/// what the write takes the place of is taken off, and one that makes nothing larger is always
+/// let through. What deletes does not come here: an app at its limit must be able to make room.
+/// `emptied` are the collections an import replaces.
+fn require_room(
+    db_manager: &SharedDbManager,
+    app_id: &str,
+    room: &Room,
+    writes: &[Write],
+    emptied: &HashSet<&str>,
+) -> Result<(), String> {
+    let db = db_manager.get_db(app_id)?;
+    let db = db.lock().map_err(|e| e.to_string())?;
+    // What cannot be measured refuses nothing: SQLite says so itself when a disk is full.
+    let used = db.used_bytes().unwrap_or(0);
+    let free = || db.path().parent().and_then(|directory| crate::disk::free_bytes(directory).ok()).unwrap_or(u64::MAX);
+    let added = writes.iter().map(Write::bytes).sum();
+    if room.refusal(used, added, free).is_none() {
+        return Ok(());
+    }
+    // What goes is read only here, near the limit. A record is there once to be written over,
+    // however often the call writes it.
+    let mut seen = HashSet::new();
+    let gone = emptied.iter().map(|collection| db.collection_data_bytes(collection).unwrap_or(0)).sum::<u64>()
+        + writes.iter().filter(|write| seen.insert(write.id())).map(|write| write.replaces(&db, emptied)).sum::<u64>();
+    if added <= gone {
+        return Ok(());
+    }
+    room.refusal(used.saturating_sub(gone), added, free).map_or(Ok(()), Err)
+}
 
 #[tauri::command]
 pub async fn create_record(
     db_manager: State<'_, SharedDbManager>,
     network: State<'_, SharedNetworkState>,
     identity: State<'_, DataIdentity>,
+    room: State<'_, Room>,
     app_id: Option<String>,
     payload: CreateRecordPayload,
 ) -> Result<Record, String> {
     let app_id = identity.require(app_id.as_deref())?;
+    let write = Write::Record {
+        id: payload.id.as_deref().unwrap_or(""),
+        collection: &payload.collection,
+        dates: ["", ""],
+        data: &payload.data,
+    };
+    require_room(&db_manager, &app_id, &room, &[write], &HashSet::new())?;
     xdb::tauri::create_record(db_manager, network, Some(app_id), payload).await
 }
 
@@ -38,10 +168,12 @@ pub async fn update_record(
     db_manager: State<'_, SharedDbManager>,
     network: State<'_, SharedNetworkState>,
     identity: State<'_, DataIdentity>,
+    room: State<'_, Room>,
     app_id: Option<String>,
     payload: UpdateRecordPayload,
 ) -> Result<Record, String> {
     let app_id = identity.require(app_id.as_deref())?;
+    require_room(&db_manager, &app_id, &room, &[Write::update(&payload)], &HashSet::new())?;
     xdb::tauri::update_record(db_manager, network, Some(app_id), payload).await
 }
 
@@ -50,10 +182,14 @@ pub async fn update_records(
     db_manager: State<'_, SharedDbManager>,
     network: State<'_, SharedNetworkState>,
     identity: State<'_, DataIdentity>,
+    room: State<'_, Room>,
     app_id: Option<String>,
     updates: Vec<UpdateRecordPayload>,
 ) -> Result<Vec<Record>, String> {
     let app_id = identity.require(app_id.as_deref())?;
+    let writes: Vec<Write> = updates.iter().map(Write::update).collect();
+    require_room(&db_manager, &app_id, &room, &writes, &HashSet::new())?;
+    drop(writes);
     xdb::tauri::update_records(db_manager, network, Some(app_id), updates).await
 }
 
@@ -89,10 +225,12 @@ pub async fn upsert_record(
     db_manager: State<'_, SharedDbManager>,
     network: State<'_, SharedNetworkState>,
     identity: State<'_, DataIdentity>,
+    room: State<'_, Room>,
     app_id: Option<String>,
     record: Record,
 ) -> Result<Record, String> {
     let app_id = identity.require(app_id.as_deref())?;
+    require_room(&db_manager, &app_id, &room, &[Write::record(&record)], &HashSet::new())?;
     xdb::tauri::upsert_record(db_manager, network, Some(app_id), record).await
 }
 
@@ -101,10 +239,14 @@ pub async fn upsert_records(
     db_manager: State<'_, SharedDbManager>,
     network: State<'_, SharedNetworkState>,
     identity: State<'_, DataIdentity>,
+    room: State<'_, Room>,
     app_id: Option<String>,
     records: Vec<Record>,
 ) -> Result<Vec<String>, String> {
     let app_id = identity.require(app_id.as_deref())?;
+    let writes: Vec<Write> = records.iter().map(Write::record).collect();
+    require_room(&db_manager, &app_id, &room, &writes, &HashSet::new())?;
+    drop(writes);
     xdb::tauri::upsert_records(db_manager, network, Some(app_id), records).await
 }
 
@@ -113,10 +255,15 @@ pub async fn import_records(
     db_manager: State<'_, SharedDbManager>,
     network: State<'_, SharedNetworkState>,
     identity: State<'_, DataIdentity>,
+    room: State<'_, Room>,
     app_id: Option<String>,
     batches: Vec<CollectionImport>,
 ) -> Result<ImportSummary, String> {
     let app_id = identity.require(app_id.as_deref())?;
+    let writes: Vec<Write> = batches.iter().flat_map(|batch| &batch.records).map(Write::record).collect();
+    let emptied = batches.iter().filter(|batch| batch.replace).map(|batch| batch.collection.as_str()).collect();
+    require_room(&db_manager, &app_id, &room, &writes, &emptied)?;
+    drop(writes);
     xdb::tauri::import_records(db_manager, network, Some(app_id), batches).await
 }
 
@@ -276,6 +423,15 @@ fn sanitize_error_paths(mut message: String, base_dir: &Path, control: &SharedNe
 /// The id XDB gives the shared database: the only one it journals a restore for, and the id
 /// it puts on a record it could not read (`xdb::tauri::PendingRestore`).
 const SHARED_DATABASE: &str = "_default";
+
+/// Why the app whose data is bound may not turn peer sync on, or nothing. Only the shared
+/// database is ever sent to a peer, so for an app with its own a yes to the question
+/// (consent.rs) opened a port on the local network and shared nothing.
+pub(crate) fn peer_sync_refusal(bound: Option<&str>) -> Option<String> {
+    bound
+        .filter(|bound| *bound != SHARED_DATABASE)
+        .map(|_| "Peer sync was not turned on: it cannot share what this app saves".to_string())
+}
 
 /// Whether the app open now may see and resolve `pending`.
 ///
@@ -489,6 +645,18 @@ mod tests {
         let shown = runtime.shown().expect("the record is in the status");
         assert_eq!((shown.app_id.as_str(), shown.backup_path.as_deref()), (SHARED_DATABASE, Some("data.sqlite.backup")));
         assert!(runtime.control.resume_decision(false).unwrap().is_some());
+    }
+
+    /// The question said SoftN would share app data, and nothing of an app that was opened from
+    /// a file is ever shared. It is not put any more.
+    #[test]
+    fn an_app_with_its_own_data_cannot_turn_peer_sync_on() {
+        let runtime = Runtime::starting_with("peer-sync", &record(SHARED_DATABASE, None));
+        assert_eq!(peer_sync_refusal(runtime.identity.bound().as_deref()), None);
+        runtime.open_app();
+        let refusal = peer_sync_refusal(runtime.identity.bound().as_deref()).expect("the app has its own database");
+        assert!(refusal.contains("cannot share what this app saves"), "{refusal}");
+        assert_eq!(peer_sync_refusal(Some(SHARED_DATABASE)), None);
     }
 
     /// A readable record that names an app's own database stays that app's: hidden from any

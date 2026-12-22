@@ -28,8 +28,10 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 #[cfg(desktop)]
 use tauri::Manager;
@@ -39,6 +41,9 @@ use crate::consent::printable;
 /// This side's record of installations, in the app's data folder.
 pub const REGISTRY_FILE: &str = "installations.json";
 const REGISTRY_VERSION: u32 = 1;
+/// How often a record that cannot be read is tried again at the start, and how long after.
+const READ_RETRIES: usize = 10;
+const READ_RETRY_WAIT: Duration = Duration::from_millis(50);
 
 /// One installed app's data, as this side knows it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -160,6 +165,8 @@ struct State {
 
 pub struct DataIdentity {
     file: PathBuf,
+    /// The record is there and could not be read at this start, so this run saves nothing over it.
+    unread: bool,
     state: Mutex<State>,
     /// Held while a question is on screen, so calls that arrive together wait for its answer.
     asking: tauri::async_runtime::Mutex<()>,
@@ -192,13 +199,15 @@ fn now_millis() -> u128 {
 }
 
 impl DataIdentity {
-    /// The record in `directory` (the app's data folder). A record that cannot be read is
-    /// moved aside, not overwritten, and the runtime starts again from the data folders on
-    /// disk (`recovered`), taking no import: the page's registry may have been changed by a
-    /// bundle since the first start.
+    /// The record in `directory` (the app's data folder). A damaged record is moved aside, not
+    /// overwritten, and the runtime starts again from the data folders on disk (`recovered`),
+    /// taking no import: the page's registry may have been changed by a bundle since the first
+    /// start. A record that cannot be read at all, as when another program holds it, may be
+    /// whole: it is left where it is for the next start (`unread`).
     pub fn open(directory: &Path) -> Self {
         let file = directory.join(REGISTRY_FILE);
-        let registry = match std::fs::read(&file) {
+        let mut unread = false;
+        let registry = match Self::read(&file) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Registry::new(false),
             Ok(bytes) => match serde_json::from_slice::<Registry>(&bytes) {
                 Ok(registry) if registry.version == REGISTRY_VERSION => registry,
@@ -213,11 +222,13 @@ impl DataIdentity {
             },
             Err(error) => {
                 tracing::error!("The installation record {} could not be read ({}); starting without it", file.display(), error);
+                unread = true;
                 Self::recovered(directory)
             }
         };
         let identity = DataIdentity {
             file,
+            unread,
             state: Mutex::new(State { registry, open: Open::default(), bound: None, page_ran_bundle: false }),
             asking: tauri::async_runtime::Mutex::new(()),
         };
@@ -227,6 +238,18 @@ impl DataIdentity {
             }
         }
         identity
+    }
+
+    /// The record's bytes. A virus scanner or a backup lets a file go after a moment, so a failed
+    /// read is tried again for half a second.
+    fn read(file: &Path) -> std::io::Result<Vec<u8>> {
+        for _ in 0..READ_RETRIES {
+            match std::fs::read(file) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(READ_RETRY_WAIT),
+                read => return read,
+            }
+        }
+        std::fs::read(file)
     }
 
     /// A record rebuilt from the databases on disk: every app's data folder under `apps/`
@@ -254,13 +277,20 @@ impl DataIdentity {
     }
 
     /// Write the record whole, through a temporary file, so a failed write leaves the old one.
+    /// The new one is on the disk before it takes the old one's name, so a power cut in between
+    /// cannot leave that name on a file whose bytes were never written.
     fn save(&self, registry: &Registry) -> Result<(), String> {
+        if self.unread {
+            return Err("it could not be read when SoftN started, so it is left as it was and what is chosen in this run is asked again".to_string());
+        }
         let text = serde_json::to_vec_pretty(registry).map_err(|e| e.to_string())?;
         if let Some(parent) = self.file.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let temporary = self.file.with_extension("json.tmp");
-        std::fs::write(&temporary, text).map_err(|e| e.to_string())?;
+        let mut written = std::fs::File::create(&temporary).map_err(|e| e.to_string())?;
+        written.write_all(&text).and_then(|()| written.sync_all()).map_err(|e| e.to_string())?;
+        drop(written);
         std::fs::rename(&temporary, &self.file).map_err(|e| e.to_string())
     }
 

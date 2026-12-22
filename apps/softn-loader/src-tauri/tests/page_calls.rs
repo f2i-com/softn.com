@@ -3,6 +3,7 @@
 //! other app's data id as soon as it has read the installation records, so naming one is easy.
 
 use softn_loader_lib::data_identity::{bundle_digest, DataIdentity, Step};
+use softn_loader_lib::disk::Room;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -90,6 +91,11 @@ impl Page {
 
 /// A runtime whose data folder holds app A's notes, with the data commands the loader registers.
 fn with_app_a_data(name: &str) -> Page {
+    with_room(name, Room::default())
+}
+
+/// `with_app_a_data`, where an app has `room` for what it saves.
+fn with_room(name: &str, room: Room) -> Page {
     let dir = std::env::temp_dir().join(format!("softn-loader-page-{}-{}", name, std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
@@ -105,12 +111,14 @@ fn with_app_a_data(name: &str) -> Page {
         .manage(manager.clone())
         .manage(xdb::create_shared_network())
         .manage(DataIdentity::open(&dir))
+        .manage(room)
         .invoke_handler(tauri::generate_handler![
             softn_loader_lib::scoped_xdb::get_collection,
             softn_loader_lib::scoped_xdb::get_collections,
             softn_loader_lib::scoped_xdb::clear_collection,
             softn_loader_lib::scoped_xdb::create_record,
             softn_loader_lib::scoped_xdb::update_record,
+            softn_loader_lib::scoped_xdb::update_records,
             softn_loader_lib::scoped_xdb::delete_record,
             softn_loader_lib::scoped_xdb::remove_records,
             softn_loader_lib::scoped_xdb::upsert_record,
@@ -333,6 +341,213 @@ fn an_edit_from_the_page_keeps_the_stamp_the_page_gave_it() {
     let gone = page.manager.get_db(&b).unwrap().lock().unwrap().get_record(&id).unwrap();
     assert!(gone.deleted);
     assert_eq!(to_the_ms(&gone.updated_at), to_the_ms(&later));
+}
+
+/// A record of `notes` as sync and an import bring it.
+fn note(id: &str, text: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "collection": "notes", "data": { "text": text },
+        "created_at": "2026-01-01T00:00:00Z", "updated_at": "2099-01-01T00:00:00Z", "deleted": false
+    })
+}
+
+/// An app that has saved as much as one may keep adds nothing more, by any command. It could
+/// fill the disk every app's data is on. What it has it can read, shorten and remove, and then
+/// save again.
+#[test]
+fn an_app_at_its_limit_saves_no_more_until_it_makes_room() {
+    let page = with_room("app-limit", Room { app_limit: 1024 * 1024, floor: 0, small: 0 });
+    let b = page.open_own("b.softn", b"app B");
+    let long = |bytes: usize| "x".repeat(bytes);
+    let create = |text: String| page.call("create_record", serde_json::json!({ "appId": b, "payload": { "collection": "notes", "data": { "text": text } } }));
+    let id = create(long(700_000)).expect("there is room for the first")["id"].as_str().unwrap().to_string();
+
+    let grown = serde_json::json!({ "id": id, "data": { "text": long(1_050_000) } });
+    for (cmd, args) in [
+        ("create_record", serde_json::json!({ "appId": b, "payload": { "collection": "notes", "data": { "text": long(400_000) } } })),
+        ("update_record", serde_json::json!({ "appId": b, "payload": grown })),
+        ("update_record", serde_json::json!({ "appId": b, "payload": { "id": id, "data": { "more": long(400_000) } } })),
+        ("update_records", serde_json::json!({ "appId": b, "updates": [grown] })),
+        ("upsert_record", serde_json::json!({ "appId": b, "record": note("r1", &long(400_000)) })),
+        ("upsert_records", serde_json::json!({ "appId": b, "records": [note("r1", &long(200_000)), note("r2", &long(200_000))] })),
+        ("import_records", serde_json::json!({ "appId": b, "batches": [{ "collection": "notes", "records": [note("r1", &long(400_000))] }] })),
+    ] {
+        let outcome = page.call(cmd, args);
+        let refused = outcome.as_ref().err().and_then(|error| error.as_str()).is_some_and(|error| error.starts_with("one app may keep 1 MB"));
+        assert!(refused, "{} was answered: {:.200}", cmd, format!("{:?}", outcome));
+    }
+    assert_eq!(page.notes_of(&b), 1);
+
+    // A little longer, as long as it was then, and shorter: what it was does not count beside it.
+    for length in [720_000, 720_000, 690_000] {
+        page.call("update_record", serde_json::json!({ "appId": b, "payload": { "id": id, "data": { "text": long(length) } } })).unwrap();
+        page.call("update_records", serde_json::json!({ "appId": b, "updates": [{ "id": id, "data": { "text": long(length) } }] })).unwrap();
+        page.call("upsert_record", serde_json::json!({ "appId": b, "record": note(&id, &long(length)) })).unwrap();
+    }
+    page.call("delete_record", serde_json::json!({ "appId": b, "id": id, "collection": "notes" })).unwrap();
+    page.call("remove_records", serde_json::json!({ "appId": b, "collection": "notes", "ids": [id] })).unwrap();
+    create(long(700_000)).expect("what was removed made room");
+}
+
+/// What a refusal of `require_room` begins with, where the limit is 1 MB.
+fn is_over_1_mb(outcome: &Result<serde_json::Value, serde_json::Value>) -> bool {
+    outcome.as_ref().err().and_then(|error| error.as_str()).is_some_and(|error| error.starts_with("one app may keep 1 MB"))
+}
+
+/// A record takes room with all it is kept with, not with its data alone. Its dates and its
+/// collection's name are the page's to give too, and were not weighed: an app at its limit
+/// replaced a tiny note by the same note with a creation date of 20 MB as often as it liked,
+/// and each was saved.
+#[test]
+fn a_record_is_weighed_with_its_id_its_dates_and_its_collection() {
+    let page = with_room("whole-record", Room { app_limit: 1024 * 1024, floor: 0, small: 0 });
+    let b = page.open_own("b.softn", b"app B");
+    page.call("upsert_record", serde_json::json!({ "appId": b, "record": note("tiny", "") })).unwrap();
+    let with = |id: &str, field: &str, value: String| {
+        let mut record = note(id, "");
+        record[field] = value.into();
+        record
+    };
+    // The store's indexes keep each of them once or twice more, except the date of the last write.
+    let used = || page.manager.get_db(&b).unwrap().lock().unwrap().used_bytes().unwrap();
+    for (field, copies) in [("created_at", 2), ("updated_at", 1), ("collection", 3), ("id", 2)] {
+        let of = |bytes: usize| with("tiny", field, "x".repeat(bytes / copies));
+        for _ in 0..2 {
+            let outcome = page.call("upsert_record", serde_json::json!({ "appId": b, "record": of(1_100_000) }));
+            assert!(is_over_1_mb(&outcome), "{} was answered: {:.200}", field, format!("{:?}", outcome));
+        }
+        // As much as fits is saved, and is what was reckoned with.
+        if field != "collection" {
+            page.call("upsert_record", serde_json::json!({ "appId": b, "record": of(900_000) })).unwrap();
+            assert!((900_000..1024 * 1024).contains(&used()), "{}: {} bytes are kept", field, used());
+        }
+        page.call("clear_collection", serde_json::json!({ "appId": b, "collection": "notes" })).unwrap();
+        page.call("upsert_record", serde_json::json!({ "appId": b, "record": note("tiny", "") })).unwrap();
+    }
+    let long = "x".repeat(400_000);
+    for (cmd, args) in [
+        ("upsert_records", serde_json::json!({ "appId": b, "records": [note("r1", ""), with("r2", "created_at", "x".repeat(600_000))] })),
+        ("create_record", serde_json::json!({ "appId": b, "payload": { "collection": long, "data": {} } })),
+        ("import_records", serde_json::json!({ "appId": b, "batches": [{ "collection": long, "records": [with("r1", "collection", long.clone())] }] })),
+    ] {
+        let outcome = page.call(cmd, args);
+        assert!(is_over_1_mb(&outcome), "{} was answered: {:.200}", cmd, format!("{:?}", outcome));
+    }
+    assert_eq!(page.notes_of(&b), 1);
+}
+
+/// An update is weighed by what the record becomes. Each of a call's changes was held against
+/// the record as it stood before all of them, so together they made it many times as large,
+/// and a field's name was counted as shorter than it is kept.
+#[test]
+fn an_update_is_weighed_by_what_it_makes_of_the_record() {
+    let page = with_room("merged-record", Room { app_limit: 1024 * 1024, floor: 0, small: 0 });
+    let b = page.open_own("b.softn", b"app B");
+    let long = |bytes: usize| "x".repeat(bytes);
+    let field = |n: usize| format!("f{n}");
+    let eight: serde_json::Map<_, _> = (0..8).map(|n| (field(n), long(100_000).into())).collect();
+    let made = page
+        .call("create_record", serde_json::json!({ "appId": b, "payload": { "collection": "notes", "data": eight } }))
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let size = || page.manager.get_db(&b).unwrap().lock().unwrap().get_record(&id).unwrap().data.to_string().len();
+
+    // Each one field as large as all that are still to come, and those emptied.
+    let steps: Vec<serde_json::Value> = (0..8)
+        .map(|n| {
+            let mut data: serde_json::Map<_, _> = (n + 1..8).map(|later| (field(later), "".into())).collect();
+            data.insert(field(n), long(100_000 * (8 - n)).into());
+            serde_json::json!({ "id": id, "data": data })
+        })
+        .collect();
+    let outcome = page.call("update_records", serde_json::json!({ "appId": b, "updates": steps }));
+    assert!(is_over_1_mb(&outcome), "{:.200}, and the record is {} bytes", format!("{:?}", outcome), size());
+
+    // JSON writes this name with six bytes for each of its characters.
+    let emptied: serde_json::Map<_, _> = (0..2).map(|n| (field(n), "".into())).collect();
+    let mut named = emptied.clone();
+    named.insert("\u{1}".repeat(190_000), "".into());
+    let outcome = page.call("update_record", serde_json::json!({ "appId": b, "payload": { "id": id, "data": named } }));
+    assert!(is_over_1_mb(&outcome), "{:.200}, and the record is {} bytes", format!("{:?}", outcome), size());
+    assert!(size() < 810_000);
+
+    // A field that is taken out makes room for another in the same change.
+    let update = serde_json::json!({ "id": id, "data": { "new": long(280_000) }, "remove": [field(0), field(1), field(2)] });
+    page.call("update_record", serde_json::json!({ "appId": b, "payload": update })).expect("it is smaller than before");
+    assert!(size() < 790_000);
+}
+
+/// An app may put its own backup back, and take a smaller one for what it has: an import that
+/// replaces a collection is weighed against what that collection held. It was added to it, so
+/// an app over half its limit could not. What was replaced leaves no data behind, or each such
+/// import would add its own.
+#[test]
+fn an_import_that_replaces_a_collection_takes_its_room() {
+    let page = with_room("replacing-import", Room { app_limit: 1024 * 1024, floor: 0, small: 0 });
+    let b = page.open_own("b.softn", b"app B");
+    let long = |bytes: usize| "x".repeat(bytes);
+    let import = |replace: bool, records: serde_json::Value| {
+        page.call("import_records", serde_json::json!({ "appId": b, "batches": [{ "collection": "notes", "replace": replace, "records": records }] }))
+    };
+    let live = || {
+        let mut ids: Vec<String> = page.manager.get_db(&b).unwrap().lock().unwrap().get_collection("notes").unwrap().into_iter().map(|r| r.id).collect();
+        ids.sort();
+        ids
+    };
+    let used = || page.manager.get_db(&b).unwrap().lock().unwrap().used_bytes().unwrap();
+    page.call("upsert_record", serde_json::json!({ "appId": b, "record": note("first", &long(900_000)) })).unwrap();
+
+    // Its own backup, and then others as large, one after another.
+    import(true, serde_json::json!([note("first", &long(900_000))])).expect("the app's own backup");
+    for n in 0..4 {
+        import(true, serde_json::json!([note(&format!("r{n}"), &long(900_000))])).expect("one as large as what it replaces");
+        assert_eq!(live(), [format!("r{n}")]);
+        assert!(used() < 1024 * 1024, "{} bytes are kept", used());
+    }
+    import(true, serde_json::json!([note("small", &long(200_000))])).expect("a smaller one");
+    assert_eq!(live(), ["small"]);
+    assert!(used() < 300_000, "{} bytes are kept", used());
+
+    // One that does not replace adds, and one too large is refused, with what it would come to.
+    import(false, serde_json::json!([note("more", &long(700_000))])).expect("there is room again");
+    let outcome = import(false, serde_json::json!([note("again", &long(200_000))]));
+    assert!(is_over_1_mb(&outcome), "{:?}", outcome);
+    let outcome = import(true, serde_json::json!([note("large", &long(1_100_000))]));
+    assert_eq!(outcome, Err("one app may keep 1 MB, and with this it would keep 2 MB".into()));
+    assert_eq!(live(), ["more", "small"]);
+}
+
+/// A version of SoftN that kept a second copy of every collection beside its records left it in
+/// the app's file. It was counted as the app's, so on a nearly full disk an app that keeps
+/// little could add nothing, and the copies go only with a first write.
+#[test]
+fn what_an_older_version_kept_beside_the_records_is_not_the_apps() {
+    let page = with_room("old-documents", Room { app_limit: u64::MAX, floor: u64::MAX, small: 1024 * 1024 });
+    let b = page.open_own("b.softn", b"app B");
+    let path = page.manager.get_app_path(&b);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    {
+        let mut db = xdb::XdbDatabase::open(path).unwrap();
+        db.create_record("notes", serde_json::json!({ "text": "x".repeat(700_000) })).unwrap();
+    }
+    page.call("create_record", serde_json::json!({ "appId": b, "payload": { "collection": "other", "data": { "text": "a new note" } } }))
+        .expect("the app keeps less than 1 MB");
+    assert_eq!(page.notes_of(&b), 1);
+}
+
+/// On a disk that is nearly full an app that keeps little still saves; one that keeps much
+/// does not.
+#[test]
+fn a_nearly_full_disk_takes_small_apps_only() {
+    let page = with_room("disk-floor", Room { app_limit: u64::MAX, floor: u64::MAX, small: 1024 * 1024 });
+    let b = page.open_own("b.softn", b"app B");
+    let create = |bytes: usize| {
+        page.call("create_record", serde_json::json!({ "appId": b, "payload": { "collection": "notes", "data": { "text": "x".repeat(bytes) } } }))
+    };
+    create(1000).expect("a note is saved");
+    let refusal = create(1_100_000).unwrap_err();
+    assert!(refusal.as_str().is_some_and(|error| error.starts_with("the disk has ")), "{:?}", refusal);
+    create(1000).expect("a note is saved");
 }
 
 /// A snapshot is taken only of the data of the app open now.
