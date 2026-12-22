@@ -43,9 +43,10 @@ test.describe('publishing keeps its key through a failed lookup', () => {
     await nameField.fill(appName);
     const category = page.locator('form.publish-form select').first();
     await expect(category).toBeVisible();
-    const firstReal = await category.locator('option').evaluateAll((options) => (options as HTMLOptionElement[]).map((o) => o.value).find((v) => v !== ''));
-    expect(firstReal, 'the directory has categories to choose from').toBeTruthy();
-    await category.selectOption(firstReal!);
+    // The form is there before the categories are: a server that has just started takes a while to answer with them.
+    const firstReal = () => category.locator('option').evaluateAll((options) => (options as HTMLOptionElement[]).map((o) => o.value).find((v) => v !== ''));
+    await expect.poll(firstReal, 'the directory has categories to choose from').toBeTruthy();
+    await category.selectOption((await firstReal())!);
 
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
 

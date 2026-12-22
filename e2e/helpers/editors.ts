@@ -19,8 +19,8 @@ export async function openBuilderWithDemo(page: Page): Promise<string> {
   return page.url();
 }
 
-/** The toolbar control that opens Builder's Export dialog. */
-export const BUILDER_EXPORT_TITLE = 'Export, run or publish (Ctrl+Shift+E)';
+/** The toolbar control that opens Builder's Export dialog. Its shortcut is left out: it says ⌘ on a Mac, which WebKit is here. */
+export const BUILDER_EXPORT_TITLE = /^Export, run or publish \(/;
 /** The Export dialog's accessible name (its heading). */
 export const BUILDER_EXPORT_DIALOG = 'Export, run or publish';
 
