@@ -531,11 +531,13 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
     }
   }, [activeDb, notify]);
 
-  const openedKeyRef = useRef<string>('');
+  /** The open that counts: the latest one asked for. */
+  const openedKeyRef = useRef(0);
   const openDb = useCallback(
     async (db: ProjectSqliteDatabase, forceReseed = false, preserveTable = false) => {
-      const key = `${projectId}:${db.id}:${forceReseed ? Date.now() : 'live'}:${preserveTable ? Date.now() : '0'}`;
-      openedKeyRef.current = key;
+      const key = ++openedKeyRef.current;
+      // Set before the wait below: a change that arrives while this opens is told from what it opens.
+      lastSelfBytesSigRef.current = sqliteBytesSignature(db.initialBytes);
       if (!preserveTable) setLoading(true);
       setLoadError(null);
       setActionError(null);
@@ -561,7 +563,6 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
           return;
         }
         sessionRef.current = session;
-        lastSelfBytesSigRef.current = sqliteBytesSignature(db.initialBytes);
         const initialTables = session.listTables();
         const targetTable =
           preserveTable && selectedTableRef.current && initialTables.some((t) => t.name === selectedTableRef.current)
@@ -592,7 +593,7 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
         }
       }
     },
-    [projectId, refreshTableView, notify]
+    [refreshTableView, notify]
   );
 
   // Open when selected database ID or project changes
@@ -622,11 +623,13 @@ export function SqliteDatabaseAdmin({ host, modeSwitch }: SqliteDatabaseAdminPro
   }, [projectId, activeDbId]);
 
   // Reload live session automatically when an external actor (e.g. Studio AI or Undo/Redo)
-  // modifies the active `.db` binary bytes in the project store.
+  // modifies the active `.db` binary bytes in the project store. The open it finds still under
+  // way (the engine loads the first time) is of the old bytes, and gives way to this one, which
+  // then starts afresh: no session means no table chosen in it to keep.
   useEffect(() => {
-    if (!activeDb || !sessionRef.current) return;
+    if (!activeDb) return;
     if (activeBytesSig === lastSelfBytesSigRef.current) return;
-    void openDb(activeDb, false, true);
+    void openDb(activeDb, false, sessionRef.current !== null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeBytesSig]);
 

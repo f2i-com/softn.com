@@ -190,6 +190,16 @@ function coerceXdbValue(raw: string, type: string): unknown {
   return raw;
 }
 
+/**
+ * The fields the collection's schema declares, as the file holds them: a list or a map. An
+ * element's default, its options and whatever else it has are in here, and not in `schemaFields`.
+ */
+function declaredFields(col: ParsedXdbCollection): unknown[] | Record<string, unknown> | null {
+  const { schema } = col.rawObject;
+  const fields = schema && typeof schema === 'object' ? (schema as Record<string, unknown>).fields : null;
+  return fields && typeof fields === 'object' && Object.keys(fields).length > 0 ? (fields as unknown[] | Record<string, unknown>) : null;
+}
+
 function recordUsesWrappedData(rec: Record<string, unknown>): boolean {
   return Boolean(rec.data && typeof rec.data === 'object' && !Array.isArray(rec.data));
 }
@@ -204,7 +214,7 @@ function readRecordField(rec: Record<string, unknown>, field: string): unknown {
 
 function writeRecordFields(
   original: Record<string, unknown> | null,
-  id: string,
+  id: unknown,
   values: Record<string, unknown>,
   preferWrapped: boolean
 ): Record<string, unknown> {
@@ -446,6 +456,8 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
    */
   const [editingFrom, setEditingFrom] = useState<{ path: string; version: number } | null>(null);
   const [rowDraft, setRowDraft] = useState<Record<string, string>>({});
+  /** The form as it opened. A field left as it was is not written: its text is not what the record holds (a list, null, a field it has not got). */
+  const [rowOpened, setRowOpened] = useState<Record<string, string>>({});
   const [addingRow, setAddingRow] = useState(false);
   const [newFieldName, setNewFieldName] = useState('');
   const [newFieldType, setNewFieldType] = useState<'string' | 'number' | 'boolean' | 'date'>('string');
@@ -523,8 +535,9 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
   const saveCollection = (
     col: ParsedXdbCollection,
     nextRecords: Array<Record<string, unknown>>,
-    nextFields: Array<{ name: string; type: string; required?: boolean }>,
-    label: string
+    label: string,
+    /** The schema's fields, where a field was added or removed; without it the schema stays as the file has it. */
+    nextFields?: unknown[] | Record<string, unknown>
   ) => {
     const busy = busyReason();
     if (busy) {
@@ -534,12 +547,14 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
     const nextObj: Record<string, unknown> = {
       ...col.rawObject,
       collection: col.collection,
-      schema: {
-        ...(col.rawObject.schema && typeof col.rawObject.schema === 'object'
-          ? (col.rawObject.schema as Record<string, unknown>)
-          : {}),
-        fields: nextFields,
-      },
+      ...(nextFields && {
+        schema: {
+          ...(col.rawObject.schema && typeof col.rawObject.schema === 'object'
+            ? (col.rawObject.schema as Record<string, unknown>)
+            : {}),
+          fields: nextFields,
+        },
+      }),
       records: nextRecords,
     };
     const content = `${JSON.stringify(nextObj, null, 2)}\n`;
@@ -565,6 +580,7 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
       draft[f.name] = f.type === 'boolean' ? 'false' : f.type === 'number' || f.type === 'integer' ? '0' : '';
     }
     setRowDraft(draft);
+    setRowOpened(draft);
     setEditingIndex(null);
     setAddingRow(true);
   };
@@ -579,6 +595,7 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
       draft[f.name] = val === null || val === undefined ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val);
     }
     setRowDraft(draft);
+    setRowOpened(draft);
     setAddingRow(false);
     setEditingIndex(index);
     setEditingFrom({ path: activeCollection.path, version: files.get(activeCollection.path)?.version ?? -1 });
@@ -588,23 +605,43 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
     e.preventDefault();
     if (!activeCollection) return;
     const id = (rowDraft.id || '').trim() || `${activeCollection.collection}-${Date.now()}`;
-    const values: Record<string, unknown> = {};
-    for (const f of activeCollection.schemaFields) {
-      values[f.name] = coerceXdbValue(rowDraft[f.name] ?? '', f.type);
-    }
+    const edited = (name: string) => rowDraft[name] !== rowOpened[name];
     const preferWrapped = activeCollection.records.some(recordUsesWrappedData);
     const nextRecords = [...activeCollection.records];
     if (addingRow) {
+      // The fields the collection declares are filled in; one only other records have is written when it is given a value.
+      const declared = declaredFields(activeCollection);
+      const names = Array.isArray(declared) ? declared.map((f) => (f as { name?: unknown } | null)?.name) : Object.keys(declared ?? {});
+      const values: Record<string, unknown> = {};
+      for (const f of activeCollection.schemaFields) {
+        if (declared === null || names.includes(f.name) || edited(f.name)) values[f.name] = coerceXdbValue(rowDraft[f.name] ?? '', f.type);
+      }
       nextRecords.push(writeRecordFields(null, id, values, preferWrapped));
-      saveCollection(activeCollection, nextRecords, activeCollection.schemaFields, `Added row to ${activeCollection.collection}`);
+      saveCollection(activeCollection, nextRecords, `Added row to ${activeCollection.collection}`);
       setAddingRow(false);
     } else if (editingIndex !== null && nextRecords[editingIndex]) {
       if (editingFrom?.path !== activeCollection.path || files.get(activeCollection.path)?.version !== editingFrom.version) {
         setFeedback({ kind: 'err', text: `${activeCollection.path} changed while the row was open (an undo, the AI or another tab), so nothing was saved over it. Open the row again to edit it as it is now.` });
         return;
       }
-      nextRecords[editingIndex] = writeRecordFields(nextRecords[editingIndex], id, values, preferWrapped);
-      saveCollection(activeCollection, nextRecords, activeCollection.schemaFields, `Updated row in ${activeCollection.collection}`);
+      const original = nextRecords[editingIndex];
+      const values: Record<string, unknown> = {};
+      for (const f of activeCollection.schemaFields.filter((one) => edited(one.name))) {
+        const held = readRecordField(original, f.name);
+        if (held === null || typeof held !== 'object') {
+          values[f.name] = coerceXdbValue(rowDraft[f.name] ?? '', f.type);
+          continue;
+        }
+        // A list or an object is shown as JSON, and is one again when it is saved.
+        try {
+          values[f.name] = JSON.parse(rowDraft[f.name] ?? '');
+        } catch {
+          setFeedback({ kind: 'err', text: `"${f.name}" holds ${Array.isArray(held) ? 'a list' : 'an object'}, and what is written there now is not JSON, so nothing was saved.` });
+          return;
+        }
+      }
+      nextRecords[editingIndex] = writeRecordFields(original, edited('id') ? id : original.id, values, preferWrapped);
+      saveCollection(activeCollection, nextRecords, `Updated row in ${activeCollection.collection}`);
       setEditingIndex(null);
     }
   };
@@ -612,7 +649,7 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
   const handleDeleteCollectionRow = (index: number) => {
     if (!activeCollection) return;
     const nextRecords = activeCollection.records.filter((_, i) => i !== index);
-    saveCollection(activeCollection, nextRecords, activeCollection.schemaFields, `Deleted row from ${activeCollection.collection}`);
+    saveCollection(activeCollection, nextRecords, `Deleted row from ${activeCollection.collection}`);
   };
 
   const handleAddCollectionField = (e: React.FormEvent) => {
@@ -624,7 +661,11 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
       setFeedback({ kind: 'err', text: `Field "${name}" already exists.` });
       return;
     }
-    const nextFields = [...activeCollection.schemaFields, { name, type: newFieldType }];
+    // The first field declared brings with it those the records have: a schema that names only one hides the others.
+    const declared = declaredFields(activeCollection) ?? activeCollection.schemaFields;
+    const nextFields = Array.isArray(declared)
+      ? [...declared, { name, type: newFieldType }]
+      : { ...declared, [name]: { type: newFieldType } };
     const defaultVal = newFieldDefault !== '' ? coerceXdbValue(newFieldDefault, newFieldType) : undefined;
     const nextRecords =
       defaultVal !== undefined
@@ -634,14 +675,17 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
               : { ...rec, [name]: defaultVal }
           )
         : activeCollection.records;
-    saveCollection(activeCollection, nextRecords, nextFields, `Added field "${name}" to ${activeCollection.collection}`);
+    saveCollection(activeCollection, nextRecords, `Added field "${name}" to ${activeCollection.collection}`, nextFields);
     setNewFieldName('');
     setNewFieldDefault('');
   };
 
   const handleDropCollectionField = (fieldName: string) => {
     if (!activeCollection) return;
-    const nextFields = activeCollection.schemaFields.filter((f) => f.name !== fieldName);
+    const declared = declaredFields(activeCollection);
+    const nextFields = Array.isArray(declared)
+      ? declared.filter((f) => (f as { name?: unknown } | null)?.name !== fieldName)
+      : declared && Object.fromEntries(Object.entries(declared).filter(([name]) => name !== fieldName));
     const nextRecords = activeCollection.records.map((rec) => {
       if (recordUsesWrappedData(rec)) {
         const nextData = { ...(rec.data as Record<string, unknown>) };
@@ -652,7 +696,7 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
       delete nextRec[fieldName];
       return nextRec;
     });
-    saveCollection(activeCollection, nextRecords, nextFields, `Removed field "${fieldName}" from ${activeCollection.collection}`);
+    saveCollection(activeCollection, nextRecords, `Removed field "${fieldName}" from ${activeCollection.collection}`, nextFields ?? undefined);
   };
 
   const filteredRecords = useMemo(() => {

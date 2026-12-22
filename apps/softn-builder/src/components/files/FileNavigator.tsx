@@ -674,6 +674,16 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
     }
   }, []);
 
+  // A new file among those kept beside the tree, opened. `setExtraEntry` writes over what is at
+  // its path, which is what an edit wants and a new file never does.
+  const createExtraFile = useCallback((rawPath: string) => {
+    const path = rawPath.trim().replace(/^\/+/, '').replace(/\/+/g, '/');
+    if (useProjectStore.getState().source.extraEntries.has(path) || useFilesStore.getState().getNodeByPath(path)) {
+      throw new Error(`${path} already exists. Choose another name.`);
+    }
+    openExtraFile(setExtraEntry(path, strToU8(blankLogicFile(path))));
+  }, [openExtraFile, setExtraEntry]);
+
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [menuHoveredItem, setMenuHoveredItem] = useState<string | null>(null);
@@ -836,8 +846,7 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
           /(?:^|\/)(?:\.htaccess|dockerfile|makefile)$/i.test(trimmed);
         const targetPath = parentPath ? `${parentPath}/${trimmed}` : trimmed;
         if (projectFormat !== 'web' && (isBackendExt || /^(?:server|backend)\//i.test(targetPath))) {
-          const savedPath = setExtraEntry(targetPath, strToU8(blankLogicFile(targetPath)));
-          openExtraFile(savedPath);
+          createExtraFile(targetPath);
           return;
         }
         // `.php`, `.sql`, `.rs`, `.py`, `.ts`, `.js`, `.css`, `.json`, etc. keep their explicit extension when typed.
@@ -859,7 +868,7 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
     quickCreateFolder,
     createFolder,
     createFile,
-    setExtraEntry,
+    createExtraFile,
     openExtraFile,
     handleQuickCreateCancel,
     onFileOpened,
@@ -1494,10 +1503,7 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
                   e.preventDefault();
                   const clean = newExtraPath.trim();
                   if (!clean) return;
-                  const ok = attempt(() => {
-                    const saved = setExtraEntry(clean, strToU8(blankLogicFile(clean)));
-                    openExtraFile(saved);
-                  });
+                  const ok = attempt(() => createExtraFile(clean));
                   if (ok) {
                     setAddingExtra(false);
                     setNewExtraPath('');
@@ -1529,10 +1535,7 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
                 onClick={() => {
                   const clean = newExtraPath.trim();
                   if (!clean) return;
-                  const ok = attempt(() => {
-                    const saved = setExtraEntry(clean, strToU8(blankLogicFile(clean)));
-                    openExtraFile(saved);
-                  });
+                  const ok = attempt(() => createExtraFile(clean));
                   if (ok) {
                     setAddingExtra(false);
                     setNewExtraPath('');

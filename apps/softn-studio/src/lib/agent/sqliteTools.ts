@@ -19,6 +19,7 @@ import {
   createEmptySqliteBytes,
   isReadOnlySql,
   normalizeSqlitePath,
+  takenSqliteDatabaseReason,
   type ProjectSqliteDatabase,
 } from '@softn/editor-shared/sqliteDatabase';
 import type { VFSFile } from '../../types/studio';
@@ -27,6 +28,7 @@ import { resolveProjectPath } from '../paths';
 import { appliedMigrationRefusal } from './appliedMigrations';
 import {
   buildSqlitePersistRecords,
+  buildStudioSqliteIndex,
   detectStudioSqliteDatabases,
   readStudioTextFile,
 } from '../studioSqlite';
@@ -366,6 +368,9 @@ export async function runSqliteExecute(
     (createdNewDb ? writableProblem(normalizeSqlitePath(targetDb.file)) : null) ??
     (syncSeedSql ? writableProblem(seedSqlPathArg ?? normalizeSqlitePath(targetDb.seedSqlPaths[0] || 'backend/schema.sql'), /\.sql$/i) : null);
   if (refusal) return { isError: true, subject: refusal.path, content: `${refusal.problem}. Nothing was run or written.` };
+  // `app.sqlite` beside a database named app is not that database, and would take its entry in the manifest.
+  const taken = createdNewDb ? takenSqliteDatabaseReason(targetDb, buildStudioSqliteIndex(deps.files)) : null;
+  if (taken) return { isError: true, subject: targetDb.file, content: `${taken} Nothing was run or written.` };
 
   const params = Array.isArray(input.params) ? input.params : undefined;
   let session: SqliteSession | null = null;

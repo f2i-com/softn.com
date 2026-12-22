@@ -200,6 +200,13 @@ describe('PublishModal', () => {
     await open();
     await chooseImage();
     act(() => button('Push new version').click());
+    // No listing is chosen for them: the first in the list may be another app's.
+    const listing = host.querySelector('select')!;
+    expect(listing.value).toBe('');
+    expect(button('Publish new version').disabled).toBe(true);
+    expect(host.textContent).not.toContain('git push softn');
+    act(() => { listing.value = app.slug; listing.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(button('Publish new version').disabled).toBe(false);
     expect(host.querySelector('img[alt="Thumbnail preview"]')).toBeNull();
     expect(host.textContent).not.toContain(editKey);
     expect(host.textContent).toContain('git push softn');

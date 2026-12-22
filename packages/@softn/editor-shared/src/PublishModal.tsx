@@ -29,7 +29,10 @@ export interface EditorBundleBuild {
 export interface PublishModalProps {
   isOpen: boolean;
   onClose: () => void;
-  /** Stable identifier for this project (Studio projectId or Builder project key) so updates remember its slug. */
+  /**
+   * What the listing this project was published to is remembered under, to offer it for the next version. An id no
+   * other project has: with the project's name, one project was offered the listing of another that shared it.
+   */
   projectKey?: string;
   /** Initial app name from the editor. */
   projectName: string;
@@ -221,9 +224,9 @@ export function PublishModal({
       setMode('update');
       setTargetSlug(prevSlug);
     } else {
+      // None is chosen: whichever was, a version meant for another app would go over it.
       setMode('new');
-      const slugs = Object.keys(keys);
-      setTargetSlug(slugs[0] ?? '');
+      setTargetSlug('');
     }
 
     let builtInspection: BundleInspection | null = null;
@@ -645,7 +648,6 @@ export function PublishModal({
                     onClick={() => {
                       if (mode !== 'update') clearThumbnail();
                       setMode('update');
-                      if (!targetSlug && ownedSlugs[0]) setTargetSlug(ownedSlugs[0]);
                     }}
                   >
                     Push new version
@@ -664,6 +666,9 @@ export function PublishModal({
                       style={st.input}
                       required
                     >
+                      <option value="" disabled>
+                        Choose an app
+                      </option>
                       {ownedSlugs.map((slug) => (
                         <option key={slug} value={slug}>
                           {slug}
@@ -924,7 +929,7 @@ export function PublishModal({
                     <button type="button" style={st.linkBtn} disabled={submitting} onClick={clearThumbnail}>Clear selection</button>
                   )}
                   {mode === 'update' && thumbPreview && (
-                    <button type="button" style={st.btnSmall} disabled={submitting || thumbSaved} onClick={() => void saveThumbnailOnly()}>
+                    <button type="button" style={st.btnSmall} disabled={submitting || thumbSaved || (mode === 'update' && !targetSlug)} onClick={() => void saveThumbnailOnly()}>
                       Update thumbnail only
                     </button>
                   )}

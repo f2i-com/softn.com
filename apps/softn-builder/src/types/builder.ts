@@ -338,6 +338,11 @@ export interface UIFileState {
   baseline?: UIFileBaseline;
   /** The file began with a byte-order mark, which reading takes away and writing puts back. */
   bom?: boolean;
+  /**
+   * The file's bytes (base64) when they are not UTF-8. `originalSource` shows "�" where they could not be read, and an
+   * export writes the bytes for as long as it is still what they read as.
+   */
+  notUtf8?: string;
 }
 
 /** A UI file as it was read: see UIFileState.baseline. */
@@ -355,6 +360,11 @@ export interface LogicFileState {
   content: string; // Raw source, in the language its name says
   /** The file began with a byte-order mark, which reading takes away and writing puts back. */
   bom?: boolean;
+  /**
+   * The file's bytes (base64) when they are not UTF-8. `content` shows "�" where they could not be read, and an
+   * export writes the bytes for as long as it is still what they read as.
+   */
+  notUtf8?: string;
 }
 
 // Import from another UI file

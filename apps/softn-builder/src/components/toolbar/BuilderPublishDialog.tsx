@@ -13,7 +13,7 @@ export function BuilderPublishDialog({
   onClose: () => void;
   onFallbackHandoff?: () => void;
 }): React.ReactElement | null {
-  const { name, description } = useProjectStore();
+  const { name, description, projectId } = useProjectStore();
 
   const buildBuilderBundle = useCallback(async (): Promise<EditorBundleBuild> => {
     const bytes = await buildProjectBundle();
@@ -21,13 +21,13 @@ export function BuilderPublishDialog({
     return { bytes, fileName: bundleFileName(currentName) };
   }, []);
 
-  const projectSlugKey = name ? `builder:${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : undefined;
-
   return (
     <PublishModal
       isOpen={isOpen}
       onClose={onClose}
-      projectKey={projectSlugKey}
+      // The open project's own id, which it has until another is opened or the page is loaded again. Its name is
+      // no key: every project called "Notes" was offered the first one's listing to replace.
+      projectKey={`builder:${projectId}`}
       projectName={name || 'My App'}
       projectDescription={description || ''}
       buildBundle={buildBuilderBundle}

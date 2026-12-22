@@ -60,4 +60,39 @@ describe('exportSqlDump', () => {
       rebuilt.close();
     }
   });
+
+  // The rows were read into JavaScript, whose numbers are all doubles, and written from there: a
+  // number id longer than 53 bits (a Discord or X id) came back as another one, 1.0 as 1, an
+  // infinity as NULL, and a text that is not UTF-8 with "�" in it.
+  it('keeps every value it holds, and its kind', async () => {
+    const values = [
+      '9007199254740993', '9223372036854775807', '-9223372036854775808', '0', '-1',
+      '1.0', '0.1', '0.1 + 0.2', '1.0 / 3', '1e22', '5e-324', '-1.7976931348623157e308', '1e999', '-1e999', '123456789012345680.0',
+      "''", "'it''s; -- not a comment'", "'12'", "'line' || char(13, 10) || 'two'", "'a' || char(0) || 'b'", "'half ' || char(65533)", "CAST(X'636166E9' AS TEXT)", "'東京 ☕'",
+      "X'00FF'", "X''", "X'6162'", 'NULL',
+    ];
+    const kept = 'SELECT id, typeof(v), hex(v), quote(v) FROM kinds ORDER BY id';
+    const original = await open(`CREATE TABLE kinds (id INTEGER PRIMARY KEY, v);\n${values.map((v, i) => `INSERT INTO kinds VALUES (${i}, ${v});`).join('\n')}
+      CREATE TABLE totals (net INTEGER, gross INTEGER GENERATED ALWAYS AS (net * 2) STORED);
+      INSERT INTO totals (net) VALUES (2305843009213693953);`);
+    let dump: string;
+    let rows: unknown[][];
+    try {
+      rows = original.exec(kept).rows;
+      expect(rows).toHaveLength(values.length);
+      dump = original.exportSqlDump();
+    } finally {
+      original.close();
+    }
+    const rebuilt = await open(dump);
+    try {
+      expect(rebuilt.exec(kept).rows).toEqual(rows);
+      expect(rebuilt.exec('SELECT CAST(net AS TEXT), CAST(gross AS TEXT) FROM totals').rows).toEqual([['2305843009213693953', '4611686018427387906']]);
+    } finally {
+      rebuilt.close();
+    }
+    // Text stays readable in the seed file wherever it can be written as text.
+    expect(dump).toContain("'東京 ☕'");
+    expect(dump).toContain("'it''s; -- not a comment'");
+  });
 });

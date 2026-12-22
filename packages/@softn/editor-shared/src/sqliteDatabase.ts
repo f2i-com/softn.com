@@ -188,6 +188,21 @@ export function formatSqlLiteral(val: unknown): string {
 }
 
 /**
+ * SQL that answers a column's value as the SQL that writes it, made by the
+ * engine. Read out as a value it is a JavaScript number, a double: an INTEGER
+ * past 53 bits became another, 1.0 became 1 and an infinity NULL. `quote`
+ * ends a text at its first NUL, so one that holds any is written by its bytes.
+ */
+function sqlLiteralOf(col: string): string {
+  return `CASE WHEN typeof(${col}) = 'text' AND instr(${col}, char(0)) > 0 THEN ${sqlTextBytesOf(col)} ELSE quote(${col}) END`;
+}
+
+/** SQL that answers a text column's value as the SQL that writes its very bytes. */
+function sqlTextBytesOf(col: string): string {
+  return `'CAST(X''' || hex(${col}) || ''' AS TEXT)'`;
+}
+
+/**
  * Compute a fast, deterministic signature for binary SQLite bytes so UI viewers
  * can distinguish their own writes from external/AI edits.
  */
@@ -1332,14 +1347,19 @@ export class SqliteSession {
     for (const table of tables) {
       const struct = this.getTableStructure(table);
       if (struct.columns.length === 0) continue;
-      const cols = struct.columns.map((c) => quoteSqlIdent(c.name)).join(', ');
-      const data = this.exec(`SELECT ${cols} FROM ${quoteSqlIdent(table)}`);
-      if (data.rows.length === 0) continue;
-      lines.push(`-- Data for ${table} (${data.rows.length} row${data.rows.length === 1 ? '' : 's'})`);
-      for (const r of data.rows) {
-        const vals = r.map((v) => formatSqlLiteral(v)).join(', ');
+      const names = struct.columns.map((c) => quoteSqlIdent(c.name));
+      const cols = names.join(', ');
+      const read = (literal: (col: string) => string): unknown[][] =>
+        this.exec(`SELECT ${names.map(literal).join(', ')} FROM ${quoteSqlIdent(table)}`).rows;
+      const rows = read(sqlLiteralOf);
+      if (rows.length === 0) continue;
+      // Text that is not UTF-8 reached here with "�" for what it could not say: its bytes are written instead.
+      const bytes = rows.some((row) => row.some((v) => String(v).includes('\ufffd'))) ? read(sqlTextBytesOf) : null;
+      lines.push(`-- Data for ${table} (${rows.length} row${rows.length === 1 ? '' : 's'})`);
+      rows.forEach((row, at) => {
+        const vals = row.map((v, col) => (bytes && String(v).includes('\ufffd') ? bytes[at][col] : v)).join(', ');
         lines.push(`INSERT INTO ${quoteSqlIdent(table)} (${cols}) VALUES (${vals});`);
-      }
+      });
       lines.push('');
     }
     if (postDataSqls.length > 0) {
@@ -1521,6 +1541,23 @@ export function buildNewSqliteDatabase(rawName: string, bytes: Uint8Array, fileO
     walBytes: null,
     journalBytes: null,
   };
+}
+
+/**
+ * Why `db`, a new database, cannot be added to a project, or null: the project has one of its
+ * name or at its path, whose bytes and entry in the manifest would be written over. The manifest
+ * is asked as well as the files, since an entry's file need not be named after it.
+ */
+export function takenSqliteDatabaseReason(db: ProjectSqliteDatabase, index: SqliteFileIndex): string | null {
+  const name = db.name.toLowerCase();
+  const file = normalizeSqlitePath(db.file).toLowerCase();
+  const found = detectSqliteDatabases(index).find((other) => other.name.toLowerCase() === name || other.file.toLowerCase() === file);
+  const declared = Array.isArray(index.manifest?.databases) ? (index.manifest.databases as Array<Partial<DatabaseConfig> | null>) : [];
+  const entry = declared.find((one) => String(one?.name ?? '').toLowerCase() === name || normalizeSqlitePath(String(one?.file ?? '')).toLowerCase() === file);
+  const taken = found ?? (entry ? { name: entry.name ?? file, file: entry.file ?? file } : null);
+  if (taken) return `This project already has a database named "${taken.name}" (${taken.file}). Choose another name.`;
+  const path = [...index.textFiles.keys(), ...index.binaryFiles.keys()].find((one) => normalizeSqlitePath(one).toLowerCase() === file);
+  return path ? `${path} already exists. Choose another name.` : null;
 }
 
 /**

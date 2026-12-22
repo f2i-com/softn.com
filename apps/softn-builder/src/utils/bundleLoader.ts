@@ -26,7 +26,7 @@ import { bytesToBase64 } from './base64';
 import { countedId } from './ids';
 import { ensureFieldIds } from './schemaFields';
 import { readBuilderSchema } from './builderSchemaMetadata';
-import { parseBundle, startsWithByteOrderMark, type BundleManifest } from './bundleExporter';
+import { heldFromBytes, isUtf8, parseBundle, type BundleManifest } from './bundleExporter';
 import { parseSource } from './sourceParser';
 import { describeMigrations, migrateElements } from './propMigrations';
 import { validateBundle as validateBundleIntegrity, resolveEntry, FILE_GROUPS, type FileGroup } from './bundleValidator';
@@ -169,6 +169,21 @@ export function loadBundleContents({ manifest, manifestBytes, files, dropped, sy
   const consumed = new Set<string>();
 
   const decoder = new TextDecoder();
+  /**
+   * Whether a file of a web container that need not be opened here stays with the entries the
+   * Builder does not model, because it is not UTF-8: opened, it was written back with "�" for
+   * every letter it could not read.
+   */
+  const leftAsItCame = (path: string, bytes: Uint8Array): boolean => {
+    if (isUtf8(bytes)) return false;
+    const said = `${path} is not UTF-8 text, so it is kept as it came and cannot be edited here. Save it as UTF-8 to edit it.`;
+    if (!warnings.includes(said)) warnings.push(said);
+    return true;
+  };
+  /** Any other such file is opened, and keeps its bytes until it is edited (heldFromBytes). */
+  const sayHeld = (path: string, bytes: Uint8Array): void => {
+    if (!isUtf8(bytes)) warnings.push(`${path} is not UTF-8 text, and "�" stands here for each letter that could not be read. The export has the file as it came, unless you edit it.`);
+  };
 
   const rawFrontendRoot = rawManifest.frontendRoot;
   const frontendRoot =
@@ -207,6 +222,7 @@ export function loadBundleContents({ manifest, manifestBytes, files, dropped, sy
   // a valid bundle everywhere else and opens here too (listed on export).
   const loadUi = (found: NonNullable<ReturnType<typeof resolveEntry>>): void => {
     const source = decoder.decode(found.bytes);
+    sayHeld(found.path, found.bytes);
     const fileId = generateFileId();
     if (found.path === mainEntry.path) mainFileId = fileId;
 
@@ -230,7 +246,7 @@ export function loadBundleContents({ manifest, manifestBytes, files, dropped, sy
         rootId,
         imports: [],
         originalSource: source,
-        ...(startsWithByteOrderMark(found.bytes) ? { bom: true } : {}),
+        ...heldFromBytes(found.bytes),
       });
       return;
     }
@@ -256,7 +272,7 @@ export function loadBundleContents({ manifest, manifestBytes, files, dropped, sy
       // reached again for the Files row, the canvas, Code and the first
       // edit, each the whole check over: a fifth of a second for a large page.
       sourceFidelity: parsed.fidelity,
-      ...(startsWithByteOrderMark(found.bytes) ? { bom: true } : {}),
+      ...heldFromBytes(found.bytes),
     });
 
     // Collect collections from this file
@@ -274,6 +290,7 @@ export function loadBundleContents({ manifest, manifestBytes, files, dropped, sy
       continue;
     }
     if (consumed.has(found.path)) continue;
+    if (isWebContainer && found.path !== mainEntry.path && leftAsItCame(found.path, found.bytes)) continue;
     consumed.add(found.path);
     if (found.migrated) warnings.push(`UI file "${uiPath}" was found at "${found.path}"; the export will name it there.`);
     loadUi(found);
@@ -293,7 +310,7 @@ export function loadBundleContents({ manifest, manifestBytes, files, dropped, sy
   if (isWebContainer) {
     for (const [path, bytes] of files) {
       if (consumed.has(path) || path.endsWith('/') || path.startsWith('assets/') || path.startsWith('server/')) continue;
-      if (/\.html?$/i.test(path)) {
+      if (/\.html?$/i.test(path) && !leftAsItCame(path, bytes)) {
         consumed.add(path);
         loadUi({ path, bytes, migrated: false });
       }
@@ -308,11 +325,13 @@ export function loadBundleContents({ manifest, manifestBytes, files, dropped, sy
       continue;
     }
     if (consumed.has(found.path)) continue;
+    if (isWebContainer && leftAsItCame(found.path, found.bytes)) continue;
     consumed.add(found.path);
+    sayHeld(found.path, found.bytes);
     if (found.migrated) warnings.push(`Logic file "${logicPath}" was found at "${found.path}"; the export will name it there.`);
 
     const fileId = generateFileId();
-    logicFiles.set(fileId, { id: fileId, path: found.path, content: decoder.decode(found.bytes), ...(startsWithByteOrderMark(found.bytes) ? { bom: true } : {}) });
+    logicFiles.set(fileId, { id: fileId, path: found.path, content: decoder.decode(found.bytes), ...heldFromBytes(found.bytes) });
   }
 
   // A logic file a UI file links with `<logic src>` is the app's logic
@@ -335,14 +354,16 @@ export function loadBundleContents({ manifest, manifestBytes, files, dropped, sy
       }
       const bytes = files.get(path);
       if (!bytes || consumed.has(path) || otherGroups.has(path)) continue;
+      if (isWebContainer && leftAsItCame(path, bytes)) continue;
       consumed.add(path);
+      sayHeld(path, bytes);
       // The v2 runtime follows module references without a files index.
       // Keep such manifests index-free, as composeManifest does on export.
       if (!isWebContainer || 'files' in rawManifest) {
         warnings.push(`Logic file "${path}" is linked by ${uiFile.path} but not listed in manifest.json; the export will list it.`);
       }
       const fileId = generateFileId();
-      logicFiles.set(fileId, { id: fileId, path, content: decoder.decode(bytes), ...(startsWithByteOrderMark(bytes) ? { bom: true } : {}) });
+      logicFiles.set(fileId, { id: fileId, path, content: decoder.decode(bytes), ...heldFromBytes(bytes) });
     }
   }
 
@@ -375,13 +396,14 @@ export function loadBundleContents({ manifest, manifestBytes, files, dropped, sy
         /\.(?:m?js|cjs|tsx?|mts|jsx|vue|py|php|phtml|sql|rs|toml|ini|ya?ml|css|json|md|txt)$/i.test(path) ||
         /(?:^|\/)\.htaccess$/i.test(path)
       ) {
+        if (leftAsItCame(path, bytes)) continue;
         consumed.add(path);
         const fileId = generateFileId();
         logicFiles.set(fileId, {
           id: fileId,
           path,
           content: decoder.decode(bytes),
-          ...(startsWithByteOrderMark(bytes) ? { bom: true } : {}),
+          ...heldFromBytes(bytes),
         });
       }
     }

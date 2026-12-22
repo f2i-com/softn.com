@@ -12,6 +12,7 @@ import {
   createEmptySqliteBytes,
   detectSqliteDatabases,
   normalizeSqlitePath,
+  takenSqliteDatabaseReason,
   upsertSqliteManifest,
   type ProjectSqliteDatabase,
   type SqliteFileIndex,
@@ -171,6 +172,8 @@ export function persistStudioSqliteBytes(
 
 /**
  * Create a brand-new empty SQLite `.db` in Studio's VFS and register it in `manifest.json`.
+ * Refused where the project has a database of that name or at that path, which it would be
+ * written over.
  */
 export async function createStudioSqliteDatabase(
   rawName: string,
@@ -187,6 +190,8 @@ export async function createStudioSqliteDatabase(
   if (began) throw new Error(began);
   const db = buildNewSqliteDatabase(rawName, bytes, options.fileOverride);
   const vfs = useVFSStore.getState();
+  const taken = takenSqliteDatabaseReason(db, buildStudioSqliteIndex(vfs.files));
+  if (taken) throw new Error(taken);
   const { records } = buildSqlitePersistRecords(vfs.files, db, bytes);
   vfs.applyTransaction(records, 'user', undefined, `Created SQLite database ${db.file}`);
   return db;

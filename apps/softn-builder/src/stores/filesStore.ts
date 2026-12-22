@@ -346,7 +346,11 @@ function nameReason(name: string, path: string): string | null {
     : `"${name}" cannot name a file in a bundle. Choose another name.`;
 }
 
-/** Why nothing new can be put at `path`: a file or folder is already there. */
+/**
+ * Why nothing new can be put at `path`: a file or folder is already there, in the tree or among
+ * the files the project keeps beside it (`source.extraEntries`), which the export would leave out
+ * for the tree's.
+ */
 function pathTakenReason(
   nodes: Map<string, ProjectFileNode>,
   path: string,
@@ -357,6 +361,7 @@ function pathTakenReason(
       return `${path} already exists. Choose another name.`;
     }
   }
+  if (useProjectStore.getState().source.extraEntries.has(path)) return `${path} already exists. Choose another name.`;
   return null;
 }
 

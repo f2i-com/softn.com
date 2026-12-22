@@ -14,6 +14,7 @@ import { toast } from '../../stores/notificationStore';
 import { askConfirm } from '../../utils/confirm';
 import {
   createProjectSqliteDatabase,
+  currentAssetFiles,
   detectProjectSqliteDatabases,
   persistSqliteBytesToProject,
   readProjectSqliteTextFile,
@@ -29,10 +30,11 @@ export function SqliteDatabaseAdmin({ modeSwitch }: SqliteDatabaseAdminProps) {
   const projectId = useProjectStore((state) => state.projectId);
   const logicFiles = useFilesStore((state) => state.logicFiles);
   const assetFiles = useFilesStore((state) => state.assetFiles);
+  const nodes = useFilesStore((state) => state.nodes);
 
   const databases = useMemo(
-    () => detectProjectSqliteDatabases(source, logicFiles, assetFiles),
-    [source, logicFiles, assetFiles]
+    () => detectProjectSqliteDatabases(source, logicFiles, currentAssetFiles({ assetFiles, nodes })),
+    [source, logicFiles, assetFiles, nodes]
   );
 
   const host = useMemo<SqliteDatabaseAdminHost>(

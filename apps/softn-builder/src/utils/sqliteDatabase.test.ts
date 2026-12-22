@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import type { LoadedXdbBindings } from '@softn/container';
 import { useProjectStore } from '../stores/projectStore';
 import { useFilesStore } from '../stores/filesStore';
@@ -10,14 +11,19 @@ import { useSchemaStore } from '../stores/schemaStore';
 import {
   clearBuilderWorkspace,
   clearStoredSession,
+  commitProjectSnapshot,
+  prepareProjectSnapshot,
   QUARANTINE_STORAGE_KEY,
   SESSION_STORAGE_KEY,
   startupAction,
 } from './openProject';
 import { SESSION_ASSETS_KEY } from './storedAssets';
+import { buildProjectBundle } from './buildProjectBundle';
+import { loadBundle } from './bundleLoader';
 import {
   SqliteSession,
   createProjectSqliteDatabase,
+  currentAssetFiles,
   detectProjectSqliteDatabases,
   persistSqliteBytesToProject,
   splitSqlStatements,
@@ -230,5 +236,85 @@ describe('XDB SQLite database detection, schema editing, CRUD & bundle persisten
     expect(db.file).toBe('inventory.db');
     expect(useProjectStore.getState().source.extraEntries.has('inventory.db')).toBe(true);
     expect(useProjectStore.getState().isDirty).toBe(true);
+  });
+});
+
+describe('a new database beside the ones a project has', () => {
+  const declared = (databases: unknown[]) => ({ name: 'Shop', version: '1.0.0', main: 'ui/main.ui', databases });
+  const bytes = (n: number) => new Uint8Array([83, 81, 76, n]);
+  const give = (manifest: Record<string, unknown> | null, extraEntries: Map<string, Uint8Array>) =>
+    useProjectStore.getState().setSource({ ...useProjectStore.getState().source, manifest, extraEntries });
+
+  // "+ New DB" wrote an empty file at <name>.db, whatever was there, and took the manifest's entry of that name.
+  it.each([
+    ['its file', declared([{ name: 'app', file: 'app.db' }]), 'app.db', 'App', 'app'],
+    ['a file nothing declares', null, 'app.db', 'app', 'app'],
+    ['a file that is not named after it', declared([{ name: 'app', file: 'data/app.db' }]), 'data/app.db', 'app', 'app'],
+    ['a file found in another folder than the one declared', declared([{ name: 'main', file: 'shop.db' }]), 'data/shop.db', 'shop', 'main'],
+    ['no file yet', declared([{ name: 'app', file: 'data/app.db' }]), null, 'app', 'app'],
+  ])('is refused where one has %s', async (_what, manifest, file, name, holder) => {
+    give(manifest, new Map(file ? [[file, bytes(1)]] : []));
+    const { source } = useProjectStore.getState();
+    await expect(createProjectSqliteDatabase(name, { bindings: xdbBindings })).rejects.toThrow(
+      new RegExp(`already has a database named "${holder}" \\(.*\\.db\\)`)
+    );
+    expect(useProjectStore.getState().source).toBe(source);
+  });
+
+  it('is refused for one kept among the assets', async () => {
+    useFilesStore.getState().addAssetFile('assets', 'shop.db', 'application/octet-stream', bytes(1));
+    useFilesStore.getState().addAssetFile('', 'app.db', 'application/octet-stream', bytes(1));
+    await expect(createProjectSqliteDatabase('app', { bindings: xdbBindings })).rejects.toThrow(/"app" \(app\.db\)/);
+    expect((await createProjectSqliteDatabase('orders', { bindings: xdbBindings })).file).toBe('orders.db');
+  });
+
+  it('is not made in a project opened while the engine loaded', async () => {
+    const creating = createProjectSqliteDatabase('orders', { bindings: xdbBindings });
+    useProjectStore.getState().newWorkspace();
+    await expect(creating).rejects.toThrow(/Another project was opened/);
+    expect(useProjectStore.getState().source.extraEntries.size).toBe(0);
+  });
+});
+
+describe('a database kept among the project\'s assets', () => {
+  const HELD = 'SQLite as it was opened';
+  const db = () => {
+    const found = detectProjectSqliteDatabases(useProjectStore.getState().source, new Map(), currentAssetFiles(useFilesStore.getState()));
+    expect(found).toHaveLength(1);
+    return found[0];
+  };
+
+  beforeEach(async () => {
+    const loaded = await loadBundle(zipSync({
+      'manifest.json': strToU8(JSON.stringify({ name: 'Shop', version: '1.0.0', main: 'ui/main.ui', files: { ui: ['ui/main.ui'], logic: [], xdb: [], assets: ['data/shop.db', 'data/shop.db-wal'] } }), true),
+      'ui/main.ui': strToU8('<App><Text>Hello</Text></App>', true),
+      'data/shop.db': strToU8(HELD, true),
+      'data/shop.db-wal': strToU8('pages of the old one', true),
+    }));
+    commitProjectSnapshot(prepareProjectSnapshot(loaded));
+    expect(new TextDecoder().decode(db().initialBytes!)).toBe(HELD);
+  });
+
+  // The Builder wrote the change beside the asset, at the same path, where the export leaves it for the asset.
+  it('is written back where it is, and exported', async () => {
+    persistSqliteBytesToProject(db(), strToU8('edited', true));
+    expect(new TextDecoder().decode(db().initialBytes!)).toBe('edited');
+    expect(useProjectStore.getState().isDirty).toBe(true);
+    const out = unzipSync(await buildProjectBundle());
+    expect(strFromU8(out['data/shop.db'])).toBe('edited');
+    expect(JSON.parse(strFromU8(out['manifest.json'])).databases).toEqual([expect.objectContaining({ name: 'shop', file: 'data/shop.db' })]);
+    // The log of the bytes that were replaced would be played over the new ones.
+    expect(Object.keys(out)).not.toContain('data/shop.db-wal');
+  });
+
+  it('is written back at the path a rename gave it', async () => {
+    const files = useFilesStore.getState();
+    files.renameFile(files.getNodeByPath('data/shop.db')!.id, 'till.db');
+    expect(db().file).toBe('data/till.db');
+    persistSqliteBytesToProject(db(), strToU8('edited', true));
+    const out = unzipSync(await buildProjectBundle());
+    expect(strFromU8(out['data/till.db'])).toBe('edited');
+    expect(out['data/shop.db']).toBeUndefined();
+    expect(JSON.parse(strFromU8(out['manifest.json'])).databases).toEqual([expect.objectContaining({ name: 'till', file: 'data/till.db' })]);
   });
 });

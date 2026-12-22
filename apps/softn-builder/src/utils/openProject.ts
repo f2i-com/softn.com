@@ -1069,19 +1069,36 @@ export function setAsideBeforeWriting(storage: { getItem?: (key: string) => stri
 }
 
 /**
+ * Remove the stored copy of the project New has replaced, so that it is not
+ * brought back on the next visit. Not what is kept of other work: a session
+ * under Export → Recovery stays until it is discarded there, and one the page
+ * was opened over (`pendingSetAside`) stays where it is, for this project's
+ * first change to set aside.
+ */
+export function forgetReplacedSession(): void {
+  if (pendingSetAside !== null) return;
+  removeLocalStorage(SESSION_STORAGE_KEY);
+  removeLocalStorage(SESSION_ASSETS_KEY);
+  removeLocalStorage(SESSION_ASSETS_HEAD_KEY);
+  removeLocalStorage('softn.builder.session.owner.v1');
+}
+
+/** Whether this browser keeps work for recovery that is not in the open project: what Clear takes with it. */
+export function keepsEarlierWork(): boolean {
+  return recoveryKeepsOne() || (pendingSetAside !== null && readLocalStorage(SESSION_STORAGE_KEY) !== null);
+}
+
+/**
  * Remove the stored builder session, its stored assets, owner marker, and
- * quarantined recovery records so clearing or replacing a project will not
- * bring old work back on the next visit.
+ * quarantined recovery records so clearing the workspace will not bring old
+ * work back on the next visit.
  */
 export function clearStoredSession(): void {
   pendingSetAside = null;
   judged = null;
-  removeLocalStorage(SESSION_STORAGE_KEY);
-  removeLocalStorage(SESSION_ASSETS_KEY);
-  removeLocalStorage(SESSION_ASSETS_HEAD_KEY);
+  forgetReplacedSession();
   removeLocalStorage(QUARANTINE_STORAGE_KEY);
   removeLocalStorage(QUARANTINE_ASSETS_KEY);
-  removeLocalStorage('softn.builder.session.owner.v1');
 }
 
 /**

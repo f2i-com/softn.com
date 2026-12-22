@@ -235,6 +235,33 @@ INSERT INTO notes (title, done) VALUES ('Seed note', 0);
     expect(useVFSStore.getState().files.has('app.db')).toBe(false);
   });
 
+  // "+ New DB" with the name of a database the project has wrote an empty one over its file, or gave
+  // its entry in the manifest a file of its own, and the app opened that one from then on.
+  it.each([
+    ['app', 'app.db'],
+    ['App', 'data/app.db'],
+    ['app', 'db/app.sqlite'],
+  ])('refuses a new database named %s beside app in %s', async (name, file) => {
+    const manifest = JSON.stringify({ name: 'Shop', version: '1.0.0', engine: 2, main: 'index.html', databases: [{ name: 'app', file }] }, null, 2);
+    const held = new TextEncoder().encode('two years of orders');
+    useVFSStore.getState().openFiles([{ path: 'manifest.json', content: manifest }, { path: file, content: held }]);
+    const before = new Map(useVFSStore.getState().files);
+    await expect(createStudioSqliteDatabase(name, { bindings: xdbBindings })).rejects.toThrow(`This project already has a database named "app" (${file}). Choose another name.`);
+    expect(useVFSStore.getState().files).toEqual(before);
+    expect((await createStudioSqliteDatabase('orders', { bindings: xdbBindings })).file).toBe('orders.db');
+    expect(JSON.parse(String(useVFSStore.getState().files.get('manifest.json')?.content)).databases).toHaveLength(2);
+  });
+
+  it('does not let the agent take a database\'s entry for a new file of the same name', async () => {
+    const manifest = JSON.stringify({ name: 'Shop', version: '1.0.0', engine: 2, main: 'index.html', databases: [{ name: 'app', file: 'app.db' }] }, null, 2);
+    useVFSStore.getState().openFiles([{ path: 'manifest.json', content: manifest }]);
+    const before = new Map(useVFSStore.getState().files);
+    const res = await executeTool({ id: 'x', name: 'sqlite_execute', input: { database: 'app.sqlite', sql: 'CREATE TABLE notes (id INTEGER PRIMARY KEY)' } }, makeCtx());
+    expect(res.isError).toBe(true);
+    expect(res.content).toContain('already has a database named "app" (app.db)');
+    expect(useVFSStore.getState().files).toEqual(before);
+  });
+
   it('scaffolds both .ui + custom PHP/SQLite backend AND Web Container + FormLogic tables', () => {
     const uiPhpBrief: ProjectBrief = {
       appName: 'Classic PHP Notes',

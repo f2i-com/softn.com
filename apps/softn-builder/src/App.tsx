@@ -27,8 +27,9 @@ import { openBundleFile, loadBundle, OpenDesigner } from './utils/bundleLoader';
 import { AuthoringWorkspace, type EditorLaunch } from '@softn/editor-shared/AuthoringWorkspace';
 import {
   clearBuilderWorkspace,
-  clearStoredSession,
   commitProjectSnapshot,
+  forgetReplacedSession,
+  keepsEarlierWork,
   openRemoteBundle,
   prepareProjectSnapshot,
   prepareSessionSnapshot,
@@ -317,7 +318,7 @@ function App() {
     fileHandleRef.current = null;
     forgetDesktopFile();
     remoteOpenRef.current?.abort();
-    clearStoredSession();
+    forgetReplacedSession();
     setView(starterFiles ? 'preview' : 'design');
     setShowNewProjectDialog(false);
     toast.success(`Created ${config.name}`);
@@ -331,7 +332,7 @@ function App() {
     remoteOpenRef.current?.abort();
     fileHandleRef.current = null;
     forgetDesktopFile();
-    clearStoredSession();
+    forgetReplacedSession();
     markUnsaved();
     setView('design');
     setShowNewProjectDialog(false);
@@ -351,7 +352,19 @@ function App() {
     });
   };
 
-  const handleClear = useCallback(() => {
+  const handleClear = useCallback(async () => {
+    const { isDirty, workspaceGeneration } = useProjectStore.getState();
+    const lost = [
+      ...(isDirty ? ['unsaved changes'] : []),
+      ...(keepsEarlierWork() ? ['the earlier work kept in this browser for recovery'] : []),
+    ].join(' and ');
+    if (lost) {
+      if (!(await askConfirm(`Clear the workspace? ${lost[0].toUpperCase()}${lost.slice(1)} will be lost.`, {
+        title: 'Unsaved changes', confirmLabel: 'Discard and clear', danger: true,
+      }))) return;
+      // The answer is for the project it was asked about.
+      if (useProjectStore.getState().workspaceGeneration !== workspaceGeneration) return;
+    }
     remoteOpenRef.current?.abort();
     fileHandleRef.current = null;
     forgetDesktopFile();

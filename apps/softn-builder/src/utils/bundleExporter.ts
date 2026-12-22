@@ -36,6 +36,7 @@ import type {
 import { generateSource } from './sourceGenerator';
 import { logicSrcOf } from './logicFiles';
 import { isThemeMode } from './themeMode';
+import { base64ToBytes, bytesToBase64 } from './base64';
 import { debug } from './debug';
 import { buildPermissionJson, type PermissionDeclaration } from './permissions';
 import { envelopeFor, serializeXdb, type XdbRecordEnvelope } from './xdbFormat';
@@ -105,8 +106,30 @@ export function startsWithByteOrderMark(bytes: Uint8Array): boolean {
   return BYTE_ORDER_MARK.every((byte, at) => bytes[at] === byte);
 }
 
-/** `text` as the bytes of a file, with the byte-order mark the file had. */
-function fileBytes(text: string, bom: boolean | undefined): Uint8Array {
+/** Whether `bytes` are UTF-8 text. Read as if they were, each letter that is not one becomes "�", and is written so. */
+export function isUtf8(bytes: Uint8Array): boolean {
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What a file keeps of its bytes that its text does not say: a byte-order mark, and bytes that are no UTF-8. */
+export function heldFromBytes(bytes: Uint8Array): Pick<LogicFileState, 'bom' | 'notUtf8'> {
+  return {
+    ...(startsWithByteOrderMark(bytes) ? { bom: true } : {}),
+    ...(isUtf8(bytes) ? {} : { notUtf8: bytesToBase64(bytes) }),
+  };
+}
+
+/** `text` as the bytes of a file, with the byte-order mark the file had: or the bytes it was read from, when they were not UTF-8 and it is still what they read as. */
+function fileBytes(text: string, { bom, notUtf8 }: Pick<LogicFileState, 'bom' | 'notUtf8'>): Uint8Array {
+  if (notUtf8 !== undefined) {
+    const read = base64ToBytes(notUtf8);
+    if (new TextDecoder().decode(read) === text) return read;
+  }
   const body = strToU8(text);
   if (!bom) return body;
   const bytes = new Uint8Array(BYTE_ORDER_MARK.length + body.length);
@@ -564,7 +587,7 @@ export async function exportMultiFileBundle(options: MultiBundleOptions): Promis
       });
     }
 
-    files[path] = fileBytes(source, uiFile.bom);
+    files[path] = fileBytes(source, uiFile);
     debug('[exportMultiFileBundle] Added UI file:', path, 'length:', source.length);
   }
 
@@ -580,7 +603,7 @@ export async function exportMultiFileBundle(options: MultiBundleOptions): Promis
   const isWebExport = options.projectFormat === 'web' || options.source?.manifest?.engine === 2 || options.source?.manifest?.container === true;
   for (const [, logicFile] of options.logicFiles) {
     const path = stripSlash(logicFile.path);
-    files[path] = fileBytes(logicFile.content, logicFile.bom);
+    files[path] = fileBytes(logicFile.content, logicFile);
     if (isWebExport && !/\.(?:m?js|cjs|tsx?|mts|jsx|vue|py|logic)$/i.test(path)) {
       textAssetPaths.push(path);
     } else {
