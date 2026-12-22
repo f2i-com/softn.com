@@ -16,6 +16,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -225,6 +226,11 @@ export function makeRoot({ config = {}, demos = false, prefix = 'softn-api-' } =
   return { root, tmp };
 }
 
+/** Each line a process writes, once it is whole: on Linux one line can arrive in two pieces. */
+export function eachLine(stream, heard) {
+  createInterface({ input: stream, crlfDelay: Infinity }).on('line', heard);
+}
+
 /**
  * Start a server on a fresh root. `config` is merged into data/config.json
  * (seeding is off unless asked: these suites publish what they test with).
@@ -253,11 +259,9 @@ export async function startServer({ config = {}, ini = {}, env = {}, demos = fal
     }
     server = spawn('php', args, { stdio: ['ignore', 'ignore', 'pipe'], env: { ...sandbox, ...env } });
     let bindFailure = '';
-    server.stderr.on('data', (d) => {
-      for (const line of String(d).split('\n')) {
-        if (/PHP (Warning|Fatal|Parse|Notice)|softn-api:/.test(line)) log.push(line);
-        if (/Failed to listen|Address already in use/i.test(line)) bindFailure = line.trim();
-      }
+    eachLine(server.stderr, (line) => {
+      if (/PHP (Warning|Fatal|Parse|Notice)|softn-api:/.test(line)) log.push(line);
+      if (/Failed to listen|Address already in use/i.test(line)) bindFailure = line.trim();
     });
     const probeAbort = new AbortController();
     const exited = new Promise((resolve) => server.once('exit', (code) => {
