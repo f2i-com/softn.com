@@ -28,8 +28,11 @@ export interface UiBackendBridgeOptions {
   manifest: Record<string, unknown> | null | undefined;
   textFiles?: Record<string, string>;
   binaryFiles?: Record<string, Uint8Array>;
-  /** Optional raw `.softn` ZIP archive bytes (populates text & binary files lazily when the backend starts). */
-  bundleBytes?: Uint8Array;
+  /**
+   * Optional raw `.softn` ZIP archive bytes (populates text & binary files lazily when the backend starts).
+   * A function is asked for them then: for an app changed since it was opened, whose bundle has to be written first.
+   */
+  bundleBytes?: Uint8Array | (() => Promise<Uint8Array>);
   /** Persist SQLite state in IndexedDB across reloads (true in SoftN Web, false in editor previews). */
   persistStorage?: boolean;
   /** Optional explicit container storage prefix (aligned with host origin storage cleanup). */
@@ -167,8 +170,9 @@ export function createUiBackendBridge(options: UiBackendBridgeOptions): UiBacken
       const cleanId = encodeURIComponent(options.appId || 'ui_app');
       const textFiles: Record<string, string> = Object.create(null);
       const binaryFiles: Record<string, Uint8Array> = Object.create(null);
-      if (options.bundleBytes && options.bundleBytes.byteLength > 0) {
-        const archive = await container.ContainerArchive.open(options.bundleBytes);
+      const bundleBytes = typeof options.bundleBytes === 'function' ? await options.bundleBytes() : options.bundleBytes;
+      if (bundleBytes && bundleBytes.byteLength > 0) {
+        const archive = await container.ContainerArchive.open(bundleBytes);
         try {
           const exported = archive.exportBackendVfs();
           for (const [k, v] of Object.entries(exported.textFiles)) {

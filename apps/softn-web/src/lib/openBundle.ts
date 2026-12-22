@@ -29,6 +29,7 @@ import { warmFirstScreen, type FirstScreenWarmup } from '@softn/runtime-shell/zi
 import {
   WEB_CONTAINER_SOURCE_SENTINEL,
   detectWebContainer,
+  inferMainEntry,
   unwrapContainerZipEntries,
 } from '@softn/runtime-shell/containerBundle';
 import { resolveServerConfig } from '@softn/runtime-shell/net';
@@ -399,24 +400,8 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
             binaryFiles.has(`${rawFeRoot}/${p.replace(/^\/+/, '')}`)));
       let manifestFiles: ReadonlyMap<string, string> = textFiles;
       if (rawObj && (typeof rawObj.main !== 'string' || !rawObj.main.trim())) {
-        const backendEntry =
-          rawObj.backend &&
-          typeof rawObj.backend === 'object' &&
-          typeof (rawObj.backend as { entry?: unknown }).entry === 'string'
-            ? String((rawObj.backend as { entry: string }).entry).trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
-            : '';
-        const appRtEntry =
-          rawObj.applicationRuntime &&
-          typeof rawObj.applicationRuntime === 'object' &&
-          typeof (rawObj.applicationRuntime as { entry?: unknown }).entry === 'string'
-            ? String((rawObj.applicationRuntime as { entry: string }).entry).trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
-            : '';
-        const fallbackMain =
-          (appRtEntry && hasEntry(appRtEntry) && appRtEntry) ||
-          (rawFeRoot && hasEntry(`${rawFeRoot}/index.html`) && `${rawFeRoot}/index.html`) ||
-          (hasEntry('index.html') && 'index.html') ||
-          (backendEntry && hasEntry(backendEntry) && backendEntry) ||
-          '';
+        // The entry detectWebContainer judged it by above.
+        const fallbackMain = inferMainEntry(rawObj, hasEntry);
         if (fallbackMain) {
           const patched = new Map(textFiles);
           patched.set('manifest.json', JSON.stringify({ ...rawObj, main: fallbackMain }));

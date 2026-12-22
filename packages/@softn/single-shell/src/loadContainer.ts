@@ -11,7 +11,7 @@ import {
   type BundleManifest,
 } from '@softn/runtime-shell/bundleFiles';
 import type { FirstScreenWarmup } from '@softn/runtime-shell/zipWarmup';
-import { unwrapContainerZipEntries } from '@softn/runtime-shell/containerBundle';
+import { inferMainEntry, unwrapContainerZipEntries } from '@softn/runtime-shell/containerBundle';
 import { readBoundedBody } from '@softn/runtime-shell/net';
 import { readManifest } from '@softn/core/web-host';
 import { assembleContainerApplication, mark } from './assembleContainer';
@@ -113,24 +113,7 @@ export async function loadContainerApplication(
           (textFiles.has(`${feRoot}/${path.replace(/^\/+/, '')}`) ||
             binaryFiles.has(`${feRoot}/${path.replace(/^\/+/, '')}`)));
       if (rawObj && (typeof rawObj.main !== 'string' || !rawObj.main.trim())) {
-        const backendEntry =
-          rawObj.backend &&
-          typeof rawObj.backend === 'object' &&
-          typeof (rawObj.backend as { entry?: unknown }).entry === 'string'
-            ? String((rawObj.backend as { entry: string }).entry).trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
-            : '';
-        const appRtEntry =
-          rawObj.applicationRuntime &&
-          typeof rawObj.applicationRuntime === 'object' &&
-          typeof (rawObj.applicationRuntime as { entry?: unknown }).entry === 'string'
-            ? String((rawObj.applicationRuntime as { entry: string }).entry).trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
-            : '';
-        const fallbackMain =
-          (appRtEntry && hasPath(appRtEntry) && appRtEntry) ||
-          (feRoot && hasPath(`${feRoot}/index.html`) && `${feRoot}/index.html`) ||
-          (hasPath('index.html') && 'index.html') ||
-          (backendEntry && hasPath(backendEntry) && backendEntry) ||
-          '';
+        const fallbackMain = inferMainEntry(rawObj, hasPath);
         if (fallbackMain) {
           const patched = new Map(textFiles);
           patched.set('manifest.json', JSON.stringify({ ...rawObj, main: fallbackMain }));

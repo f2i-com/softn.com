@@ -88,6 +88,8 @@ interface AppRunnerProps {
   webContainer?: boolean;
   /** Raw `.softn`/`.zip` archive bytes for `WebContainerView`. */
   bundleData?: Uint8Array;
+  /** True when the app's files are not its bundle's: the person changed it in the runtime's editor (OpenTab.edited). */
+  edited?: boolean;
   /** Optional hosted ZIPP safe-sandbox backend URL for server-hosted container apps. */
   backendUrl?: string;
 }
@@ -178,7 +180,7 @@ class RunnerErrorBoundary extends Component<
   }
 }
 
-export function AppRunner({ tabId, source, appName, appId, active, initialPage, permissions, importResolver, assetResolver, logicBasePath, preIncludedLogicPaths, python, textFiles, parseProblem, executionPreference, themeMode, permissionConfig, consent, onPageChange, onReady, onCancelOpen, serverUrl, serverToken, serverCollections, storageEndpoint, live, onUpdate, editMarks, onShownPage, webContainer, bundleData, backendUrl, agentOffer, bundleVersion }: AppRunnerProps): React.ReactElement {
+export function AppRunner({ tabId, source, appName, appId, active, initialPage, permissions, importResolver, assetResolver, logicBasePath, preIncludedLogicPaths, python, textFiles, parseProblem, executionPreference, themeMode, permissionConfig, consent, onPageChange, onReady, onCancelOpen, serverUrl, serverToken, serverCollections, storageEndpoint, live, onUpdate, editMarks, onShownPage, webContainer, bundleData, edited, backendUrl, agentOffer, bundleVersion }: AppRunnerProps): React.ReactElement {
   const [barHeight, setBarHeight] = useState(0);
   // What the app is waiting on the permission bar for, and whether allowing
   // will start it again, as its renderer says: the bar says both before it
@@ -352,6 +354,12 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
   const consentPendingRef = useRef(false);
   consentPendingRef.current = Boolean(consent) || consentStatus.waiting.length > 0;
 
+  // Whether the app's files are still its bundle's. A change made while it is open replaces the
+  // tab's files, and `edited` follows only once it is kept, which it may not be.
+  const openedWith = useRef({ bundleData, textFiles });
+  if (openedWith.current.bundleData !== bundleData) openedWith.current = { bundleData, textFiles };
+  const changed = edited === true || openedWith.current.textFiles !== textFiles;
+
   const uiBackendBridge = useMemo(() => {
     if (webContainer || !hasEmbeddedBackend(uiManifest)) return null;
     return createUiBackendBridge({
@@ -361,11 +369,15 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
       // Avoid synchronously cloning the entire textFiles map on mount when bundleBytes is available;
       // LocalBackendTransport extracts text/binary entries lazily on the first backend request.
       textFiles: bundleData ? undefined : (textFiles ? Object.fromEntries(textFiles) : undefined),
-      bundleBytes: bundleData,
+      // The backend runs what the app is now: the bundle as the person would save it, its other files with it.
+      bundleBytes:
+        bundleData && textFiles && changed
+          ? async () => (await import('../edit/bundle')).bundleWith(bundleData, textFiles)
+          : bundleData,
       persistStorage: true,
       isConsentPending: () => consentPendingRef.current,
     });
-  }, [webContainer, uiManifest, runtimeAppId, textFiles, bundleData]);
+  }, [webContainer, uiManifest, runtimeAppId, textFiles, bundleData, changed]);
 
   useEffect(() => {
     uiBackendBridge?.activate();

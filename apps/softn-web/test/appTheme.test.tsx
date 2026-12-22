@@ -106,6 +106,17 @@ describe("a project's declared theme in the web runtime", () => {
     expect(vi.mocked(cacheApp).mock.lastCall?.[1].gameStudio).toBeUndefined();
   });
 
+  it('runs a web app whose manifest names no entry in the container, as one that names its index.html', async () => {
+    const bytes = zipSync({
+      'manifest.json': strToU8(JSON.stringify({ name: 'Unnamed entry', version: '1.0.0', engine: 2, theme: 'dark' }), true),
+      'index.html': strToU8('<!doctype html><p id="count">{count}</p>', true),
+    });
+    await open('Unnamed.softn', bytes);
+    expect(container.querySelector('.softn-shell-error')).toBeNull();
+    expect(mounted.mock.lastCall?.[0]).toMatchObject({ source: bytes, theme: 'dark' });
+    expect(vi.mocked(cacheApp).mock.lastCall?.[1].format).toBe('web');
+  });
+
   it.each([
     ['React', ['studio-render.json', 'app.js']],
     ['JavaScript', ['scene.json', 'sdk.js', 'game.js']],

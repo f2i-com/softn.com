@@ -194,6 +194,30 @@ export interface WebContainerDetection {
   inferredManifest?: BundleManifest;
 }
 
+/** An archive path as a manifest may write it: `./game/index.html`, `/index.html`, `game\index.html`. */
+function manifestEntryPath(value: unknown): string {
+  return typeof value === 'string' ? value.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '') : '';
+}
+
+/**
+ * The entry of a bundle whose manifest names none (`main`), as the directory takes it: the entry
+ * of the runtime extension it is for, the page of its `frontendRoot`, `index.html`, or the
+ * entry of its backend. Empty when it has none of them, which no host opens.
+ */
+export function inferMainEntry(manifest: Record<string, unknown>, has: (path: string) => boolean): string {
+  const entryOf = (part: unknown): string =>
+    part && typeof part === 'object' ? manifestEntryPath((part as { entry?: unknown }).entry) : '';
+  const frontendRoot =
+    typeof manifest.frontendRoot === 'string' ? manifest.frontendRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '';
+  const candidates = [
+    entryOf(manifest.applicationRuntime),
+    frontendRoot ? `${frontendRoot}/index.html` : '',
+    'index.html',
+    entryOf(manifest.backend),
+  ];
+  return candidates.find((path) => path !== '' && has(path)) ?? '';
+}
+
 /**
  * Determine whether an unpacked bundle should run on `@softn/container` (`isWebContainer: true`)
  * vs legacy `@softn/core` (`isWebContainer: false`).
@@ -302,10 +326,13 @@ export function detectWebContainer(
     return { isWebContainer: !isClassicSoftnTemplate };
   }
 
+  // A manifest that names no entry is opened at the one inferred for it, and judged by that:
+  // judged by none, one that says `"engine": 2` was opened as a SoftN page.
+  const entry = main.trim() ? main : inferMainEntry(raw, hasAny);
   const hasMain =
-    main !== '' &&
-    (hasAny(main) || (frontendRoot !== '' && hasAny(`${frontendRoot}/${main.replace(/^\/+/, '')}`)));
-  if (!main || !/\.(?:html?|php|phtml)$/i.test(main) || !hasMain) {
+    entry !== '' &&
+    (hasAny(entry) || (frontendRoot !== '' && hasAny(`${frontendRoot}/${entry.replace(/^\/+/, '')}`)));
+  if (!hasMain || !/\.(?:html?|php|phtml)$/i.test(entry)) {
     return { isWebContainer: false };
   }
 

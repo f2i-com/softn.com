@@ -147,6 +147,7 @@ const TabRunner = React.memo(function TabRunner({ tab, active, host }: { tab: Op
       storageEndpoint={tab.directorySlug ? `/api/apps/${encodeURIComponent(tab.directorySlug)}/storage` : undefined}
       webContainer={tab.webContainer}
       bundleData={tab.bundleData}
+      edited={tab.edited}
       agentOffer={tab.agentOffer}
       bundleVersion={tab.version}
       backendUrl={tab.backendUrl}
@@ -981,6 +982,16 @@ function App(): React.ReactElement {
       const toBackup = await captureAppStorageBackup(to.origin);
       await removeAppDataAsync(to.origin);
       const result = copyAppData(from.origin, to.origin);
+      if (result.ok) {
+        // A web container's databases, which are not in localStorage.
+        try {
+          await copyContainerIndexedDb(from.origin, to.origin);
+        } catch (err) {
+          result.ok = false;
+          result.error = `Its databases could not be copied (${err instanceof Error ? err.message : String(err)}).`;
+          await removeAppDataAsync(to.origin);
+        }
+      }
       if (!result.ok) {
         await restoreAppStorageBackup(toBackup);
         // Whole or not at all: the destination is as it was, and the user
@@ -996,7 +1007,6 @@ function App(): React.ReactElement {
         setActiveTabId(null);
         return;
       }
-      await copyContainerIndexedDb(from.origin, to.origin);
       debug(
         `[SoftN Web] Copied ${result.copied} of ${result.total} stored keys from "${from.name}" v${from.version} to v${to.version}${result.skipped ? ` (${result.skipped} already there)` : ''}.`
       );

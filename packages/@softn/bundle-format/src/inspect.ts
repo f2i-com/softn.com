@@ -19,6 +19,7 @@ import { isUnsafeEntryName, openBundleArchive } from './zip';
 import { inspectDeclaration, CAPABILITIES, STORAGE_POLICIES } from './capabilities';
 import { thumbnailMime } from './thumbnail';
 import { inspectAgent } from './agent';
+import { declaresContainer } from './engine';
 
 export interface BundleReportLine {
   level: 'error' | 'warn';
@@ -597,7 +598,7 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
   const name = typeof manifest.name === 'string' ? manifest.name.trim() : '';
   const version = typeof manifest.version === 'string' ? manifest.version.trim() : '';
   const description = typeof manifest.description === 'string' ? manifest.description.trim() : '';
-  const main =
+  let main =
     typeof manifest.main === 'string' && manifest.main
       ? manifest.main
       : appRuntimeCheck.runtime?.entry ?? '';
@@ -621,6 +622,14 @@ export function inspectEntries(entries: Map<string, Uint8Array> | null): BundleI
     }
   }
   const fromRoot = (path: string): string | null => (frontendRoot !== '' ? `${frontendRoot}/${path.replace(/^\/+/, '')}` : null);
+  // One of the web container that names no entry has its page, or its backend's, as the directory
+  // takes it (bundle.php): refused here, an app the directory lists could not be sent to it.
+  if (!main && manifest.applicationRuntime === undefined && declaresContainer(manifest)) {
+    const backendEntry = (manifest.backend as { entry?: unknown } | null | undefined)?.entry;
+    main =
+      [fromRoot('index.html'), 'index.html'].find((path) => path !== null && resolved.has(path)) ??
+      (typeof backendEntry === 'string' ? backendEntry : '');
+  }
   if (!main && manifest.applicationRuntime === undefined) error('The manifest names no entry file (main).');
   else if (main && !resolved.has(main) && !resolved.has(fromRoot(main) ?? '')) error(`The manifest's entry file is not in the bundle: ${main}`);
   if (!description) warn('No description in the bundle. You can add one to the listing.');

@@ -204,8 +204,6 @@ export function Launcher({
   );
 
   const groups = useMemo(() => groupByApp(apps), [apps]);
-  // What each build holds is read as it is drawn, from every stored key read
-  // once for the drawing, and asked once of each build: a card asked of an
   // Track v2 container SQLite / guest IndexedDB state asynchronously per origin so SQLite-only
   // web containers expose Export data, "has data", remove warnings, and data-adoption affordances.
   const [idbOrigins, setIdbOrigins] = useState<ReadonlySet<string>>(() => new Set());
@@ -226,6 +224,8 @@ export function Launcher({
       cancelled = true;
     };
   }, [apps]);
+  // What each build holds is read as it is drawn, from every stored key read
+  // once for the drawing, and asked once of each build: a card asked of an
   // older build up to six times, and each question walked every key.
   const keys = storedKeys();
   const used = new Map<string | undefined, boolean>();

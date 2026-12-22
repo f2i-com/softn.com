@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { ContainerArchive } from '@softn/container/backend';
 import { detectWebContainer } from '../src/containerBundle';
 import { createUiBackendBridge, hasEmbeddedBackend } from '../src/uiBackendBridge';
 
@@ -79,6 +80,29 @@ describe('frontend/backend format decoupling', () => {
       expect(external).toBeNull();
     } finally {
       bridge?.dispose();
+    }
+  });
+
+  it('asks for a bundle that has to be written when its backend starts, not before, and runs that one', async () => {
+    const manifest = {
+      name: 'UI + Backend',
+      version: '1.0.0',
+      main: 'ui/main.ui',
+      backend: { runtime: 'javascript', entry: 'backend/server.js', mode: 'api', routes: ['/api/'] },
+    };
+    // The archive is read, and what it holds is what the backend would run: it stops here, with no engine to run it.
+    const bundleBytes = vi.fn(async () => new Uint8Array([1, 2, 3]));
+    const open = vi.spyOn(ContainerArchive, 'open').mockRejectedValue(new Error('opened'));
+    const bridge = createUiBackendBridge({ appId: 'written-ui-backend', manifest, bundleBytes, isolation: 'inline' })!;
+    try {
+      expect(await bridge.netFetchHandler('https://api.example.com/data', { method: 'GET' })).toBeNull();
+      expect(bundleBytes).not.toHaveBeenCalled();
+      await expect(bridge.netFetchHandler('/api/orders', { method: 'GET' })).rejects.toThrow('opened');
+      expect(bundleBytes).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]));
+    } finally {
+      bridge.dispose();
+      open.mockRestore();
     }
   });
 });

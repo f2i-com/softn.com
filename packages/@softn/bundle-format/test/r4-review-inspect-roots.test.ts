@@ -47,6 +47,34 @@ describe('a bundle whose entry is written from its frontendRoot', () => {
   });
 });
 
+describe('a web container whose manifest names no entry', () => {
+  const inspect = (manifest: Record<string, unknown>, ...files: string[]) =>
+    inspectBundle(
+      craftZip([
+        { name: 'manifest.json', data: enc(JSON.stringify({ name: 'Site', version: '1.0.0', description: 'd', ...manifest })) },
+        ...files.map((name) => ({ name, data: enc('<!doctype html><p>hi</p>') })),
+      ]).bytes
+    );
+
+  it('has the one the directory takes for it', () => {
+    const cases: Array<[Record<string, unknown>, string[], string]> = [
+      [{ engine: 2, frontendRoot: 'public' }, ['public/index.html', 'index.html'], 'public/index.html'],
+      [{ engine: 2 }, ['index.html'], 'index.html'],
+      [{ container: true, backend: { runtime: 'php', entry: 'index.php' } }, ['index.php'], 'index.php'],
+    ];
+    for (const [manifest, files, main] of cases) {
+      const inspection = inspect(manifest, ...files);
+      expect(errors(inspection.report)).toEqual([]);
+      expect(inspection.main).toBe(main);
+    }
+  });
+
+  it('is refused with none of them, as is a SoftN bundle that names none', () => {
+    expect(errors(inspect({ engine: 2 }, 'about.html').report)).toContain('The manifest names no entry file (main).');
+    expect(errors(inspect({}, 'index.html').report)).toContain('The manifest names no entry file (main).');
+  });
+});
+
 describe('a project zipped with its ui/ folder at the top', () => {
   it('is not read as a bundle inside a folder named ui', () => {
     const manifest = { name: 'Notes', version: '1.0.0', description: 'd', main: 'main.ui' };

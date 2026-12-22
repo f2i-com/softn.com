@@ -3,7 +3,7 @@
  * files of the container's folder an app is run with.
  */
 import { describe, expect, it } from 'vitest';
-import { detectWebContainer, unwrapContainerZipEntries } from '../src/containerBundle';
+import { detectWebContainer, inferMainEntry, unwrapContainerZipEntries } from '../src/containerBundle';
 import { hostedContainerFiles } from '../src/containerHost';
 import type { BundleBinaryStore } from '../src/bundleProcessor';
 
@@ -140,6 +140,30 @@ describe('which engine runs a bundle', () => {
     for (const fields of [{}, { engine: '2' }, { engine: [2] }, { engine: 1 }, { container: 1 }]) {
       expect(detectWebContainer(manifest(fields)).isWebContainer, JSON.stringify(fields)).toBe(false);
     }
+  });
+
+  // The directory publishes one, and the open filled the entry in; which engine it runs on was
+  // judged before that, with no entry, and a web container was drawn as a SoftN page.
+  it('a manifest that says so and names no entry is one, by the page it is opened at', () => {
+    const files = (fields: Record<string, unknown>, ...pages: string[]) =>
+      new Map([['manifest.json', JSON.stringify({ name: 'App', version: '1.0.0', ...fields })], ...pages.map((page) => [page, PAGE] as [string, string])]);
+    expect(detectWebContainer(files({ engine: 2 }, 'index.html')).isWebContainer).toBe(true);
+    expect(detectWebContainer(files({ engine: 2, main: ' ' }, 'index.html')).isWebContainer).toBe(true);
+    expect(detectWebContainer(files({ engine: 2, frontendRoot: '/dist/' }, 'dist/index.html')).isWebContainer).toBe(true);
+    // One that does not say so is a SoftN page, as it is with its entry named.
+    expect(detectWebContainer(files({}, 'index.html')).isWebContainer).toBe(false);
+    // Nothing to open: refused by the manifest's reader, whichever engine it says.
+    expect(detectWebContainer(files({ engine: 2 }, 'pages/about.html')).isWebContainer).toBe(false);
+    expect(inferMainEntry({ engine: 2 }, () => false)).toBe('');
+  });
+
+  it('the entry a manifest leaves out is its runtime\'s, its page, or its backend\'s', () => {
+    const all = { frontendRoot: 'web', applicationRuntime: { entry: './game.swf' }, backend: { entry: '/server/index.php' } };
+    const having = (...names: string[]) => inferMainEntry(all, (path) => names.includes(path));
+    expect(having('game.swf', 'web/index.html', 'index.html', 'server/index.php')).toBe('game.swf');
+    expect(having('web/index.html', 'index.html', 'server/index.php')).toBe('web/index.html');
+    expect(having('index.html', 'server/index.php')).toBe('index.html');
+    expect(having('server/index.php')).toBe('server/index.php');
   });
 
   it('an archive with no manifest is a web container when it has a page', () => {
