@@ -56,14 +56,14 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px solid var(--line)',
     borderBottomWidth: 2,
     borderRadius: 5,
-    fontSize: 11.5,
+    fontSize: 12,
     fontFamily: 'var(--mono)',
     color: 'var(--paper)',
     minWidth: 22,
     textAlign: 'center' as const,
   },
   plus: {
-    fontSize: 11,
+    fontSize: 12,
     color: 'var(--dimmer)',
   },
 };
@@ -88,8 +88,8 @@ const shortcuts: { title: string; entries: ShortcutEntry[] }[] = [
     entries: [
       { action: 'New app', keys: [[MOD, 'N']] },
       { action: 'Open a .softn file', keys: [[MOD, 'O']] },
-      { action: 'Save', keys: [[MOD, 'S']] },
-      { action: 'Export, run or publish', keys: [[MOD, 'Shift', 'E']] },
+      { action: 'Save to a file', keys: [[MOD, 'S']] },
+      { action: 'Download .softn', keys: [[MOD, 'Shift', 'E']] },
       { action: 'These shortcuts', keys: [['?']] },
     ],
   },

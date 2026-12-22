@@ -342,8 +342,8 @@ function nameReason(name: string, path: string): string | null {
   if (/[/\\]/.test(name)) return `A name cannot have "/" or "\\" in it: "${name}". Make a folder for it instead.`;
   if (!isUnsafeEntryName(path)) return null;
   return name.includes('..')
-    ? `"${name}" has two dots in a row, which SoftN takes for a way out of the bundle wherever it opens one, and leaves the file out. Choose another name.`
-    : `"${name}" cannot name a file in a bundle. Choose another name.`;
+    ? `"${name}" has two dots in a row, and SoftN leaves such a file out wherever it opens the app. Choose another name.`
+    : `"${name}" cannot be the name of a file in an app. Choose another name.`;
 }
 
 /**

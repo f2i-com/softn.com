@@ -40,7 +40,7 @@ const ROVING = '[role="tree"], [role="menu"], [role="listbox"], [role="tablist"]
  * showing, in the toolbar's switch (Design, Data, Preview, Code), which is always there and
  * says where the person is; a toolbar with one view has its first button.
  */
-const HOME = ['[data-tool="views"] [aria-pressed="true"]', '.bl-tool:not([disabled])'];
+const HOME = ['[data-tool="views"] [aria-pressed="true"]', '.wb-tool:not([disabled])'];
 
 /** Something around what asked the question: the element, and how to find the one that takes its place if it is drawn anew. */
 export interface Place {

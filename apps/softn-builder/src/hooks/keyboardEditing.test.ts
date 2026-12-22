@@ -55,7 +55,7 @@ function open(text: string): void {
 function Harness() {
   const actions = {
     blocked: false, narrow: false, canvas: true,
-    save: vi.fn(), open: vi.fn(), create: vi.fn(), export: vi.fn(), shortcuts: vi.fn(), changeView: vi.fn(),
+    save: vi.fn(), open: vi.fn(), create: vi.fn(), download: vi.fn(), shortcuts: vi.fn(), changeView: vi.fn(),
   } as WorkspaceShortcutActions;
   useWorkspaceShortcuts(actions);
   return React.createElement(Canvas);

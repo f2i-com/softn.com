@@ -21,11 +21,13 @@ import {
 } from '../../utils/sqliteDatabase';
 
 export interface SqliteDatabaseAdminProps {
-  /** Optional header toggle slot (e.g. switch between SQLite and XDB Collections). */
+  /** The switch between the kinds of data, at the start of the bar. */
   modeSwitch?: React.ReactNode;
+  /** The way to the guide, at the end of it. */
+  guide?: React.ReactNode;
 }
 
-export function SqliteDatabaseAdmin({ modeSwitch }: SqliteDatabaseAdminProps) {
+export function SqliteDatabaseAdmin({ modeSwitch, guide }: SqliteDatabaseAdminProps) {
   const source = useProjectStore((state) => state.source);
   const projectId = useProjectStore((state) => state.projectId);
   const logicFiles = useFilesStore((state) => state.logicFiles);
@@ -62,5 +64,5 @@ export function SqliteDatabaseAdmin({ modeSwitch }: SqliteDatabaseAdminProps) {
     [projectId, databases]
   );
 
-  return <SharedSqliteDatabaseAdmin host={host} modeSwitch={modeSwitch} />;
+  return <SharedSqliteDatabaseAdmin host={host} modeSwitch={modeSwitch} guide={guide} />;
 }

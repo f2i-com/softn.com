@@ -1,14 +1,17 @@
 /**
- * ExportDialog - the bundle, checked and declared, on its way out.
+ * ExportDialog - the .softn file on its way out: "Download .softn".
  *
- * Three things happen here that did not before. The app's declaration is
- * edited: which capabilities it asks for, which hosts, which storage policy
- * per collection — and written to permission.json, so a Builder app can use
- * the network or its server storage at all. The icon is chosen, so the
- * directory shows one. And the bundle is inspected the way the directory
- * and the runtime will inspect it, before it leaves, so what they would
- * refuse is read here first. From here the bundle downloads, opens in the
- * runtime, or goes to the directory's publish page.
+ * What a person needs to know before a file goes to somebody else comes
+ * first: what the app will ask for, in the words Runtime asks in, and nothing
+ * else when it asks for nothing. The download is one press from there. The
+ * boxes that change what it asks for (written to permission.json) open under
+ * "Change"; the version, the description and the icon are under "More
+ * details". The file is read on the way as Runtime and the app directory
+ * will read it, and only what they would refuse, or what will not run, is
+ * said.
+ *
+ * The same dialog makes the app ready for Runtime (`initialAction`), and
+ * then offers the link that opens it there.
  */
 
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
@@ -29,8 +32,10 @@ import { useFilesStore } from '../../stores/filesStore';
 import { isPythonLogicPath } from '@softn/core/authoring';
 import { toast } from '../../stores/notificationStore';
 import { buildProjectBundle, bundleFileName, gatherCollections } from '../../utils/buildProjectBundle';
-import type { PermissionDeclaration } from '../../utils/permissions';
-import { destinationLabel, prepareHandoff, type ReadyHandoff } from '../../utils/handoff';
+import { askEffect, permissionAsk, type AskWords as Wording } from '@softn/bundle-format/capabilities';
+import { AskWords } from '../AskWords';
+import { buildPermissionJson, type PermissionDeclaration } from '../../utils/permissions';
+import { prepareHandoff, type ReadyHandoff } from '../../utils/handoff';
 import { exportMessage, saveProject, sessionNotes, type SaveOutcome } from '../../utils/saveProject';
 import { danglingReferences, describeDangling, type DanglingReference } from '../../utils/projectReferences';
 import { pageDiagnostics, type PageDiagnostic } from '../../utils/pageDiagnostics';
@@ -99,9 +104,36 @@ const styles: Record<string, React.CSSProperties> = {
   },
   sectionNote: {
     fontSize: 12,
-    color: 'var(--dimmer)',
+    color: 'var(--dim)',
     marginBottom: 10,
     lineHeight: 1.4,
+  },
+  asks: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: 12,
+    marginBottom: 20,
+  },
+  answer: {
+    margin: 0,
+    fontSize: 16,
+    fontWeight: 600,
+    lineHeight: 1.45,
+    color: 'var(--paper)',
+    overflowWrap: 'anywhere' as const,
+  },
+  askList: {
+    margin: '6px 0 0',
+    paddingLeft: 18,
+    fontSize: 14,
+    lineHeight: 1.6,
+    color: 'var(--paper)',
+    overflowWrap: 'anywhere' as const,
+  },
+  boxes: {
+    borderTop: '1px solid var(--line-soft)',
+    padding: '12px 0 8px',
+    marginBottom: 12,
   },
   capRow: {
     display: 'flex',
@@ -114,7 +146,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   capSummary: {
     fontSize: 12,
-    color: 'var(--dimmer)',
+    color: 'var(--dim)',
     lineHeight: 1.4,
   },
   sub: {
@@ -151,28 +183,19 @@ const styles: Record<string, React.CSSProperties> = {
     flexShrink: 0,
   },
   report: {
-    borderRadius: 8,
-    border: '1px solid var(--line-soft)',
-    padding: '10px 12px',
-    fontSize: 12,
+    fontSize: 13,
     lineHeight: 1.5,
     display: 'flex',
     flexDirection: 'column' as const,
     gap: 4,
   },
   reportError: { color: 'var(--danger)' },
-  reportWarn: { color: 'var(--warn)' },
-  reportOk: { color: 'var(--paper)' },
+  reportWarn: { color: 'var(--paper)' },
   footer: {
     ...dialogStyles.footer,
     padding: '12px 24px',
     alignItems: 'center',
     flexWrap: 'wrap' as const,
-  },
-  footerNote: {
-    marginRight: 'auto',
-    fontSize: 12,
-    color: 'var(--danger)',
   },
   progress: {
     textAlign: 'center' as const,
@@ -183,18 +206,6 @@ const styles: Record<string, React.CSSProperties> = {
     textAlign: 'center' as const,
     padding: '24px 16px',
     overflowWrap: 'anywhere',
-    color: 'var(--paper)',
-  },
-  successMark: {
-    width: 44,
-    height: 44,
-    margin: '0 auto 14px',
-    borderRadius: '50%',
-    border: '1px solid var(--line-strong)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    fontSize: 20,
     color: 'var(--paper)',
   },
   error: {
@@ -220,13 +231,14 @@ interface ExportDialogProps {
    * dialog exports a project that has no file.
    */
   exportProject?: () => Promise<SaveOutcome>;
-  /** Publish directly inside Builder without leaving the editor. */
-  onDirectPublish?: () => void;
-  /** Optional immediate action when opened (e.g. handoff to `/publish` from the direct-publish dialog). */
-  initialAction?: 'publish' | 'run' | null;
+  /** Make the app ready for Runtime as the dialog opens. */
+  initialAction?: 'run' | null;
   /** Called once `initialAction` has been triggered. */
   onInitialActionHandled?: () => void;
 }
+
+/** Where an app keeps records and runs what it generates is not known here: it may be opened anywhere. */
+const ASK_WORDS: Wording = { storedAt: 'online', runsIn: 'on the device it is used on' };
 
 const exportWithNoFile = (): Promise<SaveOutcome> => saveProject({ as: 'export', view: 'design', existingHandle: null, hosted: isHostedEditor() });
 
@@ -239,7 +251,7 @@ function readAsDataUrl(file: File): Promise<string> {
   });
 }
 
-export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile, onDirectPublish, initialAction = null, onInitialActionHandled }: ExportDialogProps) {
+export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile, initialAction = null, onInitialActionHandled }: ExportDialogProps) {
   const hosted = isHostedEditor();
   const {
     name,
@@ -263,10 +275,13 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
   const unseen = useMemo(() => unseenEntries(retained), [retained]);
   const usesTorch = pythonPackages.includes('torch');
 
-  const [busy, setBusy] = useState<null | 'export' | 'run' | 'publish'>(null);
+  const [busy, setBusy] = useState<null | 'export' | 'run'>(null);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
-  /** A bundle staged for the runtime or the publish page, with the link that claims it. */
+  /** What the dialog was opened for: its title, and whether there is a file to download from it. */
+  const [purpose, setPurpose] = useState<'download' | 'run'>('download');
+  /** The boxes that say what the app asks for are open. */
+  const [changing, setChanging] = useState(false);
+  /** A bundle staged for Runtime, with the link that claims it. */
   const [ready, setReady] = useState<ReadyHandoff | null>(null);
   const [inspection, setInspection] = useState<BundleInspection | null>(null);
   const [references, setReferences] = useState<DanglingReference[]>([]);
@@ -291,7 +306,8 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
   // (the same hook as the other dialogs). The overlay used to be a div with
   // none of this — Tab left for the toolbar behind it, and closing dropped
   // focus on the body.
-  const dialogRef = useModalFocus(isOpen, onClose);
+  // It opens on the download: Enter is the whole of it for somebody who has nothing to change.
+  const dialogRef = useModalFocus(isOpen, onClose, '[data-primary]');
   useEffect(() => {
     if (isOpen) setQuarantine(readQuarantinedSession());
     else setHostsDraft(null);
@@ -320,7 +336,7 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
     try {
       return { names: isOpen ? gatherCollections().map((c) => c.name) : [], error: null };
     } catch (cause) {
-      return { names: [], error: cause instanceof Error ? cause.message : 'Could not read the collections.' };
+      return { names: [], error: cause instanceof Error ? cause.message : 'Could not read the lists.' };
     }
   }, [isOpen]);
   const collectionNames = collections.names;
@@ -350,7 +366,7 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
       return;
     }
     if (file.size > MAX_ICON_BYTES) {
-      toast.error('The directory shows icons up to 512 KB; this one is larger.');
+      toast.error('An icon can be up to 512 KB. This one is larger.');
       return;
     }
     try {
@@ -389,7 +405,7 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
           }
         })
         .catch((e) => {
-          if (!cancelled) setPreflightError(e instanceof Error ? e.message : 'Could not check the bundle.');
+          if (!cancelled) setPreflightError(e instanceof Error ? e.message : 'Could not check the app.');
           console.warn('[ExportDialog] pre-flight failed:', e);
         });
     }, 250);
@@ -405,28 +421,20 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
   // it. Each close counts one more opening, and a run answers only the one
   // it started in; the closing timer is cleared with it.
   const opening = useRef(0);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    const timers = closeTimer;
-    return () => {
-      if (timers.current !== null) clearTimeout(timers.current);
-    };
-  }, []);
 
   useEffect(() => {
     if (!isOpen) {
       opening.current++;
-      if (closeTimer.current !== null) clearTimeout(closeTimer.current);
-      closeTimer.current = null;
       setError(null);
-      setDone(null);
+      setPurpose('download');
+      setChanging(false);
       setReady(null);
       setBusy(null);
     }
   }, [isOpen]);
 
   const run = useCallback(
-    async (what: 'export' | 'run' | 'publish') => {
+    async (what: 'export' | 'run') => {
       const started = opening.current;
       const current = () => started === opening.current;
       try {
@@ -440,25 +448,17 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
           if (outcome.kind === 'cancelled') return;
           if (outcome.kind === 'failed') throw outcome.error;
           const said = exportMessage(outcome, bundleFileName(name, hosted));
-          if (current()) setDone(said);
           // A copy that leaves changes unsaved is news, not a success to wave through.
           if (outcome.copy?.unsaved || outcome.stale || outcome.projectChanged) toast.warning(said);
           else toast.success(said);
           for (const note of sessionNotes(outcome)) toast.info(note);
           if (!outcome.copy && !outcome.sessionStored && !outcome.projectChanged && !outcome.sessionSuperseded && !outcome.sessionHeld) {
-            toast.info('The local recovery copy could not be stored (storage full or blocked); the file itself was exported.');
+            toast.info('The file has all of it. There is no copy on this device: this browser’s storage is full or blocked.');
           }
           if (!outcome.copy && outcome.sessionAssets === 'left-out' && !outcome.projectChanged) {
-            toast.info('The local recovery copy was kept without the project’s pictures and other assets (this browser’s storage is full); the file itself was exported.');
+            toast.info('The file has all of it. The copy on this device is without its pictures and other files: this browser’s storage is full.');
           }
-          if (current()) {
-            if (closeTimer.current !== null) clearTimeout(closeTimer.current);
-            closeTimer.current = setTimeout(() => {
-              closeTimer.current = null;
-              setDone(null);
-              onClose();
-            }, 1500);
-          }
+          if (current()) onClose();
           return;
         }
 
@@ -472,13 +472,13 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
           return;
         }
 
-        // The runtime and the directory are pages of this origin; the bundle
-        // is staged under an id addressed to the one chosen, and the dialog
-        // then offers the link. Opening it is the person's click, so it is
-        // never popup-blocked and never navigates the editor by mistake — see
-        // utils/handoff.ts. In development the pages can be other origins;
-        // that is reported instead of opening a page that finds nothing.
-        const outcome = await prepareHandoff(what === 'run' ? 'runtime' : 'publish', bytes, name);
+        // Runtime is a page of this origin; the bundle is staged under an id
+        // addressed to it, and the dialog then offers the link. Opening it is
+        // the person's click, so it is never popup-blocked and never navigates
+        // the editor by mistake — see utils/handoff.ts. In development it can
+        // be another origin; that is reported instead of opening a page that
+        // finds nothing.
+        const outcome = await prepareHandoff('runtime', bytes, name);
         if (!current()) return;
         if (!outcome.ok) {
           setError(outcome.message);
@@ -488,9 +488,9 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return;
         console.error('[ExportDialog] failed:', err);
-        const msg = err instanceof Error ? err.message : 'Export failed';
+        const msg = err instanceof Error ? err.message : 'The .softn file could not be made.';
         if (current()) setError(msg);
-        toast.error(msg);
+        else toast.error(msg);
       } finally {
         if (current()) setBusy(null);
       }
@@ -501,17 +501,23 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
   useEffect(() => {
     if (!isOpen || !initialAction) return;
     onInitialActionHandled?.();
+    setPurpose(initialAction);
     void run(initialAction);
   }, [isOpen, initialAction, onInitialActionHandled, run]);
 
   if (!isOpen) return null;
 
+  // What is ticked, as the file that says it: the words are made from a declaration.
+  const declared: unknown = JSON.parse(buildPermissionJson({ ...permissions, legacy: undefined, source: undefined, file: true }) ?? '{}');
   const hasNet = permissions.capabilities.includes('net');
   const hasStorage = permissions.capabilities.includes('storage');
   const bundleProblem = collections.error ?? preflightError;
   const refused = inspection?.problem != null || bundleProblem != null;
   const errors = inspection?.report.filter((l) => l.level === 'error') ?? [];
-  const warns = inspection?.report.filter((l) => l.level === 'warn') ?? [];
+  // Of what may be missing, only what somebody would miss: that an app has no icon or description
+  // is asked where it is published, and that it asks for nothing is said above.
+  const warns = inspection?.report.filter((l) => l.level === 'warn' && !/^No (?:description|icon|permission\.json)\b/.test(l.text)) ?? [];
+  const noted = inspection !== null && (errors.length > 0 || warns.length > 0 || pages.length > 0 || references.length > 0 || unseen.server.length > 0 || unseen.other.length > 0);
 
   return (
     <div className="bl-overlay" style={{ zIndex: 1000 }} onClick={onClose} role="presentation">
@@ -527,7 +533,7 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
       >
         <div style={styles.header}>
           <h2 id="export-dialog-title" className="bl-dialog-title">
-            {hosted ? 'Export project' : 'Export, run or publish'}
+            {purpose === 'run' ? 'Open in Runtime' : hosted ? 'Download ZIP' : 'Download .softn'}
           </h2>
           <button type="button" className="bl-close" onClick={onClose} aria-label="Close">
             ×
@@ -537,10 +543,7 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
         <div style={styles.content}>
           {ready ? (
             <div style={styles.success} role="status" aria-live="polite">
-              <div style={styles.successMark} aria-hidden="true">✓</div>
-              <div style={{ fontSize: 16, fontWeight: 600 }}>
-                {ready.name} is ready for {destinationLabel(ready.to)}.
-              </div>
+              <div style={{ fontSize: 16, fontWeight: 600 }}>{ready.name} is ready for Runtime.</div>
               <div style={{ ...styles.capSummary, marginTop: 8 }}>Builder stays open. The link is good for ten minutes and can be taken once.</div>
               <div style={{ display: 'flex', justifyContent: 'center', gap: 12, marginTop: 20, flexWrap: 'wrap' }}>
                 <a
@@ -555,241 +558,130 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
                     }, 0);
                   }}
                 >
-                  {ready.to === 'runtime' ? 'Open in the runtime' : 'Open the publish page'} ↗
+                  Open in a new tab
                 </a>
                 <a href={ready.url} className="bl-btn bl-btn-lg" title="Leave Builder and open it in this tab">
-                  Open here instead
+                  Open here
                 </a>
               </div>
             </div>
-          ) : done ? (
-            <div style={styles.success}>
-              <div style={styles.successMark} aria-hidden="true">✓</div>
-              <div style={{ fontSize: 16, fontWeight: 600 }} role="status">{done}</div>
-            </div>
           ) : busy ? (
             <div style={styles.progress} role="status" aria-live="polite">
-              <div>{busy === 'export' ? 'Creating the bundle…' : `Staging the bundle for ${busy === 'run' ? 'the runtime' : 'the publish page'}…`}</div>
+              <div>{busy === 'export' ? 'Making the .softn file…' : 'Getting it ready for Runtime…'}</div>
             </div>
           ) : (
             <>
               {error && <div style={styles.error} role="alert">{error}</div>}
 
-              <div style={styles.field}>
-                <label style={styles.label} htmlFor="export-app-name">Name</label>
-                <input id="export-app-name" type="text" style={styles.input} value={name} onChange={(e) => setName(e.target.value)} placeholder="My App" />
-              </div>
-
-              <div style={styles.field}>
-                <label style={styles.label} htmlFor="export-app-version">Version</label>
-                <input id="export-app-version" type="text" style={styles.input} value={version} onChange={(e) => setVersion(e.target.value)} placeholder="1.0.0" />
-              </div>
-
-              <div style={styles.field}>
-                <label style={styles.label} htmlFor="export-app-description">Description</label>
-                <textarea
-                  id="export-app-description"
-                  style={styles.textarea}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="What the app is, in a sentence or two. The directory shows this on the card."
-                />
-              </div>
-
-              <div style={styles.field}>
-                <span style={styles.label} id="export-app-icon">Icon</span>
-                <div style={styles.iconRow}>
-                  <div style={styles.iconBox}>
-                    {icon ? <img src={icon} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : (name.trim()[0] || '?').toUpperCase()}
-                  </div>
-                  <button type="button" className="bl-btn bl-btn-sm" aria-describedby="export-app-icon" onClick={() => iconInput.current?.click()}>
-                    {icon ? 'Change…' : 'Choose…'}
-                  </button>
-                  {icon && (
-                    <button type="button" className="bl-btn bl-btn-sm" onClick={() => setIcon(null)}>
-                      Remove
-                    </button>
-                  )}
-                  <input
-                    ref={iconInput}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                    style={{ display: 'none' }}
-                    onChange={(e) => {
-                      void takeIcon(e.target.files?.[0]);
-                      e.target.value = '';
-                    }}
-                  />
-                  <span style={{ ...styles.capSummary, flex: '1 1 12rem' }}>PNG, JPEG, WebP or SVG, up to 512 KB. Without one the card shows an initial.</span>
-                </div>
-              </div>
-
-              <div style={styles.section}>
-                <div style={styles.sectionTitle}>What the app may use</div>
-                <div style={styles.sectionNote}>
-                  Written to permission.json. The runtime grants only what is declared here, after the person running the app agrees; a call to
-                  anything else fails.
-                </div>
-                {permissions.legacy !== undefined && (
-                  <div style={styles.sectionNote} data-permission-source="manifest">
-                    This app has no permission.json: what is ticked is what the older permissions block in its manifest grants, which the
-                    runtime reads in its place. Leave it as it is and the app is exported as it came; change it and a permission.json is
-                    written, which the runtime then reads instead.
-                  </div>
-                )}
-                {CAPABILITIES.map((cap) => {
-                  const on = permissions.capabilities.includes(cap);
-                  return (
-                    <div key={cap}>
-                      <label style={styles.capRow}>
-                        <input type="checkbox" checked={on} onChange={() => toggleCapability(cap)} style={{ marginTop: 2 }} />
-                        <span>
-                          <span style={{ fontWeight: 500 }}>{CAPABILITY_INFO[cap].label}</span>
-                          <span style={{ ...styles.capSummary, display: 'block' }}>{CAPABILITY_INFO[cap].summary}</span>
-                        </span>
-                      </label>
-                      {cap === 'net' && on && hasNet && (
-                        <div style={styles.sub}>
-                          <input
-                            type="text"
-                            aria-label="Hosts the app may reach"
-                            aria-describedby="export-net-hosts-note"
-                            data-setting="net-hosts"
-                            style={{ ...styles.input, padding: '6px 10px', fontSize: 13 }}
-                            value={hostsText}
-                            onChange={(e) => {
-                              const text = e.target.value;
-                              const hosts = parseHosts(text);
-                              setHostsDraft({ text, over: hosts.join(', ') });
-                              // A separator typed after a host changes nothing that is declared.
-                              if (hosts.join(', ') !== hostsJoined) update({ allowedHosts: hosts });
-                            }}
-                            // Left, the field says the list as it is declared.
-                            onBlur={() => setHostsDraft(null)}
-                            placeholder="Hosts it may reach, comma-separated; empty means any internet host"
-                          />
-                          <span id="export-net-hosts-note" style={styles.capSummary}>
-                            With none listed it may reach any host on the internet, but not this computer or its local network
-                            (localhost, 192.168.…, .local): list such a host here to reach it.
-                          </span>
-                          <label style={{ ...styles.policyRow, fontSize: 12, color: 'var(--dim)' }}>
-                            <input type="checkbox" checked={permissions.allowHttp} onChange={(e) => update({ allowHttp: e.target.checked })} />
-                            Allow plain http:// servers (for a development server on localhost, which has to be listed above)
-                          </label>
-                        </div>
-                      )}
-                      {cap === 'storage' && on && hasStorage && (
-                        <div style={styles.sub}>
-                          {collectionNames.length === 0 ? (
-                            <span style={styles.capSummary}>No collections in this project yet. Add one in the Data view to set its policy.</span>
-                          ) : (
-                            collectionNames.map((collection) => (
-                              <div key={collection} style={styles.policyRow}>
-                                <span style={{ minWidth: 120 }}>{collection}</span>
-                                <select
-                                  aria-label={`Storage policy for ${collection}`}
-                                  style={styles.select}
-                                  value={permissions.storagePolicies[collection] ?? 'public'}
-                                  onChange={(e) => setPolicy(collection, e.target.value as StoragePolicy)}
-                                >
-                                  {STORAGE_POLICIES.map((p) => (
-                                    <option key={p} value={p}>
-                                      {STORAGE_POLICY_INFO[p].label} — {STORAGE_POLICY_INFO[p].summary}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                            ))
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {(hasPython || pythonPackages.length > 0) && (
-                <div style={styles.section}>
-                  <div style={styles.sectionTitle}>Python</div>
-                  <div style={styles.sectionNote}>
-                    Written to manifest.json as config.python.packages. An app that imports torch has to declare it, or it is refused before it runs.
-                  </div>
-                  <label style={styles.capRow}>
-                    <input
-                      type="checkbox"
-                      checked={usesTorch}
-                      onChange={(e) =>
-                        setPythonPackages(e.target.checked ? [...pythonPackages, 'torch'] : pythonPackages.filter((p) => p !== 'torch'))
-                      }
-                      style={{ marginTop: 2 }}
-                      data-setting="python-torch"
-                    />
-                    <span>
-                      <span style={{ fontWeight: 500 }}>Machine learning (torch)</span>
-                      <span style={{ ...styles.capSummary, display: 'block' }}>
-                        Tensors, autograd, torch.nn, losses and optimizers, run on the CPU inside the engine.
-                      </span>
-                    </span>
-                  </label>
-                </div>
-              )}
-
-              {quarantine && (
-                <div style={styles.section}>
-                  <div style={styles.sectionTitle}>Recovery</div>
-                  <div style={styles.sectionNote}>
-                    {quarantine.error === SET_ASIDE_BY_LINK || quarantine.error === SET_ASIDE_NOT_RESTORED ? (
-                      <>
-                        Unsaved work set aside at {quarantine.quarantinedAt ? new Date(quarantine.quarantinedAt).toLocaleString() : 'an earlier time'},{' '}
-                        {quarantine.error === SET_ASIDE_BY_LINK ? 'when a link opened another project' : 'when it was not restored as the Builder opened'}. It was
-                        kept as it was; download it to keep a copy.
-                      </>
+              {purpose === 'download' && (
+                <div style={styles.asks} data-asks={permissions.capabilities.length}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    {permissions.capabilities.length === 0 ? (
+                      <p style={styles.answer}>This app asks for no permissions.</p>
+                    ) : permissions.capabilities.length === 1 ? (
+                      <p style={styles.answer}>This app asks to <AskWords parts={askEffect(permissions.capabilities[0], declared, ASK_WORDS)} />.</p>
                     ) : (
                       <>
-                        A locally saved session from {quarantine.quarantinedAt ? new Date(quarantine.quarantinedAt).toLocaleString() : 'earlier'} could not be
-                        restored ({quarantine.error}). It was kept as it was, not deleted; download it to keep a copy.
+                        <p style={styles.answer}>This app asks for {permissions.capabilities.length} things:</p>
+                        <ul style={styles.askList}>
+                          {permissionAsk(name, permissions.capabilities, declared, ASK_WORDS).items.map((parts, i) => <li key={i}><AskWords parts={parts} /></li>)}
+                        </ul>
                       </>
                     )}
                   </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button type="button" className="bl-btn bl-btn-sm" onClick={() => {
-                      void exportQuarantinedSession(quarantine).then((saved) => {
-                        if (!saved) recoveryChanged('Nothing was downloaded.');
-                      }).catch((err: unknown) => {
-                        if (!(err instanceof Error && err.name === 'AbortError')) toast.error('Could not save the recovery file. It is still stored here.');
-                      });
-                    }}>
-                      Download session…
-                    </button>
-                    <button
-                      type="button"
-                      className="bl-btn bl-btn-sm"
-                      onClick={() => {
-                        if (discardQuarantinedSession(quarantine)) setQuarantine(null);
-                        else recoveryChanged('Nothing was discarded.');
-                      }}
-                    >
-                      Discard
-                    </button>
-                  </div>
+                  <button type="button" className="bl-btn bl-btn-sm" aria-expanded={changing} aria-controls={changing ? 'export-asks' : undefined} onClick={() => setChanging((open) => !open)} aria-label={changing ? undefined : 'Change what this app asks for'}>
+                    {changing ? 'Done' : 'Change'}
+                  </button>
+                </div>
+              )}
+              {purpose === 'download' && changing && (
+                <div id="export-asks" style={styles.boxes}>
+                  <p style={styles.sectionNote}>The person using the app is asked before it gets any of these. What is not ticked is refused.</p>
+                  {permissions.legacy !== undefined && (
+                    <div style={styles.sectionNote} data-permission-source="manifest">
+                      What is ticked comes from the older permissions block in its manifest. Leave it, and the app goes out as it came; change
+                      it, and a permission.json is written in its place.
+                    </div>
+                  )}
+                  {CAPABILITIES.map((cap) => {
+                    const on = permissions.capabilities.includes(cap);
+                    return (
+                      <div key={cap}>
+                        <label style={styles.capRow}>
+                          <input type="checkbox" checked={on} onChange={() => toggleCapability(cap)} style={{ marginTop: 2 }} />
+                          <span>
+                            <span style={{ fontWeight: 500 }}>{CAPABILITY_INFO[cap].label}</span>
+                            <span style={{ ...styles.capSummary, display: 'block' }}>{CAPABILITY_INFO[cap].summary}</span>
+                          </span>
+                        </label>
+                        {cap === 'net' && on && hasNet && (
+                          <div style={styles.sub}>
+                            <input
+                              type="text"
+                              aria-label="Hosts the app may reach"
+                              aria-describedby="export-net-hosts-note"
+                              data-setting="net-hosts"
+                              style={{ ...styles.input, padding: '6px 10px', fontSize: 13 }}
+                              value={hostsText}
+                              onChange={(e) => {
+                                const text = e.target.value;
+                                const hosts = parseHosts(text);
+                                setHostsDraft({ text, over: hosts.join(', ') });
+                                // A separator typed after a host changes nothing that is declared.
+                                if (hosts.join(', ') !== hostsJoined) update({ allowedHosts: hosts });
+                              }}
+                              // Left, the field says the list as it is declared.
+                              onBlur={() => setHostsDraft(null)}
+                              placeholder="Hosts it may reach, comma-separated; empty means any internet host"
+                            />
+                            <span id="export-net-hosts-note" style={styles.capSummary}>
+                              With none listed it may reach any host on the internet, but not this computer or its local network
+                              (localhost, 192.168.…, .local): list such a host here to reach it.
+                            </span>
+                            <label style={{ ...styles.policyRow, fontSize: 12, color: 'var(--dim)' }}>
+                              <input type="checkbox" checked={permissions.allowHttp} onChange={(e) => update({ allowHttp: e.target.checked })} />
+                              Allow plain http:// servers (for a development server on localhost, which has to be listed above)
+                            </label>
+                          </div>
+                        )}
+                        {cap === 'storage' && on && hasStorage && (
+                          <div style={styles.sub}>
+                            {collectionNames.length === 0 ? (
+                              <span style={styles.capSummary}>No lists in this project yet. Add one in the Data view to set its policy.</span>
+                            ) : (
+                              collectionNames.map((collection) => (
+                                <div key={collection} style={styles.policyRow}>
+                                  <span style={{ minWidth: 120 }}>{collection}</span>
+                                  <select
+                                    aria-label={`Storage policy for ${collection}`}
+                                    style={styles.select}
+                                    value={permissions.storagePolicies[collection] ?? 'public'}
+                                    onChange={(e) => setPolicy(collection, e.target.value as StoragePolicy)}
+                                  >
+                                    {STORAGE_POLICIES.map((p) => (
+                                      <option key={p} value={p}>
+                                        {STORAGE_POLICY_INFO[p].label} — {STORAGE_POLICY_INFO[p].summary}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
-              <div style={styles.section}>
-                <div style={styles.sectionTitle}>Before it leaves</div>
-                <div style={styles.sectionNote}>The bundle as the directory and the runtime will read it.</div>
-                <div style={styles.report}>
+              {(bundleProblem || noted) && (
+                <div style={styles.section} data-problems="">
                   {bundleProblem ? (
-                    <span role="alert" style={styles.reportError}>{bundleProblem}</span>
-                  ) : !inspection ? (
-                    <span style={styles.capSummary}>Checking…</span>
+                    <p role="alert" style={styles.reportError}>The .softn file cannot be made yet. {bundleProblem}</p>
                   ) : (
-                    <>
-                      <span style={refused ? styles.reportError : styles.reportOk}>
-                        {refused
-                          ? 'The directory would refuse this bundle.'
-                          : `Ready: ${inspection.files} files, ${inspection.capabilities.length === 0 ? 'no capabilities' : `asks for ${inspection.capabilities.map((c) => CAPABILITY_INFO[c as Capability]?.label ?? c).join(', ')}`}.`}
-                      </span>
+                    <div style={styles.report}>
+                      <strong>{refused ? 'It cannot be published as it is' : 'Check before you share it'}</strong>
                       {errors.map((l, i) => (
                         <span key={`e${i}`} style={styles.reportError}>
                           ✕ {l.text}
@@ -817,12 +709,12 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
                         <span data-report="unseen" style={{ display: 'contents' }}>
                           {unseen.server.length > 0 && (
                             <span style={styles.reportWarn}>
-                              This project export includes private backend source ({namePaths(unseen.server)}). Anyone with the archive can read those files.
+                              △ The file holds the code of the app’s backend{unseen.server.length < 4 ? ` (${unseen.server.join(', ')})` : `, in ${unseen.server.length} files`}. Anyone who has the file can read it.
                             </span>
                           )}
                           {unseen.other.length > 0 && (
                             <span style={styles.reportWarn}>
-                              △ Files the Builder does not show go into the bundle as they came: {namePaths(unseen.other)}.
+                              △ Files that Builder does not show go into it as they came: {namePaths(unseen.other)}.
                             </span>
                           )}
                         </span>
@@ -832,63 +724,144 @@ export function ExportDialog({ isOpen, onClose, exportProject = exportWithNoFile
                           △ {l.text}
                         </span>
                       ))}
-                    </>
+                    </div>
                   )}
                 </div>
-              </div>
+              )}
+
+              {purpose === 'download' && (
+                <>
+                  <div style={styles.field}>
+                    <label style={styles.label} htmlFor="export-app-name">Name</label>
+                    <input id="export-app-name" type="text" style={styles.input} value={name} onChange={(e) => setName(e.target.value)} placeholder="My App" />
+                  </div>
+
+                  <details className="bl-more">
+                    <summary>More details</summary>
+                    <div style={styles.field}>
+                      <label style={styles.label} htmlFor="export-app-version">Version</label>
+                      <input id="export-app-version" type="text" style={styles.input} value={version} onChange={(e) => setVersion(e.target.value)} placeholder="1.0.0" />
+                    </div>
+
+                    <div style={styles.field}>
+                      <label style={styles.label} htmlFor="export-app-description">Description</label>
+                      <textarea
+                        id="export-app-description"
+                        style={styles.textarea}
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        placeholder="What the app is, in a sentence or two. It is shown with the app when it is published."
+                      />
+                    </div>
+
+                    <div style={styles.field}>
+                      <span style={styles.label} id="export-app-icon">Icon</span>
+                      <div style={styles.iconRow}>
+                        <div style={styles.iconBox}>
+                          {icon ? <img src={icon} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : (name.trim()[0] || '?').toUpperCase()}
+                        </div>
+                        <button type="button" className="bl-btn bl-btn-sm" aria-describedby="export-app-icon" onClick={() => iconInput.current?.click()}>
+                          {icon ? 'Change…' : 'Choose…'}
+                        </button>
+                        {icon && (
+                          <button type="button" className="bl-btn bl-btn-sm" onClick={() => setIcon(null)}>
+                            Remove
+                          </button>
+                        )}
+                        <input
+                          ref={iconInput}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            void takeIcon(e.target.files?.[0]);
+                            e.target.value = '';
+                          }}
+                        />
+                        <span style={{ ...styles.capSummary, flex: '1 1 12rem' }}>PNG, JPEG, WebP or SVG, up to 512 KB. Without one, its first letter is shown.</span>
+                      </div>
+                    </div>
+                    {(hasPython || pythonPackages.length > 0) && (
+                      <div style={styles.section}>
+                        <div style={styles.sectionTitle}>Python</div>
+                        <div style={styles.sectionNote}>
+                          An app that uses torch has to say so here, or it is refused before it runs.
+                        </div>
+                        <label style={styles.capRow}>
+                          <input
+                            type="checkbox"
+                            checked={usesTorch}
+                            onChange={(e) =>
+                              setPythonPackages(e.target.checked ? [...pythonPackages, 'torch'] : pythonPackages.filter((p) => p !== 'torch'))
+                            }
+                            style={{ marginTop: 2 }}
+                            data-setting="python-torch"
+                          />
+                          <span>
+                            <span style={{ fontWeight: 500 }}>Machine learning (torch)</span>
+                            <span style={{ ...styles.capSummary, display: 'block' }}>
+                              Run on the processor of the device, inside the app.
+                            </span>
+                          </span>
+                        </label>
+                      </div>
+                    )}
+                  </details>
+
+                  {quarantine && (
+                    <div style={styles.section}>
+                      <div style={styles.sectionTitle}>Recovery</div>
+                      <div style={styles.sectionNote}>
+                        {quarantine.error === SET_ASIDE_BY_LINK || quarantine.error === SET_ASIDE_NOT_RESTORED
+                          ? `Work from ${quarantine.quarantinedAt ? new Date(quarantine.quarantinedAt).toLocaleString() : 'an earlier time'} was put aside when ${quarantine.error === SET_ASIDE_BY_LINK ? 'a link opened another project' : 'another project was opened'}.`
+                          : `Work kept in this browser${quarantine.quarantinedAt ? ` on ${new Date(quarantine.quarantinedAt).toLocaleString()}` : ''} could not be opened again (${quarantine.error}).`}{' '}
+                        Nothing in it was changed. Download it to have a copy.
+                      </div>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button type="button" className="bl-btn bl-btn-sm" onClick={() => {
+                          void exportQuarantinedSession(quarantine).then((saved) => {
+                            if (!saved) recoveryChanged('Nothing was downloaded.');
+                          }).catch((err: unknown) => {
+                            if (!(err instanceof Error && err.name === 'AbortError')) toast.error('Could not save the recovery file. It is still stored here.');
+                          });
+                        }}>
+                          Download it
+                        </button>
+                        <button
+                          type="button"
+                          className="bl-btn bl-btn-sm"
+                          onClick={() => {
+                            if (discardQuarantinedSession(quarantine)) setQuarantine(null);
+                            else recoveryChanged('Nothing was discarded.');
+                          }}
+                        >
+                          Discard
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
             </>
           )}
         </div>
 
-        {ready && (
+        {!busy && (
           <div style={styles.footer}>
-            <button type="button" className="bl-btn" onClick={() => setReady(null)}>
-              Back
-            </button>
-          </div>
-        )}
-        {!done && !busy && !ready && (
-          <div style={styles.footer}>
-            {refused && (
-              <span style={styles.footerNote}>
-                {bundleProblem ? 'This bundle cannot be built yet — see the check above.' : 'The directory would refuse this bundle — see the check above.'}
-              </span>
-            )}
             <button type="button" className="bl-btn bl-btn-ghost" onClick={onClose}>
-              Cancel
+              {purpose === 'download' ? 'Cancel' : 'Close'}
             </button>
-            {!hosted && <>
-            <button
-              type="button"
-              className="bl-btn"
-              onClick={() => void run('run')}
-              disabled={refused}
-              title={refused ? 'Fix what the check found first' : 'Stage the bundle for the SoftN runtime'}
-            >
-              Open in runtime…
-            </button>
-            <button
-              type="button"
-              className="bl-btn"
-              onClick={() => {
-                if (onDirectPublish) onDirectPublish();
-                else void run('publish');
-              }}
-              disabled={refused}
-              title={refused ? 'Fix what the check found first' : 'Publish directly to the SoftN directory'}
-            >
-              Publish…
-            </button>
-            </>}
-            <button
-              type="button"
-              className="bl-btn bl-btn-primary"
-              onClick={() => void run('export')}
-              disabled={bundleProblem != null}
-              title={bundleProblem ? 'Fix what the check found first' : undefined}
-            >
-              {hosted ? 'Download ZIP' : 'Export .softn'}
-            </button>
+            {purpose === 'download' && (
+              <button
+                type="button"
+                className="bl-btn bl-btn-primary"
+                data-primary=""
+                onClick={() => void run('export')}
+                disabled={bundleProblem != null}
+              >
+                {hosted ? 'Download ZIP' : 'Download .softn'}
+              </button>
+            )}
           </div>
         )}
       </div>

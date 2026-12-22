@@ -276,6 +276,7 @@ async function resumeVisit(tab: TabVisit, deps: VisitDeps): Promise<Arrival> {
   let snapshot: ProjectSnapshot;
   try {
     snapshot = prepareProjectSnapshot(await loadBundle(visit.bundle));
+    snapshot.project.remixOf = visit.remixOf;
   } catch {
     writeTabVisit(null);
     return NONE;
@@ -311,6 +312,7 @@ async function arriveFromStudio(id: string, tab: TabVisit | null, deps: VisitDep
   let snapshot: ProjectSnapshot;
   try {
     snapshot = prepareProjectSnapshot(await loadBundle(record.bytes));
+    snapshot.project.remixOf = flip.remixOf;
   } catch (e) {
     await removeFlip(id);
     if (e instanceof OpenDesigner) {
@@ -318,7 +320,7 @@ async function arriveFromStudio(id: string, tab: TabVisit | null, deps: VisitDep
       tidyAddress();
       return { kind: 'designer', project: e.project, retained: e.retained };
     }
-    return failed(`${record.name} could not be opened in the Builder: ${e instanceof Error ? e.message : String(e)} It is as it was in Agent.`);
+    return failed(`${record.name} could not be opened in Builder: ${e instanceof Error ? e.message : String(e)} It is as it was in Agent.`);
   }
   if (moved()) return SUPERSEDED;
 
@@ -333,7 +335,7 @@ async function arriveFromStudio(id: string, tab: TabVisit | null, deps: VisitDep
     }
     if (restore) {
       const keep = await ask(
-        `Your edits to ${earlier.visit.name} in Builder haven’t been sent to Agent. Which copy do you want to open?\n\nChoose the Builder copy to continue editing, then select Back to Agent to send your changes. If you open the Agent copy, you can find unsaved edits under Export → Recovery.`,
+        `Your edits to ${earlier.visit.name} in Builder haven’t been sent to Agent. Which copy do you want to open?\n\nChoose the Builder copy to continue editing, then select Back to Agent to send your changes. If you open the Agent copy, your edits here are put aside, under Recovery in the Download window.`,
         { title: 'Choose a project copy', confirmLabel: 'Open Builder copy', cancelLabel: 'Open Agent copy' },
       );
       if (moved()) return SUPERSEDED;
@@ -364,7 +366,7 @@ async function arriveFromStudio(id: string, tab: TabVisit | null, deps: VisitDep
   // A project the Builder cannot write as it stands is held against what came.
   const opened = written ? await digestFiles(written) : came;
   const kept = await holdVisit(
-    { projectId: flip.projectId, name: record.name, visit: id, openedAt: Date.now(), sent: flip.sent, came, opened, bundle: record.bytes, xdb, workspaces: [], returned: null },
+    { projectId: flip.projectId, name: record.name, visit: id, openedAt: Date.now(), sent: flip.sent, came, opened, bundle: record.bytes, ...(flip.remixOf ? { remixOf: flip.remixOf } : {}), xdb, workspaces: [], returned: null },
     workspace,
   );
   // Removed once the visit is kept: until then the record is what a reload opens.
@@ -447,7 +449,7 @@ export async function stageReturn(visit: OpenVisit, bytes: Uint8Array, stage: ty
   const sent: FileDigests = {};
   for (const path of [...changed, ...gone]) if (visit.sent[path] !== undefined) sent[path] = visit.sent[path];
   const id = await stage(bytes, visit.name, 'studio', { kind: 'return', projectId: visit.projectId, changed, deleted: gone, sent });
-  if (!id) throw new Error('This browser could not hold the changes for Agent. They are still here, and Export keeps a copy of them.');
+  if (!id) throw new Error('This browser could not hold the changes for Agent. They are still here: Download .softn keeps a copy of them.');
   return { url: flipUrl(STUDIO_URL, 'studio', { id, projectId: visit.projectId }), changed: changed.length + gone.length, id };
 }
 
@@ -468,7 +470,7 @@ export interface LeaveDeps {
 export async function backToStudio(view: ViewMode, deps: LeaveDeps = {}): Promise<Leaving> {
   const visit = openVisit();
   if (!visit) return { kind: 'stayed', message: 'This project did not come from Agent.' };
-  if (!studioOffered()) return { kind: 'stayed', message: 'Agent is unavailable here. Export the project and open the file in Agent.' };
+  if (!studioOffered()) return { kind: 'stayed', message: 'Agent is unavailable here. Download the .softn file and open it in Agent.' };
   const save = deps.save ?? saveProject;
   for (let attempt = 0; attempt < 3; attempt++) {
     let staged: StagedReturn | null = null;

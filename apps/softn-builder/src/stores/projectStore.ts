@@ -23,7 +23,9 @@
  */
 
 import { create } from 'zustand';
+import { SETTINGS_FILES } from '@softn/editor-shared/Workbench';
 import { isUnsafeEntryName } from '@softn/core/authoring';
+import { appSlug } from '@softn/bundle-format/links';
 import type { CollectionDef, AssetFile } from '../types/builder';
 import { emptyDeclaration, type PermissionDeclaration } from '../utils/permissions';
 import { logicStarter, type LogicLanguage } from '../utils/logicFiles';
@@ -135,6 +137,16 @@ interface ProjectStore {
   openExtraTabs: string[];
 
   /**
+   * The app in the directory this project was opened as a copy of, by its
+   * name in an address (`&remix=`), or null. Kept with the project so that
+   * publishing the copy says what it is a copy of. It is the editor's own:
+   * nothing of it is written into the app, and setting it is no edit.
+   */
+  remixOf: string | null;
+  /** That app's name when the copy was made; the copy may be given another. */
+  remixName: string | null;
+
+  /**
    * Whether the project is again what was last kept (utils/savedPoint.ts),
    * asked at each edit. Null when nothing is known to be kept, and then only
    * a save makes the project clean. Dropped with the workspace.
@@ -150,6 +162,7 @@ interface ProjectStore {
   setPermissions: (permissions: PermissionDeclaration) => void;
   setPythonPackages: (packages: string[]) => void;
   setProjectFormat: (format: BuilderProjectFormat) => void;
+  setRemixOf: (slug: string | null, name?: string) => void;
 
   // Actions - Logic
   setLogicSource: (source: string) => void;
@@ -219,6 +232,9 @@ export interface SerializedProject {
   /** Absent in sessions written before the setting existed: none. */
   pythonPackages?: string[];
   projectFormat?: BuilderProjectFormat;
+  /** Absent for a project that is a copy of nothing, and in sessions written before it was kept. */
+  remixOf?: string;
+  remixName?: string;
   logicSource: string;
   collections: CollectionDef[];
 }
@@ -258,6 +274,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
   source: emptyRetainedSource(),
   activeExtraPath: null,
   openExtraTabs: [],
+  remixOf: null,
+  remixName: null,
   isAsKept: null,
 
   setName: (name) => {
@@ -286,6 +304,10 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
 
   setProjectFormat: (projectFormat) => {
     set({ projectFormat });
+  },
+
+  setRemixOf: (slug, name) => {
+    set({ remixOf: appSlug(slug), remixName: appSlug(slug) && name ? name : null });
   },
 
   setThemeMode: (mode) => {
@@ -387,7 +409,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
     }
     const clean = path.replace(/^\/+/, '').replace(/\/+/g, '/');
     set((state) => {
-      if (!state.source.extraEntries.has(clean)) return state;
+      if (!state.source.extraEntries.has(clean) && !SETTINGS_FILES.includes(clean)) return state;
       const openExtraTabs = state.openExtraTabs.includes(clean)
         ? state.openExtraTabs
         : [...state.openExtraTabs, clean];
@@ -556,6 +578,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
       source: emptyRetainedSource(),
       activeExtraPath: null,
       openExtraTabs: [],
+      remixOf: null,
+      remixName: null,
       isAsKept: null,
     }));
   },
@@ -571,6 +595,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
       permissions: state.permissions,
       pythonPackages: state.pythonPackages,
       ...(state.projectFormat === 'web' ? { projectFormat: 'web' as const } : {}),
+      ...(state.remixOf ? { remixOf: state.remixOf, ...(state.remixName ? { remixName: state.remixName } : {}) } : {}),
       logicSource: state.logicSource,
       collections: state.collections,
     };
@@ -587,6 +612,8 @@ export const useProjectStore = create<ProjectStore>((set, get) => {
       permissions: data.permissions ? { ...emptyDeclaration(), ...data.permissions } : emptyDeclaration(),
       pythonPackages: Array.isArray(data.pythonPackages) ? data.pythonPackages.filter((name) => typeof name === 'string') : [],
       projectFormat: data.projectFormat === 'web' ? 'web' : 'ui',
+      remixOf: appSlug(data.remixOf),
+      remixName: appSlug(data.remixOf) && typeof data.remixName === 'string' ? data.remixName : null,
       logicSource: data.logicSource || '',
       collections: data.collections || [],
       isDirty: false,

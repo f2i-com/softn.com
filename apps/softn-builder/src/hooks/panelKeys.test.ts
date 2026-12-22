@@ -11,17 +11,17 @@
  *
  * F6 goes to the next panel and Shift+F6 to the one before, from anywhere,
  * a code editor included: the panels are what App marks as such
- * (`data-panel`). Both keys are named beside each code editor and in the
- * list of shortcuts.
+ * (`data-panel`). Both keys are named in the list of shortcuts, and the
+ * editor says its own to somebody who came to it with Tab.
  */
 
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useWorkspaceShortcuts } from './useWorkspaceShortcuts';
 import { focusPanel } from '../utils/panelFocus';
 import { tabFocusKeyLabel } from '../utils/platformKeys';
-import { EditorWayOut } from '../components/editor/EditorWayOut';
+import { CodeEditor } from '../components/editor/CodeEditor';
 import { ShortcutsDialog } from '../components/toolbar/ShortcutsDialog';
 
 declare global {
@@ -34,7 +34,7 @@ let root: Root;
 
 function Workspace(): null {
   const nothing = () => undefined;
-  useWorkspaceShortcuts({ blocked: false, narrow: false, canvas: true, save: nothing, open: nothing, create: nothing, export: nothing, shortcuts: nothing, changeView: nothing });
+  useWorkspaceShortcuts({ blocked: false, narrow: false, canvas: true, save: nothing, open: nothing, create: nothing, download: nothing, shortcuts: nothing, changeView: nothing });
   return null;
 }
 
@@ -120,13 +120,24 @@ describe('F6', () => {
 });
 
 describe('the way out of a code editor', () => {
-  it('is said beside the editor: F6, and the editor\'s own key that hands Tab back', () => {
+  it('is said once the editor was reached with Tab, and not to somebody who clicked in it', async () => {
     const mount = document.createElement('div');
     host.appendChild(mount);
-    const hint = createRoot(mount);
-    act(() => hint.render(React.createElement(EditorWayOut)));
-    expect(mount.textContent).toBe(`Tab indents here. F6 goes to the next panel; ${tabFocusKeyLabel()} lets Tab leave.`);
-    act(() => hint.unmount());
+    const editor = createRoot(mount);
+    act(() => editor.render(React.createElement(CodeEditor, { value: 'let a = 1;', onChange: () => {} })));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const said = () => mount.querySelector<HTMLElement>('.softn-editor-hint:not([hidden])')?.textContent ?? '';
+    const field = mount.querySelector('textarea')!;
+    act(() => field.focus());
+    expect(mount.textContent).not.toContain('F6');
+    expect(said()).toBe('');
+    act(() => {
+      field.blur();
+      field.focus();
+      field.dispatchEvent(new KeyboardEvent('keyup', { key: 'Tab', bubbles: true }));
+    });
+    expect(said()).toContain('Tab indents here.');
+    act(() => editor.unmount());
   });
 
   it('names the editor\'s key, the same on every platform', () => {

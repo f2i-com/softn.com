@@ -149,8 +149,8 @@ function EntityNodeComponent({ data, selected }: EntityNodeProps) {
 
       <div style={{ position: 'relative', display: 'flex', justifyContent: 'space-between', padding: '6px 12px', fontSize: 10.5, color: 'var(--dim)', borderBottom: '1px solid var(--line-soft)' }}>
         <Handle id="collection-target" type="target" position={Position.Left} style={styles.handle} title={`Connect to ${entity.name}`} aria-label={`Connect to ${entity.name}`} />
-        <span>Connect here</span><span>Link collection →</span>
-        <Handle id="collection-source" type="source" position={Position.Right} style={styles.handle} title={`Link ${entity.name} to a collection`} aria-label={`Link ${entity.name} to a collection`} />
+        <span>Connect here</span><span>Link a list</span>
+        <Handle id="collection-source" type="source" position={Position.Right} style={styles.handle} title={`Link ${entity.name} to another list`} aria-label={`Link ${entity.name} to another list`} />
       </div>
 
       <div style={styles.fields}>

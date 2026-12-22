@@ -153,7 +153,7 @@ function entries(): Record<string, Uint8Array> {
     'xdb/tags.xdb': strToU8(JSON.stringify(TAGS_XDB, null, 2)),
     'assets/icon.png': PNG,
     'assets/notes.txt': strToU8('plain notes\n'),
-    'README.md': strToU8('# Not a group the Builder knows\n'),
+    'README.md': strToU8('# Not a group Builder knows\n'),
   };
 }
 

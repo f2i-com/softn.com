@@ -63,6 +63,8 @@ export interface StudioVisit {
   opened: FileDigests;
   /** The bundle as it came. */
   bundle: Uint8Array;
+  /** The listed app the project is a copy of, which a bundle does not say. */
+  remixOf?: string;
   xdb: KeptXdbFile[];
   /** The workspaces this visit has been open as, newest last: a restored session is a new one. */
   workspaces: string[];

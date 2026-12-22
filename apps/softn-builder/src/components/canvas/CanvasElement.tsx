@@ -5,15 +5,18 @@
 import React, { useCallback, useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { assetObjectUrl } from '@softn/core/authoring';
 import { useCanvasStore } from '../../stores/canvasStore';
-import { useHistoryStore } from '../../stores/historyStore';
 import { useProjectStore } from '../../stores/projectStore';
 import { useCurrentAssets } from '../../utils/projectAssets';
 import { assetCallPath, assetNamed } from '../../utils/assetSource';
 import { isRemoteAddress, remoteShown, showRemotePicture, useShownPictures } from '../../utils/remotePictures';
 import { useFilesStore } from '../../stores/filesStore';
 import { DrawnComponent } from './DrawnComponent';
-import { addDropped } from '../../utils/pageDrop';
 import { SelectionBox } from './SelectionBox';
+import { answered, draggedTypeOf, isDescendantOf, letGoOver, pressOn } from './canvasDrag';
+import { HtmlRegion } from './HtmlElements';
+import { elementByKey } from './HtmlRows';
+import { isDrawnTag } from '../../utils/nativeDrawing';
+import { ARTBOARD } from '../../utils/pageStyles';
 import { getComponentMeta } from '../../utils/componentRegistry';
 import { blockHeaderText } from '../../utils/sourceGenerator';
 import { acceptsChildren, blockDescription, branchEnd, canDropInto, elementLabel, hasTextField, isTextNode, takesInline } from '../../utils/blocks';
@@ -24,26 +27,11 @@ import { TokenIcon } from '../icons/TokenIcon';
 import type { CanvasElement as CanvasElementType, DropIndicator } from '../../types/builder';
 
 /**
- * The pointer events an element has already answered. An element inside
- * another is under the pointer together with it, and both hear the pointer
- * move: the inner one hears first and its answer is the one that counts.
- * The outer one used to hear last and overwrite it, so a drop over a Card
- * in a Stack always went to the Stack.
- */
-const answered = new WeakSet<Event>();
-
-/**
  * The drawn components that stay drawn when they hold something that is not
  * among their words: what they hold goes under their own content, which is
  * where the canvas draws an element's children.
  */
 const DRAWN_OVER_ITS_CHILDREN: ReadonlySet<string> = new Set(['EmptyState']);
-
-/** What is being dragged, as the type the drop rules ask about. */
-function draggedTypeOf(state: { draggedType: string | null; draggedElementId: string | null; elements: Map<string, CanvasElementType> }): string | null {
-  if (state.draggedType) return state.draggedType;
-  return state.draggedElementId ? state.elements.get(state.draggedElementId)?.componentType ?? null : null;
-}
 
 /** The place an element's wrapper draws for its own children, or null when it draws none. */
 function ownChildrenArea(wrapper: HTMLElement): HTMLElement | null {
@@ -126,25 +114,13 @@ function placeAmong(area: HTMLElement, y: number): number {
   return at === -1 ? drawn.length : at;
 }
 
-// Check if an element is a descendant of another
-function isDescendantOf(
-  elements: Map<string, CanvasElementType>,
-  childId: string,
-  parentId: string
-): boolean {
-  let current = elements.get(childId);
-  while (current && current.parentId) {
-    if (current.parentId === parentId) return true;
-    current = elements.get(current.parentId);
-  }
-  return false;
-}
-
 interface Props {
   elementId: string;
   depth?: number;
   focusedElementId?: string | null;
   onTreeFocusChange?: (elementId: string) => void;
+  /** It lies among HTML, which shows the line where a drop goes itself (HtmlOverlay.tsx). */
+  inHtml?: boolean;
 }
 
 const styles: Record<string, React.CSSProperties> = {
@@ -275,11 +251,42 @@ const styles: Record<string, React.CSSProperties> = {
   },
 };
 
-export const CanvasElement = React.memo(function CanvasElement({
+/** An element of the page, on the canvas: HTML drawn as itself, and anything else in a box of the canvas's. */
+export const CanvasElement = React.memo(function CanvasElement(props: Props) {
+  const { elementId, depth = 0, focusedElementId, onTreeFocusChange } = props;
+  const html = useCanvasStore((s) => {
+    const element = s.elements.get(elementId);
+    return element !== undefined && !element.block && isDrawnTag(element.componentType);
+  });
+  const ids = useMemo(() => [elementId], [elementId]);
+  if (!html) return <ElementBox {...props} />;
+  return (
+    <HtmlRegion
+      ids={ids}
+      depth={depth}
+      focusedElementId={focusedElementId}
+      onTreeFocusChange={onTreeFocusChange}
+      drawComponent={(id, at) => <CanvasElement elementId={id} depth={at} focusedElementId={focusedElementId} onTreeFocusChange={onTreeFocusChange} inHtml />}
+      frame={drawInBoxes}
+    />
+  );
+});
+
+/** HTML among the canvas's boxes stands on the canvas's page: the page's stylesheet is about it, and its rules for the page itself are not. */
+const drawInBoxes = (drawn: React.ReactNode) => (
+  <div data-html-page="" data-in-boxes="">
+    <div data-softn-app={ARTBOARD} style={{ display: 'contents' }}>
+      <div style={{ display: 'contents' }}>{drawn}</div>
+    </div>
+  </div>
+);
+
+const ElementBox = React.memo(function ElementBox({
   elementId,
   depth = 0,
   focusedElementId,
   onTreeFocusChange,
+  inHtml = false,
 }: Props) {
   // Fine-grained store selectors — only re-renders when this element's own state changes.
   const element = useCanvasStore((s) => s.elements.get(elementId));
@@ -514,60 +521,13 @@ export const CanvasElement = React.memo(function CanvasElement({
       if (ownArea?.contains(target)) return;
 
       e.stopPropagation();
-
-      const startX = e.clientX;
-      const startY = e.clientY;
-      let dragActivated = false;
-
-      const handleMouseMove = (moveEvent: MouseEvent) => {
-        if (dragActivated) return;
-        const deltaX = Math.abs(moveEvent.clientX - startX);
-        const deltaY = Math.abs(moveEvent.clientY - startY);
-        if (deltaX + deltaY >= 5) {
-          dragActivated = true;
-          setDraggedElementId(elementId);
-        }
-      };
-
-      const handleMouseUp = () => {
-        window.removeEventListener('mousemove', handleMouseMove);
-        window.removeEventListener('mouseup', handleMouseUp);
-      };
-
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
-    },
-    [elementId, setDraggedElementId]
-  );
-
-  // Handle mouse up for dropping onto this element (uses dropIndicator for position)
-  const handleMouseUp = useCallback(
-    (e: React.MouseEvent) => {
-      const state = useCanvasStore.getState();
-      const indicator = state.dropIndicator;
-
-      // Drop a new palette component
-      if (state.draggedType && indicator) {
-        e.stopPropagation();
-        addDropped(state.draggedType, indicator.parentId, indicator.index, indicator.side, () => useHistoryStore.getState().push(state.elements, state.rootId));
-        state.setDraggedType(null);
-        state.setDropIndicator(null);
-        return;
-      }
-
-      // Move an existing canvas element
-      if (state.draggedElementId && state.draggedElementId !== elementId && indicator) {
-        e.stopPropagation();
-        state.moveElement(state.draggedElementId, indicator.parentId, indicator.index, indicator.side);
-        // A step to undo, when something moved: let go where it was, it is none.
-        if (useCanvasStore.getState().elements !== state.elements) useHistoryStore.getState().push(state.elements, state.rootId);
-        state.setDraggedElementId(null);
-        state.setDropIndicator(null);
-        return;
-      }
+      pressOn(elementId, e.clientX, e.clientY);
     },
     [elementId]
   );
+
+  // Handle mouse up for dropping onto this element (uses dropIndicator for position)
+  const handleMouseUp = useCallback((e: React.MouseEvent) => letGoOver(elementId, e), [elementId]);
 
   // Track when drag enters/leaves this element
   const handleMouseEnter = useCallback(() => {
@@ -605,7 +565,7 @@ export const CanvasElement = React.memo(function CanvasElement({
       resolvedSrc = resolvedLogicStrings[src];
     }
 
-    if (/^(https?:|data:|blob:)/i.test(resolvedSrc) || isRemoteAddress(resolvedSrc)) {
+    if (/^data:image\//i.test(resolvedSrc) || isRemoteAddress(resolvedSrc)) {
       // A component drawn as itself is given nothing the browser would go
       // and fetch (utils/drawnProps.ts): an Avatar with an address keeps its
       // initials here. An Image at an address was fetched as its file was
@@ -683,6 +643,12 @@ export const CanvasElement = React.memo(function CanvasElement({
           current.parentElement?.closest<HTMLElement>('[data-canvas-treeitem="true"]') ?? undefined;
       }
 
+      // With HTML among the page's elements, what the keyboard reaches of it is not where it is drawn: by the page's own order.
+      if (tree.querySelector('[data-canvas-row]')) {
+        const next = elementByKey(e.key, elementId);
+        target = next === null ? undefined : tree.querySelector<HTMLElement>(`[data-canvas-element-id="${next}"]`) ?? undefined;
+      }
+
       if (!target || target === current) return;
       const targetId = target.dataset.canvasElementId;
       if (targetId) onTreeFocusChange?.(targetId);
@@ -727,8 +693,8 @@ export const CanvasElement = React.memo(function CanvasElement({
     }
     return place;
   });
-  const showLineBefore = (dropPlace & LINE_BEFORE) !== 0;
-  const showLineAfter = (dropPlace & LINE_AFTER) !== 0;
+  const showLineBefore = !inHtml && (dropPlace & LINE_BEFORE) !== 0;
+  const showLineAfter = !inHtml && (dropPlace & LINE_AFTER) !== 0;
   const showDropInto = (dropPlace & DROP_INTO) !== 0;
 
   // Determine if we should show that this element can receive drops

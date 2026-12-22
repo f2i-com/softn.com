@@ -88,7 +88,7 @@ describe('relationship editing', () => {
     const dialog = host.querySelector('[role="dialog"]')!;
     expect(dialog.getAttribute('aria-modal')).toBe('true');
     expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe('Add relationship');
-    expect(document.activeElement).toBe(field('Source collection'));
+    expect(document.activeElement).toBe(field('Source list'));
     expect(host.querySelectorAll('input[type="radio"]')).toHaveLength(4);
     expect(host.textContent).toContain('Many orders belong to one customer.');
     expect(host.textContent).toContain('orders stores the target record ID from customers');
@@ -126,7 +126,7 @@ describe('relationship editing', () => {
   it('requires both endpoints and a nonempty new-field name without dropping the form', () => {
     mount({ initial: { ...initial, targetEntityId: '' } }); submit();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('source and target');
-    change('Target collection', 'customers'); change('Reference field', 'new'); change('New reference field name', '  '); submit();
+    change('Target list', 'customers'); change('Reference field', 'new'); change('New reference field name', '  '); submit();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('name for the new reference field');
     expect(onSave).not.toHaveBeenCalled(); expect(onClose).not.toHaveBeenCalled();
   });
@@ -158,10 +158,10 @@ describe('relationship editing', () => {
   it('clears a conflicting reference on endpoint changes and keeps a plain string choice valid', () => {
     mount({ initial: { ...initial, sourceFieldId: 'customer-id' } });
     expect(field('Reference field').value).toBe('field:customer-id');
-    change('Target collection', 'suppliers'); expect(field('Reference field').value).toBe('');
+    change('Target list', 'suppliers'); expect(field('Reference field').value).toBe('');
     change('Reference field', 'field:customer-name');
-    change('Target collection', 'customers'); expect(field('Reference field').value).toBe('field:customer-name');
-    change('Source collection', 'customers'); expect(field('Reference field').value).toBe('');
+    change('Target list', 'customers'); expect(field('Reference field').value).toBe('field:customer-name');
+    change('Source list', 'customers'); expect(field('Reference field').value).toBe('');
     submit(); expect(onSave).toHaveBeenCalledWith({ ...initial, sourceEntityId: 'customers', sourceFieldId: '' });
   });
 
@@ -170,7 +170,7 @@ describe('relationship editing', () => {
     mount({ initial: { ...initial, sourceFieldId: 'customer-id' } });
     choose('one-to-many');
     expect([...host.querySelectorAll('select')]).toHaveLength(2);
-    expect(host.textContent).toContain('reverse the collections');
+    expect(host.textContent).toContain('reverse the lists');
     choose('many-to-one'); expect(field('Reference field').value).toBe('');
     submit(); expect(onSave).toHaveBeenCalledWith(initial); expect(entities).toEqual(before);
   });
@@ -187,7 +187,7 @@ describe('relationship editing', () => {
     mount({ editing: true, initial: { ...initial, type: 'one-to-many', sourceFieldId: 'customer-id' } });
     expect(host.querySelector('h2')?.textContent).toBe('Edit relationship');
     submit(); expect(onSave).toHaveBeenLastCalledWith({ ...initial, type: 'one-to-many', sourceFieldId: '' });
-    choose('many-to-one'); change('Source collection', 'customers'); change('Reference field', 'field:manager-id'); submit();
+    choose('many-to-one'); change('Source list', 'customers'); change('Reference field', 'field:manager-id'); submit();
     expect(onSave).toHaveBeenLastCalledWith({ ...initial, sourceEntityId: 'customers', sourceFieldId: 'manager-id' });
   });
 
@@ -241,7 +241,7 @@ describe('relationship keyboard controls', () => {
     edge.focus();
     expect(document.activeElement).toBe(edge);
     act(() => edge.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    expect(document.activeElement).toBe(field('Source collection'));
+    expect(document.activeElement).toBe(field('Source list'));
     key(document.activeElement!, 'Escape');
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(document.activeElement).toBe(edge);

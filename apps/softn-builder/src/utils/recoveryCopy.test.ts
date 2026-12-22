@@ -4,7 +4,7 @@
  *
  * Driven first: build a page, do not save, and look in the browser's
  * store. It was empty. The record a session is restored from was written
- * by Save and by Export alone, so a tab closed by mistake took everything
+ * by Save and by a download alone, so a tab closed by mistake took everything
  * since the last of those with it; and two tabs each wrote the one record
  * at their own Save with nothing said to the other.
  *
@@ -25,11 +25,14 @@ import { useHistoryStore } from '../stores/historyStore';
 import { useNotificationStore } from '../stores/notificationStore';
 import { useProjectStore } from '../stores/projectStore';
 import { useSchemaStore } from '../stores/schemaStore';
-import { QUARANTINE_ASSETS_KEY, QUARANTINE_STORAGE_KEY, RECOVERY_UNREAD, SESSION_STORAGE_KEY, SET_ASIDE_NOT_RESTORED, captureSession, commitProjectSnapshot, discardQuarantinedSession, exportQuarantinedSession, noteOpenedFromLink, noteRestoreOffered, prepareSessionSnapshot, readQuarantinedSession, restoredFromStore, setAsideUnrestored, startupAction, takeOpenedFromLink } from './openProject';
+import { QUARANTINE_ASSETS_KEY, QUARANTINE_STORAGE_KEY, RECOVERY_UNREAD, SESSION_STORAGE_KEY, SET_ASIDE_NOT_RESTORED, captureSession, commitProjectSnapshot, discardQuarantinedSession, exportQuarantinedSession, noteOpenedFromLink, noteRestoreOffered, prepareSessionSnapshot, readQuarantinedSession, restoredFromStore, setAsideUnrestored, startupAction, takeOpenedFromLink, workPutAside } from './openProject';
 import { RECOVERY_OWNER_KEY, TAB_ID, recoveryOf, restoreOffer, writeRecoveryCopy } from './recoveryCopy';
 import { SESSION_ASSETS_KEY, joinStoredSession, resetRefusedAssets } from './storedAssets';
 import { resetPersistedRevisions, saveProject, sessionNotes } from './saveProject';
 import { keepSavedPoint } from './savedPoint';
+import { writeTabVisit } from './studioLink';
+import { savedWords, useUnsavedMarks, useDeviceCopyStore } from '../stores/deviceCopyStore';
+import { useUnsavedChanges } from '../hooks/useUnsavedChanges';
 import { redoCanvas, undoCanvas } from './canvasHistory';
 
 declare global {
@@ -209,7 +212,7 @@ describe('the copy of unsaved work', () => {
   it('keeps a session that would not restore in Recovery when it has room, and says so', () => {
     window.localStorage.setItem(SESSION_STORAGE_KEY, '{"project":{"name":"Broken"},"files":');
     const raw = stored()!;
-    expect(setAsideUnrestored(raw, new Error('Unexpected end of JSON input'), null)).toBe('It was kept; download it from Export → Recovery.');
+    expect(setAsideUnrestored(raw, new Error('Unexpected end of JSON input'), null)).toBe('It was kept: it is under Recovery in the Download window.');
     expect(readQuarantinedSession()).toMatchObject({ payload: raw, error: 'Unexpected end of JSON input' });
     expect(stored()).toBeNull();
   });
@@ -411,7 +414,7 @@ describe('the copy of unsaved work', () => {
     expect(stored()).toBe('not a session at all');
     expect(window.localStorage.getItem(QUARANTINE_STORAGE_KEY)).toBe(earlier);
     // What the person is told says how to make room, and Download alone does not.
-    expect(recoveryHeld('x', 'recovery')).toMatch(/download the one in Export → Recovery if you want it, then discard it\.$/);
+    expect(recoveryHeld('x', 'recovery')).toMatch(/make room: Recovery, in the Download window, has the work that was put aside\.$/);
   });
 
   it('leaves a session Save wrote alone when a link opens over it: that work has a file', () => {
@@ -493,7 +496,7 @@ describe('a save straight after a link opens a project over unsaved work', () =>
       expect(outcome).toMatchObject({ kind: 'saved', sessionStored: false, sessionHeld: { keeping: 'Field Notes', reason: 'recovery' } });
       expect('sessionError' in outcome && outcome.sessionError).toBeFalsy();
       expect(stored()).toBe(first);
-      expect(sessionNotes(outcome as never)).toEqual(['Your unsaved work on Field Notes is still kept for recovery, and was not replaced: the file is this project’s copy.']);
+      expect(sessionNotes(outcome as never)).toEqual(['This device still keeps your work on Field Notes, so this project is kept in its file alone.']);
     }
   });
 
@@ -536,11 +539,13 @@ describe('the offer made on the next open', () => {
 describe('while a project is being edited', () => {
   let host: HTMLDivElement;
   let root: Root;
-  function Editor({ enabled = true }: { enabled?: boolean }): null {
-    useRecoveryCopy('design', enabled);
+  function Editor({ enabled = true, shown = false }: { enabled?: boolean; shown?: boolean }): null {
+    useRecoveryCopy('design', enabled, shown);
     return null;
   }
-  const open = (enabled = true) => act(() => root.render(React.createElement(Editor, { enabled })));
+  const open = (enabled = true, shown = false) => act(() => root.render(React.createElement(Editor, { enabled, shown })));
+  /** What the toolbar says beside the project's name. */
+  const words = () => savedWords(useDeviceCopyStore.getState(), useProjectStore.getState().isDirty);
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -555,10 +560,139 @@ describe('while a project is being edited', () => {
     vi.restoreAllMocks();
   });
 
-  it('nothing is kept for a project with nothing unsaved', () => {
+  it('nothing is kept while the choices for a project are shown', () => {
     open();
     act(() => void vi.advanceTimersByTime(RECOVERY_DELAY_MS * 3));
     expect(stored()).toBeNull();
+    expect(words()).toBe('');
+  });
+
+  it('a project just opened is kept at once, not as unsaved work, and said to be saved on this device', () => {
+    // A reload before the first change ended on the choices, with no sign of the app that was open.
+    kept();
+    open(true, true);
+    expect(words()).toBe('Saving…');
+    act(() => void vi.advanceTimersByTime(0));
+    expect(JSON.parse(stored()!).project.name).toBe('Field Notes');
+    expect(recoveryOf(stored()!)).toBeNull();
+    expect(useProjectStore.getState().isDirty).toBe(false);
+    expect(words()).toBe('Saved on this device');
+    // The next one opened takes its place, and nothing is put aside: neither was changed.
+    act(() => { everythingNew(); useProjectStore.getState().setName('Trail Pack'); useProjectStore.getState().markClean(); kept(); });
+    act(() => void vi.advanceTimersByTime(0));
+    expect(JSON.parse(stored()!).project.name).toBe('Trail Pack');
+    expect(readQuarantinedSession()).toBeNull();
+  });
+
+  it('is kept with what it is a copy of', () => {
+    act(() => useProjectStore.getState().setRemixOf('customer-service', 'Service Desk'));
+    open(true, true);
+    act(() => void vi.advanceTimersByTime(0));
+    everythingNew();
+    commitProjectSnapshot(prepareSessionSnapshot(stored()!));
+    expect(useProjectStore.getState()).toMatchObject({ remixOf: 'customer-service', remixName: 'Service Desk' });
+  });
+
+  it('puts aside the unsaved work a project was opened over, and has it to go back to', () => {
+    edit('Only copy of this');
+    writeRecoveryCopy({ view: 'design' });
+    const first = stored()!;
+    noteOpenedFromLink();
+    everythingNew();
+    act(() => { useProjectStore.getState().setName('Trail Pack'); useProjectStore.getState().markClean(); });
+    open(true, true);
+    act(() => void vi.advanceTimersByTime(0));
+    expect(JSON.parse(stored()!).project.name).toBe('Trail Pack');
+    expect(said()).toEqual(['Your work on Field Notes was put aside. Close this project to go back to it.']);
+    // Close takes this project's copy away, and the start page has the other to go on with.
+    window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    const earlier = workPutAside()!;
+    expect(earlier.name).toBe('Field Notes');
+    expect(earlier.back()).toBe(first);
+    expect(stored()).toBe(first);
+    expect(readQuarantinedSession()).toBeNull();
+    expect(workPutAside()).toBeNull();
+  });
+
+  it('is not written over another tab’s unsaved work by a project that is only looked at', () => {
+    edit('Theirs');
+    writeRecoveryCopy({ view: 'design' });
+    const theirs = JSON.stringify({ ...JSON.parse(stored()!), recovery: { tab: 'another-tab', unsaved: true, assets: 'kept' } });
+    window.localStorage.setItem(SESSION_STORAGE_KEY, theirs);
+    everythingNew();
+    useProjectStore.getState().markClean();
+    kept();
+    open(true, true);
+    act(() => void vi.advanceTimersByTime(RECOVERY_DELAY_MS * 2));
+    expect(stored()).toBe(theirs);
+    expect(words()).toBe('');
+  });
+
+  it('is not written for a project come from Agent that nothing was changed in: it is Agent’s to keep', () => {
+    kept();
+    writeTabVisit({ projectId: useProjectStore.getState().projectId, visit: 'agent-1' });
+    try {
+      open(true, true);
+      act(() => void vi.advanceTimersByTime(RECOVERY_DELAY_MS * 2));
+      expect(stored()).toBeNull();
+      act(() => edit('changed here'));
+      act(() => void vi.advanceTimersByTime(RECOVERY_DELAY_MS + 10));
+      expect(stored()).toContain('changed here');
+    } finally {
+      writeTabVisit(null);
+    }
+  });
+
+  it('is not kept without its pictures when it was only opened: that is not the app, and the words say so', () => {
+    asset('large.png', 4000);
+    act(() => useProjectStore.getState().markClean());
+    kept();
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+      if (key === SESSION_ASSETS_KEY && value.length > 1000) throw new DOMException('full', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    });
+    open(true, true);
+    act(() => void vi.advanceTimersByTime(0));
+    expect(stored()).toBeNull();
+    expect(words()).toBe('Not saved');
+  });
+
+  it('says that a project is too large for the browser, and marks its files as unsaved then and only then', () => {
+    const marks: boolean[] = [];
+    function Marks(): null { marks.push(useUnsavedMarks()); return null; }
+    act(() => root.render(React.createElement(React.Fragment, null, React.createElement(Editor, { shown: true }), React.createElement(Marks))));
+    act(() => edit('one'));
+    act(() => void vi.advanceTimersByTime(RECOVERY_DELAY_MS + 10));
+    // The words beside the name said "Saved on this device", and a dot on the file "unsaved changes".
+    expect([words(), marks.at(-1)]).toEqual(['Saved on this device', false]);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+    act(() => edit('two' + ' '.repeat(5_000_000)));
+    act(() => void vi.advanceTimersByTime(RECOVERY_DELAY_MS + 10));
+    expect([words(), marks.at(-1)]).toEqual(['Too large to keep in this browser', true]);
+  });
+
+  it('says that nothing is saved where nothing could be, and asks before the page is left with it', () => {
+    function Guard(): null { useUnsavedChanges(); return null; }
+    const leave = () => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    act(() => root.render(React.createElement(React.Fragment, null, React.createElement(Editor, { shown: true }), React.createElement(Guard))));
+    act(() => edit('one'));
+    // Not written yet: leaving writes it, and there is nothing to ask.
+    expect(leave()).toBe(false);
+    expect(stored()).toContain('one');
+    expect(words()).toBe('Saved on this device');
+
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    act(() => edit('two'));
+    act(() => void vi.advanceTimersByTime(RECOVERY_DELAY_MS + 10));
+    expect(words()).toBe('Not saved');
+    expect(leave()).toBe(true);
   });
 
   it('the copy is written a moment after the last change, not at each one', () => {

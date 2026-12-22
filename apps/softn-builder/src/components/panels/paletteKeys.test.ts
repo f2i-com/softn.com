@@ -44,7 +44,7 @@ const key = (target: Element, name: string) => act(() => void target.dispatchEve
 /** The workspace's own keys, heard at the window as in the app: Ctrl+Z, and Alt+Shift with an arrow. */
 function Workspace(): null {
   const nothing = () => undefined;
-  useWorkspaceShortcuts({ blocked: false, narrow: false, canvas: true, save: nothing, open: nothing, create: nothing, export: nothing, shortcuts: nothing, changeView: nothing });
+  useWorkspaceShortcuts({ blocked: false, narrow: false, canvas: true, save: nothing, open: nothing, create: nothing, download: nothing, shortcuts: nothing, changeView: nothing });
   return null;
 }
 const order = () => canvas().elements.get(canvas().rootId!)!.children.map((id) => canvas().elements.get(id)!.componentType);

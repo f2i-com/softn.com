@@ -9,7 +9,6 @@ import { useFilesStore } from '../stores/filesStore';
 import { useCanvasStore } from '../stores/canvasStore';
 import { useSchemaStore } from '../stores/schemaStore';
 import {
-  clearBuilderWorkspace,
   clearStoredSession,
   commitProjectSnapshot,
   prepareProjectSnapshot,
@@ -17,6 +16,7 @@ import {
   SESSION_STORAGE_KEY,
   startupAction,
 } from './openProject';
+import { startBlankProject } from './newProject';
 import { SESSION_ASSETS_KEY } from './storedAssets';
 import { buildProjectBundle } from './buildProjectBundle';
 import { loadBundle } from './bundleLoader';
@@ -55,7 +55,7 @@ beforeEach(async () => {
   }
 });
 
-describe('Builder clear session & workspace reset', () => {
+describe('the stored session', () => {
   it('clears all stored session/quarantine keys so startup does not prompt or restore deleted work', () => {
     window.localStorage.setItem(SESSION_STORAGE_KEY, '{"savedAt":"2026-11-21"}');
     window.localStorage.setItem(SESSION_ASSETS_KEY, '{"entries":{}}');
@@ -65,7 +65,8 @@ describe('Builder clear session & workspace reset', () => {
     useProjectStore.getState().setName('Dirty Draft');
     expect(useProjectStore.getState().isDirty).toBe(true);
 
-    clearBuilderWorkspace();
+    clearStoredSession();
+    startBlankProject();
 
     expect(window.localStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
     expect(window.localStorage.getItem(SESSION_ASSETS_KEY)).toBeNull();

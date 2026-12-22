@@ -46,20 +46,20 @@ export class AppBoundary extends React.Component<{ children: React.ReactNode }, 
     return (
       <div role="alert" data-builder-stopped="true" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24, background: 'var(--ink)', color: 'var(--paper)', fontFamily: 'inherit' }}>
         <div style={{ maxWidth: 520, display: 'grid', gap: 12 }}>
-          <h1 style={{ margin: 0, fontSize: 20 }}>The Builder stopped</h1>
+          <h1 style={{ margin: 0, fontSize: 20 }}>Builder stopped</h1>
           <p style={{ margin: 0, lineHeight: 1.5 }}>
             Something in it could not be drawn: {error.message || 'an error with no message'}.
           </p>
           <p style={{ margin: 0, lineHeight: 1.5 }}>
             {kept === true
-              ? 'Your unsaved work has been kept in this browser. Reload, and the Builder offers it back.'
+              ? 'Your work is saved on this device. Reload to go on with it.'
               : kept === false
-                ? 'Your unsaved work could not be kept in this browser. Reload to carry on from what was last kept or saved.'
+                ? 'Your last changes could not be saved on this device. Reload to go on from what was saved before them.'
                 : 'Reload to carry on.'}
           </p>
           <div>
             <button type="button" className="bl-btn bl-btn-primary" onClick={() => window.location.reload()}>
-              Reload the Builder
+              Reload Builder
             </button>
           </div>
         </div>

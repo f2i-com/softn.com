@@ -1,0 +1,231 @@
+/*
+ * The start screen (components/toolbar/StartScreen.tsx). The apps are the
+ * page: their pictures are the largest thing on it. What else there is to
+ * start from is a row of smaller cards under them, and on a phone every one
+ * is a row of the same shape, so the whole list is on one screen and a half.
+ */
+
+.bl-start {
+  height: 100%;
+  overflow: auto;
+  outline: 2px dashed transparent;
+  outline-offset: -12px;
+}
+
+.bl-start[data-drop] {
+  outline-color: var(--paper);
+}
+
+.bl-start-page {
+  box-sizing: border-box;
+  display: grid;
+  gap: clamp(20px, 3.5vh, 32px);
+  max-width: 66rem;
+  margin: 0 auto;
+  padding: clamp(20px, 4.5vh, 48px) 32px 32px;
+}
+
+.bl-start :is(h1, h2, p) {
+  margin: 0;
+}
+
+.bl-start h1 {
+  font: 700 2rem/1.15 var(--display);
+  letter-spacing: -0.025em;
+  color: var(--paper);
+}
+
+.bl-start h2 {
+  font: 700 1.125rem/1.3 var(--display);
+  letter-spacing: -0.015em;
+  color: var(--paper);
+}
+
+.bl-start-note,
+.bl-start-earlier {
+  font: 0.875rem/1.5 var(--body);
+  color: var(--dim);
+}
+
+.bl-start .bl-start-earlier {
+  margin-top: -12px;
+}
+
+.bl-start-earlier strong {
+  font-weight: 600;
+  color: var(--paper);
+}
+
+.bl-start-note {
+  padding-top: 2px;
+}
+
+.bl-start-apps,
+.bl-start-others {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.bl-start-card,
+.bl-start-row {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--ink-2);
+  color: var(--paper);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms var(--ease);
+}
+
+.bl-start-card {
+  display: block;
+}
+
+.bl-start-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: center;
+}
+
+:is(.bl-start-card, .bl-start-row):hover {
+  border-color: var(--paper);
+}
+
+:is(.bl-start-card, .bl-start-row)[aria-disabled='true'] {
+  cursor: progress;
+}
+
+:is(.bl-start-card, .bl-start-row)[aria-disabled='true']:not([aria-busy='true']) {
+  opacity: 0.55;
+}
+
+.bl-start-card > img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  object-position: top;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.bl-start-words {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 12px 16px;
+  font: 0.875rem/1.4 var(--body);
+  color: var(--dim);
+}
+
+.bl-start-words strong {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--paper);
+}
+
+.bl-start-picture {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  min-height: 76px;
+  border-right: 1px solid var(--line-soft);
+  background: var(--ink-3);
+  color: var(--dim);
+}
+
+.bl-start-picture > img {
+  display: block;
+  width: 88px;
+  height: 100%;
+  object-fit: cover;
+}
+
+.bl-start-picture .bl-starter-thumbnail {
+  width: 56px;
+  height: 44px;
+}
+
+.bl-start-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+}
+
+@media (max-width: 860px) {
+  .bl-start-page {
+    gap: 24px;
+    padding: 20px 16px 32px;
+  }
+
+  .bl-start h1 {
+    font-size: 1.5rem;
+  }
+
+  .bl-start-apps,
+  .bl-start-others {
+    gap: 12px;
+  }
+}
+
+/* Three beside each other still, as on a wide window at twice the size: the words of the smaller ones need their pictures' room. */
+@media (min-width: 601px) and (max-width: 860px) {
+  .bl-start-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bl-start-picture {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .bl-start .bl-start-earlier {
+    margin-top: -12px;
+  }
+
+  .bl-start-apps,
+  .bl-start-others {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .bl-start-card {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .bl-start-row {
+    grid-template-columns: 104px minmax(0, 1fr);
+  }
+
+  .bl-start-card > img {
+    height: 78px;
+    aspect-ratio: auto;
+    border-bottom: 0;
+    border-right: 1px solid var(--line-soft);
+  }
+
+  .bl-start-picture > img {
+    width: 104px;
+  }
+}
+
+@media (pointer: coarse) {
+  /* Nothing is dragged into a page with a finger. */
+  .bl-start-drop {
+    display: none;
+  }
+
+  .bl-start-earlier .bl-link {
+    min-height: 0;
+    padding-block: 12px;
+    margin-block: -12px;
+  }
+}

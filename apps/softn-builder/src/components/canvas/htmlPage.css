@@ -1,0 +1,250 @@
+/*
+ * An HTML page drawn on the canvas (HtmlPage.tsx, HtmlElements.tsx): the
+ * sheet it lies on and what the canvas draws over it. The page's own rules,
+ * and those a page of the runtime begins with, are in a style element beside
+ * the page, where they come in the order they have in the app
+ * (htmlSurroundings.ts).
+ */
+
+/* Nothing of the editor's type, colour or cursor is inherited into the page. */
+[data-html-page] {
+  all: initial;
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  /* What the page lays out past its own edge, or fixes to the window's, stays on the sheet. */
+  overflow: hidden;
+  transform-origin: 0 0;
+  isolation: isolate;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-size: var(--text-base, 1rem);
+  line-height: 1.5;
+  color: var(--color-text, #1a1a2e);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* A few elements among the canvas's own boxes, which lie one under another. */
+[data-html-page][data-in-boxes] {
+  position: relative;
+  /* Where a box beside it has its words. */
+  margin: 8px 11px;
+  min-height: 24px;
+  /* What is fixed to the window is held here. */
+  transform: translate(0);
+}
+
+/* The editor's names for its colours are not the app's: `var(--line, #ccc)` of a page is its own #ccc. */
+[data-html-page] {
+  --ink: initial;
+  --ink-2: initial;
+  --ink-3: initial;
+  --paper: initial;
+  --dim: initial;
+  --dimmer: initial;
+  --line: initial;
+  --line-soft: initial;
+  --line-strong: initial;
+  --coral: initial;
+  --coral-glow: initial;
+  --mint: initial;
+  --mint-glow: initial;
+  --mint-glow-soft: initial;
+  --mint-edge: initial;
+  --sand: initial;
+  --danger: initial;
+  --warn: initial;
+  --select: initial;
+  --display: initial;
+  --mono: initial;
+  --place-line: initial;
+  --block-ground: initial;
+}
+
+#root [data-html-page],
+#root [data-html-page] * {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+/* A page's own animation would run for ever beside the person editing it; it is drawn as it ends. */
+[data-html-page] *,
+[data-html-page] *::before,
+[data-html-page] *::after {
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  animation-fill-mode: both !important;
+  transition: none !important;
+  cursor: default !important;
+}
+
+/* The canvas's own marks in the page. */
+[data-html-page] softn-value {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: min(0.88em, 15px);
+  letter-spacing: 0;
+  font-weight: 400;
+  text-transform: none;
+  opacity: 0.72;
+  overflow-wrap: anywhere;
+}
+
+[data-html-page] [data-canvas-empty] {
+  min-width: 64px !important;
+  min-height: 28px !important;
+  outline: 1px dashed color-mix(in srgb, currentColor 45%, transparent);
+  outline-offset: -1px;
+}
+
+[data-html-page] [data-canvas-empty='line'] {
+  display: inline-block !important;
+}
+
+[data-html-page] softn-branch {
+  display: block;
+  padding: 6px 10px;
+  font: 12px/1.4 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  opacity: 0.8;
+}
+
+[data-html-page] [data-canvas-dragged] {
+  opacity: 0.4 !important;
+}
+
+[data-html-page] [data-canvas-typing] {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text !important;
+  outline: none;
+  white-space: pre-wrap;
+  /* Something to type in where there are no words yet. */
+  display: inline-block;
+  min-width: 1ch;
+}
+
+/* ── Over the page ─────────────────────────────────────────────── */
+
+[data-html-region] {
+  position: relative;
+}
+
+[data-html-overlay] {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+[data-html-overlay] > * {
+  position: absolute;
+}
+
+/* Two lines, one in the page's colour: an app's own header may be any colour at all. */
+[data-canvas-hover] {
+  outline: 1px solid var(--coral);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink-2) 70%, transparent);
+}
+
+[data-html-overlay] > [data-selection-outline] {
+  outline: 2px solid var(--coral);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink-2) 70%, transparent);
+}
+
+/* What holds the place, faintly beside the line in it; one with nothing in it is the place. */
+[data-canvas-into] {
+  outline: 1px dashed var(--coral);
+}
+
+[data-canvas-into='empty'] {
+  outline: 2px solid var(--coral);
+  background: color-mix(in srgb, var(--coral) 10%, transparent);
+}
+
+[data-html-overlay] > [data-drop-line] {
+  background: var(--coral);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--ink-2);
+}
+
+[data-canvas-name],
+[data-canvas-branch] {
+  font: 500 12px/18px var(--mono);
+  padding: 0 5px;
+  white-space: nowrap;
+  background: var(--coral);
+  color: var(--ink-2);
+}
+
+[data-canvas-hover] > [data-canvas-name] {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  margin-bottom: 1px;
+}
+
+[data-canvas-hover] > [data-canvas-name][data-inside] {
+  bottom: auto;
+  top: 2px;
+  left: 2px;
+}
+
+[data-canvas-label] {
+  display: flex;
+  z-index: 1;
+  border-radius: 3px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--coral);
+}
+
+button[data-canvas-branch] {
+  position: relative;
+  pointer-events: auto;
+  border: none;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--ink-2);
+  color: var(--paper);
+  cursor: pointer;
+}
+
+button[data-canvas-branch]:hover {
+  text-decoration: underline;
+}
+
+/* A row is where its element is once it has the focus (HtmlRows.tsx); before that it is nowhere. */
+[data-canvas-row] {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* ── The sheet ─────────────────────────────────────────────────── */
+
+[data-html-sheet] {
+  position: relative;
+  margin-inline: auto;
+  border-radius: 8px;
+  overflow: clip;
+}
+
+[data-html-width] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--ink-2);
+  flex: none;
+}

@@ -68,8 +68,8 @@ describe('relationship edits', () => {
   });
 
   it.each([
-    [{ sourceEntityId: 'missing' }, /available collections/],
-    [{ targetEntityId: 'missing' }, /available collections/],
+    [{ sourceEntityId: 'missing' }, /two lists that are here/],
+    [{ targetEntityId: 'missing' }, /two lists that are here/],
     [{ sourceFieldId: 'missing' }, /no longer available/],
     [{ sourceFieldId: 'field-id' }, /other than id/],
     [{ sourceFieldId: 'field-count' }, /string or reference/],
@@ -91,7 +91,7 @@ describe('relationship edits', () => {
     useProjectStore.setState({ isDirty: false });
     const before = store();
     expect(store().addRelationship(draft({ sourceFieldId: 'field-owner', type: 'one-to-one' }))).toMatch(/already has a relationship/);
-    expect(store().updateRelationship(store().relationships[0].id, draft({ sourceFieldId: 'field-owner', targetEntityId: 'local-teams' }))).toMatch(/already references another collection/);
+    expect(store().updateRelationship(store().relationships[0].id, draft({ sourceFieldId: 'field-owner', targetEntityId: 'local-teams' }))).toMatch(/already references another list/);
     expect(store()).toBe(before);
     expect(useProjectStore.getState().isDirty).toBe(false);
     store().addRelationship(draft());

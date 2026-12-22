@@ -153,6 +153,12 @@ export function AppPage({ style, children }: { style?: React.CSSProperties; chil
   );
 }
 
+/** What an `<App>` of the page's side makes of its container, for a page that is drawn as itself (HtmlPage.tsx). */
+export function usePageOfApp(): (DrawnPage & { side: ThemeSide }) | null {
+  const { theme, pages } = useContext(DrawnContext);
+  return useMemo(() => pages && { ...pages[theme.page], side: theme.page }, [theme, pages]);
+}
+
 /**
  * The app's theme for everything drawn inside: its tokens for both sides,
  * each under the attribute a wrapper carries; the stylesheets of a light and

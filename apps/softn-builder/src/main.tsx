@@ -9,12 +9,13 @@ import { HTML5Backend } from 'react-dnd-html5-backend';
 import '@softn/brand/fonts';
 import '@softn/brand/tokens.css';
 import '@softn/brand/bar.css';
+// The controls Builder has in common with Agent's editor.
+import '@softn/editor-shared/workbench.css';
 // Builder's own chrome on those tokens: focus, form controls, shared controls.
 import './styles/builder.css';
 import App from './App';
 import { AppBoundary } from './components/AppBoundary';
-import { startNewProject } from './utils/newProject';
-import { keepSavedPoint } from './utils/savedPoint';
+import { startBlankProject } from './utils/newProject';
 import { useProjectStore } from './stores/projectStore';
 import { awaitZippGlue, awaitZippWasmSource, cacheUncontrolledZippEngine, configureZippTorchSource } from '@softn/core/authoring';
 import { hostedEngineSource, hostedGlueSource, isHostedEditor } from '@softn/editor-shared/hostedEditor';
@@ -44,22 +45,19 @@ if (isHostedEditor()) {
 // or a restored project can then replace it with the format in its manifest.
 const agentRequested = !isHostedEditor() && !import.meta.env.TAURI_ENV_PLATFORM && window.top === window &&
   new URLSearchParams(location.search).get('agent') === '1';
-const BuilderAgent = React.lazy(() => import('./BuilderAgent'));
+// Not named as a component is: with one of its own this module would be one that hot
+// reload runs again in place, and a second run is a second editor in the same page.
+const agentPage = React.lazy(() => import('./BuilderAgent'));
 const initialProject = useProjectStore.getState();
 if (!agentRequested && !isHostedEditor() && initialProject.revision === 0 && !initialProject.isDirty && initialProject.projectFormat === 'ui') {
-  startNewProject({
-    name: 'Untitled App', description: '', theme: 'system', template: 'blank',
-    format: 'web', language: 'javascript', pythonPackages: [],
-  });
-  useProjectStore.getState().markClean();
-  keepSavedPoint();
+  startBlankProject();
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <DndProvider backend={HTML5Backend}>
       <AppBoundary>
-        {agentRequested ? <React.Suspense fallback={null}><BuilderAgent/></React.Suspense> : <App />}
+        {agentRequested ? <React.Suspense fallback={null}>{React.createElement(agentPage)}</React.Suspense> : <App />}
       </AppBoundary>
     </DndProvider>
   </React.StrictMode>

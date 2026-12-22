@@ -328,7 +328,7 @@ describe('a stored session that will not restore', () => {
     expect(writeRecoveryCopy({ view: 'design' }).kind).toBe('written');
     expect(assets()).toBeNull();
 
-    // What Export → Recovery hands over, read back as a session.
+    // What Recovery hands over, read back as a session.
     let handed: Blob | null = null;
     const address = URL as unknown as { createObjectURL?: unknown; revokeObjectURL?: unknown };
     const before = { create: address.createObjectURL, revoke: address.revokeObjectURL };

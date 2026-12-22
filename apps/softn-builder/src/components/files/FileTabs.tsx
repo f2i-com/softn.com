@@ -5,8 +5,8 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useFilesStore } from '../../stores/filesStore';
 import { useProjectStore } from '../../stores/projectStore';
-import { FileGlyph, type FileGlyphKind } from './fileIcons';
-import { PICTURE_PATTERN } from '../../utils/addAssets';
+import { useUnsavedMarks } from '../../stores/deviceCopyStore';
+import { Glyph, fileKind } from '../../../../shared/fileGlyphs';
 
 const styles: Record<string, React.CSSProperties> = {
   container: {
@@ -84,26 +84,6 @@ const styles: Record<string, React.CSSProperties> = {
     overflow: 'hidden',
     textOverflow: 'ellipsis',
   },
-  closeBtn: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: 18,
-    height: 18,
-    borderRadius: 4,
-    background: 'transparent',
-    border: 'none',
-    cursor: 'pointer',
-    color: 'var(--dimmer)',
-    fontSize: 14,
-    lineHeight: 1,
-    padding: 0,
-    marginLeft: 4,
-  },
-  closeBtnHover: {
-    background: 'var(--bl-hover)',
-    color: 'var(--paper)',
-  },
   emptyState: {
     flex: 1,
     display: 'flex',
@@ -129,7 +109,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: 'none',
     borderRadius: 6,
     padding: '8px 10px',
-    fontSize: 12,
+    fontSize: 13,
     color: 'var(--paper)',
     cursor: 'pointer',
   },
@@ -154,7 +134,6 @@ interface TabProps {
 
 function Tab({ fileId, isActive, onSelect, onClose, onContextMenu }: TabProps) {
   const [isHovered, setIsHovered] = useState(false);
-  const [isCloseHovered, setIsCloseHovered] = useState(false);
   const nodes = useFilesStore((state) => state.nodes);
 
   const handleClose = useCallback(
@@ -175,22 +154,16 @@ function Tab({ fileId, isActive, onSelect, onClose, onContextMenu }: TabProps) {
     [onClose]
   );
 
+  const marks = useUnsavedMarks();
   const node = nodes.get(fileId);
   if (!node) return null;
-
-  const getIcon = (): FileGlyphKind => {
-    if (node.fileType === 'ui') return 'ui';
-    if (node.fileType === 'logic') return 'logic';
-    // A picture has the mark it has in the Files panel.
-    if (node.fileType === 'asset' && PICTURE_PATTERN.test(node.name)) return 'image';
-    return 'file';
-  };
+  const unsaved = node.isDirty && marks;
 
   const tabStyle: React.CSSProperties = {
     ...styles.tab,
     ...(isActive ? styles.tabActive : {}),
     ...(isHovered && !isActive ? styles.tabHover : {}),
-    ...(node.isDirty ? styles.tabDirty : {}),
+    ...(unsaved ? styles.tabDirty : {}),
   };
 
   return (
@@ -225,7 +198,8 @@ function Tab({ fileId, isActive, onSelect, onClose, onContextMenu }: TabProps) {
       onMouseLeave={() => setIsHovered(false)}
     >
       <span style={styles.icon}>
-        <FileGlyph kind={getIcon()} />
+        {/* The mark it has in the Files panel. */}
+        <Glyph name={fileKind(node.path).glyph} />
       </span>
       <span style={styles.name}>{node.name}</span>
       {/* An unsaved file shows a dot where its close button is, and the
@@ -235,18 +209,12 @@ function Tab({ fileId, isActive, onSelect, onClose, onContextMenu }: TabProps) {
           stays in the store, and App flushes the canvas into it first. */}
       <button
         className="bl-tab-close"
-        style={{
-          ...styles.closeBtn,
-          ...(isCloseHovered ? styles.closeBtnHover : {}),
-        }}
         onClick={handleClose}
-        onMouseEnter={() => setIsCloseHovered(true)}
-        onMouseLeave={() => setIsCloseHovered(false)}
         tabIndex={-1}
-        aria-label={node.isDirty ? `Close ${node.name} (unsaved changes)` : `Close ${node.name}`}
-        title={node.isDirty ? 'Unsaved changes — close' : 'Close'}
+        aria-label={unsaved ? `Close ${node.name} (unsaved changes)` : `Close ${node.name}`}
+        title={unsaved ? 'Unsaved changes — close' : 'Close'}
       >
-        {node.isDirty && !isHovered ? <span className="bl-dirty-dot" aria-hidden="true" /> : '×'}
+        {unsaved && !isHovered ? <span className="bl-dirty-dot" aria-hidden="true" /> : '×'}
       </button>
     </div>
   );
@@ -296,6 +264,17 @@ export function FileTabs() {
     updateScrollState();
   }, [openTabs, openExtraTabs, updateScrollState]);
 
+  // The file that is open has its tab in sight: on a narrow window it was behind the one before it.
+  useEffect(() => {
+    const strip = tabsRef.current;
+    const tab = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (!strip || !tab) return;
+    const [seen, own] = [strip.getBoundingClientRect(), tab.getBoundingClientRect()];
+    if (own.left < seen.left || own.width > seen.width) strip.scrollLeft += own.left - seen.left;
+    else if (own.right > seen.right) strip.scrollLeft += own.right - seen.right;
+    updateScrollState();
+  }, [activeFileId, activeExtraPath, openTabs, openExtraTabs, updateScrollState]);
+
   useEffect(() => {
     const onResize = () => updateScrollState();
     window.addEventListener('resize', onResize);
@@ -337,6 +316,7 @@ export function FileTabs() {
     <div style={styles.container}>
       {(canScrollLeft || canScrollRight) && (
         <button
+          className="bl-tab-scroll"
           style={{
             ...styles.navButton,
             ...(canScrollLeft ? {} : styles.navButtonDisabled),
@@ -400,12 +380,12 @@ export function FileTabs() {
               title={extraPath}
             >
               <span style={styles.icon}>
-                <FileGlyph kind="logic" />
+                <Glyph name={fileKind(extraPath).glyph} />
               </span>
               <span style={styles.name}>{label}</span>
               <button
                 type="button"
-                style={styles.closeBtn}
+                className="bl-tab-close"
                 onClick={(e) => {
                   e.stopPropagation();
                   closeExtraFile(extraPath);
@@ -421,6 +401,7 @@ export function FileTabs() {
       </div>
       {(canScrollLeft || canScrollRight) && (
         <button
+          className="bl-tab-scroll"
           style={{
             ...styles.navButton,
             ...styles.navButtonRight,

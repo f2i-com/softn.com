@@ -64,13 +64,13 @@ const styles: Record<string, React.CSSProperties> = {
     color: 'var(--dim)',
   },
   entityRecords: {
-    fontSize: 11,
+    fontSize: 12,
     color: 'var(--dim)',
     whiteSpace: 'nowrap',
   },
   usage: {
     fontFamily: 'var(--mono)',
-    fontSize: 11.5,
+    fontSize: 12,
     color: 'var(--paper)',
     overflowWrap: 'anywhere',
   },
@@ -92,7 +92,7 @@ export function DataPanel({ collapsed = false, onToggle }: DataPanelProps) {
     (sum, records) => sum + records.length,
     0
   );
-  const collectionsWord = entities.length === 1 ? 'collection' : 'collections';
+  const collectionsWord = entities.length === 1 ? 'list' : 'lists';
   const recordsWord = totalRecords === 1 ? 'record' : 'records';
 
   if (onToggle) {
@@ -162,14 +162,14 @@ function collectionList(entities: SchemaState['entities'], seedData: SchemaState
           {/* How a page reads one: nothing on this side of the editor said,
               and a record's fields are under `data`, which nobody guesses. */}
           <div style={styles.hint} data-collection-usage>
-            A page reads a collection as a list of records:{' '}
+            A page reads a list as its records:{' '}
             <code style={styles.usage}>#each (item in {entities[0].alias})</code>, and a field as{' '}
             <code style={styles.usage}>{`{item.data.${entities[0].fields.find((field) => field.name !== 'id')?.name ?? 'id'}}`}</code>.
           </div>
         </div>
       ) : (
         <div style={styles.hint}>
-          No collections yet. Design them and add sample records in the Data view.
+          No lists yet. Add one, with its sample records, in the Data view.
         </div>
       )}
     </>

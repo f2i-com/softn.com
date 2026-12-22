@@ -21,7 +21,7 @@ import { flushCanvasToActiveFile } from './buildProjectBundle';
 import { parseBundleFiles } from './bundleExporter';
 import { loadBundleContents } from './bundleLoader';
 import { prepareProjectSnapshot, commitProjectSnapshot } from './openProject';
-import { markUnsaved } from './savedPoint';
+import { keepSavedPoint } from './savedPoint';
 import { expressionText } from './starterProps';
 import type {
   NewProjectConfig,
@@ -98,6 +98,9 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+/** What a page with no description says: the first thing to do with it. */
+export const BLANK_PAGE_TEXT = 'Change this line in index.html, then look at the preview.';
+
 function buildWebContainerStarter(
   name: string,
   description: string,
@@ -105,7 +108,7 @@ function buildWebContainerStarter(
   language: NewProjectLanguage
 ): { html: string; css: string; scriptPath: string; scriptContent: string } {
   const safeName = escapeHtml(name || 'Untitled App');
-  const safeDesc = escapeHtml(description || 'Running inside a sandboxed SoftN v2 Web Container.');
+  const safeDesc = escapeHtml(description || BLANK_PAGE_TEXT);
   const scriptPath = language === 'python' ? 'main.py' : language === 'typescript' ? 'app.ts' : 'app.js';
   const scriptTag =
     language === 'python'
@@ -311,7 +314,7 @@ from js import document
 
 app = document.getElementById("app")
 if app:
-    app.textContent = "Python Web Container ready."
+    app.textContent = "This line comes from ${scriptPath}."
 `;
     }
   } else if (template === 'dashboard') {
@@ -360,7 +363,7 @@ document.getElementById('cta-btn')?.addEventListener('click', () => {
     const msgType = language === 'typescript' ? ': string' : '';
     scriptContent = `// ${scriptPath} — runs inside SoftN's isolated ZIPP Worker
 const root = document.getElementById('app');
-const message${msgType} = 'Web Container ready.';
+const message${msgType} = 'This line comes from ${scriptPath}.';
 if (root) {
   root.textContent = message;
 }
@@ -386,7 +389,7 @@ function buildWebBackendStarter(
 } {
   const safeName = escapeHtml(name || 'Untitled App');
   const safeDesc = escapeHtml(
-    description || 'Full-stack web app with a sandboxed ZIPP backend and SQLite database.'
+    description || 'What you save here is kept in a database by the app’s own backend.'
   );
   const scriptPath = language === 'python' ? 'main.py' : language === 'typescript' ? 'app.ts' : 'app.js';
   const scriptTag =
@@ -607,6 +610,20 @@ function handleRequest(req) {
   };
 }
 
+/**
+ * The project under an open Builder that has been given nothing yet: one web
+ * page, in no file and with nothing to lose. It is there before anything is
+ * chosen, so the workspace is a whole one whatever is on the screen.
+ */
+export function startBlankProject(): void {
+  startNewProject({
+    name: 'Untitled App', description: '', theme: 'system', template: 'blank',
+    format: 'web', language: 'javascript', pythonPackages: [],
+  });
+  useProjectStore.getState().markClean();
+  keepSavedPoint();
+}
+
 /** Replace the workspace with a new app made from the dialog's choices. */
 export function startNewProject(config: NewProjectConfig, starterFiles?: StarterFile[]): void {
   if (starterFiles) {
@@ -623,7 +640,7 @@ export function startNewProject(config: NewProjectConfig, starterFiles?: Starter
         if (file) files.openFile(file.id);
       }
     }
-    markUnsaved();
+    // It is as it was made until it is changed: nothing would be lost with it, and nothing is asked.
     return;
   }
   const isWeb = config.format === 'web' || config.language === 'typescript';

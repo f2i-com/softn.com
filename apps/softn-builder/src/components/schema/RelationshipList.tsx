@@ -9,7 +9,7 @@ export function relationshipName(relationship: RelationshipDef, entities: Entity
   const source = entities.find(entity => entity.id === relationship.sourceEntityId);
   const target = entities.find(entity => entity.id === relationship.targetEntityId);
   const field = source?.fields.find(candidate => candidate.id === relationship.sourceFieldId);
-  return `${source?.name ?? 'Missing collection'}${field ? `.${field.name}` : ''} → ${target?.name ?? 'Missing collection'}`;
+  return `${source?.name ?? 'Missing list'}${field ? `.${field.name}` : ''} → ${target?.name ?? 'Missing list'}`;
 }
 
 const button: React.CSSProperties = {
@@ -34,7 +34,7 @@ export function RelationshipList({ entities, relationships, selectedId, onSelect
       <button type="button" onClick={onAdd} disabled={!entities.length} style={{ ...button, width: '100%', opacity: entities.length ? 1 : 0.5 }}>
         Add relationship
       </button>
-      {!relationships.length && <p style={{ fontSize: 13, color: 'var(--dim)', lineHeight: 1.5 }}>No relationships yet. Drag from a right-hand connector to a collection&apos;s left-hand connector, or use the button above.</p>}
+      {!relationships.length && <p style={{ fontSize: 13, color: 'var(--dim)', lineHeight: 1.5 }}>No relationships yet. Drag from a right-hand connector to a list&apos;s left-hand connector, or use the button above.</p>}
       <ul aria-label="Relationships" style={{ listStyle: 'none', padding: 0, margin: '12px 0 0', display: 'grid', gap: 10 }}>
         {relationships.map(relationship => {
           const name = relationshipName(relationship, entities);

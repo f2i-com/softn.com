@@ -49,10 +49,31 @@ describe('builder.css', () => {
     expect(builderCss).not.toContain('[data-builder-canvas] {');
   });
 
-  it('marks the code editor with focus as the rest of the Builder marks focus: 2px of mint', () => {
+  it('marks the code editor a keyboard came to as the rest of the Builder marks focus: 2px of the ink', () => {
     // It was 1px of the strong line, about 1.7:1 against the panel.
-    expect(block(builderCss, '#root :focus-visible:not(.bl-code-editor *)')).toMatch(/outline:\s*2px solid var\(--mint\)/);
-    expect(block(builderCss, '.bl-code-editor:focus-within')).toMatch(/box-shadow:\s*inset 0 0 0 2px var\(--mint\)/);
+    expect(block(builderCss, '#root :focus-visible:not(.bl-code-editor *)')).toMatch(/outline:\s*2px solid var\(--paper\)/);
+    expect(block(builderCss, '.bl-code-editor[data-by-tab]')).toMatch(/box-shadow:\s*inset 0 0 0 2px var\(--paper\)/);
+  });
+
+  it('draws no ring round the work area, where only the program puts the keyboard', () => {
+    // A project opened from a link had one line of it across the toolbar: the rest was behind the panels.
+    expect(block(builderCss, '#root #builder-workspace:focus-visible')).toMatch(/outline:\s*none !important/);
+  });
+
+  it('gives the smallest controls of the panels 24 pixels to press with a mouse, and 44 with a finger', () => {
+    // The arrow that folds a row, its delete and a tab's close were 14 to 18 pixels.
+    const small = [...builderCss.matchAll(/^\.bl-tree-toggle,\s*\.bl-tree-delete,\s*\.bl-tab-close \{([^}]*)\}/gm)].map((rule) => rule[1]);
+    expect(small[0]).toMatch(/\bwidth:\s*24px;\s*height:\s*24px;/);
+    const touch = builderCss.slice(builderCss.indexOf('* Under a finger every press'));
+    expect(touch).toMatch(/\.bl-tree-toggle,\s*\.bl-tree-delete,\s*\.bl-tab-close,[^{]*\{\s*min-height:\s*2\.75rem;\s*min-width:\s*2\.75rem;/);
+  });
+
+  it.each(['builder.css', 'files.css', 'start.css', '../../../../packages/@softn/editor-shared/src/workbench.css'])('has no writing smaller than 12 pixels in %s', (file) => {
+    const css = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const sizes = [...css.matchAll(/font(?:-size)?:\s*(?:\d{3}\s+)?([\d.]+)(px|rem)/g)].map(([, size, unit]) => Number(size) * (unit === 'rem' ? 16 : 1));
+    expect(sizes.length).toBeGreaterThan(0);
+    // Nought is a word kept for a screen reader where only its dot is drawn.
+    expect(sizes.filter((size) => size > 0 && size < 12)).toEqual([]);
   });
 
   it('keeps coral and mint to their jobs: no class paints an accent as a background', () => {

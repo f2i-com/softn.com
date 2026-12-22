@@ -6,11 +6,10 @@ import React from 'react';
 import { useProjectStore } from '../../stores/projectStore';
 import { useFilesStore } from '../../stores/filesStore';
 import { CodeEditor } from './CodeEditor';
-import { codeLanguageFor, codeLanguageLabelFor } from './logicLanguage';
+import { codeLanguageFor } from './logicLanguage';
 import { dockLogicFile, entryFileId } from '../../utils/logicFiles';
 import { dockInlineLogicHolder } from '../../utils/inlineLogic';
 import { toast } from '../../stores/notificationStore';
-import { EditorWayOut } from './EditorWayOut';
 
 const styles: Record<string, React.CSSProperties> = {
   container: {
@@ -34,7 +33,7 @@ const styles: Record<string, React.CSSProperties> = {
     color: 'var(--paper)',
   },
   hint: {
-    fontSize: 11.5,
+    fontSize: 12,
     color: 'var(--dim)',
     whiteSpace: 'nowrap',
     overflow: 'hidden',
@@ -49,12 +48,6 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: 12,
     lineHeight: 1.5,
     color: 'var(--dim)',
-  },
-  titleRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-    minWidth: 0,
   },
   path: {
     fontFamily: 'var(--mono)',
@@ -137,45 +130,18 @@ export function LogicEditor() {
   // cosmetic — the highlighter would mark correct Python as broken, and its
   // auto-indent would fight code whose indentation is the program.
   const editorLanguage = codeLanguageFor(logicFile.path);
-  const badgeLabel = codeLanguageLabelFor(logicFile.path);
-  const hintText =
-    editorLanguage === 'php'
-      ? 'PHP backend source — runs inside the isolated ZIPP WASM sandbox'
-      : editorLanguage === 'rust'
-        ? 'Rust backend source — compiled & run inside the SoftN sandbox'
-        : editorLanguage === 'sql'
-          ? 'SQL schema / migration script for the app database'
-          : editorLanguage === 'shell'
-            ? 'Configuration or script file bundled with the app'
-            : projectFormat === 'web'
-              ? editorLanguage === 'css'
-                ? 'Container stylesheet — scoped inside the Shadow DOM'
-                : editorLanguage === 'json'
-                  ? 'JSON data or configuration file in the container'
-                  : editorLanguage === 'python'
-                    ? 'Python script — runs inside the isolated ZIPP WASM Worker'
-                    : 'Preview runs the current source. Export includes your edits.'
-              : editorLanguage === 'python'
-                ? 'Top-level names are state; functions are callable'
-                : 'Define state, computed values, and functions';
-
   return (
-    <div style={styles.container}>
-      <div style={styles.header}>
-        {/* The panel around the dock already says Logic; this says which
-            file, and in which language, since a Python app's dock is not
-            JavaScript and the editor behaves differently for it. */}
-        <span style={styles.titleRow}>
-          <span className="bl-badge" data-tone="code" data-logic-language={editorLanguage}>
-            {badgeLabel}
-          </span>
+    <div style={styles.container} data-logic-language={editorLanguage}>
+      {/* Open as itself, the file has its name in its tab. Beneath a page, this is the file the page
+          runs, which nothing else names. */}
+      {!isActiveLogicFile && (
+        <div style={styles.header}>
           <span style={styles.path} title={logicFile.path}>{logicFile.path}</span>
-        </span>
-        <span className="bl-editor-hint" style={styles.hint}>
-          {hintText}
-        </span>
-      </div>
-      <EditorWayOut style={{ display: 'block', padding: '3px 16px', borderBottom: '1px solid var(--line-soft)' }} />
+          <span className="bl-editor-hint" style={styles.hint}>
+            {editorLanguage === 'python' ? 'Top-level names are state; functions are callable' : 'State, computed values and functions'}
+          </span>
+        </div>
+      )}
       <div style={styles.editorWrapper}>
         <CodeEditor
           value={logicFile.content}

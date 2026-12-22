@@ -58,7 +58,7 @@ const HEAD = '<logic src="../logic/main.logic" />\n\n<data>\n  <collection name=
 /** The pages as a person lays them out, and as the Builder writes them: only the second is what a page written again comes to. */
 const LAYOUTS: Record<string, { main: string; about: string }> = {
   'as a person laid them out': { main: `${HEAD}<App>\n\n  <Text>First</Text>\n\n  <Button>Go</Button>\n</App>\n`, about: '<App>\n\n  <Text>About</Text>\n</App>\n' },
-  'as the Builder writes them': { main: `${HEAD}<App>\n  <Text>First</Text>\n  <Button>Go</Button>\n</App>`, about: '<App>\n  <Text>About</Text>\n</App>' },
+  'as Builder writes them': { main: `${HEAD}<App>\n  <Text>First</Text>\n  <Button>Go</Button>\n</App>`, about: '<App>\n  <Text>About</Text>\n</App>' },
 };
 const WORDS = ['First', 'Uno', 'Due', 'About', 'Go'];
 

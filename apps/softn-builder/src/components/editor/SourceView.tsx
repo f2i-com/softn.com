@@ -14,7 +14,6 @@ import { gatherCollections } from '../../utils/buildProjectBundle';
 import { useSchemaStore } from '../../stores/schemaStore';
 import { useSourceFidelity, summariseReasons } from '../../utils/useSourceFidelity';
 import { CodeEditor } from './CodeEditor';
-import { EditorWayOut } from './EditorWayOut';
 
 const styles: Record<string, React.CSSProperties> = {
   container: {
@@ -22,32 +21,6 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     flexDirection: 'column',
     background: 'var(--ink-2)',
-  },
-  header: {
-    minHeight: 40,
-    padding: '6px 16px',
-    gap: 12,
-    borderBottom: '1px solid var(--line-soft)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  title: {
-    fontFamily: 'var(--mono)',
-    fontWeight: 500,
-    fontSize: 12.5,
-    color: 'var(--paper)',
-  },
-  titleContainer: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-    minWidth: 0,
-    maxWidth: '100%',
-  },
-  hint: {
-    fontSize: 11.5,
-    color: 'var(--dim)',
   },
   editorWrapper: {
     flex: 1,
@@ -60,8 +33,7 @@ export function SourceView() {
   const projectCollections = useProjectStore((state) => state.collections);
   const projectFormat = useProjectStore((state) => state.projectFormat);
   const entities = useSchemaStore((state) => state.entities);
-  const { activeFileId, uiFiles, logicFiles, nodes, updateUIFileSource, updateRawUIFile } = useFilesStore();
-  const isDirty = activeFileId ? nodes.get(activeFileId)?.isDirty : false;
+  const { activeFileId, uiFiles, logicFiles, updateUIFileSource, updateRawUIFile } = useFilesStore();
 
   // Get the initial source - prefer original source from loaded bundle.
   //
@@ -84,7 +56,7 @@ export function SourceView() {
     try {
       collections = gatherCollections();
     } catch {
-      // Export says why when it is asked to write the bundle.
+      // The Download window says why when it is asked to write the bundle.
     }
     // With the pages it uses, as they stand on the canvas now.
     const canvasNow = useCanvasStore.getState();
@@ -122,9 +94,7 @@ export function SourceView() {
     [activeFileId, projectFormat, updateRawUIFile, updateUIFileSource]
   );
 
-  // Determine if showing original or generated source
   const activeFile = activeFileId ? uiFiles.get(activeFileId) : null;
-  const isFromBundle = activeFile?.originalSource !== undefined;
 
   // Which editing mode is safe for this file. A file the visual model
   // cannot write back is edited here, as source; the canvas will not
@@ -133,43 +103,12 @@ export function SourceView() {
   const sourceOnly = projectFormat !== 'web' && fidelity !== null && !fidelity.lossless;
 
   return (
-    <div style={styles.container}>
-      <div style={styles.header}>
-        <div style={styles.titleContainer}>
-          {projectFormat === 'web' && (
-            <span className="bl-badge" data-tone="code">HTML</span>
-          )}
-          <span className="bl-source-path" title={activeFile?.path} style={styles.title}>
-            {projectFormat === 'web'
-              ? activeFile?.path || 'index.html'
-              : isFromBundle
-                ? activeFile?.path || 'Source (.ui)'
-                : 'Source (.ui)'}
-          </span>
-          {isDirty && <span className="bl-dirty-dot" title="Unsaved changes" role="img" aria-label="Unsaved changes" />}
-          {fidelity && (
-            <span
-              className="bl-badge"
-              data-tone={sourceOnly ? 'warn' : undefined}
-              title={
-                sourceOnly
-                  ? `The visual editor cannot write this file back:\n${fidelity.reasons.join('\n')}`
-                  : 'The canvas can write this file back; both editors are safe.'
-              }
-              data-fidelity={sourceOnly ? 'source-only' : 'visual'}
-            >
-              {sourceOnly ? 'Source-only' : 'Visual + source'}
-            </span>
-          )}
-        </div>
-        {projectFormat !== 'web' && <span className="bl-editor-hint" style={styles.hint}>Edits update the canvas and preview</span>}
-      </div>
-      <EditorWayOut style={{ display: 'block', padding: '3px 16px', borderBottom: '1px solid var(--line-soft)' }} />
+    <div style={styles.container} data-fidelity={fidelity ? (sourceOnly ? 'source-only' : 'visual') : undefined}>
       {(sourceOnly || blocked) && (
         <div className="bl-notice" role="status">
           {blocked
-            ? `A canvas edit was not written to this file — it has constructs the visual editor cannot write back: ${summariseReasons(blocked)}. Edit its source here.`
-            : `This file has constructs the visual editor cannot write back: ${summariseReasons(fidelity!.reasons)}. Edit its source here; the canvas will not change it.`}
+            ? `A change made in Design was not kept: Design cannot write this page back (${summariseReasons(blocked)}). Change it here.`
+            : `Design cannot write this page back (${summariseReasons(fidelity!.reasons)}), so it is changed only here.`}
         </div>
       )}
       {/* What the parser warns of in a page it reads whole: the page runs and

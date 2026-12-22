@@ -55,7 +55,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   note: {
     marginTop: 8,
-    fontSize: 11.5,
+    fontSize: 12,
     lineHeight: 1.5,
     color: 'var(--dim)',
   },

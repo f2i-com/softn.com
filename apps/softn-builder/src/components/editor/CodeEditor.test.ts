@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The Builder's code editor is SoftN's own: a real text field the Source and
- * Logic views type into, coloured for the file it holds, following the value
+ * The Builder's code editor is the one it shares with Agent: a real text field the Source
+ * and Logic views type into, coloured for the file it holds, following the value
  * it is given (opening a project replaces the logic the dock was created with)
  * and handing every edit back.
  */
@@ -13,7 +13,7 @@ import { CodeEditor, highlightLanguage } from './CodeEditor';
 
 // The editor is a chunk of its own, fetched the first time one is drawn; it is here before the tests draw one.
 beforeAll(async () => {
-  await import('@softn/components/code-editor');
+  await import('@softn/editor-shared/CodeEditor');
 });
 
 declare global {

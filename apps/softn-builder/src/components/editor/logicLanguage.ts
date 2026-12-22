@@ -53,35 +53,3 @@ export function codeLanguageFor(path: string | undefined): CodeEditorLanguage {
   if (/\.(?:toml|ya?ml|ini|conf|cfg|env|sh|bash|zsh)$/.test(lower) || /(?:^|\/)(?:\.htaccess|dockerfile|makefile)$/.test(lower)) return 'shell';
   return 'plain';
 }
-
-/** Human-readable badge label for a file's syntax mode. */
-export function codeLanguageLabelFor(path: string | undefined): string {
-  if (path && /\.jsx$/i.test(path)) return 'React JSX';
-  if (path && /\.vue$/i.test(path)) return 'Vue component';
-  switch (codeLanguageFor(path)) {
-    case 'python':
-      return 'Python';
-    case 'php':
-      return 'PHP';
-    case 'sql':
-      return 'SQL';
-    case 'rust':
-      return 'Rust';
-    case 'shell':
-      return 'Config';
-    case 'markdown':
-      return 'Markdown';
-    case 'typescript':
-      return 'TypeScript';
-    case 'css':
-      return 'CSS';
-    case 'json':
-      return 'JSON';
-    case 'html':
-      return 'HTML';
-    case 'plain':
-      return 'Text';
-    default:
-      return 'JavaScript';
-  }
-}

@@ -12,6 +12,6 @@ it('rejects an oversized file before reading its contents', async () => {
     Object.defineProperty(this, 'files', { value: [file] });
     this.dispatchEvent(new Event('change'));
   });
-  await expect(selectBundleFile()).rejects.toThrow('maximum file size');
+  await expect(selectBundleFile()).rejects.toThrow('The largest that can be opened is 200 MB');
   expect(arrayBuffer).not.toHaveBeenCalled();
 });

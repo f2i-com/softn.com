@@ -1,0 +1,73 @@
+/*
+ * The Files panel (components/files/FileNavigator.tsx): the files kept beside
+ * its tree. A row is workbench.css's .wb-file.
+ */
+
+/* A panel beside the page goes to its edge; a sheet over it is closed. */
+.bl-sheet .wb-hide-aside {
+  display: none;
+}
+
+.bl-sheet .wb-hide-sheet {
+  display: inline;
+}
+
+.bl-file-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 0;
+}
+
+.bl-file-others > h3 {
+  margin: 0;
+  padding: 12px 12px 4px;
+}
+
+.bl-file-path {
+  flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* manifest.json or permission.json, to read (components/editor/SettingsFile.tsx). */
+.bl-settings-file {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--ink-2);
+}
+
+.bl-settings-file > p {
+  margin: 0;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--dim);
+  font: 0.8125rem/1.5 var(--body);
+}
+
+.bl-settings-file > div {
+  flex: 1;
+  min-height: 0;
+}
+
+/* A finger moves the strip of tabs itself, and a narrow window needs the room. */
+@media (pointer: coarse) {
+  .bl-tab-scroll {
+    display: none;
+  }
+
+  .bl-file-path {
+    min-height: 2.75rem;
+  }
+}

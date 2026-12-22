@@ -4,7 +4,7 @@
  *
  * A project's files are held in two places: the tree (`filesStore`) and the files kept beside it
  * (`source.extraEntries`: server code, a site's other files). Each refused a name it had itself
- * and knew nothing of the other's. "Add backend or project file" asked neither: typing the path of
+ * and knew nothing of the other's. The form for a backend file asked neither: typing the path of
  * a file already there put a blank one in its place, with nothing asked and nothing to undo it.
  */
 
@@ -44,10 +44,16 @@ function type(input: HTMLInputElement, value: string): void {
   });
 }
 
-/** Type a path in "Add backend or project file", and take it by Enter or by its button. */
+/** Choose from "+ Add". */
+function add(action: string): void {
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Add to the project"]')!.click());
+  act(() => host.querySelector<HTMLButtonElement>(`[role="menuitem"][data-action="${action}"]`)!.click());
+}
+
+/** Type a path for "+ Add", Backend file, and take it by Enter or by its button. */
 function addFile(path: string, by: 'enter' | 'button'): void {
-  const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Backend or project file path"]');
-  if (!field()) act(() => host.querySelector<HTMLButtonElement>('[data-action="add-extra-file"]')!.click());
+  const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Backend file path"]');
+  if (!field()) add('add-backend-file');
   type(field()!, path);
   act(() => {
     if (by === 'enter') field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -55,9 +61,9 @@ function addFile(path: string, by: 'enter' | 'button'): void {
   });
 }
 
-/** Type a name in the quick-create form of a toolbar button, and press Enter. */
-function quickCreate(buttonTitle: string, name: string): void {
-  act(() => host.querySelector<HTMLButtonElement>(`button[title="${buttonTitle}"]`)!.click());
+/** Type a name in the form that a choice of "+ Add" opens, and press Enter. */
+function quickCreate(action: string, name: string): void {
+  add(action);
   const input = host.querySelector<HTMLInputElement>('input[type="text"]')!;
   type(input, name);
   act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
@@ -94,7 +100,7 @@ describe('a new file at a path that is taken', () => {
       expect(entry('server/index.php')).toBe(WORK);
     }
     // The form is left open, to choose another name.
-    expect(host.querySelector('input[aria-label="Backend or project file path"]')).not.toBeNull();
+    expect(host.querySelector('input[aria-label="Backend file path"]')).not.toBeNull();
     expect(await exported('server/index.php')).toBe(WORK);
   });
 
@@ -106,7 +112,7 @@ describe('a new file at a path that is taken', () => {
   });
 
   it('is refused in the tree for a file kept beside it', async () => {
-    quickCreate('New UI file', 'notes');
+    quickCreate('add-page', 'notes');
     expect(alertText()).toContain('ui/notes.ui already exists');
     expect([...useFilesStore.getState().uiFiles.values()].map((file) => file.path)).toEqual(['ui/main.ui']);
     expect(await exported('ui/notes.ui')).toBe('kept as it came');
@@ -116,7 +122,7 @@ describe('a new file at a path that is taken', () => {
     act(() => { useFilesStore.getState().createFolder('', 'server'); });
     const folder = useFilesStore.getState().getNodeByPath('server')!;
     act(() => useFilesStore.setState({ activeFileId: folder.id }));
-    quickCreate('New logic file', 'index.php');
+    quickCreate('add-code', 'index.php');
     expect(alertText()).toContain('server/index.php already exists');
     expect(entry('server/index.php')).toBe(WORK);
   });

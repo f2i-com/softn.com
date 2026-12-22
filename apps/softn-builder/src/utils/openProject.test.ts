@@ -210,6 +210,13 @@ describe('startup precedence', () => {
     expect(odd).toEqual({ kind: 'remote-open', url: new URL('https://builder.test/examples/Fieldnotes.softn') });
   });
 
+  it('a copy handed over opens where a link does: no view is chosen for it', () => {
+    const id = '0123456789abcdef0123456789abcdef';
+    const action = startupAction(fakeLocation(`?open=handoff&handoff=${id}`), fakeHistory(), null);
+    expect(action.kind).toBe('remote-open');
+    expect('view' in action).toBe(false);
+  });
+
   it('without a link, a stored session is offered; without either, nothing', () => {
     expect(startupAction(fakeLocation(''), fakeHistory(), '{"a":1}').kind).toBe('restore-prompt');
     expect(startupAction(fakeLocation(''), fakeHistory(), null).kind).toBe('nothing');

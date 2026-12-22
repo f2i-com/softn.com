@@ -1,10 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { addFormLogicBackend } from '@softn/editor-shared/formlogicBackend';
 import { createTableMigration, createTableSql, listedMigrations, migrationTableNames, type HostedTableColumn } from '@softn/editor-shared/hostedDatabase';
+import { FIRST_TABLE } from '@softn/editor-shared/DataStart';
 import { applyBuilderBackendFiles, readBuilderBackendFiles } from '../../utils/backendFiles';
 import { useProjectStore } from '../../stores/projectStore';
 
 const blankColumns = () => [{ key: 1, name: '', type: 'TEXT' as HostedTableColumn['type'], required: false }];
+/** The first table is filled in, to be changed. */
+const firstColumns = (): ReturnType<typeof blankColumns> => FIRST_TABLE.fields.map((field, index) => ({
+  key: index + 1, name: field.name, type: field.type === 'boolean' ? 'BOOLEAN' : 'TEXT', required: field.required,
+}));
 
 export default function HostedTables({ onSave, saveLabel }: { onSave?: () => void; saveLabel: string }) {
   const projectFormat = useProjectStore(state => state.projectFormat);
@@ -17,8 +22,9 @@ export default function HostedTables({ onSave, saveLabel }: { onSave?: () => voi
       return { files: {} as Record<string, string>, paths: [], error: (error as Error).message };
     }
   }, [projectFormat, source]);
-  const [name, setName] = useState('');
-  const [columns, setColumns] = useState(blankColumns);
+  const [first] = useState(() => !history.error && !history.paths.length);
+  const [name, setName] = useState<string>(first ? FIRST_TABLE.name : '');
+  const [columns, setColumns] = useState(first ? firstColumns : blankColumns);
   const [error, setError] = useState('');
   const [added, setAdded] = useState('');
   const fieldId = useId();
@@ -88,7 +94,7 @@ export default function HostedTables({ onSave, saveLabel }: { onSave?: () => voi
     <section aria-label="FormLogic app data" className="bl-db-hosted">
       <div className="bl-db-intro">
         <h2>FormLogic tables</h2>
-        <p>Define the tables your private backend can read and write. FormLogic creates them when you install the project.</p>
+        <p>Kept on the FormLogic site and shared by the people who use the app there. FormLogic makes them when the project is installed.</p>
       </div>
       <div className="bl-db-grid">
         <form className="bl-db-card" onSubmit={submit} onChange={() => { setError(''); setAdded(''); }}>
@@ -112,8 +118,8 @@ export default function HostedTables({ onSave, saveLabel }: { onSave?: () => voi
               <label className="bl-db-field">Type
                 <select aria-label={`Column ${index + 1} type`} value={column.type}
                   onChange={event => changeColumn(column.key, { type: event.target.value as HostedTableColumn['type'] })}>
-                  <option value="TEXT">Text</option><option value="INTEGER">Integer</option>
-                  <option value="REAL">Decimal</option><option value="BOOLEAN">Yes / no</option>
+                  <option value="TEXT">Text</option><option value="INTEGER">Whole number</option>
+                  <option value="REAL">Number</option><option value="BOOLEAN">Yes or no</option>
                 </select>
               </label>
               <label className="bl-db-required"><input type="checkbox" aria-label={`Column ${index + 1} required`} checked={column.required}

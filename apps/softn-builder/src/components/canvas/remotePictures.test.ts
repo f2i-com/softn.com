@@ -77,6 +77,12 @@ describe('an Image whose picture is at an address', () => {
     expect(show.style.pointerEvents).toBe('auto');
   });
 
+  it('is not loaded however its address is spelled', () => {
+    open(['https:\\\\pictures.example/a.png', 'http:pictures.example/a.png', 'https:/pictures.example/a.png'].map((src) => `<Image src="${src}" />`).join('').replace(/^(.*)$/, '<App>$1</App>'));
+    expect(images()).toHaveLength(3);
+    expect(loaded()).toEqual([]);
+  });
+
   it('is loaded once it is asked for, wherever else on the page the same address is, and no other', () => {
     open('<App><Image src="https://pictures.example/a.png" /><Image src="https://pictures.example/a.png" /><Image src="https://elsewhere.example/c.png" /></App>');
     const [first] = images();
@@ -124,7 +130,7 @@ describe('a picture that asks nothing of anyone', () => {
 
 describe('an address the browser would go to', () => {
   it('is one with a host in it, however it is written', () => {
-    for (const address of ['https://a.example/x.png', 'HTTP://a.example/x.png', '//a.example/x.png', ' https://a.example/x.png']) expect(isRemoteAddress(address), address).toBe(true);
+    for (const address of ['https://a.example/x.png', 'HTTP://a.example/x.png', '//a.example/x.png', ' https://a.example/x.png', 'https:\\\\a.example/x.png', 'http:a.example/x.png', 'https:/a.example/x.png', 'ht\ntps://a.example/x.png', '\\\\a.example/x.png', '/\t/a.example/x.png', '\u0001https://a.example/x.png']) expect(isRemoteAddress(address), address).toBe(true);
     for (const address of [DATA, 'blob:http://localhost/1', 'assets/x.png', './x.png', '']) expect(isRemoteAddress(address), address).toBe(false);
   });
 });

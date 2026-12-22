@@ -25,14 +25,14 @@ beforeEach(() => {
 });
 
 describe('SoftN Builder v2 Web App Containers', () => {
-  it.each([...WEB_STARTERS, ...Object.values(COMPONENT_STARTERS)])('opens the $label starter as editable, unsaved source and retains its dependencies on export', async (starter) => {
+  it.each([...WEB_STARTERS, ...Object.values(COMPONENT_STARTERS)])('opens the $label starter as editable source with nothing of the person’s in it yet, and retains its dependencies on export', async (starter) => {
     const config: NewProjectConfig = {
       name: 'Field journal', description: 'Notes from today.', theme: 'dark', template: 'blank',
       format: 'web', language: 'javascript', pythonPackages: [],
     };
     const source = await createWebStarter(starter.id, config);
     startNewProject(config, source);
-    expect(useProjectStore.getState()).toMatchObject({ name: config.name, projectFormat: 'web', isDirty: true, themeMode: 'dark' });
+    expect(useProjectStore.getState()).toMatchObject({ name: config.name, projectFormat: 'web', isDirty: false, themeMode: 'dark' });
     const files = useFilesStore.getState();
     expect(files.logicFiles.get(files.activeFileId!)?.path).toBe(starter.sourceFile);
     expect(files.openTabs.map((id) => files.nodes.get(id)?.name)).toEqual(['index.html', 'styles.css', starter.sourceFile]);

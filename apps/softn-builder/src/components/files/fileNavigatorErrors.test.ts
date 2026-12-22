@@ -31,9 +31,10 @@ function mount(): void {
   act(() => root.render(React.createElement(FileNavigator)));
 }
 
-/** Open the quick-create form from its toolbar button, type a name, press Enter. */
-function create(buttonTitle: string, name: string): void {
-  act(() => host.querySelector<HTMLButtonElement>(`button[title="${buttonTitle}"]`)!.click());
+/** Open the quick-create form from "+ Add", type a name, press Enter. */
+function create(title: string, name: string): void {
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Add to the project"]')!.click());
+  act(() => host.querySelector<HTMLButtonElement>(`[role="menuitem"][title="${title}"]`)!.click());
   const input = host.querySelector<HTMLInputElement>('input[type="text"]')!;
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
   act(() => {
@@ -128,7 +129,7 @@ describe('deleting from the navigator', () => {
     act(() => {
       row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
     });
-    const del = [...host.querySelectorAll<HTMLElement>('div')].find((el) => el.textContent === 'Delete')!;
+    const del = [...host.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === 'Delete')!;
     expect(del.getAttribute('aria-disabled')).toBe('true');
     expect(del.title).toMatch(/entry file/);
   });

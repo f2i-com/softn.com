@@ -40,7 +40,7 @@ it('shows and edits a native heading through its labeled text property', () => {
   root = createRoot(host);
   act(() => root!.render(React.createElement(React.Fragment, null,
     React.createElement(CanvasElement, { elementId: heading.id }), React.createElement(PropertyPanel))));
-  expect(host.querySelector('[data-canvas-leaf-text]')?.textContent).toBe('Plan the day');
+  expect(host.querySelector('h1.title')?.textContent).toBe('Plan the day');
   const label = [...host.querySelectorAll('label')].find(element => element.textContent === 'Text')!;
   const input = document.getElementById(label.htmlFor) as HTMLInputElement;
   expect(input.value).toBe('Plan the day');
@@ -49,7 +49,7 @@ it('shows and edits a native heading through its labeled text property', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   expect(useCanvasStore.getState().elements.get(heading.id)?.props.children).toBe('Make room for an idea');
-  expect(host.querySelector('[data-canvas-leaf-text]')?.textContent).toBe('Make room for an idea');
+  expect(host.querySelector('h1.title')?.textContent).toBe('Make room for an idea');
 });
 
 it('keeps expression attributes and app-specific attributes represented, without a dead text field for a container', () => {

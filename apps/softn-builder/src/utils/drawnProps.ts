@@ -23,12 +23,13 @@
  *  - A handler is never passed: not an `@event`, not a `:bind`, and not a
  *    prop that is a function.
  *  - Nothing is passed that the browser would fetch as the component draws:
- *    not a picture's address, at any depth of a list, and not a style or a
- *    piece of markup that loads one (see withoutFetches below).
+ *    not a picture's address, at any depth of a list, and not a style, a
+ *    colour or a piece of markup that loads one (see withoutFetches below).
  */
 
 import { cssResourceReferences, isSafeUrl, parse, sanitizeSvg } from '@softn/core/authoring';
 import type { Expression } from '@softn/core';
+import { quietStyle } from './asksNothing';
 import { TEXT_NODE_TYPE } from '../types/builder';
 import type { CanvasElement, ComponentMeta } from '../types/builder';
 
@@ -234,6 +235,18 @@ const FETCHED = new Set(['src', 'srcset', 'poster', 'fallbacksrc', 'xlinkhref', 
 /** Names under which a value is a link: written into the page, and followed only when someone does. */
 const LINKED = new Set(['href', 'formaction']);
 
+/**
+ * Whether a component that puts `value` into its style (a `color`, a
+ * `highlightColor`) would have it load something. The components ask this of
+ * their own colours; nothing here depends on each of them doing so. What is
+ * not CSS is words, and `Pictures (3)` or `image(s)` is not a call.
+ */
+function paintsFromElsewhere(value: string): boolean {
+  if (!/\\|(?:image-set|cross-fade|image|url|src)\(/i.test(value)) return false;
+  const { urls, opaque } = cssResourceReferences(value);
+  return opaque || urls.length > 0;
+}
+
 /** How deep into a list of records an address is looked for; what is deeper is not handed on. */
 const MAX_DEPTH = 24;
 
@@ -242,6 +255,7 @@ function withoutFetches(name: string, value: unknown, depth = 0): unknown {
   const lower = name.toLowerCase();
   if (FETCHED.has(lower)) return undefined;
   if (LINKED.has(lower)) return typeof value === 'string' && isSafeUrl(value) ? value : undefined;
+  if (typeof value === 'string') return paintsFromElsewhere(value) ? undefined : value;
   if (value === null || typeof value !== 'object') return value;
   if (depth >= MAX_DEPTH) return undefined;
   if (Array.isArray(value)) {
@@ -253,67 +267,6 @@ function withoutFetches(name: string, value: unknown, depth = 0): unknown {
     if (safe !== undefined) kept[key] = safe;
   }
   return kept;
-}
-
-/** A CSS property name as a React style object spells it. */
-function styleName(name: string): string {
-  if (name.startsWith('--')) return name;
-  const camel = name.toLowerCase().replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
-  return name.toLowerCase().startsWith('-ms-') ? `ms${camel.slice(2)}` : camel;
-}
-
-/** `style="gap: 8px; color: red"` as its declarations, split outside quotes and brackets. */
-function declarations(text: string): Array<[string, string]> {
-  const found: Array<[string, string]> = [];
-  let depth = 0;
-  let quote: string | null = null;
-  let start = 0;
-  const take = (end: number) => {
-    const declaration = text.slice(start, end);
-    const colon = declaration.indexOf(':');
-    if (colon > 0) {
-      const name = declaration.slice(0, colon).trim();
-      const value = declaration.slice(colon + 1).replace(/!\s*important\s*$/i, '').trim();
-      if (value !== '' && /^-?-?[A-Za-z_][\w-]*$/.test(name)) found.push([name, value]);
-    }
-    start = end + 1;
-  };
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (quote) {
-      if (ch === '\\') i++;
-      else if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === '(') depth++;
-    else if (ch === ')') depth = Math.max(0, depth - 1);
-    else if (ch === ';' && depth === 0) take(i);
-  }
-  take(text.length);
-  return found;
-}
-
-/**
- * The style a component is drawn with: what the page wrote, as the object
- * React takes, without any declaration that would load something (an image
- * in a background) or that says what it says in a way that cannot be read.
- */
-function drawnStyle(written: unknown): Record<string, string | number> | undefined {
-  const pairs: Array<[string, unknown]> =
-    typeof written === 'string'
-      ? declarations(written)
-      : written !== null && typeof written === 'object' && !Array.isArray(written)
-        ? Object.entries(written as Record<string, unknown>)
-        : [];
-  const style: Record<string, string | number> = {};
-  for (const [name, value] of pairs) {
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      style[styleName(name)] = value;
-    } else if (typeof value === 'string') {
-      const scan = cssResourceReferences(value);
-      if (!scan.opaque && scan.urls.length === 0) style[styleName(name)] = value;
-    }
-  }
-  return Object.keys(style).length > 0 ? style : undefined;
 }
 
 /**
@@ -345,8 +298,8 @@ export function drawnProps(element: CanvasElement, meta: ComponentMeta): Record<
     if (plain === undefined) continue;
 
     if (name === 'style') {
-      const style = drawnStyle(plain);
-      if (style) given.style = style;
+      const style = quietStyle(plain);
+      if (Object.keys(style).length > 0) given.style = style;
     } else if (name === 'class' || name === 'className') {
       // On a component `class` is its `className`, as the runtime has it.
       if (typeof plain === 'string' && plain.trim() !== '') given.className = given.className ? `${String(given.className)} ${plain}` : plain;
@@ -355,7 +308,8 @@ export function drawnProps(element: CanvasElement, meta: ComponentMeta): Record<
       // whatever the component would have let through for a running app.
       given.svg = sanitizeSvg(plain, () => false);
     } else {
-      const safe = withoutFetches(name, plain);
+      // Words are words, whatever they say: no component paints with them.
+      const safe = typeof plain === 'string' && showsWords(type, name) ? plain : withoutFetches(name, plain);
       if (safe !== undefined) given[name] = safe;
     }
   }

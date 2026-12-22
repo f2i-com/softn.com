@@ -79,13 +79,13 @@ export default defineConfig({
       workbox: {
         // Install the editor tools and lite previews for offline use. The full engine, PHP,
         // Rust, SQLite and torch enter the shared runtime caches when a project first asks.
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2,wasm}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,webp,jpg,woff2,wasm}'],
         globIgnores: [...editorOnDemandGlobs, '**/container-runtime/*/extensions/**'],
         sourceCompilers: true,
         // Web projects need the code editor and preview offline. A full-tier web
         // preview also imports web-host to compile the engine it has downloaded.
         classicSharedRoots: [
-          '../../packages/@softn/components/dist/code-editor.js',
+          '../../packages/@softn/editor-shared/src/CodeEditor.tsx',
           'src/components/preview/ContainerPreviewRuntime.tsx',
           '../../packages/@softn/core/dist/web-host.js',
         ],

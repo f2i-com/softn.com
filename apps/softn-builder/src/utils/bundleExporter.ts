@@ -476,7 +476,7 @@ function addSharedEntries(
  */
 function zip(files: Record<string, Uint8Array>): Uint8Array {
   if (Object.hasOwn(files, '__proto__')) {
-    throw new Error('Export refused: a file at the bundle\'s root may not be named "__proto__". Rename it.');
+    throw new Error('No file outside a folder can be named "__proto__". Rename it.');
   }
   // What a reader would drop is not written: `assets/version..png` was, and every reader left it
   // out (isUnsafeEntryName, theirs), so the export lost the file with nothing said. The
@@ -484,8 +484,8 @@ function zip(files: Record<string, Uint8Array>): Uint8Array {
   for (const path of Object.keys(files)) {
     if (path.includes('\\') || isUnsafeEntryName(path)) {
       throw new Error(path.includes('..')
-        ? `Export refused: "${path}" has two dots in a row, which SoftN takes for a way out of the bundle wherever it opens one, and leaves the file out. Rename it.`
-        : `Export refused: "${path}" cannot name a file in a bundle. Rename it.`);
+        ? `"${path}" has two dots in a row, and SoftN leaves such a file out wherever it opens the app. Rename it.`
+        : `"${path}" cannot be the name of a file in an app. Rename it.`);
     }
   }
   // Text and code are deflated as small as deflate makes them. What is

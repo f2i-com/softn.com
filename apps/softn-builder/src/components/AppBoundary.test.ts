@@ -54,10 +54,10 @@ describe('the Builder stopped by an error', () => {
 
     act(() => root.render(React.createElement(AppBoundary, null, React.createElement(Broken))));
     const alert = host.querySelector('[data-builder-stopped]')!;
-    expect(alert.textContent).toContain('The Builder stopped');
+    expect(alert.textContent).toContain('Builder stopped');
     expect(alert.textContent).toContain('a page it could not draw');
-    expect(alert.textContent).toContain('Your unsaved work has been kept in this browser');
-    expect(host.querySelector('button')?.textContent).toBe('Reload the Builder');
+    expect(alert.textContent).toContain('Your work is saved on this device');
+    expect(host.querySelector('button')?.textContent).toBe('Reload Builder');
 
     const stored = window.localStorage.getItem(SESSION_STORAGE_KEY)!;
     expect(recoveryOf(stored)).toMatchObject({ unsaved: true, name: 'Field Notes' });
@@ -72,7 +72,7 @@ describe('the Builder stopped by an error', () => {
   });
 
   it('draws the Builder as it is while nothing throws', () => {
-    act(() => root.render(React.createElement(AppBoundary, null, React.createElement('p', null, 'the Builder'))));
-    expect(host.textContent).toBe('the Builder');
+    act(() => root.render(React.createElement(AppBoundary, null, React.createElement('p', null, 'Builder'))));
+    expect(host.textContent).toBe('Builder');
   });
 });

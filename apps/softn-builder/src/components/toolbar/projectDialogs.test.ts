@@ -41,8 +41,8 @@ it('focuses the project type, defaults to a working starter and exposes the layo
   expect(dialog.getAttribute('aria-modal')).toBe('true');
   expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe('Create a new app');
   expect(document.activeElement).toBe(dialog.querySelector('input[value=starter]'));
-  expect(dialog.querySelector('button[aria-label="Vanilla JS"]')?.getAttribute('aria-pressed')).toBe('true');
-  expect(dialog.querySelector<HTMLInputElement>('input:not([type])')?.value).toBe('Trail log');
+  expect(dialog.querySelector('[data-starter=vanilla]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(dialog.querySelector<HTMLInputElement>('input:not([type])')?.value).toBe('Trail Pack');
   expect(dialog.querySelector('[value=python]')).toBeNull();
   chooseType(dialog, 'web');
   for (const label of dialog.querySelectorAll('label')) expect(label.control).not.toBeNull();
@@ -51,6 +51,42 @@ it('focuses the project type, defaults to a working starter and exposes the layo
   expect(landing.getAttribute('aria-pressed')).toBe('true');
   act(() => dialog.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Untitled App', template: 'landing' }));
+});
+
+it('shows the three finished apps by picture, name, kind and what they are written in', () => {
+  mount();
+  const cards = [...host.querySelectorAll<HTMLButtonElement>('[data-starter]')];
+  expect(cards.map((card) => [card.querySelector('strong')?.textContent, card.querySelector('strong + span')?.textContent])).toEqual([
+    ['Trail Pack', 'Hiking checklist · JavaScript'], ['Ratio Bar', 'Coffee calculator · React'], ['Swatchbook', 'Color palettes · Vue'],
+  ]);
+  for (const card of cards) expect(card.querySelector('img')?.getAttribute('src')).toMatch(/\.webp/);
+});
+
+it('makes the finished app under the name it is given, whole, unless a small one is asked for', async () => {
+  mount();
+  const dialog = host.querySelector('[role=dialog]')!;
+  const files = [{ path: 'main.jsx', content: '// Ratio Bar' }];
+  const whole = vi.spyOn(webStarters, 'createStarterApp').mockResolvedValueOnce(files);
+  const small = vi.spyOn(webStarters, 'createWebStarter');
+  act(() => dialog.querySelector<HTMLButtonElement>('[data-starter=react]')!.click());
+  await act(async () => { dialog.querySelector<HTMLButtonElement>('[type=submit]')!.click(); });
+  expect(whole).toHaveBeenCalledWith('react', expect.objectContaining({ name: 'Ratio Bar' }));
+  expect(small).not.toHaveBeenCalled();
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Ratio Bar', format: 'web', language: 'javascript' }), files);
+});
+
+it('says which view the app will open in, which is its preview where that does not fit beside the code', () => {
+  const width = window.innerWidth;
+  const at = (value: number) => Object.defineProperty(window, 'innerWidth', { configurable: true, value });
+  try {
+    for (const [wide, says] of [[1440, 'Opens in Code'], [390, 'Opens in Preview']] as const) {
+      at(wide);
+      act(() => root.render(React.createElement(NewProjectDialog, { key: wide, isOpen: true, onClose: () => {}, onCreate: create })));
+      expect(host.querySelector('footer span')?.textContent).toBe(says);
+    }
+  } finally {
+    at(width);
+  }
 });
 
 it.each([false, true])('traps Tab and restores the opener after Escape (shortcuts: %s)', (shortcuts) => {
@@ -68,7 +104,10 @@ it('keeps the selected framework and project name ahead of optional visual desig
     isOpen: true, onClose: () => {}, onCreate: create, onDesigner: () => {},
   })));
   const designers = host.querySelector('[aria-label="Visual designers"]')!;
-  for (const control of ['button[aria-label="React"]', 'input:not([type])']) {
+  // They are what few come for: a row that opens, not a section of its own.
+  expect(designers.closest('details')?.open).toBe(false);
+  expect(designers.closest('details')?.querySelector('summary')?.textContent).toBe('Older formats: Flash and .NET');
+  for (const control of ['[data-starter=react]', 'input:not([type])']) {
     const position = host.querySelector(control)!.compareDocumentPosition(designers);
     expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
@@ -76,7 +115,8 @@ it('keeps the selected framework and project name ahead of optional visual desig
 
 function chooseReactStarter() {
   const dialog = host.querySelector('[role=dialog]')!;
-  act(() => dialog.querySelector<HTMLButtonElement>('button[aria-label="React"]')!.click());
+  act(() => dialog.querySelector<HTMLButtonElement>('[data-starter=react]')!.click());
+  act(() => dialog.querySelector<HTMLInputElement>('[value=js]')!.click());
   expect(dialog.querySelector<HTMLInputElement>('input:not([type])')!.value).toBe('Practice set');
   return dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 }
@@ -89,7 +129,7 @@ it('cancels a starter that is still loading and returns keyboard focus to New', 
   act(() => submit.click());
   expect(submit.disabled).toBe(true);
   expect(document.activeElement?.textContent).toBe('Cancel');
-  expect(host.querySelector('[role=status]')?.textContent).toContain('Loading React starter');
+  expect(host.querySelector('[role=status]')?.textContent).toContain('Loading Practice set');
   key('Escape');
   expect(document.activeElement).toBe(opener);
   await act(async () => { finish([]); });
@@ -118,10 +158,10 @@ it('uses one tab stop per choice group and lets the keyboard choose a framework 
   const choices = () => dialog.querySelector('[role=toolbar]')!;
   const selected = () => choices().querySelector<HTMLButtonElement>('button[tabindex="0"]')!;
   selected().focus(); key('ArrowLeft');
-  expect(selected().getAttribute('aria-label')).toBe('Vue');
+  expect(selected().dataset.starter).toBe('vue');
   expect(document.activeElement).toBe(selected());
   key('Home'); key('ArrowRight');
-  expect(selected().getAttribute('aria-label')).toBe('React');
+  expect(selected().dataset.starter).toBe('react');
   chooseType(dialog, 'web');
   selected().focus(); key('End');
   expect(selected().textContent).toBe('Dashboard');
@@ -187,10 +227,10 @@ it('retains authored metadata across project types and drops Python packages for
   act(() => dialog.querySelector<HTMLInputElement>('[value=python]')!.click());
   act(() => dialog.querySelector<HTMLInputElement>('[data-setting="python-torch"]')!.click());
   chooseType(dialog, 'starter');
-  act(() => dialog.querySelector<HTMLButtonElement>('[aria-label=React]')!.click());
+  act(() => dialog.querySelector<HTMLButtonElement>('[data-starter=react]')!.click());
   expect(name.value).toBe('My log');
   expect(description.value).toBe('Track my practice');
-  vi.spyOn(webStarters, 'createWebStarter').mockResolvedValueOnce([]);
+  vi.spyOn(webStarters, 'createStarterApp').mockResolvedValueOnce([]);
   await act(async () => { dialog.querySelector<HTMLButtonElement>('[type=submit]')!.click(); });
   expect(create).toHaveBeenCalledWith(expect.objectContaining({
     name: 'My log', description: 'Track my practice', format: 'web', language: 'javascript', pythonPackages: [],
@@ -212,7 +252,7 @@ it('offers the source formats the embedded host can run', async () => {
   mount();
   const dialog = host.querySelector('[role=dialog]')!;
   expect(dialog.querySelector<HTMLInputElement>('[value=starter]')?.checked).toBe(true);
-  act(() => dialog.querySelector<HTMLButtonElement>('[aria-label=Vue]')!.click());
+  act(() => dialog.querySelector<HTMLButtonElement>('[data-starter=vue]')!.click());
   act(() => dialog.querySelector<HTMLInputElement>('[value=vue-sfc]')!.click());
   const files = [{ path: 'App.vue', content: '<template>Hello</template>' }];
   vi.spyOn(webStarters, 'createWebStarter').mockResolvedValueOnce(files);
@@ -220,13 +260,14 @@ it('offers the source formats the embedded host can run', async () => {
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ format: 'web' }), files);
 });
 
-it.each([['React', 'react-jsx', 'App.jsx'], ['Vue', 'vue-sfc', 'App.vue']])(
-  'lets the %s starter switch between JavaScript and its component source', async (framework, id, file) => {
+it.each([['react', 'react-jsx', 'App.jsx'], ['vue', 'vue-sfc', 'App.vue']])(
+  'asks whether a small %s app is in its component source or plain JavaScript', async (framework, id, file) => {
     mount();
     const dialog = host.querySelector('[role=dialog]')!;
     const load = vi.spyOn(webStarters, 'createWebStarter').mockResolvedValueOnce([]);
-    act(() => dialog.querySelector<HTMLButtonElement>(`[aria-label="${framework}"]`)!.click());
-    expect(dialog.querySelector<HTMLInputElement>('[value=js]')?.checked).toBe(true);
+    act(() => dialog.querySelector<HTMLButtonElement>(`[data-starter="${framework}"]`)!.click());
+    expect(dialog.querySelector<HTMLInputElement>('[value=app]')?.checked).toBe(true);
+    expect(dialog.querySelector<HTMLInputElement>('[value=js]')?.closest('label')?.querySelector('code')?.textContent).toBe('app.js');
     act(() => dialog.querySelector<HTMLInputElement>(`[value="${id}"]`)!.click());
     expect(dialog.querySelector('.bl-starter-format input:checked')?.closest('label')?.querySelector('code')?.textContent).toBe(file);
     await act(async () => { dialog.querySelector<HTMLButtonElement>('[type=submit]')!.click(); });

@@ -156,12 +156,12 @@ describe('the app’s data as a section under Properties', () => {
     act(() => root.render(React.createElement(DataPanel, { collapsed: true, onToggle: () => undefined })));
     const head = host.querySelector<HTMLButtonElement>('[data-section="data"]')!;
     expect(head.getAttribute('aria-expanded')).toBe('false');
-    expect(head.textContent).toContain('0 collections, 0 records');
-    expect(host.textContent).not.toContain('No collections yet');
+    expect(head.textContent).toContain('0 lists, 0 records');
+    expect(host.textContent).not.toContain('No lists yet');
   });
 
   it('shows where collections are made once it is opened', () => {
     act(() => root.render(React.createElement(DataPanel, { collapsed: false, onToggle: () => undefined })));
-    expect(host.textContent).toContain('No collections yet. Design them and add sample records in the Data view.');
+    expect(host.textContent).toContain('No lists yet. Add one, with its sample records, in the Data view.');
   });
 });

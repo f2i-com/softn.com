@@ -2,12 +2,18 @@ import { useEffect } from 'react';
 import { useProjectStore } from '../stores/projectStore';
 import { askDiscardUnsaved, isDesktop } from '../utils/desktop';
 import { toast } from '../stores/notificationStore';
+import { keepOnDeviceNow } from '../stores/deviceCopyStore';
 
-/** Read the live store at navigation time, including edits made in another panel. */
+/**
+ * Asks before the page is left with work that would be gone. Work this browser
+ * keeps is there on the next visit, and the toolbar says that it is kept: the
+ * last of it is written here, and only what could not be kept is asked about.
+ * The live store is read at that moment, with edits made in another panel.
+ */
 export function useUnsavedChanges(): void {
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!useProjectStore.getState().isDirty) return;
+      if (!useProjectStore.getState().isDirty || keepOnDeviceNow()) return;
       event.preventDefault();
       event.returnValue = '';
     };

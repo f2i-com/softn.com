@@ -12,7 +12,7 @@ export function prepareRelationship(
 ): { error: string } | { entities: EntityDef[]; relationship: RelationshipDef } {
   const source = entities.find(entity => entity.id === draft.sourceEntityId);
   const target = entities.find(entity => entity.id === draft.targetEntityId);
-  if (!source || !target) return { error: 'Choose two available collections.' };
+  if (!source || !target) return { error: 'Choose two lists that are here.' };
   if (!RELATIONSHIP_TYPES.includes(draft.type)) return { error: 'Choose a relationship type.' };
   const newName = draft.newFieldName?.trim();
   if (draft.newFieldName !== undefined && !newName) return { error: 'Enter a reference field name.' };
@@ -36,13 +36,13 @@ export function prepareRelationship(
     if (field.name === 'id' || (field.type !== 'string' && field.type !== 'reference')) {
       return { error: 'Choose a string or reference field other than id.' };
     }
-    if (field.refEntity && field.refEntity !== target.id) return { error: 'This field already references another collection.' };
+    if (field.refEntity && field.refEntity !== target.id) return { error: 'This field already references another list.' };
   }
   const sourceFieldId = linked ? field!.id : '';
   const duplicate = relationships.some(item => item.id !== id && item.sourceEntityId === source.id && (
     sourceFieldId ? item.sourceFieldId === sourceFieldId : !item.sourceFieldId && item.targetEntityId === target.id
   ));
-  if (duplicate) return { error: sourceFieldId ? 'This field already has a relationship.' : 'These collections already have this diagram link.' };
+  if (duplicate) return { error: sourceFieldId ? 'This field already has a relationship.' : 'These lists already have this diagram link.' };
   const relationship: RelationshipDef = { id, sourceEntityId: source.id, sourceFieldId, targetEntityId: target.id, type: draft.type };
   if (!linked || (!newName && field!.type === 'reference' && field!.refEntity === target.id)) return { entities, relationship };
   const referenceField = { ...field!, type: 'reference' as const, refEntity: target.id };

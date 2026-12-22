@@ -651,6 +651,15 @@ function inferFieldType(
   return 'string';
 }
 
+/** The bundle in a file a person chose or dropped: a .softn or .zip as it is, a Game Studio project made into one. */
+export async function readBundleFile(file: File): Promise<Uint8Array> {
+  if (file.size > MAX_ZIP_INPUT_BYTES) throw new Error('This file is too large. The largest that can be opened is 200 MB.');
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (isHostedEditor() || !/\.game\.json$/i.test(file.name)) return bytes;
+  const { bundleGame, parseGameProject } = await import('../../../shared/gameStudio');
+  return bundleGame(parseGameProject(bytes));
+}
+
 /**
  * Prompt user to select a .softn file. Resolves null when the picker was
  * closed without a choice; rejects when the chosen file could not be read.
@@ -670,15 +679,7 @@ export async function selectBundleFile(): Promise<Uint8Array | null> {
       }
 
       try {
-        if (file.size > MAX_ZIP_INPUT_BYTES) throw new Error('This bundle is too large. The maximum file size is 200 MB.');
-        const arrayBuffer = await file.arrayBuffer();
-        const bytes = new Uint8Array(arrayBuffer);
-        if (!isHostedEditor() && /\.game\.json$/i.test(file.name)) {
-          const { bundleGame, parseGameProject } = await import('../../../shared/gameStudio');
-          resolve(bundleGame(parseGameProject(bytes)));
-        } else {
-          resolve(bytes);
-        }
+        resolve(await readBundleFile(file));
       } catch (e) {
         // A file that cannot be read is a failure to report, not a cancel.
         reject(e instanceof Error ? e : new Error(String(e)));

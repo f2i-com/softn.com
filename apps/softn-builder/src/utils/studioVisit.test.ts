@@ -288,7 +288,7 @@ async function goBack(): Promise<string> {
 /** Studio: a page loaded at the address the Builder sent the tab to. */
 function comeBack(url: string, confirm: (question: string) => boolean = () => true) {
   const back = readBuilderReturn(new URL(url, 'http://site.test').search);
-  if (!back) throw new Error('Not an address the Builder made');
+  if (!back) throw new Error('Not an address Builder made');
   return takeBuilderReturn(back, { openProject: async () => ({ ok: true }), save: saved, confirm });
 }
 
@@ -314,6 +314,16 @@ describe('from Agent to the Builder and back', () => {
     // What "nothing changed" is: the files as they came are the files as the Builder writes them.
     expect(openVisit()!.opened).toEqual(openVisit()!.came);
     expect(Object.keys(openVisit()!.came).sort()).toEqual(READING_LIST.files.map((file) => file.path).sort());
+  });
+
+  it('knows what the project is a remix of, also after a reload before anything was changed', async () => {
+    openExampleInStores(READING_LIST);
+    useStudioWorkspace.getState().setRemixOf('reading-list');
+    const { url } = await fromStudio();
+    await arrive(url);
+    expect(useProjectStore.getState().remixOf).toBe('reading-list');
+    await arrive('/builder/');
+    expect(useProjectStore.getState().remixOf).toBe('reading-list');
   });
 
   it('takes nothing back where nothing was changed, and Agent makes no step', async () => {
@@ -347,12 +357,12 @@ describe('from Agent to the Builder and back', () => {
     expect(readTabVisit()).toBeNull();
 
     const outcome = await comeBack(back);
-    expect(outcome).toMatchObject({ kind: 'applied', step: 'Edited in the Builder: 1 file changed', paths: ['pages/home.html'], kept: [] });
+    expect(outcome).toMatchObject({ kind: 'applied', step: 'Edited in Builder: 1 file changed', paths: ['pages/home.html'], kept: [] });
     expect(studioText('pages/home.html')).toContain('<Heading level={2}>Welcome back</Heading>');
     expect(studioText('pages/home.html')).toContain('Add a book');
     for (const [path, file] of before) if (path !== 'pages/home.html') expect(useStudioFiles.getState().files.get(path), path).toBe(file);
     const units = groupHistory(useStudioFiles.getState().history);
-    expect(units.map((unit) => describeUnit(unit).title)).toEqual(['Edited in the Builder: 1 file changed']);
+    expect(units.map((unit) => describeUnit(unit).title)).toEqual(['Edited in Builder: 1 file changed']);
     useStudioFiles.getState().undoLast();
     expect(studioText('pages/home.html')).toBe(before.get('pages/home.html')!.content);
     useStudioFiles.getState().redoLast();
@@ -368,17 +378,17 @@ describe('from Agent to the Builder and back', () => {
     await arrive(url);
     const files = useFilesStore.getState();
     files.createFile('pages', 'contact.html', 'ui');
-    // Nothing uses the About page once the entry page no longer imports it.
+    // Nothing uses the Finished page once the entry page no longer imports it.
     const entry = page('index.html');
-    files.updateUIFileSource(entry.id, entry.originalSource!.replace('<import AboutPage from="./pages/about.html" />\n', '').replace('        <AboutPage />\n', '<Text>About</Text>\n'));
-    useFilesStore.getState().deleteFile(page('pages/about.html').id);
+    files.updateUIFileSource(entry.id, entry.originalSource!.replace('<import FinishedPage from="./pages/finished.html" />\n', '').replace('        <FinishedPage />\n', '<Text>Finished</Text>\n'));
+    useFilesStore.getState().deleteFile(page('pages/finished.html').id);
     const back = await goBack();
     const flip = staged()[0].flip;
     expect(flip.kind === 'return' && [...flip.changed].sort()).toEqual(['index.html', 'manifest.json', 'pages/contact.html']);
-    expect(flip.kind === 'return' && flip.deleted).toEqual(['pages/about.html']);
+    expect(flip.kind === 'return' && flip.deleted).toEqual(['pages/finished.html']);
     const outcome = await comeBack(back);
-    expect(outcome).toMatchObject({ kind: 'applied', step: 'Edited in the Builder: 4 files changed' });
-    expect(useStudioFiles.getState().files.has('pages/about.html')).toBe(false);
+    expect(outcome).toMatchObject({ kind: 'applied', step: 'Edited in Builder: 4 files changed' });
+    expect(useStudioFiles.getState().files.has('pages/finished.html')).toBe(false);
     expect(useStudioFiles.getState().files.has('pages/contact.html')).toBe(true);
     // Studio's manifest was the one it sent, so it takes the Builder's, which lists the new page.
     expect(studioText('manifest.json')).not.toBe(ownManifest);
@@ -395,7 +405,7 @@ describe('from Agent to the Builder and back', () => {
     const asked: string[] = [];
     const outcome = await comeBack(back, (question) => { asked.push(question); return false; });
     expect(asked).toHaveLength(1);
-    expect(asked[0]).toMatch(/^pages\/home\.html was changed in Agent while this project was open in the Builder\./);
+    expect(asked[0]).toMatch(/^pages\/home\.html was changed in Agent while this project was open in Builder\./);
     expect(outcome).toEqual({ kind: 'nothing', kept: ['pages/home.html'] });
     expect(studioText('pages/home.html')).toBe('<Text>Changed in Agent</Text>');
   });
@@ -406,14 +416,14 @@ describe('from Agent to the Builder and back', () => {
     editHome();
     await comeBack(await goBack());
     // In Studio: the AI goes on from the hand edit.
-    useStudioFiles.getState().updateFile('pages/about.html', '<Text>About, by the AI</Text>', 'ai');
+    useStudioFiles.getState().updateFile('pages/finished.html', '<Text>Finished, by the AI</Text>', 'ai');
 
     const second = await fromStudio();
     const ask = vi.fn(async () => true);
     const arrival = await arrive(second.url, { ask });
     expect(arrival.kind).toBe('opened');
     expect(ask).not.toHaveBeenCalled();
-    expect(page('pages/about.html').originalSource).toBe('<Text>About, by the AI</Text>');
+    expect(page('pages/finished.html').originalSource).toBe('<Text>Finished, by the AI</Text>');
     expect(page('pages/home.html').originalSource).toContain('Welcome back');
     // One visit for the project, the new one: no second copy to open by mistake.
     expect(visits()).toHaveLength(1);
@@ -422,7 +432,7 @@ describe('from Agent to the Builder and back', () => {
     editHome('Welcome again');
     const outcome = await comeBack(await goBack());
     expect(outcome).toMatchObject({ kind: 'applied', paths: ['pages/home.html'] });
-    expect(groupHistory(useStudioFiles.getState().history).map((unit) => describeUnit(unit).title)).toEqual(['Edited in the Builder: 1 file changed', 'AI · Edited', 'Edited in the Builder: 1 file changed']);
+    expect(groupHistory(useStudioFiles.getState().history).map((unit) => describeUnit(unit).title)).toEqual(['Edited in Builder: 1 file changed', 'AI · Edited', 'Edited in Builder: 1 file changed']);
     // And nothing was set aside on the way: the Builder's stored copy was work Studio already had.
     expect(useNotificationStore.getState().notifications.map((notification) => notification.message)).toEqual([]);
   });
@@ -430,7 +440,7 @@ describe('from Agent to the Builder and back', () => {
   it('asks before opening Agent’s copy over work that never went back', async () => {
     const first = await fromStudio();
     await arrive(first.url);
-    editHome('Only in the Builder');
+    editHome('Only in Builder');
     // Kept as unsaved work, and the tab is gone without Back to Studio.
     expect(writeRecoveryCopy({ view: 'design' }).kind).toBe('written');
 
@@ -439,24 +449,24 @@ describe('from Agent to the Builder and back', () => {
     expect(asked).toHaveLength(1);
     expect(asked[0]).toContain('Your edits to Reading list (example) in Builder haven’t been sent to Agent.');
     expect(asked[0]).toContain('Back to Agent');
-    expect(asked[0]).toContain('Export → Recovery');
+    expect(asked[0]).toContain('under Recovery in the Download window');
     expect(goOn).toEqual({ kind: 'restored', name: 'Reading list (example)' });
-    expect(page('pages/home.html').originalSource).toContain('Only in the Builder');
+    expect(page('pages/home.html').originalSource).toContain('Only in Builder');
     expect(useProjectStore.getState().isDirty).toBe(true);
     // The earlier visit goes on; what Studio staged just now is let go.
     expect(openVisit()!.visit).toBe(new URL(first.url, 'http://site.test').searchParams.get('handoff'));
     expect(staged()).toEqual([]);
     expect(await comeBack(await goBack())).toMatchObject({ kind: 'applied', paths: ['pages/home.html'] });
-    expect(studioText('pages/home.html')).toContain('Only in the Builder');
+    expect(studioText('pages/home.html')).toContain('Only in Builder');
   });
 
   it('starts from Agent’s copy when that is the answer, and the work left out is set aside, not lost', async () => {
     await arrive((await fromStudio()).url);
-    editHome('Only in the Builder');
+    editHome('Only in Builder');
     writeRecoveryCopy({ view: 'design' });
     const again = await arrive((await fromStudio()).url, { ask: async () => false });
     expect(again.kind).toBe('opened');
-    expect(page('pages/home.html').originalSource).not.toContain('Only in the Builder');
+    expect(page('pages/home.html').originalSource).not.toContain('Only in Builder');
     // The first change here sets the earlier work aside before writing over it.
     editHome('A new start');
     expect(writeRecoveryCopy({ view: 'design' })).toMatchObject({ kind: 'written', setAside: 'Reading list' });
@@ -624,7 +634,7 @@ describe('the start', () => {
     useStudioFiles.getState().updateFile('manifest.json', studioText('manifest.json').replace('"main": "index.html"', '"main": "missing.html"'));
     const { url } = await fromStudio();
     const arrival = await arrive(url);
-    expect(arrival.kind === 'failed' && arrival.message).toMatch(/^Reading list \(example\) could not be opened in the Builder: .*It is as it was in Agent\.$/);
+    expect(arrival.kind === 'failed' && arrival.message).toMatch(/^Reading list \(example\) could not be opened in Builder: .*It is as it was in Agent\.$/);
     expect(staged()).toEqual([]);
     expect(useProjectStore.getState().name).toBe('Untitled App');
   });

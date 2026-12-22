@@ -57,7 +57,9 @@ import { gatherCollections, gatherRecords } from './buildProjectBundle';
 import { xdbText, type KeptXdb } from './bundleExporter';
 import { elementsEqual } from './elementsEqual';
 import { isDesktop, saveDesktopFile } from './desktop';
+import { REMIX_PARAM, remixFrom } from '@softn/bundle-format/links';
 import { flipFrom } from './flipHandoff';
+import { fileOfFirstWords } from './firstWords';
 import type {
   AssetFile,
   CanvasElement,
@@ -152,6 +154,9 @@ export interface ProjectSnapshot {
     permissions: SerializedProject['permissions'];
     pythonPackages: string[];
     projectFormat?: 'ui' | 'web';
+    /** What a restored project is a copy of; a bundle does not say. */
+    remixOf?: string;
+    remixName?: string;
     logicSource: string;
     collections: SerializedProject['collections'];
     assets: AssetFile[];
@@ -463,6 +468,8 @@ export function prepareSessionSnapshot(raw: string): ProjectSnapshot {
       // manifest it retained, if it came from a bundle.
       pythonPackages: Array.isArray(project.pythonPackages) ? project.pythonPackages : readPythonPackages(source.manifest).packages,
       projectFormat: project.projectFormat === 'web' || source.manifest?.engine === 2 ? 'web' : 'ui',
+      remixOf: project.remixOf,
+      remixName: project.remixName,
       logicSource: project.logicSource || '',
       collections: project.collections || [],
       // A session's assets are its files' (`files.assetFiles`, below), and the
@@ -528,6 +535,8 @@ export function commitProjectSnapshot(snapshot: ProjectSnapshot): void {
       permissions: snapshot.project.permissions,
       pythonPackages: snapshot.project.pythonPackages,
       projectFormat: snapshot.project.projectFormat ?? 'ui',
+      remixOf: snapshot.project.remixOf,
+      remixName: snapshot.project.remixName,
       logicSource: snapshot.project.logicSource,
       collections: snapshot.project.collections,
     });
@@ -541,9 +550,13 @@ export function commitProjectSnapshot(snapshot: ProjectSnapshot): void {
         const scripts = [...snapshot.files.logicFiles.values()];
         const components = scripts.filter((file) => /\.(jsx|vue)$/i.test(file.path));
         const roots = components.filter((file) => /(?:^|\/)App\.(jsx|vue)$/i.test(file.path));
-        const source = components.length === 1 ? components[0] : roots.length === 1 ? roots[0] : null;
+        // Preview always opens the HTML entry. Code opens what the person came to change: the script with
+        // the first words on the screen, or failing that the component the app is made of. A page that has
+        // them itself is open already, and is the one where there is no such component.
+        const page = snapshot.files.uiFiles.get(snapshot.files.mainFileId);
+        const first = page ? fileOfFirstWords({ path: page.path, source: page.originalSource ?? '' }, new Map(scripts.map((file) => [file.path, file.content]))) : null;
+        const source = scripts.find((file) => file.path === first) ?? (components.length === 1 ? components[0] : roots.length === 1 ? roots[0] : null);
         if (source) {
-          // Preview always opens the HTML entry. Code should open the component the person authored.
           const styles = scripts.find((file) => file.path === 'styles.css');
           if (styles) files.openFile(styles.id);
           files.openFile(source.id);
@@ -760,7 +773,7 @@ export function readQuarantinedSession(): QuarantinedSession | null {
   return { quarantinedAt: '', error: RECOVERY_UNREAD, payload: raw };
 }
 
-/** Whether Recovery keeps a session, as Export → Recovery shows it: one test, wherever it is asked. */
+/** Whether Recovery keeps a session, as the Download window shows it: one test, wherever it is asked. */
 function recoveryKeepsOne(): boolean {
   return readQuarantinedSession() !== null;
 }
@@ -820,8 +833,11 @@ export async function exportQuarantinedSession(shown: Pick<QuarantinedSession, '
 // ---------------------------------------------------------------------------
 
 export type StartupAction =
-  /** `view`: the link's `&view=` (a starter opens on its running preview), else the bundle's own. */
-  | { kind: 'remote-open'; url: EditorBundle; view?: ViewMode }
+  /**
+   * `view`: the link's `&view=` (a starter opens on its running preview), else the bundle's own.
+   * `remixOf`: the link's `&remix=`, the app in the directory it opens a copy of.
+   */
+  | { kind: 'remote-open'; url: EditorBundle; view?: ViewMode; remixOf?: string }
   | { kind: 'restore-prompt'; raw: string }
   | { kind: 'nothing' }
   | { kind: 'refused-link'; message: string }
@@ -861,13 +877,16 @@ export function startupAction(location: Location, history: History, storedSessio
   if (open !== null) {
     const asked = params.get('view');
     const view = VIEW_MODES.find((mode) => mode === asked);
+    const remix = remixFrom(location.search);
+    const copyOf = remix ? { remixOf: remix } : {};
     const local = editorHandoff(location.search, 'builder');
     if (local) params.delete('handoff');
     params.delete('open');
     params.delete('view');
+    params.delete(REMIX_PARAM);
     const rest = params.toString();
     history.replaceState(history.state, '', location.pathname + (rest ? `?${rest}` : '') + (location.hash || ''));
-    if (local) return { kind: 'remote-open', url: local, view: view ?? 'preview' };
+    if (local) return { kind: 'remote-open', url: local, ...(view ? { view } : {}), ...copyOf };
     let url: URL | null = null;
     try {
       url = new URL(open, location.origin);
@@ -877,7 +896,7 @@ export function startupAction(location: Location, history: History, storedSessio
     if (!url || url.origin !== location.origin || !/\.softn$/i.test(url.pathname)) {
       return { kind: 'refused-link', message: 'Only a .softn served by this site can be opened from a link.' };
     }
-    return view ? { kind: 'remote-open', url, view } : { kind: 'remote-open', url };
+    return { kind: 'remote-open', url, ...(view ? { view } : {}), ...copyOf };
   }
   if (studio.tab || (storedSession && studio.visitSession)) {
     return { kind: 'from-studio', id: null, tab: studio.tab, session: studio.visitSession ? storedSession : null, otherwise: stored };
@@ -899,7 +918,7 @@ let pendingSetAside: { reason: string; unrestored: boolean; raw?: string } | nul
 export const SET_ASIDE_BY_LINK = 'It was set aside when a link opened another project.';
 
 /** The reason kept with work set aside because it was not restored when the Builder offered to. */
-export const SET_ASIDE_NOT_RESTORED = 'It was set aside when it was not restored as the Builder opened.';
+export const SET_ASIDE_NOT_RESTORED = 'It was set aside when it was not restored as Builder opened.';
 
 /**
  * A link is opening a project over whatever session the store holds. Said as the link is followed,
@@ -929,6 +948,43 @@ export function holdUnrestoredSession(reason: string, raw: string): void {
   pendingSetAside = { reason, unrestored: true, raw };
 }
 
+/** Said when other work was put aside for the project opened over it. */
+export const setAsideWords = (name: string): string => `Your work on ${name} was put aside. Close this project to go back to it.`;
+
+/** Whether what is stored is other work this tab's project was opened over, and the next write sets aside first. */
+export const opensOverWork = (): boolean => pendingSetAside !== null;
+
+/**
+ * The work that was put aside for another project, when it can be gone on
+ * with. `back` puts it where a session is kept, for it to be restored from
+ * there: null when it is not there to put back any more, or another tab has
+ * its own work in that place.
+ */
+export function workPutAside(): { name: string; back: () => string | null } | null {
+  const kept = readQuarantinedSession();
+  if (kept === null || (kept.error !== SET_ASIDE_BY_LINK && kept.error !== SET_ASIDE_NOT_RESTORED) || restoreError(kept.payload) !== null) return null;
+  return {
+    name: sessionName(kept.payload),
+    back: () => {
+      if (!stillHolds(kept) || readLocalStorage(SESSION_STORAGE_KEY) !== null) return null;
+      const record = readLocalStorage(QUARANTINE_STORAGE_KEY);
+      const assets = readLocalStorage(QUARANTINE_ASSETS_KEY);
+      // Out of the one place before it goes into the other: the store has not the room for two of it.
+      discardQuarantinedSession(kept);
+      try {
+        window.localStorage.setItem(SESSION_STORAGE_KEY, kept.payload);
+        if (assets !== null) window.localStorage.setItem(SESSION_ASSETS_KEY, assets);
+        return kept.payload;
+      } catch {
+        removeLocalStorage(SESSION_STORAGE_KEY);
+        window.localStorage.setItem(QUARANTINE_STORAGE_KEY, record!);
+        if (assets !== null) window.localStorage.setItem(QUARANTINE_ASSETS_KEY, assets);
+        return null;
+      }
+    },
+  };
+}
+
 /** Whether this write is the first since a link opened a project: asked once. */
 export function takeOpenedFromLink(): boolean {
   const opened = pendingSetAside !== null;
@@ -956,10 +1012,10 @@ export function setAsideUnrestored(raw: string, error: unknown, assetsRaw: strin
   const occupied = recoveryKeepsOne();
   const kept = quarantineSession(raw, error, assetsRaw, { keepEarlier: true });
   if (kept === 'kept-without-assets') {
-    return 'It was kept without its pictures and other assets (this browser’s storage has no room for a copy of them); download it from Export → Recovery.';
+    return 'It was kept without its pictures and other files (this browser’s storage has no room for a copy of them): it is under Recovery in the Download window.';
   }
   if (kept) {
-    return 'It was kept; download it from Export → Recovery.';
+    return 'It was kept: it is under Recovery in the Download window.';
   }
   // No longer stored here (another tab kept its own work where it was): nothing of it is left to hold, and the set-aside
   // already waiting (as after "Not now") goes on keeping what is there now from being written over.
@@ -968,7 +1024,7 @@ export function setAsideUnrestored(raw: string, error: unknown, assetsRaw: strin
   }
   holdUnrestoredSession(error instanceof Error ? error.message : String(error), raw);
   return occupied
-    ? 'It is left where it is, and nothing is written over it: Recovery already keeps another. To make room, download that one in Export → Recovery if you want it, then discard it; or save this project to a file.'
+    ? 'It is left where it is, and nothing is written over it: Recovery already keeps another. To make room, discard that one under Recovery in the Download window; or save this project to a file.'
     : 'It is left where it is, and nothing is written over it: this browser’s storage has no room to set it aside. Save this project to a file to keep your work.';
 }
 
@@ -1002,6 +1058,12 @@ function sessionName(raw: string): string {
   return 'the session that would not restore';
 }
 
+/** The project this browser keeps where a session is kept, when it is one that can be gone on with. */
+export function storedSession(): { name: string; raw: string } | null {
+  const raw = readLocalStorage(SESSION_STORAGE_KEY);
+  return raw === null || restoreError(raw) !== null ? null : { name: sessionName(raw), raw };
+}
+
 /** What a copy of unsaved work says of itself (utils/recoveryCopy.ts). */
 export interface RecoveryMark {
   tab: string;
@@ -1029,7 +1091,7 @@ export function recoveryOf(raw: string): (RecoveryMark & { name: string; savedAt
 export type SetAside =
   /** Nothing to set aside: no link opened this project over unsaved work, or that is done. */
   | { kind: 'clear' }
-  /** The unsaved work of `name` is under Export → Recovery now. */
+  /** The unsaved work of `name` is in Recovery now. */
   | { kind: 'set-aside'; name: string }
   /**
    * `keeping`'s unsaved work could not be set aside, and nothing may be written over it: Recovery
@@ -1071,7 +1133,7 @@ export function setAsideBeforeWriting(storage: { getItem?: (key: string) => stri
 /**
  * Remove the stored copy of the project New has replaced, so that it is not
  * brought back on the next visit. Not what is kept of other work: a session
- * under Export → Recovery stays until it is discarded there, and one the page
+ * in Recovery stays until it is discarded there, and one the page
  * was opened over (`pendingSetAside`) stays where it is, for this project's
  * first change to set aside.
  */
@@ -1083,15 +1145,10 @@ export function forgetReplacedSession(): void {
   removeLocalStorage('softn.builder.session.owner.v1');
 }
 
-/** Whether this browser keeps work for recovery that is not in the open project: what Clear takes with it. */
-export function keepsEarlierWork(): boolean {
-  return recoveryKeepsOne() || (pendingSetAside !== null && readLocalStorage(SESSION_STORAGE_KEY) !== null);
-}
-
 /**
- * Remove the stored builder session, its stored assets, owner marker, and
- * quarantined recovery records so clearing the workspace will not bring old
- * work back on the next visit.
+ * Remove every record this browser keeps of a project, Recovery's too. No
+ * button does: closing a project takes that project's own records and no
+ * others (closeProject.ts).
  */
 export function clearStoredSession(): void {
   pendingSetAside = null;
@@ -1099,22 +1156,6 @@ export function clearStoredSession(): void {
   forgetReplacedSession();
   removeLocalStorage(QUARANTINE_STORAGE_KEY);
   removeLocalStorage(QUARANTINE_ASSETS_KEY);
-}
-
-/**
- * Reset the entire Builder workspace to a clean, empty starter project and
- * wipe the stored session so reloading opens cleanly without restoring or
- * prompting about old work.
- */
-export function clearBuilderWorkspace(): void {
-  clearStoredSession();
-  useHistoryStore.getState().clear();
-  useCanvasStore.getState().reset();
-  useSchemaStore.getState().reset();
-  useFilesStore.getState().reset();
-  useProjectStore.getState().reset();
-  useProjectStore.getState().markClean();
-  keepSavedPoint();
 }
 
 export type RemoteOpenOutcome =
@@ -1128,6 +1169,8 @@ export interface RemoteOpenDeps {
   /** Asked when the initial workspace has unsaved edits by the time the bundle arrives. */
   confirmReplace?: (message: string) => boolean | Promise<boolean>;
   load?: (bytes: Uint8Array) => Promise<LoadedBundle>;
+  /** The app the link opens a copy of. A hand-off that names one is heard first. */
+  remixOf?: string;
 }
 
 /**
@@ -1139,7 +1182,7 @@ export interface RemoteOpenDeps {
  */
 export async function openRemoteBundle(url: EditorBundle, signal: AbortSignal, deps: RemoteOpenDeps = {}): Promise<RemoteOpenOutcome> {
   const confirmReplace = deps.confirmReplace
-    ?? ((message: string) => askConfirm(message, { title: 'Unsaved changes', confirmLabel: 'Discard and open', danger: true }));
+    ?? ((message: string) => askConfirm(message, { title: 'Open the link?', confirmLabel: 'Open it', danger: true }));
   const load = deps.load ?? loadBundle;
   const generation = useProjectStore.getState().workspaceGeneration;
   const superseded = () => signal.aborted || useProjectStore.getState().workspaceGeneration !== generation;
@@ -1159,6 +1202,7 @@ export async function openRemoteBundle(url: EditorBundle, signal: AbortSignal, d
       if (superseded()) return { kind: 'superseded' };
     }
     commitProjectSnapshot(snapshot);
+    useProjectStore.getState().setRemixOf(fetched.remixOf ?? deps.remixOf ?? null, snapshot.project.name);
     return { kind: 'opened', snapshot };
   } catch (e) {
     if (signal.aborted || isAbort(e)) return { kind: 'superseded' };

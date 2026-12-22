@@ -239,6 +239,6 @@ describe('the pure operation', () => {
     expect(text).toContain('2 rows, 1 deleted');
     expect(text).toContain('References in clients (itself), appointments are rewritten');
     expect(describeReidentify(staff, state.entities, state)).toContain('References in appointments are rewritten');
-    expect(describeReidentify(staff, [staff, clients], state)).toContain('No other collection references it');
+    expect(describeReidentify(staff, [staff, clients], state)).toContain('No other list references it');
   });
 });

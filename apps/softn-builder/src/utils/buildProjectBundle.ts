@@ -144,7 +144,7 @@ function resolveMainPath(): string {
       return `${frontendRoot}/${stripped}`;
     }
     throw new Error(
-      `The entry file "${declared}" is no longer in the project. Restore it, or rename another UI file to that path, before exporting.`
+      `The entry file "${declared}" is no longer in the project. Add it again, or rename another page to that.`
     );
   }
   if (frontendRoot && uiPaths.includes(`${frontendRoot}/index.html`)) {

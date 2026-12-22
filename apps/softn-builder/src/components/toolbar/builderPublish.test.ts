@@ -3,7 +3,7 @@
  * Which listing the Builder offers to update.
  *
  * It was the one last published from a project of the same name: a second "Untitled App", or a
- * "Notes" that has nothing to do with the first, opened on "Push new version" with the first one's
+ * "Notes" that has nothing to do with the first, opened on a new version of the first one's
  * listing chosen, and one press put it in that app's place. A project is its own now, for as long
  * as it is open; after that the listing is chosen by hand.
  */
@@ -30,7 +30,9 @@ const show = async (isOpen: boolean) => {
   });
 };
 const button = (text: string) => [...document.querySelectorAll('button')].find((one) => one.textContent?.trim() === text);
-const chosen = () => document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim();
+const chosen = () => document.querySelector('.softn-pub-modes [aria-pressed="true"]')?.textContent?.trim();
+/** The category: nothing is published before one is chosen. */
+const choose = (category: string) => act(async () => { document.querySelector<HTMLInputElement>(`input[type="radio"][value="${category}"]`)!.click(); });
 
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -56,12 +58,13 @@ afterEach(() => {
 
 it('offers to update the listing this project was published to, and not one of a project with its name', async () => {
   await show(true);
-  await act(async () => { button('Publish app')!.click(); await new Promise((resolve) => setTimeout(resolve, 60)); });
-  expect(document.body.textContent).toContain('Notes is live!');
+  await choose('tools');
+  await act(async () => { button('Publish')!.click(); await new Promise((resolve) => setTimeout(resolve, 60)); });
+  expect(document.body.textContent).toContain('Notes is live');
   await show(false);
 
   await show(true);
-  expect(chosen()).toBe('Push new version');
+  expect(chosen()).toBe('A new version');
   expect(document.querySelector<HTMLSelectElement>('select')!.value).toBe('notes');
   await show(false);
 
@@ -70,9 +73,9 @@ it('offers to update the listing this project was published to, and not one of a
   useFilesStore.getState().reset();
   useProjectStore.getState().setName('Notes');
   await show(true);
-  expect(chosen()).toBe('Publish new app');
+  expect(chosen()).toBe('A new app');
   // Choosing to update asks which listing, and guesses none.
-  await act(async () => { button('Push new version')!.click(); });
+  await act(async () => { button('A new version')!.click(); });
   expect(document.querySelector<HTMLSelectElement>('select')!.value).toBe('');
-  expect(button('Publish new version')!.disabled).toBe(true);
+  expect(button('Publish the new version')!.disabled).toBe(true);
 });

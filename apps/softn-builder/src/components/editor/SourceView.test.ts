@@ -41,19 +41,19 @@ describe('source edits and the visual model', () => {
     act(() => changeSource(''));
     expect(host.querySelector('textarea')!.value).toBe('');
     expect(useFilesStore.getState().uiFiles.get('main_ui')!.originalSource).toBe('');
-    expect(host.querySelector('[title="Unsaved changes"]')).not.toBeNull();
+    expect(useFilesStore.getState().nodes.get('main_ui')!.isDirty).toBe(true);
     expect(useProjectStore.getState().isDirty).toBe(true);
     const bytes = await buildProjectBundle();
     expect(new TextDecoder().decode(readBundleEntries(bytes).get('ui/main.ui'))).toBe('');
   });
 
-  it('updates the canvas model from source and keeps the dirty indicator until save', () => {
+  it('updates the canvas model from source, and names nothing its tab already does', () => {
     act(() => changeSource('<App><Heading>New heading</Heading></App>'));
     const file = useFilesStore.getState().uiFiles.get('main_ui')!;
     expect([...file.elements.values()].find(e => e.componentType === 'Heading')?.props.children).toBe('New heading');
-    expect(host.querySelector('[title="Unsaved changes"]')).not.toBeNull();
-    act(() => useFilesStore.getState().markFileDirty('main_ui', false));
-    expect(host.querySelector('[title="Unsaved changes"]')).toBeNull();
+    // The file's name, its language and its unsaved mark stood over the source as well as in the tab.
+    expect(host.querySelector('.bl-badge, [title="Unsaved changes"]')).toBeNull();
+    expect(host.textContent).not.toContain('main.ui');
   });
 
   it('is one step for Undo, back to the page as it was when Code was opened', () => {

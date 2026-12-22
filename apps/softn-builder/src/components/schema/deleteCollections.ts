@@ -15,10 +15,10 @@ export function askDeleteCollections(names: string[]): Promise<boolean> {
   const quoted = names.map((name) => `"${name}"`);
   const message =
     names.length === 1
-      ? `Delete the collection ${quoted[0]} and its records?`
-      : `Delete the ${names.length} collections ${quoted.join(', ')} and their records?`;
+      ? `Delete the list ${quoted[0]} and its records?`
+      : `Delete the ${names.length} lists ${quoted.join(', ')} and their records?`;
   return askConfirm(message, {
-    title: names.length === 1 ? 'Delete collection' : 'Delete collections',
+    title: names.length === 1 ? 'Delete list' : 'Delete lists',
     confirmLabel: 'Delete',
     danger: true,
   });

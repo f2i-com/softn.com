@@ -39,6 +39,6 @@ describe('prepareHandoff', () => {
     expect(cross.ok).toBe(false);
     expect(stage.mock.calls.length).toBe(calls);
     const refused = await prepareHandoff('publish', bytes, 'My App', { stage: async () => null, sameOrigin: () => true });
-    expect(!refused.ok && refused.message).toMatch(/Export/);
+    expect(!refused.ok && refused.message).toMatch(/Download \.softn/);
   });
 });

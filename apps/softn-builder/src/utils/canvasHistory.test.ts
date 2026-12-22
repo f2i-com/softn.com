@@ -57,7 +57,7 @@ function toolbar(view: 'design' | 'data' | 'preview' | 'code', activeFileType: '
   const nothing = () => {};
   act(() =>
     root.render(
-      React.createElement(Toolbar, { view, activeFileType, onViewChange: nothing, onSave: nothing, onNew: nothing, onOpen: nothing, onShortcuts: nothing, onExport: nothing })
+      React.createElement(Toolbar, { view, activeFileType, onViewChange: nothing, onSave: nothing, onNew: nothing, onOpen: nothing, onShortcuts: nothing, onDownload: nothing })
     )
   );
 }

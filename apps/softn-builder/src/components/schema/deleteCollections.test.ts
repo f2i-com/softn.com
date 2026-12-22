@@ -35,8 +35,8 @@ describe('what Delete may take from the diagram', () => {
   it('asks once about every collection picked, and takes none of them on a no', async () => {
     const asked = allowSchemaDelete({ nodes: [{ id: 'a' }, { id: 'b' }], edges: [{ id: 'r' }] }, true, nameOf);
     const question = currentConfirm()!;
-    expect(question.title).toBe('Delete collections');
-    expect(question.message).toBe('Delete the 2 collections "tasks", "people" and their records?');
+    expect(question.title).toBe('Delete lists');
+    expect(question.message).toBe('Delete the 2 lists "tasks", "people" and their records?');
     expect(question.danger).toBe(true);
     expect(useConfirmStore.getState().queue).toHaveLength(1);
     answerConfirm(question.id, false);
@@ -46,7 +46,7 @@ describe('what Delete may take from the diagram', () => {
   it('asks about one collection as the button does, and takes it on a yes', async () => {
     const asked = allowSchemaDelete({ nodes: [{ id: 'a' }], edges: [] }, true, nameOf);
     const question = currentConfirm()!;
-    expect(question).toMatchObject({ title: 'Delete collection', message: 'Delete the collection "tasks" and its records?', confirmLabel: 'Delete' });
+    expect(question).toMatchObject({ title: 'Delete list', message: 'Delete the list "tasks" and its records?', confirmLabel: 'Delete' });
     answerConfirm(question.id, true);
     await expect(asked).resolves.toBe(true);
   });
@@ -97,7 +97,7 @@ describe('the diagram', () => {
   it('asks before Delete takes a collection, and keeps it and its records on a no', async () => {
     await pressDeleteOnTheCard('Delete');
     const question = currentConfirm();
-    expect(question?.message).toBe('Delete the collection "tasks" and its records?');
+    expect(question?.message).toBe('Delete the list "tasks" and its records?');
     expect(useSchemaStore.getState().entities.map((entity) => entity.id)).toEqual(['tasks']);
     act(() => answerConfirm(question!.id, false));
     await settle();

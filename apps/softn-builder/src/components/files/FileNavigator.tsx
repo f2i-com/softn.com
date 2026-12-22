@@ -8,17 +8,21 @@ import { createPortal } from 'react-dom';
 import { useFilesStore } from '../../stores/filesStore';
 import { askConfirm } from '../../utils/confirm';
 import { useProjectStore } from '../../stores/projectStore';
+import { useUnsavedMarks } from '../../stores/deviceCopyStore';
 import { blankLogicFile, dockLogicFile, entryFileId, logicLanguageOf } from '../../utils/logicFiles';
 import { useShallow } from 'zustand/react/shallow';
 import { useSourceFidelity } from '../../utils/useSourceFidelity';
 import type { ProjectFileNode } from '../../types/builder';
-import { FileGlyph, type FileGlyphKind } from './fileIcons';
+import { Glyph, fileKind, type GlyphName } from '../../../../shared/fileGlyphs';
+import { AddMenu, HideButton, SETTINGS_GROUP, type MenuAction } from '@softn/editor-shared/Workbench';
 import { PANEL_WIDTHS } from '../../hooks/usePanelsThatFit';
 import { COMPONENTS_FOLDER, createComponentFile, pageFolderBeside } from '../../utils/componentFile';
-import { ASSETS_FOLDER, PICTURE_PATTERN, addAssetFiles, replaceAsset, replacedWords, replacementAccept } from '../../utils/addAssets';
+import { ASSETS_FOLDER, addAssetFiles, replaceAsset, replacedWords, replacementAccept } from '../../utils/addAssets';
 import { flushHeldPage, renameInProject, type RenameOutcome } from '../../utils/renameInProject';
 import { toast } from '../../stores/notificationStore';
 import { readBuilderBackendFiles, applyBuilderBackendFiles } from '../../utils/backendFiles';
+import { settingsFilesOf } from '../../utils/settingsFiles';
+import '../../styles/files.css';
 
 const BackendEditor = React.lazy(() => import('@softn/editor-shared/BackendEditor'));
 
@@ -32,28 +36,6 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 10,
     width: PANEL_WIDTHS.files,
     minWidth: PANEL_WIDTHS.files,
-  },
-  header: {
-    padding: '12px 12px 8px',
-    borderBottom: '1px solid var(--line-soft)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  // A panel header, matching Components and Properties: the four panels are
-  // peers, so they are set alike. Sections INSIDE a panel (Hierarchy, Data)
-  // are smaller and dimmer, in sentence case like everything else.
-  title: {
-    fontFamily: 'var(--display)',
-    fontWeight: 700,
-    fontSize: 14,
-    letterSpacing: '-0.01em',
-    color: 'var(--paper)',
-  },
-  actions: {
-    display: 'flex',
-    gap: 4,
   },
   quickCreate: {
     padding: 12,
@@ -77,7 +59,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   quickCreateSub: {
     fontFamily: 'var(--mono)',
-    fontSize: 11,
+    fontSize: 12,
     color: 'var(--dim)',
     marginTop: 2,
   },
@@ -93,90 +75,6 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     justifyContent: 'stretch',
     gap: 8,
-  },
-  tree: {
-    flex: 1,
-    overflow: 'auto',
-    padding: '8px 0',
-  },
-  node: {
-    display: 'flex',
-    alignItems: 'center',
-    minHeight: 26,
-    padding: '3px 12px',
-    cursor: 'pointer',
-    userSelect: 'none',
-    fontSize: 13,
-    color: 'var(--paper)',
-    gap: 6,
-  },
-  nodeHover: {
-    background: 'var(--bl-hover)',
-  },
-  // The open file: the ink, faintly, with a rule. It was mint, which the
-  // brand keeps for something running.
-  nodeActive: {
-    background: 'var(--bl-select)',
-    boxShadow: 'inset 2px 0 0 var(--paper)',
-    fontWeight: 500,
-  },
-  // Unsaved is said by the dot at the row's end; the italic it also had
-  // was a slant the brand's faces do not ship, drawn by the browser.
-  nodeDirty: {},
-  icon: {
-    width: 18,
-    height: 18,
-    textAlign: 'center',
-    flexShrink: 0,
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  name: {
-    flex: 1,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
-  // The "Source-only" mark is the badge the source view and the canvas use
-  // (.bl-badge[data-tone=warn]), so the three surfaces say one thing.
-  contextMenu: {
-    position: 'fixed',
-    background: 'var(--ink-2)',
-    border: '1px solid var(--line)',
-    borderRadius: 8,
-    boxShadow: 'var(--bl-shadow-pop)',
-    padding: '4px',
-    minWidth: 170,
-    zIndex: 1000,
-  },
-  menuItem: {
-    padding: '7px 10px',
-    borderRadius: 5,
-    cursor: 'pointer',
-    fontSize: 13,
-    color: 'var(--paper)',
-    display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-  },
-  menuIcon: {
-    width: 16,
-    height: 16,
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  menuItemHover: {
-    background: 'var(--bl-hover)',
-  },
-  menuItemDanger: {
-    color: 'var(--danger)',
-  },
-  menuItemDisabled: {
-    opacity: 0.45,
-    cursor: 'not-allowed',
   },
   error: {
     margin: '8px 12px 0',
@@ -201,11 +99,6 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: 14,
     lineHeight: 1,
   },
-  separator: {
-    height: 1,
-    background: 'var(--line-soft)',
-    margin: '4px 0',
-  },
   renameInput: {
     flex: 1,
     border: '1px solid var(--line-strong)',
@@ -216,12 +109,20 @@ const styles: Record<string, React.CSSProperties> = {
   },
 };
 
-interface ContextMenuState {
-  x: number;
-  y: number;
-  nodeId: string;
-  nodeType: 'file' | 'folder';
-}
+/** Where the menu of a row is open, and what it is of: one of the project's files or folders, or a file kept beside them. */
+type ContextMenuState = { x: number; y: number } & ({ nodeId: string } | { extraPath: string });
+
+/** What "+ Add" and a folder's menu make by name. */
+type NewKind = 'ui' | 'logic' | 'folder' | 'backend';
+
+/**
+ * Backend files kept beside the project's own (`source.extraEntries`), which
+ * are shown in the tree with the rest: they were a list of their own under it,
+ * and a page and the PHP that serves it were looked for in two places. What
+ * else is kept there (a site's other files, and what a package manager
+ * installed) is listed under the tree when there is any.
+ */
+const BACKEND_FOLDER = /^(?:backend|server)\//i;
 
 interface FileNavigatorProps {
   onToggleDock?: () => void;
@@ -276,8 +177,112 @@ function focusFrom(row: HTMLElement, to: 1 | -1 | 'first' | 'last' | 'parent' | 
   next.scrollIntoView?.({ block: 'nearest' });
 }
 
+interface TreeRowProps {
+  /** What the tree knows the row by. */
+  id: string;
+  name: string;
+  depth: number;
+  glyph: GlyphName;
+  /** The open file. Not said of a folder. */
+  active?: boolean;
+  /** A folder, open or closed. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onSelect?: () => void;
+  onRename?: () => void;
+  onMenu?: (point: MenuPoint) => void;
+  /** In place of the name, while it is being changed. */
+  field?: React.ReactNode;
+  children?: React.ReactNode;
+}
+
+/**
+ * A row of the tree. Every one can be reached and pressed from the keyboard:
+ * arrows walk the rows, Enter opens, F2 renames, and the menu key (or
+ * Shift+F10) opens the menu. Right opens a folder and then goes into it; Left
+ * closes it, and from a file or a closed folder goes to the folder it is in.
+ * The "..." of the row under the pointer opens the same menu, which had only a
+ * right-click: a phone has none.
+ */
+const TreeRow = React.forwardRef<HTMLDivElement, TreeRowProps>(function TreeRow(
+  { id, name, depth, glyph, active, open, onOpenChange, onSelect, onRename, onMenu, field, children },
+  ref
+) {
+  const folder = open !== undefined;
+  const press = () => (folder ? onOpenChange?.(!open) : onSelect?.());
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    const row = e.currentTarget;
+    if (e.key === 'Enter' || e.key === ' ') {
+      press();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      focusFrom(row, e.key === 'ArrowDown' ? 1 : -1);
+    } else if (e.key === 'Home' || e.key === 'End') {
+      focusFrom(row, e.key === 'Home' ? 'first' : 'last');
+    } else if (e.key === 'ArrowRight' && folder) {
+      if (!open) onOpenChange?.(true);
+      else focusFrom(row, 'child');
+    } else if (e.key === 'ArrowLeft') {
+      if (folder && open) onOpenChange?.(false);
+      else focusFrom(row, 'parent');
+    } else if (e.key === 'F2' && onRename) {
+      onRename();
+    } else if (onMenu && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) {
+      const rect = row.getBoundingClientRect();
+      onMenu({ clientX: rect.left + 24, clientY: rect.bottom, viaKeyboard: true });
+    } else {
+      return;
+    }
+    e.preventDefault();
+  };
+
+  return (
+    <div
+      ref={ref}
+      className="wb-file"
+      style={{ paddingLeft: 12 + depth * 16 }}
+      role="treeitem"
+      // The tree's one stop is given out by the tree (FileNavigator, holdStop).
+      tabIndex={-1}
+      data-file-row={id}
+      aria-level={depth + 1}
+      aria-selected={folder ? undefined : active}
+      data-open={(!folder && active) || undefined}
+      aria-expanded={open}
+      onClick={press}
+      onKeyDown={handleKeyDown}
+      onContextMenu={onMenu && ((e) => {
+        e.preventDefault();
+        onMenu(e);
+      })}
+    >
+      <Glyph name={glyph} />
+      {field || <span className="wb-file-name">{name}</span>}
+      {children}
+      {onMenu && !field && (
+        <button
+          type="button"
+          className="wb-icon"
+          tabIndex={-1}
+          aria-label={`${name}: actions`}
+          title="Actions"
+          onClick={(e) => {
+            e.stopPropagation();
+            const rect = e.currentTarget.getBoundingClientRect();
+            onMenu({ clientX: rect.left, clientY: rect.bottom + 2 });
+          }}
+        >
+          <Glyph name="more" />
+        </button>
+      )}
+    </div>
+  );
+});
+
 interface FileNodeProps {
   node: ProjectFileNode;
+  /** Backend files kept beside the project's own: what is in this folder is drawn in it. */
+  extras: ExtraRowsProps;
   visualProject: boolean;
   depth: number;
   isActive: boolean;
@@ -293,6 +298,7 @@ interface FileNodeProps {
 
 function FileNode({
   node,
+  extras,
   visualProject,
   depth,
   isActive,
@@ -304,14 +310,15 @@ function FileNode({
   onCancelRename,
   onRowsChanged,
 }: FileNodeProps) {
-  const [isHovered, setIsHovered] = useState(false);
   const [isExpanded, setIsExpanded] = useState(true);
   const [renameValue, setRenameValue] = useState(node.name);
+  const unsavedMarks = useUnsavedMarks();
   const rowRef = useRef<HTMLDivElement>(null);
   const { nodes, activeFileId } = useFilesStore((state) => ({
     nodes: state.nodes,
     activeFileId: state.activeFileId,
   }));
+  const extraOpen = useProjectStore((state) => state.activeExtraPath !== null);
 
   const isRenaming = renamingId === node.id;
 
@@ -345,60 +352,6 @@ function FileNode({
   const { fidelity } = useSourceFidelity(uiFile);
   const sourceOnly = fidelity !== null && !fidelity.lossless;
 
-  const handleClick = useCallback(() => {
-    if (node.type === 'folder') {
-      setIsExpanded(!isExpanded);
-    } else {
-      onSelect(node.id);
-    }
-  }, [node, isExpanded, onSelect]);
-
-  const handleContextMenu = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      onContextMenu(e, node);
-    },
-    [node, onContextMenu]
-  );
-
-  // The tree was mouse-only: rows were plain divs, so no file could be
-  // opened, renamed or deleted from the keyboard. Arrows walk the rows,
-  // Enter opens, F2 renames, and the menu key (or Shift+F10) opens the menu.
-  // Right opens a folder and then goes into it; Left closes it, and from a
-  // file or a closed folder goes to the folder it is in.
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (e.target !== e.currentTarget) return;
-      const row = e.currentTarget;
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        handleClick();
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        focusFrom(row, e.key === 'ArrowDown' ? 1 : -1);
-      } else if (e.key === 'Home' || e.key === 'End') {
-        e.preventDefault();
-        focusFrom(row, e.key === 'Home' ? 'first' : 'last');
-      } else if (e.key === 'ArrowRight' && node.type === 'folder') {
-        e.preventDefault();
-        if (!isExpanded) setIsExpanded(true);
-        else focusFrom(row, 'child');
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        if (node.type === 'folder' && isExpanded) setIsExpanded(false);
-        else focusFrom(row, 'parent');
-      } else if (e.key === 'F2') {
-        e.preventDefault();
-        onRequestRename(node.id);
-      } else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
-        e.preventDefault();
-        const rect = row.getBoundingClientRect();
-        onContextMenu({ clientX: rect.left + 24, clientY: rect.bottom, viaKeyboard: true }, node);
-      }
-    },
-    [handleClick, isExpanded, node, onContextMenu, onRequestRename]
-  );
-
   const handleRenameSubmit = useCallback(() => {
     if (renameValue.trim() && renameValue !== node.name) {
       onRename(node.id, renameValue.trim());
@@ -418,45 +371,23 @@ function FileNode({
     [handleRenameSubmit, onCancelRename]
   );
 
-  // Get icon based on file type
-  const getIcon = (): FileGlyphKind => {
-    if (node.type === 'folder') return isExpanded ? 'folder-open' : 'folder';
-    if (node.fileType === 'ui') return 'ui';
-    if (node.fileType === 'logic') return 'logic';
-    if (node.fileType === 'asset' && PICTURE_PATTERN.test(node.name)) return 'image';
-    return 'file';
-  };
-
-  const nodeStyle: React.CSSProperties = {
-    ...styles.node,
-    paddingLeft: 12 + depth * 16,
-    ...(isHovered && !isActive ? styles.nodeHover : {}),
-    ...(isActive ? styles.nodeActive : {}),
-    ...(node.isDirty ? styles.nodeDirty : {}),
-  };
+  const folder = node.type === 'folder';
 
   return (
     <>
-      <div
+      <TreeRow
         ref={rowRef}
-        style={nodeStyle}
-        role="treeitem"
-        // The tree's one stop is given out by the tree (FileNavigator, holdStop).
-        tabIndex={-1}
-        data-file-row={node.id}
-        aria-level={depth + 1}
-        aria-selected={node.type === 'file' ? isActive : undefined}
-        aria-expanded={node.type === 'folder' ? isExpanded : undefined}
-        onClick={handleClick}
-        onKeyDown={handleKeyDown}
-        onContextMenu={handleContextMenu}
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
-      >
-        <span style={styles.icon}>
-          <FileGlyph kind={getIcon()} />
-        </span>
-        {isRenaming ? (
+        id={node.id}
+        name={node.name}
+        depth={depth}
+        glyph={folder ? (isExpanded ? 'folder-open' : 'folder') : fileKind(node.path).glyph}
+        active={isActive}
+        open={folder ? isExpanded : undefined}
+        onOpenChange={setIsExpanded}
+        onSelect={() => onSelect(node.id)}
+        onRename={() => onRequestRename(node.id)}
+        onMenu={(point) => onContextMenu(point, node)}
+        field={isRenaming && (
           <input
             type="text"
             aria-label={`New name for ${node.name}`}
@@ -468,14 +399,13 @@ function FileNode({
             autoFocus
             onClick={(e) => e.stopPropagation()}
           />
-        ) : (
-          <span style={styles.name}>{node.name}</span>
         )}
+      >
         {sourceOnly && (
           <span
             className="bl-badge"
             data-tone="warn"
-            style={{ fontSize: 9.5, padding: '0 5px' }}
+            style={{ padding: '0 5px' }}
             data-fidelity="source-only"
             title={`Source-only: the visual editor cannot write this file back.\n${fidelity.reasons.join('\n')}`}
             aria-label="Source-only file"
@@ -483,21 +413,22 @@ function FileNode({
             source
           </span>
         )}
-        {node.isDirty && <span className="bl-dirty-dot" title="Unsaved changes" role="img" aria-label="Unsaved changes" />}
-      </div>
+        {node.isDirty && unsavedMarks && <span className="bl-dirty-dot" title="Unsaved changes" role="img" aria-label="Unsaved changes" />}
+      </TreeRow>
 
-      {node.type === 'folder' && isExpanded && node.children && (
+      {folder && isExpanded && (
         <>
-          {node.children.map((childId) => {
+          {node.children?.map((childId) => {
             const childNode = nodes.get(childId);
             if (!childNode) return null;
             return (
               <FileNode
                 key={childId}
                 node={childNode}
+                extras={extras}
                 visualProject={visualProject}
                 depth={depth + 1}
-                isActive={activeFileId === childId}
+                isActive={!extraOpen && activeFileId === childId}
                 onSelect={onSelect}
                 onContextMenu={onContextMenu}
                 onRequestRename={onRequestRename}
@@ -508,8 +439,64 @@ function FileNode({
               />
             );
           })}
+          <ExtraRows {...extras} under={node.path.replace(/^\/+/, '') + '/'} depth={depth + 1} />
         </>
       )}
+    </>
+  );
+}
+
+interface ExtraRowsProps {
+  /** Every backend file kept beside the project's own, by path. */
+  paths: string[];
+  /** The folders the project has of its own, by path: what is in one of those is drawn there. */
+  folders: ReadonlySet<string>;
+  /** The folder whose files these are, with its slash; '' for the project itself. */
+  under: string;
+  depth: number;
+  activePath: string | null;
+  onSelect: (path: string) => void;
+  onContextMenu: (point: MenuPoint, path: string) => void;
+  onRowsChanged: () => void;
+}
+
+/** The backend files in one folder, and the folders in it that only they make. */
+function ExtraRows(props: ExtraRowsProps) {
+  const { paths, folders, under, depth, activePath, onSelect, onContextMenu } = props;
+  const inside = paths.filter((path) => path.startsWith(under)).map((path) => path.slice(under.length));
+  const made = [...new Set(inside.filter((name) => name.includes('/')).map((name) => name.slice(0, name.indexOf('/'))))]
+    .filter((name) => !folders.has(under + name));
+  return (
+    <>
+      {made.map((name) => <ExtraFolder key={name} {...props} under={`${under}${name}/`} name={name} />)}
+      {inside.filter((name) => !name.includes('/')).map((name) => (
+        <TreeRow
+          key={name}
+          id={`extra:${under}${name}`}
+          name={name}
+          depth={depth}
+          glyph={fileKind(under + name).glyph}
+          active={activePath === under + name}
+          onSelect={() => onSelect(under + name)}
+          onMenu={(point) => onContextMenu(point, under + name)}
+        />
+      ))}
+    </>
+  );
+}
+
+function ExtraFolder({ name, ...props }: ExtraRowsProps & { name: string }) {
+  const [open, setOpen] = useState(true);
+  const shownOnce = useRef(false);
+  const { onRowsChanged } = props;
+  useLayoutEffect(() => {
+    if (shownOnce.current) onRowsChanged();
+    shownOnce.current = true;
+  }, [open, onRowsChanged]);
+  return (
+    <>
+      <TreeRow id={`extra:${props.under}`} name={name} depth={props.depth} glyph={open ? 'folder-open' : 'folder'} open={open} onOpenChange={setOpen} />
+      {open && <ExtraRows {...props} depth={props.depth + 1} />}
     </>
   );
 }
@@ -524,6 +511,36 @@ function rootFilesOf(nodes: Map<string, ProjectFileNode>): string[] {
     .filter((node) => node.type === 'file' && !node.parentId)
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((node) => node.id);
+}
+
+/** A file kept beside the tree, by its whole path. */
+function ExtraRow({ path, depth = 0, open, onOpen, onDelete }: { path: string; depth?: number; open: boolean; onOpen: (path: string) => void; onDelete?: (path: string) => void }) {
+  return (
+    <div className="wb-file" style={{ paddingLeft: 12 + depth * 16 }} data-extra-file={path} data-open={open || undefined} title={path}>
+      <Glyph name={fileKind(path).glyph} />
+      <button type="button" className="bl-file-path" aria-current={open || undefined} onClick={() => onOpen(path)}>{path}</button>
+      {onDelete && (
+        <button type="button" className="wb-icon" aria-label={`Delete ${path}`} title="Delete" onClick={() => onDelete(path)}>
+          <Glyph name="delete" size={14} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Files that are there and are seldom opened, under one name and closed to begin with. */
+function FileGroup({ name, paths, open, onOpenChange, activePath, onSelect }: {
+  name: string; paths: string[]; open: boolean; onOpenChange: (open: boolean) => void; activePath: string | null; onSelect: (path: string) => void;
+}) {
+  return (
+    <>
+      <button type="button" className="wb-file" data-group="" aria-expanded={open} onClick={() => onOpenChange(!open)}>
+        <Glyph name="chevron" size={12} />
+        {name}
+      </button>
+      {open && paths.map((path) => <ExtraRow key={path} path={path} depth={1} open={activePath === path} onOpen={onSelect} />)}
+    </>
+  );
 }
 
 export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps) {
@@ -563,74 +580,24 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
   const openExtraFile = useProjectStore((state) => state.openExtraFile);
   const setExtraEntry = useProjectStore((state) => state.setExtraEntry);
   const deleteExtraEntry = useProjectStore((state) => state.deleteExtraEntry);
-  const [addingExtra, setAddingExtra] = useState(false);
-  const [newExtraPath, setNewExtraPath] = useState('');
   const [showVendorExtras, setShowVendorExtras] = useState(false);
+  const permissions = useProjectStore((state) => state.permissions);
+  const settingsFiles = useMemo(() => settingsFilesOf(permissions), [permissions]);
+  const [showSettings, setShowSettings] = useState(false);
 
-  const { extraPrimary, extraVendor } = useMemo(() => {
-    const primary: string[] = [];
+  const { extraBackend, extraOther, extraVendor } = useMemo(() => {
+    const backend: string[] = [];
+    const other: string[] = [];
     const vendor: string[] = [];
     for (const p of [...retainedSource.extraEntries.keys()].sort((a, b) => a.localeCompare(b))) {
       if (/(?:^|\/)(?:vendor|node_modules)\//i.test(p)) vendor.push(p);
-      else primary.push(p);
+      else (BACKEND_FOLDER.test(p) ? backend : other).push(p);
     }
-    return { extraPrimary: primary, extraVendor: vendor };
+    return { extraBackend: backend, extraOther: other, extraVendor: vendor };
   }, [retainedSource.extraEntries]);
-
-  // Detect embedded v2 container backend (PHP, Rust, JS/TS, Python) declared in manifest.backend
-  // or auto-discovered from project backend files so Builder shows & opens it directly.
-  const containerBackend = useMemo(() => {
-    const manifest = retainedSource.manifest;
-    const raw =
-      manifest && typeof manifest === 'object' && manifest.backend && typeof manifest.backend === 'object' && !Array.isArray(manifest.backend)
-        ? (manifest.backend as { runtime?: unknown; entry?: unknown; mode?: unknown; routes?: unknown })
-        : null;
-    if (raw && typeof raw.runtime === 'string' && raw.runtime.trim()) {
-      const runtime = raw.runtime.trim().toLowerCase();
-      const entry = typeof raw.entry === 'string' ? raw.entry.replace(/^\/+/, '') : '';
-      const mode = typeof raw.mode === 'string' ? raw.mode : 'api';
-      const routes = Array.isArray(raw.routes) ? raw.routes.filter((r): r is string => typeof r === 'string') : [];
-      return { runtime, entry, mode, routes };
-    }
-    const allPaths = [
-      ...[...logicFiles.values()].map((f) => f.path.replace(/^\/+/, '')),
-      ...extraPrimary,
-    ];
-    const phpEntry = allPaths.find((p) => /^(?:server\/public\/index\.php|backend\/public\/index\.php|backend\/index\.php|server\/index\.php|index\.php)$/i.test(p))
-      ?? allPaths.find((p) => /\.php$/i.test(p));
-    if (phpEntry) return { runtime: 'php', entry: phpEntry, mode: 'api', routes: ['/api/'] };
-    const rustEntry = allPaths.find((p) => /^(?:server\/src\/main\.rs|backend\/src\/main\.rs|src\/main\.rs)$/i.test(p));
-    if (rustEntry) return { runtime: 'rust', entry: rustEntry, mode: 'api', routes: ['/api/'] };
-    return null;
-  }, [retainedSource.manifest, logicFiles, extraPrimary]);
-
-  const openPathInBuilder = useCallback(
-    (targetPath: string) => {
-      const clean = targetPath.replace(/^\/+/, '');
-      for (const lf of logicFiles.values()) {
-        if (lf.path.replace(/^\/+/, '') === clean) {
-          openExtraFile(null);
-          openFile(lf.id);
-          onFileOpened?.();
-          return true;
-        }
-      }
-      for (const uf of uiFiles.values()) {
-        if (uf.path.replace(/^\/+/, '') === clean) {
-          openExtraFile(null);
-          openFile(uf.id);
-          onFileOpened?.();
-          return true;
-        }
-      }
-      if (retainedSource.extraEntries.has(clean)) {
-        openExtraFile(clean);
-        onFileOpened?.();
-        return true;
-      }
-      return false;
-    },
-    [logicFiles, uiFiles, retainedSource.extraEntries, openExtraFile, openFile, onFileOpened]
+  const folderPaths = useMemo(
+    () => new Set([...nodes.values()].filter((node) => node.type === 'folder').map((node) => node.path.replace(/^\/+/, ''))),
+    [nodes]
   );
 
   const pageAction = projectFormat === 'web' ? 'New HTML page' : 'New UI file';
@@ -683,11 +650,22 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
     }
     openExtraFile(setExtraEntry(path, strToU8(blankLogicFile(path))));
   }, [openExtraFile, setExtraEntry]);
+  // A web project's own files hold its backend, as they do when it is opened (bundleLoader.ts);
+  // FormLogic's server code, and all of a classic project's, is kept beside them.
+  const createBackendFile = useCallback((rawPath: string) => {
+    const path = rawPath.replace(/^\/+/, '').replace(/\/+/g, '/');
+    const at = path.lastIndexOf('/');
+    if (projectFormat !== 'web' || at < 0 || !BACKEND_FOLDER.test(path) || /^server\/.*\.(?:logic|sql)$/i.test(path)) {
+      createExtraFile(path);
+      return;
+    }
+    createFile(path.slice(0, at), path.slice(at + 1), 'logic');
+    openExtraFile(null);
+  }, [projectFormat, createExtraFile, createFile, openExtraFile]);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [menuHoveredItem, setMenuHoveredItem] = useState<string | null>(null);
-  const [quickCreateType, setQuickCreateType] = useState<'ui' | 'logic' | 'folder' | null>(null);
+  const [quickCreateType, setQuickCreateType] = useState<NewKind | null>(null);
   const [quickCreateName, setQuickCreateName] = useState('');
   // A new UI file is a page of its own, or a component: a page made to be
   // used inside others, with no App around it (utils/componentFile.ts).
@@ -708,7 +686,8 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
   // both, the first row has it.
   const treeRef = useRef<HTMLDivElement>(null);
   const lastFocusedId = useRef<string | null>(null);
-  const openedId = useRef(activeFileId);
+  const shownId = activeExtraPath === null ? activeFileId : `extra:${activeExtraPath}`;
+  const openedId = useRef(shownId);
   const syncStop = useCallback(() => {
     const rows = rowsOf(treeRef.current);
     const rowFor = (id: string | null) => (id ? rows.find((row) => row.dataset.fileRow === id) : undefined);
@@ -716,8 +695,8 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
   }, []);
   // After every drawing: rows come and go with files made, deleted and renamed.
   useLayoutEffect(() => {
-    if (openedId.current !== activeFileId) {
-      openedId.current = activeFileId;
+    if (openedId.current !== shownId) {
+      openedId.current = shownId;
       lastFocusedId.current = null;
     }
     syncStop();
@@ -733,23 +712,31 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
   /** The row a keyboard-opened menu returns focus to. */
   const menuOpenerRef = React.useRef<HTMLElement | null>(null);
 
-  const handleContextMenu = useCallback((point: MenuPoint, node: ProjectFileNode) => {
+  const openMenu = useCallback((point: MenuPoint, of: { nodeId: string } | { extraPath: string }) => {
     menuOpenerRef.current = point.viaKeyboard && document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setContextMenu({
-      x: point.clientX,
-      y: point.clientY,
-      nodeId: node.id,
-      nodeType: node.type,
-    });
+    setContextMenu({ x: point.clientX, y: point.clientY, ...of });
   }, []);
+  const handleContextMenu = useCallback((point: MenuPoint, node: ProjectFileNode) => openMenu(point, { nodeId: node.id }), [openMenu]);
 
   const closeContextMenu = useCallback(() => {
     setContextMenu(null);
-    setMenuHoveredItem(null);
     const opener = menuOpenerRef.current;
     menuOpenerRef.current = null;
     if (opener?.isConnected) opener.focus();
   }, []);
+
+  // Escape closes the menu and not the sheet the panel is in on a phone, which listens on the document.
+  React.useEffect(() => {
+    if (!contextMenu) return;
+    const leave = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeContextMenu();
+    };
+    window.addEventListener('keydown', leave, true);
+    return () => window.removeEventListener('keydown', leave, true);
+  }, [contextMenu, closeContextMenu]);
 
   // A menu opened from the keyboard takes focus, so its items can be reached.
   React.useEffect(() => {
@@ -760,7 +747,7 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
   const handleMenuKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     const index = items.indexOf(document.activeElement as HTMLElement);
-    if (e.key === 'Escape' || e.key === 'Tab') {
+    if (e.key === 'Tab') {
       e.preventDefault();
       e.stopPropagation();
       closeContextMenu();
@@ -775,7 +762,7 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
   }, [closeContextMenu]);
 
   const resolveDefaultParentPath = useCallback(
-    (type: 'ui' | 'logic' | 'folder') => {
+    (type: Exclude<NewKind, 'backend'>) => {
       const activeNode = activeFileId ? nodes.get(activeFileId) : null;
       if (activeNode?.type === 'folder') {
         return activeNode.path;
@@ -792,13 +779,16 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
     [activeFileId, nodes, projectFormat]
   );
 
-  const handleQuickCreateStart = useCallback((type: 'ui' | 'logic' | 'folder', parentPath?: string) => {
+  const handleQuickCreateStart = useCallback((type: NewKind, parentPath?: string) => {
     setFileError(null);
     setQuickCreateType(type);
-    setQuickCreateName('');
+    // A backend file is asked for by its whole path, begun with the folder such files are in.
+    const paths = [...useFilesStore.getState().nodes.values()].map((node) => node.path.replace(/^\/+/, '')).concat(extraBackend);
+    const inServer = paths.some((path) => /^server\//i.test(path)) && !paths.some((path) => /^backend\//i.test(path));
+    setQuickCreateName(type === 'backend' ? (inServer ? 'server/' : 'backend/') : '');
     setQuickCreateAs('page');
     setQuickCreateParentPath(parentPath || null);
-  }, []);
+  }, [extraBackend]);
 
   const handleQuickCreateCancel = useCallback(() => {
     setQuickCreateType(null);
@@ -812,7 +802,7 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
   // page beside the open file, unless that is a component: a page made
   // while one was open landed among the components (pageFolderBeside).
   const quickCreateFolder = useCallback((): string => {
-    if (!quickCreateType) return '';
+    if (!quickCreateType || quickCreateType === 'backend') return '';
     if (quickCreateParentPath) return quickCreateParentPath;
     const beside = resolveDefaultParentPath(quickCreateType);
     if (projectFormat === 'web' || quickCreateType !== 'ui') return beside;
@@ -822,13 +812,15 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
   const handleQuickCreateSubmit = useCallback(() => {
     if (!quickCreateType) return;
     const trimmed = quickCreateName.trim();
-    if (!trimmed) return;
+    if (!trimmed || (quickCreateType === 'backend' && trimmed.endsWith('/'))) return;
 
     const parentPath = quickCreateFolder();
     // A refused name keeps the form open, with the reason under it.
     const created = attempt(() => {
       if (quickCreateType === 'folder') {
         createFolder(parentPath, trimmed);
+      } else if (quickCreateType === 'backend') {
+        createBackendFile(trimmed);
       } else if (projectFormat !== 'web' && quickCreateType === 'ui' && quickCreateAs === 'component') {
         // In the folder asked for from a folder's menu, and with the other components otherwise.
         createComponentFile(trimmed, parentPath);
@@ -869,6 +861,7 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
     createFolder,
     createFile,
     createExtraFile,
+    createBackendFile,
     openExtraFile,
     handleQuickCreateCancel,
     onFileOpened,
@@ -877,38 +870,13 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
     projectFormat,
   ]);
 
-  const handleNewUIFile = useCallback(() => {
-    if (!contextMenu) return;
-    const node = nodes.get(contextMenu.nodeId);
-    if (!node) return;
-
-    const parentPath =
-      node.type === 'folder' ? node.path : node.path.split('/').slice(0, -1).join('/');
-    handleQuickCreateStart('ui', parentPath);
+  /** The file or folder the open menu is of. */
+  const menuNode = contextMenu && 'nodeId' in contextMenu ? nodes.get(contextMenu.nodeId) : undefined;
+  const createInside = (type: NewKind) => {
+    const folder = menuNode?.path;
     closeContextMenu();
-  }, [contextMenu, nodes, handleQuickCreateStart, closeContextMenu]);
-
-  const handleNewLogicFile = useCallback(() => {
-    if (!contextMenu) return;
-    const node = nodes.get(contextMenu.nodeId);
-    if (!node) return;
-
-    const parentPath =
-      node.type === 'folder' ? node.path : node.path.split('/').slice(0, -1).join('/');
-    handleQuickCreateStart('logic', parentPath);
-    closeContextMenu();
-  }, [contextMenu, nodes, handleQuickCreateStart, closeContextMenu]);
-
-  const handleNewFolder = useCallback(() => {
-    if (!contextMenu) return;
-    const node = nodes.get(contextMenu.nodeId);
-    if (!node) return;
-
-    const parentPath =
-      node.type === 'folder' ? node.path : node.path.split('/').slice(0, -1).join('/');
-    handleQuickCreateStart('folder', parentPath);
-    closeContextMenu();
-  }, [contextMenu, nodes, handleQuickCreateStart, closeContextMenu]);
+    handleQuickCreateStart(type, folder);
+  };
 
   // A picture, or any other file the app is to carry, from the person's
   // computer (utils/addAssets.ts). Nothing in the Builder could add one.
@@ -929,13 +897,11 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
     [openFile]
   );
 
-  const handleAddAssets = useCallback(() => {
-    if (!contextMenu) return;
-    const node = nodes.get(contextMenu.nodeId);
-    if (!node || node.type !== 'folder') return;
+  const addAssetsInside = () => {
+    const folder = menuNode?.path ?? ASSETS_FOLDER;
     closeContextMenu();
-    pickAssets(node.path);
-  }, [contextMenu, nodes, closeContextMenu, pickAssets]);
+    pickAssets(folder);
+  };
 
   // Another file from the person's computer in place of a picture or other
   // asset, under the path it has, so the pages that ask for it go on finding
@@ -943,10 +909,9 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
   // under a name that had to come out the same.
   const replaceInput = useRef<HTMLInputElement>(null);
   const replacingId = useRef<string | null>(null);
-  const handleReplaceStart = useCallback(() => {
-    if (!contextMenu) return;
-    const node = nodes.get(contextMenu.nodeId);
-    if (!node || node.fileType !== 'asset') return;
+  const handleReplaceStart = () => {
+    const node = menuNode;
+    if (!node) return;
     closeContextMenu();
     replacingId.current = node.id;
     const input = replaceInput.current;
@@ -954,7 +919,7 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
     // The picker is asked for the kind of file the name says.
     input.accept = replacementAccept(node.path);
     input.click();
-  }, [contextMenu, nodes, closeContextMenu]);
+  };
   const takeReplacement = useCallback(async (file: File | undefined) => {
     const id = replacingId.current;
     if (!file || !id) return;
@@ -965,11 +930,10 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
     if (said) (result.outcome === 'replaced' ? toast.success : toast.info)(said);
   }, []);
 
-  const handleRenameStart = useCallback(() => {
-    if (!contextMenu) return;
-    setRenamingId(contextMenu.nodeId);
+  const handleRenameStart = () => {
+    setRenamingId(menuNode?.id ?? null);
     closeContextMenu();
-  }, [contextMenu, closeContextMenu]);
+  };
 
   const handleRename = useCallback(
     (id: string, newName: string) => {
@@ -996,11 +960,15 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
     [nodes, attempt]
   );
 
-  const handleDelete = useCallback(async () => {
-    if (!contextMenu) return;
-    const nodeId = contextMenu.nodeId;
-    const node = nodes.get(nodeId);
+  const handleDeleteExtra = async (path: string) => {
+    closeContextMenu();
+    if (await askConfirm(`Delete file "${path}"?`, { title: 'Delete file', confirmLabel: 'Delete', danger: true })) deleteExtraEntry(path);
+  };
+
+  const handleDelete = async () => {
+    const node = menuNode;
     if (!node) return;
+    const nodeId = node.id;
 
     // The pages that use it are named in the question: one that imports a
     // deleted file is left importing nothing, and the export writes it so.
@@ -1028,7 +996,7 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
         deleteFile(nodeId);
       }
     });
-  }, [contextMenu, nodes, deleteFile, deleteFolder, closeContextMenu, attempt]);
+  };
 
   // Close context menu when clicking outside
   React.useEffect(() => {
@@ -1044,200 +1012,94 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
 
   const renderContextMenu = () => {
     if (!contextMenu) return null;
-
-    const node = nodes.get(contextMenu.nodeId);
-    const isFolder = node?.type === 'folder';
+    const isFolder = menuNode?.type === 'folder';
+    const extraPath = 'extraPath' in contextMenu ? contextMenu.extraPath : null;
+    if (!menuNode && extraPath === null) return null;
     // The entry file and the logic it links, found as export finds them:
     // they used to be recognised by the ids a new project gives them, so an
     // opened app's entry file offered Delete, and export then refused the app.
-    const deleteRefused = deletionRefusedReason(contextMenu.nodeId);
+    const deleteRefused = menuNode ? deletionRefusedReason(menuNode.id) : null;
+    const item = (label: string, glyph: GlyphName, onSelect: () => void, more: { action?: string; title?: string; danger?: boolean; refused?: boolean } = {}) => (
+      <button
+        type="button"
+        className="wb-menu-item"
+        role="menuitem"
+        tabIndex={-1}
+        data-action={more.action}
+        data-tone={more.danger ? 'danger' : undefined}
+        title={more.title}
+        aria-disabled={more.refused || undefined}
+        onClick={more.refused ? undefined : onSelect}
+      >
+        <Glyph name={glyph} />
+        <span className="wb-menu-label">{label}</span>
+      </button>
+    );
 
     return (
       <div
         ref={menuRef}
+        className="wb-menu"
         role="menu"
-        aria-label={node ? `${node.name} actions` : 'File actions'}
+        aria-label={`${menuNode?.name ?? extraPath} actions`}
         style={{
-          ...styles.contextMenu,
-          left: Math.min(contextMenu.x, window.innerWidth - 190),
+          position: 'fixed',
+          zIndex: 1000,
+          left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 220)),
           // A folder's menu is six items long: kept whole above the window's foot.
-          top: Math.min(contextMenu.y, window.innerHeight - (isFolder ? 240 : 200)),
+          top: Math.min(contextMenu.y, window.innerHeight - (isFolder ? 240 : 130)),
         }}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleMenuKeyDown}
       >
         {isFolder && (
           <>
-            <div
-              style={{
-                ...styles.menuItem,
-                ...(menuHoveredItem === 'newUI' ? styles.menuItemHover : {}),
-              }}
-              onClick={handleNewUIFile}
-              role="menuitem"
-              tabIndex={-1}
-              onMouseEnter={() => setMenuHoveredItem('newUI')}
-              onMouseLeave={() => setMenuHoveredItem(null)}
-            >
-              <span style={styles.menuIcon}>
-                <FileGlyph kind="ui" />
-              </span>
-              {pageAction}
-            </div>
-            <div
-              style={{
-                ...styles.menuItem,
-                ...(menuHoveredItem === 'newLogic' ? styles.menuItemHover : {}),
-              }}
-              onClick={handleNewLogicFile}
-              role="menuitem"
-              tabIndex={-1}
-              onMouseEnter={() => setMenuHoveredItem('newLogic')}
-              onMouseLeave={() => setMenuHoveredItem(null)}
-            >
-              <span style={styles.menuIcon}>
-                <FileGlyph kind="logic" />
-              </span>
-              {codeAction}
-            </div>
-            <div
-              style={{
-                ...styles.menuItem,
-                ...(menuHoveredItem === 'newFolder' ? styles.menuItemHover : {}),
-              }}
-              onClick={handleNewFolder}
-              role="menuitem"
-              tabIndex={-1}
-              onMouseEnter={() => setMenuHoveredItem('newFolder')}
-              onMouseLeave={() => setMenuHoveredItem(null)}
-            >
-              <span style={styles.menuIcon}>
-                <FileGlyph kind="folder" />
-              </span>
-              New folder
-            </div>
-            <div
-              style={{
-                ...styles.menuItem,
-                ...(menuHoveredItem === 'addAssets' ? styles.menuItemHover : {}),
-              }}
-              onClick={handleAddAssets}
-              role="menuitem"
-              tabIndex={-1}
-              data-action="add-assets-here"
-              onMouseEnter={() => setMenuHoveredItem('addAssets')}
-              onMouseLeave={() => setMenuHoveredItem(null)}
-            >
-              <span style={styles.menuIcon}>
-                <FileGlyph kind="image" />
-              </span>
-              Add a picture or file
-            </div>
-            <div style={styles.separator} />
+            {item(pageAction, 'page', () => createInside('ui'))}
+            {item(codeAction, 'logic', () => createInside('logic'))}
+            {item('New folder', 'folder', () => createInside('folder'))}
+            {item('Add a picture or file', 'picture', addAssetsInside, { action: 'add-assets-here' })}
+            <div className="wb-menu-rule" role="separator" />
           </>
         )}
-        <div
-          style={{
-            ...styles.menuItem,
-            ...(menuHoveredItem === 'rename' ? styles.menuItemHover : {}),
-          }}
-          onClick={handleRenameStart}
-              role="menuitem"
-              tabIndex={-1}
-          onMouseEnter={() => setMenuHoveredItem('rename')}
-          onMouseLeave={() => setMenuHoveredItem(null)}
-        >
-          Rename
-        </div>
-        {node?.fileType === 'asset' && (
-          <div
-            style={{
-              ...styles.menuItem,
-              ...(menuHoveredItem === 'replace' ? styles.menuItemHover : {}),
-            }}
-            onClick={handleReplaceStart}
-            role="menuitem"
-            tabIndex={-1}
-            data-action="replace-asset"
-            title="Put another file in its place, under the same name"
-            onMouseEnter={() => setMenuHoveredItem('replace')}
-            onMouseLeave={() => setMenuHoveredItem(null)}
-          >
-            Replace…
-          </div>
-        )}
-        {deleteRefused ? (
-          <div
-            style={{ ...styles.menuItem, ...styles.menuItemDisabled }}
-            title={deleteRefused}
-            role="menuitem"
-            tabIndex={-1}
-            aria-disabled="true"
-          >
-            Delete
-          </div>
-        ) : (
-          <div
-            style={{
-              ...styles.menuItem,
-              ...styles.menuItemDanger,
-              ...(menuHoveredItem === 'delete' ? styles.menuItemHover : {}),
-            }}
-            onClick={handleDelete}
-              role="menuitem"
-              tabIndex={-1}
-            onMouseEnter={() => setMenuHoveredItem('delete')}
-            onMouseLeave={() => setMenuHoveredItem(null)}
-          >
-            Delete
-          </div>
-        )}
+        {menuNode && item('Rename', 'rename', handleRenameStart)}
+        {menuNode?.fileType === 'asset' &&
+          item('Replace…', 'add', handleReplaceStart, { action: 'replace-asset', title: 'Put another file in its place, under the same name' })}
+        {extraPath !== null
+          ? item('Delete', 'delete', () => void handleDeleteExtra(extraPath), { danger: true })
+          : item('Delete', 'delete', () => void handleDelete(), deleteRefused ? { refused: true, title: deleteRefused } : { danger: true })}
       </div>
     );
   };
+
+  // One labelled button in place of the seven that stood over the files: six drawings and "API",
+  // one of them the drawing app.js has, and a "+" of its own under the tree for the backend.
+  const add: MenuAction[] = [
+    { id: 'add-page', label: 'Page', icon: <Glyph name="page" />, title: pageAction, onSelect: () => handleQuickCreateStart('ui') },
+    { id: 'add-code', label: 'Code file', icon: <Glyph name="logic" />, title: codeAction, onSelect: () => handleQuickCreateStart('logic') },
+    { id: 'add-assets', label: 'Picture or other file', icon: <Glyph name="picture" />, onSelect: () => pickAssets(ASSETS_FOLDER) },
+    { id: 'add-folder', label: 'Folder', icon: <Glyph name="folder" />, onSelect: () => handleQuickCreateStart('folder') },
+    { id: 'add-backend-file', label: 'Backend file', icon: <Glyph name="server" />, group: true, onSelect: () => handleQuickCreateStart('backend') },
+    { id: 'edit-backend', label: 'FormLogic tables and API', icon: <Glyph name="data" />, onSelect: () => setBackendFor(backendProject) },
+  ];
+  const extras: ExtraRowsProps = {
+    paths: extraBackend, folders: folderPaths, under: '', depth: 0, activePath: activeExtraPath, onRowsChanged: syncStop,
+    onSelect: (path) => {
+      openExtraFile(path);
+      onFileOpened?.();
+    },
+    onContextMenu: (point, path) => openMenu(point, { extraPath: path }),
+  };
+  const newTitle = { ui: pageAction, logic: codeAction, folder: 'New folder', backend: 'New backend file' };
 
   return (
     <div style={styles.container}>
       {backendFor === backendProject && createPortal(<React.Suspense fallback={null}><BackendEditor
         readFiles={readBuilderBackendFiles} applyFiles={applyBuilderBackendFiles} onClose={() => setBackendFor(null)}
       /></React.Suspense>, document.getElementById('root') ?? document.body)}
-      <div style={styles.header}>
-        <span style={styles.title}>Files</span>
-        <div style={styles.actions}>
-          <button type="button" className="bl-mini" aria-label="FormLogic backend" title="Edit FormLogic tables & API backend" onClick={() => setBackendFor(backendProject)}>API</button>
-          <button
-            className="bl-mini"
-            onClick={() => handleQuickCreateStart('ui')}
-            title={pageAction}
-            aria-label={pageAction}
-          >
-            <FileGlyph kind="ui" size={12} />
-          </button>
-          <button
-            className="bl-mini"
-            onClick={() => handleQuickCreateStart('logic')}
-            title={codeAction}
-            aria-label={codeAction}
-          >
-            <FileGlyph kind="logic" size={12} />
-          </button>
-          <button
-            className="bl-mini"
-            onClick={() => handleQuickCreateStart('folder')}
-            title="New folder"
-            aria-label="New folder"
-          >
-            <FileGlyph kind="folder" size={12} />
-          </button>
-          <button
-            className="bl-mini"
-            onClick={() => pickAssets(ASSETS_FOLDER)}
-            title="Add a picture or file"
-            aria-label="Add a picture or file"
-            data-action="add-assets"
-          >
-            <FileGlyph kind="image" size={12} />
-          </button>
+      <div className="wb-panel-head">
+        <h2 className="wb-panel-title">Files</h2>
+        <div className="wb-panel-tools">
+          <AddMenu items={add} />
           <input
             ref={assetInput}
             type="file"
@@ -1267,88 +1129,21 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
               void takeReplacement(picked);
             }}
           />
-          {onToggleDock && (
-            <button
-              className="bl-mini"
-              onClick={onToggleDock}
-              title="Hide the files panel"
-              aria-label="Hide files panel"
-            >
-              Hide
-            </button>
-          )}
+          {onToggleDock && <HideButton panel="files" onHide={onToggleDock} />}
         </div>
       </div>
-      {containerBackend && (
-        <div
-          data-container-backend-banner=""
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 6,
-            padding: '6px 10px',
-            borderBottom: '1px solid var(--line-soft)',
-            background: 'var(--ink-2)',
-            fontSize: 11.5,
-          }}
-        >
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              minWidth: 0,
-              overflow: 'hidden',
-            }}
-            title={`Sandboxed ${containerBackend.runtime.toUpperCase()} backend (${containerBackend.mode}): ${containerBackend.entry}${containerBackend.routes.length ? ` · routes ${containerBackend.routes.join(', ')}` : ''}`}
-          >
-            <span
-              className="bl-badge"
-              data-tone="code"
-              style={{ fontSize: 10, padding: '1px 5px', flexShrink: 0, textTransform: 'uppercase' }}
-            >
-              {containerBackend.runtime}
-            </span>
-            <span
-              style={{
-                fontFamily: 'var(--mono)',
-                color: 'var(--paper)',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {containerBackend.entry || 'backend'}
-            </span>
-          </span>
-          {containerBackend.entry && (
-            <button
-              type="button"
-              className="bl-mini"
-              style={{ flexShrink: 0 }}
-              onClick={() => {
-                if (!openPathInBuilder(containerBackend.entry)) {
-                  setAddingExtra(true);
-                  setNewExtraPath(containerBackend.entry);
-                }
-              }}
-            >
-              Edit
-            </button>
-          )}
-        </div>
-      )}
       {quickCreateType && (
         <div style={styles.quickCreate}>
           <div style={styles.quickCreateTop}>
             <div>
               <div style={styles.quickCreateLabel}>
-                {quickCreateType === 'folder' ? 'New folder' : quickCreateType === 'ui' ? pageAction : codeAction}
+                {newTitle[quickCreateType]}
               </div>
-              <div style={styles.quickCreateSub}>
-                {`in ${quickCreateFolder()}/`}
-              </div>
+              {quickCreateType !== 'backend' && (
+                <div style={styles.quickCreateSub}>
+                  {`in ${quickCreateFolder()}/`}
+                </div>
+              )}
             </div>
             <button className="bl-close" style={{ width: 28, height: 28, fontSize: 18 }} onClick={handleQuickCreateCancel} aria-label="Cancel">
               ×
@@ -1374,7 +1169,7 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
           )}
           <input
             type="text"
-            aria-label={quickCreateType === 'folder' ? 'Folder name' : 'File name'}
+            aria-label={quickCreateType === 'folder' ? 'Folder name' : quickCreateType === 'backend' ? 'Backend file path' : 'File name'}
             style={styles.quickCreateInput}
             value={quickCreateName}
             onChange={(e) => setQuickCreateName(e.target.value)}
@@ -1391,6 +1186,8 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
             placeholder={
               quickCreateType === 'folder'
                 ? 'Folder name'
+                : quickCreateType === 'backend'
+                  ? 'backend/index.php'
                 : quickCreateType === 'ui'
                   ? projectFormat === 'web' ? 'about.html' : 'Component.ui'
                   : `utils${logicExtension}`
@@ -1415,259 +1212,48 @@ export function FileNavigator({ onToggleDock, onFileOpened }: FileNavigatorProps
           </button>
         </div>
       )}
-      <div
-        ref={treeRef}
-        style={styles.tree}
-        key={`tree-${rootFolders.length}-${nodes.size}`}
-        role="tree"
-        aria-label="Project files"
-        onFocus={handleTreeFocus}
-      >
-        {[...rootFolders, ...rootFileIds].map((folderId) => {
-          const folder = nodes.get(folderId);
-          if (!folder) return null;
-          return (
-            <FileNode
-              key={folderId}
-              node={folder}
-              visualProject={projectFormat !== 'web'}
-              depth={0}
-              isActive={activeExtraPath === null && activeFileId === folderId}
-              onSelect={handleSelect}
-              onContextMenu={handleContextMenu}
-              onRequestRename={setRenamingId}
-              renamingId={renamingId}
-              onRename={handleRename}
-              onCancelRename={() => setRenamingId(null)}
-              onRowsChanged={syncStop}
-            />
-          );
-        })}
-      </div>
-      <div
-        data-extra-files-section=""
-        style={{
-          borderTop: '1px solid var(--line-soft)',
-          padding: '8px 0',
-          maxHeight: '42%',
-          overflow: 'auto',
-          flexShrink: 0,
-          background: 'var(--ink-2)',
-        }}
-      >
+      {/* One list to scroll: the tree, and what is kept beside it. */}
+      <div className="bl-file-list">
         <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '0 12px 6px',
-            gap: 6,
-          }}
+          ref={treeRef}
+          key={`tree-${rootFolders.length}-${nodes.size}`}
+          role="tree"
+          aria-label="Project files"
+          onFocus={handleTreeFocus}
         >
-          <span
-            style={{
-              fontSize: 11,
-              fontWeight: 600,
-              letterSpacing: '0.03em',
-              textTransform: 'uppercase',
-              color: 'var(--dim)',
-            }}
-          >
-            Backend &amp; other files{extraPrimary.length + extraVendor.length > 0 ? ` (${extraPrimary.length + extraVendor.length})` : ''}
-          </span>
-          <button
-            type="button"
-            className="bl-mini"
-            data-action="add-extra-file"
-            title="Add a backend or project file (e.g. server/index.php, server/main.rs, Cargo.toml)"
-            aria-label="Add backend or project file"
-            onClick={() => {
-              setAddingExtra((v) => !v);
-              setNewExtraPath('');
-            }}
-          >
-            +
-          </button>
+          {[...rootFolders, ...rootFileIds].map((folderId) => {
+            const folder = nodes.get(folderId);
+            if (!folder) return null;
+            return (
+              <FileNode
+                key={folderId}
+                node={folder}
+                extras={extras}
+                visualProject={projectFormat !== 'web'}
+                depth={0}
+                isActive={activeExtraPath === null && activeFileId === folderId}
+                onSelect={handleSelect}
+                onContextMenu={handleContextMenu}
+                onRequestRename={setRenamingId}
+                renamingId={renamingId}
+                onRename={handleRename}
+                onCancelRename={() => setRenamingId(null)}
+                onRowsChanged={syncStop}
+              />
+            );
+          })}
+          <ExtraRows {...extras} />
         </div>
-        {addingExtra && (
-          <div style={{ padding: '0 12px 8px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <input
-              type="text"
-              aria-label="Backend or project file path"
-              style={styles.quickCreateInput}
-              placeholder="server/index.php or backend/main.rs"
-              value={newExtraPath}
-              onChange={(e) => setNewExtraPath(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  const clean = newExtraPath.trim();
-                  if (!clean) return;
-                  const ok = attempt(() => createExtraFile(clean));
-                  if (ok) {
-                    setAddingExtra(false);
-                    setNewExtraPath('');
-                  }
-                } else if (e.key === 'Escape') {
-                  e.preventDefault();
-                  setAddingExtra(false);
-                  setNewExtraPath('');
-                }
-              }}
-              autoFocus
-            />
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className="bl-btn bl-btn-sm"
-                style={{ flex: 1 }}
-                onClick={() => {
-                  setAddingExtra(false);
-                  setNewExtraPath('');
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="bl-btn bl-btn-sm bl-btn-primary"
-                style={{ flex: 1 }}
-                onClick={() => {
-                  const clean = newExtraPath.trim();
-                  if (!clean) return;
-                  const ok = attempt(() => createExtraFile(clean));
-                  if (ok) {
-                    setAddingExtra(false);
-                    setNewExtraPath('');
-                  }
-                }}
-              >
-                Create
-              </button>
-            </div>
-          </div>
-        )}
-        {extraPrimary.length === 0 && extraVendor.length === 0 ? (
-          <div style={{ padding: '2px 12px 4px', fontSize: 11.5, color: 'var(--dimmer)' }}>
-            PHP, Rust, SQL, TOML &amp; server files appear here.
-          </div>
-        ) : (
-          <div>
-            {extraPrimary.map((entryPath) => {
-              const isOpen = activeExtraPath === entryPath;
-              const ext = entryPath.split('.').pop()?.toUpperCase() ?? '';
-              return (
-                <div
-                  key={entryPath}
-                  data-extra-file={entryPath}
-                  style={{
-                    ...styles.node,
-                    ...(isOpen ? styles.nodeActive : {}),
-                    fontSize: 12,
-                    padding: '2px 8px 2px 12px',
-                  }}
-                  title={entryPath}
-                >
-                  <button
-                    type="button"
-                    onClick={() => openExtraFile(entryPath)}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      flex: 1,
-                      minWidth: 0,
-                      border: 'none',
-                      background: 'transparent',
-                      color: 'inherit',
-                      textAlign: 'left',
-                      font: 'inherit',
-                      cursor: 'pointer',
-                      padding: '2px 0',
-                    }}
-                  >
-                    <span style={{ ...styles.name, fontFamily: 'var(--mono)' }}>{entryPath}</span>
-                    {ext && ext.length <= 5 && (
-                      <span style={{ fontSize: 9.5, fontFamily: 'var(--mono)', color: 'var(--dimmer)', flexShrink: 0 }}>
-                        {ext}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Delete ${entryPath}`}
-                    title={`Delete ${entryPath}`}
-                    style={{
-                      border: 'none',
-                      background: 'transparent',
-                      color: 'var(--dimmer)',
-                      cursor: 'pointer',
-                      fontSize: 13,
-                      padding: '0 2px',
-                      lineHeight: 1,
-                    }}
-                    onClick={() => {
-                      void askConfirm(`Delete "${entryPath}" from this project?`, {
-                        title: 'Delete file',
-                        confirmLabel: 'Delete',
-                        danger: true,
-                      }).then((yes) => {
-                        if (yes) deleteExtraEntry(entryPath);
-                      });
-                    }}
-                  >
-                    ×
-                  </button>
-                </div>
-              );
-            })}
-            {extraVendor.length > 0 && (
-              <div style={{ marginTop: 4 }}>
-                <button
-                  type="button"
-                  onClick={() => setShowVendorExtras((v) => !v)}
-                  style={{
-                    width: '100%',
-                    textAlign: 'left',
-                    border: 'none',
-                    background: 'transparent',
-                    color: 'var(--dim)',
-                    fontSize: 11.5,
-                    padding: '4px 12px',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {showVendorExtras ? '▾' : '▸'} Dependencies ({extraVendor.length} vendor files)
-                </button>
-                {showVendorExtras &&
-                  extraVendor.map((entryPath) => (
-                    <div
-                      key={entryPath}
-                      data-extra-file={entryPath}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => openExtraFile(entryPath)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          openExtraFile(entryPath);
-                        }
-                      }}
-                      style={{
-                        ...styles.node,
-                        ...(activeExtraPath === entryPath ? styles.nodeActive : {}),
-                        paddingLeft: 20,
-                        fontSize: 11.5,
-                      }}
-                      title={entryPath}
-                    >
-                      <span style={{ ...styles.name, fontFamily: 'var(--mono)' }}>{entryPath}</span>
-                    </div>
-                  ))}
-              </div>
-            )}
-          </div>
-        )}
+        <section className="bl-file-others" data-extra-files-section="" aria-label="Other files">
+          {extraOther.length > 0 && <h3 className="bl-eyebrow">Other files</h3>}
+          {extraOther.map((path) => (
+            <ExtraRow key={path} path={path} open={activeExtraPath === path} onOpen={extras.onSelect} onDelete={handleDeleteExtra} />
+          ))}
+          {extraVendor.length > 0 && (
+            <FileGroup name="Dependencies" paths={extraVendor} open={showVendorExtras} onOpenChange={setShowVendorExtras} activePath={activeExtraPath} onSelect={extras.onSelect} />
+          )}
+          <FileGroup name={SETTINGS_GROUP} paths={settingsFiles} open={showSettings} onOpenChange={setShowSettings} activePath={activeExtraPath} onSelect={extras.onSelect} />
+        </section>
       </div>
       {renderContextMenu()}
     </div>

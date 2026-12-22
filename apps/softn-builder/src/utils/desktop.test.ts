@@ -142,7 +142,7 @@ describe('Builder desktop files', () => {
   it('explains file transfer from desktop without creating a browser handoff', async () => {
     const stage = vi.fn();
     const result = await prepareHandoff('runtime', new Uint8Array([1]), 'Notes', { stage, sameOrigin: () => true });
-    expect(result).toMatchObject({ ok: false, message: expect.stringContaining('Export .softn') });
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining('Download .softn') });
     expect(stage).not.toHaveBeenCalled();
   });
 

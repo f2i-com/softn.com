@@ -269,7 +269,7 @@ function FieldEditor({
             onChange={(e) => onUpdate({ refEntity: e.target.value })}
             style={{ ...styles.select, width: '100%' }}
           >
-            <option value="">Select collection...</option>
+            <option value="">Choose a list</option>
             {entities
               .filter((e) => e.id !== entityId)
               .map((e) => (
@@ -313,9 +313,9 @@ export function EntityEditor() {
   if (!entity) {
     return (
       <div style={styles.container}>
-        <div style={styles.header}>Collection</div>
+        <div style={styles.header}>List</div>
         <div style={styles.emptyState}>
-          Pick a collection on the canvas to edit its fields, or double-click the canvas to add one.
+          Pick a list on the canvas to edit its fields, or double-click the canvas to add one.
         </div>
       </div>
     );
@@ -325,7 +325,7 @@ export function EntityEditor() {
     <div style={styles.container}>
       <div style={styles.header}>
         <span style={{ fontFamily: 'var(--mono)', fontWeight: 500, overflowWrap: 'anywhere' }}>{entity.name}</span>
-        <button className="bl-close" style={styles.closeBtn} onClick={() => selectEntity(null)} aria-label="Close collection editor">
+        <button className="bl-close" style={styles.closeBtn} onClick={() => selectEntity(null)} aria-label="Close the list’s details">
           ×
         </button>
       </div>
@@ -339,7 +339,7 @@ export function EntityEditor() {
             <SchemaNameInput
               key={`${entity.id}:name`}
               value={entity.name}
-              label="Collection name"
+              label="List name"
               onCommit={name => updateEntity(entity.id, { name })}
               placeholder="tasks"
             />
@@ -403,7 +403,7 @@ export function EntityEditor() {
             });
           }}
         >
-          Delete collection
+          Delete list
         </button>
       </div>
     </div>

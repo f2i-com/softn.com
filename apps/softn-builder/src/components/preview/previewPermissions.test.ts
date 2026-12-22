@@ -20,6 +20,7 @@ import { useCanvasStore } from '../../stores/canvasStore';
 import { useFilesStore } from '../../stores/filesStore';
 import { useProjectStore } from '../../stores/projectStore';
 import { useSchemaStore } from '../../stores/schemaStore';
+import { ASK_GUARD_MS, askText, permissionAsk } from '@softn/bundle-format/capabilities';
 import { LivePreview } from './LivePreview';
 
 /** Each start of the app, with the declaration it was handed. */
@@ -82,19 +83,41 @@ const press = async (label: string) => {
   });
 };
 
+/** Allow, once the moment it is held for is over. */
+const allow = async () => {
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, ASK_GUARD_MS + 20)); });
+  await press('Allow');
+};
+
 describe('the preview of an app that declares capabilities', () => {
   it('starts it with them withheld, and hands it them once they are allowed, until withheld again, in the one start', async () => {
     useProjectStore.getState().setPermissions({ capabilities: ['net', 'camera'], allowedHosts: ['api.example.com'], allowHttp: false, storagePolicies: {}, file: true });
     await open();
     expect(started.at(-1)).toEqual({ permissions: {}, consentPending: true });
     expect(note()?.dataset.previewCapabilities).toBe('withheld');
-    expect(note()?.textContent).toContain('This app asks for net, camera');
+    // Marked while it asks: no app may hold the mouse then.
+    expect(note()?.dataset.softnConsent).toBe('asking');
+    // Runtime's question, in its words and with its two answers.
+    const { question, items } = permissionAsk('Untitled App', ['net', 'camera'], { permissions: { net: { enabled: true, allowed_hosts: ['api.example.com'] }, camera: { enabled: true } } });
+    expect(note()?.querySelector('.bl-ask-words')!.textContent).toBe([question, ...items].map(askText).join(''));
+    expect(note()?.textContent).toContain('api.example.com');
+    expect([...note()!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Not now', 'Allow']);
 
-    await press('Allow in preview');
+    // Not now leaves them off, and the way back to the question.
+    await press('Not now');
+    expect(note()?.textContent).toBe('Running with permissions off.Review permissions');
+    expect(note()?.dataset.softnConsent).toBe('');
+    expect(document.activeElement?.textContent).toBe('Review permissions');
+    await press('Review permissions');
+
+    // Not by a press that was on its way to something else.
+    expect([...note()!.querySelectorAll('button')].find((b) => b.textContent === 'Allow')!.disabled).toBe(true);
+    await allow();
     expect(note()?.dataset.previewCapabilities).toBe('allowed');
     expect(handed.at(-1)).toEqual({ permissions: { net: { enabled: true, allowed_hosts: ['api.example.com'] }, camera: { enabled: true } } });
 
-    await press('Withhold again');
+    expect(note()?.textContent).toBe('Running with permissions on.Turn them off');
+    await press('Turn them off');
     expect(handed.at(-1)).toMatchObject({ permissions: {}, consentPending: true });
     // The app that was running is the one that was handed each: it was not mounted again.
     expect(started).toHaveLength(1);
@@ -103,7 +126,7 @@ describe('the preview of an app that declares capabilities', () => {
   it('asks again once the app declares more than was allowed', async () => {
     useProjectStore.getState().setPermissions({ capabilities: ['net'], allowedHosts: ['api.example.com'], allowHttp: false, storagePolicies: {}, file: true });
     await open();
-    await press('Allow in preview');
+    await allow();
     expect(handed.at(-1)).toMatchObject({ permissions: { net: { enabled: true } } });
     await act(async () => {
       useProjectStore.getState().setPermissions({ capabilities: ['net'], allowedHosts: [], allowHttp: false, storagePolicies: {}, file: true });

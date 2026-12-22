@@ -2,7 +2,7 @@
  * TreeView - Component hierarchy tree
  */
 
-import React, { useState, useCallback } from 'react';
+import React, { memo, useState, useCallback } from 'react';
 import { useCanvasStore } from '../../stores/canvasStore';
 import { useHistoryStore } from '../../stores/historyStore';
 import { blockHeaderText } from '../../utils/sourceGenerator';
@@ -35,14 +35,14 @@ const styles: Record<string, React.CSSProperties> = {
   },
   emptyHint: {
     padding: '2px 16px 10px 28px',
-    fontSize: 11.5,
+    fontSize: 12,
     lineHeight: 1.5,
     color: 'var(--dim)',
   },
 };
 
 interface TreeNodeProps {
-  element: CanvasElement;
+  id: string;
   depth: number;
 }
 
@@ -52,7 +52,7 @@ const nodeBaseStyle: React.CSSProperties = {
   alignItems: 'center',
   padding: '2px 8px',
   cursor: 'pointer',
-  fontSize: 12.5,
+  fontSize: 13,
   color: 'var(--paper)',
   transition: 'background 0.15s',
 };
@@ -69,33 +69,6 @@ const nodeSelectedStyle: React.CSSProperties = {
   fontWeight: 600,
 };
 
-const toggleStyle: React.CSSProperties = {
-  width: 16,
-  height: 16,
-  padding: 0,
-  border: 'none',
-  background: 'transparent',
-  color: 'var(--dim)',
-  fontSize: 12,
-  lineHeight: 1,
-  cursor: 'pointer',
-  flexShrink: 0,
-  transition: 'transform 0.15s',
-};
-
-const deleteStyle: React.CSSProperties = {
-  width: 18,
-  height: 18,
-  padding: 0,
-  border: 'none',
-  borderRadius: 4,
-  background: 'transparent',
-  color: 'var(--danger)',
-  fontSize: 14,
-  lineHeight: 1,
-  cursor: 'pointer',
-};
-
 /** Move focus to the hierarchy row before or after this one, as shown. */
 function focusSiblingRow(row: HTMLElement, step: 1 | -1): void {
   const tree = row.closest('[role="tree"]');
@@ -103,14 +76,25 @@ function focusSiblingRow(row: HTMLElement, step: 1 | -1): void {
   rows[rows.indexOf(row) + step]?.focus();
 }
 
-function TreeNode({ element, depth }: TreeNodeProps) {
+/**
+ * One row, and the rows under it. A row reads its own element and whether it
+ * is selected, and nothing else, so that a press on one draws two rows and
+ * not the whole tree: in a page of a thousand elements each selection drew
+ * them all.
+ */
+const TreeNode = memo(function TreeNode({ id, depth }: TreeNodeProps) {
+  const element = useCanvasStore((state) => state.elements.get(id));
+  return element ? <TreeRow element={element} depth={depth} /> : null;
+});
+
+function TreeRow({ element, depth }: { element: CanvasElement; depth: number }) {
   const [isExpanded, setIsExpanded] = useState(true);
   const [isHovered, setIsHovered] = useState(false);
 
-  const { elements, rootId, selectedIds, selectElement, deleteElement } = useCanvasStore();
-  const { push } = useHistoryStore();
-
-  const isSelected = selectedIds.includes(element.id);
+  const isSelected = useCanvasStore((state) => state.selectedIds.includes(element.id));
+  // With nothing selected, Tab comes to the first row.
+  const isFirstStop = useCanvasStore((state) => depth === 0 && state.selectedIds.length === 0);
+  const { selectElement, deleteElement } = useCanvasStore.getState();
   const hasChildren = element.children.length > 0;
 
   const handleClick = useCallback(
@@ -130,12 +114,13 @@ function TreeNode({ element, depth }: TreeNodeProps) {
   const deleteRow = useCallback(
     (row: HTMLElement | null) => {
       const tree = row?.closest<HTMLElement>('[role="tree"]') ?? null;
+      const { elements, rootId } = useCanvasStore.getState();
       const candidates = focusCandidatesAfterDelete(elements, [element.id]);
-      push(elements, rootId);
+      useHistoryStore.getState().push(elements, rootId);
       deleteElement(element.id);
       focusFirstDrawn(candidates, (id) => tree?.querySelector<HTMLElement>(`[data-hierarchy-row="${id}"]`) ?? null);
     },
-    [element.id, elements, rootId, push, deleteElement]
+    [element.id, deleteElement]
   );
 
   const handleDelete = useCallback(
@@ -185,7 +170,7 @@ function TreeNode({ element, depth }: TreeNodeProps) {
         style={nodeStyle}
         className="bl-tree-row"
         role="treeitem"
-        tabIndex={isSelected || (depth === 0 && selectedIds.length === 0) ? 0 : -1}
+        tabIndex={isSelected || isFirstStop ? 0 : -1}
         data-hierarchy-row={element.id}
         aria-level={depth + 1}
         aria-selected={isSelected}
@@ -202,13 +187,13 @@ function TreeNode({ element, depth }: TreeNodeProps) {
             onClick={handleToggle}
             aria-label={isExpanded ? 'Collapse' : 'Expand'}
             className="bl-tree-toggle"
-            style={{ ...toggleStyle, transform: isExpanded ? 'rotate(90deg)' : undefined }}
+            style={{ transform: isExpanded ? 'rotate(90deg)' : undefined }}
           >
             ›
           </button>
         ) : (
           // As wide as the button a row with children has, whatever that is under a finger.
-          <span className="bl-tree-toggle" style={{ width: 16, flexShrink: 0 }} />
+          <span className="bl-tree-toggle" />
         )}
 
         {/* A block is named by its header line — `#if (open)`, `#each (item in
@@ -235,7 +220,6 @@ function TreeNode({ element, depth }: TreeNodeProps) {
             tabIndex={-1}
             onClick={handleDelete}
             className="bl-tree-delete"
-            style={deleteStyle}
             title="Delete (Del)"
             aria-label={`Delete ${elementLabel(element)}`}
           >
@@ -246,11 +230,7 @@ function TreeNode({ element, depth }: TreeNodeProps) {
 
       {hasChildren && isExpanded && (
         <div>
-          {element.children.map((childId) => {
-            const child = elements.get(childId);
-            if (!child) return null;
-            return <TreeNode key={childId} element={child} depth={depth + 1} />;
-          })}
+          {element.children.map((childId) => <TreeNode key={childId} id={childId} depth={depth + 1} />)}
         </div>
       )}
     </div>
@@ -270,13 +250,13 @@ interface TreeViewProps {
 }
 
 export function TreeView({ collapsed = false, onToggle, onClose }: TreeViewProps) {
-  const { elements, rootId } = useCanvasStore();
-  const rootElement = elements.get(rootId);
-
-  if (!rootElement) return null;
-
+  const rootId = useCanvasStore((state) => state.rootId);
   // The page's own <App> is the tree's root, not one of its elements.
-  const count = elements.size - 1;
+  const count = useCanvasStore((state) => state.elements.size - 1);
+  const drawn = useCanvasStore((state) => state.elements.has(state.rootId));
+  const empty = useCanvasStore((state) => !state.elements.get(state.rootId)?.children.length);
+
+  if (!drawn) return null;
 
   return (
     <div style={styles.container} className="bl-section">
@@ -298,9 +278,9 @@ export function TreeView({ collapsed = false, onToggle, onClose }: TreeViewProps
       )}
       {!collapsed && (
       <div style={styles.tree} role="tree" aria-labelledby="builder-hierarchy-title">
-        <TreeNode element={rootElement} depth={0} />
+        <TreeNode id={rootId} depth={0} />
         {/* A tree of one node says nothing about how to grow it. */}
-        {rootElement.children.length === 0 && (
+        {empty && (
           <div style={styles.emptyHint} data-tree-empty>
             Empty so far. Add a component to the page, and it appears here.
           </div>

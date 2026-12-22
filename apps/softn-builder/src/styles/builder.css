@@ -92,13 +92,13 @@ body {
 }
 
 /*
- * One focus ring for Builder's chrome — the product bar's, so focus looks the
- * same across the four apps. Many controls carry an inline `outline: none`
+ * One focus ring for Builder's chrome, in the ink: mint says that something
+ * is running. Many controls carry an inline `outline: none`
  * from when focus was drawn in JavaScript; the !important is what lets this
  * rule replace those.
  */
 #root :focus-visible:not(.bl-code-editor *) {
-  outline: 2px solid var(--mint) !important;
+  outline: 2px solid var(--paper) !important;
   outline-offset: 2px;
 }
 
@@ -355,204 +355,142 @@ body {
   font-size: 0.875rem;
 }
 
-/* ── Segmented toggles (workspace view, preview device, tabs) ──── */
-
-.bl-seg {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--bl-radius);
-  background: var(--ink-3);
-  border: 1px solid var(--line-soft);
-}
-
-.bl-seg > button {
-  min-height: 1.75rem;
-  padding: 0 0.75rem;
-  border: none;
-  border-radius: var(--bl-radius-sm);
-  background: transparent;
-  color: var(--dim);
-  font-family: var(--body);
-  font-size: 0.75rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background 160ms var(--ease),
-    color 160ms var(--ease);
-}
-
-.bl-seg > button:hover:not([aria-pressed='true'], [aria-selected='true']) {
-  color: var(--paper);
-}
-
-.bl-seg > button[aria-pressed='true'],
-.bl-seg > button[aria-selected='true'] {
-  background: var(--ink-2);
-  color: var(--paper);
-  font-weight: 600;
-  box-shadow: 0 0 0 1px var(--line);
-}
-
 /* ── Toolbar ───────────────────────────────────────────────────── */
-
-.bl-tool {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  min-height: 2rem;
-  padding: 0 0.625rem;
-  border: 1px solid transparent;
-  border-radius: var(--bl-radius-sm);
-  background: transparent;
-  color: var(--dim);
-  font-family: var(--body);
-  font-size: 0.8125rem;
-  cursor: pointer;
-  transition:
-    background 160ms var(--ease),
-    color 160ms var(--ease);
-}
-
-.bl-tool:hover:not(:disabled) {
-  background: var(--bl-hover);
-  color: var(--paper);
-}
-
-.bl-tool:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
 
 /*
  * The toolbar in a narrow window. Its row is longer than a 900 pixel window,
  * and the one thing in it that gives way is the project's name, cut short
  * with an ellipsis: a project called Field Notes was "F…". The row measures
  * itself, and where it is short the buttons a glance knows by their drawing
- * give up their words: Undo and Redo first, then New and Open. A word is
- * clipped to nothing and not removed, so each button keeps its name for a
- * screen reader (it has an aria-label as well). Narrower than any window
- * one row fits in, on a phone, the row becomes two (Workspace layout, below).
+ * give up their words: Undo and Redo first; then Publish goes into the "..."
+ * menu, so that New and Open keep theirs down to a window of 1024 pixels. A
+ * word is clipped to nothing and not removed, so each button keeps its name
+ * for a screen reader (it has an aria-label as well). Narrower than any
+ * window one row fits in, on a phone, the row becomes two (Workspace layout,
+ * below), and New and Open are in the menu.
  */
 .bl-toolbar {
   container-type: inline-size;
   container-name: bl-toolbar;
 }
 
-.bl-tool {
-  flex-shrink: 0;
+/* The project: its name, and under it what it is a copy of and where it is kept. It is the one
+   thing in the row that gives way, and so the last to: the buttons give up their words first. */
+.bl-project {
+  flex: 0 1 auto;
+  /* As wide as "Saved on this device", so that the row does not move as that is said. */
+  min-width: 7.75rem;
+  max-width: 24rem;
+  padding: 0 4px;
+}
+
+.bl-project h1 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--paper);
+  font: 700 0.9375rem/1.25 var(--display);
+  letter-spacing: -0.02em;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.bl-project p {
+  display: flex;
+  gap: 0.75rem;
+  margin: 0;
+  color: var(--dim);
+  font: 400 0.75rem/1.25 var(--body);
+}
+
+.bl-project p > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bl-project :is([data-saved='failed'], [data-saved='large'][data-dirty]) {
+  color: var(--paper);
+  font-weight: 600;
+}
+
 @container bl-toolbar (max-width: 1220px) {
-  .bl-tool[data-compact='1'] .bl-tool-label {
+  .wb-tool[data-compact='1'] .wb-tool-label {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+}
+
+@container bl-toolbar (max-width: 980px) {
+  .wb-tool[data-compact='2'] .wb-tool-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* What a short row has no room for is in the menu instead (`when`, in @softn/editor-shared's Workbench.tsx). */
+.wb-menu [data-when] {
+  display: none;
+}
+
+/* The list of keys, where there may be some to press. */
+@media not all and (hover: none) and (pointer: coarse) {
+  .wb-menu [data-when='keyboard'] {
+    display: grid;
   }
 }
 
 @container bl-toolbar (max-width: 1120px) {
-  .bl-tool[data-compact='2'] .bl-tool-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .bl-toolbar > [data-tool='publish'] {
+    display: none;
   }
-}
 
-.bl-project-tools,
-.bl-tools-list {
-  display: contents;
-}
-
-.bl-tools-toggle,
-.bl-tools-caption {
-  display: none;
+  .wb-menu [data-when='short'] {
+    display: grid;
+  }
 }
 
 .bl-toolbar [data-tool='run'] {
-  flex: none;
-  min-height: 2rem;
   margin-left: 0.25rem;
-  padding-inline: 0.75rem;
 }
 
-/* On phones and narrow tablets the project tools would squeeze the title
- * down to one letter and push the last button onto a third row. */
+/* On phones and narrow tablets New and Open would squeeze the title down to
+ * one letter and push the last button onto a third row. */
 @container bl-toolbar (max-width: 850px) {
-  .bl-project-tools {
-    position: relative;
-    display: block;
-    z-index: 30;
-  }
-  .bl-tools-toggle {
-    display: inline-flex;
-  }
-  .bl-tools-caption {
-    display: inline;
-  }
-  .bl-tools-list {
+  .bl-toolbar > :is([data-tool='new'], [data-tool='open']) {
     display: none;
-    position: absolute;
-    top: calc(100% + 4px);
-    right: -5.25rem;
-    width: min(13.5rem, 85vw);
-    max-height: calc(100dvh - 12.5rem);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 0.375rem;
-    border: 1px solid var(--line);
-    background: var(--ink-2);
-    border-radius: var(--bl-radius);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 15%);
   }
-  .bl-tools-toggle[aria-expanded='true'] + .bl-tools-list {
+
+  .bl-toolbar > .wb-menu-group [data-when='phone'] {
     display: grid;
   }
-  .bl-toolbar .bl-tools-list .bl-tool {
-    gap: 0.75rem;
-    justify-content: flex-start;
-    color: var(--paper);
-    min-height: 2.75rem;
-  }
-  .bl-toolbar .bl-tools-list .bl-tool .bl-tool-label {
-    position: static;
-    width: auto;
-    height: auto;
-    overflow: visible;
-    clip-path: none;
-  }
 }
 
-@container bl-toolbar (min-width: 851px) and (max-width: 1024px) {
-  .bl-tool[data-compact='3'] .bl-tool-label {
+@container bl-toolbar (min-width: 851px) and (max-width: 980px) {
+  .wb-tool[data-compact='3'] .wb-tool-label {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
   }
+}
+
+@container bl-toolbar (min-width: 851px) and (max-width: 1120px) {
   .bl-toolbar > [data-tool='views'] > button {
     padding-inline: 0.375rem;
   }
-}
 
-.bl-kbd {
-  font-family: var(--mono);
-  font-size: 0.6875rem;
-  color: var(--dimmer);
-}
-
-/* Desktop keyboard exit hints do not apply to touch screens or narrow phones. */
-@media (pointer: coarse), (max-width: 720px) {
-  [data-editor-way-out] {
-    display: none !important;
+  .bl-toolbar .wb-tool {
+    padding-inline: 0.5rem;
   }
 }
 
@@ -625,7 +563,7 @@ body {
   background: transparent;
   color: var(--dim);
   font-family: var(--body);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   line-height: 1;
   cursor: pointer;
   transition:
@@ -662,7 +600,7 @@ body {
   background: var(--ink-2);
   color: var(--dim);
   font-family: var(--body);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1;
   cursor: pointer;
@@ -700,7 +638,7 @@ body {
   border-radius: 999px;
   border: 1px solid var(--line);
   font-family: var(--body);
-  font-size: 0.65625rem;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.5;
   color: var(--dim);
@@ -760,7 +698,6 @@ body {
   justify-content: center;
   padding: 16px 16px calc(16px + var(--bl-status-room));
   background: var(--bl-overlay);
-  backdrop-filter: blur(3px);
 }
 
 .bl-dialog {
@@ -804,6 +741,28 @@ body {
   color: var(--paper);
 }
 
+/* What few people need, under one line that opens it. */
+.bl-more {
+  margin-bottom: 16px;
+}
+
+.bl-more > summary {
+  width: fit-content;
+  padding: 6px 0;
+  color: var(--dim);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.bl-more > summary:hover {
+  color: var(--paper);
+}
+
+.bl-more[open] > summary {
+  margin-bottom: 8px;
+}
+
 /* A choice card (starter template): selected is the ink, not an accent. */
 .bl-choice {
   text-align: left;
@@ -829,7 +788,7 @@ body {
 
 /* A card that wraps a visually hidden radio shows that radio's focus. */
 .bl-choice:has(input:focus-visible) {
-  outline: 2px solid var(--mint);
+  outline: 2px solid var(--paper);
   outline-offset: 2px;
 }
 
@@ -907,7 +866,7 @@ body {
   display: block;
   max-width: 100%;
   color: var(--dim);
-  font: 11px/1.4 var(--mono);
+  font: 12px/1.4 var(--mono);
   word-break: break-word;
 }
 
@@ -917,7 +876,7 @@ body {
   color: var(--dim);
 }
 
-.bl-choice-detail code { font: 11.5px var(--mono); color: var(--coral); }
+.bl-choice-detail code { font: 12px var(--mono); color: var(--coral); }
 .bl-create-overlay { z-index: 1200; }
 .bl-create { width: 36rem; }
 /* Keep the type selector and actions in place while panels change. The
@@ -938,8 +897,6 @@ body {
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
-.bl-create .sn-designers { border-top: 1px solid var(--line-soft); padding-top: 16px; }
-.bl-create .sn-designers > strong { font: 600 13px/1.4 var(--body); }
 .bl-create .sn-design-grid > div { grid-template-rows: auto 1fr auto; padding: 12px; }
 .bl-create .sn-design-grid button { padding-inline: 7px; }
 .bl-create .sn-draft button { max-width: 100%; overflow-wrap: anywhere; }
@@ -948,7 +905,7 @@ body {
 .bl-create-label span { color: var(--dim); font-weight: 400; }
 .bl-create .bl-starter-format { margin-top: .75rem; }
 .bl-starter-format .bl-language-option { display: grid; align-content: center; justify-items: start; gap: 2px; padding: 9px 12px; text-align: left; }
-.bl-starter-format .bl-language-option code { color: var(--dim); font: 11px/1.4 var(--mono); }
+.bl-starter-format .bl-language-option code { color: var(--dim); font: 12px/1.4 var(--mono); }
 .bl-create-field { display: block; box-sizing: border-box; width: 100%; padding: 9px 11px; font: 14px/1.45 var(--body); }
 .bl-create textarea { min-height: 4.5em; max-height: 10rem; resize: vertical; }
 .bl-create select { width: auto; max-width: 100%; }
@@ -960,27 +917,20 @@ body {
 .bl-game-choices { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
 .bl-game-choices .bl-game-choice { display: grid; gap: .5rem; min-width: 0; padding: .4rem .4rem .65rem; }
 .bl-game-choice :is(img,svg) { display: block; width: 100%; height: clamp(4rem, 14vh, 7.5rem); object-fit: cover; border-radius: var(--bl-radius-sm); }
-.bl-game-choice svg { color: var(--mint); background: var(--ink); }
-.bl-toolbar .bl-open-game { color: var(--mint); }
+.bl-game-choice svg { color: var(--paper); background: var(--ink); }
 .bl-create-type { position: relative; display: grid; place-items: center; min-height: 38px; text-align: center; padding: 4px; border-radius: var(--bl-radius-sm); color: var(--dim); font: 600 13px/1.25 var(--body); cursor: pointer; }
 .bl-create-type:hover { background: var(--bl-hover); color: var(--paper); }
 .bl-create-type[data-selected='true'] { background: var(--paper); color: var(--ink); }
 .bl-create-radio { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
-.bl-create-type:has(input:focus-visible) { outline: 2px solid var(--mint); outline-offset: 1px; }
-.bl-framework-option { display: grid; grid-template-rows: auto 1fr; gap: 0; min-width: 0; padding: 3px; overflow: hidden; }
-.bl-framework-sample {
-  --sample-accent: #336448;
-  --sample-ground: #e2eadc;
-  display: grid; place-items: center; height: 64px; border-radius: 4px;
-  color: var(--sample-accent); background: var(--sample-ground);
-}
-.bl-framework-sample[data-framework='react'] { --sample-accent: #3e5298; --sample-ground: #e0e6f2; }
-.bl-framework-sample[data-framework='vue'] { --sample-accent: #924051; --sample-ground: #f0e0dc; }
-.bl-starter-illustration { display: block; width: min(90%, 110px); height: 90%; }
-.bl-framework-caption { position: relative; display: grid; gap: 2px; padding: 8px 18px 8px 8px; font: 600 14px/1.3 var(--body); }
-.bl-framework-caption span { color: var(--dim); font-size: 12px; font-weight: 400; }
-.bl-framework-caption::after { position: absolute; top: 12px; right: 6px; content: ''; width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--line-strong); }
-.bl-framework-option[aria-pressed='true'] .bl-framework-caption::after { border-color: var(--paper); background: var(--paper); }
+.bl-create-type:has(input:focus-visible) { outline: 2px solid var(--paper); outline-offset: 1px; }
+/* An app to start from: its picture, its name, what it is and what it is written in. */
+.bl-starter-app { display: grid; grid-template-rows: auto 1fr; gap: 0; min-width: 0; padding: 0; overflow: hidden; text-align: left; }
+.bl-starter-app img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; object-position: top; border-bottom: 1px solid var(--line-soft); }
+.bl-starter-app > span { display: grid; align-content: start; gap: 2px; min-width: 0; padding: 8px 10px 10px; font: 12px/1.4 var(--body); color: var(--dim); }
+.bl-starter-app strong { font-size: 14px; font-weight: 600; color: var(--paper); }
+/* Not there at all where no such editor is installed. */
+.bl-older:not(:has(.sn-designers)) { display: none; }
+.bl-older .sn-designers > strong { display: none; }
 .bl-create-torch { display: flex; align-items: center; gap: 6px; margin-top: 10px; color: var(--dim); font: 13px/1.45 var(--body); }
 .bl-create-footer { flex-wrap: wrap; justify-content: flex-end; padding: 12px 22px; border-top: 1px solid var(--line-soft); background: var(--ink); }
 .bl-create-footer > span { margin-right: auto; font: 12px/1.4 var(--body); color: var(--dim); }
@@ -1001,9 +951,9 @@ body {
   .bl-create-types { gap: 1px; }
   .bl-create-type { font-size: 12px; }
   .bl-backend-options { grid-template-columns: 1fr; }
-  .bl-framework-sample { height: 52px; }
-  .bl-framework-caption { padding-inline: 4px; font-size: 13px; }
-  .bl-framework-caption::after { display: none; }
+  .bl-starter-options.bl-starter-apps { grid-auto-flow: row; }
+  .bl-starter-app { grid-template: auto / 72px minmax(0, 1fr); align-items: center; }
+  .bl-starter-app img { height: 54px; aspect-ratio: auto; border-right: 1px solid var(--line-soft); border-bottom: 0; }
   .bl-create-field { font-size: 16px; }
   .bl-create-footer > span { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
   .bl-project-details > div { grid-template-columns: 1fr; }
@@ -1059,62 +1009,39 @@ body {
 }
 
 @media (pointer: coarse) {
-  .bl-btn,
-  .bl-tool {
+  .bl-btn {
     min-height: 2.75rem;
   }
 }
 
-/* The code editors (components/editor/CodeEditor.tsx): SoftN's own editor in
- * the brand's colours, as the Monaco themes had them — the language's marks in
- * coral, strings and numbers in sand, names in the ink, comments, attributes
- * and punctuation in its dims. Every value is a brand token, so the editor
- * follows the page's theme with no rule of its own for light. */
+/* The code editors (components/editor/CodeEditor.tsx), on the ground of the
+ * Builder's panels. Their colours are the shared editor's own
+ * (@softn/editor-shared's codeEditor.css). */
 .bl-code-editor {
-  --font-mono: var(--mono);
-  --color-surface: var(--ink-2);
-  --color-text: var(--paper);
-  --color-text-muted: var(--dimmer);
-  --color-border: var(--line-soft);
-  --color-code-keyword: var(--coral);
-  --color-code-tag: var(--coral);
-  --color-code-mark: var(--coral);
-  --color-code-decorator: var(--coral);
-  --color-code-string: var(--sand);
-  --color-code-number: var(--sand);
-  --color-code-literal: var(--sand);
-  --color-code-regex: var(--sand);
-  --color-code-comment: var(--dim);
-  --color-code-attr: var(--dim);
-  --color-code-punct: var(--dim);
-  --color-code-function: var(--paper);
-  --color-code-property: var(--paper);
-  --color-code-type: var(--paper);
-  font-size: 13px;
-  line-height: 20px;
+  --softn-editor-surface: var(--ink-2);
 }
 
-/* The editor fills its panel: its scroller is given the panel's height, so
- * the row inside it (min-height 100%) reaches the bottom, and the gutter and
- * the text field reach it with it; a click below the last line lands in the
- * field. */
-.bl-code-editor [data-softn-code-scroller] {
-  height: 100%;
-}
-
-/* Where the caret is, for a keyboard: the editor's own ring is turned off so
- * the panel keeps its edges, and the ring the rest of the Builder draws (2px
- * of mint, above) marks the panel, inside them. It was 1px of the strong
- * line, about 1.7:1 against the panel: not a ring anybody could find. */
-.bl-code-editor:focus-within {
-  box-shadow: inset 0 0 0 2px var(--mint) !important;
-}
-
-.bl-code-editor textarea::selection {
-  background: color-mix(in srgb, var(--coral) 25%, transparent);
+/* Come to with Tab, the editor has the ring the rest of the Builder draws, inside its
+ * panel's edges, as the field itself has none. Clicked, the caret says where the keyboard is. */
+.bl-code-editor[data-by-tab] {
+  box-shadow: inset 0 0 0 2px var(--paper);
 }
 
 /* ── Workspace layout ──────────────────────────────────────────── */
+
+/* Something is on its way into the work area or the preview: said in its middle, with no box. */
+.bl-wait {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  height: 100%;
+  margin: 0;
+  padding: 16px;
+  color: var(--dim);
+  font: 0.875rem/1.5 var(--body);
+  text-align: center;
+}
 
 /*
  * The editor measures itself, and its rows go by that width and not the
@@ -1139,16 +1066,22 @@ body {
 .bl-skip-link:focus {
   transform: none;
 }
-#builder-workspace:focus-visible {
-  outline: 2px solid var(--mint);
-  outline-offset: -2px;
+@media (pointer: coarse) {
+  .bl-skip-link {
+    padding-block: 0.875rem;
+  }
+}
+/* The work area is no stop of Tab's: only the program puts the keyboard here, for the next Tab to
+   go on from, and there is nothing in a ring round all of it to see. */
+#root #builder-workspace:focus-visible {
+  outline: none !important;
 }
 
 /*
  * The toolbar on a phone or a narrow tablet. One row cannot hold it: at 390
  * pixels the row was 130 longer than the window, which is why the editor was
  * not offered there at all. It is two rows now, and nothing is dropped: the
- * project's name with project tools, Save, Export and Run, then Undo and
+ * project's name with project tools, Download and Run, then Undo and
  * Redo beside the four views, which share the row's width.
  */
 @container bl-shell (max-width: 899px) {
@@ -1162,11 +1095,18 @@ body {
     display: none;
   }
 
-  .bl-toolbar > [data-project-name] {
+  .bl-toolbar > .bl-project {
     /* Wrap the views after the tools and give the name the remaining width.
        Starting from its text width would send the last tool to a row alone. */
     flex: 1 1 0;
-    max-width: none !important;
+    min-width: 0;
+    max-width: none;
+  }
+
+  /* What it is a copy of is over where it is kept, so that both can be read. */
+  .bl-project p {
+    flex-wrap: wrap;
+    gap: 0 0.75rem;
   }
 
   /* The break between the rows: a flex item as wide as the row, of no height. */
@@ -1194,13 +1134,13 @@ body {
     padding: 0 4px;
   }
 
-  .bl-toolbar .bl-tool {
+  .bl-toolbar .wb-tool {
     padding: 0 0.5rem;
     min-width: 2rem;
     justify-content: center;
   }
 
-  .bl-tool[data-compact='3'] .bl-tool-label {
+  .wb-tool[data-compact='3'] .wb-tool-label {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1315,7 +1255,7 @@ body {
   display: flex;
 }
 
-.bl-split > [data-panel='Canvas'] {
+.bl-split > :is([data-panel='Canvas'], [data-panel='Code']) {
   flex: 1 1 0;
   min-width: 0;
   overflow: auto;
@@ -1339,6 +1279,64 @@ body {
   padding: 6px 16px;
 }
 
+/* A button that reads as a link in a line of words. */
+.bl-link {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--paper);
+  font: 0.875rem/1.5 var(--body);
+  text-decoration: underline;
+  text-decoration-color: var(--dimmer);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.bl-link:hover {
+  text-decoration-color: currentColor;
+}
+
+@media (pointer: coarse) {
+  .bl-link {
+    min-height: 44px;
+  }
+}
+
+/* What the previewed app asks for (components/preview/PreviewAsk.tsx): one row over the app. */
+.bl-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--ink-2);
+  color: var(--paper);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.bl-ask ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.bl-ask-words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bl-ask-answers {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.bl-ask .bl-link {
+  font-size: inherit;
+}
+
 .bl-device-frame {
   flex-shrink: 0;
   overflow: hidden;
@@ -1353,7 +1351,7 @@ body {
 @container bl-preview (max-width: 540px) {
   .bl-preview-header { min-height: 36px; gap: 4px; padding: 4px 8px; }
   .bl-preview-title, .bl-preview-size { display: none; }
-  .bl-preview-header .bl-seg > button { padding-inline: 8px; }
+  .bl-preview-header .wb-tabs > button { padding-inline: 8px; }
 }
 
 /* The row of tabs, with what is done to the whole canvas at its end. */
@@ -1379,27 +1377,10 @@ body {
   flex-shrink: 0;
 }
 
-.bl-workspace-tool {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 0 9px;
-  background: var(--ink-2);
-  border: 1px solid var(--line);
-  border-radius: var(--bl-radius-sm);
-  font: 600 12px var(--body);
-  cursor: pointer;
-}
-
-.bl-workspace-tool:hover { border-color: var(--line-strong); }
-.bl-workspace-tool[aria-pressed='true'] { color: var(--ink); background: var(--paper); border-color: var(--paper); }
-.bl-source-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bl-editor-hint { min-width: 0; }
 
 @container bl-shell (max-width: 600px) {
   .bl-editor-hint { display: none; }
-  .bl-workspace-tool { min-height: 40px; }
 }
 
 .bl-mini[aria-pressed='true'] {
@@ -1437,7 +1418,7 @@ body {
   background: transparent;
   color: var(--dim);
   font-family: var(--body);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.1;
   cursor: pointer;
@@ -1568,13 +1549,61 @@ body {
 }
 
 /*
+ * The small buttons in a row: 24 pixels to press each way. They were 16 and
+ * 18, and what they gained they take from the room around them (the margins),
+ * so a row is as tall as it was and its words are where they were.
+ */
+.bl-tree-toggle,
+.bl-tree-delete,
+.bl-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  margin: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 1;
+}
+
+button:is(.bl-tree-toggle, .bl-tree-delete, .bl-tab-close) {
+  cursor: pointer;
+}
+
+button.bl-tree-toggle {
+  transition: transform 160ms var(--ease);
+}
+
+.bl-tree-delete {
+  color: var(--danger);
+}
+
+.bl-tab-close {
+  margin: 0 -4px 0 0;
+}
+
+:is(.bl-tree-delete, .bl-tab-close):hover {
+  background: var(--bl-hover);
+}
+
+.bl-tab-close:hover {
+  color: var(--paper);
+}
+
+/*
  * Under a finger every press is at least 44 pixels, in the editor's own
  * chrome: the rows and headings of the panels, the small buttons of their
  * headers, the tabs, the dialogs' fields, and the diagram's own controls.
  */
 @media (pointer: coarse) {
   .bl-palette-item,
-  .bl-workspace-tool,
   .bl-palette-section,
   .bl-section-head,
   .bl-tree-row,
@@ -1585,7 +1614,6 @@ body {
   }
 
   .bl-mini,
-  .bl-seg > button,
   .bl-close,
   .bl-tree-toggle,
   .bl-tree-delete,
@@ -1593,6 +1621,12 @@ body {
   #root .react-flow__controls-button {
     min-height: 2.75rem;
     min-width: 2.75rem;
+  }
+
+  .bl-tree-toggle,
+  .bl-tree-delete,
+  .bl-tab-close {
+    margin: 0;
   }
 
   /* The row of tabs is as tall as what is pressed in it. */
@@ -1604,13 +1638,9 @@ body {
   }
 
   /* Each tool of the phone's toolbar is a square to press, with no gap wasted between them. */
-  .bl-toolbar .bl-tool {
+  .bl-toolbar .wb-tool {
     min-width: 2.75rem;
     justify-content: center;
-  }
-
-  .bl-toolbar [data-tool='run'] {
-    min-height: 2.75rem;
   }
 }
 
@@ -1619,17 +1649,6 @@ body {
     column-gap: 0 !important;
     padding-left: 12px !important;
     padding-right: 6px !important;
-  }
-
-  /* "Unsaved", as the dot a tab has: the word is read out, the row is short. */
-  .bl-toolbar > [data-dirty] {
-    width: 7px;
-    height: 7px;
-    margin: 0 8px 0 6px !important;
-    border-radius: 50%;
-    background: var(--dim);
-    font-size: 0 !important;
-    overflow: hidden;
   }
 
   .bl-toolbar > [data-tool='views'] {
@@ -1658,23 +1677,6 @@ body {
   overflow: hidden;
   background: var(--ink-2);
   color: var(--paper);
-}
-
-.bl-pp-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-shrink: 0;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--line-soft);
-}
-
-.bl-pp-title {
-  font-family: var(--display);
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
 }
 
 /* What is selected and what can be done to it: under the header, where it
@@ -1716,7 +1718,7 @@ body {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11.5px;
+  font-size: 0.75rem;
   color: var(--dim);
 }
 
@@ -1864,14 +1866,14 @@ body {
 .bl-pp-sub {
   display: block;
   margin-bottom: 3px;
-  font-size: 11px;
+  font-size: 0.75rem;
   line-height: 1.3;
   color: var(--dim);
 }
 
 .bl-pp-hint {
   margin-top: 3px;
-  font-size: 11.5px;
+  font-size: 0.75rem;
   line-height: 1.4;
   color: var(--dim);
 }
@@ -1879,14 +1881,14 @@ body {
 /* The line at the top of a group, before its fields. */
 .bl-pp-note {
   margin-bottom: 8px;
-  font-size: 11.5px;
+  font-size: 0.75rem;
   line-height: 1.4;
   color: var(--dim);
 }
 
 .bl-pp-warning {
   margin-top: 3px;
-  font-size: 11.5px;
+  font-size: 0.75rem;
   line-height: 1.4;
   color: var(--warn);
 }
@@ -2000,7 +2002,7 @@ select.bl-pp-control {
 
 .bl-pp-pending {
   margin-top: 3px;
-  font-size: 11.5px;
+  font-size: 0.75rem;
   line-height: 1.4;
   color: var(--coral);
 }
@@ -2036,7 +2038,7 @@ select.bl-pp-control {
   background: var(--bl-field);
   color: var(--paper);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 0.75rem;
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2049,7 +2051,7 @@ select.bl-pp-control {
 }
 
 .bl-pp-chip-more {
-  font-size: 11.5px;
+  font-size: 0.75rem;
   color: var(--dim);
 }
 
@@ -2061,7 +2063,7 @@ select.bl-pp-control {
   padding: 2px 0;
   border: none;
   background: none;
-  font-size: 11.5px;
+  font-size: 0.75rem;
   color: var(--dim);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -2098,7 +2100,7 @@ select.bl-pp-control {
 .bl-pp-group-set {
   flex: 1;
   min-width: 0;
-  font-size: 11px;
+  font-size: 0.75rem;
   font-weight: 500;
   color: var(--dim);
 }
@@ -2483,24 +2485,15 @@ select.bl-pp-control {
   white-space: nowrap;
 }
 
-.bl-status-path {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--mono);
-  font-size: 11px;
-}
-
 .bl-status-hint {
   flex-shrink: 0;
+  min-height: 24px;
   padding: 2px 4px;
   border: none;
   border-radius: 4px;
   background: transparent;
   color: var(--dim);
-  font-size: 11px;
+  font-size: 0.75rem;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -2623,7 +2616,7 @@ select.bl-pp-control {
   border-radius: var(--bl-radius-sm);
   background: transparent;
   color: var(--dim);
-  font-size: 11px;
+  font-size: 0.75rem;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -2765,13 +2758,10 @@ select.bl-pp-control {
 /*
  * The bar's own things give way to a message by the room the bar has, which
  * is not the window's where the bar is given part of it: the hint first,
- * then the file's path, then the counts. A message has 300px or more at any
- * width this way. Without one the bar reads as it always did, and only the
- * hint goes, where there is no room for it beside the counts.
+ * then the counts. A message has 300px or more at any width this way.
+ * Without one only the hint goes, where there is no room for it beside the
+ * counts.
  */
-.bl-status:has(.bl-status-said) .bl-status-path {
-  max-width: 24ch;
-}
 
 @container bl-status (max-width: 1000px) {
   .bl-status:has(.bl-status-said) .bl-status-hint {
@@ -2779,9 +2769,11 @@ select.bl-pp-control {
   }
 }
 
-@container bl-status (max-width: 760px) {
-  .bl-status:has(.bl-status-said) .bl-status-path {
-    display: none;
+/* With no counts and no message there is nothing in the bar on a phone, and the page has its room. */
+@media (max-width: 520px) {
+  .bl-status:not(:has(.bl-status-counts, .bl-status-said)) {
+    min-height: 0;
+    border-top: 0;
   }
 }
 
@@ -2811,7 +2803,7 @@ select.bl-pp-control {
   z-index: 1300;
 }
 
-.bl-status[data-modal] :is(.bl-status-counts, .bl-status-path, .bl-status-hint) {
+.bl-status[data-modal] :is(.bl-status-counts, .bl-status-hint) {
   opacity: 0.45;
 }
 

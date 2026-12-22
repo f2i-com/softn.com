@@ -100,9 +100,9 @@ afterEach(() => {
 });
 
 describe('adding a picture in the navigator', () => {
-  it('is offered by a button, and lists what is picked under assets and opens it', async () => {
-    const button = host.querySelector<HTMLButtonElement>('button[data-action="add-assets"]')!;
-    expect(button.getAttribute('aria-label')).toBe('Add a picture or file');
+  it('is offered under "+ Add", and lists what is picked under assets and opens it', async () => {
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Add to the project"]')!.click());
+    expect(host.querySelector('[role="menuitem"][data-action="add-assets"]')?.textContent).toBe('Picture or other file');
     await pick({ name: 'Team Photo.png' }, { name: 'notes.pdf' });
     expect(rowNames()).toEqual(['ui', 'main.ui', 'logic', 'main.logic', 'assets', 'Team-Photo.png', 'notes.pdf']);
     expect(files().activeFileId).toBe(idAt('assets/Team-Photo.png'));

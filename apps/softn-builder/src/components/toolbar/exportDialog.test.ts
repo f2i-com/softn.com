@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * The export dialog is a dialog.
+ * The Download dialog is a dialog, and answers first what the app asks for.
  *
  * Its overlay was a div with a click handler: no role, no name, no
  * aria-modal, Tab walked out of it into the toolbar behind, Escape was
@@ -18,6 +18,9 @@ import { ExportDialog } from './ExportDialog';
 import { useProjectStore } from '../../stores/projectStore';
 import { useSchemaStore } from '../../stores/schemaStore';
 import { useFilesStore } from '../../stores/filesStore';
+import { useNotificationStore } from '../../stores/notificationStore';
+import { CAPABILITIES, type Capability } from '@softn/core/authoring';
+import type { PermissionDeclaration } from '../../utils/permissions';
 import * as bundle from '../../utils/buildProjectBundle';
 import * as handoff from '../../utils/handoff';
 import type { SaveOutcome } from '../../utils/saveProject';
@@ -41,10 +44,11 @@ function key(target: Element, key: string, shiftKey = false): KeyboardEvent {
 }
 
 beforeEach(() => {
+  useNotificationStore.getState().clearAll();
   useProjectStore.getState().reset();
   useSchemaStore.getState().reset();
   trigger = document.createElement('button');
-  trigger.textContent = 'Export';
+  trigger.textContent = 'Download .softn';
   document.body.appendChild(trigger);
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -60,7 +64,50 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('the export dialog', () => {
+/** The boxes that say what the app may use, which are behind one press. */
+function change(): void {
+  act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Change what this app asks for"]')!.click());
+}
+const ask = (capabilities: Capability[], more: Partial<PermissionDeclaration> = {}): void => {
+  const project = useProjectStore.getState();
+  project.setPermissions({ ...project.permissions, capabilities, ...more });
+};
+
+describe('what the app asks for', () => {
+  it('is the first thing said, and nothing stands between it and the download', () => {
+    render(true, () => {});
+    expect(container.querySelector('[data-asks]')?.textContent).toBe('This app asks for no permissions.Change');
+    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+    expect(container.querySelector<HTMLDetailsElement>('details')!.open).toBe(false);
+    expect((document.activeElement as HTMLButtonElement).textContent).toBe('Download .softn');
+  });
+
+  it('is said in the words Runtime asks in, one thing or a list', () => {
+    ask(['net'], { allowedHosts: ['api.example.com'] });
+    render(true, () => {});
+    expect(container.querySelector('[data-asks] p')?.textContent).toBe('This app asks to connect to api.example.com.');
+    act(() => ask(['camera', 'net', 'storage']));
+    const lines = [...container.querySelectorAll('[data-asks] li')].map((line) => line.textContent);
+    expect(container.querySelector('[data-asks] p')?.textContent).toBe('This app asks for 3 things:');
+    expect(lines).toHaveLength(3);
+    // An app of its own is not on "this site": it may be opened anywhere.
+    expect(lines.join(' ')).not.toContain('this site');
+  });
+
+  it('is changed in the boxes Change opens, and said anew', () => {
+    render(true, () => {});
+    change();
+    expect(container.querySelectorAll('input[type="checkbox"]').length).toBeGreaterThanOrEqual(CAPABILITIES.length);
+    const camera = [...container.querySelectorAll('label')].find((label) => label.textContent?.startsWith('Camera'))!.querySelector('input')!;
+    act(() => camera.click());
+    expect(useProjectStore.getState().permissions.capabilities).toEqual(['camera']);
+    expect(container.querySelector('[data-asks] p')?.textContent).toBe('This app asks to take pictures and video with your camera.');
+    act(() => container.querySelector<HTMLButtonElement>('[data-asks] button')!.click());
+    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
+  });
+});
+
+describe('the Download dialog', () => {
   it('validates a direct Run before staging the project for the player', async () => {
     vi.spyOn(bundle, 'buildProjectBundle').mockResolvedValue(new Uint8Array([1, 2, 3]));
     const stage = vi.spyOn(handoff, 'prepareHandoff').mockResolvedValue({ ok: false, message: 'Unexpected handoff' });
@@ -77,7 +124,7 @@ describe('the export dialog', () => {
     expect(dialog).not.toBeNull();
     expect(dialog.getAttribute('aria-modal')).toBe('true');
     const labelledBy = dialog.getAttribute('aria-labelledby')!;
-    expect(document.getElementById(labelledBy)?.textContent).toBe('Export, run or publish');
+    expect(document.getElementById(labelledBy)?.textContent).toBe('Download .softn');
     for (const id of ['export-app-name', 'export-app-version', 'export-app-description']) {
       expect(container.querySelector(`label[for="${id}"]`), id).not.toBeNull();
       expect(document.getElementById(id), id).not.toBeNull();
@@ -139,10 +186,7 @@ describe('the export dialog', () => {
     render(true, () => {});
     expect(container.querySelector('[role="dialog"]')).not.toBeNull();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('duplicate field "title"');
-    for (const label of ['Open in runtime…', 'Publish…', 'Export .softn']) {
-      expect(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === label)?.disabled).toBe(true);
-    }
-    expect(container.textContent).not.toContain('Checking…');
+    expect(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Download .softn')?.disabled).toBe(true);
   });
 
   it('names a page that imports or links a file the project no longer has', async () => {
@@ -171,7 +215,7 @@ describe('the export dialog', () => {
     expect(report.textContent).not.toContain('./Other.ui');
     expect(report.textContent).not.toContain('main.logic');
     // It can still be exported: the directory does not refuse it, and the file is the person's.
-    expect(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Export .softn')?.disabled).toBe(false);
+    expect(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Download .softn')?.disabled).toBe(false);
   });
 
   it('names the files of an opened bundle the Builder does not show, server logic first', async () => {
@@ -194,9 +238,8 @@ describe('the export dialog', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
     const lines = [...container.querySelectorAll('[data-report="unseen"] > span')].map((line) => line.textContent ?? '');
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain('includes private backend source');
-    expect(lines[0]).toContain('api/handlers.logic, server/admin.logic');
-    expect(lines[1]).toContain('Files the Builder does not show');
+    expect(lines[0]).toBe('△ The file holds the code of the app’s backend (api/handlers.logic, server/admin.logic). Anyone who has the file can read it.');
+    expect(lines[1]).toContain('Files that Builder does not show');
     expect(lines[1]).toContain('hidden/payload.js');
   });
 
@@ -205,7 +248,8 @@ describe('the export dialog', () => {
     useFilesStore.getState().reset();
     render(true, () => {});
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
-    expect(container.textContent).toContain('Ready:');
+    // That all is well is not said: the button says it.
+    expect(container.querySelector('[data-problems]')).toBeNull();
     expect(container.querySelector('[data-report="references"]')).toBeNull();
     expect(container.querySelector('[data-report="pages"]')).toBeNull();
     expect(container.querySelector('[data-report="unseen"]')).toBeNull();
@@ -234,7 +278,7 @@ describe('the export dialog', () => {
     expect(lines[0]).toMatch(/^✕ ui\/broken\.ui does not parse, and the app will stop there\. Line \d+: /);
     expect(lines[1]).toBe('△ ui/main.ui, line 8: <collection name="people" as="items"> is not declared, because this page already reads "tasks" as items.');
     // Neither stops the export: the file is the person's, and writing it is how a project with no file is saved.
-    expect(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Export .softn')?.disabled).toBe(false);
+    expect(Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Download .softn')?.disabled).toBe(false);
   });
 
   it('reports failed preflight checks and retries when the project details change', async () => {
@@ -243,24 +287,22 @@ describe('the export dialog', () => {
     const build = vi.spyOn(bundle, 'buildProjectBundle').mockRejectedValueOnce(new Error('The entry file is missing.'));
     render(true, () => {});
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe('The entry file is missing.');
-    expect(container.textContent).not.toContain('Checking…');
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('The .softn file cannot be made yet. The entry file is missing.');
 
     act(() => useProjectStore.getState().setName('Recovered app'));
     expect(container.querySelector('[role="alert"]')).toBeNull();
-    expect(container.textContent).toContain('Checking…');
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
     expect(build).toHaveBeenCalledTimes(2);
     expect(container.querySelector('[role="alert"]')).toBeNull();
-    expect(container.textContent).not.toContain('Checking…');
   });
 });
 
-describe('the Export button of the dialog', () => {
+describe('the Download button of the dialog', () => {
   // It built the bundle and wrote it by its own hand, and whatever the app
   // knew of where the project is kept played no part: "Bundle exported",
   // and "Unsaved" as before. It asks the app to export, by a save's rule
-  // (utils/saveProject.ts), and says what that came to.
+  // (utils/saveProject.ts), says what that came to in the status bar, and is gone.
+  const said = () => useNotificationStore.getState().notifications.map(({ type, message }) => [type, message]);
 
   type Saved = Extract<SaveOutcome, { kind: 'saved' }>;
   const saved = (more: Partial<Saved> = {}): Saved => ({
@@ -278,7 +320,7 @@ describe('the Export button of the dialog', () => {
     };
     act(() => root.render(React.createElement(ExportDialog, { isOpen: true, onClose: () => { closed += 1; }, exportProject })));
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
-    const button = Array.from(container.querySelectorAll('button')).find((candidate) => candidate.textContent?.trim() === 'Export .softn')!;
+    const button = Array.from(container.querySelectorAll('button')).find((candidate) => candidate.textContent?.trim() === 'Download .softn')!;
     await act(async () => {
       button.click();
       await vi.advanceTimersByTimeAsync(20);
@@ -286,25 +328,26 @@ describe('the Export button of the dialog', () => {
     return { asked, closed };
   }
 
-  it('says the project is saved in what it wrote, where the project had no file of its own', async () => {
-    const { asked } = await exported(saved());
+  it('says what it wrote, and closes', async () => {
+    const { asked, closed } = await exported(saved());
     expect(asked).toBe(1);
-    expect(container.querySelector('[role="status"]')?.textContent).toBe('Exported untitled-app.softn. Your project is saved in it.');
+    expect(closed).toBe(1);
+    expect(said()).toEqual([['success', 'Downloaded untitled-app.softn.']]);
   });
 
   it('says it is a copy, and that the file the project is kept in has not been saved, where it has one', async () => {
     await exported(saved({ copy: { of: 'tasks.softn', unsaved: true } }));
-    expect(container.querySelector('[role="status"]')?.textContent).toBe('Exported a copy. tasks.softn has not been saved since your last changes.');
+    expect(said()).toEqual([['warning', 'Downloaded a copy. tasks.softn does not have your last changes.']]);
   });
 
   it('stays as it was when the place to write it was not chosen', async () => {
     const { closed } = await exported({ kind: 'cancelled' });
-    expect(container.querySelector('[role="status"]')).toBeNull();
+    expect(said()).toEqual([]);
     expect(container.querySelector('[role="alert"]')).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     expect(closed).toBe(0);
     // And can be asked again.
-    expect(Array.from(container.querySelectorAll('button')).some((candidate) => candidate.textContent?.trim() === 'Export .softn')).toBe(true);
+    expect(Array.from(container.querySelectorAll('button')).some((candidate) => candidate.textContent?.trim() === 'Download .softn')).toBe(true);
   });
 
   it('says why when it could not be written', async () => {
@@ -323,6 +366,7 @@ describe('the hosts the network may reach', () => {
     const project = useProjectStore.getState();
     project.setPermissions({ ...project.permissions, capabilities: ['net'] });
     render(true, () => {});
+    change();
     return container.querySelector<HTMLInputElement>('input[data-setting="net-hosts"]')!;
   }
 
@@ -396,6 +440,7 @@ describe('the hosts the network may reach', () => {
     const project = useProjectStore.getState();
     project.setPermissions({ ...project.permissions, capabilities: ['storage'] });
     render(true, () => {});
+    change();
     const select = container.querySelector('select')!;
     expect(select.getAttribute('aria-label')).toBe(`Storage policy for ${name}`);
   });
@@ -407,7 +452,8 @@ describe('what the app may use, for an app with only an older manifest block', (
     const project = useProjectStore.getState();
     project.setPermissions(readBundleDeclaration(undefined, { permissions: { network: true } }));
     render(true, () => {});
-    const net = [...container.querySelectorAll('label')].find((label) => label.textContent?.startsWith('Network'))?.querySelector('input');
+    change();
+    const net = [...container.querySelectorAll('label')].find((label) => label.textContent?.startsWith('Internet'))?.querySelector('input');
     expect(net?.checked).toBe(true);
     expect(container.querySelector('[data-permission-source="manifest"]')?.textContent).toMatch(/older permissions block in its manifest/);
     act(() => useProjectStore.getState().setPermissions(readBundleDeclaration(JSON.stringify({ permissions: { net: { enabled: true } } }), { permissions: { network: true } })));

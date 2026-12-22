@@ -4,6 +4,7 @@
 
 import React, { useMemo, useState, useEffect, useRef, Component, ErrorInfo, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { PreviewAsk } from './PreviewAsk';
 import { useCanvasStore } from '../../stores/canvasStore';
 import { useProjectStore } from '../../stores/projectStore';
 import { useFilesStore } from '../../stores/filesStore';
@@ -18,6 +19,7 @@ import { createUiBackendBridge, hasEmbeddedBackend } from '@softn/runtime-shell/
 import { envelopeFor } from '../../utils/xdbFormat';
 import type { PreviewRuntimeProps } from './PreviewRuntime';
 import type { ContainerPreviewRuntimeProps } from './ContainerPreviewRuntime';
+import { Running } from '@softn/editor-shared/Workbench';
 import { PreviewProblems } from './PreviewProblems';
 import { ensureUiRuntimeRegistered } from '../../utils/uiRuntimeLoader';
 import { previewThemeProps } from '../../utils/previewTheme';
@@ -76,38 +78,10 @@ const styles: Record<string, React.CSSProperties> = {
   title: {
     display: 'inline-flex',
     alignItems: 'center',
-    gap: 8,
-    fontFamily: 'var(--display)',
-    fontWeight: 700,
-    fontSize: 14,
-    letterSpacing: '-0.01em',
-    color: 'var(--paper)',
-  },
-  // The one place in Builder where something is running, so the one place
-  // the brand's mint belongs: the live mark, as on the runtime's player.
-  live: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 6,
-    padding: '1px 8px',
-    borderRadius: 999,
-    border: '1px solid var(--mint-edge)',
-    background: 'var(--mint-glow-soft)',
-    fontFamily: 'var(--body)',
-    fontSize: 11,
-    fontWeight: 600,
-    letterSpacing: 0,
-    color: 'var(--mint)',
-  },
-  liveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: '50%',
-    background: 'var(--mint)',
+    gap: 12,
   },
   size: {
-    fontFamily: 'var(--mono)',
-    fontSize: 11,
+    fontSize: 12,
     color: 'var(--dim)',
   },
   controls: {
@@ -707,10 +681,10 @@ export function LivePreview({ beside = false, active = true }: LivePreviewProps)
     </StoppedInPlace>
   );
 
-  // Check if content is very large (just for warning, will still render)
+  // Beside the work the app starts again at a change: a large one is started when the person says so.
   const isVeryLarge =
     elements.size > WARN_ELEMENTS_THRESHOLD || source.length > WARN_SOURCE_LENGTH_THRESHOLD;
-  const shouldRender = !isVeryLarge || forceRender;
+  const waits = beside && projectFormat !== 'web' && isVeryLarge && !forceRender;
 
   const renderContent = () => {
     debug('[LivePreview] renderContent called:', {
@@ -719,8 +693,7 @@ export function LivePreview({ beside = false, active = true }: LivePreviewProps)
       sourceLength: source.length,
       elementsCount: elements.size,
       isLoading,
-      isVeryLarge,
-      shouldRender,
+      waits,
     });
 
     if (isLoading) {
@@ -784,32 +757,15 @@ export function LivePreview({ beside = false, active = true }: LivePreviewProps)
       );
     }
 
-    // Show warning for very large UIs (500+ elements or 100KB+)
-    if (isVeryLarge && !forceRender) {
+    if (waits) {
       return (
-        <div style={{ padding: 24, textAlign: 'center' }}>
-          <div style={{ fontFamily: 'var(--display)', fontSize: 17, fontWeight: 700, letterSpacing: '-0.02em', marginBottom: 8, color: 'var(--paper)' }}>A large page</div>
-          <div style={{ color: 'var(--dim)', marginBottom: 16, fontSize: 13 }}>
-            This UI has {elements.size} elements ({source.length.toLocaleString()} characters).
-            <br />
-            Rendering may be slow or cause memory issues.
+        <div style={styles.emptyState}>
+          <div>
+            <div style={{ marginBottom: 14 }}>This app is large, so it starts when you say.</div>
+            <button type="button" className="bl-btn bl-btn-primary" data-action="run-large" onClick={() => setForceRender(true)}>
+              Run it
+            </button>
           </div>
-          <button type="button" className="bl-btn bl-btn-primary" onClick={() => setForceRender(true)} style={{ marginRight: 8 }}>
-            Preview anyway
-          </button>
-          <button
-            onClick={() => {
-              // Show source as plain text in a new tab (never HTML-interpolated via document.write).
-              const blob = new Blob([source], { type: 'text/plain;charset=utf-8' });
-              const url = URL.createObjectURL(blob);
-              window.open(url, '_blank', 'noopener,noreferrer');
-              window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-            }}
-            type="button"
-            className="bl-btn"
-          >
-            View source
-          </button>
         </div>
       );
     }
@@ -836,7 +792,7 @@ export function LivePreview({ beside = false, active = true }: LivePreviewProps)
       );
     }
 
-    if (PreviewComponent && ThemeProvider && shouldRender) {
+    if (PreviewComponent && ThemeProvider) {
       // The canonical parser handles comments. Regex removal also removes
       // comment-looking text inside strings, changing the running program.
       const cleanSource = source;
@@ -936,12 +892,9 @@ export function LivePreview({ beside = false, active = true }: LivePreviewProps)
       <div style={styles.header} className="bl-preview-header">
         <span style={styles.title}>
           {/* Beside the canvas the button that opened the pane names it, just above. */}
-          {!beside && <span className="bl-preview-title">Preview</span>}
-          {!error && !isLoading && source.trim() && !stopped && !failedInPlace && !updating && (
-            <span style={styles.live} data-preview-live="true">
-              <span style={styles.liveDot} aria-hidden="true" />
-              Running
-            </span>
+          {!beside && <span className="wb-panel-title bl-preview-title">Preview</span>}
+          {!error && !isLoading && source.trim() && !waits && !stopped && !failedInPlace && !updating && (
+            <Running data-preview-live="true" />
           )}
           {/* The page has changed and the app shown has not started again yet. */}
           {updating && (
@@ -967,7 +920,7 @@ export function LivePreview({ beside = false, active = true }: LivePreviewProps)
               {deviceDimensions[device].width} × {deviceDimensions[device].height}
             </span>
           )}
-          <div className="bl-seg" role="group" aria-label="Preview device">
+          <div className="wb-tabs" role="group" aria-label="Preview device">
             {devices.map((d) => (
               <button
                 key={d}
@@ -1000,25 +953,15 @@ export function LivePreview({ beside = false, active = true }: LivePreviewProps)
         </div>
       )}
       {collections.length > 0 && <div style={styles.infoBanner}>Try your app here. Records you add in the preview are thrown away when you leave it; the app’s saved records are edited in Data.</div>}
-      {declaration.requested.length > 0 && (
-        <div style={styles.infoBanner} role="note" data-preview-capabilities={previewAllowed ? 'allowed' : 'withheld'}>
-          {previewAllowed ? (
-            <>
-              Allowed in this preview: {declaration.requested.join(', ')}, until the app’s permissions change.{' '}
-              <button type="button" className="bl-btn bl-btn-sm" onClick={() => setAllowedKey(null)}>
-                Withhold again
-              </button>
-            </>
-          ) : (
-            <>
-              This app asks for {declaration.requested.join(', ')}. {declaration.requested.length === 1 ? 'It is' : 'They are'} withheld here until you allow{' '}
-              {declaration.requested.length === 1 ? 'it' : 'them'}, as the runtime asks first.{' '}
-              <button type="button" className="bl-btn bl-btn-sm bl-btn-primary" onClick={() => setAllowedKey(declaration.key)}>
-                Allow in preview
-              </button>
-            </>
-          )}
-        </div>
+      {!waits && (
+        <PreviewAsk
+          key={declaration.key}
+          appName={projectName}
+          requested={declaration.requested}
+          declared={declaration.declared}
+          allowed={previewAllowed}
+          onAnswer={(allow) => setAllowedKey(allow ? declaration.key : null)}
+        />
       )}
 
       <div style={styles.previewWrapper}>

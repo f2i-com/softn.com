@@ -8,12 +8,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { strToU8 } from 'fflate';
 import { assetObjectUrl } from '@softn/core/authoring';
 import { useProjectStore } from '../../stores/projectStore';
-import { askConfirm } from '../../utils/confirm';
 import { sizeWords } from '../../utils/addAssets';
 import { startsWithByteOrderMark } from '../../utils/bundleExporter';
+import { isSettingsFile } from '../../utils/settingsFiles';
 import { CodeEditor } from './CodeEditor';
-import { EditorWayOut } from './EditorWayOut';
-import { codeLanguageFor, codeLanguageLabelFor } from './logicLanguage';
+import { SettingsFile } from './SettingsFile';
+import { codeLanguageFor } from './logicLanguage';
 
 const IMAGE_RE = /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif)$/i;
 const AUDIO_RE = /\.(?:mp3|wav|ogg|oga|flac|m4a|aac|opus)$/i;
@@ -71,39 +71,19 @@ const styles: Record<string, React.CSSProperties> = {
     flexDirection: 'column',
     background: 'var(--ink-2)',
   },
-  header: {
+  /* What a file that is not text has over it: its size, and the way to a copy of it. */
+  head: {
     minHeight: 40,
-    gap: 10,
+    gap: 8,
     padding: '6px 16px',
     borderBottom: '1px solid var(--line-soft)',
     display: 'flex',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-  },
-  titleRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-    minWidth: 0,
-  },
-  path: {
-    fontFamily: 'var(--mono)',
-    fontSize: 12.5,
-    fontWeight: 500,
-    color: 'var(--paper)',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
   },
   meta: {
-    fontSize: 11.5,
+    fontSize: 12,
     color: 'var(--dim)',
-  },
-  actions: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 6,
+    marginRight: 'auto',
   },
   editorWrapper: {
     flex: 1,
@@ -155,15 +135,12 @@ const styles: Record<string, React.CSSProperties> = {
 export function ExtraFileEditor({ path }: { path: string }) {
   const bytes = useProjectStore((state) => state.source.extraEntries.get(path));
   const setExtraEntry = useProjectStore((state) => state.setExtraEntry);
-  const deleteExtraEntry = useProjectStore((state) => state.deleteExtraEntry);
-  const closeExtraFile = useProjectStore((state) => state.closeExtraFile);
 
   const isImage = IMAGE_RE.test(path);
   const isSvg = /\.svg$/i.test(path);
   const isAudio = AUDIO_RE.test(path);
   const isVideo = VIDEO_RE.test(path);
   const isSqlite = /\.(?:db|sqlite3?)$/i.test(path);
-  const isBackend = /^(?:server|backend)\//i.test(path) || /\.(?:php|phtml|rs|sql)$/i.test(path);
 
   const [svgEdit, setSvgEdit] = useState(false);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
@@ -196,6 +173,7 @@ export function ExtraFileEditor({ path }: { path: string }) {
     };
   }, [bytes, path, isImage, isSvg, isAudio, isVideo]);
 
+  if (!bytes && isSettingsFile(path)) return <SettingsFile path={path} />;
   if (!bytes) {
     return (
       <div style={styles.container}>
@@ -206,17 +184,6 @@ export function ExtraFileEditor({ path }: { path: string }) {
     );
   }
 
-  const language = codeLanguageFor(path);
-  const badgeLabel = isImage
-    ? 'Image'
-    : isAudio
-      ? 'Audio'
-      : isVideo
-        ? 'Video'
-        : decoded
-          ? codeLanguageLabelFor(path)
-          : 'Binary';
-
   const handleDownload = () => {
     const url = URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type: 'application/octet-stream' }));
     const a = document.createElement('a');
@@ -226,74 +193,34 @@ export function ExtraFileEditor({ path }: { path: string }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const handleDelete = async () => {
-    const yes = await askConfirm(`Delete "${path}" from this project?`, {
-      title: 'Delete file',
-      confirmLabel: 'Delete',
-      danger: true,
-    });
-    if (yes) deleteExtraEntry(path);
-  };
-
   const showingCode = decoded !== null && (!isImage || (isSvg && svgEdit));
 
   return (
     <div style={styles.container} data-extra-editor={path}>
-      <div style={styles.header}>
-        <span style={styles.titleRow}>
-          {isBackend && (
-            <span className="bl-badge" data-tone="warn">
-              Backend
-            </span>
-          )}
-          <span className="bl-badge" data-tone="code" data-extra-language={language}>
-            {badgeLabel}
-          </span>
-          <span style={styles.path} title={path}>
-            {path}
-          </span>
+      {/* Its name is in its tab, which closes it, and it is deleted in the list of files. */}
+      {(!showingCode || isSvg) && (
+        <div style={styles.head}>
           <span style={styles.meta}>{sizeWords(bytes.byteLength)}</span>
-        </span>
-        <div style={styles.actions}>
           {isSvg && decoded && (
-            <button
-              type="button"
-              className="bl-btn bl-btn-sm"
-              onClick={() => setSvgEdit((v) => !v)}
-            >
-              {svgEdit ? 'Preview SVG' : 'Edit SVG code'}
+            <button type="button" className="bl-btn bl-btn-sm" onClick={() => setSvgEdit((v) => !v)}>
+              {svgEdit ? 'Show the picture' : 'Change its code'}
             </button>
           )}
           <button type="button" className="bl-btn bl-btn-sm" onClick={handleDownload}>
-            Download
-          </button>
-          <button type="button" className="bl-btn bl-btn-sm" onClick={() => void handleDelete()}>
-            Delete
-          </button>
-          <button
-            type="button"
-            className="bl-mini"
-            onClick={() => closeExtraFile(path)}
-            aria-label={`Close ${path}`}
-            title="Close tab"
-          >
-            ×
+            Download a copy
           </button>
         </div>
-      </div>
+      )}
 
       {showingCode && (
-        <>
-          <EditorWayOut style={{ display: 'block', padding: '3px 16px', borderBottom: '1px solid var(--line-soft)' }} />
-          <div style={styles.editorWrapper}>
-            <CodeEditor
-              value={decoded.text}
-              onChange={(next) => setExtraEntry(path, encodeWithOptionalBom(next, decoded.bom))}
-              language={language}
-              height="100%"
-            />
-          </div>
-        </>
+        <div style={styles.editorWrapper}>
+          <CodeEditor
+            value={decoded.text}
+            onChange={(next) => setExtraEntry(path, encodeWithOptionalBom(next, decoded.bom))}
+            language={codeLanguageFor(path)}
+            height="100%"
+          />
+        </div>
       )}
 
       {!showingCode && isImage && mediaUrl && (
@@ -306,9 +233,8 @@ export function ExtraFileEditor({ path }: { path: string }) {
         <div style={styles.mediaStage}>
           <div style={styles.audioCard}>
             <strong style={{ fontFamily: 'var(--mono)', fontSize: 13 }}>{path.split('/').pop()}</strong>
-            <span style={styles.meta}>{sizeWords(bytes.byteLength)}</span>
             <audio controls preload="metadata" src={mediaUrl} style={{ width: '100%' }}>
-              Your browser cannot play this audio format inline.
+              This browser cannot play this sound.
             </audio>
           </div>
         </div>
@@ -317,7 +243,7 @@ export function ExtraFileEditor({ path }: { path: string }) {
       {!showingCode && isVideo && mediaUrl && (
         <div style={styles.mediaStage}>
           <video controls preload="metadata" src={mediaUrl} style={styles.video}>
-            Your browser cannot play this video format inline.
+            This browser cannot play this video.
           </video>
         </div>
       )}
@@ -325,12 +251,11 @@ export function ExtraFileEditor({ path }: { path: string }) {
       {!showingCode && !isImage && !isAudio && !isVideo && (
         <div style={styles.empty}>
           <p>
-            <strong>{path}</strong> is a binary file ({sizeWords(bytes.byteLength)}) and is preserved in your exported and published{' '}
-            <code>.softn</code> bundle.
+            This file is not text, so it cannot be changed here. It goes into the app as it is.
           </p>
           {isSqlite && (
             <p style={{ marginTop: 8 }}>
-              Tip: open the <strong>Data</strong> tab in the top toolbar to browse tables, run queries, and edit SQLite schema &amp; rows visually.
+              It is a database: its tables and rows are in <strong>Data</strong>, above.
             </p>
           )}
         </div>

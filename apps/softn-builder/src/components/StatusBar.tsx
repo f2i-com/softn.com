@@ -1,6 +1,6 @@
 /**
  * StatusBar - the row under the workspace: what is on the page and what is
- * selected, the file in hand, the way to the keyboard shortcuts, and the
+ * selected, where there is a page to draw on, the way to the keyboard shortcuts, and the
  * messages (feedback/ToastContainer.tsx), which are shown here and nowhere
  * else: this row is the one part of the screen that is not a control, so a
  * message in it covers nothing.
@@ -8,12 +8,11 @@
  * Its look is in styles/builder.css, under "Status bar and messages". The
  * row measures itself there, so it fits the room it is given, not the
  * window's: its own things give way to a message, the hint first, then the
- * file's path, then the counts.
+ * counts.
  */
 
 import { useLayoutEffect, useRef } from 'react';
 import { useCanvasStore } from '../stores/canvasStore';
-import { useFilesStore } from '../stores/filesStore';
 import { useProjectStore } from '../stores/projectStore';
 import { ToastContainer } from './feedback/ToastContainer';
 
@@ -25,15 +24,17 @@ interface StatusBarProps {
    * the bar stands above the dialog's shade for as long as it holds one.
    */
   modalOpen?: boolean;
+  /** Whether there is a project to speak of: not on the start screen, where the bar is the messages'. */
+  project?: boolean;
+  /** Whether the canvas is in the middle: its count of elements is of no use beside code or data. */
+  canvas?: boolean;
 }
 
-export function StatusBar({ onShortcuts, modalOpen = false }: StatusBarProps) {
+export function StatusBar({ onShortcuts, modalOpen = false, project = true, canvas = true }: StatusBarProps) {
   const selectedCount = useCanvasStore((state) => state.selectedIds.length);
   // The page's own <App> is not one of its elements: an empty page said "1 element".
   const elementCount = useCanvasStore((state) => state.elements.size - (state.elements.has(state.rootId) ? 1 : 0));
-  const activePath = useFilesStore((state) => (state.activeFileId ? state.nodes.get(state.activeFileId)?.path : undefined));
   const webProject = useProjectStore((state) => state.projectFormat === 'web');
-  const fileCount = useFilesStore((state) => state.uiFiles.size + state.logicFiles.size + state.assetFiles.size);
   const hidden = modalOpen || undefined;
 
   // How far the top of the bar is from the bottom of the window: the strip a
@@ -65,26 +66,21 @@ export function StatusBar({ onShortcuts, modalOpen = false }: StatusBarProps) {
 
   return (
     <div ref={barRef} className="bl-status" data-modal={modalOpen ? '' : undefined}>
-      <span className="bl-status-counts" aria-hidden={hidden}>
-        {webProject ? (
-          <span><strong>{fileCount}</strong> {fileCount === 1 ? 'file' : 'files'}</span>
-        ) : (
-          <>
-            <span>
-              <strong>{elementCount}</strong> {elementCount === 1 ? 'element' : 'elements'}
-            </span>
+      {project && canvas && !webProject && (
+        <span className="bl-status-counts" aria-hidden={hidden}>
+          <span>
+            <strong>{elementCount}</strong> {elementCount === 1 ? 'element' : 'elements'}
+          </span>
+          {selectedCount > 0 && (
             <span>
               <strong>{selectedCount}</strong> selected
             </span>
-          </>
-        )}
-      </span>
-      {activePath && (
-        <span className="bl-status-path" title={activePath} aria-hidden={hidden}>{activePath}</span>
+          )}
+        </span>
       )}
       <ToastContainer modalOpen={modalOpen} />
       <button type="button" className="bl-status-hint" onClick={onShortcuts} disabled={modalOpen} aria-hidden={hidden}>
-        Press <kbd className="bl-kbd">?</kbd> for keyboard shortcuts
+        Press <kbd className="wb-kbd">?</kbd> for keyboard shortcuts
       </button>
     </div>
   );

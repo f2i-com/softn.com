@@ -269,13 +269,13 @@ describe('the recovery record', () => {
   });
 });
 
-describe('Export, which writes the same bundle Save does', () => {
-  // Export left the project "Unsaved" whatever it wrote and wherever: a
+describe('Download, which writes the same bundle Save does', () => {
+  // A download left the project "Unsaved" whatever it wrote and wherever: a
   // person with the whole project in a file they had just been handed was
   // warned, closing the tab, that their changes would be lost, and where
   // the browser gives a page no file to keep (Save is a download there too)
   // the two buttons wrote the same bytes the same way and only one of them
-  // was believed. Export goes through the rule Save goes through.
+  // was believed. It goes through the rule Save goes through.
 
   const desktopFile = (path: string) => ({ kind: 'desktop-file' as const, id: '1', path, name: path.split(/[\\/]/).pop()! });
   const browserFile = (name: string) => ({ kind: 'file', name }) as unknown as FileSystemFileHandle;
@@ -294,7 +294,7 @@ describe('Export, which writes the same bundle Save does', () => {
     expect(useProjectStore.getState().isDirty).toBe(false);
     expect(JSON.parse(storage.items.get(SESSION_STORAGE_KEY)!).project.description).toBe('exported');
     expect(manifestName(written[0])).toBe('Project A');
-    expect(exportMessage(outcome, 'project-a.softn')).toBe('Exported project-a.softn. Your project is saved in it.');
+    expect(exportMessage(outcome, 'project-a.softn')).toBe('Downloaded project-a.softn.');
   });
 
   it('keeps an edit made while the export was being written unsaved, as a save does', async () => {
@@ -310,7 +310,7 @@ describe('Export, which writes the same bundle Save does', () => {
     const outcome = (await pending) as Extract<SaveOutcome, { kind: 'saved' }>;
     expect(outcome.stale).toBe(true);
     expect(useProjectStore.getState().isDirty).toBe(true);
-    expect(exportMessage(outcome, 'project-a.softn')).toContain('an earlier revision');
+    expect(exportMessage(outcome, 'project-a.softn')).toBe('Downloaded project-a.softn, without the changes you made meanwhile. Download it again to have them.');
   });
 
   it('takes the place the desktop wrote it as the file the project is kept in from then on', async () => {
@@ -340,7 +340,7 @@ describe('Export, which writes the same bundle Save does', () => {
     expect(outcome.handle).toBe(own);
     expect(useProjectStore.getState().isDirty).toBe(true);
     expect(storage.items.has(SESSION_STORAGE_KEY)).toBe(false);
-    expect(exportMessage(outcome, 'project-a.softn')).toBe('Exported a copy. tasks.softn has not been saved since your last changes.');
+    expect(exportMessage(outcome, 'project-a.softn')).toBe('Downloaded a copy. tasks.softn does not have your last changes.');
   });
 
   it('says only that it is a copy when there was nothing unsaved', async () => {
@@ -349,7 +349,7 @@ describe('Export, which writes the same bundle Save does', () => {
       writeExport: async () => null,
     })) as Extract<SaveOutcome, { kind: 'saved' }>;
     expect(outcome.copy).toEqual({ of: 'tasks.softn', unsaved: false });
-    expect(exportMessage(outcome, 'project-a.softn')).toBe('Exported a copy.');
+    expect(exportMessage(outcome, 'project-a.softn')).toBe('Downloaded a copy.');
   });
 
   it('is a save after all when the desktop writes it over the file the project is kept in', async () => {
@@ -375,7 +375,7 @@ describe('Export, which writes the same bundle Save does', () => {
     expect(outcome.copy).toEqual({ of: null, unsaved: true });
     expect(useProjectStore.getState().isDirty).toBe(true);
     expect(storage.items.has(SESSION_STORAGE_KEY)).toBe(false);
-    expect(exportMessage(outcome, 'project-a.softn')).toBe('Exported a copy. Your last changes have not gone back to FormLogic.');
+    expect(exportMessage(outcome, 'project-a.softn')).toBe('Downloaded a copy. Your last changes have not gone back to FormLogic.');
   });
 
   it('is quiet when the desktop dialog is cancelled, and reports a write that failed', async () => {

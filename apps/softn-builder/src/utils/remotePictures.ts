@@ -21,9 +21,16 @@ function changed(): void {
   for (const listener of listeners) listener();
 }
 
-/** Whether the browser would go to another host for `address`: `http:`, `https:`, or `//host/…`. */
+/**
+ * Whether the browser would go to another host for `address`: `http:`,
+ * `https:`, or `//host/…`, as a browser reads an address. What is unseen
+ * around one and a tab or a line break anywhere in it are not there to it, a
+ * backslash is a slash, and the slashes may be fewer: `https:\\a.test` and
+ * `https:a.test` are both `https://a.test`.
+ */
 export function isRemoteAddress(address: string): boolean {
-  return /^\s*(?:https?:)?\/\//i.test(address);
+  // eslint-disable-next-line no-control-regex
+  return /^[\u0000-\u0020]*(?:(?:https?|ftp):|[\\/]{2})/i.test(address.replace(/[\t\r\n]/g, ''));
 }
 
 /** Whether this address has been asked for. */

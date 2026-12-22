@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { hostedWebContainersEnabled, isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { useModalFocus } from '@softn/editor-shared/useModalFocus';
-import { COMPONENT_STARTERS, WEB_STARTERS, createWebStarter, type StarterFile } from '@softn/editor-shared/webStarters';
+import { COMPONENT_STARTERS, STARTER_APPS, WEB_STARTERS, createStarterApp, createWebStarter, type StarterApp, type StarterFile } from '@softn/editor-shared/webStarters';
 import type { LogicLanguage } from '../../utils/logicFiles';
 import shrine from '../../../../softn-game/src/previews/Maple-Shrine.jpg';
 import type { ProjectSnapshot } from '../../utils/openProject';
+import { runsBesideCode } from '../../utils/livePreviewChoice';
+import { LayoutThumbnail } from './LayoutThumbnail';
 import { DesignerChoices, type EditorLaunch } from '@softn/editor-shared/AuthoringWorkspace';
 
 export type StarterTemplate = 'blank' | 'landing' | 'dashboard';
@@ -52,37 +54,12 @@ const LANGUAGES = [
   { id: 'python', label: 'Python', file: 'main.py', classicFile: 'logic/main.py' },
 ] as const;
 
-function StarterIllustration({ framework }: { framework: (typeof WEB_STARTERS)[number]['id'] }) {
-  return (
-    <svg viewBox="0 0 110 52" aria-hidden="true" className="bl-starter-illustration" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round">
-      {framework === 'vanilla' && <>
-        <circle cx="69" cy="12" r="4" fill="currentColor" stroke="none" />
-        <path d="m14 37 22-25 14 15L62 16l33 21H14Z" fill="currentColor" opacity=".13" />
-        <path d="m14 37 22-25 14 15 12-11 33 21M27 23l6 1 3-4 5 2" />
-        <path d="M20 41h20c18 0 25-3 17-5s-3-4 8-6" strokeDasharray="4 4" />
-      </>}
-      {framework === 'react' && <>
-        <path d="M40 8h30a18 18 0 0 1 0 36H40a18 18 0 0 1 0-36Z" fill="currentColor" opacity=".13" />
-        <rect x="22" y="8" width="66" height="36" rx="18" />
-        <rect x="27" y="13" width="56" height="26" rx="13" />
-        <rect x="32" y="18" width="46" height="16" rx="8" />
-        <path d="M57 8v10m4-10v10" />
-      </>}
-      {framework === 'vue' && <>
-        <path d="M55 16c-8-6-17-7-29-6v28c11-1 21 0 29 6 8-6 18-7 29-6V10c-12-1-21 0-29 6Z" fill="currentColor" opacity=".12" />
-        <path d="M55 16c-8-6-17-7-29-6v28c11-1 21 0 29 6 8-6 18-7 29-6V10c-12-1-21 0-29 6Zm0 0v28M22 14v28c14-1 23-1 33 4 10-5 19-5 33-4V14" />
-        <path d="M68 12v15l4-3 4 1V10" fill="currentColor" />
-      </>}
-    </svg>
-  );
-}
-
 const PROJECT_BACKENDS: { key: NewProjectBackend; title: string; description: string; path: string }[] = [
-  { key: 'none', title: 'Local collections', description: 'Offline local XDB collections (.xdb) — works in both Web Containers and .ui apps.', path: 'xdb/*.xdb' },
-  { key: 'formlogic', title: 'FormLogic API', description: 'FormLogic private SQLite tables & API routes — works in both Web Containers and .ui apps.', path: 'server/main.logic' },
-  { key: 'php', title: 'PHP + SQLite', description: 'Sandboxed PHP 8 API with persistent SQLite via ZIPP WASM or multi-user server.', path: 'backend/index.php' },
-  { key: 'javascript', title: 'JS API + SQLite', description: 'Sandboxed JavaScript HTTP handler + persistent SQLite.', path: 'backend/server.js' },
-  { key: 'typescript', title: 'TS API + SQLite', description: 'Sandboxed TypeScript HTTP handler + persistent SQLite.', path: 'backend/server.ts' },
+  { key: 'none', title: 'Lists', description: 'The app keeps its data on the device it runs on, and works offline.', path: 'xdb/*.xdb' },
+  { key: 'formlogic', title: 'FormLogic API', description: 'Private tables and an API, on the FormLogic site the app is installed on.', path: 'server/main.logic' },
+  { key: 'php', title: 'PHP + SQLite', description: 'A PHP 8 API of the app’s own, with an SQLite database. It runs in the browser, or on a server many people share.', path: 'backend/index.php' },
+  { key: 'javascript', title: 'JS API + SQLite', description: 'A JavaScript API of the app’s own, with an SQLite database.', path: 'backend/server.js' },
+  { key: 'typescript', title: 'TS API + SQLite', description: 'A TypeScript API of the app’s own, with an SQLite database.', path: 'backend/server.ts' },
 ];
 
 function moveBetweenChoices(event: KeyboardEvent<HTMLDivElement>) {
@@ -114,8 +91,10 @@ function NewProjectForm({ onClose, onCreate, onDesigner, onGame }: Omit<NewProje
   const game = projectType === 'game';
   const [scene, setScene] = useState<'grove' | 'blank'>('grove');
   const [gameLanguage, setGameLanguage] = useState<'js' | 'ts'>('js');
-  const [framework, setFramework] = useState<(typeof WEB_STARTERS)[number]>(WEB_STARTERS[0]);
-  const [useComponent, setUseComponent] = useState(false);
+  // A web starter is one of the finished apps, or a small one in the same framework: that is where
+  // the choice of App.jsx, App.vue or neither is asked.
+  const [finished, setFinished] = useState<StarterApp>(STARTER_APPS[0]);
+  const [source, setSource] = useState<'app' | 'js' | 'component'>('app');
   const [template, setTemplate] = useState(TEMPLATES[0]);
   const [backend, setBackend] = useState<NewProjectBackend>('none');
   const [language, setLanguage] = useState<(typeof LANGUAGES)[number]>(LANGUAGES[0]);
@@ -135,8 +114,14 @@ function NewProjectForm({ onClose, onCreate, onDesigner, onGame }: Omit<NewProje
   useEffect(() => { if (error) errorMessage.current?.focus(); }, [error]);
 
   const classic = projectType === 'ui';
-  const component = framework.id === 'vanilla' ? null : COMPONENT_STARTERS[framework.id];
-  const starter = projectType === 'starter' ? (useComponent && component ? component : framework) : null;
+  const small = WEB_STARTERS.find((starter) => starter.id === finished.id)!;
+  const component = finished.id === 'vanilla' ? null : COMPONENT_STARTERS[finished.id];
+  const starter = projectType !== 'starter' ? null : source === 'app' ? finished : source === 'component' && component ? component : small;
+  const sources: { value: string; source: 'app' | 'js' | 'component'; label: string; file: string }[] = [
+    { value: 'app', source: 'app', label: `All of ${finished.name}`, file: finished.sourceFile },
+    ...(component ? [{ value: component.id, source: 'component' as const, label: `A small app in ${finished.id === 'vue' ? 'a Vue file' : 'JSX'}`, file: component.sourceFile }] : []),
+    { value: 'js', source: 'js', label: component ? 'A small app in plain JavaScript' : 'A small app', file: small.sourceFile },
+  ];
   const selectedLanguage = starter ? LANGUAGES[0] : language;
   const scriptFile = starter?.sourceFile ?? (classic ? selectedLanguage.classicFile : selectedLanguage.file);
   const defaultName = game ? (scene === 'grove' ? 'Maple Shrine' : 'Untitled game') : starter?.name ?? 'Untitled App';
@@ -172,7 +157,7 @@ function NewProjectForm({ onClose, onCreate, onDesigner, onGame }: Omit<NewProje
       } else if (starter) {
         cancelButton.current?.focus();
         setCreating(true);
-        const files = await createWebStarter(starter.id, config);
+        const files = source === 'app' ? await createStarterApp(finished.id, config) : await createWebStarter(starter.id, config);
         if (generation === request.current) onCreate(config, files);
       } else {
         onCreate(config);
@@ -245,43 +230,34 @@ function NewProjectForm({ onClose, onCreate, onDesigner, onGame }: Omit<NewProje
               </>
             ) : starter ? (
               <fieldset>
-                <legend className="bl-create-label">Framework</legend>
-                <div className="bl-starter-options" role="toolbar" aria-label="Choose framework" onKeyDown={moveBetweenChoices}>
-                  {WEB_STARTERS.map((option) => (
-                    <button key={option.id} type="button" className="bl-choice bl-framework-option"
-                      aria-label={option.label} aria-pressed={framework.id === option.id} tabIndex={framework.id === option.id ? 0 : -1}
-                      aria-describedby={fieldId + '-starter-' + option.id}
-                      onClick={() => { if (option.id !== framework.id) setUseComponent(false); setFramework(option); setError(''); }}>
-                      <span className="bl-framework-sample" data-framework={option.id} aria-hidden="true">
-                        <StarterIllustration framework={option.id} />
-                      </span>
-                      <span className="bl-framework-caption">
-                        <strong>{option.label}</strong>
-                        <span id={fieldId + '-starter-' + option.id}>{option.name}</span>
+                <legend className="bl-create-label">App</legend>
+                <div className="bl-starter-options bl-starter-apps" role="toolbar" aria-label="Choose an app" onKeyDown={moveBetweenChoices}>
+                  {STARTER_APPS.map((option) => (
+                    <button key={option.id} type="button" className="bl-choice bl-starter-app" data-starter={option.id}
+                      aria-pressed={finished.id === option.id} tabIndex={finished.id === option.id ? 0 : -1}
+                      onClick={() => { if (option.id !== finished.id) setSource('app'); setFinished(option); setError(''); }}>
+                      <img src={option.picture} alt="" width={620} height={465} decoding="async" />
+                      <span>
+                        <strong>{option.name}</strong>
+                        <span>{option.kind} · {option.tag}</span>
                       </span>
                     </button>
                   ))}
                 </div>
-                {component && (
-                  <fieldset className="bl-starter-format">
-                    <legend className="bl-create-label">Source format</legend>
-                    <div className="bl-language-options">
-                      <label className="bl-choice bl-language-option" data-checked={!useComponent}>
-                        <input type="radio" className="bl-create-radio" name={fieldId + '-source'} value="js"
-                          checked={!useComponent} onChange={() => { setUseComponent(false); setError(''); }} />
-                        <strong>JavaScript</strong>
-                        <code>{framework.sourceFile}</code>
+                <fieldset className="bl-starter-format">
+                  <legend className="bl-create-label">Start with</legend>
+                  <div className="bl-language-options">
+                    {sources.map((option) => (
+                      <label key={option.value} className="bl-choice bl-language-option" data-checked={source === option.source}>
+                        <input type="radio" className="bl-create-radio" name={fieldId + '-source'} value={option.value}
+                          checked={source === option.source} onChange={() => { setSource(option.source); setError(''); }} />
+                        <strong>{option.label}</strong>
+                        <code>{option.file}</code>
                       </label>
-                      <label className="bl-choice bl-language-option" data-checked={useComponent}>
-                        <input type="radio" className="bl-create-radio" name={fieldId + '-source'} value={component.id}
-                          checked={useComponent} onChange={() => { setUseComponent(true); setError(''); }} />
-                        <strong>{component.format}</strong>
-                        <code>{component.sourceFile}</code>
-                      </label>
-                    </div>
-                  </fieldset>
-                )}
-                <p className="bl-choice-detail" aria-live="polite">{starter.description}{!component && <> Edit <code>{scriptFile}</code> to change its behavior.</>}</p>
+                    ))}
+                  </div>
+                </fieldset>
+                <p className="bl-choice-detail" aria-live="polite">{starter.name}: {starter.description}</p>
               </fieldset>
             ) : (
               <>
@@ -291,7 +267,7 @@ function NewProjectForm({ onClose, onCreate, onDesigner, onGame }: Omit<NewProje
                     {TEMPLATES.map((option) => (
                       <button key={option.key} type="button" className="bl-choice bl-starter-tile"
                         aria-pressed={template.key === option.key} tabIndex={template.key === option.key ? 0 : -1} onClick={() => setTemplate(option)}>
-                        <span className="bl-starter-thumbnail" data-template={option.key} aria-hidden="true"><i /><i /><i /></span>
+                        <LayoutThumbnail template={option.key} />
                         {option.title}
                       </button>
                     ))}
@@ -370,20 +346,23 @@ function NewProjectForm({ onClose, onCreate, onDesigner, onGame }: Omit<NewProje
                 </div>
               </div>
             </details>}
-            {/* Optional editors load asynchronously. Keep them after the
-                setup fields so a late response cannot move the framework
-                choices out from under a tap. */}
-            {starter && !isHostedEditor() && onDesigner && <DesignerChoices name={name ?? undefined} start={onDesigner} />}
+            {/* Optional editors load asynchronously, and the row is not drawn where none is
+                installed (builder.css). After the setup fields, so that a late answer cannot
+                move the choices out from under a tap. */}
+            {starter && !isHostedEditor() && onDesigner && <details className="bl-project-details bl-older">
+              <summary>Older formats: Flash and .NET</summary>
+              <DesignerChoices name={name ?? undefined} start={onDesigner} />
+            </details>}
             {!game && !isHostedEditor() && !import.meta.env.TAURI_ENV_PLATFORM && window.top === window &&
               <p className="bl-choice-detail">
-                <a href="?agent=1" target="_blank" rel="noopener noreferrer">Build with a WebMCP agent</a>
-                {' '}in a separate private workspace.
+                <a className="bl-link" href="?agent=1" target="_blank" rel="noopener noreferrer">Let an AI agent in your browser build one</a>
+                {' '}in a tab of its own.
               </p>}
             {error && <p ref={errorMessage} tabIndex={-1} role="alert" className="bl-create-error">{error}</p>}
           </div>
 
           <footer className="bl-create-footer">
-            <span role="status">{game ? (creating ? 'Preparing scene…' : 'Game Studio') : creating ? <>Loading <strong>{framework.label}</strong> starter…</> : <>Opens in <strong>{starter ? 'Preview' : classic ? 'Design' : 'Code'}</strong></>}</span>
+            <span role="status">{game ? (creating ? 'Preparing scene…' : 'Game Studio') : creating ? <>Loading <strong>{starter?.name}</strong>…</> : <>Opens in <strong>{classic ? 'Design' : starter && !runsBesideCode(window.innerWidth) ? 'Preview' : 'Code'}</strong></>}</span>
             <button ref={cancelButton} type="button" className="bl-btn" onClick={close}>Cancel</button>
             <button type="submit" className="bl-btn bl-btn-primary" disabled={creating}>{creating ? 'Creating…' : game ? 'Create game' : 'Create app'}</button>
           </footer>

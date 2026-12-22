@@ -42,7 +42,7 @@ it('unlocks after a failed operation and uses the latest view callback on retry'
 });
 
 function shortcutHarness(patch: Partial<WorkspaceShortcutActions> = {}) {
-  const actions: WorkspaceShortcutActions = { blocked: false, narrow: false, save: vi.fn(), open: vi.fn(), create: vi.fn(), export: vi.fn(), shortcuts: vi.fn(), changeView: vi.fn(), ...patch };
+  const actions: WorkspaceShortcutActions = { blocked: false, narrow: false, save: vi.fn(), open: vi.fn(), create: vi.fn(), download: vi.fn(), shortcuts: vi.fn(), changeView: vi.fn(), ...patch };
   function Harness() { useWorkspaceShortcuts(actions); return React.createElement('textarea'); }
   act(() => root.render(React.createElement(Harness)));
   return actions;
@@ -83,7 +83,7 @@ it('leaves panel-mounted modal drafts in control without invoking workspace or b
   expect(press('o', { metaKey: true }, input).defaultPrevented).toBe(true);
   press('e', { ctrlKey: true, shiftKey: true }, input); press('?', {}, host);
   expect(actions.save).not.toHaveBeenCalled(); expect(actions.open).not.toHaveBeenCalled();
-  expect(actions.export).not.toHaveBeenCalled(); expect(actions.shortcuts).not.toHaveBeenCalled();
+  expect(actions.download).not.toHaveBeenCalled(); expect(actions.shortcuts).not.toHaveBeenCalled();
 });
 
 it('keeps phone Save/Open keys available without opening hidden desktop panels', () => {
@@ -105,7 +105,7 @@ function codeEditorHarness(actions: WorkspaceShortcutActions) {
   act(() => root.render(React.createElement(Harness)));
   return host.querySelector('textarea')!;
 }
-const views = (patch: Partial<WorkspaceShortcutActions> = {}): WorkspaceShortcutActions => ({ blocked: false, narrow: false, save: vi.fn(), open: vi.fn(), create: vi.fn(), export: vi.fn(), shortcuts: vi.fn(), changeView: vi.fn(), ...patch });
+const views = (patch: Partial<WorkspaceShortcutActions> = {}): WorkspaceShortcutActions => ({ blocked: false, narrow: false, save: vi.fn(), open: vi.fn(), create: vi.fn(), download: vi.fn(), shortcuts: vi.fn(), changeView: vi.fn(), ...patch });
 
 it('changes the view from inside a code editor', () => {
   const actions = views();

@@ -43,7 +43,7 @@ import { useProjectStore } from '../stores/projectStore';
 import { useFilesStore } from '../stores/filesStore';
 import { exportBundleToFile, saveBundleToFile } from './bundleExporter';
 import { buildProjectBundle, bundleFileName, flushCanvasToActiveFile } from './buildProjectBundle';
-import { captureSession, setAsideBeforeWriting, SESSION_STORAGE_KEY, type BuilderSession, type ViewMode } from './openProject';
+import { captureSession, setAsideBeforeWriting, setAsideWords, SESSION_STORAGE_KEY, type BuilderSession, type ViewMode } from './openProject';
 import type { BundleFileHandle } from './desktop';
 import { captureAssets, storeAssets, type AssetStore, type CapturedAssets } from './storedAssets';
 import { captureSavedPoint, forgetSavedPoint, keepSavedPoint, type SavedPoint } from './savedPoint';
@@ -75,7 +75,7 @@ export type SaveOutcome =
       sessionSuperseded?: boolean;
       /**
        * A link opened this project over another's unsaved work, and storing
-       * this record set that work aside first, under Export → Recovery.
+       * this record set that work aside first, in Recovery.
        */
       setAside?: string;
       /**
@@ -268,9 +268,9 @@ class HeldSession extends Error {
 /** What a save says of the recovery record beside its file: set aside, or left where it is. */
 export function sessionNotes(outcome: { setAside?: string; sessionHeld?: { keeping: string } }): string[] {
   const notes: string[] = [];
-  if (outcome.setAside !== undefined) notes.push(`Your unsaved work on ${outcome.setAside} was set aside: find it in Export → Recovery.`);
+  if (outcome.setAside !== undefined) notes.push(setAsideWords(outcome.setAside));
   if (outcome.sessionHeld !== undefined) {
-    notes.push(`Your unsaved work on ${outcome.sessionHeld.keeping} is still kept for recovery, and was not replaced: the file is this project’s copy.`);
+    notes.push(`This device still keeps your work on ${outcome.sessionHeld.keeping}, so this project is kept in its file alone.`);
   }
   return notes;
 }
@@ -300,18 +300,18 @@ export async function saveToHost(request: typeof requestHostedSave = requestHost
   return result.ok ? { kind: 'saved' } : { kind: 'failed', error: result.error ?? 'FormLogic could not take the draft. Your changes are still here.' };
 }
 
-/** What a person is told an export did, in the dialog and in its toast. */
+/** What a person is told a download did, in the dialog and in its toast. */
 export function exportMessage(outcome: Extract<SaveOutcome, { kind: 'saved' }>, fileName: string): string {
   if (outcome.copy) {
-    if (!outcome.copy.unsaved) return 'Exported a copy.';
+    if (!outcome.copy.unsaved) return 'Downloaded a copy.';
     return outcome.copy.of === null
-      ? 'Exported a copy. Your last changes have not gone back to FormLogic.'
-      : `Exported a copy. ${outcome.copy.of} has not been saved since your last changes.`;
+      ? 'Downloaded a copy. Your last changes have not gone back to FormLogic.'
+      : `Downloaded a copy. ${outcome.copy.of} does not have your last changes.`;
   }
   const written = outcome.handle?.name ?? fileName;
-  if (outcome.projectChanged) return `Exported ${written}: the project that was open when the export began, not this one.`;
-  if (outcome.stale) return `Exported ${written}: an earlier revision. Edits made during the export are not in it; export or save again.`;
-  return `Exported ${written}. Your project is saved in it.`;
+  if (outcome.projectChanged) return `Downloaded ${written}: the project that was open before this one.`;
+  if (outcome.stale) return `Downloaded ${written}, without the changes you made meanwhile. Download it again to have them.`;
+  return `Downloaded ${written}.`;
 }
 
 /**

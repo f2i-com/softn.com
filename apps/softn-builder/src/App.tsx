@@ -2,9 +2,9 @@
  * SoftN Builder - Main Application
  */
 
-import React, { lazy, Suspense, useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { lazy, Suspense, useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { ProductBar } from '@softn/brand';
-import type { StarterFile } from '@softn/editor-shared/webStarters';
+import { createStarterApp, type StarterApp, type StarterFile } from '@softn/editor-shared/webStarters';
 import { StatusBar } from './components/StatusBar';
 import { AssetView } from './components/files/AssetView';
 import { Sheet } from './components/Sheet';
@@ -14,23 +14,25 @@ import { ExportDialog } from './components/toolbar/ExportDialog';
 import { BuilderPublishDialog } from './components/toolbar/BuilderPublishDialog';
 import { ShortcutsDialog } from './components/toolbar/ShortcutsDialog';
 import { NewProjectDialog, type NewProjectConfig } from './components/toolbar/NewProjectDialog';
+import { StartScreen } from './components/toolbar/StartScreen';
 import { LogicEditor } from './components/editor/LogicEditor';
 import { ExtraFileEditor } from './components/editor/ExtraFileEditor';
 import { SourceView } from './components/editor/SourceView';
 import { LivePreview } from './components/preview/LivePreview';
+import { replaceQuestion, useDeviceCopyStore } from './stores/deviceCopyStore';
 import { ensureUiRuntimeRegistered } from './utils/uiRuntimeLoader';
 import { FileNavigator, FileTabs } from './components/files';
 import { useCanvasStore } from './stores/canvasStore';
 import { useProjectStore } from './stores/projectStore';
 import { useFilesStore } from './stores/filesStore';
-import { openBundleFile, loadBundle, OpenDesigner } from './utils/bundleLoader';
+import { openBundleFile, readBundleFile, loadBundle, OpenDesigner, type LoadedBundle } from './utils/bundleLoader';
 import { AuthoringWorkspace, type EditorLaunch } from '@softn/editor-shared/AuthoringWorkspace';
 import {
-  clearBuilderWorkspace,
   commitProjectSnapshot,
   forgetReplacedSession,
-  keepsEarlierWork,
   openRemoteBundle,
+  storedSession,
+  workPutAside,
   prepareProjectSnapshot,
   prepareSessionSnapshot,
   noteOpenedFromLink,
@@ -42,15 +44,17 @@ import {
   type ProjectSnapshot,
   type ViewMode,
 } from './utils/openProject';
-import { saveProject, saveToHost, sessionNotes } from './utils/saveProject';
+import { saveProject, saveToHost, sessionNotes, type SaveOutcome } from './utils/saveProject';
 import { PRODUCT_URLS } from './utils/siteUrls';
 import { forgetDesktopFile, isDesktop, openCompanionUrl, takeOpenedDesktopFile, type BundleFileHandle } from './utils/desktop';
 import { ConfirmDialog } from './components/feedback/ConfirmDialog';
 import { askConfirm, useConfirmStore } from './utils/confirm';
 import { PwaUpdater } from './components/feedback/PwaUpdater';
-import { toast } from './stores/notificationStore';
+import { flushSync } from 'react-dom';
+import { toast, useNotificationStore } from './stores/notificationStore';
 import { debug } from './utils/debug';
-import { useProjectStartup } from './hooks/useProjectStartup';
+import { opensAtStart, useProjectStartup } from './hooks/useProjectStartup';
+import { useAfterFirstPaint } from './hooks/useAfterFirstPaint';
 import { startFromStudio } from './utils/studioVisit';
 import { StudioOrigin } from './components/toolbar/StudioOrigin';
 import { useUnsavedChanges } from './hooks/useUnsavedChanges';
@@ -61,14 +65,17 @@ import { readLocalStorage } from './utils/safeStorage';
 import { useExclusiveAction } from './hooks/useExclusiveAction';
 import { useWorkspaceShortcuts } from './hooks/useWorkspaceShortcuts';
 import { useActiveFileOnCanvas } from './hooks/useActiveFileOnCanvas';
-import { PANEL_WIDTHS, canvasWidthWith, useWorkspaceLayout, type PanelId } from './hooks/usePanelsThatFit';
+import { PANEL_WIDTHS, SHEETS_BELOW, canvasWidthWith, useWorkspaceLayout, type PanelId } from './hooks/usePanelsThatFit';
 import { flushCanvasToActiveFile, buildProjectBundle } from './utils/buildProjectBundle';
 import { connectHostedEditor, isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { useHostedSaveLabel } from '@softn/editor-shared/useHostedSaveLabel';
 import { useCompilerOfflineNotice } from '@softn/editor-shared/useCompilerOfflineNotice';
 import { pageInHand, viewsFor } from './utils/workspaceViews';
 import { startNewProject } from './utils/newProject';
+import { closeOpenProject } from './utils/closeProject';
+import { CANVAS_BESIDE_PREVIEW, PREVIEW_PANE_MIN, keepLivePreviewChoice, livePreviewChoice, livePreviewWanted, runsBesideCode } from './utils/livePreviewChoice';
 import { keepSavedPoint, markUnsaved } from './utils/savedPoint';
+import { Glyph } from '../../shared/fileGlyphs';
 
 // The data workspace (SQLite / XDB explorer + visual collections / FormLogic tables designer)
 // loads the first time the Data view opens, not with the editor.
@@ -122,6 +129,13 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 10,
     background: 'var(--ink-2)',
   },
+  codeWithTabs: {
+    flex: 1,
+    minWidth: 0,
+    height: '100%',
+    display: 'flex',
+    flexDirection: 'column',
+  },
   centerTop: {
     flex: 1,
     overflow: 'auto',
@@ -164,14 +178,6 @@ const styles: Record<string, React.CSSProperties> = {
     borderBottom: '1px solid var(--line-soft)',
     background: 'var(--ink)',
   },
-  // Peer of Files, Components and Properties, so it is set like them.
-  logicDockTitle: {
-    fontFamily: 'var(--display)',
-    fontSize: 14,
-    color: 'var(--paper)',
-    letterSpacing: '-0.01em',
-    fontWeight: 600,
-  },
   emptyFileState: {
     height: '100%',
     padding: 20,
@@ -194,16 +200,39 @@ const styles: Record<string, React.CSSProperties> = {
 /** The panels a phone opens as sheets, in the order of the bar they are opened from. */
 type SheetName = 'components' | 'properties' | 'hierarchy' | 'files' | 'logic';
 
-/** The least the canvas keeps beside the app running next to it: a phone's width. */
-const CANVAS_BESIDE_PREVIEW = 360;
-/** The narrowest the pane of the running app is drawn (builder.css, .bl-split). */
-const PREVIEW_PANE_MIN = 300;
+/** An app with more in its pages than this is told by its files and by running it, not by boxes on a canvas. */
+const CANVAS_TELLS_UP_TO = 100_000;
+
+/**
+ * Where an opened project starts. On a phone there is room for one thing, and an app is seen
+ * before its source is. A large game on the canvas is a page of empty boxes: its code opens.
+ */
+const firstView = ({ origin, project, files, view }: ProjectSnapshot): ViewMode => {
+  if (origin !== 'bundle' || files.kind !== 'bundle') return view;
+  const web = project.projectFormat === 'web';
+  const large = !web && [...files.uiFiles.values()].reduce((size, file) => size + (file.originalSource?.length ?? 0), 0) > CANVAS_TELLS_UP_TO;
+  if (!web && !large) return view;
+  return window.innerWidth < SHEETS_BELOW ? 'preview' : web ? view : 'code';
+};
+
 /**
  * The logic dock starts open where the window is tall enough to leave the
  * canvas the better part of it: at 900 pixels tall it took 250 of the 720
  * the canvas had, in an editor a person opens to lay a page out.
  */
 const LOGIC_OPEN_FROM = 960;
+
+/** How long Close project can be taken back. */
+const UNDO_CLOSE_MS = 10_000;
+
+const noProject = (): void => undefined;
+
+/** A save stores the project in this browser too, whatever was said of the copy before. */
+function noteKept(outcome: Extract<SaveOutcome, { kind: 'saved' }>): void {
+  if (outcome.sessionStored && !outcome.projectChanged && !outcome.stale) {
+    useDeviceCopyStore.setState({ copy: outcome.sessionAssets === 'left-out' ? 'partly' : 'saved' });
+  }
+}
 
 const INERT = { inert: '' } as unknown as React.HTMLAttributes<HTMLElement>;
 
@@ -248,9 +277,31 @@ function App() {
   useUnsavedChanges();
   const hostSaveLabel = useHostedSaveLabel();
   const [view, setView] = useState<ViewMode>('design');
-  // Unsaved work is kept as it is made, for the next open to offer back. A
+  // What the work area shows: the open project; the choices, when nothing has
+  // been opened or made yet; or that a project is on its way. The project the
+  // stores hold is a blank one until then, and used to be shown as if it were
+  // somebody's. An edit makes it theirs, however it was made.
+  const [place, setPlace] = useState<'project' | 'choices' | 'opening'>(() => isHostedEditor() ? 'project' : opensAtStart() ? 'opening' : 'choices');
+  const edited = useProjectStore((state) => state.isDirty);
+  const shown = edited ? 'project' : place;
+  const projectShown = shown === 'project';
+  // Work of the last visit that is still kept, and is not what is open: a link was followed over it, or it was put aside for another project.
+  const earlier = useMemo(() => {
+    if (shown !== 'choices') return null;
+    const stored = storedSession();
+    return stored ? { name: stored.name, back: (): string | null => stored.raw } : workPutAside();
+  }, [shown]);
+  // And it stays theirs once it is saved.
+  useEffect(() => {
+    if (edited) setPlace('project');
+  }, [edited]);
+  // The choice pressed is gone once its project is here: the focus goes on to the work area, not to the page's top.
+  useEffect(() => {
+    if (projectShown && document.activeElement === document.body) document.getElementById('builder-workspace')?.focus({ preventScroll: true });
+  }, [projectShown]);
+  // The project is kept in this browser as it is worked on, for the next visit to go on with. A
   // draft edited inside FormLogic is kept there, and has no copy here.
-  useRecoveryCopy(view, !isHostedEditor());
+  useRecoveryCopy(view, !isHostedEditor(), projectShown);
   // The canvas keeps the room a page needs, and the panels share what is over:
   // all three beside it in a wide window, one of them at a time in a narrow
   // one, and on a phone none, each a sheet opened over the canvas
@@ -285,10 +336,13 @@ function App() {
   const [dockLogic, setDockLogic] = useState(() => window.innerHeight >= LOGIC_OPEN_FROM);
   // The app running beside the canvas, in Design (components/preview/LivePreview.tsx).
   const [besidePreview, setBesidePreview] = useState(false);
+  // And beside a web project's code, where it is shown until it is put away.
+  const [webPreview, setWebPreview] = useState(livePreviewChoice);
+  const painted = useAfterFirstPaint();
   const [foldHierarchy, setFoldHierarchy] = useState(false);
   const [foldData, setFoldData] = useState(true);
   const [showExportDialog, setShowExportDialog] = useState(false);
-  const [exportInitialAction, setExportInitialAction] = useState<'publish' | 'run' | null>(null);
+  const [exportInitialAction, setExportInitialAction] = useState<'run' | null>(null);
   const [showPublishDialog, setShowPublishDialog] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showNewProjectDialog, setShowNewProjectDialog] = useState(false);
@@ -299,6 +353,11 @@ function App() {
   const [designer, setDesigner] = useState<EditorLaunch>();
 
   const fileHandleRef = useRef<BundleFileHandle | null>(null);
+  /** The file Save writes, or none: the toolbar says when it is behind. */
+  const keepHandle = useCallback((handle: BundleFileHandle | null) => {
+    fileHandleRef.current = handle;
+    useDeviceCopyStore.setState({ file: handle?.name ?? null });
+  }, []);
   /**
    * The remote open in flight, if any. Aborted by every action that replaces
    * the workspace, and on unmount; the generation check in openRemoteBundle
@@ -308,6 +367,23 @@ function App() {
   /** The part of the page that goes inert behind the export dialog. */
   const shellRef = useRef<HTMLDivElement | null>(null);
 
+  /** The project last closed, while it can be had back. */
+  const closed = useRef<{ notice: string | undefined; timer: ReturnType<typeof setTimeout> } | null>(null);
+  /** It cannot any more: another project has its place, or the time is up. */
+  const dropClosed = useCallback(() => {
+    if (!closed.current) return;
+    clearTimeout(closed.current.timer);
+    if (closed.current.notice) useNotificationStore.getState().removeNotification(closed.current.notice);
+    closed.current = null;
+  }, []);
+  useEffect(() => dropClosed, [dropClosed]);
+  /** A project is in the workspace, and is what the work area shows. */
+  const showProject = useCallback((next: ViewMode) => {
+    dropClosed();
+    setPlace('project');
+    setView(next);
+  }, [dropClosed]);
+
   const openShortcuts = useCallback(() => setShowShortcuts(true), []);
   const creatingFromGeneration = useRef(0);
   const handleCreateNewProject = useCallback((config: NewProjectConfig, starterFiles?: StarterFile[]) => {
@@ -315,14 +391,36 @@ function App() {
       throw new Error('The open project changed. Close this dialog and choose New again.');
     }
     startNewProject(config, starterFiles);
-    fileHandleRef.current = null;
+    keepHandle(null);
     forgetDesktopFile();
     remoteOpenRef.current?.abort();
     forgetReplacedSession();
-    setView(starterFiles ? 'preview' : 'design');
+    // An app that runs already is shown running: beside its code where there is room, alone where there is not.
+    showProject(starterFiles && !runsBesideCode(window.innerWidth) ? 'preview' : 'design');
     setShowNewProjectDialog(false);
     toast.success(`Created ${config.name}`);
-  }, []);
+  }, [showProject, keepHandle]);
+
+  /** One of the finished apps on the start screen, as a project of its own. */
+  const startApp = async (starter: StarterApp) => {
+    creatingFromGeneration.current = useProjectStore.getState().workspaceGeneration;
+    try {
+      const files = await createStarterApp(starter.id);
+      handleCreateNewProject({
+        name: starter.name, description: starter.description, theme: 'system', template: 'blank',
+        format: 'web', language: 'javascript', pythonPackages: [],
+      }, files);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+  /** A SoftN page with something on it, opened on the canvas. */
+  const startByDragging = () => {
+    creatingFromGeneration.current = useProjectStore.getState().workspaceGeneration;
+    handleCreateNewProject({ name: 'Untitled App', description: '', theme: 'system', template: 'dashboard', language: 'javascript', pythonPackages: [] });
+    // What is dragged is in Components, which a narrower window has at its rail.
+    if (!sheets) setPanelOpen('components', true);
+  };
 
   const createGame = (snapshot: ProjectSnapshot) => {
     if (useProjectStore.getState().workspaceGeneration !== creatingFromGeneration.current) {
@@ -330,13 +428,21 @@ function App() {
     }
     commitProjectSnapshot(snapshot);
     remoteOpenRef.current?.abort();
-    fileHandleRef.current = null;
+    keepHandle(null);
     forgetDesktopFile();
     forgetReplacedSession();
-    markUnsaved();
-    setView('design');
+    showProject('design');
     setShowNewProjectDialog(false);
     setGameOpen(true);
+  };
+  const startGame = async () => {
+    creatingFromGeneration.current = useProjectStore.getState().workspaceGeneration;
+    try {
+      const { newGameSnapshot } = await import('./utils/gameProject');
+      createGame(newGameSnapshot('Maple Shrine', 'grove', 'js'));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
   };
 
   const prepareGame = async () => {
@@ -352,32 +458,52 @@ function App() {
     });
   };
 
-  const handleClear = useCallback(async () => {
-    const { isDirty, workspaceGeneration } = useProjectStore.getState();
-    const lost = [
-      ...(isDirty ? ['unsaved changes'] : []),
-      ...(keepsEarlierWork() ? ['the earlier work kept in this browser for recovery'] : []),
-    ].join(' and ');
-    if (lost) {
-      if (!(await askConfirm(`Clear the workspace? ${lost[0].toUpperCase()}${lost.slice(1)} will be lost.`, {
-        title: 'Unsaved changes', confirmLabel: 'Discard and clear', danger: true,
-      }))) return;
+  const handleClose = useCallback(async () => {
+    const { name, isDirty, workspaceGeneration } = useProjectStore.getState();
+    if (isDirty) {
+      const { message, ...words } = replaceQuestion(name, 'close');
+      if (!(await askConfirm(message, { ...words, danger: true }))) return;
       // The answer is for the project it was asked about.
       if (useProjectStore.getState().workspaceGeneration !== workspaceGeneration) return;
     }
     remoteOpenRef.current?.abort();
-    fileHandleRef.current = null;
-    forgetDesktopFile();
-    clearBuilderWorkspace();
-    setView('design');
-    toast.info('Builder cleared');
-  }, []);
+    dropClosed();
+    const handle = fileHandleRef.current;
+    const reopen = closeOpenProject();
+    keepHandle(null);
+    // In one drawing with the stores' change: the empty project is not shown for a moment between.
+    flushSync(() => {
+      setSheet(null);
+      setPlace('choices');
+    });
+    const notices = useNotificationStore.getState();
+    notices.addNotification({
+      type: 'info', message: `Closed ${name}`, duration: UNDO_CLOSE_MS,
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          // Not over a project opened since: its opening took this notice away.
+          if (!closed.current) return;
+          keepHandle(handle);
+          reopen(() => flushSync(() => showProject(view)));
+        },
+      },
+    });
+    closed.current = {
+      notice: useNotificationStore.getState().notifications.at(-1)?.id,
+      timer: setTimeout(() => {
+        closed.current = null;
+        // On the desktop its file could still be written until now, for Undo to give back.
+        forgetDesktopFile();
+      }, UNDO_CLOSE_MS),
+    };
+  }, [view, dropClosed, showProject, keepHandle]);
 
   const handleNew = useCallback(async () => {
-    if (useProjectStore.getState().isDirty && !(await askConfirm('Create a new project? Unsaved changes will be lost.', {
-      title: 'Unsaved changes', confirmLabel: 'Discard and create new', danger: true,
-    }))) {
-      return;
+    const { name, isDirty } = useProjectStore.getState();
+    if (isDirty) {
+      const { message, ...words } = replaceQuestion(name, 'replace');
+      if (!(await askConfirm(message, { ...words, danger: true }))) return;
     }
     creatingFromGeneration.current = useProjectStore.getState().workspaceGeneration;
     setShowNewProjectDialog(true);
@@ -392,28 +518,27 @@ function App() {
    */
   const applySnapshot = useCallback((snapshot: ProjectSnapshot) => {
     remoteOpenRef.current?.abort();
-    fileHandleRef.current = null;
+    keepHandle(null);
     commitProjectSnapshot(snapshot);
-    setView(snapshot.view);
+    showProject(firstView(snapshot));
 
     sayOpenedWithWarnings(snapshot.warnings);
-    toast.success(snapshot.origin === 'session' ? 'Restored previous local session' : `Opened: ${snapshot.label}`);
+    toast.success(snapshot.origin === 'session' ? `Here is ${snapshot.project.name}, as you left it` : `Opened ${snapshot.project.name}`);
     debug(`[App] Opened: ${snapshot.label}`);
-  }, []);
+  }, [showProject, keepHandle]);
 
-  const handleOpen = useCallback(async () => {
+  const openWith = useCallback(async (choose: () => Promise<LoadedBundle | null>) => {
     try {
       // The picker first, then the question: a cancelled picker asks nothing.
-      const bundle = await openBundleFile();
+      const bundle = await choose();
       if (!bundle) return;
       // Decoded and checked before the question, so a bundle that cannot be
       // opened never costs the current project a confirmation.
       const snapshot = prepareProjectSnapshot(bundle);
       if (useProjectStore.getState().isDirty) {
-        const generation = useProjectStore.getState().workspaceGeneration;
-        if (!(await askConfirm('Open a new project? Unsaved changes will be lost.', {
-          title: 'Unsaved changes', confirmLabel: 'Discard and open', danger: true,
-        }))) return;
+        const { name, workspaceGeneration: generation } = useProjectStore.getState();
+        const { message, ...words } = replaceQuestion(name, 'replace');
+        if (!(await askConfirm(message, { ...words, danger: true }))) return;
         // The answer is for the project it was asked about.
         if (useProjectStore.getState().workspaceGeneration !== generation) return;
       }
@@ -421,7 +546,7 @@ function App() {
       // and the one before it cannot be written, before its code can run.
       if (bundle.sourceHandle) await takeOpenedDesktopFile(bundle.sourceHandle);
       applySnapshot(snapshot);
-      fileHandleRef.current = bundle.sourceHandle ?? null;
+      keepHandle(bundle.sourceHandle ?? null);
       if (!isHostedEditor() && !isDesktop() && snapshot.project.projectFormat === 'web' && snapshot.files.kind === 'bundle') {
         if (hasGameFiles(snapshot.files.logicFiles.values())) setGameOpen(true);
       }
@@ -434,7 +559,9 @@ function App() {
       console.error('[App] Failed to open file:', e);
       toast.error(`Failed to open file: ${e instanceof Error ? e.message : 'Unknown error'}`);
     }
-  }, [applySnapshot]);
+  }, [applySnapshot, keepHandle]);
+  const handleOpen = useCallback(() => openWith(openBundleFile), [openWith]);
+  const handleDrop = useCallback((file: File) => openWith(async () => loadBundle(await readBundleFile(file))), [openWith]);
 
   /**
    * What the page does first: a `?open=` link, or the offer to restore the
@@ -455,6 +582,30 @@ function App() {
     },
     export: buildProjectBundle,
   }, { projectZip: true }), []);
+  /** Go on with the session kept in this browser. False, with what the person is told, when it cannot be. */
+  const restoreSession = (raw: string): boolean => {
+    const assetsRaw = readLocalStorage(SESSION_ASSETS_KEY);
+    let snapshot: ProjectSnapshot;
+    try {
+      // (inside the catch too: a session this Builder cannot read must not stop it starting)
+      snapshot = prepareSessionSnapshot(joinStoredSession(raw, assetsRaw).raw);
+    } catch (e) {
+      // Kept, with the reason, not deleted: it may be the only copy.
+      console.error('[App] The saved session could not be restored:', e);
+      toast.error(`The saved session could not be restored. ${setAsideUnrestored(raw, e, assetsRaw)}`);
+      return false;
+    }
+    try {
+      applySnapshotRef.current(snapshot);
+      restoredFromStore(raw);
+      if (recoveryOf(raw)) markUnsaved();
+      return true;
+    } catch (e) {
+      console.error('[App] Failed to restore session:', e);
+      toast.error(`Could not restore the session: ${e instanceof Error ? e.message : String(e)}. ${setAsideUnrestored(raw, e, assetsRaw)}`);
+      return false;
+    }
+  };
   // The project the page starts with is in no file and has nothing to lose:
   // an edit undone in it leaves it as clean as it was. Opening or restoring
   // a project holds it against what that project was kept as instead.
@@ -463,14 +614,20 @@ function App() {
     if (project.revision === 0 && !project.isDirty && project.isAsKept === null) keepSavedPoint();
   }, []);
   useProjectStartup(function start(action): void | (() => void) {
-    if (action.kind === 'nothing') return;
+    if (action.kind === 'nothing') {
+      setPlace('choices');
+      return;
+    }
     if (action.kind === 'from-studio') {
       // A project Studio handed over, a reload of the tab that was on one, or a stored session one
       // left (utils/studioVisit.ts). While that is found out, whatever session the store holds is
       // not to be written over: said as it is for a session that is being offered back.
       if (readLocalStorage(SESSION_STORAGE_KEY) !== null) noteRestoreOffered();
       void startFromStudio(action, { apply: (snapshot) => applySnapshotRef.current(snapshot) }).then((arrival) => {
-        if (arrival.kind === 'designer') setDesigner({ project: arrival.project, retained: arrival.retained });
+        if (arrival.kind === 'designer') {
+          setDesigner({ project: arrival.project, retained: arrival.retained });
+          setPlace('choices');
+        }
         if (arrival.kind !== 'none' && arrival.kind !== 'failed') return;
         // Nothing of Studio's to open after all (the line over the toolbar says why, when there
         // is a why): the start any other page makes, with its own word about the stored session.
@@ -484,33 +641,13 @@ function App() {
       // it is set aside before the empty project's first change is written over it.
       noteRestoreOffered();
       toast.error(action.message);
+      setPlace('choices');
       return;
     }
 
     if (action.kind === 'restore-prompt') {
-      // Automatically load the saved local session without prompting on every visit.
-      // Use "Clear" in the toolbar to wipe the workspace and remove the saved session.
-      const assetsRaw = readLocalStorage(SESSION_ASSETS_KEY);
-      let joined: ReturnType<typeof joinStoredSession>;
-      let snapshot: ProjectSnapshot;
-      try {
-        // (inside the catch too: a session this Builder cannot read must not stop it starting)
-        joined = joinStoredSession(action.raw, assetsRaw);
-        snapshot = prepareSessionSnapshot(joined.raw);
-      } catch (e) {
-        // Kept, with the reason, not deleted: it may be the only copy.
-        console.error('[App] The saved session could not be restored:', e);
-        toast.error(`The saved session could not be restored. ${setAsideUnrestored(action.raw, e, assetsRaw)}`);
-        return;
-      }
-      try {
-        applySnapshotRef.current(snapshot);
-        restoredFromStore(action.raw);
-        if (recoveryOf(action.raw)) markUnsaved();
-      } catch (e) {
-        console.error('[App] Failed to restore session:', e);
-        toast.error(`Could not restore the session: ${e instanceof Error ? e.message : String(e)}. ${setAsideUnrestored(action.raw, e, assetsRaw)}`);
-      }
+      // The last session is gone on with, with nothing asked. Close project ends it.
+      if (!restoreSession(action.raw)) setPlace('choices');
       return;
     }
 
@@ -520,15 +657,20 @@ function App() {
     // Said before the link is loaded: one that fails or is declined leaves an empty project, whose
     // first change, like one made while it loads, must not write over the session it found.
     noteOpenedFromLink();
-    void openRemoteBundle(url, controller.signal).then((outcome) => {
+    void openRemoteBundle(url, controller.signal, { remixOf: action.remixOf }).then((outcome) => {
       if (remoteOpenRef.current === controller) remoteOpenRef.current = null;
       if (outcome.kind === 'opened') {
-        fileHandleRef.current = null;
+        keepHandle(null);
         // A starter linked from the site opens on its running preview (`&view=preview`).
-        setView(action.view ?? outcome.snapshot.view);
+        showProject(action.view ?? firstView(outcome.snapshot));
         sayOpenedWithWarnings(outcome.snapshot.warnings);
-        toast.success(`Opened: ${outcome.snapshot.label}`);
-      } else if (outcome.kind === 'failed') {
+        toast.success(`Opened ${outcome.snapshot.project.name}`);
+        return;
+      }
+      // superseded: quiet — the workspace moved on; declined: the person said no.
+      if (outcome.kind === 'superseded') return;
+      setPlace((now) => now === 'opening' ? 'choices' : now);
+      if (outcome.kind === 'failed') {
         const e = outcome.error;
         if (e instanceof OpenDesigner && !controller.signal.aborted && !isHostedEditor()) {
           setDesigner({ project: e.project, retained: e.retained });
@@ -536,7 +678,6 @@ function App() {
         }
         toast.error(`Could not open ${'handoffId' in url ? 'the game' : url.pathname}: ${e instanceof Error ? e.message : String(e)}`);
       }
-      // superseded: quiet — the workspace moved on; declined: the person said no.
     });
     return () => controller.abort();
   });
@@ -565,17 +706,18 @@ function App() {
     }
     // The handle is this project's; a project opened meanwhile must not
     // inherit it and overwrite the file with its own next save.
-    if (!outcome.projectChanged) fileHandleRef.current = outcome.handle;
-    const where = outcome.handle ? `Saved: ${outcome.handle.name}` : 'Bundle downloaded';
+    if (!outcome.projectChanged) keepHandle(outcome.handle);
+    noteKept(outcome);
+    const where = outcome.handle ? `Saved in ${outcome.handle.name}` : 'The .softn file is downloaded';
     if (outcome.projectChanged) {
-      toast.warning(`${where} — the project that was open when the save began, not this one.`);
+      toast.warning(`${where}: the project that was open before this one.`);
     } else if (outcome.stale) {
-      toast.warning(`${where} — an earlier revision. Edits made during the save are not in it; save again.`);
+      toast.warning(`${where}, without the changes you made meanwhile. Save again to have them in it.`);
     } else {
       toast.success(where);
     }
     if (outcome.sessionAssets === 'left-out' && !outcome.projectChanged) {
-      toast.info('The local recovery copy was kept without the project’s pictures and other assets (this browser’s storage is full); the file itself was saved.');
+      toast.info('The file has all of it. The copy on this device is without its pictures and other files: this browser’s storage is full.');
     }
     for (const note of sessionNotes(outcome)) toast.info(note);
     // A newer copy of the work is already kept, or another project's unsaved work was left where it is: nothing
@@ -583,10 +725,10 @@ function App() {
     if (!outcome.sessionStored && !outcome.projectChanged && !outcome.sessionSuperseded && !outcome.sessionHeld) {
       // The file is written; only the local recovery copy is missing.
       console.warn('[App] Could not store session for restore:', outcome.sessionError);
-      toast.info('The local recovery copy could not be stored (storage full or blocked); the file itself was saved.');
+      toast.info('The file has all of it. There is no copy on this device: this browser’s storage is full or blocked.');
     }
     debug('[App] Bundle saved to file');
-  }, [view]);
+  }, [view, keepHandle]);
 
   // Export, by the rule a save goes by. Whether it is the project's save or
   // a copy of it depends on where the project is kept, which is known here:
@@ -596,9 +738,10 @@ function App() {
     // An export that was the project's save, written by the desktop to a
     // place of its own, is where the next Save goes. As for a save: not for
     // a project opened while it was being written.
-    if (outcome.kind === 'saved' && !outcome.copy && !outcome.projectChanged) fileHandleRef.current = outcome.handle;
+    if (outcome.kind === 'saved' && !outcome.copy && !outcome.projectChanged) keepHandle(outcome.handle);
+    if (outcome.kind === 'saved') noteKept(outcome);
     return outcome;
-  }, [view]);
+  }, [view, keepHandle]);
 
   const { run: handleSave, isPending: isSaving } = useExclusiveAction(saveCurrentProject);
   const changeView = useCallback((next: ViewMode) => {
@@ -609,7 +752,7 @@ function App() {
   const confirmOpen = useConfirmStore((state) => state.queue.length > 0);
   const modalOpen = gameOpen || !!designer || showExportDialog || showPublishDialog || showNewProjectDialog || showShortcuts || confirmOpen;
 
-  const handleExport = useCallback(() => {
+  const handleDownload = useCallback(() => {
     setShowExportDialog(true);
   }, []);
 
@@ -634,10 +777,10 @@ function App() {
   const projectFormat = useProjectStore((state) => state.projectFormat);
   const webProject = projectFormat === 'web';
   const filesOpen = webProject ? webFilesOpen : panelOpen.files;
-  const showFiles = (open: boolean) => {
+  const showFiles = useCallback((open: boolean) => {
     if (webProject) setWebFilesOpen(open);
     else setPanelOpen('files', open);
-  };
+  }, [webProject, setPanelOpen]);
   useEffect(() => {
     if (projectFormat !== 'web') {
       void ensureUiRuntimeRegistered().catch(() => toast.error('Classic components are unavailable. Reconnect and reopen the app to load them.'));
@@ -653,9 +796,13 @@ function App() {
 
   useWorkspaceShortcuts({
     // The editor is offered at every width now; nothing is held back as "narrow".
-    blocked: behindSomething, narrow: false, save: handleSave, open: handleOpen,
-    create: handleNew, export: handleExport, shortcuts: () => setShowShortcuts(true),
-    changeView, canvas: pageInHand(view, activeFileType, pageHeld),
+    blocked: behindSomething, narrow: false, open: handleOpen, create: handleNew,
+    shortcuts: () => setShowShortcuts(true),
+    // Saving and the views are the open project's, and on the start screen there is none.
+    save: projectShown ? handleSave : noProject,
+    download: projectShown ? handleDownload : noProject,
+    changeView: projectShown ? changeView : noProject,
+    canvas: projectShown && pageInHand(view, activeFileType, pageHeld),
   });
   const isLogicFileActive = activeFileType === 'logic';
   const activeExtraPath = useProjectStore((state) => state.activeExtraPath);
@@ -686,26 +833,31 @@ function App() {
   // column, and is drawn only where the canvas keeps a phone's width beside
   // it. Asked for where it does not fit, the panels that are in its way are
   // put away, Files first; a panel opened again later takes the room back.
-  const webEditorWidth = windowWidth - (webFilesOpen ? PANEL_WIDTHS.files : PANEL_WIDTHS.rail) - 24;
+  // The code of a page has the same place as a web project's: Files, the text, the app beside it.
+  const inCode = webProject || view === 'code';
+  const editorWidth = windowWidth - (filesOpen ? PANEL_WIDTHS.files : PANEL_WIDTHS.rail) - 24;
   const columnWidth = sheets
     ? 0
-    : webProject
-      ? webEditorWidth
+    : inCode
+      ? editorWidth
       : canvasWidthWith(windowWidth, panelOpen);
   const previewFits = columnWidth >= CANVAS_BESIDE_PREVIEW + PREVIEW_PANE_MIN;
-  const canPreviewBeside = projectFormat === 'web' ? (hasActiveFile && !isAssetFileActive) : pageOpen;
-  const previewBeside = besidePreview && previewFits && canPreviewBeside && !sheets;
+  const canPreviewBeside = inCode ? (hasActiveFile && !isAssetFileActive) : pageOpen;
+  const previewWanted = inCode ? livePreviewWanted(webPreview, windowWidth) : besidePreview;
+  const previewBeside = previewWanted && previewFits && canPreviewBeside && !sheets;
   const togglePreviewBeside = useCallback(() => {
+    if (!previewBeside) flushCanvasToActiveFile();
+    if (inCode) {
+      setWebPreview(!previewBeside);
+      keepLivePreviewChoice(!previewBeside);
+      if (!previewBeside && !previewFits) showFiles(false);
+      return;
+    }
     if (previewBeside) {
       setBesidePreview(false);
       return;
     }
-    flushCanvasToActiveFile();
     setBesidePreview(true);
-    if (webProject) {
-      if (!previewFits) setWebFilesOpen(false);
-      return;
-    }
     const open = { ...panelOpen };
     for (const panel of ['files', 'components', 'properties'] as const) {
       if (canvasWidthWith(window.innerWidth, open) >= CANVAS_BESIDE_PREVIEW + PREVIEW_PANE_MIN) break;
@@ -713,7 +865,7 @@ function App() {
       open[panel] = false;
       setPanelOpen(panel, false);
     }
-  }, [previewBeside, webProject, previewFits, panelOpen, setPanelOpen]);
+  }, [previewBeside, inCode, previewFits, panelOpen, setPanelOpen, showFiles]);
 
   /** A panel beside the canvas, or the rail it is put away to. */
   const sidePanel = (panel: PanelId, name: string, width: number, body: React.ReactNode, mark = false) =>
@@ -731,11 +883,44 @@ function App() {
 
   const logicHeader = (onHide: () => void) => (
     <div style={styles.logicDockHeader}>
-      <span style={styles.logicDockTitle}>Logic</span>
-      <button className="bl-mini" onClick={onHide} aria-label="Hide logic panel">
+      <span className="wb-panel-title">Logic</span>
+      <button className="wb-tool" onClick={onHide} aria-label="Hide logic panel">
         Hide
       </button>
     </div>
+  );
+
+  const besidePane = previewBeside && (
+    <div data-panel="Preview">
+      {painted ? <LivePreview beside active={!gameOpen} /> : <p className="bl-wait" role="status">Starting the preview…</p>}
+    </div>
+  );
+
+  /** What is done to the whole canvas or code, at the end of its row of tabs. */
+  const previewToggle = canPreviewBeside && !sheets && (
+    <div className="bl-tabrow-tools">
+      <button
+        type="button"
+        className="wb-tool"
+        aria-pressed={previewBeside}
+        onClick={togglePreviewBeside}
+        data-action="preview-beside"
+        title={previewBeside ? 'Hide the running app' : 'Show the running app beside your work'}
+      >
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
+          <rect x="1.75" y="3" width="12.5" height="10" rx="1.4" /><path d="M8.5 3v10" />
+        </svg>
+        Live preview
+      </button>
+    </div>
+  );
+
+  const filesPanel = filesOpen ? (
+    <div data-panel="Files" style={{ display: 'contents' }}>
+      <FileNavigator onToggleDock={() => showFiles(false)} />
+    </div>
+  ) : (
+    sidePanel('files', 'Files', PANEL_WIDTHS.files, null)
   );
 
   const middle = (
@@ -744,32 +929,13 @@ function App() {
         <FileTabs />
         {webProject && sheets && (
           <div className="bl-tabrow-tools">
-            <button ref={webFilesButton} type="button" className="bl-workspace-tool" onClick={() => setSheet('files')} data-sheet-button="files" aria-haspopup="dialog">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-                <path d="M2 4a1 1 0 0 1 1-1h3l2 2h5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />
-              </svg>
+            <button ref={webFilesButton} type="button" className="wb-tool" onClick={() => setSheet('files')} data-sheet-button="files" aria-haspopup="dialog">
+              <Glyph name="folder" />
               Files
             </button>
           </div>
         )}
-        {/* What is done to the whole canvas, at the end of its row of tabs. */}
-        {canPreviewBeside && !sheets && (
-          <div className="bl-tabrow-tools">
-            <button
-              type="button"
-              className="bl-workspace-tool"
-              aria-pressed={previewBeside}
-              onClick={togglePreviewBeside}
-              data-action="preview-beside"
-              title={previewBeside ? 'Hide split preview' : 'Show the running app beside your work'}
-            >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
-                <rect x="1.75" y="3" width="12.5" height="10" rx="1.4" /><path d="M8.5 3v10" />
-              </svg>
-              Live preview
-            </button>
-          </div>
-        )}
+        {previewToggle}
       </div>
       {!hasActiveFile ? (
         <div data-panel="Canvas" style={styles.centerTop}>
@@ -786,11 +952,7 @@ function App() {
             <div data-panel="Canvas">
               <ExtraFileEditor path={activeExtraPath} />
             </div>
-            {previewBeside && (
-              <div data-panel="Preview">
-                <LivePreview beside active={!gameOpen} />
-              </div>
-            )}
+            {besidePane}
           </div>
         ) : (
           <div data-panel="Canvas" style={styles.centerTop}>
@@ -807,11 +969,7 @@ function App() {
             <div data-panel="Canvas">
               <LogicEditor />
             </div>
-            {previewBeside && (
-              <div data-panel="Preview">
-                <LivePreview beside active={!gameOpen} />
-              </div>
-            )}
+            {besidePane}
           </div>
         ) : (
           <div data-panel="Canvas" style={styles.centerTop}>
@@ -829,11 +987,7 @@ function App() {
               </Suspense>
             )}
           </div>
-          {previewBeside && (
-            <div data-panel="Preview">
-              <LivePreview beside active={!gameOpen} />
-            </div>
-          )}
+          {besidePane}
         </div>
       )}
       {projectFormat !== 'web' && pageOpen && !sheets && dockLogic && (
@@ -869,13 +1023,7 @@ function App() {
           <div style={styles.designShell}>
             <div style={styles.main}>
               {/* Each part of the workspace is a panel F6 goes to (utils/panelFocus.ts). */}
-              {filesOpen ? (
-                <div data-panel="Files" style={{ display: 'contents' }}>
-                  <FileNavigator onToggleDock={() => showFiles(false)} />
-                </div>
-              ) : (
-                sidePanel('files', 'Files', PANEL_WIDTHS.files, null)
-              )}
+              {filesPanel}
 
               {projectFormat !== 'web' && sidePanel('components', 'Components', PANEL_WIDTHS.components, <Suspense fallback={null}><ComponentPalette onToggleDock={() => setPanelOpen('components', false)} /></Suspense>)}
 
@@ -912,14 +1060,29 @@ function App() {
       case 'code':
         return (
           <div style={sheets ? styles.mainSheets : styles.main}>
-            <div data-panel="Code" style={{ flex: 1, minWidth: 0 }}>
-              {activeExtraPath !== null ? (
-                <ExtraFileEditor path={activeExtraPath} />
-              ) : isLogicFileActive ? (
-                <LogicEditor />
-              ) : (
-                <SourceView />
-              )}
+            {!sheets && filesPanel}
+            <div style={sheets ? styles.codeWithTabs : styles.centerWithTabs}>
+              <div className="bl-tabrow">
+                <FileTabs />
+                {previewToggle}
+              </div>
+              <div className="bl-split">
+                <div data-panel="Code">
+                  {!hasActiveFile ? (
+                    <div style={styles.emptyFileState}>
+                      <div style={styles.emptyFileTitle}>No file is open</div>
+                      <div style={styles.emptyFileHint}>{sheets ? 'Go to Design and choose a file in Files.' : 'Choose a file in Files to start editing.'}</div>
+                    </div>
+                  ) : activeExtraPath !== null ? (
+                    <ExtraFileEditor path={activeExtraPath} />
+                  ) : isLogicFileActive ? (
+                    <LogicEditor />
+                  ) : (
+                    <SourceView />
+                  )}
+                </div>
+                {besidePane}
+              </div>
             </div>
           </div>
         );
@@ -986,7 +1149,8 @@ function App() {
           } : undefined} />}
           {/* A project opened from Studio says so, with the way back (drawn for no other project). */}
           <StudioOrigin view={view} />
-          <Toolbar
+          {/* Not over the start screen, whose choices are the ways to a project. */}
+          {projectShown && <Toolbar
             view={view}
             onViewChange={changeView}
             onSave={handleSave}
@@ -994,19 +1158,43 @@ function App() {
             onGame={gameEnabled && hasGame ? () => setGameOpen(true) : undefined}
             onNew={handleNew}
             onOpen={handleOpen}
-            onClear={!isHostedEditor() ? handleClear : undefined}
+            onClose={!isHostedEditor() ? handleClose : undefined}
             onShortcuts={openShortcuts}
-            onExport={handleExport}
+            onDownload={handleDownload}
             onRun={() => {
               setExportInitialAction('run');
               setShowExportDialog(true);
             }}
             onPublish={!isHostedEditor() ? () => setShowPublishDialog(true) : undefined}
             activeFileType={activeFileType}
-          />
+          />}
 
           <main id="builder-workspace" style={styles.shell} tabIndex={-1} aria-label="Builder work area">
-            {renderMainContent()}
+            {shown === 'choices' ? (
+              <StartScreen
+                onApp={startApp}
+                onDrag={startByDragging}
+                onGame={gameEnabled ? startGame : undefined}
+                onOpen={handleOpen}
+                // The desktop shell opens a file by its own dialog, which is what lets Save write it.
+                onDropFile={isDesktop() ? undefined : handleDrop}
+                onBlank={() => {
+                  forgetDesktopFile();
+                  showProject('design');
+                }}
+                onMore={handleNew}
+                earlier={earlier && {
+                  name: earlier.name,
+                  onContinue: () => {
+                    const raw = earlier.back();
+                    if (raw === null) toast.error(`${earlier.name} could not be opened from here. It is under Recovery in the Download window.`);
+                    else restoreSession(raw);
+                  },
+                }}
+              />
+            ) : shown === 'opening' ? (
+              <p className="bl-wait" role="status">Opening your project…</p>
+            ) : renderMainContent()}
           </main>
         </div>
 
@@ -1022,11 +1210,11 @@ function App() {
 
       {/* Outside the part that goes inert: a message is shown here, and is
           still to be read while a dialog is open (components/StatusBar.tsx). */}
-      <StatusBar onShortcuts={openShortcuts} modalOpen={modalOpen} />
+      <StatusBar onShortcuts={openShortcuts} modalOpen={modalOpen} project={projectShown} canvas={view === 'design'} />
 
       {/* The panels of a phone's editor: the bar stays under an open sheet,
           so the next panel is one press away. */}
-      {sheets && view === 'design' && !webProject && (
+      {sheets && projectShown && view === 'design' && !webProject && (
         <nav className="bl-dock" aria-label="Panels" {...(modalOpen ? INERT : {})}>
           {DOCK.map(({ name, label, icon }) => (
             <button
@@ -1055,20 +1243,10 @@ function App() {
         exportProject={exportCurrentProject}
         initialAction={exportInitialAction}
         onInitialActionHandled={() => setExportInitialAction(null)}
-        onDirectPublish={!isHostedEditor() ? () => {
-          setShowExportDialog(false);
-          setExportInitialAction(null);
-          setShowPublishDialog(true);
-        } : undefined}
       />
       <BuilderPublishDialog
         isOpen={showPublishDialog}
         onClose={() => setShowPublishDialog(false)}
-        onFallbackHandoff={() => {
-          setShowPublishDialog(false);
-          setExportInitialAction('publish');
-          setShowExportDialog(true);
-        }}
       />
       <ShortcutsDialog isOpen={showShortcuts} onClose={() => setShowShortcuts(false)} />
       {designer && <AuthoringWorkspace {...designer} app="builder" close={() => setDesigner(undefined)} />}

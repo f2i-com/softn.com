@@ -246,7 +246,7 @@ function FieldInput({ field, value, onChange, entities, seedData, recordIdentity
           <option value="">
             {choices.some((c) => c)
               ? `Select ${refEntity?.name || 'ref'}...`
-              : `${refEntity?.name || 'That collection'} has no rows yet`}
+              : `${refEntity?.name || 'That list'} has no rows yet`}
           </option>
           {/* A value that names no row (a record since deleted) is still shown, so it is not silently blanked. */}
           {current && !choices.some((c) => c?.id === current) && (
@@ -380,7 +380,7 @@ export function DataEntryPanel() {
         </div>
       </div>
 
-      <div style={styles.tabs} role="group" aria-label="Collection">
+      <div style={styles.tabs} role="group" aria-label="List">
         {entities.map((entity) => (
           <button
             key={entity.id}
@@ -454,7 +454,7 @@ export function DataEntryPanel() {
           <div style={styles.emptyState}>No matching records. <button type="button" className="bl-btn bl-btn-sm" onClick={() => setSearch('')}>Clear search</button></div>
         ) : (
           <div style={styles.emptyState}>
-            No records yet. Add the rows this collection should start with.
+            No records yet. Add the ones this list should start with.
           </div>
         )}
 
@@ -468,7 +468,7 @@ export function DataEntryPanel() {
               type="button"
               className="bl-btn bl-btn-sm bl-btn-ghost"
               onClick={() => handleReidentify(activeEntity)}
-              title="Give every record of this collection a new id and new timestamps, as if imported into a new app, and update the references that point at them"
+              title="Give every record of this list a new id and new timestamps, as if imported into a new app, and update the references that point at them"
               data-action="reidentify"
             >
               Re-identify records…

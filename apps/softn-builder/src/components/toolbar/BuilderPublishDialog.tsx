@@ -7,13 +7,11 @@ import { buildProjectBundle, bundleFileName } from '../../utils/buildProjectBund
 export function BuilderPublishDialog({
   isOpen,
   onClose,
-  onFallbackHandoff,
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onFallbackHandoff?: () => void;
 }): React.ReactElement | null {
-  const { name, description, projectId } = useProjectStore();
+  const { name, description, projectId, remixOf, setRemixOf } = useProjectStore();
 
   const buildBuilderBundle = useCallback(async (): Promise<EditorBundleBuild> => {
     const bytes = await buildProjectBundle();
@@ -31,12 +29,13 @@ export function BuilderPublishDialog({
       projectName={name || 'My App'}
       projectDescription={description || ''}
       buildBundle={buildBuilderBundle}
-      onOpenFullPublishPage={onFallbackHandoff}
+      remixOf={remixOf}
+      onRemoveRemix={() => setRemixOf(null)}
       onPublished={(app, isUpdate) => {
         toast.success(
           isUpdate
             ? `Published ${app.name} v${app.version} to SoftN.`
-            : `Published ${app.name} to SoftN!`,
+            : `Published ${app.name} to SoftN.`,
         );
       }}
     />

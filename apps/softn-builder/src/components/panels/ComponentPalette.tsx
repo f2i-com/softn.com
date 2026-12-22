@@ -17,6 +17,7 @@ import { addDropped } from '../../utils/pageDrop';
 import { importableFor, pageDragType, type Importable } from '../../utils/pageImports';
 import { useFilesStore } from '../../stores/filesStore';
 import type { ComponentMeta } from '../../types/builder';
+import { HideButton } from '@softn/editor-shared/Workbench';
 
 const styles: Record<string, React.CSSProperties> = {
   // As wide as what holds it: a column beside the canvas, or a sheet over it (App.tsx).
@@ -29,29 +30,10 @@ const styles: Record<string, React.CSSProperties> = {
     flexDirection: 'column',
     overflow: 'hidden',
   },
-  header: {
-    padding: '12px 16px',
-    borderBottom: '1px solid var(--line-soft)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    fontFamily: 'var(--display)',
-    fontWeight: 700,
-    fontSize: 14,
-    letterSpacing: '-0.01em',
-    color: 'var(--paper)',
-    background: 'var(--ink-2)',
-    gap: 8,
-  },
   headerLeft: {
     display: 'flex',
     alignItems: 'center',
     gap: 8,
-  },
-  headerRight: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 6,
   },
   search: {
     padding: '8px 12px',
@@ -65,7 +47,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   searchHint: {
     marginTop: 6,
-    fontSize: 11.5,
+    fontSize: 12,
     lineHeight: 1.4,
     color: 'var(--dim)',
   },
@@ -432,7 +414,7 @@ function PageItem({ page }: { page: Importable }) {
       title={page.refused ?? `${page.file.path}, used on this page as <${page.name} />: drag onto the canvas, or double-click to add`}
     >
       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fileName}</span>
-      <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--dim)' }}>{page.name}</span>
+      <span style={{ fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--dim)' }}>{page.name}</span>
     </div>
   );
 }
@@ -575,18 +557,12 @@ export function ComponentPalette({ onToggleDock, onAdded }: ComponentPaletteProp
   return (
     <PaletteTap.Provider value={tapMode}>
     <div style={styles.container} className="bl-palette" data-palette-add={tap ? 'tap' : 'drag'}>
-      <div style={styles.header}>
+      <div className="wb-panel-head">
         <div style={styles.headerLeft}>
-          <span>Components</span>
+          <h2 className="wb-panel-title">Components</h2>
           <span className="bl-badge">{paletteComponents.length}</span>
         </div>
-        <div style={styles.headerRight}>
-          {onToggleDock && (
-            <button className="bl-mini" onClick={onToggleDock} title="Hide the components panel" aria-label="Hide components panel">
-              Hide
-            </button>
-          )}
-        </div>
+        {onToggleDock && <HideButton panel="components" onHide={onToggleDock} />}
       </div>
 
       <div style={styles.search}>

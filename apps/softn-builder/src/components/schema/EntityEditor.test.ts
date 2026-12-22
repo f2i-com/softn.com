@@ -27,7 +27,7 @@ beforeEach(() => {
   useSchemaStore.getState().loadSeedData(new Map([['tasks', [{ title: 'Sample task', lane: 'Today' }]]]));
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   function Harness() {
-    useWorkspaceShortcuts({ blocked: false, narrow: false, save, open: vi.fn(), create: vi.fn(), export: vi.fn(), shortcuts: vi.fn(), changeView: vi.fn() });
+    useWorkspaceShortcuts({ blocked: false, narrow: false, save, open: vi.fn(), create: vi.fn(), download: vi.fn(), shortcuts: vi.fn(), changeView: vi.fn() });
     return React.createElement(EntityEditor);
   }
   act(() => root.render(React.createElement(Harness)));
@@ -75,11 +75,11 @@ it('commits the focused rename before a keyboard save reads the data', () => {
 });
 
 it('rejects duplicate collection names and resets field option drafts when switching collections', () => {
-  const name = input('Collection name'); type(name, 'notes'); key(name, 'Enter');
+  const name = input('List name'); type(name, 'notes'); key(name, 'Enter');
   expect(name.value).toBe('tasks'); expect(host.querySelector('[role=alert]')?.textContent).toContain('already exists');
   expect(host.querySelector<HTMLInputElement>('input[placeholder="Options (comma-separated)"]')?.value).toBe('Today, Later');
   act(() => useSchemaStore.getState().selectEntity('notes'));
-  expect(input('Collection name').value).toBe('notes');
+  expect(input('List name').value).toBe('notes');
   expect(host.querySelector<HTMLInputElement>('input[placeholder="Options (comma-separated)"]')?.value).toBe('Draft, Published');
   expect(host.querySelector('[role=alert]')).toBeNull();
 });

@@ -33,6 +33,7 @@ import type { CanvasBlock, PropSchema } from '../../types/builder';
 import { PAGE_TYPE } from '../../types/builder';
 import { ExpressionField } from './ExpressionField';
 import { GrowingField } from './GrowingField';
+import { HideButton } from '@softn/editor-shared/Workbench';
 import { ProjectThemeField } from './ProjectThemeField';
 import { SelectionActions } from './SelectionActions';
 
@@ -1206,13 +1207,9 @@ export function PropertyPanel({ onToggleDock }: PropertyPanelProps) {
 
   return (
     <div className="bl-pp">
-      <div className="bl-pp-head">
-        <span className="bl-pp-title">Properties</span>
-        {onToggleDock && (
-          <button type="button" className="bl-mini" onClick={onToggleDock} title="Hide the properties panel" aria-label="Hide properties panel">
-            Hide
-          </button>
-        )}
+      <div className="wb-panel-head">
+        <h2 className="wb-panel-title">Properties</h2>
+        {onToggleDock && <HideButton panel="properties" to="right" onHide={onToggleDock} />}
       </div>
 
       {/* What is selected and what can be done to it, where it stays while

@@ -60,8 +60,8 @@ describe('names a bundle cannot hold', () => {
     expect(() => store().createFile('ui', 'notes\\x.ui', 'ui')).toThrow(/cannot have "\/" or "\\"/);
     expect(() => store().createFile('ui', 'version..ui', 'ui')).toThrow(/"version\.\.ui" has two dots in a row/);
     expect(() => store().createFile('logic', '..', 'logic')).toThrow(/two dots in a row/);
-    expect(() => store().createFolder('ui', '.')).toThrow(/cannot name a file in a bundle/);
-    expect(() => store().createFolder('', 'C:')).toThrow(/cannot name a file in a bundle/);
+    expect(() => store().createFolder('ui', '.')).toThrow(/cannot be the name of a file in an app/);
+    expect(() => store().createFolder('', 'C:')).toThrow(/cannot be the name of a file in an app/);
     expect(() => store().renameFile('main_ui', 'main..ui')).toThrow(/two dots in a row/);
     expect(() => store().renameFolder([...store().nodes.values()].find((n) => n.path === 'ui/pages')!.id, 'old..pages')).toThrow(/two dots in a row/);
     expect(() => store().moveFile('main_ui', 'ui/pages', 'a/b.ui')).toThrow(/cannot have "\/"/);

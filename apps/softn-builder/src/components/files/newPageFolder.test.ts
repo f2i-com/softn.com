@@ -30,7 +30,10 @@ let root: Root;
 const files = () => useFilesStore.getState();
 const paths = () => [...files().uiFiles.values()].map((file) => file.path).sort();
 const says = () => [...host.querySelectorAll('div')].map((node) => node.textContent ?? '').find((text) => /^in [\w/-]+\/$/.test(text));
-const press = (label: string) => act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
+const press = (title: string) => {
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Add to the project"]')!.click());
+  act(() => host.querySelector<HTMLButtonElement>(`[role="menuitem"][title="${title}"]`)!.click());
+};
 const kind = (which: 'page' | 'component') => act(() => host.querySelector<HTMLButtonElement>(`[data-new-file-kind="${which}"]`)!.click());
 
 function nameIt(name: string): void {

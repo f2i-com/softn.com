@@ -33,6 +33,7 @@ import { useInitialSchemaFit } from '../../hooks/useInitialSchemaFit';
 import { RelationshipDialog } from './RelationshipDialog';
 import { RelationshipList, relationshipCardinality, relationshipName } from './RelationshipList';
 import { allowSchemaDelete } from './deleteCollections';
+import { FIRST_TABLE } from '@softn/editor-shared/DataStart';
 import type { RelationshipDraft } from '../../types/builder';
 
 const styles: Record<string, React.CSSProperties> = {
@@ -82,11 +83,6 @@ const styles: Record<string, React.CSSProperties> = {
     lineHeight: 1.6,
     color: 'var(--dim)',
   },
-  emptyCode: {
-    fontFamily: 'var(--mono)',
-    fontSize: '0.92em',
-    color: 'var(--coral)',
-  },
   emptyBtn: {
     pointerEvents: 'auto' as const,
     marginTop: 4,
@@ -108,17 +104,9 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     flexWrap: 'wrap',
   },
-  toolbarTitle: {
-    fontFamily: 'var(--display)',
-    fontWeight: 700,
-    fontSize: 14,
-    letterSpacing: '-0.01em',
-    color: 'var(--paper)',
-    marginRight: 8,
-  },
   hint: {
     marginLeft: 'auto',
-    fontSize: 11.5,
+    fontSize: 12,
     color: 'var(--dim)',
   },
 };
@@ -162,7 +150,23 @@ export function nextEntityPosition(nodes: Node[], selectedId: string | null, cen
   return position;
 }
 
-export function SchemaDesigner() {
+export function SchemaDesigner({ modeSwitch, guide, nameFirst = false }: {
+  /** The switch between the kinds of data, at the start of the bar. */
+  modeSwitch?: React.ReactNode;
+  /** The way to the guide, at the end of it. */
+  guide?: React.ReactNode;
+  /** It opens on a list just made: its name is the first thing to change. */
+  nameFirst?: boolean;
+} = {}) {
+  const details = React.useRef<HTMLElement>(null);
+  const toName = React.useRef(nameFirst);
+  React.useEffect(() => {
+    if (!toName.current) return;
+    toName.current = false;
+    const name = details.current?.querySelector('input');
+    name?.focus();
+    name?.select();
+  }, []);
   const viewportInteracted = React.useRef(false);
   const flowInstance = React.useRef<ReactFlowInstance | null>(null);
   const flowContainer = React.useRef<HTMLDivElement>(null);
@@ -385,7 +389,7 @@ export function SchemaDesigner() {
     const measured = new Map((flowInstance.current?.getNodes() ?? []).map(node => [node.id, node]));
     const current = useSchemaStore.getState();
     const placementNodes: Node[] = current.entities.map(entity => ({ id: entity.id, position: entity.position, measured: measured.get(entity.id)?.measured, data: {} }));
-    const id = addEntity(nextEntityPosition(placementNodes, current.selectedEntityId, center));
+    const id = addEntity(nextEntityPosition(placementNodes, current.selectedEntityId, center), current.entities.length ? undefined : FIRST_TABLE);
     setAddedEntityFit({ id, interacted: { current: false } });
     setPanel('collection');
   }, [addEntity]);
@@ -393,16 +397,17 @@ export function SchemaDesigner() {
   return (
     <div style={styles.container} className="bl-schema">
       <div style={styles.toolbar}>
-        <span style={styles.toolbarTitle}>Collections</span>
+        {modeSwitch}
         <button type="button" className="bl-btn bl-btn-sm" onClick={handleAddEntity}>
-          + Add collection
+          + Add list
         </button>
         <button type="button" className="bl-btn bl-btn-sm" disabled={!entities.length} onClick={addRelationshipFromToolbar}>
           + Add relationship
         </button>
         <span style={styles.hint}>
-          To relate two collections, drag from a field’s right-hand dot to the other collection
+          {entities.length > 1 && 'To relate two lists, drag from a field’s right-hand dot to the other list'}
         </span>
+        {guide}
       </div>
 
       <div style={styles.main} className="bl-schema-main">
@@ -480,23 +485,21 @@ export function SchemaDesigner() {
                 <path d="M4.5 5.5v6c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-6" />
                 <path d="M4.5 11.5v6c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-6" />
               </svg>
-              <div style={styles.emptyTitle}>No collections yet</div>
+              <div style={styles.emptyTitle}>No lists yet</div>
               <p style={styles.emptyBody}>
-                A collection is a table your app reads and writes — customers, invoices, whatever
-                it keeps. Add one, give it fields, and it ships inside the bundle as an{' '}
-                <code style={styles.emptyCode}>.xdb</code> file.
+                A list is saved on each person’s device. Best for most apps.
               </p>
               <button type="button" className="bl-btn bl-btn-primary bl-btn-lg" style={styles.emptyBtn} onClick={handleAddEntity}>
-                + Add your first collection
+                Add a list
               </button>
               <p style={styles.emptyHint} className="bl-schema-empty-hint">
-                Or double-click anywhere on the canvas. Drag between two collections to relate them.
+                Or double-click anywhere here.
               </p>
             </div>
           )}
         </div>
 
-        <aside style={{ width: 300, flexShrink: 0, minHeight: 0, display: 'flex', flexDirection: 'column', background: 'var(--ink-2)', borderLeft: '1px solid var(--line-soft)' }} aria-label="Schema details">
+        <aside ref={details} style={{ width: 300, flexShrink: 0, minHeight: 0, display: 'flex', flexDirection: 'column', background: 'var(--ink-2)', borderLeft: '1px solid var(--line-soft)' }} aria-label="Schema details">
           <div role="tablist" aria-label="Schema details" style={{ display: 'flex', borderBottom: '1px solid var(--line-soft)', flexShrink: 0 }}>
             {(['collection', 'relationships'] as const).map(tab => (
               <button key={tab} id={`schema-${tab}-tab`} role="tab" tabIndex={panel === tab ? 0 : -1} aria-selected={panel === tab} aria-controls={`schema-${tab}-panel`} onClick={() => setPanel(tab)}
@@ -508,7 +511,7 @@ export function SchemaDesigner() {
                   event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`#schema-${next}-tab`)?.focus();
                 }}
                 style={{ flex: 1, padding: '10px 8px', background: 'transparent', border: 0, borderBottom: `2px solid ${panel === tab ? 'var(--paper)' : 'transparent'}`, color: panel === tab ? 'var(--paper)' : 'var(--dim)', fontWeight: panel === tab ? 600 : 400, cursor: 'pointer', fontSize: 12.5 }}>
-                {tab === 'collection' ? 'Collection' : `Relationships · ${relationships.length}`}
+                {tab === 'collection' ? 'List' : `Relationships · ${relationships.length}`}
               </button>
             ))}
           </div>

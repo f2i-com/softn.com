@@ -182,7 +182,7 @@ export function describeReidentify(entity: EntityDef, entities: EntityDef[], sna
     `Every record (${rows} row${rows === 1 ? '' : 's'}${tombstones > 0 ? `, ${tombstones} deleted` : ''}) gets a new id and new created/updated timestamps, as if imported into a new app.`,
     referrers.length > 0
       ? `References in ${referrers.join(', ')} are rewritten to the new ids.`
-      : 'No other collection references it.',
+      : 'No other list references it.',
     '',
     'Undo is offered right after, until the next data edit. The last saved recovery copy keeps the old ids as well.',
   ];

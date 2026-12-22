@@ -32,7 +32,7 @@ export interface WorkspaceShortcutActions {
   save: () => void;
   open: () => void;
   create: () => void;
-  export: () => void;
+  download: () => void;
   shortcuts: () => void;
   changeView: (view: ViewMode) => void;
 }
@@ -94,11 +94,11 @@ export function useWorkspaceShortcuts(actions: WorkspaceShortcutActions) {
         const fileAction = !event.shiftKey && key === 's' ? current.save
           : !event.shiftKey && key === 'o' ? current.open
           : !current.narrow && !event.shiftKey && key === 'n' ? current.create
-          : !current.narrow && event.shiftKey && key === 'e' ? current.export : null;
+          : !current.narrow && event.shiftKey && key === 'e' ? current.download : null;
         if (fileAction) {
           event.preventDefault(); event.stopPropagation();
           if (!event.repeat) {
-            // Schema names commit on blur. A keyboard save/export must see
+            // Schema names commit on blur. A keyboard save or download must see
             // the same completed name as a click on the toolbar does.
             if (target?.matches('[data-schema-name]')) target.blur();
             fileAction();

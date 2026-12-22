@@ -14,13 +14,19 @@ import { randomId } from '../utils/ids';
 
 const generateId = (): string => randomId();
 
+interface ListStart {
+  name: string;
+  fields: readonly { name: string; type: SchemaField['type']; required: boolean }[];
+}
+
 interface SchemaStore {
   entities: EntityDef[];
   relationships: RelationshipDef[];
   selectedEntityId: string | null;
 
   // Entity actions
-  addEntity: (position: { x: number; y: number }) => string;
+  /** `start` is what the first list is filled in with. */
+  addEntity: (position: { x: number; y: number }, start?: ListStart) => string;
   updateEntity: (id: string, updates: Partial<Omit<EntityDef, 'id'>>) => string | null;
   deleteEntity: (id: string) => void;
   selectEntity: (id: string | null) => void;
@@ -202,7 +208,7 @@ export const useSchemaStore = create<SchemaStore>((set, get) => {
   recordIdentity: new Map(),
   tombstones: new Map(),
 
-  addEntity: (position) => {
+  addEntity: (position, start) => {
     const id = generateId();
     // Not `entities.length + 1`. Delete Entity1 of two and the count says 1, so
     // the next entity is called Entity2 as well — two collections with one name,
@@ -212,13 +218,15 @@ export const useSchemaStore = create<SchemaStore>((set, get) => {
     let n = get().entities.length + 1;
     while (taken.has(`Entity${n}`)) n += 1;
 
-    const entity: EntityDef = {
-      id,
-      name: `Entity${n}`,
-      alias: `entity${n}`,
-      fields: [{ id: generateId(), name: 'id', type: 'string', required: true }],
-      position,
-    };
+    const entity: EntityDef = start && !taken.has(start.name)
+      ? { id, name: start.name, alias: aliasFor(start.name), fields: start.fields.map((field) => ({ ...field, id: generateId() })), position }
+      : {
+          id,
+          name: `Entity${n}`,
+          alias: `entity${n}`,
+          fields: [{ id: generateId(), name: 'id', type: 'string', required: true }],
+          position,
+        };
 
     awaitingName.add(id);
     edit((state) => ({
@@ -233,15 +241,15 @@ export const useSchemaStore = create<SchemaStore>((set, get) => {
 
   updateEntity: (id, updates) => {
     const entity = get().entities.find(e => e.id === id);
-    if (!entity) return 'This collection is no longer available.';
+    if (!entity) return 'This list is no longer here.';
     if (updates.name !== undefined) {
       const name = updates.name.trim();
-      if (!name) return 'Enter a collection name.';
+      if (!name) return 'Enter a name for the list.';
       if (name !== entity.name && !COLLECTION_NAME.test(name)) {
-        return `A collection name starts with a letter and has only letters, digits, _ and -. "${nearestName(name)}" would do.`;
+        return `A list’s name starts with a letter and has only letters, digits, _ and -. "${nearestName(name)}" would do.`;
       }
       if (name !== entity.name && get().entities.some(e => e.id !== id && e.name === name)) {
-        return `A collection named "${name}" already exists.`;
+        return `A list named "${name}" already exists.`;
       }
       updates = { ...updates, name };
       // Named for the first time, it is called that in pages too: the alias
@@ -358,7 +366,7 @@ export const useSchemaStore = create<SchemaStore>((set, get) => {
     }
     if (updates.type !== undefined && updates.type !== 'reference') updates = { ...updates, refEntity: undefined };
     if (updates.refEntity && !current.entities.some(item => item.id === updates.refEntity)) {
-      return 'Choose an available reference collection.';
+      return 'Choose a list that is here to refer to.';
     }
     if (Object.entries(updates).every(([key, value]) => field[key as keyof SchemaField] === value)) return null;
     edit((state) => {

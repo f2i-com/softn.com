@@ -57,7 +57,7 @@ export function RelationshipDialog({ entities, initial, editing, onSave, onClose
     && (fieldChoice === 'new' || fields.some((field) => `field:${field.id}` === fieldChoice)) ? fieldChoice : '';
 
   const save = () => {
-    if (!source || !target) { setError({ message: 'Choose a source and target collection.' }); return; }
+    if (!source || !target) { setError({ message: 'Choose a source and target list.' }); return; }
     if (referenceChoice === 'new' && !newFieldName.trim()) { setError({ message: 'Enter a name for the new reference field.' }); return; }
     const draft: RelationshipDraft = {
       sourceEntityId: source.id,
@@ -97,26 +97,26 @@ export function RelationshipDialog({ entities, initial, editing, onSave, onClose
           }
         }}>
           <div style={styles.body}>
-            <p id={`${id}-intro`} style={styles.intro}>Connect two collections to describe how their records belong together.</p>
+            <p id={`${id}-intro`} style={styles.intro}>Connect two lists to describe how their records belong together.</p>
             <div style={styles.collections}>
               <div style={styles.field}>
-                <label htmlFor={`${id}-source`} style={styles.label}>Source collection</label>
+                <label htmlFor={`${id}-source`} style={styles.label}>Source list</label>
                 <select id={`${id}-source`} data-relationship-source style={styles.input} value={source?.id ?? ''} onChange={(event) => {
                   setSourceId(event.target.value); setFieldChoice(''); setError(null);
                 }}>
-                  <option value="">Choose a collection</option>
+                  <option value="">Choose a list</option>
                   {entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
                 </select>
               </div>
               <div style={styles.field}>
-                <label htmlFor={`${id}-target`} style={styles.label}>Target collection</label>
+                <label htmlFor={`${id}-target`} style={styles.label}>Target list</label>
                 <select id={`${id}-target`} style={styles.input} value={target?.id ?? ''} onChange={(event) => {
                   const nextId = event.target.value;
                   setTargetId(nextId);
                   if (fieldChoice !== 'new' && !referenceFields(source, nextId).some((field) => `field:${field.id}` === fieldChoice)) setFieldChoice('');
                   setError(null);
                 }}>
-                  <option value="">Choose a collection</option>
+                  <option value="">Choose a list</option>
                   {entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
                 </select>
               </div>
@@ -143,7 +143,7 @@ export function RelationshipDialog({ entities, initial, editing, onSave, onClose
                 <>
                   <label htmlFor={`${id}-reference`} style={styles.label}>Reference field <span style={styles.optional}>Optional</span></label>
                   <p id={`${id}-reference-help`} style={styles.hint}>
-                    {source?.name ?? 'The source collection'} stores the target record ID from {target?.name ?? 'the target collection'} in this field.
+                    {source?.name ?? 'The source list'} stores the target record ID from {target?.name ?? 'the target list'} in this field.
                   </p>
                   <select id={`${id}-reference`} style={styles.input} aria-describedby={`${id}-reference-help`} value={referenceChoice} disabled={!source || !target} onChange={(event) => { setFieldChoice(event.target.value); setError(null); }}>
                     <option value="">Diagram only</option>
@@ -161,7 +161,7 @@ export function RelationshipDialog({ entities, initial, editing, onSave, onClose
               ) : (
                 <>
                   <div style={styles.label}>Diagram only</div>
-                  <p style={styles.hint}>{type === 'one-to-many' ? 'To store a reference on the many side, reverse the collections and choose Many to one.' : 'To store many-to-many links, use a linking collection with a reference to each side.'}</p>
+                  <p style={styles.hint}>{type === 'one-to-many' ? 'To store a reference on the many side, reverse the lists and choose Many to one.' : 'To store many-to-many links, use a linking list with a reference to each side.'}</p>
                 </>
               )}
               <p style={{ ...styles.hint, marginTop: 12 }}>Diagram only leaves existing fields and records unchanged.</p>

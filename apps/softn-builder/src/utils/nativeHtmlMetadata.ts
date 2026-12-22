@@ -1,7 +1,7 @@
 import type { CanvasElement, ComponentMeta, PropSchema } from '../types/builder';
 
 // Inspector metadata for native markup that already exists in an opened app.
-// These are not palette items and never execute or render the app's markup.
+// These are not palette items. What the canvas draws them with is nativeDrawing.ts's.
 const TAGS = new Set(('a abbr address article aside audio b blockquote br button canvas caption code col colgroup dd del details div dl dt em fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr i img input label legend li main mark nav ol optgroup option output p picture pre progress section select small source span strong sub summary sup table tbody td textarea th thead time tr track u ul video wbr').split(' '));
 const VOID = new Set('br col hr img input source track wbr'.split(' '));
 const FORMS = new Set('button fieldset form input label optgroup option output select textarea'.split(' '));
@@ -25,7 +25,8 @@ export function getNativeHtmlMeta(name: string): ComponentMeta | undefined {
   if (!TAGS.has(name)) return undefined;
   return {
     name, category: FORMS.has(name) ? 'Form' : 'Layout', icon: 'code',
-    description: `Native ${name} element. Use Preview to run its styles and behavior.`,
+    // Read beside the element's name in Properties. What it looks like is on the canvas (components/canvas/HtmlElements.tsx).
+    description: 'HTML. Runs in Preview.',
     defaultProps: {}, allowChildren: !VOID.has(name),
     propSchema: [
       ...(!VOID.has(name) ? [{ name: 'children', type: 'string' as const }] : []),

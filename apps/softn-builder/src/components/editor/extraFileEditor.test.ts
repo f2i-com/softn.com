@@ -4,7 +4,7 @@
  * - Extra files stored in `source.extraEntries` can be created, opened, edited, and deleted
  * - Edits are preserved byte-for-byte in the exported `.softn` bundle without polluting `files.logic`
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { strFromU8, strToU8, unzipSync } from 'fflate';
@@ -48,9 +48,11 @@ describe('Builder backend / extra file editing', () => {
     expect(useProjectStore.getState().openExtraTabs).toEqual(['server/index.php']);
 
     act(() => root.render(React.createElement(ExtraFileEditor, { path: 'server/index.php' })));
-    expect(host.querySelector('[data-extra-language]')?.getAttribute('data-extra-language')).toBe('php');
-    expect(host.textContent).toContain('Backend');
-    expect(host.textContent).toContain('server/index.php');
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(host.querySelector('textarea')!.value).toBe('<?php\necho "v1";\n');
+    // The tab over it says which file it is, and the list of files deletes it.
+    expect(host.querySelector('button, .bl-badge')).toBeNull();
+    expect(host.textContent).not.toContain('server/index.php');
 
     // Update PHP & Rust files
     useProjectStore.getState().setExtraEntry('server/index.php', strToU8('<?php\necho "v2";\n'));

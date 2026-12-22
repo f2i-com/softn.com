@@ -2,7 +2,7 @@
  * Canvas - Main drop zone for visual drag-drop building
  */
 
-import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useCanvasStore } from '../../stores/canvasStore';
 import { useHistoryStore } from '../../stores/historyStore';
 import { useFilesStore } from '../../stores/filesStore';
@@ -10,6 +10,10 @@ import { useSourceFidelity, summariseReasons } from '../../utils/useSourceFideli
 import { CanvasElement } from './CanvasElement';
 import { AppPage, DrawnThemeProvider } from './DrawnComponent';
 import { DragLayer } from './DragLayer';
+import { HtmlPage, PageWidth, type PageView } from './HtmlPage';
+import { SurroundingsContext } from './HtmlElements';
+import { useHtmlSurroundings, usePageKind } from './htmlSurroundings';
+import './htmlPage.css';
 import { canDropInto, isPaletteType } from '../../utils/blocks';
 import { redoCanvas, undoCanvas } from '../../utils/canvasHistory';
 import { Announcement } from '../feedback/Announcement';
@@ -24,6 +28,10 @@ import { isHostedEditor } from '@softn/editor-shared/hostedEditor';
 /** The finished example the site links into Builder, served beside it. */
 export const EXAMPLE_BUNDLE_PATH = '/examples/Fieldnotes.softn';
 
+/** The canvas around the page, and the most a scrollbar beside it takes. */
+const ROUND_THE_PAGE = 20;
+const SCROLLBAR = 12;
+
 const styles: Record<string, React.CSSProperties> = {
   // The chrome's ground around the artboard, so the canvas sits in the
   // workspace the way the preview's device frame does.
@@ -37,7 +45,7 @@ const styles: Record<string, React.CSSProperties> = {
   canvasWrapper: {
     flex: 1,
     overflow: 'auto',
-    padding: 20,
+    padding: ROUND_THE_PAGE,
     minHeight: 0, // Important for flex scroll
   },
   // The artboard: the frame the app's page is drawn in. The frame is the
@@ -112,6 +120,22 @@ const styles: Record<string, React.CSSProperties> = {
   },
 };
 
+/** Fixed, so that what it is laid out for does not change with the panels: it is a few elements among boxes. */
+const AMONG_BOXES = { width: 1024, height: 720 };
+
+/** The page's stylesheet and files, for HTML among the canvas's own boxes. */
+function HtmlAmongBoxes({ children }: { children: React.ReactNode }) {
+  const { surroundings, css } = useHtmlSurroundings(AMONG_BOXES);
+  return (
+    <SurroundingsContext.Provider value={surroundings}>
+      <style data-html-page-style="">{css}</style>
+      {children}
+    </SurroundingsContext.Provider>
+  );
+}
+
+const PageAround = ({ html, children }: { html: boolean; children: React.ReactNode }) => (html ? <HtmlAmongBoxes>{children}</HtmlAmongBoxes> : <>{children}</>);
+
 interface CanvasProps {
   /**
    * Open the Components panel. Given only while that panel is shut (in a
@@ -134,6 +158,18 @@ export function Canvas({ onShowComponents, byTouch = false }: CanvasProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   useDragAutoScroll(scrollerRef);
   const drawnTheme = useDrawnTheme();
+  const { html, someHtml } = usePageKind();
+  const [view, setView] = useState<PageView>({ width: null, full: false, room: 0 });
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!html || !scroller || typeof ResizeObserver === 'undefined') return;
+    // Without the room its scrollbar takes: a page that fits with it there would else be drawn at two sizes in turn.
+    const measure = () => setView((was) => { const room = scroller.offsetWidth - 2 * ROUND_THE_PAGE - SCROLLBAR; return was.room === room ? was : { ...was, room }; });
+    measure();
+    const sized = new ResizeObserver(measure);
+    sized.observe(scroller);
+    return () => sized.disconnect();
+  }, [html]);
 
   const rootId = useCanvasStore((s) => s.rootId);
   const elements = useCanvasStore((s) => s.elements);
@@ -352,6 +388,11 @@ export function Canvas({ onShowComponents, byTouch = false }: CanvasProps) {
     ? focusedElementId
     : (selectedIds.find((id) => visibleElementIds.includes(id)) ?? visibleElementIds[0] ?? null);
 
+  const drawComponent = useCallback(
+    (id: string, depth: number) => <CanvasElement elementId={id} depth={depth} focusedElementId={effectiveFocusedElementId} onTreeFocusChange={setFocusedElementId} inHtml />,
+    [effectiveFocusedElementId]
+  );
+
   // Between two elements of the page, and in nobody's way: its margins
   // take back the room its height takes. In the flow it pushed the element
   // below it down, out from under a pointer held at that element's top
@@ -387,10 +428,13 @@ export function Canvas({ onShowComponents, byTouch = false }: CanvasProps) {
           {fidelity.warnings.join(' ')}
         </div>
       )}
+      {html && <PageWidth view={view} onChange={setView} />}
       <div style={styles.canvasWrapper} ref={scrollerRef} data-canvas-scroller="">
         <div
           style={{
             ...styles.canvas,
+            // As wide as the page's own sheet, which is drawn to fit the room.
+            ...(html ? { width: 'fit-content', marginInline: 'auto' } : {}),
             ...(isDragOver || draggedType ? styles.dropActive : {}),
           }}
           onClick={handleCanvasClick}
@@ -412,9 +456,18 @@ export function Canvas({ onShowComponents, byTouch = false }: CanvasProps) {
               tokens, written once and reached by an attribute, and which
               side of it each is drawn in. */}
           <DrawnThemeProvider theme={drawnTheme}>
-          <AppPage style={styles.canvasInner}>
-            {hasChildren ? (
-              rootElement.children.map((childId, idx) => {
+          <AppPage style={html ? { borderRadius: 8 } : styles.canvasInner}>
+            {html && hasChildren ? (
+              <HtmlPage
+                ids={rootElement.children}
+                view={view}
+                focusedElementId={effectiveFocusedElementId}
+                onTreeFocusChange={setFocusedElementId}
+                drawComponent={drawComponent}
+              />
+            ) : hasChildren ? (
+              <PageAround html={someHtml}>
+              {rootElement.children.map((childId, idx) => {
                 const showLineBefore =
                   dropIndicator?.parentId === rootId && dropIndicator?.index === idx;
                 const isLast = idx === rootElement.children.length - 1;
@@ -431,7 +484,8 @@ export function Canvas({ onShowComponents, byTouch = false }: CanvasProps) {
                     {showLineAfter && <div style={rootIndicatorLineStyle} data-drop-line="" />}
                   </React.Fragment>
                 );
-              })
+              })}
+              </PageAround>
             ) : (
               <div
                 style={{
