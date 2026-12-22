@@ -123,6 +123,9 @@
       }
     },
     "@isaacs/nonrecursive-glob-match": "1.1.0",
+    "jsdom": {
+      "parse5": "^8.1.1"
+    },
     "picomatch": "npm:@ryotsu/picomatch@4.0.7-a",
     "rimraf": {
       "glob": "14.0.9"

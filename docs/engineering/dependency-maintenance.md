@@ -54,3 +54,15 @@ parser safeguards enabled. [Upstream advisory](https://github.com/advisories/GHS
 Track advisories for the upstream package while the alias is in use. When
 upstream publishes a patched release, remove the override, refresh the lockfile,
 and run the dependency checks above and the browser suite.
+
+## parse5 override for jsdom
+
+The tests' `jsdom` 24 asks for `parse5` 7, which has a high-severity
+advisory with no fix in that line, so `npm audit --audit-level=high` (a CI and
+release gate) refuses it. The root `overrides` give jsdom `parse5` 8.1.1 or
+later. It is published as an ES module only, which jsdom can `require` on the
+Node version this repository needs. It is used by tests and never shipped.
+[Upstream advisory](https://github.com/advisories/GHSA-wp8c-jm64-5g84)
+
+Remove the override when jsdom moves to a release that asks for `parse5` 8
+itself (27.0.1 does).

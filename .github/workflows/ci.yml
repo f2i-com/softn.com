@@ -28,6 +28,34 @@ permissions:
   contents: read
 
 jobs:
+  # What a push is compared with to see whether the Rust and runner jobs have
+  # anything to do. Not the push before it: this run may have cancelled that
+  # one's, or it failed, or `[skip ci]` kept it from starting, and a change
+  # it made to those files would then be on a green main untested.
+  base:
+    name: Find the last commit that passed
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      sha: ${{ steps.find.outputs.sha }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          sha="$(gh run list --workflow ci.yml --branch "$BRANCH" --status success --limit 1 --json headSha --jq '.[0].headSha // ""' || true)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   verify:
     name: Verify
+    needs: base
+    # Also where there was nothing to find, or finding it failed: then all of it runs.
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/verify.yml
+    with:
+      base: ${{ needs.base.outputs.sha }}

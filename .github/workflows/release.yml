@@ -489,7 +489,7 @@ jobs:
         if: needs.gate.outputs.skip == 'true'
         run: |
           set -euo pipefail
-          printf '%s\n' '' '> Built with skip-tests: the verify and browser gates were not run for this tag. Its commits passed CI on main.' >> release/RELEASE-NOTES.md
+          printf '%s\n' '' '> Built with skip-tests: the verify and browser gates were not run for this tag.' >> release/RELEASE-NOTES.md
 
       # The installed engine's SOURCE.json must name the artifact that is really
       # there, and every shipped dependency must have its licence text: both

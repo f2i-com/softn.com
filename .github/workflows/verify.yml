@@ -27,6 +27,10 @@ name: Verify
 # which is what a push or pull request wants; a release passes its tag so the
 # exact tagged commit is what is checked out, built and tested.
 #
+# `base` is a commit these jobs are known to have passed on: a push skips the
+# Rust and runner jobs only when nothing they build from differs from it.
+# Empty means none is known, and then nothing is skipped.
+#
 # `zipp-release` and `zipp-sums-sha256` are the ZIPP release a release run's
 # gate froze, and the digest its SHA256SUMS must have. Empty means the release
 # apps/softn-host-rust/Cargo.toml declares, which is what every other caller
@@ -36,6 +40,11 @@ on:
     inputs:
       ref:
         description: The git ref to verify; the caller's own ref when empty
+        required: false
+        type: string
+        default: ''
+      base:
+        description: The last commit that passed this verification, for a push to be compared with; everything runs when empty
         required: false
         type: string
         default: ''
@@ -97,7 +106,7 @@ jobs:
         if: inputs.ref == '' && github.event_name != 'workflow_dispatch'
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || inputs.base || '' }}
           SKIP_RUNNER: ${{ inputs.skip-runner }}
         run: |
           set -euo pipefail
@@ -122,14 +131,14 @@ jobs:
             fi
             exit 0
           fi
-          if grep -Eq '^(crates/|vendor/|apps/softn-host-rust/|\.github/workflows/)' <<<"$changed"; then
+          if grep -Eq '^(crates/|vendor/|apps/softn-host-rust/|apps/softn-host-php/tests/[^/]+-parity\.json$|\.github/workflows/)' <<<"$changed"; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
           else
             echo "rust=false" >> "$GITHUB_OUTPUT"
           fi
           if [[ "$SKIP_RUNNER" == "true" ]]; then
             echo "runner=false" >> "$GITHUB_OUTPUT"
-          elif grep -Eq '^(apps/softn-runner/|apps/softn-host-php/|apps/softn-host-rust/Cargo\.(toml|lock)$|packages/@softn/core/scripts/fetch-zipp-release\.mjs$|\.github/workflows/)' <<<"$changed"; then
+          elif grep -Eq '^(apps/softn-runner/|apps/softn-host-php/|apps/softn-host-rust/Cargo\.(toml|lock)$|apps/softn-host-rust/src/bridges/time\.rs$|packages/@softn/core/scripts/fetch-zipp-release\.mjs$|\.github/workflows/)' <<<"$changed"; then
             echo "runner=true" >> "$GITHUB_OUTPUT"
           else
             echo "runner=false" >> "$GITHUB_OUTPUT"
