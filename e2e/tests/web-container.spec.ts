@@ -87,10 +87,21 @@ interface Fetched {
   status: number;
 }
 
-/** Every request the page and its workers make for the container's folder or for an engine, with its answer. */
+/**
+ * Every request the page and its workers make for the container's folder or for an engine, with its answer.
+ * Once the app runs, the page asks for all of it again to keep it for offline use, and then for the parts of a
+ * browser that every app is kept with (containerOfflineInstall.ts): that file, after the Worker's second time, is
+ * not one the app asked for.
+ */
 function watchRuntimeRequests(page: Page): Fetched[] {
   const fetched: Fetched[] = [];
-  const wanted = (request: Request) => /container-runtime|\.wasm(?:$|\?)/.test(new URL(request.url()).pathname);
+  const kept = new Set<Request>();
+  let workers = 0;
+  page.on('request', (request) => {
+    if (/container-runtime\/[^/]+\/container-worker\.js$/.test(new URL(request.url()).pathname)) workers++;
+    else if (workers > 1 && request.url().includes('/worker-chunks/guest-web-extras-')) kept.add(request);
+  });
+  const wanted = (request: Request) => !kept.has(request) && /container-runtime|\.wasm(?:$|\?)/.test(new URL(request.url()).pathname);
   page.on('requestfinished', (request) => {
     if (!wanted(request)) return;
     void request.response().then((response) => fetched.push({ path: new URL(request.url()).pathname, status: response?.status() ?? 0 }));
