@@ -1003,6 +1003,9 @@ export class ContainerWorkerSession {
         // What another tab kept, taken in together.
         this.queueTurn(() => this.takeIdbParts(msg.parts), null);
         break;
+      case 'db-changed':
+        this.queueTurn(() => this.takeRecords(msg.collections), null);
+        break;
       case 'pause':
         this.paused = true;
         this.pausedIdbTicks = 0;
@@ -4073,7 +4076,7 @@ export class ContainerWorkerSession {
     // counted, so an app could write records until the page's own keys had no room.) Counted
     // as the page counts them, by the one text they are kept as, so that the two agree on
     // the write that does not fit.
-    const persistCollection = (name: string) => {
+    const persistCollection = (name: string, id: string) => {
       if (!name || ['__proto__', 'constructor', 'prototype'].includes(name)) throw new Error('Invalid collection name.');
       const records = [...getCollection(name).values()];
       const size = JSON.stringify({ [name]: records }).length * 2;
@@ -4081,7 +4084,7 @@ export class ContainerWorkerSession {
       if (this.localStoreBytes + total + this.idbSharedBytes() > this.storageQuotaBytes) {
         throw new Error('QuotaExceededError: container storage quota exceeded');
       }
-      this.postToHost({ type: 'db-write', collection: name, records });
+      this.postToHost({ type: 'db-write', collection: name, id, records });
       this.recordBytesKept = total;
       this.savedCollectionBytes.set(name, size);
       if (this.watchedCollections.has(name) || this.watchedCollections.has('*')) this.notifyCollectionChanged(name);
@@ -4092,9 +4095,9 @@ export class ContainerWorkerSession {
      * went on reading a record the page had not kept, and where every later change, a
      * delete included, was refused in turn because the copy was still over the quota.
      */
-    const commit = (name: string, undo: () => void): void => {
+    const commit = (name: string, id: string, undo: () => void): void => {
       try {
-        persistCollection(name);
+        persistCollection(name, id);
       } catch (err) {
         undo();
         throw err;
@@ -4149,7 +4152,7 @@ export class ContainerWorkerSession {
         const col = getCollection(collection);
         const before = col.get(id);
         col.set(id, rec);
-        commit(collection, () => {
+        commit(collection, id, () => {
           if (before) col.set(id, before);
           else {
             col.delete(id);
@@ -4185,7 +4188,7 @@ export class ContainerWorkerSession {
               updated_at: new Date().toISOString(),
             };
             col.set(id, updated);
-            commit(colName, () => col.set(id, existing));
+            commit(colName, id, () => col.set(id, existing));
             return guestRecord(updated);
           }
         }
@@ -4198,7 +4201,7 @@ export class ContainerWorkerSession {
           if (existing && !existing._deleted && !existing.deleted) {
             // A new record in the old one's place, so that the old one is there to put back.
             col.set(id, { ...existing, _deleted: true, updated_at: new Date().toISOString() });
-            commit(colName, () => col.set(id, existing));
+            commit(colName, id, () => col.set(id, existing));
             break;
           }
         }
@@ -4208,7 +4211,7 @@ export class ContainerWorkerSession {
         const col = this.dbCollections.get(collection);
         if (!col) return;
         const existing = col.get(String(idRaw ?? ''));
-        if (existing && col.delete(existing.id)) commit(collection, () => col.set(existing.id, existing));
+        if (existing && col.delete(existing.id)) commit(collection, String(existing.id), () => col.set(existing.id, existing));
       },
       startSync: () => undefined,
       stopSync: () => undefined,
@@ -5951,6 +5954,32 @@ export class ContainerWorkerSession {
         }
       }
       this.dbCollections.set(colName, col);
+    }
+  }
+
+  /** Take in the records another tab kept, and let go of those it removed. */
+  private takeRecords(collections: Extract<HostToWorkerMsg, { type: 'db-changed' }>['collections']): void {
+    for (const [name, change] of Object.entries(collections)) {
+      const col = this.dbCollections.get(name) ?? new Map<string, DbRecord>();
+      let any = false;
+      for (const item of change.records) {
+        const rec = item as DbRecord;
+        const own = col.get(rec.id);
+        // Changed here since: this tab's write of it is on its way to the page.
+        if (own && String(own.updated_at ?? '') > String(rec.updated_at ?? '')) continue;
+        col.set(rec.id, rec);
+        any = true;
+      }
+      for (const [id, updatedAt] of change.removed) {
+        const own = col.get(id);
+        if (own && String(own.updated_at ?? '') === updatedAt) any = col.delete(id) || any;
+      }
+      if (!any) continue;
+      this.dbCollections.set(name, col);
+      const size = JSON.stringify({ [name]: [...col.values()] }).length * 2;
+      this.recordBytesKept = this.bytesAfterSaving(name, size);
+      this.savedCollectionBytes.set(name, size);
+      if (this.watchedCollections.has(name) || this.watchedCollections.has('*')) this.notifyCollectionChanged(name);
     }
   }
 

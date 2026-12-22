@@ -139,6 +139,8 @@ const DEFAULT_MAX_IMPORT_BYTES = 64 * 1024 * 1024;
 const PLATFORM_MAX_WORKSPACE_MEMORY = BigInt(128 * 1024 * 1024);
 const PLATFORM_MAX_WORKSPACE_STEPS = 500_000_000n;
 const PLATFORM_MAX_WORKSPACE_PAGE_READS = 5_000_000n;
+/** Largest saved image kept to go on from after one statement spends a whole budget. */
+const MAX_KEPT_IMAGE_BYTES = 32 * 1024 * 1024;
 
 function sha256HexSync(bytes: Uint8Array): string {
   return bytesToHex(sha256(bytes));
@@ -782,9 +784,17 @@ function readMeterSteps(conn: XdbWasmConnection): number {
   }
 }
 
+/** The ceilings a connection was opened with (`0` = unlimited). */
+interface ConnLimits {
+  steps: bigint;
+  memory: bigint;
+  pageReads: bigint;
+}
+
 interface ManagedDb {
   key: string;
   conn: XdbWasmConnection;
+  limits: ConnLimits;
   persistent: boolean;
   dirty: boolean;
   ephemeral: boolean;
@@ -803,6 +813,8 @@ interface WorkspaceState {
   maxSteps: bigint;
   maxPageReads: bigint;
   maxImportBytes: number;
+  /** The app named an execution budget: a total it chose, which is never begun again. */
+  fixedBudget: boolean;
   handleIds: Set<number>;
   cancelled: boolean;
 }
@@ -847,6 +859,8 @@ export class XdbSqlManager {
    * and a handle opened at start-up or kept between requests stays valid.
    */
   private readonly sharedHandleByKey = new Map<string, number>();
+  /** Each persistent database as last saved, with its connection's settings (`reviveIfSpent`). */
+  private readonly savedImages = new Map<string, { bytes: Uint8Array | null; settings: string[] }>();
   private ephemeralCount = 0;
   private nextHandleId = 1;
   private nextWorkspaceSeq = 1;
@@ -1124,6 +1138,116 @@ export class XdbSqlManager {
     }
   }
 
+  /**
+   * XDB counts a connection's steps and page reads for as long as it is open and has no way to
+   * set the count back. The native hosts open a connection a request; here one serves a whole
+   * session, which stopped answering for good once its statements added up to the budget. So
+   * between transactions a connection past half its budget is exchanged for a new one on the
+   * same bytes, which leaves any one statement at least half a budget to itself.
+   */
+  private renewIfWorn(managed: ManagedDb, sql: string): void {
+    if (managed.workspaceId && this.workspaces.get(managed.workspaceId)?.fixedBudget) return;
+    // What the last write did is the old connection's to say (its row id is carried over below).
+    if (/\b(?:total_)?changes\s*\(/i.test(sql)) return;
+    // A read-only handle is a view of its database: the connection is the database's.
+    const target = managed.ephemeral ? managed : this.byKey.get(managed.key) ?? managed;
+    const { steps: maxSteps, memory, pageReads: maxPageReads } = target.limits;
+    let next: XdbWasmConnection | null = null;
+    try {
+      const old = target.conn;
+      const used = JSON.parse(old.meter_usage_json()) as { steps?: number; page_reads?: number };
+      const worn =
+        (maxSteps > 0n && Number(used.steps ?? 0) * 2 > Number(maxSteps)) ||
+        (maxPageReads > 0n && Number(used.page_reads ?? 0) * 2 > Number(maxPageReads));
+      if (!worn || old.in_transaction()) return;
+      const settings = this.readSettings(old);
+      const rowid = BigInt(old.last_insert_rowid());
+      const bytes = old.export_bytes();
+      next = new this.bindings.WasmConnection(
+        bytes.byteLength > 0 ? bytes : null,
+        null,
+        null,
+        4096,
+        maxSteps,
+        memory,
+        maxPageReads
+      );
+      if (rowid !== 0n) {
+        // `last_insert_rowid()` is not rolled back with the row that set it.
+        next.execute_json('BEGIN', null);
+        next.execute_json('CREATE TABLE _softn_rowid (id INTEGER PRIMARY KEY)', null);
+        next.execute_json(`INSERT INTO _softn_rowid VALUES (${rowid})`, null);
+        next.execute_json('ROLLBACK', null);
+      }
+      for (const setting of settings) next.execute_json(setting, null);
+      target.conn = next;
+      try { old.close(); } catch { /* ignore */ }
+      try { old.free(); } catch { /* ignore */ }
+    } catch {
+      // Not exchanged now: the connection goes on as it is, and the next statement asks again.
+      if (next && target.conn !== next) {
+        try { next.free(); } catch { /* ignore */ }
+      }
+    }
+  }
+
+  /** The statements that give a new connection the settings of this one. */
+  private readSettings(conn: XdbWasmConnection): string[] {
+    const value = (statement: string): number =>
+      Number(parseXdbResultJson(conn.execute_json(statement, null), 'legacy').rows[0]?.[0] ?? 0);
+    const settings = ['foreign_keys', 'recursive_triggers', 'query_only']
+      .filter((name) => value(`PRAGMA ${name}`) !== 0)
+      .map((name) => `PRAGMA ${name} = ON`);
+    if (value("SELECT 'a' LIKE 'A'") === 0) settings.unshift('PRAGMA case_sensitive_like = ON');
+    return settings;
+  }
+
+  /**
+   * One statement that spends a whole budget by itself (a join without an index, a recursive
+   * query without an end) leaves a connection that answers nothing more, not even an export.
+   * A persistent database goes on from its image as last saved, as it would after a reload.
+   */
+  private reviveIfSpent(managed: ManagedDb, err: unknown): void {
+    if (!managed.persistent || !/resource limit exceeded/i.test(String(err))) return;
+    const base = this.byKey.get(managed.key);
+    if (!base) return;
+    try {
+      base.conn.execute_json('SELECT 1', null);
+      return;
+    } catch {
+      // Spent: nothing it holds can be read back.
+    }
+    try {
+      const saved = this.savedImages.get(base.key);
+      // Saved, and too large to have been kept here: opened again it would be an older one.
+      if (saved && !saved.bytes) return;
+      let next: XdbWasmConnection;
+      let dirty = false;
+      if (saved) {
+        const { steps, memory, pageReads } = base.limits;
+        next = new this.bindings.WasmConnection(saved.bytes, null, null, 4096, steps, memory, pageReads);
+        for (const setting of saved.settings) next.execute_json(setting, null);
+      } else {
+        // Not saved in this session: as it was opened, from the last session's image or its seeds.
+        this.byKey.delete(base.key);
+        try {
+          ({ conn: next, dirty } = this.createConnection(base.key, false));
+        } finally {
+          this.byKey.set(base.key, base);
+        }
+      }
+      if (base.dirty) {
+        console.warn(`[SoftN] A statement used up the limits of the SQLite database "${base.key}". Changes made since it was last saved are lost.`);
+      }
+      try { base.conn.close(); } catch { /* ignore */ }
+      try { base.conn.free(); } catch { /* ignore */ }
+      base.conn = next;
+      base.dirty = dirty;
+    } catch {
+      // It cannot be opened again: its statements go on saying which limit was exceeded.
+    }
+  }
+
   private createConnection(dbKey: string, ephemeral: boolean): ManagedDb {
     if (ephemeral && this.ephemeralCount >= MAX_EPHEMERAL_DBS) {
       throw new Error(`Too many ephemeral in-memory SQLite databases open (max ${MAX_EPHEMERAL_DBS})`);
@@ -1163,6 +1287,7 @@ export class XdbSqlManager {
     const connSteps = ephemeral ? EPHEMERAL_MAX_STEPS : this.maxSteps;
     const connMem = ephemeral ? (this.maxMemory < EPHEMERAL_MAX_MEMORY_BYTES ? this.maxMemory : EPHEMERAL_MAX_MEMORY_BYTES) : this.maxMemory;
     const connPageReads = ephemeral ? EPHEMERAL_MAX_PAGE_READS : this.maxPageReads;
+    const limits: ConnLimits = { steps: connSteps, memory: connMem, pageReads: connPageReads };
     let conn = new this.bindings.WasmConnection(
       initialBytes,
       walBytes,
@@ -1218,6 +1343,7 @@ export class XdbSqlManager {
           const recovered: ManagedDb = {
             key: dbKey,
             conn: restored,
+            limits,
             persistent: cfg.persist ?? true,
             dirty: false,
             ephemeral: false,
@@ -1238,6 +1364,7 @@ export class XdbSqlManager {
     const managed: ManagedDb = {
       key: dbKey,
       conn,
+      limits,
       persistent: !ephemeral && (cfg?.persist ?? true),
       dirty: seeded || migrated,
       ephemeral,
@@ -1371,6 +1498,7 @@ export class XdbSqlManager {
       const managed: ManagedDb = {
         key: ws ? `workspace:${ws.id}:${id}` : `temp:${id}`,
         conn,
+        limits: { steps: connSteps, memory: connMem, pageReads: connPageReads },
         persistent: false,
         dirty: false,
         ephemeral: true,
@@ -1444,6 +1572,7 @@ export class XdbSqlManager {
       const managed: ManagedDb = {
         key: ws ? `workspace:${ws.id}:${id}` : `import:${id}`,
         conn,
+        limits: { steps: connSteps, memory: connMem, pageReads: connPageReads },
         persistent: false,
         dirty: false,
         ephemeral: true,
@@ -1530,6 +1659,7 @@ export class XdbSqlManager {
       maxSteps: BigInt(maxStepsNum),
       maxPageReads: BigInt(maxPageReadsNum),
       maxImportBytes,
+      fixedBudget: budget?.maxSteps !== undefined || budget?.maxPageReads !== undefined,
       handleIds: new Set<number>(),
       cancelled: false,
     });
@@ -1639,19 +1769,21 @@ export class XdbSqlManager {
     if (!managed) return { error: `invalid sqlite connection handle ${handleId}`, code: 21, unique: false };
     const blocked = this.checkHandleUsable(managed, sql);
     if (blocked) return blocked;
+    this.renewIfWorn(managed, sql);
     const before = hooks?.hostChargeSteps ? readMeterSteps(managed.conn) : 0;
     const changesBefore = Number(managed.conn.total_changes());
     try {
       const encodedParams = normalizeSqlParamsJson(paramsJson, options);
       const raw = managed.conn.execute_json(sql, encodedParams);
       this.chargeDelta(managed.conn, before, hooks);
+      // Before anything below can refuse the answer: what the statement wrote stays written.
+      if (isWriteStatement(sql) || Number(managed.conn.total_changes()) !== changesBefore) {
+        managed.dirty = true;
+      }
       if (raw.length > MAX_SQL_RESULT_JSON_CHARS) {
         return { error: 'SQLite result exceeds maximum serialized size limit', code: 18, unique: false };
       }
       const parsed = parseXdbResultJson(raw, options?.valueMode ?? 'legacy');
-      if (isWriteStatement(sql) || Number(managed.conn.total_changes()) !== changesBefore) {
-        managed.dirty = true;
-      }
       let exactRowid = parsed.lastInsertRowid;
       try {
         exactRowid = BigInt(managed.conn.last_insert_rowid()).toString();
@@ -1666,6 +1798,7 @@ export class XdbSqlManager {
     } catch (err) {
       this.chargeDelta(managed.conn, before, hooks);
       this.markDirtyAfterFailure(managed, sql, changesBefore);
+      this.reviveIfSpent(managed, err);
       return classifySqlError(err);
     }
   }
@@ -1685,24 +1818,33 @@ export class XdbSqlManager {
     }
   }
 
-  /** Execute a query returning `{ columns, rows }` (also handles DDL/DML with `RETURNING` or `PRAGMA`). */
+  /**
+   * Execute a query returning `{ columns, rows }` (also handles DDL/DML with `RETURNING` or `PRAGMA`).
+   * One that wrote something also answers what `execute` does: PDO's `lastInsertId()` is read from it.
+   */
   query(
     handleId: number,
     sql: string,
     paramsJson?: string,
     hooks?: XdbBudgetHooks,
     options?: SqlExecuteOptions
-  ): { columns: string[]; rows: SqlValue[][] } | SqlErrorResult {
+  ): { columns: string[]; rows: SqlValue[][]; rows_affected?: number; last_insert_rowid?: number } | SqlErrorResult {
     const managed = this.handles.get(handleId);
     if (!managed) return { error: `invalid sqlite connection handle ${handleId}`, code: 21, unique: false };
     const blocked = this.checkHandleUsable(managed, sql);
     if (blocked) return blocked;
+    this.renewIfWorn(managed, sql);
     const before = hooks?.hostChargeSteps ? readMeterSteps(managed.conn) : 0;
     const changesBefore = Number(managed.conn.total_changes());
     try {
       const encodedParams = normalizeSqlParamsJson(paramsJson, options);
       const raw = managed.conn.execute_json(sql, encodedParams);
       this.chargeDelta(managed.conn, before, hooks);
+      // Before anything below can refuse the answer: what the statement wrote stays written.
+      const wrote = Number(managed.conn.total_changes()) !== changesBefore;
+      if (isWriteStatement(sql) || wrote) {
+        managed.dirty = true;
+      }
       if (raw.length > MAX_SQL_RESULT_JSON_CHARS) {
         return { error: 'SQLite query result exceeds maximum serialized size limit', code: 18, unique: false };
       }
@@ -1711,16 +1853,15 @@ export class XdbSqlManager {
       if (parsed.rows.length > MAX_SQL_RESULT_ROWS) {
         return { error: `SQLite query returned more than ${MAX_SQL_RESULT_ROWS} rows`, code: 18, unique: false };
       }
-      if (isWriteStatement(sql) || Number(managed.conn.total_changes()) !== changesBefore) {
-        managed.dirty = true;
-      }
       return {
         columns: parsed.columns,
         rows: parsed.rows,
+        ...(wrote ? { rows_affected: parsed.changes, last_insert_rowid: Number(managed.conn.last_insert_rowid()) } : {}),
       };
     } catch (err) {
       this.chargeDelta(managed.conn, before, hooks);
       this.markDirtyAfterFailure(managed, sql, changesBefore);
+      this.reviveIfSpent(managed, err);
       return classifySqlError(err);
     }
   }
@@ -2110,6 +2251,7 @@ export class XdbSqlManager {
     if (!managed) return { error: `database '${handleOrKey}' not found`, code: 21, unique: false };
     if (managed.readOnly) return { error: 'attempt to write a readonly database', code: 8, unique: false };
     const payload = typeof seedJson === 'string' ? seedJson : JSON.stringify(seedJson);
+    this.renewIfWorn(managed, '');
     const before = hooks?.hostChargeSteps ? readMeterSteps(managed.conn) : 0;
     try {
       const raw = managed.conn.seed_json(payload);
@@ -2125,6 +2267,7 @@ export class XdbSqlManager {
       this.chargeDelta(managed.conn, before, hooks);
       // A seed that fails part-way has already created or filled what came before.
       managed.dirty = true;
+      this.reviveIfSpent(managed, err);
       return classifySqlError(err);
     }
   }
@@ -2243,6 +2386,7 @@ export class XdbSqlManager {
         try { existing.conn.free(); } catch { /* ignore */ }
         this.byKey.delete(dstKey);
         this.sharedHandleByKey.delete(dstKey);
+        this.savedImages.delete(dstKey);
       }
 
       const clonedConn = new this.bindings.WasmConnection(
@@ -2260,6 +2404,7 @@ export class XdbSqlManager {
       this.byKey.set(dstKey, {
         key: dstKey,
         conn: clonedConn,
+        limits: { steps: this.maxSteps, memory: this.maxMemory, pageReads: this.maxPageReads },
         persistent: isDeclaredTarget,
         dirty: isDeclaredTarget,
         ephemeral: false,
@@ -2301,6 +2446,7 @@ export class XdbSqlManager {
     }
     this.byKey.delete(key);
     this.sharedHandleByKey.delete(key);
+    this.savedImages.delete(key);
     try { existing.conn.close(); } catch { /* ignore */ }
     try { existing.conn.free(); } catch { /* ignore */ }
     this.onRemove?.(key);
@@ -2319,6 +2465,9 @@ export class XdbSqlManager {
         checksum,
         schemaVersion: managed.schemaVersion,
       };
+      // A copy: the bytes themselves are the host's now (the Worker transfers them).
+      const kept = bytes.byteLength <= MAX_KEPT_IMAGE_BYTES;
+      this.savedImages.set(managed.key, { bytes: kept ? bytes.slice() : null, settings: kept ? this.readSettings(managed.conn) : [] });
       this.onPersist?.(managed.key, bytes, meta);
       return { bytes, meta };
     } catch {
@@ -2392,6 +2541,7 @@ export class XdbSqlManager {
     this.handles.clear();
     this.workspaces.clear();
     this.sharedHandleByKey.clear();
+    this.savedImages.clear();
     this.ephemeralCount = 0;
   }
 }

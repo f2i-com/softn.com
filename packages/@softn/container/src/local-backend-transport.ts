@@ -33,6 +33,7 @@ import type {
   ContainerBootStatus,
   DatabaseConfig,
   SqliteOpName,
+  SqlitePersistenceErrorCode,
   SqlitePersistenceState,
   SqlitePersistenceStatus,
   ZippEngineSource,
@@ -63,6 +64,9 @@ const DEFAULT_LOCAL_FETCH_TIMEOUT_MS = 30_000;
 const LOCAL_ENCODER = new TextEncoder();
 const HEX_TABLE: readonly string[] = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
 const TAB_INSTANCE_ID = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+let transportsMade = 0;
+/** Transports still saving what they had when they were disposed of, by storage prefix: a new one of the same app reads after them. */
+const disposingTransports = new Map<string, Set<Promise<void>>>();
 
 export interface PersistedSqliteRecord {
   format: 'softn-sqlite-v1';
@@ -85,10 +89,10 @@ export interface PersistedSqliteMeta {
 
 export class SqlitePersistenceError extends Error {
   readonly state: SqlitePersistenceState;
-  readonly code: 'quota-exceeded' | 'revision-conflict' | 'io-error' | 'aborted';
+  readonly code: SqlitePersistenceErrorCode;
   constructor(
     state: SqlitePersistenceState,
-    code: 'quota-exceeded' | 'revision-conflict' | 'io-error' | 'aborted',
+    code: SqlitePersistenceErrorCode,
     message: string
   ) {
     super(message);
@@ -121,6 +125,8 @@ const coalescedBlobWrites = new Map<
   string,
   {
     inFlight: boolean;
+    /** The transport whose database this is (`tabId`), when it is one. */
+    writer?: string;
     pending?: Uint8Array | string | PersistedSqliteRecord;
     expectedRevision?: number;
     explicitStorage?: Storage;
@@ -131,13 +137,18 @@ const coalescedBlobWrites = new Map<
 >();
 
 async function drainCoalescedWritesForPrefix(storagePrefix: string, cancelPending = false): Promise<void> {
-  const waiters: Promise<void>[] = [];
-  for (const [key, slot] of coalescedBlobWrites) {
-    if (!key.startsWith(storagePrefix)) continue;
-    if (cancelPending) slot.pending = undefined;
-    waiters.push(slot.done.catch(() => undefined));
+  await Promise.all(disposingTransports.get(storagePrefix) ?? []);
+  // Again after each round: a write of another transport's waits for the one before it.
+  for (;;) {
+    const waiters: Promise<void>[] = [];
+    for (const [key, slot] of coalescedBlobWrites) {
+      if (!key.startsWith(storagePrefix)) continue;
+      if (cancelPending) slot.pending = undefined;
+      waiters.push(slot.done.catch(() => undefined));
+    }
+    if (waiters.length === 0) return;
+    await Promise.all(waiters);
   }
-  if (waiters.length > 0) await Promise.all(waiters);
 }
 
 function openSqliteIdbFresh(version = SQLITE_IDB_VERSION, retried = false): Promise<IDBDatabase | null> {
@@ -555,6 +566,12 @@ function savePersistedBlob(
   options?: { expectedRevision?: number; metaKey?: string }
 ): Promise<void> {
   const slot = coalescedBlobWrites.get(key);
+  const writer = isVersionedSqliteRecord(value) ? value.tabId : undefined;
+  // Another copy of the app in this page is saving the same database: after it, and held
+  // against what it saved. (In the place of its next image, that one was never written.)
+  if (slot && slot.writer !== writer) {
+    return slot.done.then(() => savePersistedBlob(key, value, explicitStorage, options));
+  }
   if (slot) {
     slot.pending = value;
     slot.explicitStorage = explicitStorage;
@@ -566,6 +583,7 @@ function savePersistedBlob(
   }
   const entry: {
     inFlight: boolean;
+    writer?: string;
     pending?: Uint8Array | string | PersistedSqliteRecord;
     expectedRevision?: number;
     explicitStorage?: Storage;
@@ -574,6 +592,7 @@ function savePersistedBlob(
     done: Promise<void>;
   } = {
     inFlight: true,
+    writer,
     pending: value,
     expectedRevision: options?.expectedRevision,
     explicitStorage,
@@ -658,6 +677,9 @@ export class LocalBackendTransport implements BackendTransport {
   readonly cookieJar = new VirtualCookieJar();
 
   private readonly storagePrefix: string;
+  /** Whose a saved database is. Two copies of an app in one page are two, as two tabs are: under one name, each took the other's for its own and wrote over it. */
+  private readonly instanceId = `${TAB_INSTANCE_ID}-${++transportsMade}`;
+  private endDisposing: (() => void) | null = null;
   private readonly persistStorage: boolean;
   private readonly seedOnly: boolean;
   private readonly maxPersistedSqliteDbs: number;
@@ -885,6 +907,7 @@ export class LocalBackendTransport implements BackendTransport {
       this.disposeTimer = null;
     }
     this.disposed = true;
+    this.endDisposing?.();
     this.rejectAllPending(new Error('LocalBackendTransport disposed'));
     try {
       this.worker?.terminate();
@@ -944,6 +967,13 @@ export class LocalBackendTransport implements BackendTransport {
         const nextRev = Math.max(prevRev + 1, msg.meta?.revision ?? prevRev + 1);
         const checksum = msg.meta?.checksum ?? '';
         const schemaVersion = msg.meta?.schemaVersion ?? 1;
+        // The image that is kept already (a CREATE TABLE IF NOT EXISTS each start runs, a row
+        // set to what it was): not a save, which the app's other tabs would have to give way to.
+        const last = this.persistenceStatuses.get(dbKey);
+        if (checksum && last?.state === 'saved' && last.checksum === checksum) {
+          this.pendingPersistWrites.set(dbKey, Promise.resolve(last));
+          return;
+        }
         const unsavedLimit = (why: string) => {
           const status: SqlitePersistenceStatus = {
             dbKey,
@@ -998,7 +1028,7 @@ export class LocalBackendTransport implements BackendTransport {
           checksum,
           schemaVersion,
           updatedAt,
-          tabId: TAB_INSTANCE_ID,
+          tabId: this.instanceId,
           bytes: msg.bytes,
         };
         const writePromise = savePersistedBlob(`${this.storagePrefix}sqlite:${dbKey}`, record, this.storage, {
@@ -1063,6 +1093,7 @@ export class LocalBackendTransport implements BackendTransport {
               byteLength: msg.bytes.byteLength,
               updatedAt,
               error: message,
+              ...(pErr ? { code: pErr.code } : {}),
             };
             this.setPersistenceStatus(failedStatus);
             this.onConsole?.('warn', `[backend] Failed to persist SQLite database "${dbKey}": ${message}`);
@@ -1339,7 +1370,7 @@ export class LocalBackendTransport implements BackendTransport {
         if (st.state === 'storage-limit-reached' || st.state === 'unsaved-changes') {
           throw new SqlitePersistenceError(
             st.state,
-            st.state === 'storage-limit-reached' ? 'quota-exceeded' : 'io-error',
+            st.code ?? (st.state === 'storage-limit-reached' ? 'quota-exceeded' : 'io-error'),
             st.error || `Failed to persist database "${key}" (${st.state})`
           );
         }
@@ -1350,7 +1381,7 @@ export class LocalBackendTransport implements BackendTransport {
           if (existing.state === 'storage-limit-reached' || existing.state === 'unsaved-changes') {
             throw new SqlitePersistenceError(
               existing.state,
-              existing.state === 'storage-limit-reached' ? 'quota-exceeded' : 'io-error',
+              existing.code ?? (existing.state === 'storage-limit-reached' ? 'quota-exceeded' : 'io-error'),
               existing.error || `Failed to persist database "${key}" (${existing.state})`
             );
           }
@@ -1530,6 +1561,7 @@ export class LocalBackendTransport implements BackendTransport {
     }
     this.inlineSession = null;
     this.disposing = true;
+    const mayHaveUnsaved = this.isReady && this.persistStorage;
     if (!this.isReady) {
       this.rejectReady(disposeErr);
     }
@@ -1540,6 +1572,18 @@ export class LocalBackendTransport implements BackendTransport {
       // from this run is allowed to survive or needs a final storage flush.
       this.finishWorkerDispose();
     } else if (this.worker) {
+      if (mayHaveUnsaved) {
+        const disposing = disposingTransports.get(this.storagePrefix) ?? new Set<Promise<void>>();
+        disposingTransports.set(this.storagePrefix, disposing);
+        const ended = new Promise<void>((resolve) => {
+          this.endDisposing = resolve;
+        });
+        disposing.add(ended);
+        void ended.then(() => {
+          disposing.delete(ended);
+          if (disposing.size === 0) disposingTransports.delete(this.storagePrefix);
+        });
+      }
       // Give the backend worker a brief window to flush debounced SQLite/VFS writes
       // and reply with `{ type: 'disposed' }` before forcefully terminating it.
       try {

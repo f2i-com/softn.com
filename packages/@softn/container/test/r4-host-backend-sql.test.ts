@@ -142,6 +142,41 @@ function handleRequest(req) {
     t.dispose();
   });
 
+  it('answers a write with RETURNING its rows, rowCount() and lastInsertId(), as the native hosts do', async () => {
+    const t = transport({ runtime: 'php', entry: 'index.php', mode: 'ssr' }, {
+      'index.php': `<?php
+$pdo = new PDO('sqlite:app.db');
+$out = [];
+$s = $pdo->query("INSERT INTO hits(n) VALUES(4) RETURNING id, n");
+$out['query'] = [$s->fetchAll(PDO::FETCH_ASSOC), $s->rowCount(), $pdo->lastInsertId()];
+$s = $pdo->prepare("INSERT INTO hits(n) VALUES(?),(?) RETURNING id");
+$s->execute([5, 6]);
+$out['prepared'] = [$s->fetchAll(PDO::FETCH_COLUMN), $s->rowCount(), $pdo->lastInsertId()];
+$s = $pdo->query("WITH v(t) AS (SELECT 7) INSERT INTO hits(n) SELECT t FROM v RETURNING id");
+$out['with'] = [$s->fetchAll(PDO::FETCH_COLUMN), $s->rowCount(), $pdo->lastInsertId()];
+$s = $pdo->query("UPDATE hits SET n = 0 WHERE id > 2 RETURNING id");
+$out['update'] = [$s->fetchAll(PDO::FETCH_COLUMN), $s->rowCount(), $pdo->lastInsertId()];
+$s = $pdo->query("DELETE FROM hits WHERE id = 99 RETURNING id");
+$out['none'] = [$s->fetchAll(PDO::FETCH_COLUMN), $s->rowCount(), $pdo->lastInsertId()];
+$s = $pdo->query("SELECT id FROM hits WHERE id = 1");
+$out['read'] = [$s->fetchAll(PDO::FETCH_COLUMN), $s->rowCount(), $pdo->lastInsertId()];
+echo json_encode($out);
+`,
+    });
+    await t.ready;
+    const answer = await get(t, '/index.php');
+    expect(answer.status, answer.text).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({
+      query: [[{ id: 1, n: 4 }], 1, '1'],
+      prepared: [[2, 3], 2, '3'],
+      with: [[4], 1, '4'],
+      update: [[3, 4], 2, '4'],
+      none: [[], 0, '4'],
+      read: [[1], 1, '4'],
+    });
+    t.dispose();
+  });
+
   it('serves a PHP app that opens PDO in every request, file and in-memory', async () => {
     const t = transport({ runtime: 'php', entry: 'index.php', mode: 'ssr' }, {
       'index.php': `<?php

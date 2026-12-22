@@ -177,6 +177,9 @@ export type SqlitePersistenceState =
   | 'unsaved-changes'
   | 'storage-limit-reached';
 
+/** Why a database was not saved; `revision-conflict`: another tab has saved it since this one read it. */
+export type SqlitePersistenceErrorCode = 'quota-exceeded' | 'revision-conflict' | 'io-error' | 'aborted';
+
 /** Acknowledged persistence metadata for one SQLite database. */
 export interface SqlitePersistenceStatus {
   dbKey: string;
@@ -187,6 +190,7 @@ export interface SqlitePersistenceStatus {
   byteLength?: number;
   updatedAt?: number;
   error?: string;
+  code?: SqlitePersistenceErrorCode;
 }
 
 /** Consistent snapshot export returned by `db.exportSnapshot()`. */
@@ -996,6 +1000,8 @@ export type HostToWorkerMsg =
   | { type: 'idb-held'; id: number; parts: Record<string, string | null> }
   /** Parts of the app's IndexedDB another tab (or the same app elsewhere in this page) kept, together: taken in in one turn. */
   | { type: 'idb-changed'; parts: Record<string, string | null> }
+  /** Records of the app's (`softn:db`) another tab kept, and the ids of those it removed with the `updated_at` they had. */
+  | { type: 'db-changed'; collections: Record<string, { records: unknown[]; removed: Array<[id: string, updatedAt: string]> }> }
   /** Whether the page kept the parts of the app's IndexedDB written in a batch (`idb-writes`): a transaction is complete only once they are. */
   | { type: 'idb-kept'; id: number; ok: boolean }
   /** The app is not on screen (`pause`) or is again (`resume`): its timers wait meanwhile. */
@@ -1018,7 +1024,8 @@ export type WorkerToHostMsg =
   | { type: 'session-storage-write'; op: 'set' | 'remove' | 'clear'; key?: string; value?: string }
   | { type: 'console'; level: 'log' | 'info' | 'warn' | 'error'; text: string }
   | { type: 'storage-write'; op: 'set' | 'remove' | 'clear'; key?: string; value?: string }
-  | { type: 'db-write'; collection: string; records: unknown[] }
+  /** The records of a collection to keep; `id` is the one the write created, changed or (when it is not among them) removed. */
+  | { type: 'db-write'; collection: string; id: string; records: unknown[] }
   /**
    * Parts of the app's IndexedDB databases to keep (each its text), or to let go of (null):
    * all a turn wrote, kept together (a transaction is kept whole or not at all).

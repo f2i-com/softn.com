@@ -891,6 +891,10 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       var mapId = mat.map ? this._syncTexture(mat.map) : 0;
       var alphaMapId = mat.alphaMap ? this._syncTexture(mat.alphaMap) : 0;
       var emissiveMapId = mat.emissiveMap ? this._syncTexture(mat.emissiveMap) : 0;
+      var normalMapId = mat.normalMap ? this._syncTexture(mat.normalMap) : 0;
+      var roughnessMapId = mat.roughnessMap ? this._syncTexture(mat.roughnessMap) : 0;
+      var metalnessMapId = mat.metalnessMap ? this._syncTexture(mat.metalnessMap) : 0;
+      var ns = normalMapId && mat.normalScale;
 
       var c = mat.color;
       var em = mat.emissive;
@@ -910,6 +914,8 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         (mat.polygonOffset ? 256 : 0) | (mat.flatShading ? 512 : 0) | (mat.sizeAttenuation ? 1024 : 0);
       if (id && st && st.flags === flags && st.version === mat.version && st.defSig === defSig &&
           st.mapId === mapId && st.alphaMapId === alphaMapId && st.emissiveMapId === emissiveMapId &&
+          st.normalMapId === normalMapId && st.roughnessMapId === roughnessMapId && st.metalnessMapId === metalnessMapId &&
+          st.nsx === (ns ? ns.x : 0) && st.nsy === (ns ? ns.y : 0) &&
           st.r === (c && c.r) && st.g === (c && c.g) && st.b === (c && c.b) &&
           st.er === (em && em.r) && st.eg === (em && em.g) && st.eb === (em && em.b) &&
           st.emissiveIntensity === mat.emissiveIntensity && st.roughness === mat.roughness &&
@@ -963,7 +969,8 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       if (typeof mat.roughness === 'number') spec.roughness = mat.roughness;
       if (typeof mat.metalness === 'number') spec.metalness = mat.metalness;
       if (typeof mat.wireframe === 'boolean') spec.wireframe = mat.wireframe;
-      if (typeof mat.alphaTest === 'number' && mat.alphaTest > 0) spec.alphaTest = mat.alphaTest;
+      // What is not set is left out, unless it was set before: then it is taken off again.
+      if (typeof mat.alphaTest === 'number' && (mat.alphaTest > 0 || (st && st.alphaTest > 0))) spec.alphaTest = mat.alphaTest;
       if (typeof mat.size === 'number') spec.size = mat.size;
       if (typeof mat.sizeAttenuation === 'boolean') spec.sizeAttenuation = mat.sizeAttenuation;
       if (typeof mat.polygonOffset === 'boolean') spec.polygonOffset = mat.polygonOffset;
@@ -975,8 +982,12 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       if (typeof mat.scale === 'number') spec.scale = mat.scale;
       if (typeof mat.flatShading === 'boolean') spec.flatShading = mat.flatShading;
       if (mapId) spec.map = mapId; else if ('map' in mat) spec.map = 0;
-      if (alphaMapId) spec.alphaMap = alphaMapId;
-      if (emissiveMapId) spec.emissiveMap = emissiveMapId;
+      if (alphaMapId || (st && st.alphaMapId)) spec.alphaMap = alphaMapId;
+      if (emissiveMapId || (st && st.emissiveMapId)) spec.emissiveMap = emissiveMapId;
+      if (normalMapId || (st && st.normalMapId)) spec.normalMap = normalMapId;
+      if (roughnessMapId || (st && st.roughnessMapId)) spec.roughnessMap = roughnessMapId;
+      if (metalnessMapId || (st && st.metalnessMapId)) spec.metalnessMap = metalnessMapId;
+      if (ns) spec.normalScale = [ns.x, ns.y];
 
       var uSigs = Object.create(null);
       if (isShader) {
@@ -1004,6 +1015,8 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       this._matState.set(mat, {
         id:id, flags:flags, version:mat.version, defSig:defSig, uSigs:uSigs, seq:this._renderSeq,
         mapId:mapId, alphaMapId:alphaMapId, emissiveMapId:emissiveMapId,
+        normalMapId:normalMapId, roughnessMapId:roughnessMapId, metalnessMapId:metalnessMapId,
+        nsx:ns ? ns.x : 0, nsy:ns ? ns.y : 0,
         r:c && c.r, g:c && c.g, b:c && c.b, er:em && em.r, eg:em && em.g, eb:em && em.b,
         emissiveIntensity:mat.emissiveIntensity, roughness:mat.roughness, metalness:mat.metalness,
         opacity:mat.opacity, side:mat.side, blending:mat.blending, size:mat.size, linewidth:mat.linewidth,
@@ -1608,6 +1621,9 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
               object: guestObj,
             };
             if (typeof h.fi === 'number') item.faceIndex = h.fi;
+            item.face = Array.isArray(h.f)
+              ? { a: h.f[0], b: h.f[1], c: h.f[2], normal: makeVec3(h.f[3], h.f[4], h.f[5], vec3Ctor), materialIndex: h.f[6] }
+              : null;
             if (Array.isArray(h.uv)) item.uv = makeVec2(h.uv[0], h.uv[1], vec2Ctor);
             if (typeof h.ii === 'number') {
               var sources = guestObj.userData && guestObj.userData.softnInstanceSources;

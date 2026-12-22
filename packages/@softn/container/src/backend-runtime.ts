@@ -648,6 +648,8 @@ export class BackendWorkerSession {
   private rustOverlayWrites: Record<string, string> = Object.create(null);
   private rustOverlayDeleted = new Set<string>();
   private rustOverlayDirs = new Set<string>();
+  /** The files the backend wrote are past what is kept, and it has been said. */
+  private overlayTooLarge = false;
   private instructionBudget = 200_000_000;
   private rustTimerHandle: ReturnType<typeof setTimeout> | null = null;
   private sqlFlushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -676,6 +678,23 @@ export class BackendWorkerSession {
       this.sqlFlushTimer = null;
     }
     this.sqlManager?.flushDirty();
+  }
+
+  /**
+   * Whether an overlay is too large to keep. The one saved last stays then: it was taken for
+   * an empty one, and every file the app had kept was gone at the next visit.
+   */
+  private overlayPastLimit(length: number): boolean {
+    if (length <= MAX_OVERLAY_TOTAL_BYTES) return false;
+    if (!this.overlayTooLarge) {
+      this.overlayTooLarge = true;
+      this.postToHost({
+        type: 'console',
+        level: 'warn',
+        text: `[backend] The files this app has written are more than the ${MAX_OVERLAY_TOTAL_BYTES / 1024 / 1024} MB kept between visits. What it writes now is not saved until they are fewer or smaller.`,
+      });
+    }
+    return true;
   }
 
   private emitStatus(status: ContainerBootStatus): void {
@@ -1002,7 +1021,7 @@ export class BackendWorkerSession {
       // then; a file removed is listed in `deleted`. Empty is nothing changed. It was read as
       // everything removed: the boot after a visit that wrote files kept an empty overlay, and
       // the visit after that had none of them (a generated secret, an upload).
-      if (!raw || raw.length > MAX_OVERLAY_TOTAL_BYTES || raw === '{"writes":{},"deleted":[],"dirs":[]}') return;
+      if (!raw || raw === '{"writes":{},"deleted":[],"dirs":[]}' || this.overlayPastLimit(raw.length)) return;
       const delta = JSON.parse(raw) as {
         writes?: Record<string, string>;
         deleted?: string[];
@@ -1059,7 +1078,8 @@ export class BackendWorkerSession {
         deleted: [...nextDeleted].sort(),
         dirs: [...nextDirs].sort(),
       });
-      if (merged.length <= MAX_OVERLAY_TOTAL_BYTES) {
+      if (!this.overlayPastLimit(merged.length)) {
+        this.overlayTooLarge = false;
         this.rustOverlayWrites = nextWrites;
         this.rustOverlayDeleted = nextDeleted;
         this.rustOverlayDirs = nextDirs;
@@ -1522,8 +1542,9 @@ export class BackendWorkerSession {
       if (this.phpApp) {
         try {
           const rawOverlay = this.phpApp.exportOverlayJson();
-          if (rawOverlay !== this.lastRawPhpOverlay) {
+          if (rawOverlay !== this.lastRawPhpOverlay && !this.overlayPastLimit(rawOverlay.length)) {
             this.lastRawPhpOverlay = rawOverlay;
+            this.overlayTooLarge = false;
             const snap = sanitizePhpOverlayJson(rawOverlay, this.backend?.entry, this.manifestPrivatePaths);
             const isEmptySnap = snap === '{"writes":{},"deleted":[],"dirs":[]}';
             if (snap !== this.lastPhpOverlaySnapshot && (!isEmptySnap || this.lastPhpOverlaySnapshot !== '')) {

@@ -32,6 +32,7 @@ export interface ThreeFrameResolvers extends WebGLExecResolvers {
 type GltfLoaderModule = {
   GLTFLoader: new (manager?: import('three').LoadingManager) => {
     setMeshoptDecoder?: (decoder: unknown) => unknown;
+    register?: (plugin: (parser: unknown) => { name: string }) => unknown;
     parse: (
       data: ArrayBuffer | string,
       path: string,
@@ -78,6 +79,8 @@ function safePerspectiveNear(near: number, far: number): number {
   }
   return n;
 }
+
+const BLOB_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const SHADER_RECOMPILE_KEYS = new Set([
   'transparent', 'side', 'vertexColors', 'flatShading', 'fog', 'alphaTest',
@@ -536,8 +539,10 @@ export class ThreeWorkerHost {
       templatePromise = this.ensureGltfLoader().then(async (mod) => {
         if (!mod?.GLTFLoader) return null;
         const manager = new THREE.LoadingManager();
+        const ownBlobs = `blob:${globalThis.origin}/`;
         manager.setURLModifier((url) => {
-          if (/^data:/i.test(url)) return url;
+          // A picture inside a .glb: the loader's own address for it (one the model names is taken out below).
+          if (/^data:/i.test(url) || (url.startsWith(ownBlobs) && BLOB_UUID_RE.test(url.slice(ownBlobs.length)))) return url;
           const rel = url.replace(/^\.\/+/, '').replace(/^\/+/, '');
           const sideBytes = resolvers.getArchiveBytes?.(rel) ?? resolvers.getArchiveBytes?.(`${baseDir}${rel}`);
           if (sideBytes && sideBytes.byteLength > 0) {
@@ -552,6 +557,16 @@ export class ThreeWorkerHost {
           return 'data:,';
         });
         const loader = new mod.GLTFLoader(manager);
+        loader.register?.((parser) => {
+          const json = (parser as { json?: { buffers?: unknown; images?: unknown } }).json;
+          for (const list of [json?.buffers, json?.images]) {
+            if (!Array.isArray(list)) continue;
+            for (const item of list as Array<{ uri?: unknown } | null>) {
+              if (item && typeof item.uri === 'string' && /^\s*blob:/i.test(item.uri)) item.uri = 'data:application/octet-stream;base64,';
+            }
+          }
+          return { name: 'softn-uri-guard' };
+        });
         if (mod.MeshoptDecoder && typeof loader.setMeshoptDecoder === 'function') {
           loader.setMeshoptDecoder(mod.MeshoptDecoder);
         }
@@ -1586,6 +1601,9 @@ export class ThreeWorkerHost {
         m[tk] = nextTex;
       }
     }
+    if (Array.isArray(spec.normalScale) && (m.normalScale as import('three').Vector2 | undefined)?.isVector2) {
+      (m.normalScale as import('three').Vector2).set(spec.normalScale[0], spec.normalScale[1]);
+    }
     if ((mat as import('three').ShaderMaterial).isShaderMaterial) {
       const sm = mat as import('three').ShaderMaterial;
       let recompile = shaderPropsChanged;
@@ -1853,6 +1871,8 @@ export class ThreeWorkerHost {
     fi?: number;
     uv?: [number, number];
     ii?: number;
+    /** The face hit: its corners, its normal in the space of the object the hit is on, and its material. */
+    f?: number[];
   }> {
     const THREE = this.THREE;
     const entry = this.renderers.get(rendererId);
@@ -1867,7 +1887,9 @@ export class ThreeWorkerHost {
 
     const raycaster = new THREE.Raycaster();
     raycaster.ray.origin.set(origin[0] || 0, origin[1] || 0, origin[2] || 0);
-    raycaster.ray.direction.set(direction[0] || 0, direction[1] || 0, direction[2] || -1).normalize();
+    // Each part as it is, 0 among them (a level ray is one with z = 0); -z only for no direction at all.
+    const [dx, dy, dz] = [0, 1, 2].map((i) => (Number.isFinite(direction[i]) ? direction[i] : 0));
+    raycaster.ray.direction.set(dx, dy, dx || dy || dz ? dz : -1).normalize();
     raycaster.near = Number.isFinite(near) ? near : 0;
     raycaster.far = Number.isFinite(far) ? far : Infinity;
     if (cameraId && cameraId > 0) {
@@ -1898,16 +1920,25 @@ export class ThreeWorkerHost {
       fi?: number;
       uv?: [number, number];
       ii?: number;
+      f?: number[];
     }> = [];
     for (let i = 0; i < hits.length && i < 64; i++) {
       const h = hits[i];
       // A loaded model's own meshes (loadGLTF) are the Worker's and carry no id of the app's:
       // the hit is on the nearest object up from it that the app holds, the model's.
       let snId = 0;
+      let on: import('three').Object3D | null = null;
       for (let o: import('three').Object3D | null = h.object ?? null, depth = 0; o && !snId && depth < MAX_OBJECTS; o = o.parent, depth++) {
         snId = Number(o.userData?.__snId) || 0;
+        on = o;
       }
-      if (!snId) continue;
+      if (!snId || !on) continue;
+      let f: number[] | undefined;
+      if (h.face) {
+        const normal = h.face.normal.clone();
+        if (on !== h.object) normal.transformDirection(h.object.matrixWorld).transformDirection(on.matrixWorld.clone().invert());
+        f = [h.face.a, h.face.b, h.face.c, normal.x, normal.y, normal.z, h.face.materialIndex ?? 0];
+      }
       out.push({
         id: snId,
         d: h.distance,
@@ -1915,6 +1946,7 @@ export class ThreeWorkerHost {
         ...(typeof h.faceIndex === 'number' ? { fi: h.faceIndex } : {}),
         ...(h.uv ? { uv: [h.uv.x, h.uv.y] } : {}),
         ...(typeof h.instanceId === 'number' ? { ii: h.instanceId } : {}),
+        ...(f ? { f } : {}),
       });
     }
     return out;

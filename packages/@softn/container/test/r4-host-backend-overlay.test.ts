@@ -143,3 +143,62 @@ describe('r4 host: a Rust backend\'s written files are kept', () => {
     expect(second.overlays()[second.overlays().length - 1]).toContain('from-get.txt');
   });
 });
+
+describe('files a backend wrote that are more than is kept', () => {
+  const PHP_APP = {
+    'index.php': `<?php
+$a = $_GET['a'] ?? '';
+if ($a === 'note') { file_put_contents('notes.txt', 'my important note'); echo 'ok'; }
+elseif ($a === 'big') { file_put_contents('up' . $_GET['n'] . '.bin', str_repeat('abcdefgh', 1024 * 1024)); echo 'ok'; }
+elseif ($a === 'drop') { unlink('up0.bin'); file_put_contents('later.txt', 'later'); echo 'ok'; }
+else { echo file_exists('notes.txt') ? file_get_contents('notes.txt') : 'MISSING'; }`,
+  };
+
+  it('leaves a PHP app the files saved before, says so once, and saves again when they fit', async () => {
+    let kept: string | undefined;
+    const visit = async (...queries: string[]) => {
+      const sent: BackendToHostMsg[] = [];
+      let ready!: () => void;
+      const isReady = new Promise<void>((r) => (ready = r));
+      const waiting = new Map<number, (body: string) => void>();
+      const s = new BackendWorkerSession((m) => {
+        sent.push(m);
+        if (m.type === 'ready') ready();
+        if (m.type === 'response') waiting.get(m.reqId)?.(new TextDecoder().decode(m.bodyBytes));
+        if (m.type === 'php-overlay-persist') kept = m.overlayJson;
+      });
+      void s.handleMessage({
+        type: 'init',
+        appId: 'overlay-limit',
+        backend: { runtime: 'php', entry: 'index.php', mode: 'ssr' },
+        databases: [],
+        textFiles: PHP_APP,
+        binaryFiles: {},
+        runtimeUrl: '/runtime/',
+        initialPhpOverlay: kept,
+      });
+      await isReady;
+      const answers: string[] = [];
+      for (const [i, query] of queries.entries()) {
+        answers.push(
+          await new Promise<string>((resolve) => {
+            waiting.set(i + 1, resolve);
+            void s.handleMessage({ type: 'fetch', reqId: i + 1, method: 'POST', path: '/index.php', query, headers: {} });
+          })
+        );
+      }
+      s.dispose();
+      return { answers, said: sent.filter((m) => m.type === 'console' && m.level === 'warn' && /16 MB/.test(m.text)).length };
+    };
+
+    // Two files of 8 MB are 21 MB as they are kept (base64).
+    const first = await visit('a=note', 'a=big&n=0', 'a=big&n=1', 'a=read', 'a=read');
+    expect(first).toEqual({ answers: ['ok', 'ok', 'ok', 'my important note', 'my important note'], said: 1 });
+    expect(Object.keys(JSON.parse(kept!).writes)).toContain('notes.txt');
+    expect((await visit('a=read')).answers).toEqual(['my important note']);
+
+    const back = await visit('a=big&n=1', 'a=drop');
+    expect(back.answers).toEqual(['ok', 'ok']);
+    expect(Object.keys(JSON.parse(kept!).writes).sort()).toEqual(['later.txt', 'notes.txt', 'up1.bin']);
+  });
+});

@@ -89,6 +89,8 @@ declare const __SOFTN_INLINE_WORKER__: boolean | undefined;
 const RUNTIME_VERSION = '0.0.62';
 const PLATFORM_MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
 const PLATFORM_MAX_WORKSPACE_DBS = 32;
+/** The files of an app's picks it may hold open at once, and so the most one pick may give it. */
+const MAX_PICKED_FILES = 128;
 
 const WORKSPACE_SQLITE_OP_SET = new Set<string>([
   'workspace_create',
@@ -754,12 +756,63 @@ function loadPersistedDb(base: string, storage: Storage | undefined): Record<str
   }
 }
 
+/** What this page's Worker holds of a collection, by id: when each was last changed, null for one removed elsewhere. */
+type SeenRecords = Map<string, string | null>;
+
+function recordId(record: unknown): string | null {
+  const id = record && typeof record === 'object' ? (record as { id?: unknown }).id : undefined;
+  return id === undefined || id === null ? null : String(id);
+}
+
+/** When a record was last changed, as the Worker writes it (an ISO time, which sorts as text). */
+function recordStamp(record: unknown): string {
+  const at = (record as { updated_at?: unknown }).updated_at;
+  return typeof at === 'string' ? at : '';
+}
+
 /**
- * Keep a collection of the app's records. Refused past `quotaBytes` for all of them together:
+ * A collection as this tab's Worker has it, put together with what is kept of it: another tab
+ * may have kept records this one has not been told of yet. The record the write is about is
+ * this tab's; of the others the later is kept. `records` itself when they agree.
+ */
+function mergeRecords(kept: unknown[], records: unknown[], changed: string, seen: SeenRecords | undefined): unknown[] {
+  const theirs = new Map<string, unknown>();
+  for (const record of kept) {
+    const id = recordId(record);
+    if (id !== null) theirs.set(id, record);
+  }
+  let same = true;
+  const merged: unknown[] = [];
+  for (const record of records) {
+    const id = recordId(record);
+    const other = id === null ? undefined : theirs.get(id);
+    if (id !== null) theirs.delete(id);
+    if (id !== null && id !== changed) {
+      // Kept once, and not there now: another tab removed it.
+      if (other === undefined && seen?.has(id)) {
+        same = false;
+        continue;
+      }
+      if (other !== undefined && recordStamp(other) > recordStamp(record)) {
+        same = false;
+        merged.push(other);
+        continue;
+      }
+    }
+    merged.push(record);
+  }
+  theirs.delete(changed);
+  if (same && theirs.size === 0) return records;
+  return [...merged, ...theirs.values()];
+}
+
+/**
+ * Keep a collection of the app's records, as `merge` puts it together with what is kept of it
+ * now (without one, in its place). Refused past `quotaBytes` for all of them together:
  * the Worker counts too, but what is written to the embedding page's storage is decided
  * here, where the app's script has no say.
  */
-export function savePersistedDbCollection(base: string, collection: string, records: unknown[], quotaBytes: number, storage = browserStorage()): boolean {
+export function savePersistedDbCollection(base: string, collection: string, records: unknown[], quotaBytes: number, storage = browserStorage(), merge?: (kept: unknown[]) => unknown[]): boolean {
   if (!storage) return false;
   // The name is the app's word, and a key of an object here: not one that is the object's own
   // machinery (`__proto__` would replace what the records are kept in).
@@ -767,7 +820,8 @@ export function savePersistedDbCollection(base: string, collection: string, reco
   if (!Array.isArray(records)) return true;
   try {
     const current = loadPersistedDb(base, storage);
-    current[collection] = records;
+    const kept = Object.hasOwn(current, collection) ? current[collection] : undefined;
+    current[collection] = merge && Array.isArray(kept) ? merge(kept) : records;
     const text = JSON.stringify(current);
     if (text.length * 2 > quotaBytes) return false;
     storage.setItem(`${base}db`, text);
@@ -989,6 +1043,16 @@ export async function mountSoftNContainer(
     if (kept || storageRefused) return;
     storageRefused = true;
     options.onError?.(new Error('This app’s data could not be kept: the browser’s storage for this page is full or unavailable.'));
+  };
+  let databaseConflictTold = false;
+  const databaseSaved = (status: SqlitePersistenceStatus): void => {
+    // Not saved again until the page is loaded again: the person is told, once, as of any data
+    // that is not kept. (It was a line in the console, and a day's work was gone at the next visit.)
+    if (status.code === 'revision-conflict' && !databaseConflictTold && !disposed) {
+      databaseConflictTold = true;
+      options.onError?.(new Error('This app is open somewhere else too, and its data was saved there since it was opened here. What is changed here is not kept: reload the page to go on from what was saved.'));
+    }
+    options.onPersistenceChange?.(status);
   };
   // An app nested in another (`<softn-app>` in an app's page): a web app, as the app around it is.
   const nested = nestedMounts.get(options);
@@ -1639,6 +1703,63 @@ export async function mountSoftNContainer(
   const persistStorage = !agent && options.persistStorage !== false && !nested;
   const storage = persistStorage ? options.storage ?? browserStorage() : undefined;
   let cachedPersistedBytes: number | null = null;
+  /** The app's records (`softn:db`) its Worker has been handed or has kept, by collection. */
+  const seenRecords = new Map<string, SeenRecords>();
+  const noteSeenRecords = (collection: string, records: unknown[]): void => {
+    if (!Array.isArray(records)) return;
+    const seen = seenRecords.get(collection) ?? new Map<string, string | null>();
+    for (const record of records) {
+      const id = recordId(record);
+      if (id !== null) seen.set(id, recordStamp(record));
+    }
+    seenRecords.set(collection, seen);
+  };
+  /** Tell the Worker what is kept of the app's records that it does not have, and what is no longer kept. */
+  const hearRecords = (): void => {
+    let kept: Record<string, unknown>;
+    try {
+      const raw = storage?.getItem(`${storageBase}db`);
+      kept = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    } catch {
+      return;
+    }
+    if (!kept || typeof kept !== 'object' || Array.isArray(kept)) return;
+    const collections: Record<string, { records: unknown[]; removed: Array<[string, string]> }> = Object.create(null);
+    for (const name of new Set([...seenRecords.keys(), ...Object.keys(kept)])) {
+      const rows = Object.hasOwn(kept, name) && Array.isArray(kept[name]) ? (kept[name] as unknown[]) : [];
+      const seen = seenRecords.get(name);
+      const records = rows.filter((row) => recordId(row) !== null && seen?.get(recordId(row)!) !== recordStamp(row));
+      const here = new Set(rows.map(recordId));
+      const removed = [...(seen ?? [])].filter((entry): entry is [string, string] => entry[1] !== null && !here.has(entry[0]));
+      if (records.length === 0 && removed.length === 0) continue;
+      noteSeenRecords(name, records);
+      for (const [id] of removed) seen!.set(id, null);
+      collections[name] = { records, removed };
+    }
+    if (Object.keys(collections).length > 0) currentTransport?.post({ type: 'db-changed', collections });
+  };
+  /** Keep what the Worker wrote to a collection: `changed` is the record it created, changed or removed. */
+  const keepRecords = (collection: string, records: unknown[], changed: string): boolean => {
+    let others = false;
+    const kept = savePersistedDbCollection(
+      storageBase,
+      collection,
+      records,
+      limits.storageQuotaBytes - persistedStorageBytes(storageBase, storage) - persistedIdbBytes(storageBase, storage),
+      storage,
+      (there) => {
+        const merged = mergeRecords(there, records, changed, seenRecords.get(collection));
+        others = merged !== records;
+        return merged;
+      }
+    );
+    if (!kept) return false;
+    noteSeenRecords(collection, records);
+    if (Array.isArray(records) && !records.some((record) => recordId(record) === changed)) seenRecords.get(collection)?.delete(changed);
+    if (others) hearRecords();
+    tellNeighbours(storageBase, heard, [`${storageBase}db`]);
+    return true;
+  };
   // What another tab keeps for the same app, told to its Worker as it happens: each tab reads
   // what the other kept before it writes over it. (Each kept the stores it had read when it
   // started, so the same app open in two tabs wrote the other's records away.)
@@ -1647,6 +1768,10 @@ export async function mountSoftNContainer(
     if (disposed || !key.startsWith(storageBase) || !storage) return;
     cachedPersistedBytes = null;
     const rest = key.slice(storageBase.length);
+    if (rest === 'db') {
+      hearRecords();
+      return;
+    }
     // What is kept there now: the event's own value may be older than what this tab kept
     // since, and handed on, this tab's view went back to it.
     let value: string | null;
@@ -1681,6 +1806,7 @@ export async function mountSoftNContainer(
       // read again, and told as gone. Not heard, the app went on with what was there before,
       // and wrote it back.
       for (const key of Object.keys(liveSession.localStorage)) heard(`${storageBase}ls:${key}`);
+      heard(`${storageBase}db`);
       return;
     }
     if (typeof event.key !== 'string') return;
@@ -2155,6 +2281,16 @@ export async function mountSoftNContainer(
   >();
   let fileWriterSeq = 1;
   const workspaceSqliteHandles = new Set<number>();
+  /** The SQLite workspaces (by name) and temporary databases (by handle) the page made, and where. */
+  const pageSqlite = new Map<string | number, LocalBackendTransport>();
+  /** They end with the page that made them: left open, an app was refused one some pages later. */
+  const endSqlite = (id: string | number, transport: LocalBackendTransport) =>
+    void transport.sqliteOp(typeof id === 'string' ? 'workspace_dispose' : 'dispose', [id]).catch(() => undefined);
+  const endPageSqlite = () => {
+    for (const [id, transport] of pageSqlite) endSqlite(id, transport);
+    pageSqlite.clear();
+    workspaceSqliteHandles.clear();
+  };
   let viewportResizeObserver: ResizeObserver | null = null;
   let hostFontStyleEl: HTMLStyleElement | null = null;
   const dynamicFontSheets = new Map<Element, string>();
@@ -2219,7 +2355,7 @@ export async function mountSoftNContainer(
     artifactRegistry.clear();
     pickedFiles.clear();
     fileWriters.clear();
-    workspaceSqliteHandles.clear();
+    endPageSqlite();
     // Databases the session held are let go of, once what it wrote is kept: started again, it holds none.
     idbHoldEpoch++;
     idbHoldsAsked = 0;
@@ -2359,7 +2495,7 @@ export async function mountSoftNContainer(
         maxTotalSqliteBytes: limits.sqliteMaxTotalBytes,
         maxWorkspaceDbs: limits.maxWorkspaceDatabases,
         maxImportBytes: limits.sqliteMaxDatabaseBytes,
-        onPersistenceChange: options.onPersistenceChange,
+        onPersistenceChange: databaseSaved,
         onConsole: options.onConsole,
         onStatus: emitStatus,
       });
@@ -2582,7 +2718,7 @@ export async function mountSoftNContainer(
           maxTotalSqliteBytes: limits.sqliteMaxTotalBytes,
           maxWorkspaceDbs: limits.maxWorkspaceDatabases,
           maxImportBytes: limits.sqliteMaxDatabaseBytes,
-          onPersistenceChange: options.onPersistenceChange,
+          onPersistenceChange: databaseSaved,
           onConsole: options.onConsole,
           onStatus: emitStatus,
         });
@@ -2631,8 +2767,6 @@ export async function mountSoftNContainer(
     cleanupBootFailure();
     throw new Error('Container mount was aborted.');
   }
-  const initialPersistedLs = persistStorage && storage ? loadPersistedStorage(storageBase, storage) : null;
-  let initialPersistedLsConsumed = false;
   const liveSession: PersistedContainerSession = {
     urlPath: savedSession?.urlPath,
     sessionStorage: Object.assign(Object.create(null) as Record<string, string>, savedSession?.sessionStorage ?? {}),
@@ -2641,7 +2775,7 @@ export async function mountSoftNContainer(
       // When `storage` is available, it is the source of truth so deleted keys are never resurrected
       // from an older IndexedDB session mirror; fall back to `savedSession.localStorage` only in
       // opaque/storage-less frames.
-      initialPersistedLs ?? (savedSession?.localStorage ?? {})
+      persistStorage && storage ? loadPersistedStorage(storageBase, storage) : (savedSession?.localStorage ?? {})
     ),
     updatedAt: Date.now(),
   };
@@ -3012,7 +3146,7 @@ export async function mountSoftNContainer(
       disposeAllPreviews();
       pickedFiles.clear();
       fileWriters.clear();
-      workspaceSqliteHandles.clear();
+      endPageSqlite();
       threeHost?.dispose();
       threeHost = null;
       threeHostPromise = null;
@@ -3243,7 +3377,7 @@ export async function mountSoftNContainer(
         },
         onRegisterPickedFile: (file: File) => {
           if (!grantedCaps.has('files')) return null;
-          if (pickedFiles.size >= 128) return null;
+          if ([...pickedFiles.keys()].filter((id) => id.startsWith('picked_')).length >= MAX_PICKED_FILES) return null;
           const id = `picked_${pickedFileSeq++}`;
           pickedFiles.set(id, {
             name: file.name,
@@ -4031,7 +4165,7 @@ export async function mountSoftNContainer(
             // Its records take what its localStorage has left of the one quota.
             if (persistStorage && owns() && currentPatcher === patcher) {
               cachedPersistedBytes = null;
-              storageKept(savePersistedDbCollection(storageBase, msg.collection, msg.records, limits.storageQuotaBytes - persistedStorageBytes(storageBase, storage) - persistedIdbBytes(storageBase, storage), storage));
+              storageKept(keepRecords(msg.collection, msg.records, msg.id));
             } else if (!persistStorage && owns() && currentPatcher === patcher) {
               keepRecordsForMount(msg.collection, msg.records);
             }
@@ -4350,6 +4484,7 @@ export async function mountSoftNContainer(
               }
 
               const useIsolatedWorkspace = !allowFrontendSqlite && (isWorkspaceRequest || targetsWorkspaceHandle);
+              const asker = currentTransport;
               const transportPromise = useIsolatedWorkspace
                 ? ensureWorkspaceSqliteTransport()
                 : ensureLocalSqliteTransport();
@@ -4384,6 +4519,14 @@ export async function mountSoftNContainer(
                     return transport.getPersistenceStatus();
                   }
                   const res = await transport.sqliteOp(op, opArgs);
+                  const made = (res as { id?: unknown } | null)?.id;
+                  if (op === 'workspace_create' ? typeof made === 'string' : typeof made === 'number' && (isCreateTemp || op === 'import_bytes' || op === 'clone')) {
+                    // Made for a page that is gone since: nothing will ask for it.
+                    if (currentTransport !== asker) endSqlite(made as string | number, transport);
+                    else pageSqlite.set(made as string | number, transport);
+                  } else if (op === 'workspace_dispose' || op === 'dispose' || op === 'close') {
+                    pageSqlite.delete(opArgs[0] as string | number);
+                  }
                   if (
                     (op === 'workspace_create_db' ||
                       op === 'workspace_import_bytes' ||
@@ -4555,11 +4698,14 @@ export async function mountSoftNContainer(
                       chosen = [];
                     }
                     const metaList: Array<{ id: string; name: string; size: number; type: string; lastModified: number }> = [];
+                    if (chosen.length > MAX_PICKED_FILES) {
+                      throw new Error(`At most ${MAX_PICKED_FILES} files can be picked at once (${chosen.length} were chosen)`);
+                    }
+                    // Files of earlier picks make room, the oldest first: never one of these, which
+                    // the app was then handed closed.
+                    const earlier = [...pickedFiles.keys()].filter((id) => id.startsWith('file_'));
+                    for (const id of earlier.slice(0, Math.max(0, earlier.length + chosen.length - MAX_PICKED_FILES))) pickedFiles.delete(id);
                     for (const file of chosen) {
-                      if (pickedFiles.size >= 32) {
-                        const oldest = pickedFiles.keys().next().value;
-                        if (oldest !== undefined) pickedFiles.delete(oldest);
-                      }
                       const id = `file_${pickedFileSeq++}`;
                       pickedFiles.set(id, file);
                       metaList.push({
@@ -5300,19 +5446,18 @@ export async function mountSoftNContainer(
           return false;
         };
 
-        const loadInitialIdb = async (): Promise<Record<string, string>> => {
+        /** Whether the session is to have what is in `idbParts`, once that has been read. */
+        const loadInitialIdb = async (): Promise<boolean> => {
           // Without persistStorage: what its pages kept in this mount (keepIdbParts).
-          if (!persistStorage) return Object.fromEntries(idbParts);
-          if (!bundleMayUseIdb()) return {};
-          const backing = await ensureIdbBacking();
-          if (!backing || disposed) return {};
-          return Object.fromEntries(idbParts);
+          if (!persistStorage) return true;
+          if (!bundleMayUseIdb()) return false;
+          return (await ensureIdbBacking()) !== null && !disposed;
         };
 
         let resolvedEngine: { source: WebAssembly.Module | Uint8Array | string | undefined; tier: ZippEngineTier };
-        let initialIdb: Record<string, string>;
+        let idbRead: boolean;
         try {
-          [resolvedEngine, initialIdb] = await Promise.all([resolveFrontendEngine(), loadInitialIdb()]);
+          [resolvedEngine, idbRead] = await Promise.all([resolveFrontendEngine(), loadInitialIdb()]);
         } catch (err) {
           worker?.terminate();
           throw err;
@@ -5326,14 +5471,24 @@ export async function mountSoftNContainer(
           resolveReady();
           return;
         }
-        // Without the page's storage (none, or persistStorage off): what the app kept in this mount.
-        const initialLs =
-          persistStorage && storage
-            ? !initialPersistedLsConsumed && initialPersistedLs
-              ? ((initialPersistedLsConsumed = true), initialPersistedLs)
-              : loadPersistedStorage(storageBase, storage)
-            : Object.assign(Object.create(null) as Record<string, string>, liveSession.localStorage);
-        const initMsg: HostToWorkerMsg = {
+        // Read as the session is handed them, when the engine is here: what another tab keeps
+        // from then on is told to it. (Read before the engine was fetched, what another tab
+        // kept meanwhile was in neither, and this one's first write wrote over it.)
+        const keptNow = () => {
+          const kept = persistStorage ? loadPersistedDb(storageBase, storage) : { ...mountRecords };
+          seenRecords.clear();
+          if (persistStorage) for (const [name, rows] of Object.entries(kept)) noteSeenRecords(name, rows);
+          return {
+            // Without the page's storage (none, or persistStorage off): what the app kept in this mount.
+            initialStorage:
+              persistStorage && storage
+                ? loadPersistedStorage(storageBase, storage)
+                : Object.assign(Object.create(null) as Record<string, string>, liveSession.localStorage),
+            initialDbRecords: kept,
+            initialIdb: idbRead ? Object.fromEntries(idbParts) : {},
+          };
+        };
+        const initMsg: Extract<HostToWorkerMsg, { type: 'init' }> = {
           type: 'init',
           ...(agent ? { agent: { mode: agent.mode, digest: agent.digest, seed: agent.seed, run: agent.nextRun() } } : {}),
           appId,
@@ -5355,10 +5510,8 @@ export async function mountSoftNContainer(
           ...(options.vendorModules ? { vendorModules: options.vendorModules } : {}),
           grantedCapabilities: [...grantedCaps],
           permissions,
-          initialStorage: initialLs,
+          ...keptNow(),
           initialSessionStorage: { ...liveSession.sessionStorage },
-          initialDbRecords: persistStorage ? loadPersistedDb(storageBase, storage) : { ...mountRecords },
-          initialIdb,
           idbApart: idbBacking?.kind === 'indexeddb',
           ...(backendRouting ? { backendRouting } : {}),
           hasSqlite: !agent && !archive.manifest.backend && !options.backendTransport && !options.backendUrl,
@@ -5416,6 +5569,7 @@ export async function mountSoftNContainer(
             },
             terminate: () => inlineSession.dispose(),
           };
+          Object.assign(initMsg, keptNow());
           await inlineSession.handleMessage(initMsg);
           if (paused) void inlineSession.handleMessage({ type: 'pause' });
         } else {
@@ -5479,7 +5633,7 @@ export async function mountSoftNContainer(
       activePreviews.clear();
     }
     if (!grantedCaps.has('sqlite-workspace')) {
-      workspaceSqliteHandles.clear();
+      endPageSqlite();
       if (workspaceSqliteTransport) {
         try {
           workspaceSqliteTransport.dispose();
@@ -5487,6 +5641,7 @@ export async function mountSoftNContainer(
           // Ignore workspace transport teardown error
         }
         workspaceSqliteTransport = null;
+        lazyWorkspaceSqliteBoot = null;
       }
     }
     if (!grantedCaps.has('bluetooth')) {
