@@ -72,6 +72,8 @@ export type PersistedWorkspace = {
   taskGraph: AgentTask[];
   blueprintApproved: boolean;
   mode: string;
+  /** The listed app the project is a copy of. Absent for one that is of its own, and in records written before it was kept. */
+  remixOf?: string;
   leftPanel: string | null;
   leftPanelExpanded: boolean;
   /**
@@ -188,8 +190,6 @@ export interface GlobalSettings {
   requestTimeoutMs?: number;
   /** Output allowance per request: the provider's max_tokens and the budget reservation. */
   maxOutputTokens?: number;
-  /** The person chose to explore without connecting a provider. Absent in settings saved before the choice existed. */
-  setupSkipped?: boolean;
   /** Agent run limits and permissions. Absent in settings saved before the agent loop existed. */
   agentSettings?: { maxSteps: number; runTokenBudget: number; autoCheck: boolean; confirmDeletes: boolean };
   /** Which provider/model pairs were found not to carry native tool calls. */
@@ -507,18 +507,18 @@ function describeStorageFailure(error: unknown): { reason: SaveFailureReason; me
   const name = error instanceof Error ? error.name : '';
   const text = error instanceof Error ? error.message : String(error);
   if (name === 'StoreSilentError') {
-    return { reason: 'unavailable', message: 'This browser’s storage did not answer. Export the bundle to keep your work.' };
+    return { reason: 'unavailable', message: 'This browser’s storage did not answer. Download the .softn file to keep your work.' };
   }
   if (name === 'QuotaExceededError' || /quota/i.test(name + ' ' + text)) {
     return {
       reason: 'quota',
-      message: 'This project is larger than the browser will store. Export the bundle to keep it.',
+      message: 'This project is larger than the browser will store. Download the .softn file to keep it.',
     };
   }
   if (name === 'SecurityError' || /blocked|denied|not allowed/i.test(name + ' ' + text)) {
     return {
       reason: 'blocked',
-      message: 'This browser is not letting SoftN Agent use its storage. Export the bundle to keep your work.',
+      message: 'This browser is not letting SoftN Agent use its storage. Download the .softn file to keep your work.',
     };
   }
   return { reason: 'error', message: `The save did not complete: ${text || name || 'unknown error'}.` };
@@ -527,13 +527,13 @@ function describeStorageFailure(error: unknown): { reason: SaveFailureReason; me
 const NO_STORAGE: SaveResult = {
   ok: false,
   reason: 'unavailable',
-  message: 'This browser has no storage for SoftN Agent here. Export the bundle to keep your work.',
+  message: 'This browser has no storage for SoftN Agent here. Download the .softn file to keep your work.',
 };
 
 const BLOCKED_STORAGE: SaveResult = {
   ok: false,
   reason: 'blocked',
-  message: 'This browser is not letting SoftN Agent use its storage. Export the bundle to keep your work.',
+  message: 'This browser is not letting SoftN Agent use its storage. Download the .softn file to keep your work.',
 };
 
 /**
@@ -669,7 +669,6 @@ export function loadGlobalSettings(): GlobalSettings | null {
       typeof parsed.tokenBudget !== 'number' || !Number.isFinite(parsed.tokenBudget) || parsed.tokenBudget < 0 ||
       !isOptionalPositiveInteger(parsed.requestTimeoutMs) ||
       !isOptionalPositiveInteger(parsed.maxOutputTokens) ||
-      !(parsed.setupSkipped === undefined || typeof parsed.setupSkipped === 'boolean') ||
       !(parsed.agentSettings === undefined || isAgentSettings(parsed.agentSettings)) ||
       !(parsed.toolProtocols === undefined || isToolProtocols(parsed.toolProtocols)) ||
       !(parsed.streamModes === undefined || isStreamModes(parsed.streamModes))
@@ -861,7 +860,7 @@ const CHANGED_IN_ANOTHER_TAB: SaveResult = {
   ok: false,
   reason: 'conflict',
   message:
-    'This project was changed in another tab after it was opened here, so this tab’s copy was not saved over it. Reload to continue from the saved copy. To keep what is in this tab instead, use Export bundle first.',
+    'This project was changed in another tab after it was opened here, so this tab’s copy was not saved over it. Reload to continue from the saved copy. To keep what is in this tab instead, use Download .softn first.',
 };
 
 /**

@@ -41,9 +41,9 @@ export const TO_HOME: Leaving = {
 };
 
 export const TO_BUILDER: Leaving = {
-  going: 'Opening the Builder',
-  kept: 'What it has written so far is kept, and goes to the Builder with the rest of the project. To have the AI finish, ask it again when you are back.',
-  go: 'open the Builder',
+  going: 'Opening Builder',
+  kept: 'What it has written so far is kept, and goes to Builder with the rest of the project. To have the AI finish, ask it again when you are back.',
+  go: 'open Builder',
 };
 
 /** What the person is asked when they leave while a run works: Home, unless said. */

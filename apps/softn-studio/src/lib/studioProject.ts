@@ -247,7 +247,7 @@ export function isRevisionNote(line: string): boolean {
 }
 
 /**
- * `next` with the person's notes from the plan it replaces. Revise brief makes
+ * `next` with the person's notes from the plan it replaces. Changing the brief makes
  * the plan again from the brief, and the notes typed on the plan before were
  * dropped with it: nothing said so, and the build was asked for less than the
  * person had asked for.
@@ -951,8 +951,8 @@ function scaffoldV2ContainerFiles(
             ]
           : [
               '      <section class="card stack gap-xs">',
-              '        <h2>${pages.find((p) => p.id === page)?.label ?? "Home"}</h2>',
-              '        <p class="muted">Starter container ready. Describe what belongs here to build it out.</p>',
+              ...(pagesMeta.length > 1 ? ['        <h2>${pages.find((p) => p.id === page)?.label}</h2>'] : []),
+              `        <p class="muted">This page is empty. Have the AI build it, or open ${logicPath} and write it yourself.</p>`,
               '      </section>',
             ]),
         '    </div>',

@@ -3,12 +3,12 @@
  * The first-run path: a bundled example that ends in a runnable,
  * exportable project.
  *
- * The dashboard offered "Start with AI", which needs a provider key, and
- * "Import bundle", which needs a bundle; a first visit with neither had no
+ * The start page offered to build with an AI, which needs a provider key, and
+ * to open a file, which needs a file; a first visit with neither had no
  * way to a project. Pinned here: the example opens into the stores as a
  * complete project whose manifest passes the validator with no error, so
  * Run and Export are enabled the way the bar computes them; the dashboard
- * offers every example, recent projects or not, each labelled with its language; and
+ * offers every example, recent projects or not, each with its picture and its language; and
  * the bundle it exports is a real archive the validator accepts again.
  */
 
@@ -59,11 +59,12 @@ function probeActions(): ReturnType<typeof useProjectActions> {
 describe('the bundled example', () => {
   it.each([...WEB_STARTERS, ...Object.values(COMPONENT_STARTERS)])('opens an editable $label starter with Run and Export available', async (starter) => {
     const files = await createWebStarter(starter.id);
-    openExampleInStores({ ...starter, files }, 'starter');
+    openExampleInStores({ ...starter, files }, starter.sourceFile);
     const workspace = useWorkspaceStore.getState();
     expect(workspace.projectName).toBe(starter.name);
-    expect(workspace.activeFilePath).toBe('index.html');
-    expect(useAIStore.getState().messages).toEqual([]);
+    // Its page is an empty shell: what is open behind the preview is the source.
+    expect(workspace.activeFilePath).toBe(starter.sourceFile);
+    expect(useAIStore.getState().messages.map((message) => message.greeting)).toEqual([true]);
     const source = useVFSStore.getState().files;
     expect(validateProject(source, workspace.blueprint)).toEqual([]);
     const html = String(source.get('index.html')!.content);
@@ -140,27 +141,27 @@ describe('the bundled example', () => {
 });
 
 describe('the dashboard offers the examples', () => {
-  it('always, both languages, each a labelled button that opens that example', () => {
+  it('always, each once, with a button for each language it is written in', async () => {
     const onOpenExample = vi.fn();
     root = createRoot(container);
     const render = (recent: React.ComponentProps<typeof Dashboard>['recentProjects']) =>
-      act(() => root!.render(<Dashboard onNewProject={() => {}} onOpenExample={onOpenExample} recentProjects={recent} />));
+      act(() => root!.render(<Dashboard idea={{ text: '', kind: 'app' }} onIdea={() => {}} onBuild={async () => {}} onMore={() => {}} onOpenExample={onOpenExample} recentProjects={recent} />));
 
     render([]);
-    const javascript = container.querySelector<HTMLButtonElement>('button[aria-label="Open the JavaScript example: Reading list"]')!;
-    const python = container.querySelector<HTMLButtonElement>('button[aria-label="Open the Python example: Reading list in Python"]')!;
-    expect(javascript).not.toBeNull();
-    expect(python).not.toBeNull();
-    // Each shows a few lines of its own logic file, so the difference is visible.
-    expect(javascript.textContent).toContain('main.js');
-    expect(python.textContent).toContain('main.py');
-    act(() => python.click());
+    const press = (name: string) => act(async () => [...container.querySelectorAll('button')].find((button) => button.textContent === name)!.click());
+    const cards = () => [...container.querySelectorAll<HTMLButtonElement>('.st-card')];
+    const card = (name: string) => cards().find((button) => button.querySelector('.st-card-name')?.textContent === name)!;
+    expect(cards().map((button) => button.querySelector('.st-card-name')?.textContent)).toEqual(['Reading list', 'Bird log', 'Shop notes']);
+    expect(cards().map((button) => button.querySelector('img')?.getAttribute('src')).every(Boolean)).toBe(true);
+    await press('Python');
     expect(onOpenExample).toHaveBeenCalledWith(EXAMPLES[1]);
-    act(() => javascript.click());
+    await press('JavaScript');
     expect(onOpenExample).toHaveBeenLastCalledWith(DEFAULT_EXAMPLE);
+    await act(async () => card('Shop notes').click());
+    expect(onOpenExample).toHaveBeenLastCalledWith(EXAMPLES[3]);
 
     // They used to disappear once there was anything recent; now they stay.
     render([{ id: 'a', name: 'Alpha', target: 'web', lastModified: 'today', saved: true, active: false }]);
-    expect(container.querySelectorAll('button[aria-label^="Open the "][aria-label*=" example: "]')).toHaveLength(EXAMPLES.length);
+    expect(cards()).toHaveLength(3);
   });
 });

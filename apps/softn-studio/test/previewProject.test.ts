@@ -59,8 +59,8 @@ describe('Studio preview composition', () => {
     expect(composition.languages).toEqual(['javascript']);
     expect(composition.python).toBeUndefined();
     expect(composition.logicBasePath).toBe('main.js');
-    expect(composition.source).toContain('let appName = "Reading list"');
-    expect(composition.source).toContain('<Heading level={2}>Home</Heading>');
+    expect(composition.source).toContain('function addBook()');
+    expect(composition.source).toContain('<Heading level={2}>To read</Heading>');
     expect(composition.source.match(/<logic>/g)).toHaveLength(1);
   });
 
@@ -190,8 +190,9 @@ describe('a page the app imports, shown on its own', () => {
     expect(composition.languages).toContain('python');
     expect(composition.python?.modules).toEqual(['shelf', 'main']);
     expect(composition.python?.files.main).toContain('def goal_label():');
-    expect(composition.source).toContain('<Heading level={2}>Home</Heading>');
-    expect(composition.source).not.toContain('{appDescription}');
+    expect(composition.source).toContain('<Heading level={2}>To read</Heading>');
+    // The page alone, and not the shell that draws it.
+    expect(composition.source).not.toContain('<Heading level={1}');
   });
 });
 

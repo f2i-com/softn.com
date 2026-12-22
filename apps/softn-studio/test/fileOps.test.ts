@@ -24,6 +24,7 @@ import {
   type PickedFile,
 } from '../src/lib/fileOps';
 import { MAX_APP_BYTES, MAX_APP_FILES, MAX_FILE_BYTES } from '../src/lib/fileRules';
+import { typeInFile } from '../src/lib/handEdit';
 import { useAIStore, useEditStore, useVFSStore, useWorkspaceStore } from '../src/stores';
 
 const vfs = () => useVFSStore.getState();
@@ -52,7 +53,7 @@ function picked(name: string, content: Uint8Array | string = PNG, size?: number)
 beforeEach(() => {
   forgetAppliedMigrations();
   useAIStore.getState().setAgentState('idle');
-  useEditStore.getState().close();
+  useEditStore.getState().closeAll();
   useWorkspaceStore.getState().reset();
   vfs().reset();
   vfs().hydrateFiles([
@@ -324,9 +325,9 @@ describe('a rename', () => {
     expect(deleteEntry('server', true)).toMatchObject({ ok: false, reason: expect.stringMatching(/cannot be deleted/) });
   });
 
-  it('is refused for a file open in the editor with changes that are not saved', () => {
-    useEditStore.getState().open({ path: 'main.js', text: 'changed', baseVersion: 1, baseText: 'const logo = asset("assets/logo.png")' });
-    expect(renameEntry('main.js', false, 'app.js')).toMatchObject({ ok: false, reason: expect.stringMatching(/main\.js is open in the editor with changes you have not saved/) });
+  it('is refused for a file with something typed in it that is not saved', () => {
+    typeInFile('main.js', 'changed');
+    expect(renameEntry('main.js', false, 'app.js')).toMatchObject({ ok: false, reason: expect.stringMatching(/main\.js has changes you have not saved\. Save or discard them first/) });
     expect(paths()).toContain('main.js');
   });
 });

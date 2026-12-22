@@ -120,8 +120,8 @@ export async function prepareBuilderVisit(deps: VisitDeps = {}): Promise<Builder
   const workspace = useWorkspaceStore.getState();
   const { projectId } = workspace;
   const name = workspace.projectName.trim() || 'Untitled app';
-  if (!projectId || useVFSStore.getState().files.size === 0) return refused('There are no files to open in the Builder yet.');
-  if (!builderOffered()) return refused('The Builder is not available alongside Agent, so choose Export bundle and open the file in the Builder.');
+  if (!projectId || useVFSStore.getState().files.size === 0) return refused('There are no files to open in Builder yet.');
+  if (!builderOffered()) return refused('Builder is not available alongside Agent, so choose Download .softn and open the file in Builder.');
   // A file being edited by hand, with changes not saved, is not in the project yet: asked about first.
   if (!confirmLeaveDraft()) return STAYED;
   if (useAIStore.getState().agentState === 'building') {
@@ -130,10 +130,10 @@ export async function prepareBuilderVisit(deps: VisitDeps = {}): Promise<Builder
     await runSettled();
   }
   const saved = await (deps.save ?? saveForRun)();
-  if (saved.failed) return refused(`${name} could not be saved to this browser, so it was not opened in the Builder: ${saved.failed.message}`);
+  if (saved.failed) return refused(`${name} could not be saved to this browser, so it was not opened in Builder: ${saved.failed.message}`);
   if (saved.conflicts.length > 0) {
     const many = saved.conflicts.length > 1;
-    return refused(`${saved.conflicts.join(', ')} ${many ? 'were' : 'was'} changed in another tab as well as in this one, and this tab’s version is not saved. Choose which to keep in the save bar, then open the Builder.`);
+    return refused(`${saved.conflicts.join(', ')} ${many ? 'were' : 'was'} changed in another tab as well as in this one, and this tab’s version is not saved. Choose which to keep in the save bar, then open Builder.`);
   }
   // Another project took this one's place while it was being saved: that one was not asked about.
   if (useWorkspaceStore.getState().projectId !== projectId) return STAYED;
@@ -142,10 +142,12 @@ export async function prepareBuilderVisit(deps: VisitDeps = {}): Promise<Builder
   try {
     bytes = buildBundle(files);
   } catch (err) {
-    return refused(`The project could not be made into a bundle for the Builder: ${err instanceof Error ? err.message : String(err)}`);
+    return refused(`The project could not be made into a bundle for Builder: ${err instanceof Error ? err.message : String(err)}`);
   }
-  const id = await (deps.stage ?? stageFlip)(bytes, name, 'builder', { kind: 'open', projectId, sent: await sentDigests(files) });
-  if (!id) return refused('This browser could not hold the project for the Builder. Export bundle and open the file there instead.');
+  const id = await (deps.stage ?? stageFlip)(bytes, name, 'builder', {
+    kind: 'open', projectId, sent: await sentDigests(files), ...(workspace.remixOf ? { remixOf: workspace.remixOf } : {}),
+  });
+  if (!id) return refused('This browser could not hold the project for Builder. Use Download .softn and open the file there instead.');
   return { ok: true, url: flipUrl(BUILDER_URL, 'builder', { id }) };
 }
 
@@ -212,7 +214,7 @@ export async function planReturn(files: Map<string, VFSFile>, flip: FlipBack, en
 
     const bytes = entries.get(path);
     if (!bytes) {
-      plan.skipped.push({ path, reason: 'it is not in what the Builder handed over' });
+      plan.skipped.push({ path, reason: 'it is not in what Builder handed over' });
       continue;
     }
     // Text or bytes by the rule an import goes by, so the file is held as it would be had the bundle been opened here.
@@ -234,12 +236,12 @@ export function changedMeanwhileQuestion(paths: readonly string[]): string {
   const one = paths.length === 1;
   const what = one ? `${paths[0]} was changed` : `${paths.length} files were changed`;
   const list = one ? '' : ` ${paths.slice(0, 6).join(', ')}${paths.length > 6 ? `, and ${paths.length - 6} more` : ''}.`;
-  return `${what} in Agent while this project was open in the Builder.${list}\n\nUse the Builder’s version${one ? '' : 's'}? Undo last in History puts Agent’s back. Press Cancel to keep Agent’s version${one ? '' : 's'}; the rest of the Builder’s changes still come in.`;
+  return `${what} in Agent while this project was open in Builder.${list}\n\nUse Builder’s version${one ? '' : 's'}? Undo last in History puts Agent’s back. Press Cancel to keep Agent’s version${one ? '' : 's'}; the rest of Builder’s changes still come in.`;
 }
 
 /** The History step's name: "Edited in the Builder: 3 files changed". */
 export function returnStepName(count: number): string {
-  return `Edited in the Builder: ${count} file${count === 1 ? '' : 's'} changed`;
+  return `Edited in Builder: ${count} file${count === 1 ? '' : 's'} changed`;
 }
 
 export type ReturnOutcome =
@@ -277,12 +279,12 @@ export async function takeBuilderReturn(back: BuilderReturn, deps: ReturnDeps): 
       // Deleted here while it was open there. The work is not thrown away with it.
       if (record && back.id && deps.importBundle) {
         const imported = await deps.importBundle(record.bytes, record.name);
-        if (!imported.ok) return { kind: 'failed', message: `The project this came from is no longer in Agent, and what the Builder had could not be opened either: ${imported.message}` };
+        if (!imported.ok) return { kind: 'failed', message: `The project this came from is no longer in Agent, and what Builder had could not be opened either: ${imported.message}` };
         await removeFlip(back.id);
         noteFlipTaken(projectId, back.id);
         return { kind: 'imported', name: record.name };
       }
-      return { kind: 'failed', message: `The project the Builder had is no longer in Agent. ${opened.message}` };
+      return { kind: 'failed', message: `The project Builder had is no longer in Agent. ${opened.message}` };
     }
   }
 
@@ -294,7 +296,7 @@ export async function takeBuilderReturn(back: BuilderReturn, deps: ReturnDeps): 
   try {
     entries = readBundleEntries(record.bytes);
   } catch (err) {
-    return { kind: 'failed', message: `What the Builder handed over could not be read: ${err instanceof Error ? err.message : String(err)} Open the Builder again and choose Back to Agent: your changes are still there.` };
+    return { kind: 'failed', message: `What Builder handed over could not be read: ${err instanceof Error ? err.message : String(err)} Open Builder again and choose Back to Agent: your changes are still there.` };
   }
   const plan = await planReturn(useVFSStore.getState().files, flip, entries);
   let records = plan.records;
@@ -318,13 +320,13 @@ export async function takeBuilderReturn(back: BuilderReturn, deps: ReturnDeps): 
     // One transaction by the person, under the name History shows for it.
     useVFSStore.getState().applyTransaction(records, 'user', undefined, step);
   } catch (err) {
-    return { kind: 'failed', message: `The Builder’s changes could not be brought in, and nothing was changed: ${err instanceof Error ? err.message : String(err)}` };
+    return { kind: 'failed', message: `Builder’s changes could not be brought in, and nothing was changed: ${err instanceof Error ? err.message : String(err)}` };
   }
   const paths = records.map((entry) => entry.path);
   const workspace = useWorkspaceStore.getState();
   workspace.setDirty(true);
   workspace.addConsoleOutput(`[You] ${step}: ${paths.join(', ')}`);
-  for (const { path, reason } of plan.skipped) workspace.addConsoleOutput(`${path} was not brought in from the Builder: ${reason}.`);
+  for (const { path, reason } of plan.skipped) workspace.addConsoleOutput(`${path} was not brought in from Builder: ${reason}.`);
   // Kept until the project is saved with them in it: a reload before that takes the return again.
   const saved = await (deps.save ?? saveForRun)();
   if (!saved.failed) await done();
@@ -336,11 +338,11 @@ export function describeReturn(outcome: ReturnOutcome): string {
   const left = (kept: string[]) => (kept.length === 0 ? '' : ` ${kept.join(', ')} ${kept.length === 1 ? 'was' : 'were'} left as Agent has ${kept.length === 1 ? 'it' : 'them'}.`);
   switch (outcome.kind) {
     case 'applied':
-      return `Back from the Builder: ${outcome.paths.length} file${outcome.paths.length === 1 ? '' : 's'} changed. It is one step in History, and Undo last takes the whole visit back.${left(outcome.kept)}`;
+      return `Back from Builder: ${outcome.paths.length} file${outcome.paths.length === 1 ? '' : 's'} changed. It is one step in History, and Undo last takes the whole visit back.${left(outcome.kept)}`;
     case 'nothing':
-      return outcome.kept.length > 0 ? `Back from the Builder.${left(outcome.kept)}` : 'Back from the Builder. Nothing was changed there.';
+      return outcome.kept.length > 0 ? `Back from Builder.${left(outcome.kept)}` : 'Back from Builder. Nothing was changed there.';
     case 'imported':
-      return `The project the Builder had is no longer in Agent, so what it had was opened as a new project: ${outcome.name}.`;
+      return `The project Builder had is no longer in Agent, so what it had was opened as a new project: ${outcome.name}.`;
     case 'failed':
       return outcome.message;
   }

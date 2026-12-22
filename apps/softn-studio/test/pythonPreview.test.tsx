@@ -91,10 +91,11 @@ describe('the Python example in the renderer', () => {
     expect(text()).toContain('Goal: 13 books this year');
 
     await act(async () => {
-      button('About')!.click();
+      button('Finished')!.click();
     });
     await settle();
-    expect(text()).toContain('This example is the reading list with its logic written in Python');
+    expect(text()).toContain('A Month in the Country');
+    expect(text()).not.toContain('Piranesi');
   }, 30_000);
 });
 

@@ -2,6 +2,7 @@ import React, { useCallback, useMemo } from 'react';
 import { PublishModal, type EditorBundleBuild } from '@softn/editor-shared/PublishModal';
 import { useVFSStore, useWorkspaceStore } from '../../stores';
 import { buildRunnableBundle } from '../../lib/exportBundle';
+import { unsavedNote } from '../../lib/handEdit';
 
 function readManifestDescription(files: Map<string, { content: string | Uint8Array }>): string {
   const mf = files.get('manifest.json');
@@ -18,13 +19,11 @@ function readManifestDescription(files: Map<string, { content: string | Uint8Arr
 export function StudioPublishDialog({
   isOpen,
   onClose,
-  onFallbackHandoff,
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onFallbackHandoff?: () => void;
 }): React.ReactElement | null {
-  const { projectId, projectName } = useWorkspaceStore();
+  const { projectId, projectName, remixOf, setRemixOf } = useWorkspaceStore();
   const files = useVFSStore((s) => s.files);
 
   const description = useMemo(() => (isOpen ? readManifestDescription(files) : ''), [isOpen, files]);
@@ -45,14 +44,16 @@ export function StudioPublishDialog({
       projectName={projectName || 'Untitled app'}
       projectDescription={description}
       buildBundle={buildStudioBundle}
-      onOpenFullPublishPage={onFallbackHandoff}
+      remixOf={remixOf}
+      onRemoveRemix={() => setRemixOf(null)}
+      notice={isOpen ? unsavedNote() : ''}
       onPublished={(app, isUpdate) => {
         useWorkspaceStore
           .getState()
           .addConsoleOutput(
             isUpdate
-              ? `Published ${app.name} v${app.version} to SoftN directory (${app.urls.page}).`
-              : `Published ${app.name} to SoftN directory (${app.urls.page}).`,
+              ? `Published ${app.name} v${app.version} (${app.urls.page}).`
+              : `Published ${app.name} (${app.urls.page}).`,
           );
       }}
     />

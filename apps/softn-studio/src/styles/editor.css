@@ -11,8 +11,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  height: 3.25rem;
-  padding: 0 0.75rem 0 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.75rem 0.25rem 0.5rem;
   background: var(--studio-bg);
   border-bottom: 1px solid var(--studio-border);
   flex-shrink: 0;
@@ -31,6 +31,26 @@
 .st-topbar-left { flex: 1 1 0; }
 .st-topbar-right { flex-shrink: 0; max-width: calc(100% - 12rem); }
 .st-topbar-right .st-ai-pill { min-width: 2.5rem; max-width: clamp(8rem, 100vw - 56rem, 20rem); }
+
+/* In the bar it is a button among the others (workbench.css, .wb-tool), with no edge of its own. */
+.st-topbar .st-ai-pill[data-state] {
+  padding-inline: 0.625rem;
+  border-color: transparent;
+  border-radius: var(--studio-radius-sm);
+  color: var(--studio-text-muted);
+}
+
+.st-topbar .st-ai-pill[data-state]:hover {
+  border-color: transparent;
+  background: var(--studio-surface-hover);
+  color: var(--studio-text);
+}
+
+.st-topbar .st-ai-pill-name {
+  color: inherit;
+  font-weight: 400;
+}
+
 @media (max-width: 1100px) {
   .st-topbar-right .st-ai-pill-model { display: none; }
   .st-topbar-right:has(.st-topbar-across) { gap: .375rem; }
@@ -68,9 +88,10 @@
   box-shadow: 0 0 0 2px var(--studio-accent-soft);
 }
 @media (max-height: 550px) {
-  .st-chat .st-ai-cta { flex-direction: row; align-items: center; gap: .5rem; padding: .5rem; }
-  .st-chat .st-ai-cta-title { font-size: .8125rem; flex: 1; }
+  .st-chat .st-ai-cta { flex-flow: row wrap; align-items: center; gap: .5rem; padding: .5rem; }
+  .st-chat .st-ai-cta-title { font-size: .8125rem; flex: 1 1 14rem; }
   .st-chat .st-ai-cta p { display: none; }
+  .st-chat .st-ai-cta .st-link-btn { flex-shrink: 0; }
 }
 
 /* The ready link or the failure of Run, Publish or Export: a strip under the bar, in the flow,
@@ -88,6 +109,41 @@
   max-width: min(40rem, 100%);
 }
 
+/* What a download made (components/common/DownloadDone.tsx): a line of text, with no box round it. */
+.st-downloaded {
+  margin: 0;
+  padding: 0.125rem 0;
+  color: var(--studio-text);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.st-downloaded .st-link-btn {
+  color: inherit;
+  font-size: inherit;
+  font-weight: 600;
+}
+
+/* On a phone the same notices hang under the menu's button, over the canvas: there they need a box. */
+.st-ready-dock {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 25;
+  width: calc(100vw - 24px);
+  max-width: 420px;
+  margin-top: 6px;
+}
+
+.st-downloaded-dock {
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-radius);
+  background: var(--studio-bg-elevated);
+  box-shadow: var(--studio-shadow);
+}
+
 /* Open in Builder in a small window: it keeps its drawing and gives up its words, which are still
    its name to a screen reader and in its title. With them the bar was wider than an 800 pixel
    window and Run was off the edge; the bar's other buttons are the project's ways out and keep theirs. */
@@ -102,35 +158,11 @@
   }
 
   .st-topbar { gap: .5rem; }
-  .st-topbar-right .st-btn { padding-inline: .5rem; }
+  .st-topbar-right :is(.wb-tool, .wb-primary) { padding-inline: .5rem; }
 }
 @media (max-width: 875px) {
   .st-topbar-right .st-ai-pill { width: 2.5rem; justify-content: center; padding: 0; }
   .st-topbar-right .st-ai-pill-name { display: none; }
-}
-
-.st-home-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  height: 2.25rem;
-  padding: 0 0.625rem 0 0.375rem;
-  border: none;
-  border-radius: var(--studio-radius);
-  background: transparent;
-  color: var(--studio-text-muted);
-  font: inherit;
-  font-size: 0.8125rem;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition:
-    background 160ms var(--ease),
-    color 160ms var(--ease);
-}
-
-.st-home-btn:hover {
-  background: var(--studio-surface-hover);
-  color: var(--studio-text);
 }
 
 .st-topbar-divider {
@@ -147,6 +179,23 @@
   padding-left: 0.375rem;
 }
 
+/* What it is a copy of, beside the name on a desktop and under it on a phone. */
+.st-project:has(.st-remix-note) { flex-direction: row; align-items: center; gap: 0.25rem; }
+.st-project:has(.st-remix-note) > .st-project-name-btn { flex: 0 1 auto; }
+.st-remix-note {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  color: var(--studio-text-dim);
+}
+/* The name's button is a finger's height: the note is drawn over its lower edge, and lets a tap through. */
+.st-mobile-project .st-remix-note { margin-top: -0.75rem; padding-left: 0.4375rem; font-size: 0.75rem; pointer-events: none; }
+
 .st-project-eyebrow {
   font-size: 0.6875rem;
   color: var(--studio-text-dim);
@@ -154,7 +203,7 @@
 
 .st-project-name {
   font-family: var(--studio-display);
-  font-size: 1rem;
+  font-size: 0.9375rem;
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--studio-text);
@@ -324,34 +373,24 @@
   width: 23.75rem;
 }
 
+/* Between these widths the chat gives the code and the page beside it the room
+   they need to be side by side (WorkArea.tsx). */
+@media (min-width: 1200px) and (max-width: 1279px) {
+  .st-panel[data-panel='ai'] {
+    width: 21rem;
+  }
+}
+
 /* A small window: the open panel takes less of it. At 768 pixels the chat was
    half the window, and the preview beside it 290. */
 @media (max-width: 1023px) {
   .st-panel {
-    width: 16.25rem;
+    /* The menu under "+ Add" fits inside it. */
+    width: 17rem;
   }
   .st-panel[data-panel='ai'] {
     width: 20rem;
   }
-}
-
-.st-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  height: 3rem;
-  padding: 0 0.5rem 0 1rem;
-  border-bottom: 1px solid var(--studio-border-subtle);
-  flex-shrink: 0;
-}
-
-.st-panel-title {
-  font-family: var(--studio-display);
-  font-size: 1rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--studio-text);
 }
 
 .st-panel-body {
@@ -381,64 +420,10 @@
   padding: 0 0.375rem 0.75rem;
 }
 
-.st-tree-item {
-  display: flex;
-  align-items: center;
-  gap: 0.4375rem;
-  width: 100%;
-  min-height: 1.875rem;
-  padding: 0 0.5rem;
-  border: none;
-  border-radius: var(--studio-radius-sm);
-  background: transparent;
-  color: var(--studio-text-dim);
-  font-family: var(--studio-mono);
-  font-size: 0.78125rem;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background 120ms var(--ease),
-    color 120ms var(--ease);
-}
-
-.st-tree-item:hover {
-  background: var(--studio-surface-hover);
-  color: var(--studio-text);
-}
-
-.st-tree-item[aria-current='true'] {
-  background: var(--studio-bg-muted);
-  color: var(--studio-text);
-}
-
-.st-tree-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--studio-text-muted);
-}
-
-.st-tree-item:hover .st-tree-name,
-.st-tree-item[aria-current='true'] .st-tree-name,
-.st-tree-item[aria-expanded] .st-tree-name {
-  color: var(--studio-text);
-}
-
-.st-tree-name .ext {
-  color: var(--studio-text-dim);
-}
-
-.st-tree-name .ext.lang {
-  color: var(--studio-code);
-}
-
 /* What a folder is to the bundle, said beside its name: builder/ is not exported. */
 .st-tree-tag {
   flex-shrink: 0;
-  font-family: var(--studio-mono);
-  font-size: 0.625rem;
+  font-size: 0.75rem;
   color: var(--studio-text-dim);
   white-space: nowrap;
 }
@@ -478,8 +463,7 @@
 /* The name keeps room for itself: it was the one part of the row allowed to shrink, and at 900
    pixels it shrank to nothing, without even its ellipsis. The device word gives way first. */
 .st-preview-file {
-  font-family: var(--studio-mono);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   color: var(--studio-text);
   white-space: nowrap;
   overflow: hidden;
@@ -494,8 +478,8 @@
 
 /* Desktop | Tablet | Phone: the width the page is drawn at (VisualCanvas's DeviceSwitch). It
    used to be a word, "Desktop", that no control changed. */
-.st-view-switch.st-device-switch button {
-  padding: 0 0.5rem;
+.st-device-switch > button {
+  padding: 0 0.625rem;
 }
 
 /* The words in the header give way by the room it has, and no control goes with them.
@@ -504,22 +488,27 @@
 
    In a narrow frame the widths are their pictures and the file is its own name (its title has
    the whole path). The whole switch used to go here: with a panel open beside the preview, or
-   in a window under 1100 pixels, there was no way to choose a width. (Scoped to the header, so
-   code.css's `.st-view-switch`, loaded later, does not put the words back.) */
+   in a window under 1100 pixels, there was no way to choose a width. */
 @container preview-header (max-width: 44rem) {
   .st-preview-chrome .st-device-switch .st-switch-label,
   .st-preview-file .dir {
     display: none;
+  }
+  .st-preview-chrome .st-device-switch svg {
+    display: block;
   }
 }
 
 /* Narrower still, Preview and Code are their pictures too, and "Running" is its dot (a page
    that has stopped keeps its word: that one needs reading). */
 @container preview-header (max-width: 31rem) {
-  .st-preview-chrome .st-view-switch .st-switch-label {
+  .st-preview-chrome .wb-tabs .st-switch-label {
     display: none;
   }
-  .st-preview-chrome .st-live {
+  .st-preview-chrome .wb-tabs svg {
+    display: block;
+  }
+  .st-preview-where .wb-running {
     font-size: 0;
     gap: 0;
   }
@@ -536,35 +525,25 @@
   flex: 1 1 5rem;
 }
 
-.st-preview-where:has(.st-preview-script) {
-  flex-basis: 15rem;
-}
-
-.st-preview-script {
-  display: block;
-  max-width: 10rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .st-preview-chrome > :last-child {
   margin-left: auto;
 }
 
 @container preview-header (max-width: 20rem) {
-  .st-preview-chrome .st-view-switch button {
+  .st-preview-where {
+    padding-top: 0.375rem;
+  }
+  .st-preview-chrome .wb-tabs > button {
     padding: 0 0.4375rem;
+  }
+  .st-preview-where .wb-running {
+    gap: 0.4375rem;
+    font-size: 0.75rem;
   }
 }
 
 /* On a touch screen every one of them is a finger's height and width. */
 @media (pointer: coarse) {
-  .st-preview-chrome .st-view-switch button {
-    min-height: 2.75rem;
-    min-width: 2.75rem;
-    justify-content: center;
-  }
   /* The expanded preview's Close (VisualCanvas): a finger's height where fingers are used. The
      button's own height is set in its style, so this one has to say it is the rule. */
   .st-preview-expanded-bar button {
@@ -579,13 +558,13 @@
       flex-wrap: wrap;
       justify-content: flex-end;
     }
-    :root[data-narrator-inline] .st-preview-chrome .st-btn-sm {
+    :root[data-narrator-inline] .st-preview-chrome .wb-tool {
       padding-inline: 0.375rem;
     }
-    :root[data-narrator-inline] .st-preview-chrome .st-view-switch button {
+    :root[data-narrator-inline] .st-preview-chrome .wb-tabs > button {
       min-width: 2.5rem;
     }
-    :root[data-narrator-inline] .st-preview-tools .st-icon-btn {
+    :root[data-narrator-inline] .st-preview-tools .wb-icon {
       width: 2.5rem;
     }
   }
@@ -617,24 +596,6 @@
   color: var(--studio-accent);
 }
 
-.st-live {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4375rem;
-  font-size: 0.75rem;
-  color: var(--studio-text-muted);
-  white-space: nowrap;
-}
-
-.st-live::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--studio-live);
-  box-shadow: 0 0 0 3px var(--studio-live-soft);
-}
-
 /* The app's logic has stopped (lib/previewFaults.ts): said where "Running" was, in the colour of
    something that needs an action, with a square where the live dot was. */
 .st-preview-stopped {
@@ -653,6 +614,29 @@
   height: 6px;
   border-radius: 1px;
   background: var(--studio-error);
+}
+
+/* What the previewed app asks for (canvas/PreviewAsk.tsx): Runtime's question, and its answer. */
+.st-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem 1rem;
+  padding: 0.5rem 0.875rem;
+  border-bottom: 1px solid var(--studio-border);
+  background: var(--studio-panel);
+  color: var(--studio-text);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.st-ask p { margin: 0; }
+.st-ask ul { margin: 0.25rem 0 0; padding-left: 1.125rem; }
+.st-ask-words { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.st-ask-answers { display: flex; gap: 0.5rem; margin-left: auto; }
+.st-ask .st-link-btn { min-height: 1.5rem; font-size: inherit; }
+
+@media (pointer: coarse) {
+  .st-ask .st-link-btn { min-height: 2.75rem; }
 }
 
 /* What stopped it, above the app it stopped, with the way to start it again. */
@@ -874,11 +858,6 @@
   white-space: nowrap;
 }
 
-.st-status-item .num {
-  font-family: var(--studio-mono);
-  color: var(--studio-text-muted);
-}
-
 .st-status-dot {
   width: 6px;
   height: 6px;
@@ -999,11 +978,6 @@ button.st-status-item[aria-expanded='true'] {
   color: var(--studio-text-muted);
 }
 
-@media (max-width: 1100px) {
-  .st-status-hide-narrow {
-    display: none;
-  }
-}
 .st-state-note code { font-family: var(--studio-mono); font-size: 0.8125rem; color: var(--studio-code); }
 
 /* ── Settings panel ────────────────────────────────────────────── */
@@ -1079,6 +1053,31 @@ button.st-status-item[aria-expanded='true'] {
   padding-top: 1.25rem;
   border-top: 1px solid var(--studio-border-subtle);
 }
+
+.st-settings-limits {
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--studio-border-subtle);
+}
+.st-settings-limits > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2rem;
+  list-style: none;
+  cursor: pointer;
+}
+.st-settings-limits > summary::-webkit-details-marker { display: none; }
+.st-settings-limits > summary::after {
+  content: '';
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg) translate(-0.125rem, -0.125rem);
+}
+.st-settings-limits[open] > summary::after { transform: rotate(-135deg) translate(-0.125rem, -0.125rem); }
+.st-settings-limits > summary + .st-settings-section { margin-top: 0.75rem; }
 
 .st-settings-heading {
   margin: 0;
@@ -1541,7 +1540,7 @@ button.st-status-item[aria-expanded='true'] {
   color: var(--studio-text);
 }
 
-.st-run-state .st-live {
+.st-run-state .wb-running {
   font-family: var(--studio-display);
   font-size: 0.875rem;
   color: var(--studio-text);
@@ -2068,16 +2067,13 @@ button.st-status-item[aria-expanded='true'] {
 /* On a touch screen the rows and tabs of the panels are a finger's height: a
    file in the tree was 30px, a settings tab 36, the project's name 26. */
 @media (pointer: coarse) {
-  .st-tree-item,
   .st-tab,
   .st-project-name-btn,
-  .st-btn.st-history-revert,
-  .st-view-switch.st-theme-switch button {
+  .st-btn.st-history-revert {
     min-height: 2.75rem;
   }
-  .st-view-switch.st-theme-switch button {
+  .st-theme-switch > button {
     min-width: 4.5rem;
-    justify-content: center;
   }
 }
 

@@ -10,6 +10,7 @@
  * panel was, and it is remembered now, by project, in this browser.
  */
 
+import { SETTINGS_FILES, SETTINGS_GROUP } from '@softn/editor-shared/Workbench';
 import { isPrivatePath } from '../../lib/paths';
 import { movedPath, type FileMove } from '../../lib/fileRefs';
 
@@ -30,7 +31,12 @@ export interface TreeRow {
   setSize: number;
   /** Studio's own: the builder/ folder and what is in it. */
   isPrivate: boolean;
+  /** The closed group at the end, not a folder of the project. */
+  group?: true;
 }
+
+/** What the group's row goes by among the paths. No file or folder can be called this. */
+export const SETTINGS_ROW = ':settings';
 
 interface Node {
   name: string;
@@ -101,6 +107,23 @@ export function buildRows(paths: Iterable<string>, emptyFolders: Iterable<string
   return rows;
 }
 
+/**
+ * `rows` with the app's settings files taken out of the list and put at its end in one group, closed
+ * to begin with: they are written with the app, by Agent, and are seldom what somebody came for.
+ */
+export function withSettingsLast(rows: TreeRow[], open: boolean): TreeRow[] {
+  const settings = rows.filter((row) => SETTINGS_FILES.includes(row.path));
+  if (settings.length === 0) return rows;
+  const rest = rows.filter((row) => !settings.includes(row));
+  const setSize = rest.filter((row) => row.depth === 0).length + 1;
+  let position = 0;
+  return [
+    ...rest.map((row) => (row.depth === 0 ? { ...row, position: ++position, setSize } : row)),
+    { path: SETTINGS_ROW, name: SETTINGS_GROUP, isDir: true, depth: 0, parent: '', open, count: settings.length, position: setSize, setSize, isPrivate: false, group: true },
+    ...(open ? settings.map((row, index) => ({ ...row, depth: 1, position: index + 1, setSize: settings.length })) : []),
+  ];
+}
+
 /** What the panel remembers of a project's folders. */
 export interface TreeMemory {
   /** Folders opened by hand, or to show a file. */
@@ -134,6 +157,7 @@ export function withFolder(memory: TreeMemory, path: string, open: boolean): Tre
 
 /** `memory` with every folder `path` is in open, so its row is shown. The same memory when they all are. */
 export function withRevealed(memory: TreeMemory, path: string): TreeMemory {
+  if (SETTINGS_FILES.includes(path)) return memory.open.includes(SETTINGS_ROW) ? memory : withFolder(memory, SETTINGS_ROW, true);
   const parts = path.split('/').slice(0, -1);
   let next = memory;
   parts.forEach((_, index) => {

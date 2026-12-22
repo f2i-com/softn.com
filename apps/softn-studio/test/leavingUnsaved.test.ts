@@ -39,7 +39,7 @@ function asksBeforeLeaving(): boolean {
 
 describe('leaving the page', () => {
   it('is asked about when the project’s last save failed, and not once a later save has gone through', async () => {
-    outcome = { ok: false, reason: 'quota', message: 'This project is larger than the browser will store. Export the bundle to keep it.' };
+    outcome = { ok: false, reason: 'quota', message: 'This project is larger than the browser will store. Download the .softn file to keep it.' };
     useWorkspaceStore.getState().setProjectName('Notes');
     useVFSStore.getState().createFile('ui/main.ui', '<App />');
     await autosave!.flush();

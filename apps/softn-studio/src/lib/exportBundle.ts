@@ -1,10 +1,9 @@
 import { zipSync, type Zippable } from 'fflate';
 import { isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { webArchiveEntries } from '@softn/editor-shared/prepareWebSource';
-import { compiledSourcePath } from '@softn/bundle-format/source-modules';
 import type { ValidationError, VFSFile } from '../types/studio';
 import { keptAsBytes } from './fileKinds';
-import { bundleNameProblem, isPrivatePath, normalizeProjectPath, resolveProjectPath } from './paths';
+import { bundleNameProblem, resolveProjectPath } from './paths';
 import { isPagePath, linkedScripts, projectContainerMode } from './sourceKinds';
 import { MAIN_PAGE_PATH } from './studioProject';
 
@@ -309,24 +308,18 @@ export function planBundle(files: Map<string, VFSFile>): BundlePlan {
 }
 
 export interface BundleSummary {
-  /** Files Export bundle will write. */
+  /** Files Download .softn will write. */
   files: number;
   /** Their size before compression. */
   bytes: number;
-  /** Files of the project the export leaves out: Studio's own notes under builder/. */
-  privateFiles: number;
-  /** An export also includes ready-to-run modules beside these project files. */
-  componentSource?: true;
 }
 
 const summaries = new WeakMap<Map<string, VFSFile>, BundleSummary>();
 
 /**
  * How many files the export of this project holds and how large they are,
- * from the same plan the export writes — so the Files panel and the status
- * bar say "in the bundle" of exactly what will be in it. They each counted
- * the project's files instead, Studio's private notes among them. Kept per
- * file map, which is replaced whenever a file changes.
+ * from the same plan the export writes: what adding a file is held against.
+ * Kept per file map, which is replaced whenever a file changes.
  */
 export function bundleSummary(files: Map<string, VFSFile>): BundleSummary {
   const known = summaries.get(files);
@@ -334,10 +327,7 @@ export function bundleSummary(files: Map<string, VFSFile>): BundleSummary {
   const { entries } = planBundle(files);
   let bytes = 0;
   for (const entry of entries.values()) bytes += entry.length;
-  let privateFiles = 0;
-  for (const path of files.keys()) if (isPrivatePath(normalizeProjectPath(path) ?? path)) privateFiles++;
-  const summary: BundleSummary = { files: entries.size, bytes, privateFiles };
-  if (projectContainerMode(files) === 'web' && [...entries.keys()].some((path) => compiledSourcePath(path))) summary.componentSource = true;
+  const summary: BundleSummary = { files: entries.size, bytes };
   summaries.set(files, summary);
   return summary;
 }

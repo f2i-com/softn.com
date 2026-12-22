@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { appSlug } from '@softn/bundle-format/links';
 import type {
   BuilderMode,
   LeftPanel,
@@ -15,6 +16,8 @@ interface WorkspaceState {
   projectName: string;
   projectId: string | null;
   isDirty: boolean;
+  /** The listed app this project was opened as a copy of, by its name in an address: publishing it credits that app. */
+  remixOf: string | null;
 
   // Brief & Blueprint
   brief: ProjectBrief | null;
@@ -42,6 +45,7 @@ interface WorkspaceState {
 
   // Actions
   setProjectName(name: string): void;
+  setRemixOf(slug: string | null): void;
   setDirty(dirty: boolean): void;
   setBrief(brief: ProjectBrief | null): void;
   setBlueprint(bp: Blueprint | null): void;
@@ -67,6 +71,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   projectName: '',
   projectId: null,
   isDirty: false,
+  remixOf: null,
 
   brief: null,
   blueprint: null,
@@ -89,6 +94,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
   consoleOutput: [],
 
   setProjectName: (name) => set({ projectName: name, isDirty: true }),
+  setRemixOf: (slug) => set({ remixOf: appSlug(slug) }),
   setDirty: (dirty) => set({ isDirty: dirty }),
   setBrief: (brief) => set({ brief }),
   setBlueprint: (bp) => set({ blueprint: bp }),
@@ -118,6 +124,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set) => ({
       projectName: '',
       projectId: null,
       isDirty: false,
+      remixOf: null,
       brief: null,
       blueprint: null,
       taskGraph: [],

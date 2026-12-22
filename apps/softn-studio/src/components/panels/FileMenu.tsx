@@ -136,7 +136,7 @@ export const FileMenu: React.FC<FileMenuProps> = ({ title, items, place, note, o
   const menu = (
     <div
       ref={ref}
-      className="st-fmenu"
+      className="wb-menu st-fmenu"
       role="menu"
       aria-label={`Actions for ${title}`}
       style={{ left: at.left, top: at.top }}
@@ -150,13 +150,13 @@ export const FileMenu: React.FC<FileMenuProps> = ({ title, items, place, note, o
       {note && <p className="st-fmenu-note">{note}</p>}
       {items.map((item) => (
         <React.Fragment key={item.id}>
-          {item.group && <div className="st-fmenu-sep" role="separator" />}
+          {item.group && <div className="wb-menu-rule" role="separator" />}
           <button
             type="button"
             role="menuitem"
-            className="st-fmenu-item"
+            className="wb-menu-item"
             data-item={item.id}
-            data-danger={item.danger ? 'true' : undefined}
+            data-tone={item.danger ? 'danger' : undefined}
             aria-disabled={item.disabled ? true : undefined}
             title={item.disabled ?? undefined}
             onClick={() => {
@@ -166,8 +166,8 @@ export const FileMenu: React.FC<FileMenuProps> = ({ title, items, place, note, o
             }}
           >
             <Glyph name={item.glyph} />
-            <span className="st-fmenu-label">{item.label}</span>
-            {item.keys && <span className="st-fmenu-key" aria-hidden="true">{item.keys}</span>}
+            <span className="wb-menu-label">{item.label}</span>
+            {item.keys && <span className="wb-kbd" aria-hidden="true">{item.keys}</span>}
           </button>
         </React.Fragment>
       ))}

@@ -28,6 +28,7 @@ vi.mock('@softn/editor-shared/hostedEditor', async (importOriginal) => {
 import { SettingsPanel } from '../src/components/panels/SettingsPanel';
 import { AIStatusPill } from '../src/components/ai/AIStatusPill';
 import { BriefWizard } from '../src/components/brief/BriefWizard';
+import { newBrief } from '../src/lib/newProject';
 import { useAIStore } from '../src/stores/aiStore';
 
 let root: Root;
@@ -68,7 +69,7 @@ describe('Studio in FormLogic', () => {
     expect(text).not.toContain('localhost');
     expect(text).not.toContain('no key');
     // No list of providers to add to, edit or remove, and no model list to load.
-    expect(buttons()).not.toContain('Add a provider');
+    expect(buttons()).not.toContain('Connect another AI');
     expect(container.querySelector('button[aria-label^="Remove"]')).toBeNull();
     expect(container.querySelector('button[aria-label^="Edit"]')).toBeNull();
     expect(text).not.toContain('Generation model');
@@ -103,9 +104,9 @@ describe('Studio in FormLogic', () => {
   });
 
   it('shows the host provider in a brief without offering a picker that cannot change it', () => {
-    if (!Element.prototype.scrollTo) Element.prototype.scrollTo = () => {};
-    act(() => root.render(<BriefWizard onBack={() => {}} />));
+    act(() => root.render(<BriefWizard initial={newBrief({ text: 'A tea diary', kind: 'app' })} onBack={() => {}} onSubmit={async () => {}} />));
     expect(container.querySelector('.st-ai-pill')?.textContent).toBe('FormLogic AI');
     expect(container.querySelector('button[aria-haspopup]')).toBeNull();
+    expect([...container.querySelectorAll('button')].map((b) => b.textContent)).toContain('Build it');
   });
 });

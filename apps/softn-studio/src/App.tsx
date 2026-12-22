@@ -2,29 +2,32 @@ import React, { lazy, useState, useCallback, useEffect, useRef } from 'react';
 import { ProductBar, currentTheme, subscribeTheme } from '@softn/brand';
 import { PRODUCT_URLS } from './lib/siteUrls';
 import { useWorkspaceStore, useVFSStore, useAIStore } from './stores';
+import { greetCopy } from './lib/copyOpened';
 import { TopBar } from './components/toolbar/TopBar';
 import { GameEditorHost } from './components/toolbar/GameEditor';
 import { DesignerHost } from './components/toolbar/Designer';
 import { LeftRail } from './components/layout/LeftRail';
-import { VisualCanvas, writeCanvasViewMode } from './components/canvas/VisualCanvas';
-import { createWebStarter, type WebStarter } from '@softn/editor-shared/webStarters';
+import { VisualCanvas } from './components/canvas/VisualCanvas';
+import { createStarterApp, type StarterApp } from '@softn/editor-shared/webStarters';
+import { REMIX_PARAM, ideaFromHash, type Idea } from '@softn/bundle-format/links';
 import { BottomDrawer } from './components/layout/BottomDrawer';
 import { StatusBar } from './components/layout/StatusBar';
 import { Icon } from './components/common/Icon';
 import { Dashboard, type DashboardOutcome, type RecentEntry } from './components/layout/Dashboard';
 import { AIChat } from './components/ai/AIChat';
+import { aiReady } from './components/ai/AIStatusPill';
 import { ProviderSetupDialog } from './components/ai/ProviderSetupDialog';
-import { needsProviderSetup } from './components/ai/AIStatusPill';
 import { PagesPanel } from './components/panels/PagesPanel';
 import { HistoryPanel } from './components/panels/HistoryPanel';
 import { FilesPanel } from './components/panels/FilesPanel';
 import { MobileProjectMenu } from './components/mobile/MobileProjectMenu';
 import { SaveStatusIndicator } from './components/common/SaveStatus';
 import { ProjectNameControl } from './components/common/ProjectName';
+import { RemixNote } from './components/common/RemixNote';
 import { exportCurrentProject } from './components/common/ProjectActions';
 import { Deferred } from './components/Deferred';
 import { openImportedInStores } from './lib/importedProject';
-import { confirmLeaveDraft, saveHandEdit } from './lib/handEdit';
+import { confirmLeaveDraft, saveHandEdits } from './lib/handEdit';
 import { hasUnsavedDraft } from './stores/editStore';
 import { beginReplacingProject } from './lib/replaceProject';
 import { stopRunToLeave } from './lib/leaveRun';
@@ -33,6 +36,10 @@ import { withoutFlip } from './lib/flipHandoff';
 import { useFileChosen } from './lib/shownFile';
 import { useProjectCheck } from './lib/projectCheck';
 import { openExampleInStores, type ExampleProject } from './examples';
+import { newBrief, placeProject, prepareProject } from './lib/newProject';
+import { focusEditorIfLost } from './lib/focusEditor';
+import type { ProjectBrief } from './types/studio';
+import type { BriefSubmission } from './components/brief/BriefWizard';
 import { abortAgentTurn } from './lib/agentOrchestrator';
 import { buildFromBrief } from './lib/agent/buildFromBrief';
 import { controlHostedRun, currentAgentProgress, reportAgentStatusToHost, startHostedPrompt, startRunFromBrief } from './lib/agent/hostedAgent';
@@ -75,7 +82,7 @@ import {
   type AutosaveController,
 } from './lib/projectSession';
 
-// Screens shown after something is chosen — a new app's brief, its blueprint,
+// Screens shown after something is chosen — a new app's brief, its plan,
 // the settings — load the first time they open (about 50 KB), not with the
 // dashboard. Studio's service worker installs them with everything else; each
 // is drawn inside a Deferred, which says so if its file could not be fetched.
@@ -91,7 +98,7 @@ type View = 'dashboard' | 'brief' | 'editor';
 type MobilePanel = 'chat' | 'canvas' | 'files' | 'data' | 'pages' | 'history' | 'settings';
 
 const MOBILE_TABS: Array<{ id: MobilePanel; label: string; icon: Parameters<typeof Icon>[0]['name'] }> = [
-  { id: 'chat', label: 'AI Chat', icon: 'ai' },
+  { id: 'chat', label: 'AI', icon: 'ai' },
   { id: 'canvas', label: 'Preview', icon: 'eye' },
   { id: 'files', label: 'Files', icon: 'folder' },
   { id: 'data', label: 'Data', icon: 'database' },
@@ -126,7 +133,12 @@ function SkipToMain(): React.ReactElement {
 const App: React.FC = () => {
   const inline = isNarratorInline();
   const [view, setView] = useState<View>('dashboard');
-  const [startGame, setStartGame] = useState(false);
+  /** What the start page's box holds. Kept here, so it is still there on the way back from the brief. */
+  const [idea, setIdea] = useState<Idea>({ text: '', kind: 'app' });
+  /** An idea came in the address, and the start page has not shown it yet. */
+  const [ideaArrived, setIdeaArrived] = useState(false);
+  /** The brief on screen, and whether it is that of a plan sent back to be changed. */
+  const [briefing, setBriefing] = useState<{ brief: ProjectBrief; revising: boolean } | null>(null);
   const [isHydrated, setIsHydrated] = useState(false);
   const [openError, setOpenError] = useState('');
   // Each field on its own: taken as the whole store, every line of the log, every check and
@@ -137,8 +149,6 @@ const App: React.FC = () => {
   const blueprint = useWorkspaceStore((s) => s.blueprint);
   const blueprintApproved = useWorkspaceStore((s) => s.blueprintApproved);
   const isDataOpen = leftPanel === 'data' && leftPanelExpanded;
-  const providerCount = useAIStore((s) => s.providers.length);
-  const setupSkipped = useAIStore((s) => s.setupSkipped);
   const [isMobile, setIsMobile] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>('canvas');
   // On a phone the canvas and the panels take turns: a file or page chosen in Files or Pages is
@@ -148,18 +158,14 @@ const App: React.FC = () => {
     if (!inline) setMobilePanel((panel) => (panel === 'files' || panel === 'pages' ? 'canvas' : panel));
   });
   const [recentProjects, setRecentProjects] = useState<RecentEntry[]>([]);
-  /**
-   * How many projects the recent list named when the page opened. The list
-   * above is filled once project storage has answered; this is known at
-   * once, so Home does not open on the provider step and then drop it.
-   */
-  const [listedAtOpen] = useState(() => loadRecentProjects().length);
   /** The project store did not answer when the list was last made: said on the dashboard, with Try again. */
   const [storeSilent, setStoreSilent] = useState(false);
   const autosaveRef = useRef<AutosaveController | null>(null);
   /** The `?open=` link read once on first mount; `undefined` until read. */
   const openLinkRef = useRef<ReturnType<typeof readOpenLink> | undefined>(undefined);
   const newGameRef = useRef(false);
+  /** The address the page opened with carried an idea: Home shows it, before the project that was open. */
+  const ideaCameRef = useRef(false);
   /** What the Builder sent this page back with, read once on first mount; null once taken, or when there is none. */
   const builderReturnRef = useRef<BuilderReturn | null | undefined>(undefined);
 
@@ -216,7 +222,7 @@ const App: React.FC = () => {
    * record is its own, under its own id, so nothing here can overwrite
    * another project — but a write that fails leaves the in-memory copy as
    * the only one, and replacing that silently is what the old single slot
-   * did. So the person is asked, and told that Export bundle keeps it.
+   * did. So the person is asked, and told that Download .softn keeps it.
    * Resolves with whether to go on.
    */
   const checkpointBeforeReplace = useCallback(async (): Promise<boolean> => {
@@ -228,11 +234,52 @@ const App: React.FC = () => {
     if (result.ok) return true;
     const name = useWorkspaceStore.getState().projectName || 'The current project';
     return window.confirm(
-      `${name} could not be saved to this browser: ${result.message}\n\nContinue anyway and leave it unsaved? Press Cancel to go back and use Export bundle first.`,
+      `${name} could not be saved to this browser: ${result.message}\n\nContinue anyway and leave it unsaved? Press Cancel to go back and use Download .softn first.`,
     );
   }, []);
 
-  const handleNewProject = useCallback(async (template?: string) => {
+  /** Ask for more than the box does: the brief, with what is known already in it. The open project stays as it is until one is made. */
+  const openBrief = useCallback((from: Idea) => {
+    setBriefing({ brief: newBrief(from), revising: false });
+    setView('brief');
+  }, []);
+  const leaveBrief = useCallback(() => {
+    if (briefing?.revising) { setView('editor'); return; }
+    setView('dashboard');
+    // The button that opened the brief went with the page it was on. It is there again: the
+    // keyboard goes back to it, and not to the box, which on a phone would bring the keys up.
+    setTimeout(() => {
+      const more = document.getElementById('make-idea-more');
+      if (more && document.activeElement?.contains(more)) more.focus({ preventScroll: true });
+    }, 0);
+  }, [briefing]);
+  // The canvas's own way in, with nothing typed.
+  const openEmptyBrief = useCallback(() => openBrief({ text: '', kind: 'app' }), [openBrief]);
+
+  /** Show the project just made. `build` has the AI build it, where there is one to. */
+  const showNewProject = useCallback((build: boolean) => {
+    const ws = useWorkspaceStore.getState();
+    ws.setBlueprintApproved(true);
+    ws.setMode('design');
+    setView('editor');
+    // On a phone the chat, where the build shows, or where the brief waits to be built: the app is an
+    // empty page until then. A game can be played already, so that is shown.
+    const waiting = !isHostedEditor() && Boolean(ws.brief?.description.trim()) && (build || !ws.brief?.gameStudio);
+    setMobilePanel((build && buildFromBrief()) || waiting ? 'chat' : 'canvas');
+    void refreshRecent();
+    // What was pressed has gone with its screen.
+    setTimeout(focusEditorIfLost, 0);
+  }, [refreshRecent]);
+
+  /**
+   * Make a new project from a brief and open it, with its plan first when that
+   * was asked for. Its files are had before anything is replaced; it rejects when
+   * they could not be. Answering that the open project is to be kept leaves
+   * everything as it is.
+   */
+  const startProject = useCallback(async (brief: ProjectBrief, { plan = false, build = true, signal, onPlaced }: Partial<BriefSubmission> & { onPlaced?: () => void } = {}): Promise<void> => {
+    const project = await prepareProject(brief);
+    if (signal?.aborted) return;
     // A generation still running would finish against the project that replaces
     // this one and write its files there, so it is discarded: after the person
     // has been asked about a draft they have not saved (lib/replaceProject.ts).
@@ -241,12 +288,57 @@ const App: React.FC = () => {
     if (!(await checkpointBeforeReplace())) return;
     if (!ownsWorkspace(generation)) return;
     beginNewProjectSession();
-    setStartGame(template === 'game');
-    setView('brief');
-  }, [checkpointBeforeReplace]);
+    placeProject(project);
+    setIdea({ text: '', kind: 'app' });
+    if (plan) setView('editor');
+    else showNewProject(build);
+    onPlaced?.();
+  }, [checkpointBeforeReplace, showNewProject]);
 
-  /** Both the bundled examples and web starters open a new, editable project. */
-  const openFromCatalog = useCallback(async (item: ExampleProject | WebStarter) => {
+  /** The brief's own buttons. A revised one is laid out again in the same project. */
+  const handleBriefSubmit = useCallback(async (brief: ProjectBrief, options: BriefSubmission): Promise<void> => {
+    if (!briefing?.revising) return startProject(brief, options);
+    const { projectId, blueprint: revised } = useWorkspaceStore.getState();
+    const project = await prepareProject(brief, revised);
+    if (options.signal.aborted || useWorkspaceStore.getState().projectId !== projectId) return;
+    placeProject(project);
+    if (options.plan) setView('editor');
+    else showNewProject(options.build);
+  }, [briefing, showNewProject, startProject]);
+
+  const handleBuildIdea = useCallback((from: Idea) => startProject(newBrief(from)), [startProject]);
+
+  /**
+   * What stood in the box when something ready-made was opened goes along with it: into the
+   * chat's own field, for the person to send, change or clear. It is not sent, here or later.
+   */
+  const carryIdea = useCallback((text: string) => {
+    if (!text) return;
+    const ws = useWorkspaceStore.getState();
+    useAIStore.getState().setDraftMessage(`Change this into: ${text}`);
+    if (ws.leftPanel !== 'ai' || !ws.leftPanelExpanded) ws.setLeftPanel('ai');
+    setIdea({ text: '', kind: 'app' });
+    // On a phone, the words where they can be sent. With nothing to send them to, the app that was opened.
+    if (aiReady()) setMobilePanel('chat');
+  }, []);
+  const typed = idea.text.trim();
+  const handleOpenGame = useCallback(() => startProject({
+    ...newBrief({ text: 'A fox on a small island collects five coins around a shrine.', kind: 'game' }),
+    appName: 'Maple Shrine',
+    gameTemplate: 'grove',
+  }, {
+    build: false,
+    // Finished, and not to be built: the chat says what it is, and offers no build of it.
+    onPlaced: () => {
+      greetCopy('Maple Shrine', true, ' Walk the fox to its five coins with the arrow keys or WASD, and jump with Space.');
+      carryIdea(typed);
+    },
+  }), [carryIdea, startProject, typed]);
+
+  /** The bundled examples and the finished apps each open as a new, editable project. */
+  const openCopy = useCallback(async (item: ExampleProject | StarterApp) => {
+    // Had before the open project is let go: a file that did not come changes nothing.
+    const files = 'files' in item ? null : await createStarterApp(item.id);
     const generation = beginReplacingProject();
     if (generation === null) return;
     if (!(await checkpointBeforeReplace())) return;
@@ -254,15 +346,14 @@ const App: React.FC = () => {
     if ('files' in item) {
       openExampleInStores(item);
     } else {
-      const files = await createWebStarter(item.id);
-      if (!ownsWorkspace(generation)) return;
-      openExampleInStores({ ...item, files }, 'starter');
-      writeCanvasViewMode('preview');
-      setMobilePanel('canvas');
+      openExampleInStores({ id: item.id, name: item.name, description: item.description, files: files! }, item.sourceFile);
     }
+    setMobilePanel('canvas');
+    carryIdea(typed);
     setView('editor');
     void refreshRecent();
-  }, [checkpointBeforeReplace, refreshRecent]);
+    setTimeout(focusEditorIfLost, 0);
+  }, [carryIdea, checkpointBeforeReplace, refreshRecent, typed]);
 
   // A project deleted in another tab and closed here from the save bar: back to the list, which no longer has it.
   useEffect(() => subscribeProjectClosed(() => {
@@ -360,6 +451,7 @@ const App: React.FC = () => {
         useWorkspaceStore.getState().addConsoleOutput(`${name} is not UTF-8 text, so it is kept as it came, byte for byte, and exported unchanged; Agent cannot show or edit it as text. To change it here, save it as UTF-8 and add it again.`);
       }
       setView('editor');
+      setMobilePanel('canvas');
       void refreshRecent();
       return { ok: true };
     } catch (err) {
@@ -402,7 +494,7 @@ const App: React.FC = () => {
         if (useAIStore.getState().agentState === 'building') throw new Error('Wait for the AI to finish, or stop generating before reviewing changes.');
         if (isNarratorInline() && hasUnsavedDraft()) {
           if (!saveHandDraft) throw new Error('Choose Save changes to include the file you are editing.');
-          const saved = saveHandEdit();
+          const saved = saveHandEdits();
           if (!saved.ok) throw new Error(saved.message);
         }
         return buildRunnableBundle(useVFSStore.getState().getSnapshot());
@@ -410,6 +502,22 @@ const App: React.FC = () => {
     }, { agentRuns: true, projectZip: true });
     const stopReporting = reportAgentStatusToHost();
     return () => { stopReporting(); disconnect(); };
+  }, []);
+
+  /**
+   * An idea sent here in the address (@softn/bundle-format/links): it fills the
+   * box and nothing more. Anyone can write such an address, and a build spends
+   * the visitor's own AI account, so it waits for the person to read what is
+   * there and press Build it. It is taken out of the address, so that a reload
+   * does not put it back over what they have made of it.
+   */
+  const takeIdea = useCallback((): boolean => {
+    const sent = ideaFromHash(window.location.hash);
+    if (!sent) return false;
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    setIdea(sent);
+    setIdeaArrived(true);
+    return true;
   }, []);
 
   /**
@@ -432,6 +540,7 @@ const App: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     if (isHostedEditor()) { setIsHydrated(true); return () => { releaseWorkspace(); abortAgentTurn(); }; }
+    if (takeIdea()) ideaCameRef.current = true;
     if (builderReturnRef.current === undefined) builderReturnRef.current = readBuilderReturn(window.location.search);
     if (openLinkRef.current === undefined) {
       openLinkRef.current = readOpenLink(window.location.search, window.location.origin);
@@ -443,6 +552,7 @@ const App: React.FC = () => {
       if (openLinkRef.current || game) {
         if (params.get('open') === 'handoff') params.delete('handoff');
         params.delete('open');
+        params.delete(REMIX_PARAM);
         if (game) params.delete('create');
         const rest = params.toString();
         window.history.replaceState({}, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
@@ -451,11 +561,12 @@ const App: React.FC = () => {
     void (async () => {
       const outcome = await restoreSession();
       if (cancelled) return;
-      if (outcome.restored) setView('editor');
+      // With an idea in the address the person came to make something: the project that was open
+      // is the first of the list under the box. A link to open, or a return from Builder, shows itself.
+      if (outcome.restored && !ideaCameRef.current) setView('editor');
       if (newGameRef.current) {
         newGameRef.current = false;
-        await handleNewProject('game');
-        if (cancelled) return;
+        openBrief({ text: '', kind: 'game' });
       }
       if (outcome.notice) useWorkspaceStore.getState().addConsoleOutput(outcome.notice);
       setIsHydrated(true);
@@ -466,7 +577,17 @@ const App: React.FC = () => {
       releaseWorkspace();
       abortAgentTurn();
     };
-  }, [handleNewProject, refreshRecent]);
+  }, [openBrief, refreshRecent, takeIdea]);
+
+  const ideaShown = useCallback(() => setIdeaArrived(false), []);
+
+  // An idea that comes while the start page is up: the address was changed in this tab.
+  useEffect(() => {
+    if (!isHydrated || isHostedEditor() || view !== 'dashboard') return;
+    takeIdea();
+    window.addEventListener('hashchange', takeIdea);
+    return () => window.removeEventListener('hashchange', takeIdea);
+  }, [isHydrated, takeIdea, view]);
 
   // Save project: one record per project, written after changes settle. The
   // controller reports through the save status the bars show. Leaving the
@@ -513,6 +634,7 @@ const App: React.FC = () => {
           if (!outcome.ok) throw new Error(outcome.message);
         },
         log,
+        remixOf: link.remixOf,
       });
     }
     return () => {
@@ -619,6 +741,13 @@ const App: React.FC = () => {
     }
   }, []);
 
+  const reviseBrief = () => {
+    const { brief } = useWorkspaceStore.getState();
+    if (!brief) return;
+    setBriefing({ brief, revising: true });
+    setView('brief');
+  };
+
   const renderLeftPanelContent = () => {
     switch (leftPanel) {
       case 'ai':
@@ -630,7 +759,7 @@ const App: React.FC = () => {
       case 'settings':
         return <Deferred><SettingsPanel /></Deferred>;
       case 'files':
-        return <FilesPanel />;
+        return <FilesPanel onHide={() => useWorkspaceStore.getState().setLeftPanel(null)} />;
       default:
         return null;
     }
@@ -685,22 +814,24 @@ const App: React.FC = () => {
         {bar}
         <main style={styles.fill} id={MAIN_ID} tabIndex={-1} aria-label="Agent home">
           <Dashboard
-            onNewProject={handleNewProject}
+            idea={idea}
+            onIdea={setIdea}
+            ideaArrived={ideaArrived}
+            onIdeaShown={ideaShown}
+            onBuild={handleBuildIdea}
+            onMore={openBrief}
             onImportProject={handleImportProject}
             onOpenRecent={handleOpenRecent}
             onRemoveRecent={handleRemoveRecent}
             onDeleteProject={handleDeleteProject}
             onExportProject={handleExportProject}
             onRenameProject={handleRenameProject}
-            onOpenExample={(example) => void openFromCatalog(example)}
-            onCreateStarter={isHostedEditor() ? undefined : openFromCatalog}
+            onOpenExample={openCopy}
+            onOpenStarter={isHostedEditor() ? undefined : openCopy}
+            onOpenGame={isHostedEditor() ? undefined : handleOpenGame}
             recentProjects={recentProjects}
             storeSilent={storeSilent}
             onRetryStore={handleRetryStore}
-            ai={isHostedEditor() ? undefined : {
-              gate: needsProviderSetup({ hosted: false, providerCount, setupSkipped, projectCount: Math.max(recentProjects.length, listedAtOpen) }),
-              onSkip: () => useAIStore.getState().setSetupSkipped(true),
-            }}
           />
         </main>
         {setupDialog}
@@ -708,17 +839,15 @@ const App: React.FC = () => {
     );
   }
 
-  // Brief wizard (inline, full-page) — wrapped in theme vars
-  if (view === 'brief') {
-    // Opened from a plan's "Revise brief": the plan is there and not approved (a new app has
-    // none yet). The way back from it is to that plan, not to the home page.
-    const revising = Boolean(blueprint) && !blueprintApproved;
+  // The brief, in the page's place. The way back from a plan's own brief is to that plan.
+  if (view === 'brief' && briefing) {
+    const { brief, revising } = briefing;
     return (
       <div style={styles.root}>
         <SkipToMain />
         {bar}
         <main style={styles.fill} id={MAIN_ID} tabIndex={-1} aria-label="Project brief">
-          <Deferred><BriefWizard startGame={startGame} revising={revising} onBack={revising ? () => setView('editor') : handleBackToDashboard} onSubmit={() => setView('editor')} /></Deferred>
+          <Deferred><BriefWizard initial={brief} revising={revising} onBack={leaveBrief} onSubmit={handleBriefSubmit} /></Deferred>
         </main>
         {setupDialog}
       </div>
@@ -733,8 +862,8 @@ const App: React.FC = () => {
   // guards stayed shut with no way to open it: the plan could not be approved,
   // could not be sent back for revision, and could not even be read.
   //
-  // The project menu on the right is the phone's Run, Publish and Export
-  // bundle — the desktop TopBar's actions from the same hook. This header
+  // The project menu on the right is the phone's Run, Publish and Download
+  // .softn — the desktop TopBar's actions from the same hook. This header
   // used to end in a green dot that meant nothing, and a project on a phone
   // could not leave the device.
   if (isMobile) {
@@ -754,12 +883,15 @@ const App: React.FC = () => {
             {!isHostedEditor() && <button
               onClick={handleBackToDashboard}
               style={styles.mobileBackBtn}
-              title="Back to home"
-              aria-label="Back to home"
+              title="Agent’s start page"
+              aria-label="Home"
             >
               <Icon name="chevron-left" size={20} />
             </button>}
-            <ProjectNameControl name={projectName} fallback="SoftN Agent" hosted={isHostedEditor()} textStyle={styles.mobileProjectName} />
+            <div className="st-mobile-project" style={styles.mobileProject}>
+              <ProjectNameControl name={projectName} fallback="Untitled app" hosted={isHostedEditor()} textStyle={styles.mobileProjectName} />
+              <RemixNote />
+            </div>
           </div>
           <div style={styles.mobileTopRight}>
             <SaveStatusIndicator compact />
@@ -770,12 +902,12 @@ const App: React.FC = () => {
         <div style={styles.mobileContent} id={MAIN_ID} tabIndex={-1} aria-label="Work area">
           {mobilePanel === 'chat' && (
             <div style={styles.mobilePanel}>
-              <AIChat onOpenSettings={() => setMobilePanel('settings')} />
+              <AIChat onOpenSettings={() => setMobilePanel('settings')} onShowCode={() => setMobilePanel('canvas')} />
             </div>
           )}
           {mobilePanel === 'canvas' && (
             <div style={styles.mobilePanel}>
-              <VisualCanvas onStartBrief={handleNewProject} onShowChat={() => setMobilePanel('chat')} />
+              <VisualCanvas onStartBrief={openEmptyBrief} onShowChat={() => setMobilePanel('chat')} />
               {/* The log, under the preview as it is on a desktop: what the app and Studio said. */}
               <BottomDrawer />
             </div>
@@ -815,7 +947,7 @@ const App: React.FC = () => {
         </div>
         {/* Every panel the desktop's rail has, so a phone can reach every file, and undo any
             change from History: the bar used to offer the chat, the preview and the settings. */}
-        {/* The class is what tells the notices' dock that these tabs are under it (styles/studio.css, .st-pwa-dock). */}
+        {/* The class is what tells the notices' dock that these tabs are under it (styles/start.css, .st-pwa-dock). */}
         <div className="st-mobile-nav" style={styles.mobileNav} role="group" aria-label="Panels">
           {MOBILE_TABS.map((tab) => (
             <button
@@ -841,12 +973,8 @@ const App: React.FC = () => {
         {!blueprintApproved && blueprint && view === 'editor' && (
           <Deferred>
             <BlueprintReview
-              onApprove={() => {
-                useWorkspaceStore.getState().setMode('design');
-                // The agent builds the app to the brief; the chat is where that shows.
-                if (buildFromBrief()) setMobilePanel('chat');
-              }}
-              onReviseBrief={() => setView('brief')}
+              onApprove={() => showNewProject(true)}
+              onReviseBrief={reviseBrief}
             />
           </Deferred>
         )}
@@ -879,7 +1007,7 @@ const App: React.FC = () => {
             </div>
           )}
           <div style={{ flex: 1, minHeight: 0, display: isDataOpen ? 'none' : 'flex', flexDirection: 'column' }}>
-            <VisualCanvas onStartBrief={handleNewProject} />
+            <VisualCanvas onStartBrief={openEmptyBrief} />
             <BottomDrawer />
           </div>
         </div>
@@ -888,11 +1016,8 @@ const App: React.FC = () => {
       {!blueprintApproved && blueprint && view === 'editor' && (
         <Deferred>
           <BlueprintReview
-            onApprove={() => {
-              useWorkspaceStore.getState().setMode('design');
-              buildFromBrief();
-            }}
-            onReviseBrief={() => setView('brief')}
+            onApprove={() => showNewProject(true)}
+            onReviseBrief={reviseBrief}
           />
         </Deferred>
       )}
@@ -979,8 +1104,14 @@ const styles: Record<string, React.CSSProperties> = {
     flexShrink: 0,
     fontFamily: 'inherit',
   },
+  mobileProject: {
+    minWidth: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+  },
   mobileProjectName: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: 600,
     color: 'var(--studio-text)',
     overflow: 'hidden',
@@ -1035,9 +1166,8 @@ const styles: Record<string, React.CSSProperties> = {
     background: 'var(--studio-accent-soft)',
   },
   mobileNavLabel: {
-    fontSize: 10,
-    fontWeight: 600,
-    letterSpacing: '0.2px',
+    fontSize: 12,
+    fontWeight: 500,
   },
 };
 

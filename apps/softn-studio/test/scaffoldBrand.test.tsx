@@ -100,10 +100,11 @@ describe('the pages Studio writes', () => {
     expect(heading.style.color).toBe('rgb(15, 118, 110)');
   });
 
-  it('draws the JavaScript example’s name in its brand colour', async () => {
+  it('draws the JavaScript example’s name in the colour of its icon', async () => {
     const example = EXAMPLES.find((e) => e.files.some((f) => /\.(logic|js)$/.test(f.path)))!;
     const heading = await mainHeading(vfs(example.files), 'example-brand');
-    expect(heading.style.color).toBe('rgb(37, 99, 235)');
+    expect(heading.style.color).toBe('rgb(122, 59, 46)');
+    expect(example.files.find((f) => f.path === 'assets/icon.svg')!.content).toContain('#7a3b2e');
   });
 
   // What the guide tells the agent about this, and that it is so: a model that gives a

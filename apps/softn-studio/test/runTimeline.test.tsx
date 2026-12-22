@@ -149,7 +149,7 @@ describe('the run timeline', () => {
     let running!: Promise<void>;
     await act(async () => { running = startAgentRun(); });
     await flush();
-    expect(container.querySelector('.st-run-state .st-live')?.textContent).toBe('Building');
+    expect(container.querySelector('.st-run-state .wb-running')?.textContent).toBe('Building');
     act(() => buttons(/Stop/)[0].click());
     gate.release();
     await act(async () => { await running; });

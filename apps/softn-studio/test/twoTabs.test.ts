@@ -16,7 +16,7 @@ import { installFakeIndexedDB } from '@softn/test-utils/fake-indexeddb';
 import { beginNewProjectSession, closeDeletedProject, currentRevision, getSaveStatus, keepDeletedProject, keepThisTabsVersion, startProjectAutosave, type AutosaveController } from '../src/lib/projectSession';
 import { deleteProjectRecord, loadProjectRecord, loadRecentProjects, removeRecentProject, saveProjectRecord, type PersistedFile, type ProjectRecord } from '../src/lib/persistence';
 import { useAIStore, useEditStore, useVFSStore, useWorkspaceStore } from '../src/stores';
-import { beginHandEdit, saveHandEdit } from '../src/lib/handEdit';
+import { saveHandEdit, typeInFile } from '../src/lib/handEdit';
 
 function memoryStorage() {
   const data = new Map<string, string>();
@@ -201,16 +201,15 @@ describe('two tabs on one project', () => {
 
   it('a draft open on a file brought in from the other tab is not saved over it, and says why', async () => {
     const id = await savedProject();
-    expect(beginHandEdit('ui/about.ui')).toBeNull();
-    useEditStore.getState().change('<Text>About, typed here</Text>');
+    typeInFile('ui/about.ui', '<Text>About, typed here</Text>');
     await otherTabSaves(id, withFile('ui/about.ui', '<Text>About, from the other tab</Text>'));
     useVFSStore.getState().updateFile('ui/main.ui', '<Text>Main, from this tab</Text>');
     await autosave!.flush();
-    const saved = saveHandEdit();
+    const saved = saveHandEdit('ui/about.ui');
     expect(saved).toMatchObject({ ok: false, kind: 'changed' });
     expect(saved.ok ? '' : saved.message).toMatch(/in another tab/);
     expect(here('ui/about.ui')).toBe('<Text>About, from the other tab</Text>');
-    useEditStore.getState().close();
+    useEditStore.getState().closeAll();
   });
 
   // What a session has used is counted in its tab and is not the project's. It was saved with

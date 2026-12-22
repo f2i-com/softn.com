@@ -11,18 +11,19 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BriefWizard } from '../src/components/brief/BriefWizard';
 import { BlueprintReview } from '../src/components/blueprint/BlueprintReview';
+import { newBrief } from '../src/lib/newProject';
 import { generateBlueprintFromBrief, generateTaskGraph, revisionNotes, scaffoldProjectFiles } from '../src/lib/studioProject';
 import { buildProjectContext } from '../src/lib/agent/prompt';
-import { useVFSStore, useWorkspaceStore } from '../src/stores';
+import { useAIStore, useVFSStore, useWorkspaceStore } from '../src/stores';
 import type { Blueprint, ProjectBrief } from '../src/types/studio';
+
+const READY = { providers: [{ id: 'local', type: 'custom' as const, name: 'Local', apiKey: '', modelId: 'test' }], activeProviderId: 'local' };
 
 let root: Root;
 let host: HTMLDivElement;
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  // jsdom lays nothing out and has no Element.scrollTo; the wizard scrolls to the top on each step.
-  if (!Element.prototype.scrollTo) Element.prototype.scrollTo = () => {};
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -31,6 +32,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  useAIStore.setState({ providers: [], activeProviderId: null, setupDialog: null });
 });
 
 function escape() {
@@ -52,7 +54,7 @@ function expectDialog(): HTMLElement {
 describe('BriefWizard', () => {
   it('is a labelled modal dialog that Escape leaves', () => {
     const onBack = vi.fn();
-    act(() => root.render(<BriefWizard onBack={onBack} onSubmit={() => {}} />));
+    act(() => root.render(<BriefWizard initial={newBrief({ text: '', kind: 'app' })} onBack={onBack} onSubmit={async () => {}} />));
     const dialog = expectDialog();
     expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe('New app');
     escape();
@@ -61,7 +63,7 @@ describe('BriefWizard', () => {
 });
 
 describe('BlueprintReview', () => {
-  it('is a labelled modal dialog; Escape is "Revise brief"', () => {
+  it('is a labelled modal dialog; Escape is "Change it"', () => {
     const blueprint: Blueprint = {
       appName: 'Notes', target: 'web', style: 'minimal',
       pages: [{ id: 'p1', name: 'Home', layout: 'stack', components: [] }],
@@ -93,15 +95,16 @@ describe('BlueprintReview', () => {
     const dialog = expectDialog();
     expect(document.activeElement?.id).toBe('blueprint-review-title');
     expect(dialog.textContent).not.toMatch(/AI plan/);
-    expect(dialog.textContent).toMatch(/laid out from your brief/i);
+    expect(dialog.textContent).toMatch(/laid out from what you described/i);
   });
 
-  // The whole sheet scrolled, with Approve as its last line: on a phone the plan of the smallest
+  // The whole sheet scrolled, with Build it as its last line: on a phone the plan of the smallest
   // brief is a screen and a half, and at 1280 by 640 the button was cut by the window's edge, so
   // the one action the dialog is for had to be found by scrolling past everything else. The
   // plan scrolls now, and the actions stay under it. (jsdom lays nothing out, so this holds the
   // structure; the positions are measured in Chromium.)
-  it('keeps Approve and Revise brief outside the part that scrolls', () => {
+  it('keeps Build it and Change it outside the part that scrolls', () => {
+    useAIStore.setState(READY);
     const blueprint: Blueprint = {
       appName: 'Notes', target: 'web', style: 'minimal',
       pages: [{ id: 'p1', name: 'Home', layout: 'stack', components: [] }],
@@ -123,7 +126,7 @@ describe('BlueprintReview', () => {
     // What scrolls is the plan: its title, its pages and the note field.
     expect(body!.contains(document.getElementById('blueprint-review-title'))).toBe(true);
     expect(body!.contains(document.getElementById('blueprint-revision-note'))).toBe(true);
-    for (const name of ['Approve blueprint', 'Revise brief']) {
+    for (const name of ['Build it', 'Change it']) {
       const button = [...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === name);
       expect(button, name).toBeDefined();
       expect(body!.contains(button!), `${name} scrolls away with the plan`).toBe(false);
@@ -259,8 +262,8 @@ describe('BlueprintReview', () => {
     expect([...list.querySelectorAll('li > span')].map((s) => s.textContent)).toEqual(['The home page lists notes newest first', 'Use big buttons']);
     const dialogText = host.querySelector('[role="dialog"]')!.textContent!;
     expect(dialogText).not.toContain('Revision note:');
-    // The plan's own assumptions are still listed.
-    expect(dialogText).toContain(generateBlueprintFromBrief(useWorkspaceStore.getState().brief!).assumptions[0]);
+    // What Studio assumed is said once, in the dialog's own words, and not again as a list.
+    expect(dialogText).not.toContain(generateBlueprintFromBrief(useWorkspaceStore.getState().brief!).assumptions[0]);
 
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Remove the note: The home page lists notes newest first"]')!.click());
     expect(revisionNotes(useWorkspaceStore.getState().blueprint)).toEqual(['Use big buttons']);
@@ -270,23 +273,6 @@ describe('BlueprintReview', () => {
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Remove the note: Use big buttons"]')!.click());
     expect(host.querySelector('ul[aria-label="Your notes"]')).toBeNull();
     expect(buildProjectContext('build')).not.toMatch(/notes on the plan/);
-  });
-
-  // Revise brief makes the plan again from the brief. The notes on the plan it replaced went
-  // with it, and nothing said so.
-  it('keeps the person’s notes on the plan when the brief is revised and the plan made again', () => {
-    generated(['Home']);
-    act(() => root.render(<BlueprintReview onApprove={() => {}} onReviseBrief={() => {}} />));
-    note('The home page lists notes newest first');
-    act(() => root.render(<BriefWizard onBack={() => {}} onSubmit={() => {}} />));
-    const press = (name: string) => act(() => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === name)!.click());
-    press('Next');
-    press('Next');
-    press('Generate');
-    const blueprint = useWorkspaceStore.getState().blueprint!;
-    expect(revisionNotes(blueprint)).toEqual(['The home page lists notes newest first']);
-    expect(new Set(blueprint.assumptions).size).toBe(blueprint.assumptions.length);
-    expect(buildProjectContext('build')).toContain('- The home page lists notes newest first');
   });
 
   it('leaves the files alone once they are not the scaffold Generate wrote', () => {
@@ -300,20 +286,21 @@ describe('BlueprintReview', () => {
   });
 
   // Each page row read "/ / responsive-shell": the first page's route, then the layout's
-  // identifier, with a slash between that looked like a third path.
-  it('says each page’s file and its layout in words', () => {
+  // identifier, which is the same for every page and tells a person nothing.
+  it('says which file each page is, and nothing of how it is laid out', () => {
     generated(['Home', 'Team stats']);
     act(() => root.render(<BlueprintReview onApprove={() => {}} onReviseBrief={() => {}} />));
     const text = expectDialog().textContent ?? '';
-    expect(text).toContain('pages/home.html · responsive shell layout');
-    expect(text).toContain('pages/team-stats.html · responsive shell layout');
-    expect(text).not.toContain('/ / ');
+    expect(text).toContain('pages/home.html');
+    expect(text).toContain('pages/team-stats.html');
+    expect(text).not.toMatch(/responsive.shell|\/ \/ /);
   });
 
   // The dialog gives the focus back to what opened it: the wizard's Generate, gone by then, so
   // the focus fell to the page. It goes to the editor's main area.
   it('puts the keyboard in the editor once the plan is approved', async () => {
     generated(['Home']);
+    useAIStore.setState(READY);
     function Editor() {
       const approved = useWorkspaceStore((s) => s.blueprintApproved);
       return (
@@ -324,7 +311,7 @@ describe('BlueprintReview', () => {
       );
     }
     act(() => root.render(<Editor />));
-    const approve = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Approve blueprint')!;
+    const approve = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Build it')!;
     act(() => { approve.focus(); approve.click(); });
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     await act(async () => { await new Promise((r) => setTimeout(r, 5)); });

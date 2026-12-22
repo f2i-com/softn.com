@@ -60,11 +60,14 @@ function remove(text: string): void {
 const assumptions = () => useWorkspaceStore.getState().blueprint!.assumptions;
 
 describe('a note about sign-in on the plan', () => {
+  // The line is for the model, which is sent it with the plan. The dialog does not repeat it to
+  // the person who has just written the note.
   it('brings the line about reviewing it, by the words a person uses, and takes it away when removed', () => {
     const before = assumptions();
     note('People sign in with a link sent by email');
     expect(assumptions()).toContain(SIGN_IN_REVIEW_LINE);
-    expect(host.textContent).toContain(SIGN_IN_REVIEW_LINE);
+    expect(host.textContent).toContain('People sign in with a link sent by email');
+    expect(host.textContent).not.toContain(SIGN_IN_REVIEW_LINE);
     remove('People sign in with a link sent by email');
     expect(assumptions()).toEqual(before);
     expect(host.textContent).not.toContain(SIGN_IN_REVIEW_LINE);
@@ -165,10 +168,20 @@ describe('a line that asks for pages to be added or removed', () => {
   });
 });
 
+// Every row of a web app's plan read "index.html + main.js", which its one file does not need saying of each page.
+describe('the file under a page', () => {
+  it('is named where each page has its own, and not where one file draws them all', () => {
+    expect(host.textContent).toContain('pages/archive.html');
+    act(() => useWorkspaceStore.setState((state) => ({ brief: { ...state.brief!, appFormat: 'container' } })));
+    expect(host.textContent).not.toMatch(/\.html|\.js/);
+    expect(host.textContent).toContain('Archive');
+  });
+});
+
 describe('the plan’s counts', () => {
   it('are beside the names of the sections they count, and nothing counts Studio’s own tasks', () => {
     const counts = [...host.querySelectorAll('strong')].map((strong) => `${strong.previousElementSibling?.textContent}: ${strong.textContent}`);
-    expect(counts).toEqual(['Pages: 2', 'Data model: 1']);
+    expect(counts).toEqual(['Pages: 2', 'Data: 1']);
     expect(host.querySelector('[role="dialog"]')!.textContent).not.toMatch(/Tasks/);
   });
 });

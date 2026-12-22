@@ -1,9 +1,9 @@
-import { useAIStore, useVFSStore, useWorkspaceStore } from '../stores';
+import { useVFSStore, useWorkspaceStore } from '../stores';
 import { asProject, type ProjectImportEntry } from './projectImport';
 import { resetProjectSessionForImport } from './projectSession';
 import { generateTaskGraph, inferBlueprintFromFiles, inferBriefFromBlueprint, projectLogicLanguage, resolveManifest } from './studioProject';
 import { hasGameFiles, projectContainerMode } from './sourceKinds';
-import { randomUUID } from '@softn/bundle-format/crypto';
+import { greetCopy, openOnReadableFile } from './copyOpened';
 import { hostedWebContainersEnabled, isHostedEditor } from '@softn/editor-shared/hostedEditor';
 
 /** The app's name as the imported manifest gives it, or null when it gives none that can be read. */
@@ -23,7 +23,7 @@ function manifestName(batch: ProjectImportEntry[]): string | null {
  * the project that was opened (checked as creates are, and with nothing to
  * undo: the History panel's "Undo last" used to take the whole import away),
  * then the brief and the plan inferred from the files, and the chat open on
- * a message that says what was imported. The caller owns the
+ * a line that says whose copy it is and what can be asked. The caller owns the
  * workspace claim and the checkpoint that precede replacing a project, and
  * calls this only once the whole import has been decoded, so a file that
  * cannot be read leaves the project that was open as it was.
@@ -58,20 +58,14 @@ export function openImportedInStores(fileName: string, imported: ProjectImportEn
   if (shown.leftPanel !== 'ai' || !shown.leftPanelExpanded) shown.setLeftPanel('ai');
   importedWorkspace.setMode('design');
   // Log to console output for user visibility
-  importedWorkspace.addConsoleOutput(`Imported ${batch.length} file(s) from ${fileName}`);
+  importedWorkspace.addConsoleOutput(`Opened ${fileName}: ${batch.length} ${batch.length === 1 ? 'file' : 'files'}`);
   for (const entry of batch.slice(0, 10)) {
     importedWorkspace.addConsoleOutput(`  + ${entry.path}`);
   }
   if (batch.length > 10) {
     importedWorkspace.addConsoleOutput(`  ... and ${batch.length - 10} more`);
   }
-  useAIStore.getState().addMessage({
-    id: randomUUID(),
-    role: 'assistant',
-    content: inferredBrief.gameStudio
-      ? `Imported \`${fileName}\` from Game Studio. Ask me to inspect the scene, move objects, change the gameplay or add an XDB SQLite score API.`
-      : `Imported \`${fileName}\` and mapped ${inferredBlueprint.pages.length} page(s). Ask me to restyle screens, reorganize flows, improve data bindings, or prepare the bundle for export.`,
-    timestamp: Date.now(),
-  });
+  openOnReadableFile(importedSnapshot);
+  greetCopy(importedProjectName, inferredBrief.gameStudio);
   return projectId;
 }

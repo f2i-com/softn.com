@@ -1,11 +1,20 @@
-import React, { useRef, useState, useCallback, useEffect, useMemo } from 'react';
+import React, { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
+import { MakeBox } from '@softn/brand';
+import type { Idea } from '@softn/bundle-format/links';
+import { STARTER_APPS, type StarterApp } from '@softn/editor-shared/webStarters';
+import { AuthoringWorkspace, DesignerChoices, type EditorLaunch } from '@softn/editor-shared/AuthoringWorkspace';
+import { isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { Icon } from '../common/Icon';
 import { RenameField } from '../common/ProjectName';
+import { WorksOffline } from '../common/WorksOffline';
 import { EXAMPLES, type ExampleProject } from '../../examples';
+import { useInstalled } from '../../lib/installed';
+import { supportsWebApps } from '../../lib/newProject';
+import { AILine } from '../ai/AILine';
+import { useAIReadiness } from '../ai/AIStatusPill';
 import { ProviderSetup } from '../ai/ProviderSetup';
-import { AIStatusPill, useAIReadiness } from '../ai/AIStatusPill';
-import { COMPONENT_STARTERS, WEB_STARTERS, type WebStarter, type WebStarterId } from '@softn/editor-shared/webStarters';
-import { AuthoringWorkspace, DesignerChoices, type EditorLaunch } from '@softn/editor-shared/AuthoringWorkspace';
+import { useAIStore } from '../../stores';
+import groveImage from '../brief/grove.jpg';
 
 /** A recent-list entry with what the dashboard knows about its copy. */
 export interface RecentEntry {
@@ -27,83 +36,76 @@ export interface RecentEntry {
 export type DashboardOutcome = { ok: true } | { ok: false; message: string };
 
 interface DashboardProps {
-  onNewProject: (templateId?: string) => void;
+  /** What the box holds. It is kept by the page, so that it is still there on the way back from the brief. */
+  idea: Idea;
+  onIdea: (idea: Idea) => void;
+  /** The idea came in the page's address and has not been shown yet. */
+  ideaArrived?: boolean;
+  /** It has been. */
+  onIdeaShown?: () => void;
+  /** Make a new project from the idea and have the AI build it. Rejects when its files could not be had. */
+  onBuild: (idea: Idea) => Promise<void>;
+  /** Open the brief with the idea in it. */
+  onMore: (idea: Idea) => void;
   onImportProject?: (file: File) => Promise<DashboardOutcome>;
   /** Open a recent project by id. The in-memory project opens without a read. */
   onOpenRecent?: (id: string) => Promise<DashboardOutcome>;
   /** Take an entry off the list. Nothing else is touched. */
   onRemoveRecent?: (id: string) => void;
-  /** Delete a project's saved copy. Explicit, scoped to that id, and offered an export first. */
+  /** Delete a project's saved copy. Explicit, scoped to that id, and offered a download first. */
   onDeleteProject?: (id: string) => Promise<DashboardOutcome>;
   /** Download a saved project as a .softn without opening it. */
   onExportProject?: (id: string) => Promise<DashboardOutcome>;
   /** Give a project a new name: one saved here, open or not. */
   onRenameProject?: (id: string, name: string) => Promise<DashboardOutcome>;
   /** Open one of the bundled examples as a new project. */
-  onOpenExample?: (example: ExampleProject) => void;
-  onCreateStarter?: (starter: WebStarter) => Promise<void>;
+  onOpenExample?: (example: ExampleProject) => Promise<void> | void;
+  /** Open a copy of a finished app as a new project. Absent in a hosted editor, as are the game and the designers. */
+  onOpenStarter?: (app: StarterApp) => Promise<void>;
+  /** Open the ready-made 3D game as a new project. */
+  onOpenGame?: () => Promise<void>;
   recentProjects?: RecentEntry[];
   /** This browser's storage did not answer in time: said above the list, with a way to ask again. */
   storeSilent?: boolean;
   onRetryStore?: () => void | Promise<void>;
   /** The examples offered; the bundled ones unless a test says otherwise. */
   examples?: readonly ExampleProject[];
-  /**
-   * The AI's part of the page. With `gate`, no provider is connected and
-   * the person has not chosen to go without: connecting one is the first
-   * thing on the page. Web starters work here too, and `onSkip` opens the
-   * examples and other project actions. Without `gate`, a line under the hero says which
-   * provider the AI uses. Absent in a hosted editor, which has its own AI.
-   */
-  ai?: { gate: boolean; onSkip(): void };
 }
 
 const TARGET_LABEL: Record<string, string> = { web: 'Web app', desktop: 'Desktop app', dual: 'Web and desktop' };
 
-function exampleLanguage(example: ExampleProject): 'Python' | 'TypeScript' | 'JavaScript' {
-  if (example.files.some((file) => /\.py$/i.test(file.path) && !/^assets\//i.test(file.path))) return 'Python';
-  if (example.files.some((file) => /\.(?:tsx?|mts)$/i.test(file.path) && !/^assets\//i.test(file.path))) return 'TypeScript';
-  return 'JavaScript';
+/** How many recent projects are listed before the rest are asked for. */
+const RECENT_SHOWN = 5;
+
+/** Something that works, as the page shows it: a picture, its name, and what it is. */
+interface Card {
+  id: string;
+  name: string;
+  kind: string;
+  tag: string;
+  description: string;
+  picture: string;
+  game?: boolean;
+  open: () => Promise<void> | void;
+  /** The same thing written in more than one language: each opens its own. */
+  versions?: Array<{ id: string; tag: string; open: () => Promise<void> | void }>;
 }
 
-function isContainerExample(example: ExampleProject): boolean {
-  const manifest = example.files.find((file) => file.path === 'manifest.json');
-  return Boolean(manifest && /"engine"\s*:\s*2/.test(manifest.content));
-}
+/** How many of them are shown before the rest are asked for. */
+const CARDS_SHOWN = 4;
 
-function exampleExcerpt(example: ExampleProject): { path: string; lines: string[] } | null {
-  const logic = example.files.find((file) => /^(logic\/)?(main|app)\.(logic|js|ts|py)$/.test(file.path));
-  if (!logic) return null;
-  const all = logic.content.split('\n');
-  const isComment = (line: string) => /^\s*(#|\/\/)/.test(line);
-  let start = all.findIndex((line) => /^(function|def) go\b/.test(line));
-  if (start < 0) start = all.findIndex((line) => line.trim() && !isComment(line));
-  const lines: string[] = [];
-  for (let i = start; i < all.length && lines.length < 4; i++) {
-    const line = all[i];
-    if (!line.trim()) {
-      if (lines.length > 0) break;
-      continue;
-    }
-    if (!isComment(line)) lines.push(line);
-  }
-  return { path: logic.path, lines };
-}
+/** The words of a text that say what it is about: not the short ones, nor those any sentence has. */
+const words = (text: string): Set<string> => new Set((text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [])
+  .filter((word) => !/^(?:with|that|this|them|they|then|than|from|into|each|when|where|which|your|have|some|make|made|want|what|like|write|down|keep|place|show|many|much|before|after|small|back)$/.test(word)));
 
-const KEYWORDS = /\b(function|def|global|return|let|const|from|import|if)\b/g;
-
-/** Keywords in the language colour; everything else stays ink. */
-function highlight(line: string): React.ReactNode[] {
-  const out: React.ReactNode[] = [];
-  let last = 0;
-  for (const match of line.matchAll(KEYWORDS)) {
-    const at = match.index ?? 0;
-    if (at > last) out.push(line.slice(last, at));
-    out.push(<span key={at} className="kw">{match[0]}</span>);
-    last = at + match[0].length;
-  }
-  if (last < line.length) out.push(line.slice(last));
-  return out;
+/** The card with the most words in common with the idea (for a game, the game), and whether there are any. */
+function nearestCard(cards: readonly Card[], idea: Idea): { card: Card; close: boolean } | null {
+  const wanted = words(idea.text);
+  const shared = (card: Card) => [...words(`${card.name} ${card.kind} ${card.description}`)].filter((word) => wanted.has(word)).length;
+  const game = idea.kind === 'game';
+  const fitting = cards.filter((card) => Boolean(card.game) === game);
+  const [card] = [...(fitting.length > 0 ? fitting : cards)].sort((a, b) => shared(b) - shared(a));
+  return card ? { card, close: Boolean(game && card.game) || shared(card) > 0 } : null;
 }
 
 /**
@@ -127,41 +129,34 @@ function distinctRowNames(entries: readonly RecentEntry[]): Map<string, string> 
   return names;
 }
 
-/** The first letter of a project's name, for its tile in the list. */
-function initial(name: string): string {
-  const letter = name.trim().match(/\p{L}|\p{N}/u);
-  return letter ? letter[0].toUpperCase() : '·';
-}
-
 /**
- * Studio's front door: one line for what it is for and the two ways to start,
- * then everything that already exists — the person's recent projects, first and
- * at the left, and the bundled examples beside them.
+ * Agent's start page: the box to say what you want to make, the person's own
+ * projects when there are any, and finished things to start from.
  *
- * Recent projects are a list of real buttons.
+ * Without an AI the box still takes the idea. Pressing Build it, or arriving
+ * with an idea in the address, then shows the idea with the two ways on from
+ * there: connect an AI, or change something that works. The build begins when
+ * the person saves the connection with "Save and build", never by itself. An
+ * idea in the address where there is an AI is shown the same way, with the
+ * button that names it: the same box with the same words and the same button
+ * looked as though the first press had done nothing.
  *
- * Each row was a `div` with an `onClick`: no role, no tab stop, nothing
- * for Enter or Space to activate, and its remove control was invisible
- * until hovered, which a keyboard never does. The row that opens is a
- * `button` — the browser gives it activation on Enter and Space — and
- * "remove from list", "export a copy" and "delete" are separate labelled
- * buttons beside it, always visible enough to find. Removal and deletion
- * mean different things and say so: removing takes the entry off this
- * list; deleting takes the saved copy out of this browser, asks first, and
- * offers an export before it does. An entry with no saved copy says "No
- * saved copy" rather than pretending: the old list kept names of projects
- * whose only copy was overwritten long ago.
- *
- * The examples used to be offered only while the recent list was empty, and
- * only the JavaScript one. Both are always here now: a project needs no key
- * or bundle to start from one, and the pair is the quickest way to see what
- * choosing Python changes.
+ * Recent projects are a list of real buttons: the row opens the project, and
+ * rename, download, remove and delete are labelled buttons beside it. Removing
+ * and deleting mean different things and say so: removing takes the entry off
+ * this list; deleting takes the saved copy out of this browser, asks first,
+ * and offers a download before it does. An entry with no saved copy says so.
  *
  * Failures of the async actions land in a live region so they are read
  * out, not just painted.
  */
 export const Dashboard: React.FC<DashboardProps> = ({
-  onNewProject,
+  idea,
+  onIdea,
+  ideaArrived = false,
+  onIdeaShown,
+  onBuild,
+  onMore,
   onImportProject,
   onOpenRecent,
   onRemoveRecent,
@@ -169,12 +164,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onExportProject,
   onRenameProject,
   onOpenExample,
-  onCreateStarter,
+  onOpenStarter,
+  onOpenGame,
   recentProjects = [],
   storeSilent = false,
   onRetryStore,
   examples = EXAMPLES,
-  ai,
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
@@ -186,8 +181,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const importRequest = useRef(0);
   const [importing, setImporting] = useState(false);
-  const [creatingStarter, setCreatingStarter] = useState<WebStarterId | null>(null);
-  const [starterError, setStarterError] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const [building, setBuilding] = useState(false);
+  const [buildError, setBuildError] = useState('');
+  const [openingCard, setOpeningCard] = useState<string | null>(null);
+  /** Why a card did not open. */
+  const [cardError, setCardError] = useState('');
+  const [allCards, setAllCards] = useState(false);
+  /** The idea is written and the page is about building it: which AI, and the press that starts it. */
+  const [asking, setAsking] = useState(false);
   const [designer, setDesigner] = useState<EditorLaunch>();
   const [draftRevision, setDraftRevision] = useState(0);
   const designerTrigger = useRef<HTMLElement | null>(null);
@@ -202,7 +204,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const handleFile = useCallback(async (file: File) => {
     if (!/\.(softn|zip|json)$/i.test(file.name)) {
-      setNotice({ kind: 'error', text: 'Choose a .softn bundle, .zip archive or .json project file.' });
+      setNotice({ kind: 'error', text: 'Choose a .softn file, a .zip archive or a .json project file.' });
       return;
     }
     if (!onImportProject) return;
@@ -212,10 +214,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
     try {
       const outcome = await onImportProject(file);
       if (request !== importRequest.current) return;
-      setNotice(outcome.ok ? null : { kind: 'error', text: `Could not import ${file.name}: ${outcome.message}` });
+      setNotice(outcome.ok ? null : { kind: 'error', text: `Could not open ${file.name}: ${outcome.message}` });
     } catch (err) {
       if (request !== importRequest.current) return;
-      setNotice({ kind: 'error', text: `Could not import ${file.name}: ${err instanceof Error ? err.message : String(err)}` });
+      setNotice({ kind: 'error', text: `Could not open ${file.name}: ${err instanceof Error ? err.message : String(err)}` });
     } finally {
       if (request === importRequest.current) setImporting(false);
     }
@@ -247,9 +249,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setNotice(null);
     try {
       const outcome = await onExportProject(project.id);
-      setNotice(outcome.ok ? { kind: 'info', text: `Exported ${project.name} as a .softn bundle.` } : { kind: 'error', text: `Could not export ${project.name}: ${outcome.message}` });
+      setNotice(outcome.ok ? { kind: 'info', text: `Downloaded ${project.name} as a .softn file.` } : { kind: 'error', text: `Could not download ${project.name}: ${outcome.message}` });
     } catch (err) {
-      setNotice({ kind: 'error', text: `Could not export ${project.name}: ${err instanceof Error ? err.message : String(err)}` });
+      setNotice({ kind: 'error', text: `Could not download ${project.name}: ${err instanceof Error ? err.message : String(err)}` });
     }
   }, [onExportProject]);
 
@@ -259,14 +261,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
    * top. Applied after the render that removes the control, and only when nothing else has taken
    * the focus meanwhile (a click elsewhere keeps it where it went).
    */
-  const pendingFocus = useRef<{ row: string; control: 'open' | 'rename' | 'delete' } | 'start' | null>(null);
+  const pendingFocus = useRef<{ row: string; control: 'open' | 'rename' | 'delete' } | { selector: string } | 'start' | null>(null);
 
   const handleDelete = useCallback(async (project: RecentEntry) => {
     if (!onDeleteProject) return;
     setNotice(null);
     setBusyId(project.id);
     // The row the keyboard goes to once this one is gone: the next, else the one before, else
-    // the way to start a new app.
+    // the box a new app starts in.
     const at = recentProjects.findIndex((entry) => entry.id === project.id);
     const neighbour = recentProjects[at + 1] ?? recentProjects[at - 1];
     try {
@@ -282,139 +284,136 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
   }, [onDeleteProject, recentProjects]);
 
-  const gated = !!ai?.gate;
   const homeRef = useRef<HTMLDivElement>(null);
-  const startRef = useRef<HTMLButtonElement>(null);
-  const firstExampleRef = useRef<HTMLButtonElement>(null);
-  const providerHeading = useRef<HTMLHeadingElement>(null);
-  const exploring = useRef(false);
-  const wasGated = useRef(gated);
-  useEffect(() => {
-    const lifted = wasGated.current && !gated;
-    wasGated.current = gated;
-    if (!lifted) return;
-    const next = exploring.current && firstExampleRef.current ? firstExampleRef.current : startRef.current;
-    exploring.current = false;
-    homeRef.current?.scrollTo?.({ top: 0 });
-    if (!document.activeElement || document.activeElement === document.body) next?.focus();
-  }, [gated]);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
   // pendingFocus, after the render that took the focused control away.
   useEffect(() => {
     const target = pendingFocus.current;
     if (!target) return;
     pendingFocus.current = null;
+    // Left on nothing, or in Safari on what is around the button that was pressed.
     const active = document.activeElement;
-    if (active && active !== document.body && active.isConnected) return;
-    const element = target === 'start'
-      ? startRef.current
+    if (active?.isConnected && !active.contains(homeRef.current)) return;
+    if (target === 'start') {
+      const field = boxRef.current;
+      field?.focus({ preventScroll: true });
+      field?.setSelectionRange(field.value.length, field.value.length);
+      return;
+    }
+    const element = 'selector' in target
+      ? homeRef.current?.querySelector<HTMLElement>(target.selector)
       : Array.from(homeRef.current?.querySelectorAll<HTMLElement>('[data-row]') ?? []).find((node) => node.dataset.row === target.row && node.dataset.control === target.control);
     element?.focus();
   });
-  const aiReady = useAIReadiness().state === 'ready';
   const rowNames = useMemo(() => distinctRowNames(recentProjects), [recentProjects]);
 
-  async function openStarter(starter: WebStarter) {
-    if (!onCreateStarter) return;
-    setStarterError('');
-    setCreatingStarter(starter.id);
+  const readiness = useAIReadiness();
+  const providers = useAIStore((state) => state.providers);
+  const canBuild = isHostedEditor() || readiness.state === 'ready';
+  const step = asking && idea.text.trim() !== '';
+  // An idea that came in the address was written somewhere else already: what is next is to
+  // build it, or to connect the AI that will. Neither happens until the person presses for it.
+  useLayoutEffect(() => {
+    if (!ideaArrived) return;
+    onIdeaShown?.();
+    setAsking(true);
+  }, [ideaArrived, onIdeaShown]);
+  // What was pressed went with the box: the keyboard goes on from the top of what is there instead.
+  useEffect(() => {
+    if (step) document.getElementById(canBuild ? 'st-step-build' : 'st-step-heading')?.focus({ preventScroll: true });
+  // As the page is first shown: an AI connected on it has its own way on.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
+  const install = useInstalled((state) => state.install);
+
+  const cards = useMemo<Card[]>(() => [
+    ...(onOpenStarter ? STARTER_APPS.map((app) => ({ ...app, open: () => onOpenStarter(app) })) : []),
+    ...(onOpenGame ? [{
+      id: 'game', name: 'Maple Shrine', kind: 'Coins to collect as a fox', tag: '3D game', game: true,
+      description: 'Walk a fox round a small island and collect five coins.', picture: groveImage, open: onOpenGame,
+    }] : []),
+    ...(onOpenExample ? [...new Set(examples.map((example) => example.card.name))].map((name) => {
+      const same = examples.filter((example) => example.card.name === name);
+      const versions = same.map((example) => ({ id: example.id, tag: example.card.tag, open: () => onOpenExample(example) }));
+      return { ...same[0].card, ...versions[0], description: same[0].description, versions: versions.length > 1 ? versions : undefined };
+    }) : []),
+  ], [examples, onOpenExample, onOpenGame, onOpenStarter]);
+  const shownCards = allCards ? cards : cards.slice(0, CARDS_SHOWN);
+  const nearest = step && !canBuild ? nearestCard(cards, idea) : null;
+
+  async function openCard(name: string, { id, open }: Pick<Card, 'id' | 'open'>) {
+    if (openingCard) return;
+    setCardError('');
+    setOpeningCard(id);
     try {
-      await onCreateStarter(starter);
+      await open();
     } catch (error) {
-      setStarterError(`Could not create ${starter.label} starter. ${error instanceof Error ? error.message : String(error)}`);
+      setCardError(`Could not open ${name}. ${error instanceof Error ? error.message : String(error)}`);
     } finally {
-      setCreatingStarter(null);
+      setOpeningCard(null);
     }
   }
 
-  const importAction = onImportProject && (
-    <button type="button" className="st-btn" onClick={() => fileInputRef.current?.click()}
-      aria-busy={importing || undefined} data-drag={isDragOver || undefined}
-      onDrop={handleDrop} onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
-      onDragLeave={() => setIsDragOver(false)}
-      title="Open a .softn bundle, a .zip archive or a .json project file, including .game.json from Game Studio. You can also drop the file here.">
-      <Icon name="upload" size={16} />
-      {importing ? 'Opening project…' : 'Import a bundle'}
-    </button>
-  );
-  const importFeedback = (
-    <div aria-live="polite" role={notice?.kind === 'error' ? 'alert' : 'status'}>
-      {notice && <p className="st-notice" data-kind={notice.kind}>{notice.text}</p>}
+  async function build(wanted: Idea) {
+    setBuildError('');
+    setBuilding(true);
+    try {
+      await onBuild(wanted);
+    } catch (error) {
+      setBuildError(`Could not start. ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setBuilding(false);
+    }
+  }
+
+  const pressBuild = (wanted: Idea) => {
+    if (canBuild) { void build(wanted); return; }
+    setAsking(true);
+    homeRef.current?.scrollTo?.({ top: 0 });
+  };
+
+  const cardNotice = (
+    <div aria-live="polite" role={cardError ? 'alert' : 'status'}>
+      {cardError && <p className="st-notice" data-kind="error">{cardError}</p>}
     </div>
   );
-  const fileInput = (
-    <input ref={fileInputRef} type="file" accept=".softn,.zip,.json" hidden
-      onChange={(e) => {
-        const file = e.target.files?.[0];
-        if (file) void handleFile(file);
-        e.target.value = '';
-      }}
-    />
-  );
+  const drawCard = (card: Card) => {
+    const opening = openingCard !== null && (openingCard === card.id || Boolean(card.versions?.some(({ id }) => id === openingCard)));
+    return <>
+      <button type="button" className="st-card" data-card={card.id} title={card.description}
+        aria-busy={opening || undefined} onClick={() => void openCard(card.name, card)}>
+        <img src={card.picture} alt="" width={620} height={465} loading="lazy" />
+        <span className="st-card-name">{card.name}</span>{' '}
+        <span className="st-card-kind">{opening ? 'Opening…' : card.versions ? card.kind : `${card.kind} · ${card.tag}`}</span>
+      </button>
+      {card.versions && (
+        <span className="st-card-versions" role="group" aria-label={`${card.name}, written in`}>
+          {card.versions.map((version) => (
+            <button key={version.id} type="button" className="st-link-btn" onClick={() => void openCard(card.name, version)}>{version.tag}</button>
+          ))}
+        </span>
+      )}
+    </>;
+  };
 
-  const starters = onCreateStarter && (
-    <section className="st-web-starters" aria-label="Web starters">
-      <h2 className="st-section-title">Web starters</h2>
-      <p>Open an editable app or start a 3D game.</p>
-      <div className="st-web-starter-actions">
-        {WEB_STARTERS.map((starter) => {
-          const component = starter.id === 'vanilla' ? null : COMPONENT_STARTERS[starter.id];
-          return (
-            <div key={starter.id} className="st-starter-choice" data-framework={starter.id}>
-              <button type="button" className="st-btn st-open-starter" aria-label={`Create ${starter.label} starter`}
-                aria-describedby={`st-starter-name-${starter.id}`}
-                disabled={creatingStarter !== null} aria-busy={creatingStarter === starter.id || undefined}
-                onClick={() => void openStarter(starter)}>
-                <span className="st-starter-mark" aria-hidden="true">
-                  {starter.id === 'vanilla' ? 'JS' : starter.id === 'react' ? (
-                    <svg viewBox="-12 -12 24 24" fill="none" stroke="currentColor" strokeWidth="1.2">
-                      <ellipse rx="11" ry="4.3" /><ellipse rx="11" ry="4.3" transform="rotate(60)" />
-                      <ellipse rx="11" ry="4.3" transform="rotate(120)" /><circle r="1.7" fill="currentColor" stroke="none" />
-                    </svg>
-                  ) : (
-                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M1 4h5l6 10.4L18 4h5L12 23z"/><path d="M6 4h4l2 3.5L14 4h4l-6 10.4z" opacity=".55"/></svg>
-                  )}
-                </span>
-                <span className="st-starter-name">
-                  <strong>{creatingStarter === starter.id ? 'Creating…' : starter.label}</strong>
-                  <span id={`st-starter-name-${starter.id}`}>{starter.name}</span>
-                </span>
-                {!component && <Icon name="chevron-right" size={14} />}
-              </button>
-              {component && (
-                <button type="button" className="st-btn st-starter-component" aria-label={`Create ${component.label} starter`}
-                  title={`Open ${starter.name} with editable ${component.sourceFile} source`}
-                  disabled={creatingStarter !== null} aria-busy={creatingStarter === component.id || undefined}
-                  onClick={() => void openStarter(component)}>
-                  {creatingStarter === component.id ? 'Creating…' : `Use ${component.sourceFile}`}
-                </button>
-              )}
-            </div>
-          );
-        })}
-        <div className="st-starter-choice" data-framework="game">
-          <button type="button" className="st-btn st-open-starter" aria-label="Start a new game"
-            aria-describedby="st-starter-name-game" disabled={creatingStarter !== null}
-            onClick={() => onNewProject('game')}>
-            <span className="st-starter-mark"><Icon name="cube" size={22}/></span>
-            <span className="st-starter-name">
-              <strong>Game Studio</strong>
-              <span id="st-starter-name-game">Start a 3D game</span>
-            </span>
-            <Icon name="chevron-right" size={14} />
-          </button>
-        </div>
-      </div>
-      {starterError && <p role="alert" className="st-notice" data-kind="error">{starterError}</p>}
-    </section>
+  const openFile = onImportProject && (
+    <button type="button" className="st-btn st-btn-sm" onClick={() => fileInputRef.current?.click()} aria-busy={importing || undefined}
+      title="A .softn file, a .zip archive or a .json project file, .game.json from Game Studio among them. You can also drop it anywhere on this page.">
+      <Icon name="upload" size={15} />
+      {importing ? 'Opening…' : 'Open a file'}
+    </button>
   );
 
   // New designer projects go through the same validation and workspace
   // checkpoint as a dropped bundle. Leave the dialog open on import failure.
-  const designers = onCreateStarter && onImportProject && <>
-    <DesignerChoices refresh={draftRevision} start={launch => {
-      designerTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setDesigner(launch);
-    }} />
+  const designers = onOpenStarter && onImportProject && <>
+    <details className="st-older">
+      <summary>Older formats: Flash and .NET</summary>
+      <DesignerChoices refresh={draftRevision} start={launch => {
+        designerTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setDesigner(launch);
+      }} />
+    </details>
     {designer && <AuthoringWorkspace app="studio" {...designer}
       close={() => {
         setDesigner(undefined);
@@ -428,337 +427,295 @@ export const Dashboard: React.FC<DashboardProps> = ({
       }} />}
   </>;
 
-  function jumpToProvider() {
-    providerHeading.current?.focus({ preventScroll: true });
-    providerHeading.current?.scrollIntoView({ block: 'start' });
-  }
-
-  const quickActions = ai && (
-    <>
-      <div className="st-onboard-actions">
-        {importAction}
-        <button type="button" className="st-btn" onClick={() => { exploring.current = true; ai.onSkip(); }}>
-          <span>Explore examples<span className={onCreateStarter ? 'st-visually-hidden' : undefined}> without AI</span></span>
-          <Icon name="chevron-right" size={16} />
-        </button>
-      </div>
-      {importFeedback}
-    </>
-  );
-
-  const onboarding = gated && (
-    <section className="st-onboard" data-starters={onCreateStarter ? true : undefined} aria-labelledby="studio-onboard-title">
-      <div className="st-onboard-intro">
-        <div>
-          <h1 id="studio-onboard-title" className="st-onboard-title">{onCreateStarter ? 'Create your first app' : 'Connect an AI provider.'}</h1>
-          <p className="st-onboard-lede">
-            {onCreateStarter
-              ? <>Choose a starter, import a project or <button type="button" className="st-provider-jump" onClick={jumpToProvider}>connect AI</button>.</>
-              : 'Choose the model you want to build apps and games with. You can change it later in Settings.'}
-          </p>
-        </div>
-        {onCreateStarter && quickActions}
-      </div>
-      {/* The way in without a key comes before the setup, in the page and in the tab order. It
-          came after the card: beside it on a wide screen, but on a phone under the whole form,
-          a screen and more down, so a newcomer with no key met a form and no way round it. */}
-      <div className="st-onboard-skip">
-        {starters}
-        {designers}
-        {!onCreateStarter && quickActions}
-        {fileInput}
-      </div>
-      <div className="st-onboard-card">
-        {onCreateStarter && <h2 ref={providerHeading} tabIndex={-1} className="st-section-title st-onboard-provider">Connect an AI provider</h2>}
-        <ProviderSetup />
-      </div>
-    </section>
-  );
-
-  if (onboarding) {
-    return (
-      <div className="st-home" ref={homeRef}>
-        <div className="st-home-inner">{onboarding}</div>
-      </div>
-    );
-  }
-
-  const sortedExamples = [...examples].sort((a, b) => Number(isContainerExample(b)) - Number(isContainerExample(a)));
-  const examplesSection = onOpenExample && examples.length > 0 && (
-    <section aria-labelledby="studio-examples-heading" className="st-home-examples">
-      <div className="st-section-head">
-        <h2 id="studio-examples-heading" className="st-section-title">Start from an example</h2>
-        <span className="st-section-note">No key needed</span>
-      </div>
-      <ul className="st-examples">
-        {sortedExamples.map((example, index) => {
-          const language = exampleLanguage(example);
-          const formatLabel = isContainerExample(example) ? 'Web Container' : '.ui';
-          const excerpt = exampleExcerpt(example);
-          const title = example.name.replace(/\s*\(example\)\s*$/i, '');
-          return (
-            <li key={example.id}>
-              <button
-                type="button"
-                className="st-example"
-                ref={index === 0 ? firstExampleRef : undefined}
-                onClick={() => onOpenExample(example)}
-                aria-label={`Open the ${language} example: ${title}`}
-                aria-describedby={`studio-example-description-${index}`}
-              >
-                <span className="st-example-head">
-                  <span className="st-example-lang">{formatLabel} · {language}</span>
-                  <Icon name="chevron-right" size={18} />
-                </span>
-                <span className="st-example-title">{title}</span>
-                <span className="st-example-desc" id={`studio-example-description-${index}`}>{example.description}</span>
-                {excerpt && (
-                  <code className="st-code" aria-hidden="true">
-                    <span className="st-code-file">{excerpt.path}</span>
-                    {excerpt.lines.map((line, i) => (
-                      <React.Fragment key={i}>
-                        {highlight(line)}
-                        {i < excerpt.lines.length - 1 ? '\n' : null}
-                      </React.Fragment>
-                    ))}
-                  </code>
-                )}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-
   const hasRecent = recentProjects.length > 0 || storeSilent;
-  const launchers = onCreateStarter && <div className="st-home-launchers">{starters}{designers}</div>;
+  const shown = showAll ? recentProjects : recentProjects.slice(0, RECENT_SHOWN);
 
   return (
-    <div className="st-home" ref={homeRef}>
+    <div className="st-home" ref={homeRef} data-drag={isDragOver || undefined}
+      onDrop={onImportProject && handleDrop}
+      onDragOver={onImportProject && ((e) => { if (!e.dataTransfer.types.includes('Files')) return; e.preventDefault(); setIsDragOver(true); })}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsDragOver(false); }}>
       <div className="st-home-inner">
-        {/* One line for what Studio is for and the two ways to start, then the work. The product
-            bar above carries the mark and the theme switch. */}
-        <header className="st-home-head">
-          <div className="st-home-intro">
-            <h1 id="studio-home-title" className="st-home-title">Agent workspace</h1>
-            {/* Said to someone who has made nothing here yet; a person with projects has read it. */}
-            {recentProjects.length === 0 && (
-              <p className="st-home-lede">
-                Describe an app to build with AI, import a project or open an example to edit and run.
-              </p>
+        {step ? (
+          <div className="st-step">
+            <h1 id="st-step-heading" className="st-step-label" tabIndex={-1}>{idea.kind === 'game' ? 'The 3D game you want to make' : 'What you want to make'}</h1>
+            <p className="st-step-idea">{idea.text.trim()}</p>
+            <button type="button" className="st-link-btn" onClick={() => { setAsking(false); pendingFocus.current = 'start'; }}>Change it</button>
+            {nearest && (
+              <p className="st-step-jump">No AI? <button type="button" className="st-link-btn" onClick={() => {
+                const heading = document.getElementById('st-step-similar');
+                heading?.scrollIntoView({ block: 'start' });
+                heading?.focus({ preventScroll: true });
+              }}>{nearest.close ? 'Start from a similar example' : 'Start from an example'}</button></p>
             )}
-          </div>
-          <div className="st-home-actions">
-            <button ref={startRef} type="button" className="st-btn st-btn-primary" onClick={() => onNewProject()}>
-              <Icon name="sparkles" size={16} />
-              Start a new app
-            </button>
-            {importAction}
-            {onImportProject && <span className="st-home-hint">Drop a .softn, .game.json, .zip or .json file on Import.</span>}
-            {ai && (
-              <div className="st-home-ai">
-                <span>{aiReady ? 'The AI uses' : 'The AI is not connected yet.'}</span>
-                <AIStatusPill />
-              </div>
-            )}
-          </div>
-
-          {importFeedback}
-        </header>
-        {!hasRecent && launchers}
-
-        {/* The work: the person's own projects first and at the left, where the eye starts, and
-            the examples beside them. The page used to open on a headline that filled the screen,
-            with the projects under it, below the fold on a laptop; on a phone they came after
-            both examples. */}
-        <div className="st-home-grid" data-empty={recentProjects.length === 0 || undefined}>
-          {hasRecent && <section className="st-home-recent" aria-labelledby="studio-recent-heading">
-            <div className="st-section-head">
-              <h2 id="studio-recent-heading" className="st-section-title">Recent projects</h2>
-              {recentProjects.length > 0 && <span className="st-section-note">Kept in this browser</span>}
-            </div>
-            {storeSilent && (
-              <div role="alert" className="st-store-silent" data-store-silent="true">
-                <p>
-                  This browser’s storage did not answer in time, so Agent cannot tell which of these projects have a saved copy, and none of them can be opened yet. Nothing has been lost by this.
-                </p>
-                <button
-                  type="button"
-                  className="st-btn st-btn-sm"
-                  disabled={askingStore}
-                  aria-busy={askingStore || undefined}
-                  onClick={() => {
-                    if (askingStore) return;
-                    setAskingStore(true);
-                    void Promise.resolve(onRetryStore?.()).finally(() => setAskingStore(false));
-                  }}
-                >
-                  {askingStore ? 'Asking…' : 'Try again'}
+            {canBuild ? (
+              <div className="st-step-build">
+                <button id="st-step-build" type="button" className="st-btn st-btn-primary" aria-busy={building || undefined}
+                  onClick={() => { if (!building) void build({ ...idea, text: idea.text.trim() }); }}>
+                  {building ? 'Starting…' : readiness.state === 'ready' && !isHostedEditor() ? `Build it with ${readiness.name}` : 'Build it'}
                 </button>
+                {!isHostedEditor() && <AILine />}
+                {buildError && <p className="st-notice" data-kind="error" role="alert">{buildError}</p>}
               </div>
-            )}
-            {recentProjects.length > 0 && (
-              <ul aria-labelledby="studio-recent-heading" className="st-recent-list">
-                {recentProjects.map((project) => {
-                  const who = rowNames.get(project.id) ?? project.name;
-                  const openable = project.saved || project.active;
-                  const isBusy = busyId === project.id;
-                  const state = project.active && !project.saved ? 'unsaved' : project.saved ? 'saved' : 'missing';
-                  // "No saved copy" is said only of a name with no record behind it. A store that
-                  // did not answer may hold every copy, and a record a newer Studio wrote is a copy:
-                  // each used to be called the same thing.
-                  const why = state === 'missing' ? project.why : undefined;
-                  const stateLabel = state === 'unsaved' ? 'Open, not saved' : state === 'saved' ? 'Saved'
-                    : why === 'silent' ? 'Storage did not answer' : why === 'newer' ? 'Newer version required' : 'No saved copy';
-                  const stateTitle = state === 'unsaved'
-                    ? 'This project is in memory but has not been saved to this browser. Open it and export a bundle to keep it.'
-                    : state === 'saved'
-                      ? 'A saved copy is in this browser.'
-                      : why === 'silent'
-                        ? 'This browser’s storage did not answer in time, so Agent cannot tell whether a saved copy of this project is here. Try again above.'
-                        : why === 'newer'
-                          ? 'This project was saved by a newer version of Agent than this one, which cannot read it. Reload the page to update Agent. Nothing here writes over it.'
-                          : 'This entry is only a name: no saved copy of it is in this browser.';
-                  return (
-                    <li key={project.id} className="st-recent-item">
-                      <div className="st-recent-row" data-openable={openable}>
-                        <button
-                          type="button"
-                          className="st-recent-open"
-                          data-row={project.id}
-                          data-control="open"
-                          aria-disabled={openable && !isBusy ? undefined : true}
-                          aria-busy={isBusy || undefined}
-                          aria-label={`Open ${who}`}
-                          title={stateTitle}
-                          onClick={() => {
-                            if (openable && !isBusy) void handleOpen(project);
-                          }}
-                        >
-                          <span className="st-recent-glyph" aria-hidden="true">{initial(project.name)}</span>
-                          <span className="st-recent-info">
-                            <span className="st-recent-name">{project.name}</span>
-                            <span className="st-recent-meta">
-                              {TARGET_LABEL[project.target] ?? project.target}, {project.lastModified}
-                            </span>
+            ) : <div className="st-step-ways">
+              <section aria-labelledby="st-step-connect">
+                <h2 id="st-step-connect" className="st-section-title">{readiness.state === 'no-model' ? `Choose a model for ${readiness.name} to build this` : 'Connect an AI to build this'}</h2>
+                <p className="st-step-note">Agent works with an AI you already use: one on your computer, or your own account. Your idea is sent to it only when you press “Save and build”.</p>
+                <ProviderSetup
+                  key={readiness.state === 'no-model' ? readiness.providerId : 'new'}
+                  provider={readiness.state === 'no-model' ? providers.find(({ id }) => id === readiness.providerId) ?? null : readiness.state === 'unselected' ? providers[0] : null}
+                  layout={nearest ? 'narrow' : undefined}
+                  saveLabel="Save and build"
+                  onDone={() => void build({ ...idea, text: idea.text.trim() })}
+                />
+              </section>
+              {nearest && (
+                <section aria-labelledby="st-step-similar">
+                  <h2 id="st-step-similar" className="st-section-title" tabIndex={-1}>{nearest.close ? 'Start from a similar example' : 'Start from an example'}</h2>
+                  <p className="st-step-note">{nearest.close ? 'A finished app close to your idea.' : 'None is close to your idea, but this one is finished.'} Change it yourself, or let an AI do it.</p>
+                  {cardNotice}
+                  {drawCard(nearest.card)}
+                </section>
+              )}
+            </div>}
+          </div>
+        ) : (
+          <MakeBox id="make-idea" heading idea={idea} onIdea={onIdea} onBuild={pressBuild} onMore={onMore} kinds={supportsWebApps()} busy={building} error={buildError} fieldRef={boxRef}>
+            {!isHostedEditor() && <AILine />}
+          </MakeBox>
+        )}
+
+        <div aria-live="polite" role={notice?.kind === 'error' ? 'alert' : 'status'}>
+          {notice && <p className="st-notice" data-kind={notice.kind}>{notice.text}</p>}
+        </div>
+
+        {/* The person's own projects come before anything offered. */}
+        {hasRecent && !step && (
+          <section className="st-home-section" aria-labelledby="studio-recent-heading">
+          <div className="st-section-head">
+            <h2 id="studio-recent-heading" className="st-section-title">Your projects</h2>
+            {recentProjects.length > 0 && <span className="st-section-note">Saved on this device</span>}
+            {openFile}
+          </div>
+          {storeSilent && (
+            <div role="alert" className="st-store-silent" data-store-silent="true">
+              <p>
+                This browser’s storage did not answer in time, so Agent cannot tell which of these projects have a saved copy, and none of them can be opened yet. Nothing has been lost by this.
+              </p>
+              <button
+                type="button"
+                className="st-btn st-btn-sm"
+                disabled={askingStore}
+                aria-busy={askingStore || undefined}
+                onClick={() => {
+                  if (askingStore) return;
+                  setAskingStore(true);
+                  void Promise.resolve(onRetryStore?.()).finally(() => setAskingStore(false));
+                }}
+              >
+                {askingStore ? 'Asking…' : 'Try again'}
+              </button>
+            </div>
+          )}
+          {recentProjects.length > 0 && (
+            <ul aria-labelledby="studio-recent-heading" className="st-recent-list">
+              {shown.map((project) => {
+                const who = rowNames.get(project.id) ?? project.name;
+                const openable = project.saved || project.active;
+                const isBusy = busyId === project.id;
+                const state = project.active && !project.saved ? 'unsaved' : project.saved ? 'saved' : 'missing';
+                // "No saved copy" is said only of a name with no record behind it. A store that
+                // did not answer may hold every copy, and a record a newer Studio wrote is a copy:
+                // each used to be called the same thing.
+                const why = state === 'missing' ? project.why : undefined;
+                const stateLabel = state === 'unsaved' ? 'Open, not saved' : state === 'saved' ? 'Saved'
+                  : why === 'silent' ? 'Storage did not answer' : why === 'newer' ? 'Newer version required' : 'No saved copy';
+                const stateTitle = state === 'unsaved'
+                  ? 'This project is in memory but has not been saved to this browser. Open it and download it to keep it.'
+                  : state === 'saved'
+                    ? 'A saved copy is in this browser.'
+                    : why === 'silent'
+                      ? 'This browser’s storage did not answer in time, so Agent cannot tell whether a saved copy of this project is here. Try again above.'
+                      : why === 'newer'
+                        ? 'This project was saved by a newer version of Agent than this one, which cannot read it. Reload the page to update Agent. Nothing here writes over it.'
+                        : 'This entry is only a name: no saved copy of it is in this browser.';
+                return (
+                  <li key={project.id} className="st-recent-item">
+                    <div className="st-recent-row" data-openable={openable}>
+                      <button
+                        type="button"
+                        className="st-recent-open"
+                        data-row={project.id}
+                        data-control="open"
+                        aria-disabled={openable && !isBusy ? undefined : true}
+                        aria-busy={isBusy || undefined}
+                        aria-label={`Open ${who}`}
+                        title={stateTitle}
+                        onClick={() => {
+                          if (openable && !isBusy) void handleOpen(project);
+                        }}
+                      >
+                        <span className="st-recent-info">
+                          <span className="st-recent-name">{project.name}</span>
+                          <span className="st-recent-meta">
+                            {TARGET_LABEL[project.target] ?? project.target}, {project.lastModified}
                           </span>
-                          <span className="st-state" data-state={state}>{isBusy ? 'Opening…' : stateLabel}</span>
-                        </button>
-                        <div className="st-recent-actions">
-                          {openable && onRenameProject && (
-                            <button
-                              type="button"
-                              className="st-icon-btn"
-                              data-row={project.id}
-                              data-control="rename"
-                              onClick={() => setRenamingId(renamingId === project.id ? null : project.id)}
-                              aria-expanded={renamingId === project.id}
-                              aria-label={`Rename ${who}`}
-                              title="Rename…"
-                            >
-                              <Icon name="edit" size={15} />
-                            </button>
-                          )}
-                          {project.saved && onExportProject && (
-                            <button
-                              type="button"
-                              className="st-icon-btn"
-                              onClick={() => void handleExport(project)}
-                              aria-label={`Export ${who} as a bundle`}
-                              title="Export bundle"
-                            >
-                              <Icon name="export" size={15} />
-                            </button>
-                          )}
+                        </span>
+                        <span className="st-state" data-state={state} data-busy={isBusy || undefined}>{isBusy ? 'Opening…' : stateLabel}</span>
+                      </button>
+                      <div className="st-recent-actions">
+                        {openable && onRenameProject && (
                           <button
                             type="button"
                             className="st-icon-btn"
-                            onClick={() => onRemoveRecent?.(project.id)}
-                            aria-label={`Remove ${who} from the recent list`}
-                            title="Remove from list (keeps the saved copy)"
+                            data-row={project.id}
+                            data-control="rename"
+                            onClick={() => setRenamingId(renamingId === project.id ? null : project.id)}
+                            aria-expanded={renamingId === project.id}
+                            aria-label={`Rename ${who}`}
+                            title="Rename…"
                           >
-                            <Icon name="x" size={15} />
+                            <Icon name="edit" size={15} />
                           </button>
-                          {project.saved && onDeleteProject && (
-                            <button
-                              type="button"
-                              className="st-icon-btn"
-                              data-row={project.id}
-                              data-control="delete"
-                              onClick={() => setConfirmingId(confirmingId === project.id ? null : project.id)}
-                              aria-expanded={confirmingId === project.id}
-                              aria-label={`Delete ${who} from this browser`}
-                              title="Delete project…"
-                            >
-                              <Icon name="trash" size={15} />
+                        )}
+                        {project.saved && onExportProject && (
+                          <button
+                            type="button"
+                            className="st-icon-btn"
+                            onClick={() => void handleExport(project)}
+                            aria-label={`Download ${who} as a .softn file`}
+                            title="Download .softn"
+                          >
+                            <Icon name="export" size={15} />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="st-icon-btn"
+                          onClick={() => onRemoveRecent?.(project.id)}
+                          aria-label={`Remove ${who} from the recent list`}
+                          title="Remove from list (keeps the saved copy)"
+                        >
+                          <Icon name="x" size={15} />
+                        </button>
+                        {project.saved && onDeleteProject && (
+                          <button
+                            type="button"
+                            className="st-icon-btn"
+                            data-row={project.id}
+                            data-control="delete"
+                            onClick={() => setConfirmingId(confirmingId === project.id ? null : project.id)}
+                            aria-expanded={confirmingId === project.id}
+                            aria-label={`Delete ${who} from this browser`}
+                            title="Delete project…"
+                          >
+                            <Icon name="trash" size={15} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {renamingId === project.id && onRenameProject && (
+                      <div role="group" aria-label={`Rename ${who}`} className="st-confirm">
+                        <RenameField
+                          name={project.name}
+                          label={`New name for ${who}`}
+                          actions
+                          onClose={() => {
+                            // Kept or cancelled, the keyboard goes back to the row's Rename.
+                            pendingFocus.current = { row: project.id, control: 'rename' };
+                            setRenamingId(null);
+                          }}
+                          onRename={async (next) => {
+                            try {
+                              const outcome = await onRenameProject(project.id, next);
+                              if (!outcome.ok) return `Could not rename ${project.name}: ${outcome.message}`;
+                            } catch (err) {
+                              return `Could not rename ${project.name}: ${err instanceof Error ? err.message : String(err)}`;
+                            }
+                            setNotice(null);
+                            return null;
+                          }}
+                        />
+                      </div>
+                    )}
+                    {confirmingId === project.id && (
+                      <div role="group" aria-label={`Delete ${who}`} className="st-confirm">
+                        <p>
+                          Delete the saved copy of <strong>{project.name}</strong> from this browser? This cannot be undone. Download it first if you want to keep it.
+                        </p>
+                        <div className="st-confirm-actions">
+                          {onExportProject && (
+                            <button type="button" className="st-btn st-btn-sm" onClick={() => void handleExport(project)}>
+                              Download .softn first
                             </button>
                           )}
+                          <button type="button" className="st-btn st-btn-sm st-btn-danger" onClick={() => void handleDelete(project)} disabled={isBusy}>
+                            Delete project
+                          </button>
+                          <button
+                            type="button"
+                            className="st-btn st-btn-sm st-btn-ghost"
+                            onClick={() => {
+                              pendingFocus.current = { row: project.id, control: 'delete' };
+                              setConfirmingId(null);
+                            }}
+                          >
+                            Cancel
+                          </button>
                         </div>
                       </div>
-                      {renamingId === project.id && onRenameProject && (
-                        <div role="group" aria-label={`Rename ${who}`} className="st-confirm">
-                          <RenameField
-                            name={project.name}
-                            label={`New name for ${who}`}
-                            actions
-                            onClose={() => {
-                              // Kept or cancelled, the keyboard goes back to the row's Rename.
-                              pendingFocus.current = { row: project.id, control: 'rename' };
-                              setRenamingId(null);
-                            }}
-                            onRename={async (next) => {
-                              try {
-                                const outcome = await onRenameProject(project.id, next);
-                                if (!outcome.ok) return `Could not rename ${project.name}: ${outcome.message}`;
-                              } catch (err) {
-                                return `Could not rename ${project.name}: ${err instanceof Error ? err.message : String(err)}`;
-                              }
-                              setNotice(null);
-                              return null;
-                            }}
-                          />
-                        </div>
-                      )}
-                      {confirmingId === project.id && (
-                        <div role="group" aria-label={`Delete ${who}`} className="st-confirm">
-                          <p>
-                            Delete the saved copy of <strong>{project.name}</strong> from this browser? This cannot be undone. Export a bundle first if you want to keep it.
-                          </p>
-                          <div className="st-confirm-actions">
-                            {onExportProject && (
-                              <button type="button" className="st-btn st-btn-sm" onClick={() => void handleExport(project)}>
-                                Export bundle first
-                              </button>
-                            )}
-                            <button type="button" className="st-btn st-btn-sm st-btn-danger" onClick={() => void handleDelete(project)} disabled={isBusy}>
-                              Delete project
-                            </button>
-                            <button
-                              type="button"
-                              className="st-btn st-btn-sm st-btn-ghost"
-                              onClick={() => {
-                                pendingFocus.current = { row: project.id, control: 'delete' };
-                                setConfirmingId(null);
-                              }}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {recentProjects.length > shown.length && (
+            <button type="button" className="st-link-btn st-recent-more" onClick={() => {
+              // The button goes with the press: the keyboard goes on from the first row it brought.
+              pendingFocus.current = { row: recentProjects[RECENT_SHOWN].id, control: 'open' };
+              setShowAll(true);
+            }}>
+              Show all {recentProjects.length} projects
+            </button>
+          )}
+          </section>
+        )}
+
+        {cards.length > 0 && !step && (
+          <section className="st-home-section" aria-labelledby="studio-examples-heading">
+            <div className="st-section-head">
+              <h2 id="studio-examples-heading" className="st-section-title">Or start from something that works</h2>
+              {!hasRecent && openFile}
+            </div>
+            {cardNotice}
+            <ul className="st-cards">
+              {shownCards.map((card) => <li key={card.id}>{drawCard(card)}</li>)}
+            </ul>
+            {cards.length > shownCards.length && (
+              <button type="button" className="st-link-btn st-recent-more" onClick={() => {
+                // The button goes with the press: the keyboard goes on from the first card it brought.
+                pendingFocus.current = { selector: `[data-card="${cards[CARDS_SHOWN].id}"]` };
+                setAllCards(true);
+              }}>More examples</button>
             )}
-          </section>}
+          </section>
+        )}
 
-          {hasRecent && launchers}
-          {examplesSection}
-        </div>
+        {!step && designers}
 
-        {fileInput}
+        <footer className="st-home-foot">
+          <WorksOffline className="st-home-offline" />
+          {install && <button type="button" className="st-link-btn" onClick={install}>Install Agent as an app</button>}
+        </footer>
+
+        <input ref={fileInputRef} type="file" accept=".softn,.zip,.json" hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void handleFile(file);
+            e.target.value = '';
+          }}
+        />
       </div>
     </div>
   );

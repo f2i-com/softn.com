@@ -11,7 +11,7 @@ export function BuilderReturnNotice({ text, failed, onDismiss }: { text: string;
   return (
     <div role={failed ? 'alert' : 'status'} data-builder-return={failed ? 'failed' : 'taken'} style={{ ...styles.box, borderColor: failed ? 'var(--studio-error)' : 'var(--studio-accent)' }}>
       <span style={styles.text}>{text}</span>
-      <button type="button" aria-label="Dismiss the note about the Builder" onClick={onDismiss} style={styles.dismiss}>×</button>
+      <button type="button" aria-label="Dismiss the note about Builder" onClick={onDismiss} style={styles.dismiss}>×</button>
     </div>
   );
 }

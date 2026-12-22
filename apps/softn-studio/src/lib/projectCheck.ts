@@ -57,7 +57,9 @@ export function useProjectCheck(enabled: boolean): void {
 
   useEffect(() => {
     if (!enabled || files.size === 0) return;
-    const found = validateProject(files, blueprint);
+    // What only a listing lacks is asked for where the app is published: "3 warnings" on an app
+    // just opened and not touched read as a broken one.
+    const found = validateProject(files, blueprint).filter((problem) => problem.type !== 'listing-note');
     const key = logicCheckKey(files);
     const held = answer.current?.projectId === projectId ? answer.current : null;
     const publish = (logic: ValidationError[]) => useWorkspaceStore.getState().setErrors([...found, ...logic]);

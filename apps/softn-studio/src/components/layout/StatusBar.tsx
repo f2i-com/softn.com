@@ -1,19 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useWorkspaceStore, useAIStore, useVFSStore } from '../../stores';
+import { useWorkspaceStore, useAIStore } from '../../stores';
 import { Icon } from '../common/Icon';
-import { bundleSummary } from '../../lib/exportBundle';
+import { WorksOffline } from '../common/WorksOffline';
+import { useAIReadiness } from '../ai/AIStatusPill';
+import { isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import type { ValidationError } from '../../types/studio';
 
 const LEVEL_ORDER: Record<ValidationError['level'], number> = { error: 0, warning: 1, info: 2 };
 
 const AGENT_LABEL: Record<string, string> = {
-  idle: 'AI idle',
+  idle: 'AI ready',
   error: 'AI stopped with an error',
 };
 
 /**
  * The strip along the bottom: what the AI is doing, whether the project has
- * problems, and a few facts about the bundle.
+ * problems, and whether the app works offline. How many files it has is in the
+ * Files panel, and what they weigh is nobody's question here.
  *
  * The validator's findings used to reach the screen only as a count — "1
  * warning" — with nothing to press and nowhere to read what it was. The
@@ -25,33 +28,18 @@ export const StatusBar: React.FC = () => {
   // What it shows, each on its own: taken as whole stores, every key typed in the chat, every
   // piece of a reply arriving and every line of the log drew the bar again.
   const errors = useWorkspaceStore((s) => s.errors);
-  const blueprint = useWorkspaceStore((s) => s.blueprint);
   const agentState = useAIStore((s) => s.agentState);
-  const files = useVFSStore((s) => s.files);
+  const readiness = useAIReadiness();
   const [issuesOpen, setIssuesOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
-  const target = blueprint?.target ?? 'web';
   const errorCount = errors.filter((e) => e.level === 'error').length;
   const warnCount = errors.filter((e) => e.level === 'warning').length;
   const sorted = useMemo(
     () => [...errors].sort((a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] || a.file.localeCompare(b.file)),
     [errors],
   );
-
-  // The count and the size are the bundle's: what Export bundle will write, from the export's
-  // own plan. Both were taken from every file the project holds, Studio's notes under builder/
-  // among them, so a new app read "14 files" beside "Bundle" and exported seven.
-  const bundle = useMemo(() => bundleSummary(files), [files]);
-  const sizeLabel = useMemo(() => {
-    const bundleSize = bundle.bytes;
-    return bundleSize < 1024
-      ? `${bundleSize} B`
-      : bundleSize < 1024 * 1024
-      ? `${(bundleSize / 1024).toFixed(1)} KB`
-      : `${(bundleSize / (1024 * 1024)).toFixed(1)} MB`;
-  }, [bundle]);
 
   useEffect(() => {
     if (!issuesOpen) return;
@@ -94,7 +82,7 @@ export const StatusBar: React.FC = () => {
       <div className="st-status-group">
         <span className="st-status-item">
           <span className="st-status-dot" data-state={agentLive ? 'live' : agentState === 'error' ? 'error' : 'idle'} />
-          {AGENT_LABEL[agentState] ?? `AI ${agentState}`}
+          {agentState === 'idle' && !isHostedEditor() && readiness.state !== 'ready' ? 'No AI connected' : AGENT_LABEL[agentState] ?? `AI ${agentState}`}
         </span>
 
         {errors.length > 0 ? (
@@ -119,17 +107,7 @@ export const StatusBar: React.FC = () => {
       </div>
 
       <div className="st-status-group">
-        <span className="st-status-item">
-          <span className="num">{bundle.files}</span> file{bundle.files === 1 ? '' : 's'}
-        </span>
-        <span className="st-status-item">
-          {bundle.componentSource ? 'Project files' : 'Bundle'} <span className="num">{sizeLabel}</span>
-        </span>
-        <span className="st-status-item st-status-hide-narrow">
-          {target.charAt(0).toUpperCase() + target.slice(1)} target
-        </span>
-        {/* "Design mode" used to end the row: the editor is only ever in that mode, and nothing
-            the person could do changed the word. */}
+        <WorksOffline className="st-status-item" />
       </div>
 
       {issuesOpen && (

@@ -5,7 +5,7 @@ import { starterVendorsPlugin } from '../../scripts/build/starter-vendors.mjs';
 
 export default defineWorkspaceTest({
   plugins: [starterVendorsPlugin(), gameRuntimePlugin()],
-  test: { css: { include: [/starters[/\\]styles\.css/] } },
+  test: { css: { include: [/\.css\?raw/] } },
   resolve: {
     alias: {
       '@softn/game': gameSdk,

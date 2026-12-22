@@ -2,7 +2,6 @@ import React from 'react';
 import { useWorkspaceStore, useVFSStore } from '../../stores';
 import { Icon } from '../common/Icon';
 import { findPageFile, getBundleEntryPath } from '../../lib/studioProject';
-import { confirmShowing } from '../../lib/handEdit';
 
 /** One row of the panel: a page, with the file it is in when it has one. */
 export interface PageRow {
@@ -47,14 +46,7 @@ export function pageRows(
 }
 
 export const PagesPanel: React.FC = () => {
-  const { blueprint, activePageId, activeFilePath, setActivePage, setActiveFilePath: putOnCanvas } = useWorkspaceStore();
-  // Another file takes the canvas from the one being edited by hand: a draft that is not
-  // saved is asked about first, and nothing changes when the answer is no.
-  const setActiveFilePath = (path: string): boolean => {
-    if (!confirmShowing(path)) return false;
-    putOnCanvas(path);
-    return true;
-  };
+  const { blueprint, activePageId, activeFilePath, setActivePage, setActiveFilePath } = useWorkspaceStore();
   const { files } = useVFSStore();
 
   const bundleEntry = getBundleEntryPath(files);
@@ -106,7 +98,7 @@ export const PagesPanel: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        if (row.path && !setActiveFilePath(row.path)) return;
+                        if (row.path) setActiveFilePath(row.path);
                         if (row.pageId) setActivePage(row.pageId);
                       }}
                       className="st-tap"

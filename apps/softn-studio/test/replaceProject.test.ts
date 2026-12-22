@@ -18,7 +18,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startAgentRun } from '../src/lib/agent/runAgent';
-import { beginHandEdit } from '../src/lib/handEdit';
+import { typeInFile } from '../src/lib/handEdit';
 import { currentGeneration } from '../src/lib/projectSession';
 import { beginReplacingProject } from '../src/lib/replaceProject';
 import { useAIStore } from '../src/stores/aiStore';
@@ -27,12 +27,12 @@ import { assertScriptsPassed, fakeProvider, lastRun, resetAgent, say, seedApp } 
 
 beforeEach(() => {
   resetAgent();
-  useEditStore.getState().close();
+  useEditStore.getState().closeAll();
 });
 afterEach(() => {
   assertScriptsPassed();
   vi.restoreAllMocks();
-  useEditStore.getState().close();
+  useEditStore.getState().closeAll();
   resetAgent();
 });
 
@@ -45,8 +45,7 @@ async function runningWithADraft() {
   const running = startAgentRun();
   await new Promise((r) => setTimeout(r, 0));
   expect(lastRun().run.status).toBe('running');
-  expect(beginHandEdit('ui/main.ui')).toBeNull();
-  useEditStore.getState().change(`${useEditStore.getState().draft!.text}\n<!-- mine -->\n`);
+  typeInFile('ui/main.ui', '<App />\n<!-- mine -->\n');
   return { held, running };
 }
 
@@ -64,7 +63,7 @@ describe('before the open project is replaced', () => {
     // open that was in flight has been superseded.
     expect(lastRun().run.status).toBe('running');
     expect(useAIStore.getState().agentState).toBe('building');
-    expect(useEditStore.getState().draft?.text).toMatch(/mine/);
+    expect(useEditStore.getState().drafts.get('ui/main.ui')?.text).toMatch(/mine/);
     expect(currentGeneration()).toBe(generation);
 
     held.release();
@@ -81,7 +80,7 @@ describe('before the open project is replaced', () => {
 
     expect(claimed).toBe(generation + 1);
     expect(currentGeneration()).toBe(generation + 1);
-    expect(useEditStore.getState().draft).toBeNull();
+    expect(useEditStore.getState().drafts.size).toBe(0);
     expect(useAIStore.getState().agentState).toBe('idle');
     held.release();
     await running;

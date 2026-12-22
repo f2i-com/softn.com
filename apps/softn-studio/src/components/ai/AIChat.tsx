@@ -4,6 +4,7 @@ import { useAIStore, useVFSStore, useWorkspaceStore } from '../../stores';
 import { Icon } from '../common/Icon';
 import { runAgentTurn } from '../../lib/agentOrchestrator';
 import { buildFromBrief } from '../../lib/agent/buildFromBrief';
+import { isUnnamed } from '../../lib/newProject';
 import { activeAgentRunId, answerAgentQuestion, isRunLive, revertChatTurn, stopAgentRun, turnRevertState } from '../../lib/agent/runAgent';
 import { isReadableRun, RunTimeline } from './RunTimeline';
 import { FailureNextStep } from './FailureNextStep';
@@ -15,6 +16,7 @@ import { canReviewPublish, dismissPublishReview, type PublishReviewFiles } from 
 import { StudioPublishDialog } from '../common/StudioPublishDialog';
 import type { ChatMessage } from '../../types/studio';
 import { AIStatusPill, openSetupFor, useAIReadiness } from './AIStatusPill';
+import { useCanvasView } from '../../stores/canvasView';
 import { isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { randomUUID } from '@softn/bundle-format/crypto';
 
@@ -56,7 +58,7 @@ function PlayerLink({ runId, files }: { runId: string; files: PendingPlayerFiles
         dismissPlayerOffer(files);
         window.setTimeout(() => setClosed(true), 0);
       }}>
-      <Icon name="play" size={14} /> Play in universal player
+      <Icon name="play" size={14} /> Play in Runtime
     </a>
   );
 }
@@ -64,7 +66,9 @@ function PlayerLink({ runId, files }: { runId: string; files: PendingPlayerFiles
 export const AIChat: React.FC<{
   /** Show the settings where they are not a panel that takes the chat's place (a phone's tab). */
   onOpenSettings?: () => void;
-}> = ({ onOpenSettings }) => {
+  /** Bring the files into sight, where the chat has the screen to itself. */
+  onShowCode?: () => void;
+}> = ({ onOpenSettings, onShowCode }) => {
   const {
     messages, agentState, addMessage,
     tokensUsed, iterationsUsed, maxIterations, tokenBudget,
@@ -85,7 +89,7 @@ export const AIChat: React.FC<{
   const files = useVFSStore((s) => s.files);
   const isGame = hasGameFiles(files);
   const lastRun = messages.at(-1)?.run;
-  const buildOffer = brief ? `Build ${brief.appName} as the brief describes` : '';
+  const buildOffer = !brief ? '' : isUnnamed(brief.appName) ? 'Build what I described' : `Build ${brief.appName} as I described it`;
   const gameSuggestions = [
     'Inspect the scene and check that every pickup is reachable',
     'Turn the level into a moonlit obstacle course',
@@ -133,12 +137,6 @@ export const AIChat: React.FC<{
       return;
     }
     if (!hasProvider) { openSettings(); return; }
-    // The setup dialog preserves the build request. Sending that untouched
-    // draft afterwards should run the brief, not submit a generic edit.
-    if (!messages.length && brief && blueprint && !hasExistingPages && text === buildOffer && buildFromBrief()) {
-      setInput('');
-      return;
-    }
     const msg: ChatMessage = {
       id: randomUUID(),
       role: 'user',
@@ -205,19 +203,11 @@ export const AIChat: React.FC<{
     runAgentTurn();
   };
 
-  // A project laid out from the brief and not built yet: the build is the run the brief
-  // wizard's approval starts, with the brief as its request, not an edit run that happens to
-  // say "build". Without a provider it waits as the draft, and the setup opens.
+  // A project laid out from the brief and not built yet: the build is the run the start page
+  // starts, with the brief as its request, not an edit run that happens to say "build".
+  const notBuilt = Boolean(brief && blueprint && !hasExistingPages && messages.length === 0);
   const buildTheBrief = () => {
-    if (agentState !== 'idle') return;
-    if (!hasProvider) {
-      if (!input.trim()) setInput(buildOffer);
-      openSettings();
-      return;
-    }
-    if (!buildFromBrief()) sendSuggestedPrompt(buildOffer);
-    // The offer may be waiting in the box from a press made before there was a provider.
-    else if (input === buildOffer) setInput('');
+    if (agentState === 'idle' && !buildFromBrief()) sendSuggestedPrompt(buildOffer);
   };
 
   return (
@@ -237,7 +227,7 @@ export const AIChat: React.FC<{
             <span
               style={{ ...styles.use, ...(use.level === 'near' ? styles.useNear : use.level === 'spent' ? styles.useSpent : {}) }}
               data-level={use.level}
-              title="AI runs and tokens used this session. The limits are in Settings, under Budget limits."
+              title="AI runs and tokens used this session. The limits are in Settings, under Limits."
             >
               {use.text}
             </span>
@@ -249,23 +239,37 @@ export const AIChat: React.FC<{
       {/* A hosted editor's AI is its host's; there is no setup to open. */}
       {needsSetup && (
         <div style={styles.setupWrap}>
-          <div className="st-ai-cta" role="region" aria-label="AI setup">
+          {notBuilt ? <div className="st-ai-cta" role="region" aria-label="AI setup">
+            <h3 className="st-ai-cta-title">What you want to make</h3>
+            <p className="st-ai-cta-brief">{brief!.description}</p>
+            {isGame && <p>The starting scene is ready to play and edit now.</p>}
+            <button type="button" className="st-btn st-btn-primary st-btn-sm" onClick={() => openSetupFor(readiness, { build: buildTheBrief })}>
+              {readiness.state === 'no-model' ? 'Choose a model and build this' : 'Connect AI and build this'}
+            </button>
+          </div> : <div className="st-ai-cta" role="region" aria-label="AI setup">
             <h3 className="st-ai-cta-title">
-              {readiness.state === 'no-model' ? `Choose a model for ${readiness.name}` : readiness.state === 'unselected' ? 'Choose a provider' : 'Connect an AI provider'}
+              {readiness.state === 'no-model' ? `Choose a model for ${readiness.name}` : readiness.state === 'unselected' ? 'Choose an AI' : 'Connect an AI to change this app'}
             </h3>
             <p>
               {readiness.state === 'no-model'
-                ? 'This provider has no model chosen. Pick one of the models it offers, and the AI is ready.'
+                ? 'It has no model chosen. Pick one of those it offers, and the AI is ready.'
                 : readiness.state === 'unselected'
-                  ? 'Pick which of your providers the AI should use.'
-                  : isGame ? 'Play and edit the scene now. Connect a model for agent changes.'
-                  : 'The AI needs a model to write your app: one on this computer, or your own OpenAI or Anthropic key.'}
+                  ? 'You have connected more than one. Pick which to use.'
+                  : 'Use one on this computer, or your own OpenAI or Anthropic key.'}
             </p>
             <button type="button" className="st-btn st-btn-primary st-btn-sm" onClick={openSettings}>
               <Icon name="key" size={14} />
-              {readiness.state === 'no-model' ? 'Choose a model' : readiness.state === 'unselected' ? 'Choose a provider' : 'Connect a provider'}
+              {readiness.state === 'no-model' ? 'Choose a model' : readiness.state === 'unselected' ? 'Choose an AI' : 'Connect an AI'}
             </button>
-          </div>
+            {hasExistingPages && (
+              <button type="button" className="st-link-btn" onClick={() => {
+                useCanvasView.getState().show('code');
+                onShowCode?.();
+              }}>
+                Or change it yourself
+              </button>
+            )}
+          </div>}
         </div>
       )}
 
@@ -283,20 +287,17 @@ export const AIChat: React.FC<{
         aria-label="Conversation"
         style={styles.messages}
       >
-        {messages.length === 0 && (
-          <div style={needsSetup ? styles.emptyStateCompact : styles.emptyState}>
-            {/* While the card above says what the AI is missing, the greeting is its title and the
-                offers: with the picture and the three lines of text, a short window (1280 by 640)
-                had the offer to build under the box the message is typed in. */}
-            {!needsSetup && (
-              <div style={styles.emptyIcon}>
-                <Icon name="ai" size={32} color="var(--studio-accent)" />
-              </div>
-            )}
+        {/* While the card above says what the AI is missing there is one thing to do, and it is the
+            card's button: a greeting and offers under it would each open the same setup. */}
+        {messages.length === 0 && !needsSetup && (
+          <div style={styles.emptyState}>
+            <div style={styles.emptyIcon}>
+              <Icon name="ai" size={32} color="var(--studio-accent)" />
+            </div>
             <p style={styles.emptyTitle}>
-              {isGame ? 'Create with the agent' : hasExistingPages ? 'What would you like to change?' : brief && blueprint ? 'Ready to build' : brief ? 'Ready to generate' : 'Describe your app'}
+              {isGame ? 'Create with the agent' : hasExistingPages ? 'What would you like to change?' : brief ? 'Ready to build' : 'Describe your app'}
             </p>
-            {!needsSetup && <p style={styles.emptyDesc}>
+            <p style={styles.emptyDesc}>
               {isGame
                 ? 'Your game is ready to play. Ask the agent to change the level, gameplay or backend.'
                 : hasExistingPages
@@ -304,17 +305,16 @@ export const AIChat: React.FC<{
                 : brief && blueprint
                 ? 'The pages are laid out and waiting for their content. Ask the AI to build the app, or tell it what to change.'
                 : brief
-                ? 'Your brief is loaded. Send a message to start generating, or refine the details.'
-                : 'Tell the AI what you want to build, or use the guided brief wizard for a structured approach.'
+                ? 'Ask the AI to build the app, or tell it what to change first.'
+                : 'Tell the AI what you want to build.'
               }
-            </p>}
+            </p>
             {!blueprint && (
               <div style={styles.suggestions}>
                 {(brief
                   ? [
-                      `Build ${brief.appName} based on my brief`,
-                      'Generate the blueprint for review first',
-                      'Start with the data model and pages',
+                      buildOffer,
+                      'Show me a plan of the pages first',
                     ]
                   : [
                       'A task manager with categories and due dates',
@@ -338,7 +338,7 @@ export const AIChat: React.FC<{
                 {brief && !hasExistingPages && (
                   <button onClick={buildTheBrief} className={isGame ? 'st-btn st-btn-primary st-tap' : 'st-tap'}
                     title={isGame ? buildOffer : undefined} style={isGame ? undefined : styles.suggestionBtn}>
-                    {isGame ? <><Icon name="sparkles" size={15}/>Build game from brief</> : buildOffer}
+                    {isGame ? <><Icon name="sparkles" size={15}/>Build this game</> : buildOffer}
                   </button>
                 )}
                 {(isGame ? gameSuggestions : [
@@ -363,11 +363,11 @@ export const AIChat: React.FC<{
             stood above the conversation at a fixed height: on a laptop screen, with the setup
             card above it too, that left the conversation about 200px, and the title and the
             build offer did not both fit in it. */}
-        {brief && messages.length === 0 && (
+        {brief && messages.length === 0 && !needsSetup && (
           <div style={styles.briefContext}>
             <div style={styles.briefContextHeader}>
               <Icon name="file" size={13} color="var(--studio-accent)" />
-              <span style={styles.briefContextTitle}>{isGame ? 'Game brief' : 'Brief'} · {brief.appName}</span>
+              <span style={styles.briefContextTitle}>What you described · {brief.appName}</span>
             </div>
             <p style={styles.briefContextDesc}>{brief.description}</p>
             <div style={styles.briefTags}>
@@ -386,7 +386,7 @@ export const AIChat: React.FC<{
           </div>
         )}
 
-        {messages.map((msg) => msg.run ? (
+        {messages.filter((msg) => !(msg.greeting && needsSetup)).map((msg) => msg.run ? (
           <div key={msg.id} style={styles.runWrap}>
             {isReadableRun(msg.run) ? <RunTimeline message={msg} live={isRunLive(msg.run.id)} active={activeAgentRunId() === msg.run.id} /> : <p className="st-run-reason">{msg.content || 'This run’s record could not be read.'}</p>}
           </div>
@@ -470,7 +470,7 @@ export const AIChat: React.FC<{
             <PublishReview runId={lastRun.id} files={files} />
           </React.Fragment>
         )}
-        {isGame && messages.length === 1 && messages[0].role === 'assistant' && !messages[0].run && (
+        {isGame && !needsSetup && messages.length === 1 && messages[0].role === 'assistant' && !messages[0].run && (
           <div style={styles.suggestions}>
             {gameSuggestions.map((prompt) => (
               <button key={prompt} onClick={() => sendSuggestedPrompt(prompt)} className="st-tap" style={styles.suggestionBtn}>
@@ -653,14 +653,6 @@ const styles: Record<string, React.CSSProperties> = {
     justifyContent: 'center',
     flex: 1,
     padding: 20,
-    textAlign: 'center',
-  },
-  /** Under the setup card: the title and the offers, from the top, with no room given away. */
-  emptyStateCompact: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    padding: '2px 6px 6px',
     textAlign: 'center',
   },
   emptyIcon: {

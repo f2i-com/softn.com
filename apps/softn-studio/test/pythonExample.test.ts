@@ -58,8 +58,8 @@ describe('the Python example', () => {
     });
     try {
       const loaded = await runtime.loadScript(EMPTY_LOGIC);
-      expect(loaded.state).toMatchObject({ appName: 'Reading list', page: 'home', goal: 12 });
-      expect(loaded.state.pages).toEqual([{ id: 'home', label: 'Home' }, { id: 'about', label: 'About' }]);
+      expect(loaded.state).toMatchObject({ page: 'home', goal: 12 });
+      expect(loaded.state.pages).toEqual([{ id: 'home', label: 'To read' }, { id: 'finished', label: 'Finished' }]);
       expect(Object.keys(loaded.functions)).toEqual(expect.arrayContaining(['go', 'raise_goal', 'goal_label']));
 
       expect(loaded.syncFunctions.goal_label()).toBe('Goal: 12 books this year');

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useRegisterSW } from 'virtual:softn-pwa/react';
 import { useNoticeSlot } from './NoticeSlot';
 import { useCompilerOfflineNotice } from '@softn/editor-shared/useCompilerOfflineNotice';
+import { useInstalled } from '../../lib/installed';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -16,13 +17,33 @@ function isStandalone(): boolean {
   );
 }
 
-/** How long the "ready offline" line stays before it goes by itself; a failure stays until dismissed. */
-const READY_NOTICE_MS = 12_000;
+/** How long something newly kept for offline use is named in the status bar. */
+const NEWS_MS = 12_000;
+
+/** Whether a dialog is over the page, watched only while there is a card that would have to wait for it. */
+function useDialogOpen(watch: boolean): boolean {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!watch) return;
+    const look = () => setOpen(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') !== null);
+    look();
+    const observer = new MutationObserver(look);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'aria-modal'] });
+    return () => observer.disconnect();
+  }, [watch]);
+  return watch && open;
+}
 
 /**
  * The service worker's three things to say: a new build is waiting (Reload
- * takes it), Studio is installed for offline use, and installing it for
+ * takes it), Agent is installed for offline use, and installing it for
  * offline use failed.
+ *
+ * Only what asks for something is drawn over the page: the update and the
+ * failure. That Agent works offline is read out here and shown where it
+ * covers nothing, in the status bar and on the start page
+ * (lib/installed.ts): as a card, it lay for its first twelve seconds on Send,
+ * on the plan's title or on the project under it.
  *
  * The registration hook (scripts/build/pwa.mjs) watches the waiting and the
  * installing worker itself — the one already installing when this tab
@@ -33,19 +54,21 @@ const READY_NOTICE_MS = 12_000;
  * reloads the canvas out from under a design in progress.
  */
 export const PWAPrompt: React.FC = () => {
-  const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
-  /** Why Studio could not be installed for offline use, until dismissed. */
+  /** Why Agent could not be installed for offline use, until dismissed. */
   const [offlineFailure, setOfflineFailure] = useState<string | null>(null);
-  const [compilerNotice, setCompilerNotice] = useState<string | null>(null);
-  useCompilerOfflineNotice('studio', setCompilerNotice);
+  const news = useInstalled((s) => s.news);
+  const sayNews = useCallback((text: string) => useInstalled.setState({ news: text }), []);
+  useCompilerOfflineNotice('studio', sayNews);
 
   const {
     needRefresh: [needRefresh, setNeedRefresh],
-    offlineReady: [offlineReady, setOfflineReady],
+    offlineReady: [offlineReady],
     updateServiceWorker,
   } = useRegisterSW({
     onRegisteredSW(_swUrl, registration) {
       if (!registration) return;
+      // Installed on an earlier visit.
+      if (registration.active) useInstalled.setState({ offline: true });
       // The first install, followed to its end. A worker thrown away before it was installed
       // did not finish keeping Studio's files (one did not download, or storage refused it),
       // and the hook says nothing of that. An update that fails leaves the installed build
@@ -70,27 +93,29 @@ export const PWAPrompt: React.FC = () => {
     },
   });
 
-  // Said once, and then out of the way.
   useEffect(() => {
-    if (!offlineReady) return;
-    const timer = window.setTimeout(() => setOfflineReady(false), READY_NOTICE_MS);
-    return () => window.clearTimeout(timer);
-  }, [offlineReady, setOfflineReady]);
+    if (offlineReady) useInstalled.setState({ offline: true });
+  }, [offlineReady]);
 
   useEffect(() => {
-    if (!compilerNotice) return;
-    const timer = window.setTimeout(() => setCompilerNotice(null), READY_NOTICE_MS);
+    if (!news) return;
+    const timer = window.setTimeout(() => useInstalled.setState({ news: null }), NEWS_MS);
     return () => window.clearTimeout(timer);
-  }, [compilerNotice]);
+  }, [news]);
 
   useEffect(() => {
     const onBeforeInstallPrompt = (event: Event) => {
       // Chrome shows its own mini-infobar unless the event is cancelled, and
       // the event object is the only handle on the prompt, so it is kept.
       event.preventDefault();
-      if (!isStandalone()) setInstallEvent(event as BeforeInstallPromptEvent);
+      if (isStandalone()) return;
+      // A prompt can only be shown once, so the offer goes either way.
+      useInstalled.setState({ install: () => {
+        useInstalled.setState({ install: null });
+        void (event as BeforeInstallPromptEvent).prompt();
+      } });
     };
-    const onInstalled = () => setInstallEvent(null);
+    const onInstalled = () => useInstalled.setState({ install: null });
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     window.addEventListener('appinstalled', onInstalled);
     return () => {
@@ -107,111 +132,30 @@ export const PWAPrompt: React.FC = () => {
     void updateServiceWorker(true);
   }, [setNeedRefresh, updateServiceWorker]);
 
-  const handleInstall = useCallback(async () => {
-    if (!installEvent) return;
-    // A prompt can only be shown once, so the button goes away either way.
-    setInstallEvent(null);
-    await installEvent.prompt();
-    await installEvent.userChoice;
-  }, [installEvent]);
-
-  // A screen with its controls along the bottom gives the notices a place in its own flow
-  // (NoticeSlot); elsewhere they float in a corner.
+  // A screen with its controls along the bottom gives the cards a place in its own flow
+  // (NoticeSlot); elsewhere they float in a corner, and never over a dialog: they wait for it.
   const slot = useNoticeSlot();
-
-  const notice = offlineFailure
-    ? { text: `Could not install SoftN Agent for offline use. ${offlineFailure.replace(/[.\s]+$/, '')}. It still works while you are online; reload to try again.`, dismiss: () => setOfflineFailure(null) }
-    : compilerNotice
-      ? { text: compilerNotice, dismiss: () => setCompilerNotice(null) }
-      : offlineReady
-        ? { text: 'SoftN Agent is ready to work offline. Preview a classic app, or one that uses the full engine, PHP, Rust or SQLite, online first to save its runtime files.', dismiss: () => setOfflineReady(false) }
-        : null;
+  const held = useDialogOpen(!slot && (offlineFailure !== null || needRefresh));
 
   const dock = (
-    // Where the dock sits is in styles/studio.css (.st-pwa-dock): it depends on what is under it.
+    // Where the dock sits is in styles/start.css (.st-pwa-dock): it depends on what is under it.
     // In a page that has given it a place of its own, it stands there, in the page's flow.
     <div className={slot ? 'st-pwa-dock st-pwa-dock-inline' : 'st-pwa-dock'}>
       {/* Always in the page, so a screen reader hears what is put in it. */}
-      <div role="status" aria-live="polite">
-        {notice && (
-          <div style={{ ...styles.card, ...styles.notice }}>
-            <span>{notice.text}</span>
-            <button type="button" onClick={notice.dismiss} style={styles.dismiss} aria-label="Dismiss">
-              ×
-            </button>
-          </div>
-        )}
-      </div>
-      {needRefresh && (
-        <div style={styles.card}>
-          <span style={styles.label}>Update ready</span>
-          <button onClick={handleReload} style={styles.action}>Reload</button>
+      <div role="status" className="st-visually-hidden">{news ?? (offlineReady ? 'Agent now works offline.' : '')}</div>
+      {offlineFailure && !held && (
+        <div role="alert" className="st-pwa-card">
+          <span>Could not install SoftN Agent for offline use. {offlineFailure.replace(/[.\s]+$/, '')}. It still works while you are online; reload to try again.</span>
+          <button type="button" onClick={() => setOfflineFailure(null)} className="st-icon-btn" aria-label="Dismiss">×</button>
         </div>
       )}
-      {installEvent && (
-        <button onClick={handleInstall} className="st-pwa-install" style={{ ...styles.card, ...styles.installButton }}>
-          Install
-        </button>
+      {needRefresh && !held && (
+        <div className="st-pwa-card">
+          <span>Update ready</span>
+          <button type="button" onClick={handleReload} className="st-btn st-btn-sm">Reload</button>
+        </div>
       )}
     </div>
   );
   return slot ? createPortal(dock, slot) : dock;
-};
-
-// This is mounted beside App, not inside it (main.tsx). The --studio-* tokens it
-// reads are defined on :root by styles/studio.css, so it follows the theme switch
-// like the rest of Studio. Literal fallbacks used to be inlined here, a second copy
-// of the palette that went stale (they still held the old sky-blue accent after
-// Studio moved to coral); no colour is spelled out here now.
-const styles: Record<string, React.CSSProperties> = {
-  card: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 10,
-    padding: '8px 10px 8px 14px',
-    borderRadius: 999,
-    background: 'var(--studio-panel)',
-    border: '1px solid var(--studio-border)',
-    boxShadow: 'var(--studio-shadow)',
-    backdropFilter: 'blur(8px)',
-    fontSize: 12,
-    color: 'var(--studio-text)',
-  },
-  label: {
-    fontFamily: 'var(--studio-mono)',
-    whiteSpace: 'nowrap',
-  },
-  action: {
-    padding: '4px 12px',
-    borderRadius: 999,
-    border: '1px solid var(--studio-accent)',
-    background: 'transparent',
-    color: 'var(--studio-accent)',
-    fontSize: 12,
-    fontWeight: 600,
-    cursor: 'pointer',
-  },
-  installButton: {
-    padding: '8px 16px',
-    color: 'var(--studio-accent)',
-    fontWeight: 600,
-    cursor: 'pointer',
-  },
-  notice: {
-    borderRadius: 12,
-    maxWidth: 'min(420px, calc(100vw - 32px))',
-    lineHeight: 1.4,
-  },
-  dismiss: {
-    flexShrink: 0,
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    border: '1px solid var(--studio-border)',
-    background: 'transparent',
-    color: 'var(--studio-text)',
-    cursor: 'pointer',
-    fontFamily: 'inherit',
-    lineHeight: 1,
-  },
 };

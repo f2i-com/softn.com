@@ -1,16 +1,58 @@
 /*
- * The canvas's file viewers: highlighted source and media.
+ * The canvas's file viewers: a file's text and media, and the page beside them.
  *
- * Token colours are the site's (tok-tag, tok-str, tok-mark …): the language's
- * own marks — keywords, directives, `@event`, the braces around an
- * expression, decorators — in coral; strings and numbers in sand; names in
- * the ink; attributes, punctuation and comments in its dims. Mint is not used:
- * nothing here is running.
+ * The text and its colours are the editor Agent shares with Builder
+ * (@softn/editor-shared's codeEditor.css). Mint is not used: nothing here is
+ * running.
  */
+
+/* ── The file beside the page ──────────────────────────────────── */
+
+.st-work {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.st-work-file,
+.st-work-preview {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+/* Side by side, neither is narrower than 380px (LEAST in WorkArea.tsx). */
+.st-work[data-both] > .st-work-file {
+  flex: 0 1 50%;
+}
+
+.st-work[data-both] > :is(.st-work-file, .st-work-preview) {
+  min-width: 380px;
+}
+
+/* A hair line to look at, and nine pixels to take hold of. */
+.st-work-divider {
+  flex: none;
+  width: 9px;
+  background: linear-gradient(var(--studio-border), var(--studio-border)) center / 1px 100% no-repeat;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.st-work-divider:hover,
+.st-work-divider:active {
+  background-size: 3px 100%;
+  background-image: linear-gradient(var(--studio-border-strong), var(--studio-border-strong));
+}
+
+/* ── A file's text ─────────────────────────────────────────────── */
 
 .st-codeview {
   width: 100%;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -20,13 +62,34 @@
 .st-codeview-bar {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
   min-height: 2.5rem;
-  padding: 0 0.5rem 0 1rem;
+  padding: 0.25rem 0.5rem 0.25rem 1rem;
   border-bottom: 1px solid var(--studio-border-subtle);
   font-size: 0.75rem;
   color: var(--studio-text-dim);
   flex-shrink: 0;
+  container: code-bar / inline-size;
+}
+
+.st-codeview-tools {
+  display: flex;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+
+/* In a narrow bar Copy is its picture, and the language is left to the file's name. */
+@container code-bar (max-width: 27rem) {
+  .st-codeview-word {
+    display: none;
+  }
+}
+
+@container code-bar (max-width: 24rem) {
+  .st-codeview-lang {
+    display: none;
+  }
 }
 
 .st-codeview-lang {
@@ -34,72 +97,30 @@
   color: var(--studio-code);
 }
 
+/* The line count, whether the file is saved, and why it cannot be when it cannot. */
 .st-codeview-meta {
-  flex: 1;
+  flex: 1 1 8rem;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.st-codeview-copy,
-.st-codeview-edit {
-  flex-shrink: 0;
-}
-
-/* Why a file has no Edit, beside its line count. */
-.st-codeview-readonly {
-  color: var(--studio-text-dim);
-}
-
-/* ── Editing a file by hand ─────────────────────────────────────── */
-
-/* The file's text in a plain text box, in the code view's own face and
-   measure, so that going in and out of Edit does not move the words. */
-.st-fileedit-area {
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-  margin: 0;
-  padding: 0.75rem 1.5rem 1.5rem 1rem;
-  border: 0;
-  border-top: 2px solid var(--studio-accent);
-  outline: none;
-  resize: none;
-  background: var(--studio-bg);
-  color: var(--studio-text);
-  font-family: var(--studio-mono);
-  font-size: 0.78125rem;
-  line-height: 1.7;
-  tab-size: 2;
-  white-space: pre;
-  overflow: auto;
-}
-
-/* 16px on a touch screen: below that a phone zooms the page into the box when it is tapped. */
-@media (pointer: coarse) {
-  .st-fileedit-area {
-    font-size: 1rem;
-  }
-}
-
-.st-fileedit-area:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--studio-accent);
-}
-
-.st-fileedit .st-codeview-meta {
-  white-space: normal;
   line-height: 1.4;
-  padding: 0.375rem 0;
 }
 
-.st-fileedit .st-codeview-bar {
-  flex-wrap: wrap;
-  row-gap: 0.25rem;
-  padding-block: 0.25rem;
+.st-codeview-editor {
+  flex: 1;
+  --softn-editor-surface: var(--studio-bg);
 }
 
-/* A save that was refused: what happened, and what can be done. */
+/* The editor marks itself: the ring round the text field inside it would be cut off by the box
+   it scrolls in. */
+#root .st-codeview-editor .softn-editor-field:focus-visible {
+  outline: none !important;
+}
+
+/* Come to with Tab, it has the ring; clicked, the caret says where the keyboard is. */
+.st-codeview-editor[data-by-tab] {
+  box-shadow: inset 0 0 0 2px var(--studio-focus);
+}
+
+/* A save that was refused, or a file that changed under what was typed: what happened, and what can be done. */
 .st-fileedit-refused {
   display: flex;
   flex-direction: column;
@@ -114,134 +135,13 @@
 
 .st-fileedit-refused p {
   margin: 0;
+  max-width: 44rem;
 }
 
 .st-fileedit-choices {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
-}
-
-.st-codeview-body {
-  flex: 1;
-  min-height: 0;
-  margin: 0;
-  padding: 0.75rem 0 1.5rem;
-  overflow: auto;
-  font-family: var(--studio-mono);
-  font-size: 0.78125rem;
-  line-height: 1.7;
-  color: var(--studio-text);
-  tab-size: 2;
-  white-space: pre;
-  counter-reset: st-line;
-}
-
-.st-codeview-body code {
-  display: block;
-  width: max-content;
-  min-width: 100%;
-  font: inherit;
-}
-
-.st-code-line {
-  display: block;
-  padding-right: 1.5rem;
-  counter-increment: st-line;
-}
-
-/* The number is generated content: not selectable, never copied. */
-.st-code-line::before {
-  content: counter(st-line);
-  display: inline-block;
-  width: var(--st-gutter, 3ch);
-  margin-right: 1.25rem;
-  padding-left: 0.75rem;
-  box-sizing: content-box;
-  text-align: right;
-  color: var(--studio-text-dim);
-  opacity: 0.7;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.st-code-line:hover {
-  background: var(--studio-surface);
-}
-
-.tk-keyword,
-.tk-mark,
-.tk-decorator {
-  color: var(--studio-code);
-}
-
-.tk-string,
-.tk-number,
-.tk-literal,
-.tk-regex {
-  color: var(--sand);
-}
-
-.tk-comment {
-  color: var(--studio-text-dim);
-  font-style: italic;
-}
-
-.tk-tag {
-  color: var(--tok-tag);
-  font-weight: 500;
-}
-
-.tk-attr,
-.tk-type,
-.tk-property {
-  color: var(--studio-text-muted);
-}
-
-.tk-punct {
-  color: var(--studio-text-dim);
-}
-
-.tk-function {
-  color: var(--studio-text);
-  font-weight: 500;
-}
-
-/* ── Preview | Code switch ─────────────────────────────────────── */
-
-.st-view-switch {
-  display: inline-flex;
-  padding: 2px;
-  gap: 2px;
-  border-radius: var(--studio-radius);
-  background: var(--studio-bg-muted);
-  border: 1px solid var(--studio-border);
-  flex-shrink: 0;
-}
-
-.st-view-switch button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  min-height: 1.75rem;
-  padding: 0 0.625rem;
-  border: none;
-  border-radius: var(--studio-radius-sm);
-  background: transparent;
-  color: var(--studio-text-muted);
-  font: inherit;
-  font-size: 0.75rem;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.st-view-switch button:hover {
-  color: var(--studio-text);
-}
-
-.st-view-switch button[aria-pressed='true'] {
-  background: var(--studio-accent);
-  color: var(--studio-on-accent);
 }
 
 /* ── Media ─────────────────────────────────────────────────────── */

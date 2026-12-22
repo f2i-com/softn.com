@@ -82,7 +82,7 @@ describe('a store that never answers', () => {
     expect((await settledAfter(save, DB_OPEN_DEADLINE_MS - 1)).settled).toBe(false);
     const { settled, value } = await settledAfter(save, 2);
     expect(settled).toBe(true);
-    expect(value).toEqual({ ok: false, reason: 'unavailable', message: 'This browser’s storage did not answer. Export the bundle to keep your work.' });
+    expect(value).toEqual({ ok: false, reason: 'unavailable', message: 'This browser’s storage did not answer. Download the .softn file to keep your work.' });
   });
 
   it('ends a read at the deadline with nothing found, and a list with nothing listed', async () => {

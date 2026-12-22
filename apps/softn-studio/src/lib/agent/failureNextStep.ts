@@ -49,7 +49,7 @@ export function nextStepFor(failure: AIFailure, context: NextStepContext = {}): 
     case 'setup':
       step = {
         title: 'The AI is not set up yet',
-        advice: 'Connect a provider and choose one of its models, then send your message again.',
+        advice: 'Connect an AI and choose one of its models, then send your message again.',
         action: { label: 'Open AI setup', opens: 'setup' },
       };
       break;

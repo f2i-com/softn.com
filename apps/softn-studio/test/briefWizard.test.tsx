@@ -1,25 +1,19 @@
 /** @vitest-environment jsdom */
 /**
- * The brief wizard: where the keyboard starts, and what its scaffold is to
- * the project's history.
+ * The brief: the start page's question with room for more.
  *
- * The wizard asked for the first text field by a selector the app name did
- * not match (its input has no `type` attribute), so the keyboard began in the
- * description and a person typed the name of their app into it.
- *
- * The scaffold was recorded as an AI turn. The History panel then listed the
- * whole new project as "AI turn · 14 files", and Revert AI changes, pressed
- * to take back what a run had written, went on to take back the scaffold
- * too: every file, the manifest and the plan with them, and nothing in
- * Studio to put them back. The scaffold is where the project starts, as a
- * restored project's files are, so nothing is recorded for it.
+ * It was three steps, with the name first and a language and an API to choose
+ * before anything could be made. It asks for a description now and nothing
+ * else; the rest is under More choices, with what it stands at on the fold.
+ * What it hands over is made into a project by lib/newProject.ts, as it is
+ * here.
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BriefWizard } from '../src/components/brief/BriefWizard';
+import { BriefWizard, type BriefSubmission } from '../src/components/brief/BriefWizard';
+import { newBrief, placeProject, prepareProject } from '../src/lib/newProject';
 import { generateBlueprintFromBrief, scaffoldProjectFiles } from '../src/lib/studioProject';
-import { pageScriptToEdit } from '../src/lib/sourceKinds';
 import { useAIStore, useVFSStore, useWorkspaceStore } from '../src/stores';
 import type { ProjectBrief } from '../src/types/studio';
 
@@ -40,11 +34,12 @@ const BRIEF: ProjectBrief = {
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  // jsdom lays nothing out and has no Element.scrollTo; the wizard scrolls to the top on each step.
-  if (!Element.prototype.scrollTo) Element.prototype.scrollTo = () => {};
   useWorkspaceStore.getState().reset();
   useVFSStore.getState().reset();
   useAIStore.getState().resetSession();
+  useAIStore.setState({ providers: [], activeProviderId: null, setupDialog: null });
+  submitted.mockReset();
+  submitted.mockImplementation(async (brief) => placeProject(await prepareProject(brief)));
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -55,7 +50,22 @@ afterEach(() => {
   host.remove();
 });
 
+const READY = { providers: [{ id: 'local', type: 'custom' as const, name: 'Local', apiKey: '', modelId: 'test' }], activeProviderId: 'local' };
+/** What the app does with a brief: makes the project from it. */
+const submitted = vi.fn<(brief: ProjectBrief, submission: BriefSubmission) => Promise<void>>();
+const draw = (props: Partial<React.ComponentProps<typeof BriefWizard>> = {}) =>
+  act(() => root.render(<BriefWizard initial={BRIEF} onBack={() => {}} onSubmit={submitted} {...props} />));
 const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === name)!;
+const press = (name: string) => act(async () => { button(name).click(); });
+/** One of the answers with a line under it. */
+const pick = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.st-pick')].find((b) => b.querySelector('strong')?.textContent === name)!;
+const radio = (name: string) => [...host.querySelectorAll('.st-segment')].find((label) => label.textContent?.trim() === name)?.querySelector('input');
+const said = () => host.querySelector('#brief-said')!.textContent;
+const type = (id: string, value: string) => {
+  const field = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(`#${id}`)!;
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!;
+  act(() => { setter.call(field, value); field.dispatchEvent(new Event('input', { bubbles: true })); });
+};
 
 describe('the brief wizard', () => {
   it('keeps the mobile brief open when Escape dismisses the provider picker', () => {
@@ -67,19 +77,20 @@ describe('the brief wizard', () => {
         { id: 'a', type: 'openai', name: 'First provider', apiKey: '', modelId: 'a' },
         { id: 'b', type: 'openai', name: 'Second provider', apiKey: '', modelId: 'b' },
       ], activeProviderId: 'b' });
-      act(() => root.render(<BriefWizard startGame onBack={back} />));
+      draw({ initial: newBrief({ text: '', kind: 'game' }), onBack: back });
       const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+      const choice = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('#brief-provider-picker button')].find((b) => b.textContent === name)!;
       expect(trigger.getAttribute('aria-label')).toContain('Second provider');
       trigger.focus();
       act(() => trigger.click());
-      expect(document.activeElement).toBe(button('Second provider'));
+      expect(document.activeElement).toBe(choice('Second provider'));
       expect(trigger.getAttribute('aria-expanded')).toBe('true');
       act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
       expect(document.activeElement).toBe(trigger);
       expect(trigger.getAttribute('aria-expanded')).toBe('false');
       expect(back).not.toHaveBeenCalled();
       act(() => trigger.click());
-      act(() => button('First provider').click());
+      act(() => choice('First provider').click());
       expect(document.activeElement).toBe(trigger);
       expect(trigger.getAttribute('aria-label')).toContain('First provider');
       act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
@@ -90,110 +101,131 @@ describe('the brief wizard', () => {
     }
   });
 
-  it('opens with the keyboard in the app name, the first thing it asks for', () => {
-    act(() => root.render(<BriefWizard onBack={() => {}} onSubmit={() => {}} />));
-    expect(document.activeElement?.id).toBe('brief-app-name');
+  it('opens with the keyboard in the description, the one thing it needs, with what the box held', () => {
+    draw({ initial: newBrief({ text: 'A tea diary', kind: 'app' }) });
+    expect(document.activeElement?.id).toBe('brief-description');
+    expect((document.activeElement as HTMLTextAreaElement).value).toBe('A tea diary');
+    expect(host.querySelector('#brief-wizard-title')!.textContent).toBe('New app');
+    // The name is asked for in the open, and is not made out of the sentence above it.
+    const name = host.querySelector<HTMLInputElement>('#brief-app-name')!;
+    expect(name.closest('details')).toBeNull();
+    expect(name.value + name.placeholder).toBe('');
+    expect(document.getElementById(name.getAttribute('aria-describedby')!)!.textContent).toBe('It is called “New app” until you or the AI name it.');
+    // The box on the page before this one has a More choices; this is what it led to.
+    expect(host.querySelector('.st-brief-more')!.textContent).not.toContain('More choices');
+    expect(host.querySelector<HTMLDetailsElement>('.st-brief-more')!.open).toBe(false);
+    expect([...host.querySelectorAll('.st-brief-summary > span')].map((line) => line.textContent)).toEqual([
+      'Runs in: browser', 'Written in: JavaScript', 'Saves data: on this device',
+    ]);
   });
 
-  it('offers both 3D starters from the game shortcut and opens the typed gameplay hooks for editing', async () => {
-    const submit = vi.fn();
-    const option = (name: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.trim().startsWith(name))!;
-    act(() => root.render(<BriefWizard startGame onBack={() => {}} onSubmit={submit} />));
+  it('builds from the description alone, without a plan to approve on the way', async () => {
+    useAIStore.setState(READY);
+    draw({ initial: newBrief({ text: 'A tea diary', kind: 'app' }) });
+    await press('Build it');
+    expect(submitted).toHaveBeenCalledOnce();
+    expect(submitted.mock.calls[0][1]).toMatchObject({ plan: false, build: true });
+    expect(useWorkspaceStore.getState().brief).toMatchObject({ appName: 'New app', description: 'A tea diary', appFormat: 'container' });
+    expect(useVFSStore.getState().files.has('index.html')).toBe(true);
+  });
+
+  it('says what is missing when there is no description, and goes to it', async () => {
+    useAIStore.setState(READY);
+    draw({ initial: newBrief({ text: '', kind: 'app' }) });
+    await press('Build it');
+    expect(submitted).not.toHaveBeenCalled();
+    expect(document.activeElement?.id).toBe('brief-description');
+    expect(document.activeElement?.getAttribute('aria-invalid')).toBe('true');
+    expect(said()).toBe('Say what it should do first.');
+  });
+
+  it('shows the plan first when something in it was named, or when asked', async () => {
+    useAIStore.setState(READY);
+    draw({ initial: BRIEF });
+    const plan = () => [...host.querySelectorAll('label')].find((label) => label.textContent === 'Show me the plan first')!.querySelector('input')!;
+    expect(plan().checked).toBe(false);
+    type('brief-pages', 'Jobs');
+    expect(plan().checked).toBe(true);
+    await press('Show the plan');
+    expect(submitted.mock.calls[0][1]).toMatchObject({ plan: true });
+    // What the person ticks stands, whatever else they name.
+    act(() => plan().click());
+    type('brief-collections', 'Customers');
+    expect(plan().checked).toBe(false);
+    await press('Build it');
+    expect(submitted.mock.calls[1][1]).toMatchObject({ plan: false, build: true });
+  });
+
+  it('with no AI, connects one and builds then, or makes the empty app', async () => {
+    draw({ initial: BRIEF });
+    expect(button('Build it')).toBeUndefined();
+    expect(host.querySelector('.st-brief-ai')).toBeNull();
+    await press('Connect AI and build');
+    expect(submitted).not.toHaveBeenCalled();
+    const { waiting } = useAIStore.getState().setupDialog!;
+    await act(async () => { useAIStore.setState(READY); useAIStore.getState().closeProviderSetup(); waiting!.build(); });
+    expect(submitted.mock.calls[0][1]).toMatchObject({ build: true });
+
+    act(() => useAIStore.setState({ providers: [], activeProviderId: null }));
+    await press('Make an empty app');
+    expect(submitted.mock.calls[1][1]).toMatchObject({ build: false });
+    expect(useAIStore.getState().setupDialog).toBeNull();
+  });
+
+  it('offers both 3D scenes for a game, and the name’s limit is said where it is typed', async () => {
+    useAIStore.setState(READY);
+    draw({ initial: newBrief({ text: 'Spot five coins on the island.', kind: 'game' }) });
     expect(host.querySelector('#brief-wizard-title')?.textContent).toBe('New game');
-    const type = (id: string, value: string) => {
-      const field = host.querySelector('#' + id)!;
-      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!;
-      act(() => { setter.call(field, value); field.dispatchEvent(new Event('input', { bubbles: true })); });
-    };
     type('brief-app-name', 'a'.repeat(65));
-    expect(host.querySelector('#brief-name-error')?.textContent).toContain('64 characters');
+    expect(said()).toContain('64 characters');
     expect(host.querySelector('#brief-app-name')?.getAttribute('aria-invalid')).toBe('true');
-    type('brief-app-name', 'a'.repeat(64));
-    expect(host.querySelector('#brief-name-error')).toBeNull();
+    await press('Build it');
+    expect(submitted).not.toHaveBeenCalled();
     type('brief-app-name', 'Lantern Lane');
-    type('brief-description', 'Spot five coins on the island.');
-    act(() => button('Next').click());
-    expect(option('Coin Arena').getAttribute('aria-pressed')).toBe('true');
-    act(() => option('Maple Shrine').click());
-    act(() => option('TypeScript').click());
-    act(() => button('Next').click());
-    await act(async () => {
-      button('Generate').click();
-      await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce(), { timeout: 6000 });
-    });
-    expect(useWorkspaceStore.getState().brief).toMatchObject({ gameStudio: true, gameTemplate: 'grove' });
-    const files = useVFSStore.getState().files;
-    const scene = JSON.parse(String(files.get('scene.json')!.content));
-    expect(scene.name).toBe('Lantern Lane');
-    expect(scene.nodes.filter((node: { role: string }) => node.role === 'pickup')).toHaveLength(5);
-    expect(pageScriptToEdit('index.html', String(files.get('index.html')!.content), files)).toBe('game.ts');
-  }, 10000);
+    expect(said()).toBe('');
+    expect(pick('Coin Arena').getAttribute('aria-pressed')).toBe('true');
+    act(() => pick('Maple Shrine').click());
+    act(() => pick('TypeScript').click());
+    await press('Build it');
+    expect(submitted.mock.calls[0][0]).toMatchObject({ appName: 'Lantern Lane', gameStudio: true, gameTemplate: 'grove', logicLanguage: 'typescript', appFormat: 'container' });
+  });
 
-  it('starts a playable game with an optional XDB API and keeps the initial scene out of AI history', async () => {
-    useWorkspaceStore.setState({ brief: { ...BRIEF, appFormat: 'container', logicLanguage: 'python', containerBackend: 'php' } });
-    const submit = vi.fn();
-    const option = (label: string) => [...host.querySelectorAll('button')].find((node) => node.textContent?.trim().startsWith(label));
-    act(() => root.render(<BriefWizard onBack={() => {}} onSubmit={submit} />));
-    act(() => button('Next').click());
-    act(() => option('Game Studio')!.click());
-    expect(option('Python')).toBeUndefined();
-    expect(option('PHP + SQLite')).toBeUndefined();
-    expect(option('JavaScript')?.getAttribute('aria-pressed')).toBe('true');
-    act(() => option('TS API + SQLite')!.click());
-    act(() => button('Next').click());
-    await act(async () => {
-      button('Generate').click();
-      await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce(), { timeout: 6_000 });
-    });
-    const vfs = useVFSStore.getState();
-    expect(useWorkspaceStore.getState().brief).toMatchObject({ gameStudio: true, appFormat: 'container', containerBackend: 'typescript' });
-    expect(vfs.readFile('game.js')).toContain('/api/scores');
-    expect(pageScriptToEdit('index.html', String(vfs.readFile('index.html')), vfs.files)).toBe('game.js');
-    expect(vfs.readFile('backend/index.ts')).toContain('game.db');
-    expect(vfs.readFile('scene.json')).toContain('"role":"player"');
-    expect(vfs.journal).toEqual([]);
-  }, 10_000);
+  it('turns an app into a game without keeping what a game cannot have', () => {
+    draw({ initial: { ...BRIEF, appFormat: 'container', logicLanguage: 'python', containerBackend: 'php' } });
+    expect(radio('PHP')!.checked).toBe(true);
+    act(() => radio('3D game')!.click());
+    expect(pick('Python')).toBeUndefined();
+    expect(pick('JavaScript').getAttribute('aria-pressed')).toBe('true');
+    expect(pick('Not kept').getAttribute('aria-pressed')).toBe('true');
+    act(() => pick('In a database').click());
+    expect(radio('PHP')).toBeUndefined();
+    expect(radio('JavaScript')!.checked).toBe(true);
+  });
 
-  it('scaffolds the project as its starting point, so undoing the AI can never take the project away', () => {
-    useWorkspaceStore.setState({ brief: BRIEF });
-    act(() => root.render(<BriefWizard onBack={() => {}} onSubmit={() => {}} />));
-    act(() => button('Next').click());
-    act(() => button('Next').click());
-    act(() => button('Generate').click());
-
-    const scaffolded = [...useVFSStore.getState().files.keys()].sort();
-    expect(scaffolded).toContain('manifest.json');
-    expect(scaffolded).toContain('index.html');
-    // Nothing happened yet in this project: there is nothing to undo, and no AI turn to revert.
-    expect(useVFSStore.getState().history).toEqual([]);
-    expect(useVFSStore.getState().journal).toEqual([]);
-
-    // A run writes a file; taking back everything the AI did leaves the scaffold.
-    useVFSStore.getState().applyTransaction([{ op: 'update', path: 'index.html', content: '<App />' }], 'ai', 'run-step-1');
-    useVFSStore.getState().revertAIChanges();
-    expect([...useVFSStore.getState().files.keys()].sort()).toEqual(scaffolded);
-    expect(useVFSStore.getState().readFile('index.html')).not.toBe('<App />');
+  it('takes the press back when the brief is changed while its files are on their way', async () => {
+    useAIStore.setState(READY);
+    let signal!: AbortSignal;
+    draw({ initial: newBrief({ text: 'A maze', kind: 'game' }), onSubmit: (_brief, submission) => { signal = submission.signal; return new Promise<void>(() => {}); } });
+    await press('Build it');
+    expect(said()).toBe('Getting the game’s files…');
+    type('brief-description', 'A maze with a lantern');
+    expect(signal.aborted).toBe(true);
+    expect(said()).toBe('');
   });
 
   // Enter also confirms a candidate in an input method (Japanese, Chinese, Korean). The page and
   // collection fields took that Enter as "add": a name half typed became a page, and the field
   // was emptied under the input method. The chat and the file editor already let it pass.
   it.each([{ isComposing: true }, { keyCode: 229 }])('adds a page or a collection on Enter, not on the Enter that confirms a candidate (%j)', (composing) => {
-    useWorkspaceStore.setState({ brief: BRIEF });
-    act(() => root.render(<BriefWizard onBack={() => {}} onSubmit={() => {}} />));
-    for (let i = 0; i < 3 && !host.querySelector('#brief-pages'); i++) act(() => button('Next').click());
-    for (const [id, kind] of [['brief-pages', 'page'], ['brief-collections', 'collection']] as const) {
+    draw();
+    for (const [id, kind] of [['brief-pages', 'page'], ['brief-collections', 'list']] as const) {
       const input = host.querySelector<HTMLInputElement>(`#${id}`)!;
-      const type = (value: string) => {
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-        act(() => { setter.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); });
-      };
       const added = () => [...host.querySelectorAll(`button[aria-label^="Remove ${kind} "]`)].map((b) => b.getAttribute('aria-label')!.slice(`Remove ${kind} `.length));
-      type('予約');
+      type(id, '予約');
       act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...composing })));
       expect(added(), kind).toEqual([]);
       expect(input.value).toBe('予約');
-      type('予約一覧');
+      type(id, '予約一覧');
       act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
       expect(added(), kind).toEqual(['予約一覧']);
       expect(input.value).toBe('');
@@ -203,26 +235,19 @@ describe('the brief wizard', () => {
   // The field's own example is a list with commas ("Dashboard, Settings, Profile"): typed that
   // way it made one page of that name. And a name typed and left in its field, the Add button
   // not pressed, was dropped when the plan was generated, with nothing said.
-  it('takes several names typed with commas as several, and a name left in its field as added', () => {
-    useWorkspaceStore.setState({ brief: BRIEF });
-    act(() => root.render(<BriefWizard onBack={() => {}} onSubmit={() => {}} />));
-    act(() => button('Next').click());
-    const type = (id: string, value: string) => {
-      const input = host.querySelector<HTMLInputElement>(`#${id}`)!;
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-      act(() => { setter.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })); });
-    };
+  it('takes several names typed with commas as several, and a name left in its field as added', async () => {
+    useAIStore.setState(READY);
+    draw();
     const added = (kind: string) => [...host.querySelectorAll(`button[aria-label^="Remove ${kind} "]`)].map((b) => b.getAttribute('aria-label')!.slice(`Remove ${kind} `.length));
 
     type('brief-pages', 'Dashboard, Settings ,, dashboard');
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Add page"]')!.click());
     expect(added('page')).toEqual(['Dashboard', 'Settings']);
 
-    // Left in the fields, and on to the next step and Generate.
+    // Left in the fields, with the plan asked for next.
     type('brief-pages', 'Profile');
     type('brief-collections', 'Tasks, Users');
-    act(() => button('Next').click());
-    act(() => button('Generate').click());
+    await press('Show the plan');
     const { brief, blueprint } = useWorkspaceStore.getState();
     expect(brief!.pages).toEqual(['Dashboard', 'Settings', 'Profile']);
     expect(brief!.collections).toEqual(['Tasks', 'Users']);
@@ -235,24 +260,22 @@ describe('the brief wizard', () => {
     const onBack = vi.fn();
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     try {
-      act(() => root.render(<BriefWizard onBack={onBack} onSubmit={() => {}} />));
+      draw({ onBack });
       const escape = () => act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
-      const name = host.querySelector<HTMLInputElement>('#brief-app-name')!;
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-      act(() => { setter.call(name, 'Garden notes'); name.dispatchEvent(new Event('input', { bubbles: true })); });
+      type('brief-app-name', 'Garden notes');
 
       escape();
-      expect(confirm).toHaveBeenCalledWith('Leave this brief? What you entered here is not kept.');
+      expect(confirm).toHaveBeenCalledWith('Leave this page? What you entered here is not kept.');
       expect(onBack).not.toHaveBeenCalled();
       expect(host.querySelector<HTMLInputElement>('#brief-app-name')!.value).toBe('Garden notes');
 
       confirm.mockReturnValue(true);
-      act(() => button('Cancel').click());
+      act(() => button('Home').click());
       expect(onBack).toHaveBeenCalledTimes(1);
 
       // Put back as it opened, there is nothing to lose and nothing is asked.
       confirm.mockClear();
-      act(() => { setter.call(name, ''); name.dispatchEvent(new Event('input', { bubbles: true })); });
+      type('brief-app-name', BRIEF.appName);
       act(() => button('Home').click());
       expect(confirm).not.toHaveBeenCalled();
       expect(onBack).toHaveBeenCalledTimes(2);
@@ -261,49 +284,44 @@ describe('the brief wizard', () => {
     }
   });
 
-  // Opened from a plan's "Revise brief", the wizard was titled "New app" and its way back was
+  // Opened from a plan's "Change it", the brief was titled "New app" and its way back was
   // "Home", which is where it went: away from the plan being reviewed.
   it('says when it is revising a plan’s brief, and names its way back for the plan', () => {
-    useWorkspaceStore.setState({ brief: BRIEF });
     const onBack = vi.fn();
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     try {
-      act(() => root.render(<BriefWizard revising onBack={onBack} onSubmit={() => {}} />));
-      expect(host.querySelector('#brief-wizard-title')!.textContent).toBe('Revise the brief');
+      draw({ revising: true, onBack });
+      expect(host.querySelector('#brief-wizard-title')!.textContent).toBe('Change the brief');
+      // What was chosen is open to be changed, and the way on is the plan it came from.
+      expect(host.querySelector<HTMLDetailsElement>('.st-brief-more')!.open).toBe(true);
+      expect(button('Show the plan')).toBeDefined();
       expect(button('Home')).toBeUndefined();
       act(() => button('Plan').click());
       expect(confirm).not.toHaveBeenCalled();
       expect(onBack).toHaveBeenCalledTimes(1);
 
       // A change to the brief is asked about, in words that say where the way back goes.
-      const name = host.querySelector<HTMLInputElement>('#brief-app-name')!;
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-      act(() => { setter.call(name, 'Counter Club 2'); name.dispatchEvent(new Event('input', { bubbles: true })); });
+      type('brief-app-name', 'Counter Club 2');
       act(() => button('Plan').click());
-      expect(confirm).toHaveBeenCalledWith('Go back to the plan? The changes you made to the brief here are not kept.');
+      expect(confirm).toHaveBeenCalledWith('Go back to the plan? The changes you made here are not kept.');
       expect(onBack).toHaveBeenCalledTimes(1);
     } finally {
       confirm.mockRestore();
     }
   });
 
-  // The step had two buttons called "Add", one beside each field.
+  // There were two buttons called "Add", one beside each field.
   it('names each Add button for what it adds', () => {
-    useWorkspaceStore.setState({ brief: BRIEF });
-    act(() => root.render(<BriefWizard onBack={() => {}} onSubmit={() => {}} />));
-    act(() => button('Next').click());
+    draw();
     const adds = [...host.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Add').map((b) => b.getAttribute('aria-label'));
-    expect(adds).toEqual(['Add page', 'Add collection']);
+    expect(adds).toEqual(['Add page', 'Add list']);
   });
 
   // Clean, Bold and Playful were drawn light and made dark apps, and every swatch was drawn in
   // Studio's colours, whichever theme Studio was in. Each is drawn now on the ground of the
   // theme its style writes into the manifest, with its heading in the style's accent.
   it('draws each style swatch on the theme the style makes, with its accent', () => {
-    useWorkspaceStore.setState({ brief: BRIEF });
-    act(() => root.render(<BriefWizard onBack={() => {}} onSubmit={() => {}} />));
-    act(() => button('Next').click());
-    act(() => button('Next').click());
+    draw();
     for (const style of ['clean', 'bold', 'minimal', 'playful', 'dark'] as const) {
       const label = style.charAt(0).toUpperCase() + style.slice(1);
       const swatch = button(label).querySelector<HTMLElement>('[data-style-theme]')!;

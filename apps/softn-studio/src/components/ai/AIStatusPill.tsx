@@ -1,6 +1,7 @@
 import React, { useSyncExternalStore } from 'react';
 import { hostedAiLabel, isHostedEditor, subscribeHostedAiLabel } from '@softn/editor-shared/hostedEditor';
 import { useAIStore } from '../../stores';
+import type { WaitingBuild } from '../../stores/aiStore';
 import { Icon } from '../common/Icon';
 import { resolveModel } from '../../lib/aiProvider';
 
@@ -11,10 +12,22 @@ export type AIReadiness =
   | { state: 'no-model'; providerId: string; name: string }
   | { state: 'ready'; providerId: string; name: string; model: string };
 
+/** Whether there is an AI to do what is asked: a hosted editor has its host's. */
+export function aiReady(): boolean {
+  const { providers, activeProviderId, modelProfile } = useAIStore.getState();
+  return isHostedEditor() || readinessOf(providers, activeProviderId, modelProfile.builder).state === 'ready';
+}
+
 export function useAIReadiness(): AIReadiness {
   const providers = useAIStore((s) => s.providers);
   const activeId = useAIStore((s) => s.activeProviderId);
   const builder = useAIStore((s) => s.modelProfile.builder);
+  return readinessOf(providers, activeId, builder);
+}
+
+type Store = ReturnType<typeof useAIStore.getState>;
+
+function readinessOf(providers: Store['providers'], activeId: Store['activeProviderId'], builder: Store['modelProfile']['builder']): AIReadiness {
   const provider = providers.find((p) => p.id === activeId);
   if (!provider) return providers.length > 0 ? { state: 'unselected' } : { state: 'none' };
   const model = resolveModel(provider, builder);
@@ -22,27 +35,12 @@ export function useAIReadiness(): AIReadiness {
   return { state: 'ready', providerId: provider.id, name: provider.name, model };
 }
 
-/**
- * Whether the dashboard asks for a provider before anything else: no
- * provider yet, the person has not chosen to go without, and this is not a
- * hosted editor (whose AI is its host's).
- *
- * Nor is it asked of someone who has projects here. The step locks the rest
- * of the page, and theirs were under it: a project opened from a link or
- * imported from a file, then listed on Home dimmed and dead until they found
- * "Explore examples without AI". That is no first visit; the line under the
- * headline still offers to connect a provider.
- */
-export function needsProviderSetup(options: { hosted: boolean; providerCount: number; setupSkipped: boolean; projectCount?: number }): boolean {
-  return !options.hosted && options.providerCount === 0 && !options.setupSkipped && (options.projectCount ?? 0) === 0;
-}
-
-/** Open the setup for whatever the AI is missing. */
-export function openSetupFor(readiness: AIReadiness): void {
+/** Open the setup for whatever the AI is missing; `waiting` is the build that needs it. */
+export function openSetupFor(readiness: AIReadiness, waiting?: WaitingBuild): void {
   const ai = useAIStore.getState();
-  if (readiness.state === 'no-model' || readiness.state === 'ready') ai.openProviderSetup(readiness.providerId);
-  else if (readiness.state === 'unselected') ai.openProviderSetup(ai.providers[0]?.id ?? null);
-  else ai.openProviderSetup(null);
+  if (readiness.state === 'no-model' || readiness.state === 'ready') ai.openProviderSetup(readiness.providerId, waiting);
+  else if (readiness.state === 'unselected') ai.openProviderSetup(ai.providers[0]?.id ?? null, waiting);
+  else ai.openProviderSetup(null, waiting);
 }
 
 /**
@@ -66,17 +64,17 @@ export const AIStatusPill: React.FC<{ compact?: boolean }> = ({ compact = false 
     );
   }
   const label = readiness.state === 'none'
-    ? 'Connect AI'
+    ? 'Connect an AI'
     : readiness.state === 'unselected'
-      ? 'Choose a provider'
+      ? 'Choose an AI'
       : readiness.state === 'no-model'
         ? 'Choose a model'
         : readiness.name;
   const title = readiness.state === 'ready'
-    ? `AI: ${readiness.name}, model ${readiness.model}. Change the provider or model.`
+    ? `AI: ${readiness.name}, model ${readiness.model}. Change the AI or its model.`
     : readiness.state === 'no-model'
       ? `${readiness.name} has no model chosen. Choose one.`
-      : 'Connect an AI provider: a local model, an OpenAI key or an Anthropic key.';
+      : 'Connect an AI: one on this computer, or your own OpenAI or Anthropic key.';
   return (
     <button
       type="button"

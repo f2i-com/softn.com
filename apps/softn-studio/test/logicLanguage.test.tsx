@@ -18,6 +18,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BriefWizard } from '../src/components/brief/BriefWizard';
 import { openExampleInStores } from '../src/examples';
+import { placeProject, prepareProject } from '../src/lib/newProject';
 import { READING_LIST } from '../src/examples/readingList';
 import { READING_LIST_PYTHON } from '../src/examples/readingListPython';
 import { buildSystemPromptWithRecord } from '../src/lib/agentOrchestrator';
@@ -172,10 +173,8 @@ describe('the brief wizard', () => {
 
   const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(text))!;
 
-  it('offers the language, and a project generated in Python is scaffolded and briefed in Python', () => {
-    useWorkspaceStore.getState().setBrief(BRIEF);
-    act(() => root.render(<BriefWizard onBack={() => {}} onSubmit={() => {}} />));
-    act(() => button('Next').click());
+  it('offers the language, and a project made in Python is scaffolded and briefed in Python', async () => {
+    act(() => root.render(<BriefWizard initial={BRIEF} onBack={() => {}} onSubmit={async (brief) => placeProject(await prepareProject(brief))} />));
 
     const javascript = button('JavaScript');
     const python = button('Python');
@@ -185,8 +184,7 @@ describe('the brief wizard', () => {
     act(() => python.click());
     expect(button('Python').getAttribute('aria-pressed')).toBe('true');
 
-    act(() => button('Next').click());
-    act(() => button('Generate').click());
+    await act(async () => { button('Show the plan').click(); });
     expect(useWorkspaceStore.getState().brief?.logicLanguage).toBe('python');
     expect(useVFSStore.getState().files.has('main.py')).toBe(true);
     expect(useVFSStore.getState().files.has('main.js')).toBe(false);

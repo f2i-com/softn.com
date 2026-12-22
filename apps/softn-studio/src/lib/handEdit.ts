@@ -1,29 +1,29 @@
 /**
  * Editing a file by hand: the rules, apart from the editor that shows them.
  *
- * Studio's code view was for reading: every change went through the chat. A
- * person who could see the one word to change had to ask for it and wait for
- * a run. They can now change a text file themselves. A save is one write by
- * the person, `updateFile(path, text, 'user')`: one unit in the History panel,
- * which Undo last, Revert and Redo treat as any other; the validator, the
- * preview and the autosave follow the file store and so follow it too.
+ * Every text file in the code view can be typed in. What is typed is a draft
+ * (stores/editStore.ts) until it is saved. A save is one write by the person,
+ * `updateFile(path, text, 'user')`: one unit in the History panel, which Undo
+ * last, Revert and Redo treat as any other; the validator, the preview and
+ * the autosave follow the file store and so follow it too.
  *
  * What a save must never do is put the draft over a write it was not made
- * from. The agent may write the file while the draft is open, and so may an
+ * from. The agent may write the file after the typing began, and so may an
  * undo, a revert or a redo in the History panel; so the draft remembers the
  * file it began from, and a save is refused, with nothing written, when the
  * file is no longer that one. (A write made in another tab reaches this tab's
  * files when this tab next saves: the save brings in what the other tab
  * changed and this one did not, lib/projectMerge.ts, with a new version, so
- * a draft made from the older file is refused the same way.) While a run is working nothing is saved at all: the agent would be
- * building on a file changing under it. (The agent's side has the same rule
- * already: a file the person saved after the agent read it is refused to the
- * agent's next write as "changed since you read it", executeTool.ts.)
+ * a draft made from the older file is refused the same way.) While a run is
+ * working nothing is saved at all: the agent would be building on a file
+ * changing under it. (The agent's side has the same rule already: a file the
+ * person saved after the agent read it is refused to the agent's next write as
+ * "changed since you read it", executeTool.ts.)
  */
 
 import { classifyAsset } from '@softn/core/authoring';
 import { useAIStore } from '../stores/aiStore';
-import { hasUnsavedDraft, useEditStore } from '../stores/editStore';
+import { unsavedFiles, useEditStore, type HandDraft } from '../stores/editStore';
 import { useVFSStore } from '../stores/vfsStore';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import type { VFSFile } from '../types/studio';
@@ -42,18 +42,17 @@ export function runIsWorking(): boolean {
   return useAIStore.getState().agentState === 'building';
 }
 
-/** Start editing `path` by hand. Answers why it cannot be, or null when the draft is open. */
-export function beginHandEdit(path: string): string | null {
-  // One draft at a time. Opening an editor on another file would have replaced a draft that
-  // was not saved without a word: it is asked about, as anything else that leaves it is.
-  const open = useEditStore.getState().draft;
-  if (open?.path === path) return null;
-  if (open && !confirmLeaveDraft()) return `${open.path} is still being edited, with changes that are not saved.`;
+/** What the box of `path` holds now: the first change begins a draft of the file as it is. */
+export function typeInFile(path: string, typed: string): void {
   const file = useVFSStore.getState().files.get(path);
-  const refusal = handEditRefusal(path, file);
-  if (refusal || !file || typeof file.content !== 'string') return refusal ?? `${path} is not text.`;
-  useEditStore.getState().open({ path, text: file.content, baseVersion: file.version, baseText: file.content });
-  return null;
+  const text = typeof file?.content === 'string' ? file.content : '';
+  useEditStore.getState().change(path, typed, { version: file?.version ?? 0, text });
+}
+
+/** What became of a draft's file since the typing began: written by something else, or taken out of the project. */
+export function draftConflict(draft: HandDraft, file: Pick<VFSFile, 'version' | 'content'> | undefined): 'changed' | 'gone' | null {
+  if (!file) return 'gone';
+  return file.version !== draft.baseVersion || file.content !== draft.baseText ? 'changed' : null;
 }
 
 export type HandSave =
@@ -80,94 +79,107 @@ function jsonProblem(text: string): string | null {
   }
 }
 
+/** What happened to a draft's file, for the person whose draft it is. */
+export function conflictWords(path: string, conflict: 'changed' | 'gone'): string {
+  return conflict === 'gone'
+    ? `${path} was taken out of the project after you began typing in it. What you typed is still here: put the file back with it, or discard it.`
+    : `${path} was changed after you began typing in it, by the AI, by an undo in History or in another tab. Nothing was written over, and what you typed is not saved. Copy what you want to keep, then load the file as it is now.`;
+}
+
 /**
- * Save the open draft. Nothing is written unless every rule holds: no run is
- * working, the file is still the one the draft began from, and a JSON file is
- * still JSON (or `evenIfNotJson`, which is the person having been told and
- * choosing to). A draft that changes nothing is closed without a write, so it
- * leaves no empty unit in the history.
+ * Save the draft of `path`. Nothing is written unless every rule holds: no run
+ * is working, the file is still the one the draft began from, and a JSON file
+ * is still JSON (or `evenIfNotJson`, which is the person having been told and
+ * choosing to). With no draft there is nothing to save, and no empty unit is
+ * left in the history.
  */
-export function saveHandEdit(options: { evenIfNotJson?: boolean } = {}): HandSave {
-  const draft = useEditStore.getState().draft;
+export function saveHandEdit(path: string, options: { evenIfNotJson?: boolean } = {}): HandSave {
+  const draft = useEditStore.getState().drafts.get(path);
   if (!draft) return { ok: true, changed: false };
-  const { path } = draft;
   if (runIsWorking()) {
-    return { ok: false, kind: 'running', message: 'The AI is working, and may be reading this file. Save when the run stops; what you typed is kept until then.' };
+    return { ok: false, kind: 'running', message: 'The AI is working, and may be reading this file. Save when it stops. What you typed is kept until then.' };
   }
-  const file = useVFSStore.getState().files.get(path);
-  if (!file) {
-    return { ok: false, kind: 'gone', message: `${path} has been deleted since you began editing it, so there is nothing to save over. Copy what you need from here before you leave.` };
-  }
-  if (file.version !== draft.baseVersion || file.content !== draft.baseText) {
-    return {
-      ok: false,
-      kind: 'changed',
-      message: `${path} was changed while you were editing it, by the AI, by an undo in History or in another tab. Your changes were not saved, and nothing was written over. Reload the file to start again from what it is now (what you typed here is discarded), or keep editing to copy your changes out first.`,
-    };
-  }
-  if (draft.text === draft.baseText) {
-    useEditStore.getState().close();
-    return { ok: true, changed: false };
-  }
+  const conflict = draftConflict(draft, useVFSStore.getState().files.get(path));
+  if (conflict) return { ok: false, kind: conflict, message: conflictWords(path, conflict) };
   if (JSON_FILE.test(path) && !options.evenIfNotJson) {
     const problem = jsonProblem(draft.text);
     if (problem) {
       return {
         ok: false,
         kind: 'not-json',
-        message: `${path} would no longer be JSON (${problem}).${path === 'manifest.json' ? ' The app cannot be opened, run or exported until its manifest is.' : ''} Keep editing to fix it, or save it as it is.`,
+        message: `${path} would no longer be JSON (${problem}).${path === 'manifest.json' ? ' The app cannot be opened, run or downloaded until its manifest is.' : ''} Keep editing to fix it, or save it as it is.`,
       };
     }
   }
-  useVFSStore.getState().updateFile(path, draft.text, 'user');
-  const ws = useWorkspaceStore.getState();
-  ws.setDirty(true);
-  ws.addConsoleOutput(`[You] Edited ${path}`);
-  useEditStore.getState().close();
+  write(draft, `Edited ${path}`);
   return { ok: true, changed: true };
 }
 
-/** Take the file as it is now into the draft, discarding what was typed. False when the file is gone. */
-export function reloadHandEdit(): boolean {
-  const draft = useEditStore.getState().draft;
-  if (!draft) return false;
-  const file = useVFSStore.getState().files.get(draft.path);
-  if (!file || typeof file.content !== 'string') return false;
-  useEditStore.getState().open({ path: draft.path, text: file.content, baseVersion: file.version, baseText: file.content });
+/** Save every draft there is, stopping at the first that cannot be. */
+export function saveHandEdits(): HandSave {
+  let changed = false;
+  for (const path of unsavedFiles()) {
+    const saved = saveHandEdit(path);
+    if (!saved.ok) return saved;
+    changed ||= saved.changed;
+  }
+  return { ok: true, changed };
+}
+
+/** Put a file that has gone from the project back, with what was typed in it. Refused while a run is working, as a save is. */
+export function putBackHandEdit(path: string): boolean {
+  const draft = useEditStore.getState().drafts.get(path);
+  if (!draft || runIsWorking() || useVFSStore.getState().files.has(path)) return false;
+  write(draft, `Put back ${path}`);
   return true;
 }
 
-/**
- * The draft's path when its file is no longer in the project: the agent deleted or renamed it,
- * or an undo took back the write that created it. The canvas has moved on to another file by
- * then, and the draft would be left in the store with no editor on the page: what was typed
- * could not be seen, copied or let go of. The canvas shows the draft's editor instead.
- */
-export function orphanedDraftPath(files: Map<string, VFSFile>): string | null {
-  const draft = useEditStore.getState().draft;
-  return draft && !files.has(draft.path) ? draft.path : null;
+function write(draft: HandDraft, line: string): void {
+  const { path, text } = draft;
+  const vfs = useVFSStore.getState();
+  if (vfs.files.has(path)) vfs.updateFile(path, text, 'user');
+  else vfs.createFile(path, text, 'user');
+  const ws = useWorkspaceStore.getState();
+  ws.setDirty(true);
+  ws.addConsoleOutput(`[You] ${line}`);
+  useEditStore.getState().close(path);
+}
+
+/** Let go of what was typed in `path`: the editor shows the file as it is now. */
+export function discardHandEdit(path: string): void {
+  useEditStore.getState().close(path);
+}
+
+/** "a.js", "a.js and b.css", or "a.js, b.css and 2 more". */
+export function listFiles(paths: readonly string[]): string {
+  if (paths.length <= 2) return paths.join(' and ');
+  if (paths.length === 3) return `${paths[0]}, ${paths[1]} and ${paths[2]}`;
+  return `${paths[0]}, ${paths[1]} and ${paths.length - 2} more files`;
+}
+
+/** What a download, a run or an upload leaves out, for the line that says it is done. Empty when it has everything. */
+export function unsavedNote(): string {
+  const paths = unsavedFiles();
+  if (paths.length === 0) return '';
+  return paths.length === 1
+    ? `${paths[0]} has changes you have not saved, so they are not in it.`
+    : `${listFiles(paths)} have changes you have not saved, so they are not in it.`;
 }
 
 /**
- * Whether showing `path` on the canvas may go ahead: it may when that is the file being edited
- * (nothing is left), and otherwise when {@link confirmLeaveDraft} says so. The panels compared
- * the path with the workspace's active file, which is empty while the canvas shows the entry
- * page by default: choosing the very file being edited asked to discard its draft.
- */
-export function confirmShowing(path: string): boolean {
-  return useEditStore.getState().draft?.path === path || confirmLeaveDraft();
-}
-
-/**
- * Ask before something takes the person away from a draft they have not
- * saved: another file, the preview, another project, an import. True when
- * there is nothing to lose or they agree to lose it (and then it is
- * discarded); false when they would rather stay, and the caller does nothing.
+ * Ask before something takes the drafts away: another project, an import, the
+ * way to the home page or to the Builder. (Another file and the preview take
+ * nothing away.) True when there is nothing to lose or the person agrees to
+ * lose it, and then the drafts are discarded; false when they would rather
+ * stay, and the caller does nothing.
  */
 export function confirmLeaveDraft(): boolean {
-  const draft = useEditStore.getState().draft;
-  if (!draft) return true;
-  if (hasUnsavedDraft() && !window.confirm(`${draft.path} has changes you have not saved.\n\nLeave it and discard them? Press Cancel to go back and save.`)) return false;
-  useEditStore.getState().close();
+  const paths = unsavedFiles();
+  if (paths.length === 0) return true;
+  const said = paths.length === 1
+    ? `${paths[0]} has changes you have not saved.\n\nLeave it and discard them? Press Cancel to go back and save.`
+    : `${listFiles(paths)} have changes you have not saved.\n\nLeave them and discard the changes? Press Cancel to go back and save.`;
+  if (!window.confirm(said)) return false;
+  useEditStore.getState().closeAll();
   return true;
 }

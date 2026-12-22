@@ -1,23 +1,23 @@
 /**
- * StudioDataWorkspace — Visual Data editor inside SoftN AI Studio (`Preview | Code | Data`).
+ * StudioDataWorkspace — Agent's Data tab: what the open app keeps, and where.
  *
- * Lets users inspect and modify BOTH:
- * 1. Embedded XDB SQLite 3 databases (`.db` / `.sqlite` / `manifest.databases` / `.sql`) using the
- *    exact same mini-phpMyAdmin editor as SoftN Builder (`@softn/editor-shared/SqliteDatabaseAdmin`),
- *    staying live-synced with AI agent `sqlite_*` edits and Undo/Redo history.
- * 2. Local `.xdb` document collections (browse/add/edit/delete seed rows & structure fields) and
- *    FormLogic private SQLite tables & API routes (`StudioDatabase` + `BackendEditor`).
+ * Three kinds, one at a time, with the words Builder uses for them (`editor-shared/DataStart`):
  *
- * Available for BOTH Web App Containers (HTML/React/Vue/JS/TS) AND Classic `.ui` apps.
+ * - Lists: the `.xdb` files each device has its own copy of. Records and fields are edited here.
+ * - Database: SQLite files, in the same editor as Builder's (`SqliteDatabaseAdmin`), following
+ *   the AI's `sqlite_*` edits and undo as they land.
+ * - FormLogic: the tables and API of an app for a FormLogic site. It is a kind only where the
+ *   project has them, where Agent is open inside FormLogic, or once it was asked for.
  */
 
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { hostedContainerOptions } from '@softn/runtime-shell/containerHost';
 import {
   SqliteDatabaseAdmin,
   type SqliteDatabaseAdminHost,
 } from '@softn/editor-shared/SqliteDatabaseAdmin';
-import '@softn/editor-shared/sqliteAdmin.css';
+import { DataGuideLink, DataModeSwitch, DataStart, useAskedDataMode, type DataMode } from '@softn/editor-shared/DataStart';
+import { isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { useAIStore, useVFSStore, useWorkspaceStore } from '../../stores';
 import {
   createStudioSqliteDatabase,
@@ -29,6 +29,8 @@ import {
 } from '../../lib/studioSqlite';
 import { isPrivatePath } from '../../lib/paths';
 import { busyReason } from '../../lib/fileOps';
+import { typeName, type DatabaseTarget } from '../../lib/designDatabase';
+import { PRODUCT_URLS } from '../../lib/siteUrls';
 import type { VFSFile } from '../../types/studio';
 
 const StudioProjectTools = React.lazy(() => import('../panels/StudioDatabase'));
@@ -232,107 +234,19 @@ function writeRecordFields(
 }
 
 const s: Record<string, React.CSSProperties> = {
-  root: {
-    display: 'flex',
-    flexDirection: 'column',
-    height: '100%',
-    minHeight: 0,
-    width: '100%',
-    background: 'var(--ink)',
-    color: 'var(--paper)',
-    fontFamily: 'var(--body)',
-    fontSize: 13,
-  },
-  topbar: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 10,
-    padding: '8px 14px',
-    minHeight: 46,
-    background: 'var(--ink-2)',
-    borderBottom: '1px solid var(--line-soft)',
-    flexWrap: 'wrap',
-    flexShrink: 0,
-  },
-  title: {
-    fontFamily: 'var(--display)',
-    fontWeight: 700,
-    fontSize: 14,
-    color: 'var(--paper)',
-  },
-  body: {
-    display: 'flex',
-    flex: 1,
-    minHeight: 0,
-    overflow: 'hidden',
-  },
-  sidebar: {
-    width: 240,
-    minWidth: 190,
-    flexShrink: 0,
-    display: 'flex',
-    flexDirection: 'column',
-    background: 'var(--ink-2)',
-    borderRight: '1px solid var(--line-soft)',
-    minHeight: 0,
-    overflowY: 'auto',
-    padding: '8px 8px 14px',
-    gap: 6,
-  },
-  sideSection: {
-    fontSize: 11,
-    fontWeight: 700,
-    textTransform: 'uppercase',
-    letterSpacing: '0.06em',
-    color: 'var(--dim)',
-    padding: '8px 6px 4px',
-  },
-  sideBtn: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    width: '100%',
-    padding: '7px 9px',
-    borderRadius: 6,
-    border: 'none',
-    background: 'transparent',
-    color: 'var(--paper)',
-    cursor: 'pointer',
-    textAlign: 'left',
-    fontSize: 12.5,
-    fontFamily: 'var(--mono)',
-  },
-  sideBtnActive: {
-    background: 'rgba(99, 102, 241, 0.2)',
-    fontWeight: 600,
-  },
-  pill: {
-    fontSize: 11,
-    color: 'var(--dim)',
-    background: 'rgba(128, 128, 128, 0.14)',
-    padding: '1px 6px',
-    borderRadius: 999,
-    flexShrink: 0,
-  },
-  main: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 0,
-    overflow: 'auto',
-    padding: 16,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 14,
-  },
   card: {
     background: 'var(--ink-2)',
     border: '1px solid var(--line-soft)',
     borderRadius: 8,
-    padding: 14,
+    padding: 16,
     display: 'flex',
     flexDirection: 'column',
-    gap: 10,
+    gap: 12,
+  },
+  heading: {
+    margin: 0,
+    fontSize: 14,
+    fontWeight: 600,
   },
   tableWrap: {
     width: '100%',
@@ -344,20 +258,20 @@ const s: Record<string, React.CSSProperties> = {
   grid: {
     width: '100%',
     borderCollapse: 'collapse',
-    fontSize: 12.5,
+    fontSize: 13,
     fontFamily: 'var(--mono)',
   },
   th: {
     textAlign: 'left',
-    padding: '8px 10px',
-    background: 'rgba(128, 128, 128, 0.06)',
+    padding: '8px 12px',
+    background: 'var(--inset)',
     borderBottom: '1px solid var(--line)',
     color: 'var(--dim)',
     fontWeight: 600,
     whiteSpace: 'nowrap',
   },
   td: {
-    padding: '7px 10px',
+    padding: '8px 12px',
     borderBottom: '1px solid var(--line-soft)',
     color: 'var(--paper)',
     maxWidth: 320,
@@ -370,46 +284,29 @@ const s: Record<string, React.CSSProperties> = {
     color: 'var(--paper)',
     border: '1px solid var(--line)',
     borderRadius: 6,
-    padding: '5px 8px',
-    fontSize: 12.5,
-    outline: 'none',
+    padding: '4px 8px',
+    fontSize: 13,
   },
-  select: {
-    background: 'var(--ink)',
-    color: 'var(--paper)',
-    border: '1px solid var(--line)',
-    borderRadius: 6,
-    padding: '5px 8px',
-    fontSize: 12.5,
+  code: {
     fontFamily: 'var(--mono)',
+    fontSize: 13,
   },
-  emptyCenter: {
-    flex: 1,
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-    padding: 32,
-    textAlign: 'center',
-    color: 'var(--dim)',
+  source: {
+    margin: 0,
+    padding: 12,
+    borderRadius: 6,
+    background: 'var(--ink)',
+    border: '1px solid var(--line-soft)',
+    fontSize: 12,
+    fontFamily: 'var(--mono)',
+    overflowX: 'auto',
   },
   errorBox: {
-    padding: '9px 12px',
+    padding: '8px 12px',
     borderRadius: 6,
-    background: 'rgba(239, 68, 68, 0.12)',
-    border: '1px solid rgba(239, 68, 68, 0.45)',
-    color: 'var(--danger, #fca5a5)',
-    fontSize: 12.5,
-    fontFamily: 'var(--mono)',
-  },
-  okBox: {
-    padding: '6px 10px',
-    borderRadius: 6,
-    background: 'rgba(16, 185, 129, 0.12)',
-    border: '1px solid rgba(16, 185, 129, 0.4)',
-    color: 'var(--mint, #6ee7b7)',
-    fontSize: 12,
+    border: '1px solid var(--danger)',
+    color: 'var(--danger)',
+    fontSize: 13,
   },
 };
 
@@ -426,26 +323,19 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
   const sqliteDbs = useMemo(() => detectStudioSqliteDatabases(files), [files]);
   const xdbCollections = useMemo(() => parseXdbCollections(files), [files]);
   const formLogic = useMemo(() => readFormLogicServerInfo(files), [files]);
-  const manifest = useMemo(() => parseStudioManifest(files), [files]);
-  const hasContainerBackend = Boolean(
-    manifest?.backend && typeof manifest.backend === 'object'
-  );
+  const usesFormLogic = Boolean(formLogic.entry || formLogic.migrations.length > 0);
+  const hosted = isHostedEditor();
 
-  const collectionsAndServerCount = xdbCollections.length + (formLogic.entry || formLogic.migrations.length > 0 ? 1 : 0);
-  const defaultMode: 'sqlite' | 'collections' =
-    sqliteDbs.length > 0 || (hasContainerBackend && collectionsAndServerCount === 0)
-      ? 'sqlite'
-      : 'collections';
+  // Until a person chooses, the kind shown is one the project has.
+  const [askedMode, setMode] = useAskedDataMode(projectId);
+  const mode: DataMode =
+    askedMode ?? (sqliteDbs.length > 0 ? 'database' : xdbCollections.length === 0 && usesFormLogic ? 'formlogic' : 'lists');
+  const nothingYet = sqliteDbs.length === 0 && xdbCollections.length === 0 && !usesFormLogic;
 
-  const [mode, setMode] = useState<'sqlite' | 'collections'>(defaultMode);
-  useEffect(() => {
-    setMode(defaultMode);
-  }, [projectId, defaultMode]);
-
-  const [toolDialog, setToolDialog] = useState<'database' | 'backend' | null>(null);
-  const [selectedCollectionPath, setSelectedCollectionPath] = useState<string | '__formlogic__'>(() =>
-    xdbCollections[0]?.path ?? (formLogic.entry || formLogic.migrations.length > 0 ? '__formlogic__' : '')
-  );
+  const [toolDialog, setToolDialog] = useState<DatabaseTarget | 'backend' | null>(null);
+  const [addingDatabase, setAddingDatabase] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [selectedCollectionPath, setSelectedCollectionPath] = useState(() => xdbCollections[0]?.path ?? '');
   const [collectionTab, setCollectionTab] = useState<'rows' | 'fields'>('rows');
   const [rowSearch, setRowSearch] = useState('');
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -459,6 +349,7 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
   /** The form as it opened. A field left as it was is not written: its text is not what the record holds (a list, null, a field it has not got). */
   const [rowOpened, setRowOpened] = useState<Record<string, string>>({});
   const [addingRow, setAddingRow] = useState(false);
+  const addRecordRef = useRef<HTMLButtonElement>(null);
   const [newFieldName, setNewFieldName] = useState('');
   const [newFieldType, setNewFieldType] = useState<'string' | 'number' | 'boolean' | 'date'>('string');
   const [newFieldDefault, setNewFieldDefault] = useState('');
@@ -466,19 +357,15 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
 
   useEffect(() => {
     if (!feedback) return;
-    const t = setTimeout(() => setFeedback(null), 3200);
+    // What was not saved, and why, takes longer to read than that something was.
+    const t = setTimeout(() => setFeedback(null), feedback.kind === 'err' ? 12_000 : 3200);
     return () => clearTimeout(t);
   }, [feedback]);
 
   useEffect(() => {
-    if (selectedCollectionPath === '__formlogic__') {
-      if (formLogic.entry || formLogic.migrations.length > 0) return;
-    }
     if (xdbCollections.some((c) => c.path === selectedCollectionPath)) return;
-    if (xdbCollections[0]) setSelectedCollectionPath(xdbCollections[0].path);
-    else if (formLogic.entry || formLogic.migrations.length > 0) setSelectedCollectionPath('__formlogic__');
-    else setSelectedCollectionPath('');
-  }, [xdbCollections, formLogic.entry, formLogic.migrations.length, selectedCollectionPath]);
+    setSelectedCollectionPath(xdbCollections[0]?.path ?? '');
+  }, [xdbCollections, selectedCollectionPath]);
 
   const activeCollection = useMemo(
     () => xdbCollections.find((c) => c.path === selectedCollectionPath) ?? null,
@@ -498,7 +385,7 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
       databases: sqliteDbs,
       runtimeUrl: hostedContainerOptions().runtimeUrl,
       readOnly: agentWriting,
-      readOnlyReason: 'The AI is working: manual SQLite edits pause until the run stops, and AI changes appear live.',
+      readOnlyReason: 'The AI is working, so you cannot edit here until it stops. What it changes shows as it happens.',
       readTextFile: (path) => readStudioTextFile(useVFSStore.getState().files, path),
       persistBytes: (db, bytes, label) => {
         persistStudioSqliteBytes(db, bytes, label);
@@ -511,26 +398,29 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
     [projectId, sqliteDbs, agentWriting]
   );
 
+  const docs = PRODUCT_URLS?.docs;
   const modeSwitch = (
-    <div className="sn-sql-seg" role="group" aria-label="Data engine">
-      <button
-        type="button"
-        aria-pressed={mode === 'sqlite'}
-        onClick={() => setMode('sqlite')}
-        title="Inspect and edit embedded XDB SQLite 3 databases"
-      >
-        SQLite{sqliteDbs.length > 0 ? ` (${sqliteDbs.length})` : ''}
-      </button>
-      <button
-        type="button"
-        aria-pressed={mode === 'collections'}
-        onClick={() => setMode('collections')}
-        title="Manage local .xdb collections and FormLogic tables & API routes"
-      >
-        Collections &amp; FormLogic{collectionsAndServerCount > 0 ? ` (${collectionsAndServerCount})` : ''}
-      </button>
-    </div>
+    <DataModeSwitch
+      mode={mode}
+      counts={{ lists: xdbCollections.length, database: sqliteDbs.length, formlogic: formLogic.migrations.length }}
+      formLogic={usesFormLogic || hosted || askedMode === 'formlogic'}
+      onChange={setMode}
+    />
   );
+
+  /** The first database: made with its engine, and opened on a table that is already filled in. */
+  const addDatabase = async () => {
+    setAddingDatabase(true);
+    setStartError(null);
+    try {
+      await createStudioSqliteDatabase('app', { runtimeUrl: hostedContainerOptions().runtimeUrl });
+      setMode('database');
+    } catch (err) {
+      setStartError(err instanceof Error ? err.message : 'The database could not be added.');
+    } finally {
+      setAddingDatabase(false);
+    }
+  };
 
   const saveCollection = (
     col: ParsedXdbCollection,
@@ -617,8 +507,9 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
         if (declared === null || names.includes(f.name) || edited(f.name)) values[f.name] = coerceXdbValue(rowDraft[f.name] ?? '', f.type);
       }
       nextRecords.push(writeRecordFields(null, id, values, preferWrapped));
-      saveCollection(activeCollection, nextRecords, `Added row to ${activeCollection.collection}`);
+      saveCollection(activeCollection, nextRecords, `Added a record to ${activeCollection.collection}`);
       setAddingRow(false);
+      addRecordRef.current?.focus();
     } else if (editingIndex !== null && nextRecords[editingIndex]) {
       if (editingFrom?.path !== activeCollection.path || files.get(activeCollection.path)?.version !== editingFrom.version) {
         setFeedback({ kind: 'err', text: `${activeCollection.path} changed while the row was open (an undo, the AI or another tab), so nothing was saved over it. Open the row again to edit it as it is now.` });
@@ -641,15 +532,16 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
         }
       }
       nextRecords[editingIndex] = writeRecordFields(original, edited('id') ? id : original.id, values, preferWrapped);
-      saveCollection(activeCollection, nextRecords, `Updated row in ${activeCollection.collection}`);
+      saveCollection(activeCollection, nextRecords, `Changed a record in ${activeCollection.collection}`);
       setEditingIndex(null);
+      addRecordRef.current?.focus();
     }
   };
 
   const handleDeleteCollectionRow = (index: number) => {
     if (!activeCollection) return;
     const nextRecords = activeCollection.records.filter((_, i) => i !== index);
-    saveCollection(activeCollection, nextRecords, `Deleted row from ${activeCollection.collection}`);
+    saveCollection(activeCollection, nextRecords, `Deleted a record from ${activeCollection.collection}`);
   };
 
   const handleAddCollectionField = (e: React.FormEvent) => {
@@ -707,216 +599,192 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
       .filter(({ rec }) => !q || JSON.stringify(rec).toLowerCase().includes(q));
   }, [activeCollection, rowSearch]);
 
-  if (mode === 'sqlite') {
+  const designer = toolDialog && (
+    <Suspense fallback={null}>
+      <StudioProjectTools
+        tool={toolDialog === 'backend' ? 'backend' : 'database'}
+        target={toolDialog === 'backend' ? undefined : toolDialog}
+        onClose={() => setToolDialog(null)}
+        onCreated={(createdPath) => {
+          const list = /\.xdb$/i.test(createdPath);
+          if (list) setSelectedCollectionPath(createdPath);
+          setMode(list ? 'lists' : 'formlogic');
+        }}
+      />
+    </Suspense>
+  );
+
+  if (nothingYet) {
     return (
-      <div style={s.root} data-studio-data-workspace="sqlite">
-        <SqliteDatabaseAdmin host={sqliteHost} modeSwitch={modeSwitch} />
+      <>
+        <DataStart
+          onList={() => setToolDialog('local')}
+          onDatabase={() => void addDatabase()}
+          onFormLogic={() => setToolDialog('formlogic')}
+          inFormLogic={hosted}
+          busy={addingDatabase}
+          disabled={agentWriting}
+          note={agentWriting ? 'The AI is working. You can add data here when it stops.' : undefined}
+          error={startError}
+          docs={docs}
+        />
+        {designer}
+      </>
+    );
+  }
+
+  if (mode === 'database') {
+    return <SqliteDatabaseAdmin host={sqliteHost} modeSwitch={modeSwitch} guide={<DataGuideLink mode="database" docs={docs} />} />;
+  }
+
+  if (mode === 'formlogic') {
+    return (
+      <div className="sn-data">
+        <div className="sn-data-bar">
+          {modeSwitch}
+          <div className="sn-data-bar-end">
+            <DataGuideLink mode="formlogic" docs={docs} />
+            {usesFormLogic && (
+              <>
+                <button type="button" className="sn-sql-btn sn-sql-btn-sm" disabled={agentWriting} onClick={() => setToolDialog('backend')}>
+                  Edit the API
+                </button>
+                <button type="button" className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-sm" disabled={agentWriting} onClick={() => setToolDialog('formlogic')}>
+                  Add a table
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        {!usesFormLogic ? (
+          <div className="sn-data-none">
+            <h2>No FormLogic tables yet</h2>
+            <p>Kept on the FormLogic site and shared by the people who use the app there.</p>
+            <button type="button" className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-lg" disabled={agentWriting} onClick={() => setToolDialog('formlogic')}>
+              Add a FormLogic table
+            </button>
+          </div>
+        ) : (
+          <div className="sn-data-pane">
+            <p className="sn-data-note" style={{ margin: 0, maxWidth: '38rem', lineHeight: 1.5 }}>
+              FormLogic makes these tables when the project is installed there. The app reads and writes them through the routes below
+              {formLogic.entry && onOpenFile ? (
+                <>, in <button type="button" className="sn-data-link" style={s.code} onClick={() => onOpenFile(formLogic.entry!)}>{formLogic.entry}</button></>
+              ) : null}.
+            </p>
+
+            {formLogic.routes.length > 0 && (
+              <section style={{ display: 'grid', gap: 8 }} aria-label="API routes">
+                <h3 style={s.heading}>API routes</h3>
+                <div style={s.tableWrap}>
+                  <table style={s.grid}>
+                    <thead>
+                      <tr>
+                        <th style={s.th}>Method</th>
+                        <th style={s.th}>Path</th>
+                        <th style={s.th}>Handler</th>
+                        <th style={s.th}>Can write</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {formLogic.routes.map((r, i) => (
+                        <tr key={`${r.method}:${r.path}:${i}`}>
+                          <td style={{ ...s.td, fontWeight: 600 }}>{r.method}</td>
+                          <td style={s.td}>{r.path}</td>
+                          <td style={s.td}>{r.handler}</td>
+                          <td style={s.td}>{r.transaction === 'write' ? 'Yes' : 'No'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
+            <section style={{ display: 'grid', gap: 8 }} aria-label="Tables">
+              <h3 style={s.heading}>Tables</h3>
+              {formLogic.migrations.length === 0 ? (
+                <p className="sn-data-note" style={{ margin: 0 }}>No tables yet.</p>
+              ) : (
+                formLogic.migrations.map((m) => (
+                  <div key={m.path} style={{ display: 'grid', gap: 8, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <code style={s.code}>{m.path}</code>
+                      {onOpenFile && (
+                        <button type="button" className="sn-sql-btn sn-sql-btn-sm" aria-label={`Open ${m.path}`} onClick={() => onOpenFile(m.path)}>
+                          Open file
+                        </button>
+                      )}
+                    </div>
+                    <pre style={s.source}>{m.sql || '-- This file is empty.'}</pre>
+                  </div>
+                ))
+              )}
+            </section>
+          </div>
+        )}
+        {designer}
       </div>
     );
   }
 
   return (
-    <div style={s.root} data-studio-data-workspace="collections">
-      <div style={s.topbar}>
+    <div className="sn-data">
+      <div className="sn-data-bar">
         {modeSwitch}
-        <span style={s.title}>Collections &amp; FormLogic Data</span>
         {feedback && (
-          <span style={feedback.kind === 'ok' ? s.okBox : s.errorBox} role="status">
+          <span className="sn-data-said" role={feedback.kind === 'err' ? 'alert' : 'status'}>
             {feedback.text}
           </span>
         )}
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-sm"
-            disabled={agentWriting}
-            onClick={() => setToolDialog('database')}
-          >
-            + New collection / table
-          </button>
-          <button
-            type="button"
-            className="sn-sql-btn sn-sql-btn-sm"
-            disabled={agentWriting}
-            onClick={() => setToolDialog('backend')}
-          >
-            FormLogic API routes{formLogic.routes.length > 0 ? ` (${formLogic.routes.length})` : ''}
-          </button>
+        <div className="sn-data-bar-end">
+          <DataGuideLink mode="lists" docs={docs} />
         </div>
       </div>
 
-      {xdbCollections.length === 0 && !formLogic.entry && formLogic.migrations.length === 0 ? (
-        <div style={s.emptyCenter}>
-          <div style={{ fontFamily: 'var(--display)', fontSize: 18, fontWeight: 700, color: 'var(--paper)' }}>
-            No collections or FormLogic tables yet
-          </div>
-          <p style={{ maxWidth: 460, margin: 0, lineHeight: 1.6 }}>
-            Create a local offline <code style={{ fontFamily: 'var(--mono)' }}>.xdb</code> collection (accessible via <code style={{ fontFamily: 'var(--mono)' }}>db.*</code> or <code style={{ fontFamily: 'var(--mono)' }}>softn:db</code>) or a FormLogic private SQLite table with server API routes — works in both Web Containers and <code style={{ fontFamily: 'var(--mono)' }}>.ui</code> apps.
-          </p>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-            <button
-              type="button"
-              className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-lg"
-              disabled={agentWriting}
-              onClick={() => setToolDialog('database')}
-            >
-              + Design collection or FormLogic table
-            </button>
-            <button
-              type="button"
-              className="sn-sql-btn sn-sql-btn-lg"
-              onClick={() => setMode('sqlite')}
-            >
-              Switch to embedded SQLite
-            </button>
-          </div>
+      {xdbCollections.length === 0 ? (
+        <div className="sn-data-none">
+          <h2>No lists yet</h2>
+          <p>A list is saved on each person’s device. Best for most apps.</p>
+          <button type="button" className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-lg" disabled={agentWriting} onClick={() => setToolDialog('local')}>
+            Add a list
+          </button>
         </div>
       ) : (
-        <div style={s.body}>
-          <aside style={s.sidebar} aria-label="Collections and tables">
-            <div style={s.sideSection}>Local Collections (.xdb)</div>
-            {xdbCollections.length === 0 ? (
-              <div style={{ padding: '4px 8px 8px', fontSize: 12, color: 'var(--dim)' }}>None yet</div>
-            ) : (
-              xdbCollections.map((col) => {
-                const active = selectedCollectionPath === col.path;
-                return (
-                  <button
-                    key={col.path}
-                    type="button"
-                    style={{ ...s.sideBtn, ...(active ? s.sideBtnActive : {}) }}
-                    onClick={() => {
-                      setSelectedCollectionPath(col.path);
-                      setEditingIndex(null);
-                      setAddingRow(false);
-                    }}
-                  >
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      ⊞ {col.collection}
-                    </span>
-                    <span style={s.pill}>{col.records.length}</span>
-                  </button>
-                );
-              })
-            )}
-
-            {(formLogic.entry || formLogic.migrations.length > 0) && (
-              <>
-                <div style={s.sideSection}>FormLogic Backend</div>
+        <div className="sn-data-body">
+          <aside className="sn-data-side" aria-label="Lists">
+            <div className="sn-data-side-head">
+              <button type="button" className="sn-sql-btn sn-sql-btn-sm" disabled={agentWriting} onClick={() => setToolDialog('local')}>
+                New list
+              </button>
+            </div>
+            <div className="sn-data-tables">
+              {xdbCollections.map((col) => (
                 <button
+                  key={col.path}
                   type="button"
-                  style={{ ...s.sideBtn, ...(selectedCollectionPath === '__formlogic__' ? s.sideBtnActive : {}) }}
-                  onClick={() => setSelectedCollectionPath('__formlogic__')}
+                  className="sn-data-table"
+                  aria-current={selectedCollectionPath === col.path ? 'true' : undefined}
+                  title={`${col.collection}, ${col.records.length} ${col.records.length === 1 ? 'record' : 'records'}`}
+                  onClick={() => {
+                    setSelectedCollectionPath(col.path);
+                    setEditingIndex(null);
+                    setAddingRow(false);
+                  }}
                 >
-                  <span>⚡ Tables &amp; API</span>
-                  <span style={s.pill}>{formLogic.migrations.length}</span>
+                  <span>{col.collection}</span>
+                  <span>{col.records.length}</span>
                 </button>
-              </>
-            )}
+              ))}
+            </div>
           </aside>
 
-          <div style={s.main}>
-            {selectedCollectionPath === '__formlogic__' ? (
+          <div className="sn-data-pane">
+            {activeCollection ? (
               <>
-                <div style={s.card}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <h3 style={{ margin: 0, fontFamily: 'var(--display)', fontSize: 15 }}>
-                      FormLogic Private SQLite Backend
-                    </h3>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button
-                        type="button"
-                        className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-sm"
-                        disabled={agentWriting}
-                        onClick={() => setToolDialog('database')}
-                      >
-                        + Add table
-                      </button>
-                      <button
-                        type="button"
-                        className="sn-sql-btn sn-sql-btn-sm"
-                        disabled={agentWriting}
-                        onClick={() => setToolDialog('backend')}
-                      >
-                        Edit routes &amp; handlers
-                      </button>
-                      {formLogic.entry && onOpenFile && (
-                        <button
-                          type="button"
-                          className="sn-sql-btn sn-sql-btn-sm"
-                          onClick={() => onOpenFile(formLogic.entry!)}
-                        >
-                          Open {formLogic.entry}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <p style={{ margin: 0, fontSize: 12.5, color: 'var(--dim)', lineHeight: 1.5 }}>
-                    FormLogic runs <code style={{ fontFamily: 'var(--mono)' }}>{formLogic.entry || 'server/main.logic'}</code> against a private per-workspace SQLite database and applies numbered migrations in order. Both Web Containers (<code style={{ fontFamily: 'var(--mono)' }}>import &#123; api &#125; from &apos;softn:api&apos;</code>) and <code style={{ fontFamily: 'var(--mono)' }}>.ui</code> apps (<code style={{ fontFamily: 'var(--mono)' }}>softn.net.fetch</code>) can call these routes.
-                  </p>
-                </div>
-
-                {formLogic.routes.length > 0 && (
-                  <div style={s.card}>
-                    <h4 style={{ margin: 0, fontFamily: 'var(--display)', fontSize: 13.5 }}>
-                      API Routes ({formLogic.routes.length})
-                    </h4>
-                    <div style={s.tableWrap}>
-                      <table style={s.grid}>
-                        <thead>
-                          <tr>
-                            <th style={s.th}>Method</th>
-                            <th style={s.th}>Path</th>
-                            <th style={s.th}>Handler</th>
-                            <th style={s.th}>Transaction</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {formLogic.routes.map((r, i) => (
-                            <tr key={`${r.method}:${r.path}:${i}`}>
-                              <td style={{ ...s.td, fontWeight: 700 }}>{r.method}</td>
-                              <td style={s.td}>{r.path}</td>
-                              <td style={s.td}>{r.handler}</td>
-                              <td style={s.td}>{r.transaction || 'read'}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
-
-                <div style={s.card}>
-                  <h4 style={{ margin: 0, fontFamily: 'var(--display)', fontSize: 13.5 }}>
-                    SQL Migrations ({formLogic.migrations.length})
-                  </h4>
-                  {formLogic.migrations.length === 0 ? (
-                    <div style={{ fontSize: 12.5, color: 'var(--dim)' }}>No migration files yet.</div>
-                  ) : (
-                    formLogic.migrations.map((m) => (
-                      <div key={m.path} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                          <code style={{ fontFamily: 'var(--mono)', fontSize: 12.5, fontWeight: 600 }}>{m.path}</code>
-                          {onOpenFile && (
-                            <button type="button" className="sn-sql-btn sn-sql-btn-sm" onClick={() => onOpenFile(m.path)}>
-                              Open SQL
-                            </button>
-                          )}
-                        </div>
-                        <pre style={{ margin: 0, padding: 10, borderRadius: 6, background: 'var(--ink)', border: '1px solid var(--line-soft)', fontSize: 12, fontFamily: 'var(--mono)', overflowX: 'auto' }}>
-                          {m.sql || '-- empty migration'}
-                        </pre>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </>
-            ) : activeCollection ? (
-              <>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <strong style={{ fontFamily: 'var(--mono)', fontSize: 14 }}>{activeCollection.collection}</strong>
-                  <span style={{ fontSize: 12, color: 'var(--dim)', fontFamily: 'var(--mono)' }}>{activeCollection.path}</span>
-                  <div className="sn-sql-seg" role="group" aria-label="Collection view">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                  <h2 style={{ margin: 0, fontFamily: 'var(--mono)', fontSize: 16, fontWeight: 600 }}>{activeCollection.collection}</h2>
+                  <div className="sn-sql-seg" role="group" aria-label="View of the list">
                     <button type="button" aria-pressed={collectionTab === 'rows'} onClick={() => setCollectionTab('rows')}>
                       Records ({activeCollection.records.length})
                     </button>
@@ -924,50 +792,47 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
                       Fields ({activeCollection.schemaFields.length})
                     </button>
                   </div>
-                  <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-                    {onOpenFile && (
-                      <button type="button" className="sn-sql-btn sn-sql-btn-sm" onClick={() => onOpenFile(activeCollection.path)}>
-                        Edit raw JSON
-                      </button>
-                    )}
-                  </div>
+                  {onOpenFile && (
+                    <button type="button" className="sn-sql-btn sn-sql-btn-sm" style={{ marginLeft: 'auto' }} aria-label={`Open ${activeCollection.path}`} onClick={() => onOpenFile(activeCollection.path)}>
+                      Open file
+                    </button>
+                  )}
                 </div>
 
                 {activeCollection.parseError ? (
-                  <div style={s.errorBox}>
-                    Could not parse {activeCollection.path}: {activeCollection.parseError}
+                  <div style={s.errorBox} role="alert">
+                    {activeCollection.path} could not be read: {activeCollection.parseError}
                   </div>
                 ) : collectionTab === 'rows' ? (
                   <>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                      <input
-                        type="search"
-                        aria-label="Filter collection records"
-                        placeholder={`Search ${activeCollection.collection}…`}
-                        value={rowSearch}
-                        onChange={(e) => setRowSearch(e.target.value)}
-                        style={{ ...s.input, minWidth: 200, maxWidth: 340, flex: '1 1 200px' }}
-                      />
+                      {(rowSearch || activeCollection.records.length > 8) && (
+                        <input
+                          type="search"
+                          aria-label={`Search ${activeCollection.collection}`}
+                          placeholder={`Search ${activeCollection.collection}`}
+                          value={rowSearch}
+                          onChange={(e) => setRowSearch(e.target.value)}
+                          style={{ ...s.input, minWidth: 0, maxWidth: 340, flex: '1 1 140px' }}
+                        />
+                      )}
                       <button
+                        ref={addRecordRef}
                         type="button"
                         className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-sm"
-                        style={{ marginLeft: 'auto' }}
                         disabled={agentWriting}
                         onClick={openNewRowForm}
                       >
-                        + Add record
+                        Add record
                       </button>
                     </div>
 
                     {(addingRow || editingIndex !== null) && (
                       <form onSubmit={handleCommitRow} style={s.card}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <h4 style={{ margin: 0, fontFamily: 'var(--display)', fontSize: 13.5 }}>
+                          <h3 style={s.heading}>
                             {addingRow ? `New record in ${activeCollection.collection}` : `Edit record #${(editingIndex ?? 0) + 1}`}
-                          </h4>
-                          <button type="button" className="sn-sql-btn sn-sql-btn-sm" onClick={() => { setAddingRow(false); setEditingIndex(null); }}>
-                            Cancel
-                          </button>
+                          </h3>
                         </div>
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10 }}>
                           <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -983,16 +848,16 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
                           {activeCollection.schemaFields.map((f) => (
                             <label key={f.name} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                               <span style={{ fontSize: 12, fontFamily: 'var(--mono)', fontWeight: 600 }}>
-                                {f.name} <span style={{ color: 'var(--dim)', fontWeight: 400 }}>{f.type}</span>
+                                {f.name} <span style={{ color: 'var(--dim)', fontWeight: 400 }}>{typeName(f.type)}</span>
                               </span>
                               {f.type === 'boolean' ? (
                                 <select
                                   value={rowDraft[f.name] === 'true' ? 'true' : 'false'}
                                   onChange={(e) => setRowDraft((p) => ({ ...p, [f.name]: e.target.value }))}
-                                  style={s.select}
+                                  style={s.input}
                                 >
-                                  <option value="false">false</option>
-                                  <option value="true">true</option>
+                                  <option value="false">No</option>
+                                  <option value="true">Yes</option>
                                 </select>
                               ) : (
                                 <input
@@ -1031,7 +896,7 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
                           {filteredRecords.length === 0 ? (
                             <tr>
                               <td colSpan={activeCollection.schemaFields.length + 2} style={{ ...s.td, textAlign: 'center', color: 'var(--dim)', padding: 24 }}>
-                                {rowSearch ? 'No matching records.' : 'No seed records yet.'}
+                                {rowSearch ? 'No record has that in it.' : 'No records yet. The app starts with any you add here.'}
                               </td>
                             </tr>
                           ) : (
@@ -1040,8 +905,7 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
                                 <td style={{ ...s.td, whiteSpace: 'nowrap' }}>
                                   <button
                                     type="button"
-                                    className="sn-sql-btn sn-sql-btn-sm"
-                                    style={{ marginRight: 4, padding: '2px 7px', fontSize: 11, minHeight: 22 }}
+                                    className="sn-sql-btn sn-sql-btn-row"
                                     disabled={agentWriting}
                                     onClick={() => openEditRowForm(idx)}
                                   >
@@ -1049,18 +913,17 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
                                   </button>
                                   <button
                                     type="button"
-                                    className="sn-sql-btn sn-sql-btn-sm sn-sql-btn-danger"
-                                    style={{ padding: '2px 7px', fontSize: 11, minHeight: 22 }}
+                                    className="sn-sql-btn sn-sql-btn-row sn-sql-btn-danger"
                                     disabled={agentWriting}
                                     onClick={() => handleDeleteCollectionRow(idx)}
                                   >
-                                    Del
+                                    Delete
                                   </button>
                                 </td>
                                 <td style={s.td}>{String(rec.id ?? '')}</td>
                                 {activeCollection.schemaFields.map((f) => {
                                   const v = readRecordField(rec, f.name);
-                                  const text = v === null || v === undefined ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+                                  const text = v === null || v === undefined ? '—' : typeof v === 'object' ? JSON.stringify(v) : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v);
                                   return <td key={f.name} style={s.td} title={text}>{text}</td>;
                                 })}
                               </tr>
@@ -1093,13 +956,12 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
                             activeCollection.schemaFields.map((f) => (
                               <tr key={f.name}>
                                 <td style={{ ...s.td, fontWeight: 600 }}>{f.name}</td>
-                                <td style={s.td}>{f.type}</td>
-                                <td style={s.td}>{f.required ? 'YES' : 'NO'}</td>
+                                <td style={s.td}>{typeName(f.type)}</td>
+                                <td style={s.td}>{f.required ? 'Yes' : 'No'}</td>
                                 <td style={s.td}>
                                   <button
                                     type="button"
-                                    className="sn-sql-btn sn-sql-btn-sm sn-sql-btn-danger"
-                                    style={{ padding: '2px 7px', fontSize: 11, minHeight: 22 }}
+                                    className="sn-sql-btn sn-sql-btn-row sn-sql-btn-danger"
                                     disabled={agentWriting}
                                     onClick={() => handleDropCollectionField(f.name)}
                                   >
@@ -1114,7 +976,7 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
                     </div>
 
                     <form onSubmit={handleAddCollectionField} style={s.card}>
-                      <h4 style={{ margin: 0, fontFamily: 'var(--display)', fontSize: 13.5 }}>Add field</h4>
+                      <h3 style={s.heading}>Add a field</h3>
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                         <input
                           type="text"
@@ -1129,23 +991,22 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
                           aria-label="New field type"
                           value={newFieldType}
                           onChange={(e) => setNewFieldType(e.target.value as 'string' | 'number' | 'boolean' | 'date')}
-                          style={s.select}
+                          style={s.input}
                         >
-                          <option value="string">string</option>
-                          <option value="number">number</option>
-                          <option value="boolean">boolean</option>
-                          <option value="date">date</option>
+                          {(['string', 'number', 'boolean', 'date'] as const).map((type) => (
+                            <option key={type} value={type}>{typeName(type)}</option>
+                          ))}
                         </select>
                         <input
                           type="text"
-                          aria-label="Default value for existing records"
-                          placeholder="Default for existing rows (optional)"
+                          aria-label="Value for the records already here"
+                          placeholder="Value for records already here"
                           value={newFieldDefault}
                           onChange={(e) => setNewFieldDefault(e.target.value)}
-                          style={{ ...s.input, width: 220 }}
+                          style={{ ...s.input, width: 250 }}
                         />
                         <button type="submit" className="sn-sql-btn sn-sql-btn-primary sn-sql-btn-sm" disabled={agentWriting}>
-                          + Add field
+                          Add field
                         </button>
                       </div>
                     </form>
@@ -1157,21 +1018,7 @@ export const StudioDataWorkspace: React.FC<StudioDataWorkspaceProps> = ({ onOpen
         </div>
       )}
 
-      {toolDialog && (
-        <Suspense fallback={null}>
-          <StudioProjectTools
-            tool={toolDialog}
-            onClose={() => setToolDialog(null)}
-            onCreated={(createdPath) => {
-              if (/\.xdb$/i.test(createdPath)) {
-                setSelectedCollectionPath(createdPath);
-              } else {
-                setSelectedCollectionPath('__formlogic__');
-              }
-            }}
-          />
-        </Suspense>
-      )}
+      {designer}
     </div>
   );
 };

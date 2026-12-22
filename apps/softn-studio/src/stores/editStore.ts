@@ -1,45 +1,58 @@
 import { create } from 'zustand';
 
 /**
- * A file being edited by hand: what the person has typed, and what the file
- * was when they began. The file's version and text at that moment are what a
+ * What a person has typed into a file and not saved, and what the file was
+ * when they began. The file's version and text at that moment are what a
  * save is checked against (lib/handEdit.ts): the agent, or this project open
- * in another tab, may write the file while the draft is open, and a save must
- * never put the draft over a write it was not made from.
- *
- * Kept in a store, not in the editor, so that it outlasts the editor: a run
- * starting, a panel opening or the canvas redrawing does not lose what was
- * typed, and anything that would take the person away from it can ask first.
+ * in another tab, may write the file in between, and a save must never put
+ * the draft over a write it was not made from.
  */
 export interface HandDraft {
   path: string;
   text: string;
-  /** The file's version when editing began (or when the file was last reloaded into the draft). */
+  /** The file's version when the typing began. */
   baseVersion: number;
   /** Its text then. */
   baseText: string;
 }
 
+/**
+ * The drafts, one for each file that has been typed in and not saved.
+ *
+ * Every text file is open to be typed in, so a draft begins with the first
+ * letter and ends when it is saved, let go of, or typed back to what the file
+ * was: there is no draft with nothing in it. They are kept in a store, not in
+ * the editor, so that they outlast it. Another file, the preview or a run
+ * takes nothing away, and what would lose them can ask first.
+ */
 interface EditState {
-  draft: HandDraft | null;
-  open(draft: HandDraft): void;
-  change(text: string): void;
-  close(): void;
+  drafts: ReadonlyMap<string, HandDraft>;
+  /** `typed` is what the box of `path` holds now; `file` is the file that was in it, for a draft that begins here. */
+  change(path: string, typed: string, file: { version: number; text: string }): void;
+  close(path: string): void;
+  closeAll(): void;
+}
+
+function without(drafts: ReadonlyMap<string, HandDraft>, path: string): ReadonlyMap<string, HandDraft> {
+  const rest = new Map(drafts);
+  rest.delete(path);
+  return rest;
 }
 
 export const useEditStore = create<EditState>((set) => ({
-  draft: null,
-  open: (draft) => set({ draft }),
-  change: (typed) =>
+  drafts: new Map(),
+  change: (path, typed, file) =>
     set((s) => {
-      if (!s.draft) return s;
+      const draft = s.drafts.get(path) ?? { path, text: file.text, baseVersion: file.version, baseText: file.text };
       // A text box hands its text back with \n alone, whatever the file had: a save of one word
       // in a file written with \r\n wrote every line of it again with the other ending. The
       // draft is kept in the file's own, as the agent's edit_file keeps it (executeTool.ts).
-      const text = inEndingsOf(s.draft.baseText, typed);
-      return s.draft.text !== text ? { draft: { ...s.draft, text } } : s;
+      const text = inEndingsOf(draft.baseText, typed);
+      if (text === draft.baseText) return s.drafts.has(path) ? { drafts: without(s.drafts, path) } : s;
+      return draft.text === text ? s : { drafts: new Map(s.drafts).set(path, { ...draft, text }) };
     }),
-  close: () => set((s) => (s.draft ? { draft: null } : s)),
+  close: (path) => set((s) => (s.drafts.has(path) ? { drafts: without(s.drafts, path) } : s)),
+  closeAll: () => set((s) => (s.drafts.size > 0 ? { drafts: new Map() } : s)),
 }));
 
 let endingsOf: { base: string; shown: string; crlf: boolean } | null = null;
@@ -50,7 +63,7 @@ let endingsOf: { base: string; shown: string; crlf: boolean } | null = null;
  * mixed is written with the one most of its lines have, so only its odd lines change: taken as
  * \r\n for any \r\n in it, a file of \n lines with one \r\n line pasted in was written again
  * whole, and a word typed and taken back again was a change to save. Worked out once for the
- * draft's file, not on every key.
+ * file being typed in, not on every key.
  */
 function inEndingsOf(base: string, typed: string): string {
   if (endingsOf?.base !== base) {
@@ -75,15 +88,19 @@ export function asTyped(text: string): string {
   return text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text;
 }
 
-/** Whether there is a draft with something in it that is not in the file. */
+/** Whether something was typed into a file and is not in it. */
 export function hasUnsavedDraft(): boolean {
-  const draft = useEditStore.getState().draft;
-  return draft !== null && draft.text !== draft.baseText;
+  return useEditStore.getState().drafts.size > 0;
 }
 
-// Closing the tab or reloading the page would lose a draft that is not saved: the browser
-// asks. Asked from here and not from the editor, which is not on the page whenever the canvas
-// is not (a phone shows one panel at a time), while the draft still is.
+/** The files with a draft, in the order they were begun. */
+export function unsavedFiles(): string[] {
+  return [...useEditStore.getState().drafts.keys()];
+}
+
+// Closing the tab or reloading the page would lose the drafts: the browser asks. Asked from
+// here and not from the editor, which is not on the page whenever the canvas is not (a phone
+// shows one panel at a time), while the drafts still are.
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeunload', (event) => {
     if (!hasUnsavedDraft()) return;

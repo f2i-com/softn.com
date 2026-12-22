@@ -15,6 +15,7 @@ import { useVFSStore } from '../../stores/vfsStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { projectLogicLanguage, projectPythonPackages, revisionNotes } from '../studioProject';
 import { hasGameFiles, projectContainerMode } from '../sourceKinds';
+import { isUnnamed } from '../newProject';
 import { describeTree } from './executeTool';
 import { buildGuide, buildV2ContainerGuide, projectHasBackend, projectHasContainerBackend } from './guide';
 import { componentIndexText, docIndexText } from './knowledge';
@@ -64,7 +65,7 @@ const CONTAINER_WORKFLOW = `You are SoftN Agent. You build and change SoftN Web 
 - The person can edit files by hand between your steps. When a write is refused because the file changed since you read it, read it again and make your change to the file as it is now: what they changed is theirs, so do not put the old text back.`;
 
 const GAME_WORKFLOW = `## SoftN Game Studio in a v2 Web Container
-- If the person asks you to run or open the game in the universal player, finish with preparePlayer true after checking it. The workspace prepares the local bundle and offers a play link in chat. Only the person can open the tab. Never claim you opened it.
+- If the person asks you to run or open the game in Runtime, finish with preparePlayer true after checking it. The workspace prepares the local bundle and offers a play link in chat. Only the person can open the tab. Never claim you opened it.
 For a new 3D game in an untouched Web Container starter, read_file manifest.json, index.html, main.js if present and any starter backend files, then use create_game. It provides the ZIPP launcher, SDK, playable scene and hooks. Keep an existing Game Studio project and start with inspect_game. Make the scene and rules match the brief, including a goal, feedback and restart.
 
 - inspect_game returns object ids, roles and transforms. Follow nextOffset for more. Use edit_game for atomic scene edits. Example input {"nodes":[{"id":"player","position":[0,0,2]},{"id":"gem","kind":"sphere","position":[2,0.7,0],"scale":[0.5,0.5,0.5],"role":"pickup","color":"#7befff"}],"remove":["coin1"],"speed":4}. Use ids from inspection. Give new objects a kind. One player moves with WASD or arrows, Space jumps, R restarts. Solids block movement and collecting every pickup triggers win. Keep pickups within the radius. Use Y up, world coordinates and degrees in scene data.
@@ -140,9 +141,12 @@ export function buildProjectContext(kind: 'build' | 'edit' = 'edit', previewRepo
   const ws = useWorkspaceStore.getState();
   const files = useVFSStore.getState().files;
 
+  // The name it goes by now: the brief's is the one it began with.
+  const known = ws.projectName || ws.brief?.appName || '';
+  const name = !known || isUnnamed(known) ? 'none yet: choose a short one, and put it on the page and in manifest.json' : known;
   const brief = ws.brief
     ? `## The brief
-- App name: ${ws.brief.appName}
+- App name: ${name}
 - Description: ${ws.brief.description}
 - Target: ${ws.brief.target}
 - Style: ${ws.brief.style}

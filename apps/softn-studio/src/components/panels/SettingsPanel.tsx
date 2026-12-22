@@ -361,17 +361,17 @@ export const SettingsPanel: React.FC = () => {
                   second copy of it here drifted from the first. */}
               {providers.length === 0 ? (
                 <div className="st-ai-cta">
-                  <h4 className="st-ai-cta-title">No provider yet</h4>
-                  <p>Connect a model on this computer, or your own OpenAI or Anthropic key, to start generating.</p>
+                  <h4 className="st-ai-cta-title">No AI connected</h4>
+                  <p>Use one on this computer, or your own OpenAI or Anthropic key.</p>
                   <button type="button" className="st-btn st-btn-primary st-btn-sm" onClick={() => openProviderSetup(null)}>
                     <Icon name="plus" size={14} />
-                    Connect a provider
+                    Connect an AI
                   </button>
                 </div>
               ) : (
                 <button type="button" className="st-btn st-btn-sm st-settings-add" onClick={() => openProviderSetup(null)}>
                   <Icon name="plus" size={14} />
-                  Add a provider
+                  Connect another AI
                 </button>
               )}
             </section>
@@ -379,60 +379,9 @@ export const SettingsPanel: React.FC = () => {
             {active && <GenerationModel provider={active} />}
             </>}
 
-            <section className="st-settings-section" aria-labelledby="studio-agent-heading">
-              <h3 id="studio-agent-heading" className="st-settings-heading">Agent runs</h3>
-              <p className="st-settings-note">
-                The AI builds by calling tools in a loop — reading, editing, checking — until your request is done. These bound one run and each of its replies.
-              </p>
+            <section className="st-settings-section" aria-labelledby="studio-working-heading">
+              <h3 id="studio-working-heading" className="st-settings-heading">While the AI works</h3>
               <div className="st-limits">
-                <div className="st-limit-row">
-                  <div className="st-limit-text">
-                    <label htmlFor="studio-agent-steps" className="st-limit-label">Max steps</label>
-                    <span className="st-limit-hint">Tool calls before a run stops and asks to continue</span>
-                  </div>
-                  <IntegerLimitInput
-                    id="studio-agent-steps"
-                    className="st-input st-input-mono st-limit-input"
-                    min={MAX_STEPS_BOUNDS.min}
-                    max={MAX_STEPS_BOUNDS.max}
-                    value={agentSettings.maxSteps}
-                    onCommit={(maxSteps) => updateAgentSettings({ maxSteps })}
-                  />
-                </div>
-                <div className="st-limit-row">
-                  <div className="st-limit-text">
-                    <label htmlFor="studio-agent-budget" className="st-limit-label">Tokens per run</label>
-                    <span className="st-limit-hint">
-                      A run stops and asks to continue past this. Counted in effective tokens: prompt tokens the provider serves from its cache count at a tenth on Anthropic and half on OpenAI-compatible providers, and tokens written to Anthropic&apos;s cache at 1.25×
-                    </span>
-                  </div>
-                  <IntegerLimitInput
-                    id="studio-agent-budget"
-                    className="st-input st-input-mono st-limit-input"
-                    min={RUN_TOKEN_BUDGET_BOUNDS.min}
-                    max={RUN_TOKEN_BUDGET_BOUNDS.max}
-                    step={50000}
-                    value={agentSettings.runTokenBudget}
-                    onCommit={(runTokenBudget) => updateAgentSettings({ runTokenBudget })}
-                  />
-                </div>
-                <div className="st-limit-row">
-                  <div className="st-limit-text">
-                    <label htmlFor="studio-max-output-tokens" className="st-limit-label">Max output tokens</label>
-                    <span className="st-limit-hint">
-                      The longest one reply may be ({MAX_OUTPUT_TOKENS_BOUNDS.min.toLocaleString()}–{MAX_OUTPUT_TOKENS_BOUNDS.max.toLocaleString()}). Reasoning models spend output tokens thinking before they answer, from this same allowance, so set it well above what a file needs. A reply cut off here is not applied; the step is tried once more, asking for shorter reasoning. Keep it within what the model allows.
-                    </span>
-                  </div>
-                  <IntegerLimitInput
-                    id="studio-max-output-tokens"
-                    className="st-input st-input-mono st-limit-input"
-                    min={MAX_OUTPUT_TOKENS_BOUNDS.min}
-                    max={MAX_OUTPUT_TOKENS_BOUNDS.max}
-                    step={1024}
-                    value={maxOutputTokens}
-                    onCommit={setMaxOutputTokens}
-                  />
-                </div>
                 <div className="st-limit-row">
                   <label className="st-limit-text" htmlFor="studio-agent-autocheck">
                     <span className="st-limit-label">Check after each change</span>
@@ -450,13 +399,69 @@ export const SettingsPanel: React.FC = () => {
               </div>
             </section>
 
+            <details className="st-settings-limits">
+            <summary><h3 className="st-settings-heading">Limits</h3></summary>
+            <section className="st-settings-section" aria-labelledby="studio-agent-heading">
+              <h4 id="studio-agent-heading" className="st-settings-heading">For one request</h4>
+              <div className="st-limits">
+                <div className="st-limit-row">
+                  <div className="st-limit-text">
+                    <label htmlFor="studio-agent-steps" className="st-limit-label">Max steps</label>
+                    <span className="st-limit-hint">The AI stops and asks you after this many</span>
+                  </div>
+                  <IntegerLimitInput
+                    id="studio-agent-steps"
+                    className="st-input st-input-mono st-limit-input"
+                    min={MAX_STEPS_BOUNDS.min}
+                    max={MAX_STEPS_BOUNDS.max}
+                    value={agentSettings.maxSteps}
+                    onCommit={(maxSteps) => updateAgentSettings({ maxSteps })}
+                  />
+                </div>
+                <div className="st-limit-row">
+                  <div className="st-limit-text">
+                    <label htmlFor="studio-agent-budget" className="st-limit-label">Tokens per run</label>
+                    <span className="st-limit-hint">
+                      The AI stops and asks you after this many. What the provider reads from its cache counts for less, about as it charges for it
+                    </span>
+                  </div>
+                  <IntegerLimitInput
+                    id="studio-agent-budget"
+                    className="st-input st-input-mono st-limit-input"
+                    min={RUN_TOKEN_BUDGET_BOUNDS.min}
+                    max={RUN_TOKEN_BUDGET_BOUNDS.max}
+                    step={50000}
+                    value={agentSettings.runTokenBudget}
+                    onCommit={(runTokenBudget) => updateAgentSettings({ runTokenBudget })}
+                  />
+                </div>
+                <div className="st-limit-row">
+                  <div className="st-limit-text">
+                    <label htmlFor="studio-max-output-tokens" className="st-limit-label">Max output tokens</label>
+                    <span className="st-limit-hint">
+                      The longest one reply may be ({MAX_OUTPUT_TOKENS_BOUNDS.min.toLocaleString()}–{MAX_OUTPUT_TOKENS_BOUNDS.max.toLocaleString()}). Reasoning models spend output tokens thinking first, so set it well above what a file needs, and within what the model allows.
+                    </span>
+                  </div>
+                  <IntegerLimitInput
+                    id="studio-max-output-tokens"
+                    className="st-input st-input-mono st-limit-input"
+                    min={MAX_OUTPUT_TOKENS_BOUNDS.min}
+                    max={MAX_OUTPUT_TOKENS_BOUNDS.max}
+                    step={1024}
+                    value={maxOutputTokens}
+                    onCommit={setMaxOutputTokens}
+                  />
+                </div>
+              </div>
+            </section>
+
             <section className="st-settings-section" aria-labelledby="studio-budget-heading">
-              <h3 id="studio-budget-heading" className="st-settings-heading">Budget limits</h3>
+              <h4 id="studio-budget-heading" className="st-settings-heading">For this session</h4>
               <div className="st-limits">
                 <div className="st-limit-row">
                   <div className="st-limit-text">
                     <label htmlFor="studio-max-iterations" className="st-limit-label">Max runs</label>
-                    <span className="st-limit-hint">Agent runs per session</span>
+                    <span className="st-limit-hint">Requests to the AI</span>
                   </div>
                   <IntegerLimitInput
                     id="studio-max-iterations"
@@ -470,7 +475,7 @@ export const SettingsPanel: React.FC = () => {
                 <div className="st-limit-row">
                   <div className="st-limit-text">
                     <label htmlFor="studio-token-budget" className="st-limit-label">Token budget</label>
-                    <span className="st-limit-hint">Tokens per session</span>
+                    <span className="st-limit-hint">For all of them together</span>
                   </div>
                   <IntegerLimitInput
                     id="studio-token-budget"
@@ -493,9 +498,8 @@ export const SettingsPanel: React.FC = () => {
                 </div>
               </div>
               <p className="st-settings-note">
-                Changes apply when you leave a field or press Enter; Escape cancels an unfinished edit.
-                A session is your work on one project in this tab: what is used starts again from zero when a project is opened or the page is reloaded, and is not saved with the project.
-                Agent counts the tokens your provider reports and stops requests that would exceed the remaining budget. Your provider calculates charges separately.
+                A session is your work on one project in this tab: it starts again when a project is opened or the page is reloaded.
+                Agent counts the tokens your provider reports. Your provider calculates charges separately.
               </p>
             </section>
 
@@ -503,7 +507,7 @@ export const SettingsPanel: React.FC = () => {
                 how a person thinks about waiting. Both are kept with the
                 providers, never in a project. */}
             <section className="st-settings-section" aria-labelledby="studio-request-heading">
-              <h3 id="studio-request-heading" className="st-settings-heading">Per-request limits</h3>
+              <h4 id="studio-request-heading" className="st-settings-heading">For one reply</h4>
               <div className="st-limits">
                 <div className="st-limit-row">
                   <div className="st-limit-text">
@@ -522,9 +526,10 @@ export const SettingsPanel: React.FC = () => {
                 </div>
               </div>
               <p className="st-settings-note">
-                Max output tokens, under Agent runs, is reserved from the session budget before each request: a request is refused when the remaining budget is below it.
+                Max output tokens is set aside from the session’s token budget before each reply: with less than that left, nothing is sent.
               </p>
             </section>
+            </details>
           </>
         )}
 
@@ -541,13 +546,11 @@ export const SettingsPanel: React.FC = () => {
                 <p className="st-settings-note">Agent follows the light or dark theme of the site it is opened in.</p>
               ) : (
                 <>
-                  <div className="st-view-switch st-theme-switch" role="group" aria-labelledby="studio-theme-heading">
+                  <div className="wb-tabs st-theme-switch" role="group" aria-labelledby="studio-theme-heading">
                     <button type="button" aria-pressed={theme === 'light'} onClick={() => chooseTheme('light')}>
-                      <Icon name="sun" size={13} />
                       Light
                     </button>
                     <button type="button" aria-pressed={theme === 'dark'} onClick={() => chooseTheme('dark')}>
-                      <Icon name="moon" size={13} />
                       Dark
                     </button>
                   </div>
@@ -563,17 +566,17 @@ export const SettingsPanel: React.FC = () => {
                 <p className="st-settings-note">Save your draft to FormLogic for review. <strong>Download ZIP</strong> keeps a local copy of the editable files.</p>
               ) : <>
               <p className="st-settings-note">
-                <strong>Save project</strong> happens on its own after each change, to this browser only; the bar shows Saved, Saving or Not saved. Browser storage is not a backup.
+                <strong>Save project</strong> happens on its own after each change, on this device only; the bar shows Saved, Saving or Not saved. It is not a backup.
               </p>
               <p className="st-settings-note">
-                <strong>Preview</strong> is the canvas. <strong>Run</strong> opens the bundle in the SoftN runtime. <strong>Export bundle</strong> downloads a .softn file. <strong>Publish</strong> sends the bundle to the directory’s publish page.
+                <strong>Preview</strong> is the canvas. <strong>Run</strong> opens the app in Runtime. <strong>Download .softn</strong> saves it as one file, to keep or to send. <strong>Publish</strong> puts it in Apps, for anyone to open.
               </p>
               </>}
             </section>
             <section className="st-settings-section">
               <h3 className="st-settings-heading">Keyboard</h3>
               <p className="st-settings-note">
-                Escape closes the expanded preview, the project menu and the AI setup; Tab, Enter and Space work on every control. There is nothing to configure here.
+                Tab, Enter and Space work on every control, and Escape closes the expanded preview, the project menu and the AI setup. In a file’s code, Ctrl+S (⌘S on a Mac) saves and Tab indents; press Escape and then Tab to leave the code.
               </p>
             </section>
           </>

@@ -6,7 +6,9 @@ import { useProjectActions, type ProjectActions } from '../src/components/common
 import { MobileProjectMenu } from '../src/components/mobile/MobileProjectMenu';
 import { prepareHandoff, type HandoffOutcome } from '../src/lib/handoff';
 import { exportAsBundle } from '../src/lib/exportBundle';
-import { useVFSStore, useWorkspaceStore } from '../src/stores';
+import { TopBar } from '../src/components/toolbar/TopBar';
+import { typeInFile } from '../src/lib/handEdit';
+import { useEditStore, useVFSStore, useWorkspaceStore } from '../src/stores';
 
 vi.mock('../src/lib/handoff', async (original) => ({ ...await original<typeof import('../src/lib/handoff')>(), prepareHandoff: vi.fn() }));
 vi.mock('../src/lib/exportBundle', async (original) => ({ ...await original<typeof import('../src/lib/exportBundle')>(), exportAsBundle: vi.fn() }));
@@ -40,6 +42,16 @@ describe('project action ownership and feedback', () => {
   });
   afterEach(() => { act(() => root.unmount()); container.remove(); });
 
+  // The bar under the site's header opened with the SoftN mark again, 40 pixels below the header's own.
+  it('are in a bar with no SoftN mark of its own: the way home, then the project’s name', () => {
+    act(() => root.render(<TopBar />));
+    const bar = container.querySelector('.st-topbar')!;
+    expect(bar.querySelector('.softn-mark, [class*="mark"], [class*="logo"]')).toBeNull();
+    expect(bar.querySelector('button')!.textContent).toBe('Home');
+    expect(bar.querySelectorAll('.wb-primary')).toHaveLength(1);
+    expect(bar.querySelector('.wb-primary')!.textContent).toBe('Run');
+  });
+
   it('only stages once when two actions run before React commits', async () => {
     const pending = deferred();
     vi.mocked(prepareHandoff).mockReturnValue(pending.promise);
@@ -63,7 +75,7 @@ describe('project action ownership and feedback', () => {
     await act(async () => older.resolve(ready));
     expect(actions.ready).toBeNull();
     expect(actions.preparing).toBe('publish');
-    await act(async () => newer.resolve({ ok: false, message: 'Storage is full. Export the bundle instead.' }));
+    await act(async () => newer.resolve({ ok: false, message: 'Storage is full. Use Download .softn instead.' }));
     expect(actions.preparing).toBeNull();
     expect(actions.error).toContain('Storage is full');
   });
@@ -103,11 +115,46 @@ describe('project action ownership and feedback', () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it('reports an export error and clears it after a successful retry', async () => {
+  it('says what a download made and what is not in it, waits while it is read, and goes by itself', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(exportAsBundle).mockResolvedValue(new Uint8Array());
+      useWorkspaceStore.setState({ projectName: 'Trail log' });
+      act(() => root.render(<TopBar />));
+      const live = () => container.querySelector('.st-downloaded')?.closest('[role="status"]') ?? null;
+      const download = () => act(async () => {
+        [...container.querySelectorAll('button')].find((b) => b.textContent === 'Download .softn')!.click();
+      });
+      // The live region is there before it has anything to say, or its words are not read out.
+      const place = [...container.querySelectorAll('[role="status"]')].find((el) => el.childNodes.length === 0);
+      expect(place).toBeDefined();
+      await download();
+      expect(live()).toBe(place);
+      expect(live()!.textContent).toBe('Downloaded Trail log.softn. Open it in Runtime or send it to someone. Publish');
+      // Reading it, with the pointer in it, does not lose it.
+      act(() => { live()!.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })); });
+      act(() => { vi.advanceTimersByTime(20_000); });
+      expect(live()).not.toBeNull();
+      act(() => { live()!.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })); });
+      act(() => { vi.advanceTimersByTime(5900); });
+      expect(live()).not.toBeNull();
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(live()).toBeNull();
+      // A draft is not in the file, and the line says so in place of the advice.
+      act(() => typeInFile('ui/main.ui', '<Text>Typed</Text>'));
+      await download();
+      expect(live()!.textContent).toBe('Downloaded Trail log.softn. ui/main.ui has changes you have not saved, so they are not in it. Publish');
+    } finally {
+      vi.useRealTimers();
+      useEditStore.getState().closeAll();
+    }
+  });
+
+  it('reports a failed download and clears it after a successful retry', async () => {
     vi.mocked(exportAsBundle).mockImplementationOnce(() => { throw new Error('The archive is invalid.'); });
     mount();
     await act(async () => actions.exportBundle());
-    expect(actions.error).toContain('Could not export the bundle: The archive is invalid.');
+    expect(actions.error).toContain('The .softn file could not be made: The archive is invalid.');
     await act(async () => actions.exportBundle());
     expect(actions.error).toBeNull();
   });

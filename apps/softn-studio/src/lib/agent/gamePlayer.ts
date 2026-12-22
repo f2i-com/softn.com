@@ -18,7 +18,7 @@ export async function stageAgentGame(runId: string, files: PendingPlayerFiles) {
       ? { ok: false, message: 'Resolve the errors in Problems, then choose Run to play.' }
       : await prepareHandoff('runtime', files, name);
   } catch {
-    outcome = { ok: false, message: 'Could not prepare this app. Choose Run to retry or export the bundle.' };
+    outcome = { ok: false, message: 'Could not prepare this app. Choose Run to retry, or Download .softn.' };
   }
   games.set(files, { runId, name, outcome });
 }

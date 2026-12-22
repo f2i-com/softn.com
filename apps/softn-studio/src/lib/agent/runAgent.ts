@@ -40,6 +40,7 @@ import { addUsage, cacheWeights, effectiveTokens, runEffective, type CacheWeight
 import { holdPageForRun, releasePageForRun, runInAnotherTab, wasInBackground } from './keepAlive';
 import { buildAgentSystemPrompt, buildProjectContext } from './prompt';
 import { projectContainerMode } from '../sourceKinds';
+import { takeNameFromApp } from '../newProject';
 import { takePreviewFaults } from '../previewFaults';
 import { saveForRun } from '../projectSession';
 import { stageAgentGame, type PendingPlayerFiles } from './gamePlayer';
@@ -389,7 +390,7 @@ function isBusy(err: unknown): boolean {
  * limit it sends the person to a key the provider had just accepted.
  */
 function providerAdvice(err: AIProviderError): string {
-  if (isOutputLimitRejection(err)) return ' Set Max output tokens (Settings → Agent runs) to what this model allows, then Continue.';
+  if (isOutputLimitRejection(err)) return ' Set Max output tokens (Settings → Limits) to what this model allows, then Continue.';
   // A key that was refused, an address nothing answers at, a server that failed: each of those says what to do.
   if (err.status !== undefined && kindForStatus(err.status) !== 'http') return '';
   return ' Check your API key and provider settings.';
@@ -479,8 +480,8 @@ export async function startAgentRun(options: StartOptions = {}): Promise<void> {
     say(
       ai.providers.length > 0
         ? 'Select an AI provider in Settings before generating.'
-        : 'No AI provider is connected yet. Connect one — a local model, an OpenAI key or an Anthropic key — to start generating.',
-      { kind: 'setup', message: 'Connect an AI provider to start generating.', fix: 'setup', at: Date.now() },
+        : 'No AI is connected yet. Connect one to start: a model on this computer, or your own OpenAI or Anthropic key.',
+      { kind: 'setup', message: 'Connect an AI to start.', fix: 'setup', at: Date.now() },
     );
     return;
   }
@@ -494,7 +495,7 @@ export async function startAgentRun(options: StartOptions = {}): Promise<void> {
   if (ai.iterationsUsed >= ai.maxIterations) {
     // A limit reached, as the token budget below is: it used to leave no failure behind, so
     // nothing but the sentence itself said where the limit is.
-    say(`This session has had its ${ai.maxIterations} AI ${ai.maxIterations === 1 ? 'run' : 'runs'}. In Settings, under Budget limits, raise Max runs or reset what is used, then send again.`, {
+    say(`This session has had its ${ai.maxIterations} AI ${ai.maxIterations === 1 ? 'run' : 'runs'}. In Settings, under Limits, raise Max runs or reset what is used, then send again.`, {
       kind: 'budget',
       message: 'The session has had all its AI runs.',
       fix: 'limits',
@@ -503,7 +504,7 @@ export async function startAgentRun(options: StartOptions = {}): Promise<void> {
     return;
   }
   if (ai.tokensUsed >= ai.tokenBudget) {
-    say(`This session has used its token budget of ${ai.tokenBudget.toLocaleString()}. In Settings, under Budget limits, raise the token budget or reset what is used, then send again.`, {
+    say(`This session has used its token budget of ${ai.tokenBudget.toLocaleString()}. In Settings, under Limits, raise the token budget or reset what is used, then send again.`, {
       kind: 'budget',
       message: 'The session token budget is used up.',
       fix: 'limits',
@@ -1146,6 +1147,7 @@ async function runOneCall(ctl: RunController, call: AgentToolCall, step: number,
     useAIStore.getState().incrementFilesChanged();
     const ws = useWorkspaceStore.getState();
     ws.setDirty(true);
+    takeNameFromApp();
     ws.addConsoleOutput(`[AI] ${outcome.content.split('\n')[0]}`);
     if (call.name === 'write_file' && ws.mode === 'describe') ws.setMode('design');
   }
@@ -1604,7 +1606,7 @@ async function drive(ctl: RunController): Promise<void> {
       if (ctl.truncations > TRUNCATION_RETRIES) {
         const remedy = allowance < ai.maxOutputTokens
           ?'That is the most this model allows in one reply: ask for a smaller change, or choose a model that allows longer replies in AI setup.'
-          : 'Raise Max output tokens in Settings → Agent runs, or ask for a smaller change.';
+          : 'Raise Max output tokens in Settings → Limits, or ask for a smaller change.';
         failRun(ctl, `The model's reply was cut off at the output limit (${allowance.toLocaleString()} tokens) again after it was asked to keep its reasoning short and split the work. ${remedy}`, undefined, { kind: 'truncated', fix: allowance < ai.maxOutputTokens ? 'provider' : 'limits' });
         return;
       }

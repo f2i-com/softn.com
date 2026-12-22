@@ -179,7 +179,7 @@ describe('what the Studio preview hands the renderer', () => {
     const props = rendered.at(-1)!;
     expect(props.python).toBeUndefined();
     expect(props.logicBasePath).toBe('main.js');
-    expect(props.source).toContain('let appName = "Reading list"');
+    expect(props.source).toContain('function addBook()');
   });
 
   // The renderer's default is "worker", which without the bundle asking for one is the page's own

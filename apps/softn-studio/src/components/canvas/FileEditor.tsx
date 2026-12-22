@@ -1,204 +1,187 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { CodeEditor, type CodeEditorHandle } from '@softn/editor-shared/CodeEditor';
 import { LANGUAGE_LABEL, languageForPath } from '@softn/components/highlight';
 import { Icon } from '../common/Icon';
-import { CodeView } from './CodeView';
 import { useAIStore } from '../../stores/aiStore';
 import { asTyped, useEditStore } from '../../stores/editStore';
 import { useVFSStore } from '../../stores/vfsStore';
-import { beginHandEdit, confirmLeaveDraft, handEditRefusal, reloadHandEdit, saveHandEdit, type HandSave } from '../../lib/handEdit';
+import { conflictWords, discardHandEdit, draftConflict, handEditRefusal, putBackHandEdit, saveHandEdit, typeInFile } from '../../lib/handEdit';
 import '../../styles/code.css';
 
-type Refused = Extract<HandSave, { ok: false }>;
-
 /**
- * A project file in the code view: its source to read, or, once Edit is
- * pressed, an editor of it. The draft is the store's (stores/editStore.ts),
- * so it is this file's editor that shows whenever the draft is of this file,
- * whatever redrew the canvas in between.
+ * A project file as text: its source in colour with line numbers, ready to be
+ * typed in. What is typed is a draft until it is saved (stores/editStore.ts),
+ * so another file, the preview or a run takes nothing away; the file has a dot
+ * in the Files panel meanwhile. Save, or Ctrl+S, writes it to the project, and
+ * the preview follows the project.
+ *
+ * A file that cannot be edited by hand is shown the same way, read only, with
+ * the reason. A file that was changed or taken away under a draft says so at
+ * once, and nothing is written over (lib/handEdit.ts).
  */
-export function CodeFile({ path, source, onPreview }: { path: string; source: string | null; onPreview?: () => void }): React.ReactElement | null {
-  const editing = useEditStore((s) => s.draft?.path === path);
-  const file = useVFSStore((s) => s.files.get(path));
-  // After the editor closes, the keyboard goes back to Edit, where it came from.
-  const [returned, setReturned] = useState(false);
-  useEffect(() => setReturned(false), [path]);
-  if (editing) return <FileEditor path={path} onClose={() => setReturned(true)} onPreview={onPreview} />;
-  if (source === null) return null;
-  return (
-    <CodeView
-      path={path}
-      source={source}
-      edit={{ begin: () => { setReturned(false); beginHandEdit(path); }, refusal: handEditRefusal(path, file), takeFocus: returned }}
-    />
-  );
+export function FileEditor({ path }: { path: string }): React.ReactElement {
+  // Each file has an editor of its own, so that Undo in one never brings back another's text.
+  return <OneFile key={path} path={path} />;
 }
 
-/**
- * The editor: the file's text in a plain text box in the mono face, with Save
- * and Cancel. No editor library, and no line numbers or colours while
- * editing; the code view has both again the moment the editor closes.
- *
- * The keyboard is not held. Tab types two spaces, as it has to in an editor
- * of indented text, and the ways out do not need it: Shift+Tab steps back to
- * Save and Cancel, Ctrl+S (or ⌘S) saves, Escape cancels. Cancel asks before it
- * discards anything.
- *
- * Every refusal of a save is said in an alert, with what can be done about
- * it; nothing is written until a save is accepted (lib/handEdit.ts).
- */
-export function FileEditor({ path, onClose, onPreview }: { path: string; onClose(): void; onPreview?: () => void }): React.ReactElement | null {
-  const draft = useEditStore((s) => s.draft);
-  const change = useEditStore((s) => s.change);
+function OneFile({ path }: { path: string }): React.ReactElement {
+  const file = useVFSStore((s) => s.files.get(path));
+  const draft = useEditStore((s) => s.drafts.get(path));
   const running = useAIStore((s) => s.agentState === 'building');
-  const [refused, setRefused] = useState<Refused | null>(null);
-  const area = useRef<HTMLTextAreaElement>(null);
+  const source = typeof file?.content === 'string' ? file.content : '';
+  const text = asTyped(draft?.text ?? source);
+  const refusal = draft ? null : handEditRefusal(path, file);
+  const conflict = draft ? draftConflict(draft, file) : null;
+
+  const [notJson, setNotJson] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [plain, setPlain] = useState(false);
+  const editor = useRef<CodeEditorHandle>(null);
+  const box = useRef<HTMLDivElement>(null);
   const whyId = useId();
   const name = path.split('/').pop() ?? path;
-  const unsaved = draft !== null && draft.text !== draft.baseText;
-
-  useEffect(() => {
-    area.current?.focus();
-  }, []);
-
-  // A refusal for a run that was working says nothing once the run has stopped.
-  useEffect(() => {
-    if (!running) setRefused((current) => (current?.kind === 'running' ? null : current));
-  }, [running]);
 
   const save = useCallback((options?: { evenIfNotJson?: boolean }) => {
-    const outcome = saveHandEdit(options);
-    if (outcome.ok) onClose();
-    else setRefused(outcome);
-    return outcome.ok;
-  }, [onClose]);
+    const outcome = saveHandEdit(path, options);
+    setNotJson(!outcome.ok && outcome.kind === 'not-json' ? outcome.message : null);
+    if (outcome.ok && outcome.changed) setSaved(true);
+  }, [path]);
 
-  const cancel = useCallback(() => {
-    if (confirmLeaveDraft()) onClose();
-    else area.current?.focus();
-  }, [onClose]);
-
-  // Ctrl+S (⌘S) saves wherever the keyboard is while the file is open for editing: on Save or
-  // Cancel, on the refusal's buttons, on the canvas around it. It worked only in the text box,
-  // and anywhere else the browser offered to save Studio's page as a file. A key typed into
-  // another field (the AI's message box) is that field's; the text box handles its own.
-  const editorRef = useRef<HTMLDivElement>(null);
-  const saveRef = useRef(save);
+  // Ctrl+S (or ⌘S) saves wherever the keyboard is while the file is on the canvas: anywhere
+  // but in the text the browser offered to save Studio's page as a file. A key typed into
+  // another field (the AI's message box) is that field's.
   useEffect(() => {
-    saveRef.current = save;
-  }, [save]);
-  const shown = draft !== null && draft.path === path;
-  useEffect(() => {
-    if (!shown) return;
+    if (refusal) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 's') return;
       const target = event.target instanceof HTMLElement ? event.target : null;
-      const inEditor = !!target && !!editorRef.current?.contains(target);
       const typing = !!target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
-      if (typing && !inEditor) return;
+      if (typing && !box.current?.contains(target)) return;
+      // Not on the page at all: a phone shows another panel, or the Data view has the canvas.
+      if (box.current?.checkVisibility?.() === false) return;
       event.preventDefault();
-      saveRef.current();
+      save();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [shown]);
+  }, [refusal, save]);
 
-  if (!draft || draft.path !== path) return null;
-
-  const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') {
-      event.preventDefault();
-      save();
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      cancel();
-    } else if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      // Two spaces where the caret is (or in place of what is selected), through the
-      // browser's own editing where it has it, so that Ctrl+Z takes them back.
-      event.preventDefault();
-      const box = event.currentTarget;
-      if (typeof document.execCommand !== 'function' || !document.execCommand('insertText', false, '  ')) {
-        const { selectionStart: start, selectionEnd: end, value } = box;
-        change(`${value.slice(0, start)}  ${value.slice(end)}`);
-        requestAnimationFrame(() => box.setSelectionRange(start + 2, start + 2));
-      }
-    }
-  };
-
-  const dismiss = () => {
-    setRefused(null);
-    area.current?.focus();
+  const discard = () => {
+    discardHandEdit(path);
+    setNotJson(null);
+    editor.current?.focus();
   };
 
   const lang = languageForPath(path);
   const langLabel = lang === 'softn' && /\.html?$/i.test(path) ? 'HTML' : LANGUAGE_LABEL[lang];
+  const lines = text.split('\n').length;
+  const state = draft ? 'Not saved' : saved ? 'Saved' : '';
 
   return (
-    <div ref={editorRef} className="st-codeview st-fileedit" data-language={lang}>
+    <div ref={box} className="st-codeview" data-language={lang}>
       <div className="st-codeview-bar">
         <span className="st-codeview-lang">{langLabel}</span>
-        <span className="st-codeview-meta" role="status">
-          Editing {path}{unsaved ? ', not saved' : ''}
-          {running && <span id={whyId}> · The AI is working: save when the run stops. What you type is kept.</span>}
+        <span className="st-codeview-meta">
+          {lines.toLocaleString()} line{lines === 1 ? '' : 's'}{plain ? ', too large to colour' : ''}
+          {refusal && <span> · {refusal}</span>}
+          <span role="status">
+            {state && ` · ${state}`}
+            {draft && running && <span id={whyId}> · The AI is working. Save when it stops; what you type is kept.</span>}
+          </span>
         </span>
-        <button type="button" className="st-btn st-btn-sm st-btn-ghost" onClick={cancel}>
-          Cancel
-        </button>
-        <button
-          type="button"
-          className="st-btn st-btn-sm st-btn-primary"
-          onClick={() => save()}
-          disabled={running}
-          aria-describedby={running ? whyId : undefined}
-          title="Save (Ctrl+S)"
-        >
-          <Icon name="save" size={14} />
-          <span>Save</span>
-        </button>
-        {onPreview && <button type="button" className="st-btn st-btn-sm" disabled={running}
-          onClick={() => { if (save()) onPreview(); }}>Save &amp; preview</button>}
+        <span className="st-codeview-tools">
+        {draft && !conflict && (
+          <button type="button" className="st-btn st-btn-sm st-btn-ghost" onClick={discard} aria-label="Discard changes" title="Discard changes: go back to the file as it was saved">
+            Discard
+          </button>
+        )}
+        <CopyButton text={text} name={name} />
+        {!refusal && (
+          <button
+            type="button"
+            className="st-btn st-btn-sm st-btn-primary"
+            onClick={() => {
+              save();
+              // The button has nothing left to do, and would drop the keyboard with it.
+              editor.current?.focus();
+            }}
+            disabled={!draft || running || conflict !== null}
+            aria-describedby={draft && running ? whyId : undefined}
+            title="Save (Ctrl+S)"
+          >
+            Save
+          </button>
+        )}
+        </span>
       </div>
-      {refused && (
+      {conflict && (
         <div className="st-fileedit-refused" role="alert">
-          <p>{refused.message}</p>
+          <p>{conflictWords(path, conflict)}</p>
           <div className="st-fileedit-choices">
-            {refused.kind === 'changed' && (
-              <button
-                type="button"
-                className="st-btn st-btn-sm"
-                onClick={() => {
-                  if (reloadHandEdit()) dismiss();
-                }}
-              >
-                Reload the file
+            {conflict === 'gone' && (
+              <button type="button" className="st-btn st-btn-sm st-btn-primary" disabled={running} onClick={() => putBackHandEdit(path)}>
+                Put the file back
               </button>
             )}
-            {refused.kind === 'not-json' && (
-              <button type="button" className="st-btn st-btn-sm" onClick={() => save({ evenIfNotJson: true })}>
-                Save it as it is
-              </button>
-            )}
-            <button type="button" className="st-btn st-btn-sm st-btn-primary" onClick={dismiss}>
-              Keep editing
+            <button type="button" className="st-btn st-btn-sm" onClick={discard}>
+              {conflict === 'gone' ? 'Discard it' : 'Load the file as it is now'}
             </button>
           </div>
         </div>
       )}
-      <textarea
-        ref={area}
-        className="st-fileedit-area"
-        aria-label={`Edit ${path}`}
-        value={asTyped(draft.text)}
-        onChange={(event) => change(event.target.value)}
-        onKeyDown={onKeyDown}
-        spellCheck={false}
-        autoCapitalize="off"
-        autoCorrect="off"
-        autoComplete="off"
-        wrap="off"
-        data-file={name}
+      {notJson && draft && (
+        <div className="st-fileedit-refused" role="alert">
+          <p>{notJson}</p>
+          <div className="st-fileedit-choices">
+            <button type="button" className="st-btn st-btn-sm" onClick={() => { setNotJson(null); editor.current?.focus(); }}>
+              Keep editing
+            </button>
+            <button type="button" className="st-btn st-btn-sm" onClick={() => save({ evenIfNotJson: true })}>
+              Save it as it is
+            </button>
+          </div>
+        </div>
+      )}
+      <CodeEditor
+        ref={editor}
+        className="st-codeview-editor"
+        value={text}
+        onChange={(typed) => {
+          setSaved(false);
+          typeInFile(path, typed);
+        }}
+        language={lang}
+        readOnly={refusal !== null}
+        label={refusal ? `Source of ${path}` : `Edit ${path}`}
+        onPlain={setPlain}
       />
     </div>
+  );
+}
+
+function CopyButton({ text, name }: { text: string; name: string }): React.ReactElement {
+  const [copied, setCopied] = useState<'idle' | 'copied' | 'failed'>('idle');
+  useEffect(() => setCopied('idle'), [text]);
+  useEffect(() => {
+    if (copied === 'idle') return;
+    const timer = setTimeout(() => setCopied('idle'), 1800);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied('copied');
+    } catch {
+      setCopied('failed');
+    }
+  };
+
+  return (
+    <button type="button" className="st-btn st-btn-sm st-btn-ghost" onClick={() => void copy()} aria-label={`Copy the source of ${name}`} title="Copy">
+      <Icon name={copied === 'copied' ? 'check' : 'copy'} size={14} />
+      <span className="st-codeview-word" aria-live="polite">{copied === 'copied' ? 'Copied' : copied === 'failed' ? 'Copy failed' : 'Copy'}</span>
+    </button>
   );
 }

@@ -1,21 +1,23 @@
 import type { ExampleProject } from './index';
+import picture from './shopNotes.webp';
 
 const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><rect width="64" height="64" rx="16" fill="#0d9488"/><path d="M18 22h28v4H18zm0 10h20v4H18zm0 10h28v4H18z" fill="#ffffff"/><circle cx="46" cy="34" r="5" fill="#fde047"/></svg>`;
 
-export const CONTAINER_FULLSTACK_NOTES: ExampleProject = {
-  id: 'container-fullstack-notes',
-  name: 'Full-Stack Notes — PHP + SQLite (example)',
-  description:
-    'A full-stack SoftN v2 Web Container with a Preact frontend and a sandboxed PHP + SQLite REST API running locally in ZIPP WASM (or multi-user on softn-server).',
+/** An app with a server part: a page in TypeScript that asks a PHP script, which keeps the notes in an SQLite database. */
+export const SHOP_NOTES: ExampleProject = {
+  id: 'shop-notes',
+  name: 'Shop notes (example)',
+  card: { name: 'Shop notes', kind: 'Notes kept in a database', tag: 'PHP', picture },
+  description: 'Write down what has to be done, and cross it off. The notes are kept in a database.',
   files: [
     {
       path: 'manifest.json',
       content: JSON.stringify(
         {
           engine: 2,
-          name: 'Full-Stack Notes',
+          name: 'Shop notes',
           version: '2.0.0',
-          description: 'Sandboxed PHP + SQLite REST API and Preact frontend inside a single .softn container.',
+          description: 'Write down what has to be done, and cross it off. The notes are kept in a database.',
           main: 'index.html',
           icon: 'assets/icon.svg',
           backend: {
@@ -41,7 +43,6 @@ export const CONTAINER_FULLSTACK_NOTES: ExampleProject = {
           },
           config: {
             execution: 'worker',
-            theme: { mode: 'dark' },
           },
         },
         null,
@@ -58,39 +59,41 @@ export const CONTAINER_FULLSTACK_NOTES: ExampleProject = {
     },
     {
       path: 'styles.css',
-      content: `.header-title {
+      content: `* { box-sizing: border-box; }
+body {
   margin: 0;
+  background: #eef1f4;
+  color: #1c2733;
+  font-family: system-ui, sans-serif;
 }
-.note-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.note-body {
-  flex: 1;
-  min-width: 0;
-}
-.note-done {
-  text-decoration: line-through;
-  opacity: 0.65;
-}
+main { max-width: 38rem; margin: 0 auto; padding: 2.5rem 1.25rem; }
+h1 { margin: 0; font-size: 2.25rem; letter-spacing: -0.02em; }
+main > p { margin: 0.25rem 0 1.5rem; color: #566474; }
+form { display: flex; flex-wrap: wrap; gap: 0.625rem; margin-bottom: 1.5rem; }
+input, select, button { min-height: 2.75rem; border: 1px solid #b6c0cb; border-radius: 8px; background: #fff; color: inherit; font: inherit; }
+input { flex: 1 1 12rem; min-width: 0; padding: 0 0.75rem; }
+select { padding: 0 0.5rem; }
+button { padding: 0 1rem; font-weight: 600; cursor: pointer; }
+form button { border-color: #274c77; background: #274c77; color: #fff; }
+article { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem; padding: 0.75rem 0.875rem; border-radius: 10px; background: #fff; }
+article div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+article small { display: block; color: #566474; }
+.done { color: #566474; text-decoration: line-through; }
 `,
     },
     {
       path: 'index.html',
       content: `<!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Full-Stack Notes</title>
+    <title>Shop notes</title>
     <link rel="icon" href="./assets/icon.svg" />
-    <link rel="stylesheet" href="softn:ui.css" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div id="app" class="container stack gap-md"></div>
+    <main id="app"></main>
     <script type="module" src="./app.ts"></script>
   </body>
 </html>
@@ -103,6 +106,7 @@ import { useEffect, useState } from 'preact/hooks';
 import htm from 'htm';
 
 const html = htm.bind(h);
+const PLACES = ['Kitchen', 'Front desk', 'Orders'];
 
 interface Note {
   id: number;
@@ -114,14 +118,12 @@ interface Note {
 function App() {
   const [notes, setNotes] = useState<Note[]>([]);
   const [title, setTitle] = useState('');
-  const [tag, setTag] = useState('Work');
-  const [runtime, setRuntime] = useState('Booting PHP + SQLite...');
+  const [tag, setTag] = useState(PLACES[0]);
 
   async function loadNotes() {
     const res = await fetch('/api/notes');
     const data = await res.json();
     setNotes(Array.isArray(data.notes) ? data.notes : []);
-    setRuntime(data.runtime ? \`Sandboxed \${data.runtime} + SQLite\` : 'PHP + SQLite');
   }
 
   useEffect(() => {
@@ -151,53 +153,38 @@ function App() {
     await loadNotes();
   }
 
+  const open = notes.filter((note) => !note.done).length;
+
   return html\`
-    <div class="stack gap-md">
-      <div class="row between wrap gap-sm">
-        <h1 class="header-title">Full-Stack Notes</h1>
-        <span class="badge">\${runtime}</span>
-      </div>
-      <p class="muted">
-        Every request hits <code>backend/index.php</code> and SQLite inside the ZIPP sandbox — locally in your browser or multi-user on softn-server.
-      </p>
-      <form class="row wrap gap-xs" onSubmit=\${addNote}>
-        <input
-          value=\${title}
-          onInput=\${(e: Event) => setTitle((e.target as HTMLInputElement).value)}
-          placeholder="Write a note..."
-          style="flex: 1; min-width: 180px"
-        />
-        <select
-          value=\${tag}
-          onChange=\${(e: Event) => setTag((e.target as HTMLSelectElement).value)}
-        >
-          <option value="Work">Work</option>
-          <option value="Ops">Ops</option>
-          <option value="Ideas">Ideas</option>
-        </select>
-        <button type="submit" class="btn primary">Save to SQLite</button>
-      </form>
-      <div class="stack gap-xs">
-        \${notes.map(
-          (note) => html\`
-            <article key=\${note.id} class="card note-row">
-              <div class="note-body">
-                <div class=\${note.done ? 'note-done' : ''}>\${note.title}</div>
-                <span class="badge">\${note.tag}</span>
-              </div>
-              <div class="row gap-xs">
-                <button type="button" class="btn" onClick=\${() => toggleNote(note.id)}>
-                  \${note.done ? 'Reopen' : 'Done'}
-                </button>
-                <button type="button" class="btn danger" onClick=\${() => deleteNote(note.id)}>
-                  Delete
-                </button>
-              </div>
-            </article>
-          \`
-        )}
-      </div>
-    </div>
+    <h1>Shop notes</h1>
+    <p>\${open} to do</p>
+    <form onSubmit=\${addNote}>
+      <input
+        aria-label="Note"
+        value=\${title}
+        onInput=\${(e: Event) => setTitle((e.target as HTMLInputElement).value)}
+        placeholder="What has to be done?"
+      />
+      <select
+        aria-label="Where"
+        onChange=\${(e: Event) => setTag((e.target as HTMLSelectElement).value)}
+      >
+        \${PLACES.map((place) => html\`<option selected=\${place === tag}>\${place}</option>\`)}
+      </select>
+      <button type="submit">Add</button>
+    </form>
+    \${notes.map(
+      (note) => html\`
+        <article key=\${note.id}>
+          <div class=\${note.done ? 'done' : ''}>
+            \${note.title}
+            <small>\${note.tag}</small>
+          </div>
+          <button type="button" onClick=\${() => toggleNote(note.id)}>\${note.done ? 'Reopen' : 'Done'}</button>
+          <button type="button" onClick=\${() => deleteNote(note.id)}>Delete</button>
+        </article>
+      \`
+    )}
   \`;
 }
 
@@ -210,14 +197,14 @@ if (root) render(html\`<\${App} />\`, root);
       content: `CREATE TABLE IF NOT EXISTS notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,
-  tag TEXT NOT NULL DEFAULT 'Work',
+  tag TEXT NOT NULL DEFAULT 'Kitchen',
   done INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-INSERT INTO notes (title, tag, done) VALUES ('PHP PDO running inside ZIPP WebAssembly sandbox', 'Ops', 0);
-INSERT INTO notes (title, tag, done) VALUES ('Same .softn bundle runs multi-user on softn-server', 'Work', 0);
-INSERT INTO notes (title, tag, done) VALUES ('Try adding or toggling a note above', 'Ideas', 1);
+INSERT INTO notes (title, tag, done) VALUES ('Order oat milk before Friday', 'Orders', 0);
+INSERT INTO notes (title, tag, done) VALUES ('Descale the coffee machine', 'Kitchen', 0);
+INSERT INTO notes (title, tag, done) VALUES ('Print the new opening hours', 'Front desk', 1);
 `,
     },
     {
@@ -236,14 +223,14 @@ $path = parse_url($_SERVER['REQUEST_URI'] ?? '/api/notes', PHP_URL_PATH) ?: '/ap
 
 if ($method === 'GET' && $path === '/api/notes') {
     $rows = $pdo->query('SELECT id, title, tag, done FROM notes ORDER BY id DESC')->fetchAll();
-    echo json_encode(['runtime' => 'PHP ' . PHP_VERSION, 'notes' => $rows]);
+    echo json_encode(['notes' => $rows]);
     exit;
 }
 
 if ($method === 'POST' && $path === '/api/notes') {
     $payload = json_decode(file_get_contents('php://input') ?: '{}', true);
     $title = trim((string)($payload['title'] ?? ''));
-    $tag = trim((string)($payload['tag'] ?? 'Work')) ?: 'Work';
+    $tag = trim((string)($payload['tag'] ?? 'Kitchen')) ?: 'Kitchen';
     if ($title === '') {
         http_response_code(422);
         echo json_encode(['error' => 'Title is required']);

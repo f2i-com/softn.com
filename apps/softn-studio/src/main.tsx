@@ -8,9 +8,12 @@ import ReactDOM from 'react-dom/client';
 import '@softn/brand/fonts';
 import '@softn/brand/tokens.css';
 import '@softn/brand/bar.css';
+import '@softn/brand/make-box.css';
+import '@softn/editor-shared/workbench.css';
 import './styles/studio.css';
 import './styles/editor.css';
 import './styles/ai-setup.css';
+import './styles/start.css';
 
 import App from './App';
 import { isNarratorInline } from './lib/narratorInline';

@@ -1,4 +1,5 @@
 import React from 'react';
+import { HideButton } from '@softn/editor-shared/Workbench';
 import { useWorkspaceStore } from '../../stores';
 import { Icon } from '../common/Icon';
 import type { LeftPanel } from '../../types/studio';
@@ -22,9 +23,8 @@ const allPanels = [...topPanels, historyPanel];
  *
  * Each button says whether its panel is open (aria-pressed) and the open one
  * is joined to the panel by a bar on the rail's edge, so the pairing reads
- * without colour. The panel's header is its name and a close button: the
- * "Studio panel" eyebrow and the upper-case copy of the name beside it said
- * the same word three times.
+ * without colour. The panel's head is its name and the button that puts it
+ * away; Files draws its own, with "+ Add" in it.
  */
 export const LeftRail: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
   const { leftPanel, leftPanelExpanded, setLeftPanel } = useWorkspaceStore();
@@ -59,12 +59,12 @@ export const LeftRail: React.FC<{ children?: React.ReactNode }> = ({ children })
       {/* `data` opens full-width in the main work area rather than a narrow side drawer */}
       {leftPanel && leftPanel !== 'data' && leftPanelExpanded && (
         <section className="st-panel" data-panel={leftPanel} aria-label={open?.label}>
-          <div className="st-panel-head">
-            <h2 className="st-panel-title">{open?.label}</h2>
-            <button type="button" onClick={() => setLeftPanel(null)} className="st-icon-btn" title="Close panel" aria-label="Close panel">
-              <Icon name="x" size={16} />
-            </button>
-          </div>
+          {leftPanel !== 'files' && (
+            <div className="wb-panel-head">
+              <h2 className="wb-panel-title">{open?.label}</h2>
+              <HideButton panel={leftPanel === 'ai' ? 'AI' : leftPanel} onHide={() => setLeftPanel(null)} />
+            </div>
+          )}
           <div className="st-panel-body">
             {children}
           </div>

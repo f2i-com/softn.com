@@ -64,10 +64,14 @@ describe('Agent visual designers', () => {
   it('creates projects from installed packs and keeps the designer open on import failure', async () => {
     packs = ['mqvb'];
     const onImport = vi.fn().mockResolvedValueOnce({ ok: false, message: 'Import failed' }).mockResolvedValue({ok: true});
-    await act(async () => root.render(<Dashboard onNewProject={() => {}} onImportProject={onImport}
-      onCreateStarter={async () => {}} />));
+    await act(async () => root.render(<Dashboard idea={{ text: '', kind: 'app' }} onIdea={() => {}} onBuild={async () => {}} onMore={() => {}} onImportProject={onImport} onOpenStarter={async () => {}} />));
     expect(button('New Flash Studio ActionScript 3')).toBeNull();
+    // Folded away under a row of its own: few come for them.
+    const older = host.querySelector<HTMLDetailsElement>('.st-older')!;
+    expect(older.open).toBe(false);
+    expect(older.querySelector('summary')!.textContent).toBe('Older formats: Flash and .NET');
     const launch = button('New .NET Visual Studio VB.NET')!;
+    expect(older.contains(launch)).toBe(true);
     launch.focus();
     act(() => launch.click());
     launch.blur();

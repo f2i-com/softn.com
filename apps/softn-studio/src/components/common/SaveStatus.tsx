@@ -12,8 +12,8 @@ import { exportCurrentProject } from './ProjectActions';
  * Autosave used to be silent: the write's result was discarded, so a full
  * disk or a browser that had revoked storage looked exactly like a saved
  * project until the next start found nothing. This element tells the truth
- * at every moment — saved, saving, or not saved and why — and puts Export
- * bundle next to a failure, because the project is still in memory and a
+ * at every moment — saved, saving, or not saved and why — and puts Download
+ * .softn next to a failure, because the project is still in memory and a
  * file on disk is the way to keep it. It is a live region, so a change is
  * read out without stealing focus; a failure is announced assertively
  * because it is the one state that needs an action.
@@ -28,11 +28,11 @@ function useSaveStatus(): SaveStatus {
 function describeSaveStatus(status: SaveStatus): { label: string; detail: string | null; tone: 'idle' | 'live' | 'ok' | 'error' } {
   switch (status.state) {
     case 'idle':
-      return { label: 'Not saved yet', detail: 'Saves to this browser after the first change.', tone: 'idle' };
+      return { label: 'Not saved yet', detail: 'Saves on this device after the first change.', tone: 'idle' };
     case 'saving':
       return { label: 'Saving…', detail: null, tone: 'live' };
     case 'saved':
-      return { label: 'Saved', detail: `Saved to this browser at ${new Date(status.at).toLocaleTimeString()}. Export a bundle to keep a copy elsewhere.`, tone: 'ok' };
+      return { label: 'Saved', detail: `Saved on this device at ${new Date(status.at).toLocaleTimeString()}. Download the .softn file to keep a copy elsewhere.`, tone: 'ok' };
     case 'failed':
       return { label: 'Not saved', detail: status.message, tone: 'error' };
   }
@@ -102,7 +102,7 @@ export function SaveStatusIndicator({ compact = false }: { compact?: boolean }):
           then nothing is saved over the deletion, and nothing here is lost. */}
       {deleted && !compact && (
         <>
-          <button type="button" onClick={() => void keepDeletedProject()} style={styles.exportBtn} title="Save this project to this browser again, as it is in this tab">
+          <button type="button" onClick={() => void keepDeletedProject()} style={styles.exportBtn} title="Save this project on this device again, as it is in this tab">
             <span>Keep it</span>
           </button>
           <button type="button" onClick={closeDeleted} style={styles.exportBtn} title="Close this project without saving it again">
@@ -111,11 +111,11 @@ export function SaveStatusIndicator({ compact = false }: { compact?: boolean }):
         </>
       )}
       {/* With Keep this tab's version there is room for one of the two, and the bar it sits in
-          has Export bundle beside it (the desktop bar's button, the phone's project menu). */}
+          has Download .softn beside it (the desktop bar's button, the phone's project menu). */}
       {failed && !status.parts && status.reason !== 'deleted' && (
-        <button type="button" onClick={() => void exportCurrentProject()} style={styles.exportBtn} title="Export the project in memory as a .softn file">
+        <button type="button" onClick={() => void exportCurrentProject()} style={styles.exportBtn} title="Download what is in this tab as a .softn file">
           <Icon name="export" size={12} />
-          <span>Export bundle</span>
+          <span>Download .softn</span>
         </button>
       )}
     </div>
@@ -164,7 +164,7 @@ function DeletedChoice({ message }: { message: string }): React.ReactElement {
  */
 function closeDeleted(): void {
   const name = useWorkspaceStore.getState().projectName.trim() || 'This project';
-  if (!window.confirm(`Close ${name}? It was deleted in another tab, so what is in this tab is its only copy. Use Export bundle first to keep one.`)) return;
+  if (!window.confirm(`Close ${name}? It was deleted in another tab, so what is in this tab is its only copy. Use Download .softn first to keep one.`)) return;
   if (beginReplacingProject() === null) return;
   closeDeletedProject();
 }

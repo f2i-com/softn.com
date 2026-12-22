@@ -9,6 +9,7 @@ import { unzipSync } from 'fflate';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   NO_MEMORY,
+  SETTINGS_ROW,
   alreadyRevealed,
   buildRows,
   folderIsOpen,
@@ -19,6 +20,7 @@ import {
   withFolder,
   withMoved,
   withRevealed,
+  withSettingsLast,
   withoutFolder,
   type TreeMemory,
 } from '../src/components/panels/fileTree';
@@ -51,6 +53,17 @@ describe('the rows of the tree', () => {
     expect(second).toMatchObject({ isDir: false, depth: 1, parent: 'pages', position: 2, setSize: 3 });
     expect(rows.find((row) => row.path === 'pages/parts')).toMatchObject({ open: false, count: 1 });
     expect(rows.find((row) => row.path === 'builder')).toMatchObject({ isPrivate: true, open: false, count: 1 });
+  });
+
+  it('end with the settings files in one group, and are counted as if it were a row among them', () => {
+    const rows = withSettingsLast(rowsOf(NO_MEMORY), false);
+    expect(rows.map((row) => row.path)).not.toContain('manifest.json');
+    expect(rows.at(-1)).toMatchObject({ path: SETTINGS_ROW, name: 'Settings files', group: true, open: false, count: 1, position: 7, setSize: 7 });
+    expect(rows.filter((row) => row.depth === 0).map((row) => row.position)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    const open = withSettingsLast(rowsOf(NO_MEMORY), true);
+    expect(open.slice(-2).map((row) => [row.path, row.depth])).toEqual([[SETTINGS_ROW, 0], ['manifest.json', 1]]);
+    // A project with neither has no group.
+    expect(withSettingsLast(rows.filter((row) => !row.group), false).some((row) => row.group)).toBe(false);
   });
 
   it('leave out what is in a closed folder, and show what is in one that was opened', () => {

@@ -36,7 +36,7 @@ beforeEach(() => {
   forgetTreeMemory();
   useFilesPanelStore.getState().setClip(null);
   useAIStore.getState().setAgentState('idle');
-  useEditStore.getState().close();
+  useEditStore.getState().closeAll();
   useWorkspaceStore.getState().reset();
   useVFSStore.getState().reset();
   useVFSStore.getState().hydrateFiles([
@@ -63,9 +63,16 @@ const row = (path: string) => container.querySelector<HTMLElement>(`[role="treei
 /** The file the tree marks as the one showing. */
 const marked = () => container.querySelector('[role="treeitem"][aria-current="true"]')?.getAttribute('data-path') ?? null;
 const notice = () => container.querySelector('.st-files-notice')?.textContent ?? null;
+/** Choose from "+ Add" at the head of the panel. */
+const add = (label: string) => {
+  act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Add to the project"]')!.click());
+  choose(label);
+};
+/** manifest.json is in the group that starts closed. */
+const openSettings = () => act(() => row(':settings').click());
 const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-const menuLabels = () => menuItems().map((item) => item.querySelector('.st-fmenu-label')!.textContent);
-const choose = (label: string) => act(() => menuItems().find((item) => item.querySelector('.st-fmenu-label')!.textContent === label)!.click());
+const menuLabels = () => menuItems().map((item) => item.querySelector('.wb-menu-label')!.textContent);
+const choose = (label: string) => act(() => menuItems().find((item) => item.querySelector('.wb-menu-label')!.textContent === label)!.click());
 const press = (target: Element, key: string, init: KeyboardEventInit = {}) =>
   act(() => { target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })); });
 const rightClick = (target: Element) =>
@@ -116,33 +123,53 @@ describe('the files panel', () => {
     mount();
     expect(useWorkspaceStore.getState().activeFilePath).toBeNull();
     expect(marked()).toBe('ui/main.ui');
-    // The page the app opens on says so.
-    expect(row('ui/main.ui').textContent).toContain('main page');
+    // A row is a drawing and a name. That it is the page the app opens on is said to a screen reader.
+    expect(row('ui/main.ui').querySelector('.wb-file-name')!.textContent).toBe('main.ui');
+    expect(row('ui/main.ui').getAttribute('aria-label')).toContain('the main page');
     expect(vfs().history).toEqual([]);
   });
 
   // A project made in Studio keeps its plan and brief under builder/, which the export leaves
-  // out. The panel counted them into "files in the bundle", twice what the bundle held, and
-  // listed the folder like any other.
-  it('counts the files the export will hold, and says which folder is Studio’s own and not exported', () => {
+  // out. The panel listed the folder like any other.
+  it('says which folder is Studio’s own and not exported', () => {
     act(() => {
       vfs().createFile('builder/blueprint.json', '{}');
       vfs().createFile('builder/requirements.md', '# Club');
     });
     mount();
-    const foot = container.querySelector('.st-files-foot')!.textContent!;
-    expect(foot).toMatch(/^4 files in the bundle, [\d.]+ (bytes|KB)\./);
-    expect(foot).toMatch(/2 more under builder\/ are Agent’s notes: kept with the project, not exported\./);
     expect(row('builder').textContent).toContain('not exported');
-    // The folders that are exported say nothing of the kind, and Studio's own comes last, closed.
+    // The folders that are exported say nothing of the kind, and Studio's own comes after them, closed.
     expect(row('ui').textContent).not.toContain('not exported');
-    expect(shown()[shown().length - 1]).toBe('builder');
+    expect(shown().slice(-2)).toEqual(['builder', ':settings']);
     expect(row('builder').getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('says nothing about Studio’s notes in a project that has none', () => {
+  // Agent listed manifest.json and permission.json among the files, and Builder did not list them at
+  // all: the same app had two lists.
+  it('keeps the settings files in one closed group at the end, which can be opened and nothing else', () => {
+    act(() => vfs().hydrateFiles([...[...vfs().files.values()].map((f) => ({ path: f.path, content: f.content })), { path: 'permission.json', content: '{}' }]));
     mount();
-    expect(container.querySelector('.st-files-foot')!.textContent).toMatch(/^4 files in the bundle, [\d.]+ bytes\.$/);
+    expect(shown().at(-1)).toBe(':settings');
+    expect(row(':settings').textContent).toBe('Settings files');
+    expect(row(':settings').getAttribute('aria-expanded')).toBe('false');
+    expect(row(':settings').getAttribute('aria-label')).toBe('Settings files, folder, 2 files');
+    openSettings();
+    expect(shown().slice(-3)).toEqual([':settings', 'manifest.json', 'permission.json']);
+    // It is no folder of the project: it has no menu of its own, and no key renames or deletes it.
+    expect(row(':settings').querySelector('button')).toBeNull();
+    act(() => row(':settings').focus());
+    press(row(':settings'), 'F2');
+    expect(box()).toBeNull();
+    press(row(':settings'), 'Delete');
+    press(row(':settings'), 'd', { ctrlKey: true });
+    expect(vfs().history).toEqual([]);
+    expect(row('manifest.json')).not.toBeNull();
+  });
+
+  it('opens the group for a settings file that is the active one', () => {
+    useWorkspaceStore.getState().setActiveFilePath('manifest.json');
+    mount();
+    expect(marked()).toBe('manifest.json');
   });
 
   it('makes the file that is chosen the active one', () => {
@@ -159,13 +186,13 @@ describe('the tree', () => {
     mount();
     const tree = container.querySelector('[role="tree"]')!;
     expect(tree.getAttribute('aria-label')).toBe('Project files');
-    expect(shown()).toEqual(['logic', 'logic/main.logic', 'ui', 'ui/pages', 'ui/main.ui', 'manifest.json']);
+    expect(shown()).toEqual(['logic', 'logic/main.logic', 'ui', 'ui/pages', 'ui/main.ui', ':settings']);
     expect(row('ui/pages').getAttribute('aria-expanded')).toBe('false');
     expect(row('ui').getAttribute('aria-expanded')).toBe('true');
     expect(row('ui').getAttribute('aria-level')).toBe('1');
     expect(row('ui/main.ui').getAttribute('aria-level')).toBe('2');
-    expect(row('manifest.json').getAttribute('aria-posinset')).toBe('3');
-    expect(row('manifest.json').getAttribute('aria-setsize')).toBe('3');
+    expect(row(':settings').getAttribute('aria-posinset')).toBe('3');
+    expect(row(':settings').getAttribute('aria-setsize')).toBe('3');
     expect(row('ui').getAttribute('aria-label')).toBe('ui, folder, 2 files');
     expect(row('ui/main.ui').getAttribute('aria-label')).toMatch(/^main\.ui, page, 7 bytes, the main page, on the canvas$/);
   });
@@ -194,6 +221,7 @@ describe('the tree', () => {
 
   it('moves with the arrow keys, Home and End, and opens and closes folders with right and left', () => {
     mount();
+    openSettings();
     act(() => row('logic').focus());
     press(row('logic'), 'ArrowDown');
     expect(focused()).toBe('logic/main.logic');
@@ -218,6 +246,7 @@ describe('the tree', () => {
 
   it('opens a file with Enter, and jumps to a name as it is typed', () => {
     mount();
+    openSettings();
     act(() => row('logic').focus());
     press(row('logic'), 'm');
     expect(focused()).toBe('logic/main.logic');
@@ -276,6 +305,7 @@ describe('the menu of a row', () => {
 
   it('opens from the keyboard with the menu key or Shift+F10, moves with the arrows, and Escape gives the focus back', () => {
     mount();
+    openSettings();
     act(() => row('manifest.json').focus());
     press(row('manifest.json'), 'F10', { shiftKey: true });
     expect(menuLabels()[0]).toBe('Open');
@@ -294,7 +324,7 @@ describe('the menu of a row', () => {
 
   it('closes on a press outside it', () => {
     mount();
-    rightClick(row('manifest.json'));
+    rightClick(row('ui/main.ui'));
     act(() => { document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
     expect(document.querySelector('[role="menu"]')).toBeNull();
   });
@@ -354,6 +384,7 @@ describe('renaming', () => {
 
   it('is refused for the manifest, with the reason', () => {
     mount();
+    openSettings();
     act(() => row('manifest.json').focus());
     press(row('manifest.json'), 'F2');
     expect(box()).toBeNull();
@@ -473,6 +504,7 @@ describe('copy, cut, paste and duplicate', () => {
 
   it('a paste on a file puts the copy beside it', async () => {
     mount();
+    openSettings();
     act(() => row('manifest.json').focus());
     press(row('manifest.json'), 'c', { ctrlKey: true });
     act(() => row('ui/main.ui').focus());
@@ -482,6 +514,7 @@ describe('copy, cut, paste and duplicate', () => {
 
   it('what was copied in one project is not pasted into another', async () => {
     mount();
+    openSettings();
     act(() => row('manifest.json').focus());
     press(row('manifest.json'), 'c', { ctrlKey: true });
     act(() => useWorkspaceStore.setState({ projectId: 'another-project' }));
@@ -494,6 +527,7 @@ describe('copy, cut, paste and duplicate', () => {
 describe('files from the computer', () => {
   it('a pasted screenshot gets a name that says what it is, goes with the assets, and has the focus', async () => {
     mount();
+    openSettings();
     act(() => row('manifest.json').focus());
     const event = await paste(row('manifest.json'), [fileOf('image.png', PNG, Date.now())]);
     expect(event.defaultPrevented).toBe(true);
@@ -528,6 +562,7 @@ describe('files from the computer', () => {
 
   it('a paste into the box a name is typed in is the box’s own', async () => {
     mount();
+    openSettings();
     act(() => row('manifest.json').focus());
     press(row('manifest.json'), 'c', { ctrlKey: true });
     act(() => row('ui/main.ui').focus());
@@ -537,10 +572,9 @@ describe('files from the computer', () => {
     expect(groupHistory(vfs().history)).toHaveLength(0);
   });
 
-  it('chosen with the Add files button go where each belongs by kind', async () => {
+  it('chosen from "+ Add" go where each belongs by kind', async () => {
     mount();
-    const add = [...container.querySelectorAll<HTMLButtonElement>('.st-files-bar button')].find((b) => b.textContent === 'Add files')!;
-    act(() => add.click());
+    add('Picture or other file');
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     expect(input.multiple).toBe(true);
     Object.defineProperty(input, 'files', { configurable: true, value: [fileOf('logo.png'), fileOf('about.html', new TextEncoder().encode('<h1>About</h1>'))] });
@@ -636,8 +670,7 @@ describe('new files and folders', () => {
 
   it('New folder makes a folder that is there, marked empty, until a file is put in it; nothing is written for it', () => {
     mount();
-    const newFolder = container.querySelector<HTMLButtonElement>('.st-files-bar button[aria-label="New folder"]')!;
-    act(() => newFolder.click());
+    add('Folder');
     typeName('icons');
     press(box()!, 'Enter');
     expect(shown()).toContain('icons');
@@ -645,8 +678,8 @@ describe('new files and folders', () => {
     expect(row('icons').getAttribute('aria-label')).toBe('icons, folder, empty');
     expect(vfs().history).toEqual([]);
     expect(focused()).toBe('icons');
-    // New file with the folder selected goes into it, and the folder is a folder like any other.
-    act(() => container.querySelector<HTMLButtonElement>('.st-files-bar button[aria-label="New file"]')!.click());
+    // A file made with the folder selected goes into it, and the folder is a folder like any other.
+    add('Code file');
     typeName('home.svg');
     press(box()!, 'Enter');
     expect(vfs().files.has('icons/home.svg')).toBe(true);
@@ -655,7 +688,7 @@ describe('new files and folders', () => {
 
   it('a new folder can be renamed and deleted like any other, though it holds no file', () => {
     mount();
-    act(() => container.querySelector<HTMLButtonElement>('.st-files-bar button[aria-label="New folder"]')!.click());
+    add('Folder');
     typeName('icons');
     press(box()!, 'Enter');
     press(row('icons'), 'F2');
@@ -666,6 +699,55 @@ describe('new files and folders', () => {
     press(row('glyphs'), 'Delete');
     expect(shown()).not.toContain('glyphs');
     expect(vfs().history).toEqual([]);
+  });
+});
+
+describe('"+ Add"', () => {
+  it('makes a page beside the page the app opens on, in the language that one is in, when the name has no ending', () => {
+    mount();
+    add('Page');
+    typeName('about');
+    expect(hint()).toContain('about.ui');
+    press(box()!, 'Enter');
+    expect(vfs().files.has('ui/about.ui')).toBe(true);
+    // A name with an ending keeps it.
+    add('Code file');
+    typeName('extra.logic');
+    press(box()!, 'Enter');
+    expect([...vfs().files.keys()].filter((path) => path.endsWith('extra.logic'))).toHaveLength(1);
+  });
+
+  it('makes a page of an HTML app an HTML page', () => {
+    vfs().reset();
+    vfs().hydrateFiles([
+      { path: 'manifest.json', content: JSON.stringify({ name: 'Club', version: '1.0.0', main: 'index.html' }) },
+      { path: 'index.html', content: '<h1>Club</h1>' },
+    ]);
+    mount();
+    add('Page');
+    typeName('about');
+    press(box()!, 'Enter');
+    expect(vfs().files.has('about.html')).toBe(true);
+  });
+
+  it('puts a backend file in backend/, and leaves no folder behind when no name is given', () => {
+    mount();
+    add('Backend file');
+    expect(shown()).toContain('backend');
+    press(box()!, 'Escape');
+    expect(shown()).not.toContain('backend');
+    add('Backend file');
+    typeName('scores');
+    press(box()!, 'Enter');
+    expect(vfs().files.has('backend/scores.php')).toBe(true);
+  });
+
+  it('is off, with the reason, while the AI is working', () => {
+    useAIStore.getState().setAgentState('building');
+    mount();
+    add('Page');
+    expect(box()).toBeNull();
+    expect(menuItems().every((item) => item.getAttribute('aria-disabled') === 'true' && item.title.startsWith('The AI is working'))).toBe(true);
   });
 });
 
@@ -695,7 +777,7 @@ describe('while the AI is working', () => {
   it('keeps every action that changes the project in the menu, off, with the reason, and leaves the others on', () => {
     mount();
     rightClick(row('ui'));
-    const state = Object.fromEntries(menuItems().map((item) => [item.querySelector('.st-fmenu-label')!.textContent, item.getAttribute('aria-disabled') === 'true']));
+    const state = Object.fromEntries(menuItems().map((item) => [item.querySelector('.wb-menu-label')!.textContent, item.getAttribute('aria-disabled') === 'true']));
     expect(state).toEqual({
       'New file': true, 'New folder': true, 'Add files here': true, Paste: true, Rename: true, Duplicate: true, Cut: true, Delete: true,
       Copy: false, 'Download as a zip': false, 'Copy path': false,

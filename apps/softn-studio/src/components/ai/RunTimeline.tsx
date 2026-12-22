@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAIStore, useVFSStore } from '../../stores';
+import { Running } from '@softn/editor-shared/Workbench';
 import { Icon } from '../common/Icon';
 import type { ChatMessage } from '../../types/studio';
 import type { AgentRunRecord, LiveReply, RunEntry } from '../../lib/agent/types';
@@ -344,7 +345,7 @@ export const RunTimeline = memo(function RunTimeline({ message, live: driven, ac
     <section className="st-run" data-state={status} aria-label="Agent run">
       <header className="st-run-head">
         <span className="st-run-state" data-state={status}>
-          {running ? <span className="st-live">{STATUS_TEXT[status]}</span> : <span>{STATUS_TEXT[status]}</span>}
+          {running ? <Running>{STATUS_TEXT[status]}</Running> : <span>{STATUS_TEXT[status]}</span>}
         </span>
         <span className="st-run-counts">
           <span title="Tool calls in this run">{run.steps}/{run.maxSteps} steps</span>

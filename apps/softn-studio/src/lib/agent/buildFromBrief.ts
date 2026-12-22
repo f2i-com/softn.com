@@ -9,6 +9,7 @@ import { resolveModel } from '../aiProvider';
 import { useAIStore } from '../../stores/aiStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { startAgentRun } from './runAgent';
+import { isUnnamed } from '../newProject';
 import { randomUUID } from '@softn/bundle-format/crypto';
 
 /** Whether a build can start now: a brief, and a provider with a model. */
@@ -31,7 +32,9 @@ export function buildFromBrief(): boolean {
   useAIStore.getState().addMessage({
     id: randomUUID(),
     role: 'user',
-    content: `Build ${brief.appName} as the brief describes: ${brief.description}${pages}${collections}`,
+    content: isUnnamed(brief.appName)
+      ? `Build this: ${brief.description}${pages}${collections}\n\nGive it a short name, on its page and in manifest.json.`
+      : `Build ${brief.appName}: ${brief.description}${pages}${collections}`,
     timestamp: Date.now(),
   });
   // Open the chat, where the run shows. setLeftPanel toggles a panel that is

@@ -131,7 +131,7 @@ describe('building a new app (Anthropic tool_use)', () => {
     expect(buildFromBrief()).toBe(true);
     await vi.waitFor(() => expect(lastRun().run.status).toBe('finished'));
     const request = useAIStore.getState().messages.find((m) => m.role === 'user')!;
-    expect(request.content).toBe('Build Habits as the brief describes: Track daily habits Pages: Today, Stats. Data: habits.');
+    expect(request.content).toBe('Build Habits: Track daily habits Pages: Today, Stats. Data: habits.');
     expect(provider.bodies[0].model).toBe('planner-model');
     expect(JSON.stringify(provider.bodies[0].messages)).toContain('The project was just scaffolded from the brief');
     expect(JSON.stringify(provider.bodies[0].system)).not.toContain('scaffolded');
@@ -916,7 +916,7 @@ describe('stopping and limits', () => {
     expect(provider.count()).toBe(2);
     const { run } = lastRun();
     expect(run.status).toBe('failed');
-    expect(run.reason).toMatch(/cut off at the output limit \(4,096 tokens\) again .* Raise Max output tokens in Settings → Agent runs/);
+    expect(run.reason).toMatch(/cut off at the output limit \(4,096 tokens\) again .* Raise Max output tokens in Settings → Limits/);
     expect(useVFSStore.getState().files.has('ui/cut.ui')).toBe(false);
   });
 
@@ -990,7 +990,7 @@ describe('stopping and limits', () => {
     expect(provider.count()).toBe(1);
     expect(run.status).toBe('failed');
     expect(run.reason).toContain('max_tokens is larger than this model allows');
-    expect(run.reason).toMatch(/Max output tokens \(Settings → Agent runs\)/);
+    expect(run.reason).toMatch(/Max output tokens \(Settings → Limits\)/);
     expect(run.reason).not.toMatch(/API key/);
   });
 

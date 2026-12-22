@@ -14,6 +14,7 @@ import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { askText, permissionAsk } from '@softn/bundle-format/capabilities';
 import { registerAllBuiltins } from '@softn/components';
 import { configureZippWasmSource } from '@softn/core';
 import { VisualCanvas } from '../src/components/canvas/VisualCanvas';
@@ -66,9 +67,10 @@ const settle = async (ms = 1500) => {
 const shown = () => container.querySelector('[data-softn-preview-content]')?.textContent ?? '';
 const remoteImage = () => container.querySelector('[data-softn-preview-content] img[src^="https://images.example/"]');
 const note = () => container.querySelector<HTMLElement>('[data-preview-capabilities]');
+const press = (name: string) => act(async () => [...note()!.querySelectorAll('button')].find((button) => button.textContent === name)!.click());
 
 describe('the preview of a project that asks for the network', () => {
-  it('fetches nothing from another site until the person allows it, then does, and stops when withheld again', async () => {
+  it('asks in Runtime’s words, fetches nothing until the person allows it, then does, and stops when it is turned off', async () => {
     useVFSStore.getState().hydrateFiles(project({ permissions: { net: { enabled: true, allowed_hosts: ['images.example'] } } }));
     await act(async () => { root.render(<VisualCanvas />); });
     await settle();
@@ -76,18 +78,33 @@ describe('the preview of a project that asks for the network', () => {
     expect(shown()).toContain('Buy milk');
     expect(remoteImage()).toBeNull();
     expect(note()?.dataset.previewCapabilities).toBe('withheld');
-    expect(note()?.textContent).toContain('This project asks for net');
+    // Marked while it asks: no app may hold the mouse then.
+    expect(note()?.dataset.softnConsent).toBe('asking');
+    const { question } = permissionAsk('Tasks', ['net'], { permissions: { net: { enabled: true, allowed_hosts: ['images.example'] } } });
+    expect(note()?.querySelector('p')?.textContent).toBe(askText(question));
+    expect([...note()!.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Not now', 'Allow']);
 
-    const allow = [...note()!.querySelectorAll('button')].find((button) => button.textContent === 'Allow in preview')!;
-    await act(async () => { allow.click(); });
+    // Not now leaves the question one press away, and the keyboard on it.
+    await press('Not now');
+    expect(note()?.textContent).toBe('Running with permissions off.Review permissions');
+    expect(note()?.dataset.softnConsent).toBe('');
+    expect(document.activeElement?.textContent).toBe('Review permissions');
+    expect(remoteImage()).toBeNull();
+    await press('Review permissions');
+    // For a moment Allow takes no press, so that one meant for what was there before is not an answer.
+    expect([...note()!.querySelectorAll('button')].map((button) => button.disabled)).toEqual([false, true]);
+    await settle(600);
+
+    await press('Allow');
     await settle();
     expect(note()?.dataset.previewCapabilities).toBe('allowed');
     expect(remoteImage()).not.toBeNull();
     expect(shown()).toContain('Buy milk');
 
-    const withhold = [...note()!.querySelectorAll('button')].find((button) => button.textContent === 'Withhold again')!;
-    await act(async () => { withhold.click(); });
+    expect(note()?.textContent).toBe('Running with permissions on.Turn them off');
+    await press('Turn them off');
     await settle();
+    expect(note()?.dataset.previewCapabilities).toBe('withheld');
     expect(remoteImage()).toBeNull();
   }, 60_000);
 
@@ -95,8 +112,7 @@ describe('the preview of a project that asks for the network', () => {
     useVFSStore.getState().hydrateFiles(project({ permissions: { net: { enabled: true, allowed_hosts: ['images.example'] } } }));
     await act(async () => { root.render(<VisualCanvas />); });
     await settle();
-    const allow = [...note()!.querySelectorAll('button')].find((button) => button.textContent === 'Allow in preview')!;
-    await act(async () => { allow.click(); });
+    await press('Allow');
     await settle();
     expect(remoteImage()).not.toBeNull();
     await act(async () => {

@@ -5,7 +5,7 @@ import { useAIStore, useVFSStore, useWorkspaceStore } from '../../stores';
 import { gameEditorOpen } from '../../stores/gameEditor';
 import { confirmLeaveDraft } from '../../lib/handEdit';
 import { hasGameFiles } from '../../lib/sourceKinds';
-import { Icon } from '../common/Icon';
+import { Glyph } from '../panels/fileGlyphs';
 
 export function useGameEditorAction() {
   const game = useVFSStore(s => hasGameFiles(s.files));
@@ -21,9 +21,9 @@ export function useGameEditorAction() {
 export function GameEditorButton() {
   const action = useGameEditorAction();
   if (!action.game) return null;
-  return <button type="button" className="st-btn st-btn-sm st-topbar-across" title={action.title}
+  return <button type="button" className="wb-tool st-topbar-across" title={action.title}
     aria-label="Open Game Studio" aria-haspopup="dialog" disabled={action.disabled} onClick={action.open}>
-    <Icon name="cube" size={16}/><span>Game Studio</span>
+    <Glyph name="game" /><span>Game Studio</span>
   </button>;
 }
 

@@ -29,7 +29,7 @@ const passingChecks: AgentEnvironment = {
   runFunction: async () => ({ ok: true, text: '' }),
 };
 
-const FULL: SaveResult = { ok: false, reason: 'quota', message: 'This project is larger than the browser will store. Export the bundle to keep it.' };
+const FULL: SaveResult = { ok: false, reason: 'quota', message: 'This project is larger than the browser will store. Download the .softn file to keep it.' };
 
 let autosave: AutosaveController | null = null;
 /** Whether the browser refuses the next saves, as a full disk does. */

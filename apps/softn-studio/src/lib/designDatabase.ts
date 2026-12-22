@@ -5,6 +5,12 @@ import type { VFSFile } from '../types/studio';
 export const fieldKinds = ['string', 'number', 'integer', 'boolean', 'date', 'email', 'url'] as const;
 export type DatabaseTarget = 'local' | 'formlogic';
 
+const typeNames: Record<typeof fieldKinds[number], string> = {
+  string: 'Text', number: 'Number', integer: 'Whole number', boolean: 'Yes or no', date: 'Date', email: 'Email', url: 'Web address',
+};
+/** A field's type in words. One this editor does not make (`select`, `relation`) keeps its own name. */
+export const typeName = (type: string): string => Object.hasOwn(typeNames, type) ? typeNames[type as keyof typeof typeNames] : type;
+
 /** Only decode/read project text used by the designer. Retain every path for collision checks. */
 export function databaseFiles(files: Map<string, VFSFile>) {
   const sources: Record<string, string> = Object.create(null);

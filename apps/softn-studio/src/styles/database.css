@@ -34,6 +34,11 @@
   grid-template-columns: 1fr 1fr;
 }
 
+/* Alone where it goes was said before the dialog opened. */
+.st-db-storage > label:only-child {
+  grid-column: 1 / -1;
+}
+
 .st-db-dialog label {
   display: grid;
   gap: 5px;

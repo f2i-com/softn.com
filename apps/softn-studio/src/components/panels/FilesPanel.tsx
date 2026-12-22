@@ -1,9 +1,9 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { assetObjectUrl } from '@softn/core/authoring';
+import { AddMenu, HideButton, type MenuAction } from '@softn/editor-shared/Workbench';
 import { useAIStore, useVFSStore, useWorkspaceStore } from '../../stores';
+import { useCanvasView } from '../../stores/canvasView';
+import { useEditStore } from '../../stores/editStore';
 import { useFilesPanelStore, type FileClip } from '../../stores/filesPanelStore';
-import { mediaKindFor } from '../canvas/MediaView';
-import { bundleSummary } from '../../lib/exportBundle';
 import {
   PRIVATE_REASON,
   addFiles,
@@ -22,14 +22,14 @@ import {
   type FileOpResult,
   type IncomingFile,
 } from '../../lib/fileOps';
-import { folderOf, nameOf, shortSize, sizeWords, typedName } from '../../lib/fileRules';
+import { folderOf, nameOf, sizeWords, typedName } from '../../lib/fileRules';
 import { downloadEntry, incomingFromDrop, incomingFromPaste } from '../../lib/fileTransfer';
-import { confirmShowing } from '../../lib/handEdit';
 import { getBundleEntryPath } from '../../lib/studioProject';
 import type { VFSFile } from '../../types/studio';
 import { FileMenu, type FileMenuItem, type FileMenuPlace } from './FileMenu';
 import { Glyph, fileKind } from './fileGlyphs';
 import {
+  SETTINGS_ROW,
   alreadyRevealed,
   buildRows,
   folderIsOpen,
@@ -39,6 +39,7 @@ import {
   withFolder,
   withMoved,
   withRevealed,
+  withSettingsLast,
   withoutFolder,
   type TreeMemory,
   type TreeRow,
@@ -81,31 +82,17 @@ function bytesOf(file: VFSFile): number {
   return size;
 }
 
-/** A picture larger than this is drawn as the picture sign, not decoded whole for sixteen pixels of it. */
-const THUMBNAIL_LIMIT = 4 * 1024 * 1024;
-
-/** A picture as its own small self beside its name. */
-const Thumbnail: React.FC<{ path: string; content: string | Uint8Array }> = ({ path, content }) => {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    let made: string | null = null;
-    try {
-      made = assetObjectUrl(path, content);
-    } catch {
-      // No way to draw it here: the sign for a picture stands in.
-    }
-    setUrl(made);
-    return () => {
-      if (made?.startsWith('blob:')) URL.revokeObjectURL(made);
-    };
-  }, [path, content]);
-  if (!url) return <span className="st-tree-kind"><Glyph name="picture" /></span>;
-  return <img className="st-tree-thumb" src={url} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setUrl(null)} />;
-};
-
 type Editing =
   | { kind: 'rename'; path: string; isDir: boolean; value: string; problem: string | null }
-  | { kind: 'new-file' | 'new-folder'; folder: string; value: string; problem: string | null };
+  | { kind: 'new-file' | 'new-folder'; folder: string; value: string; problem: string | null; as?: NewFile };
+
+/** A file chosen from "+ Add": what is asked for, and the ending a name typed without one is given. */
+interface NewFile {
+  label: string;
+  ending: string;
+  /** Its folder is there only for this, and goes again if the file is not made. */
+  madeFolder?: boolean;
+}
 
 interface Notice {
   tone: 'done' | 'caution' | 'refused';
@@ -165,16 +152,16 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }) => {
+/** `onHide` puts the panel away, where it stands beside the page. */
+export const FilesPanel: React.FC<{ onOpenFile?: () => void; onHide?: () => void }> = ({ onOpenFile, onHide }) => {
   const [projectTool, setProjectTool] = useState<'backend' | 'database' | null>(null);
-  function openProjectTool(button: HTMLButtonElement, tool: 'backend' | 'database') {
-    // WebKit does not focus a button on pointer activation. Give the modal a return target.
-    button.focus();
-    setProjectTool(tool);
-  }
   const files = useVFSStore((s) => s.files);
   const activeFilePath = useWorkspaceStore((s) => s.activeFilePath);
   const setActiveFilePath = useWorkspaceStore((s) => s.setActiveFilePath);
+  // The files with something typed in them and not saved, as one string: it is the same from
+  // letter to letter, so typing in the editor does not draw this panel again.
+  const unsavedKey = useEditStore((s) => [...s.drafts.keys()].join('\n'));
+  const unsaved = useMemo(() => (unsavedKey ? unsavedKey.split('\n') : []), [unsavedKey]);
   const projectId = useWorkspaceStore((s) => s.projectId);
   const busy = useAIStore((s) => s.agentState === 'building');
   const clip = useFilesPanelStore((s) => s.clip);
@@ -233,10 +220,10 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
 
   const paths = useMemo(() => [...files.keys()], [files]);
   const empty = useMemo(() => stillEmpty(memory.empty, paths), [memory.empty, paths]);
-  const rows = useMemo(() => buildRows(paths, empty, (path, depth) => folderIsOpen(memory, path, depth)), [paths, empty, memory]);
-  // "In the bundle" is said of what Export bundle will write, counted from its own plan: a
-  // project made here keeps its brief and plan under builder/, which the export leaves out.
-  const bundle = useMemo(() => bundleSummary(files), [files]);
+  const rows = useMemo(
+    () => withSettingsLast(buildRows(paths, empty, (path, depth) => folderIsOpen(memory, path, depth)), memory.open.includes(SETTINGS_ROW)),
+    [paths, empty, memory],
+  );
   const entryPath = useMemo(() => getBundleEntryPath(files), [files]);
   // The file showing on the canvas: the workspace's active file, and with none (or one that
   // is gone) the bundle's entry, which is what the canvas falls back to. The panel marks it
@@ -291,7 +278,7 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
   const stop = cursorRow?.path ?? rowOf(shownPath)?.path ?? rows[0]?.path ?? null;
 
   /** The folder a new file, a new folder or a paste of the panel's own goes to: the row's, or the one it is in. */
-  const folderAt = (row: TreeRow | undefined | null): string => (row ? (row.isDir ? row.path : row.parent) : '');
+  const folderAt = (row: TreeRow | undefined | null): string => (!row || row.group ? '' : row.isDir ? row.path : row.parent);
   /** Where files from the computer go: the folder pointed at, and with none where each belongs by kind. */
   const folderForIncoming = (row: TreeRow | undefined | null): string | null => folderAt(row) || null;
 
@@ -341,10 +328,8 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
   };
 
   const openFile = (path: string) => {
-    // Another file takes the canvas from the one being edited by hand: a draft that is not
-    // saved is asked about first.
-    if (!confirmShowing(path)) return;
     setActiveFilePath(path);
+    useCanvasView.getState().fileChosen();
     onOpenFile?.();
   };
 
@@ -353,8 +338,10 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
   // ── Names: rename, new file, new folder ─────────────────────────────────
 
   const endEdit = () => {
+    const was = now.current.editing;
     now.current.editing = null;
     setEditing(null);
+    if (was?.kind === 'new-file' && was.as?.madeFolder) setMemory((memory) => ({ ...memory, empty: memory.empty.filter((path) => path !== was.folder) }));
   };
 
   const startRename = (row: TreeRow) => {
@@ -368,14 +355,28 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
     setEditing({ kind: 'rename', path: row.path, isDir: row.isDir, value: row.name, problem: null });
   };
 
-  const startNew = (kind: 'new-file' | 'new-folder', folder: string) => {
+  const startNew = (kind: 'new-file' | 'new-folder', folder: string, as?: NewFile) => {
     const stopped = busyReason() ?? (folder !== '' && isPrivateEntry(folder) ? PRIVATE_REASON : null);
     if (stopped) {
       refuse(stopped);
       return;
     }
     if (folder !== '') setMemory((was) => withFolder(withRevealed(was, folder), folder, true));
-    setEditing({ kind, folder, value: '', problem: null });
+    // A row still waiting for the focus would take it from the box, which gives up a name when it loses it.
+    wantFocus.current = null;
+    setEditing({ kind, folder, value: '', problem: null, as });
+  };
+
+  /** No file or folder was made: the focus goes to the folder it was for, if that is still there. */
+  const backFrom = (edit: Exclude<Editing, { kind: 'rename' }>) => {
+    if (edit.folder !== '' && !edit.as?.madeFolder) focusRow(edit.folder);
+    else treeRef.current?.focus();
+  };
+
+  /** The name as it was typed, with the ending of the kind that was chosen where it was given none. */
+  const nameTyped = (edit: Editing): string => {
+    const typed = edit.value.trim();
+    return edit.kind === 'new-file' && edit.as && typed !== '' && !typed.includes('.') ? typed + edit.as.ending : typed;
   };
 
   /** Give the name that was typed. By Enter a refusal keeps the box open with the reason; by a click elsewhere it is said below. */
@@ -390,7 +391,7 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
         refuse(reason);
       }
     };
-    const typed = edit.value.trim();
+    const typed = nameTyped(edit);
     if (edit.kind === 'rename') {
       if (typed === '' || typed === nameOf(edit.path)) {
         endEdit();
@@ -408,7 +409,7 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
     }
     if (typed === '') {
       endEdit();
-      if (how === 'enter' && edit.folder !== '') focusRow(edit.folder);
+      if (how === 'enter') backFrom(edit);
       return;
     }
     if (edit.kind === 'new-file') {
@@ -420,7 +421,7 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
       endEdit();
       settle(result, { focus: how === 'enter' });
       // A file that was just made is the one to work on.
-      if (result.focus && confirmShowing(result.focus)) setActiveFilePath(result.focus);
+      if (result.focus) setActiveFilePath(result.focus);
       return;
     }
     const made = newFolderPath(edit.folder, typed, now.current.empty);
@@ -439,20 +440,19 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
     const edit = now.current.editing;
     endEdit();
     if (edit?.kind === 'rename') focusRow(edit.path);
-    else if (edit && edit.folder !== '') focusRow(edit.folder);
-    else treeRef.current?.focus();
+    else if (edit) backFrom(edit);
   };
 
   /** Under the box: the name the file will really have, or why it cannot have that one. */
   const hint = (edit: Editing): { text: string; tone: 'said' | 'refused' } | null => {
     if (edit.problem) return { text: edit.problem, tone: 'refused' };
     if (edit.value.trim() === '') {
-      if (edit.kind === 'new-file') return { text: 'A name with its ending, such as about.html or notes.txt.', tone: 'said' };
+      if (edit.kind === 'new-file') return { text: edit.as ? `${edit.as.label}: a name, such as example${edit.as.ending}.` : 'A name with its ending, such as about.html or notes.txt.', tone: 'said' };
       return null;
     }
-    const verdict = typedName(edit.value);
+    const verdict = typedName(nameTyped(edit));
     if (!verdict.ok) return { text: verdict.reason, tone: 'refused' };
-    return verdict.changed ? { text: `It will be named ${verdict.name}.`, tone: 'said' } : null;
+    return verdict.name !== edit.value.trim() ? { text: `It will be named ${verdict.name}.`, tone: 'said' } : null;
   };
 
   // ── Files from the computer ─────────────────────────────────────────────
@@ -710,7 +710,9 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
     const element = target.closest<HTMLElement>('[data-row]');
     if (target !== event.currentTarget && target !== element) return;
     const index = element ? Number(element.dataset.row) : -1;
-    const row = index >= 0 ? rows[index] : undefined;
+    const at = index >= 0 ? rows[index] : undefined;
+    // The group is opened and closed and nothing else: it is no file or folder of the project.
+    const row = at?.group ? undefined : at;
     const mod = event.ctrlKey || event.metaKey;
     const done = () => event.preventDefault();
 
@@ -763,24 +765,29 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
         moveTo(rows.length - 1);
         return;
       case 'ArrowRight':
-        if (!row?.isDir) return;
+        if (!at?.isDir) return;
         done();
-        if (!row.open) toggle(row);
-        else if ((rows[index + 1]?.depth ?? -1) > row.depth) moveTo(index + 1);
+        if (!at.open) toggle(at);
+        else if ((rows[index + 1]?.depth ?? -1) > at.depth) moveTo(index + 1);
         return;
       case 'ArrowLeft': {
-        if (!row) return;
+        if (!at) return;
         done();
-        if (row.isDir && row.open) toggle(row);
-        else if (row.parent !== '') moveTo(rows.findIndex((other) => other.path === row.parent));
+        if (at.isDir && at.open) {
+          toggle(at);
+          return;
+        }
+        let above = index - 1;
+        while (above >= 0 && rows[above].depth >= at.depth) above--;
+        moveTo(above);
         return;
       }
       case 'Enter':
       case ' ':
-        if (!row) return;
+        if (!at) return;
         done();
-        if (row.isDir) toggle(row);
-        else openFile(row.path);
+        if (at.isDir) toggle(at);
+        else openFile(at.path);
         return;
       case 'F2':
         if (!row) return;
@@ -923,60 +930,49 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
     </div>
   );
 
-  const indentOf = (depth: number) => 8 + depth * 14;
+  const indentOf = (depth: number) => 12 + depth * 16;
 
   /** The row a name is typed into for a file or folder that is not made yet. */
   const newRow = (depth: number) => newAt && (
     <React.Fragment key="new">
-      <div className="st-tree-item" role="treeitem" aria-level={depth + 1} aria-selected={false} aria-label={newAt.kind === 'new-file' ? 'New file' : 'New folder'} style={{ paddingLeft: indentOf(depth) }}>
-        <span className="st-tree-twist" />
-        <span className="st-tree-kind"><Glyph name={newAt.kind === 'new-file' ? 'file' : 'folder'} /></span>
+      <div className="wb-file st-tree-item" role="treeitem" aria-level={depth + 1} aria-selected={false} aria-label={newAt.kind === 'new-file' ? 'New file' : 'New folder'} style={{ paddingLeft: indentOf(depth) }}>
+        <Glyph name={newAt.kind === 'new-file' ? 'file' : 'folder'} />
         {nameBox(newAt.kind === 'new-file' ? 'Name of the new file' : 'Name of the new folder')}
       </div>
-      {hintRow(indentOf(depth) + 34)}
+      {hintRow(indentOf(depth) + 24)}
     </React.Fragment>
   );
 
-  const bar = (
-    <div className="st-files-bar" role="toolbar" aria-label="Add to the project">
-      <button
-        type="button"
-        className="st-btn st-btn-sm"
-        aria-disabled={busy || undefined}
-        title={busy ? BUSY_NOTE : 'Add pictures and other files from this computer. You can also drop them on the panel, or paste a picture.'}
-        onClick={() => pick(null)}
-      >
-        <Glyph name="add" size={15} />
-        Add files
-      </button>
-      <button type="button" className="st-files-tool" aria-label="New file" title={busy ? BUSY_NOTE : 'New file'} aria-disabled={busy || undefined} onClick={() => startNew('new-file', folderAt(cursorRow))}>
-        <Glyph name="new-file" />
-      </button>
-      <button type="button" className="st-files-tool" aria-label="New folder" title={busy ? BUSY_NOTE : 'New folder'} aria-disabled={busy || undefined} onClick={() => startNew('new-folder', folderAt(cursorRow))}>
-        <Glyph name="new-folder" />
-      </button>
-      <button
-        type="button"
-        className="st-files-tool"
-        aria-label="More for the project’s files"
-        title="More: new file, new folder, add files, paste"
-        aria-haspopup="menu"
-        aria-expanded={menu !== null && menu.path === null}
-        data-menu-opener
-        onClick={(event) => (menu && menu.path === null ? closeMenu(false) : openMenu(null, below(event.currentTarget), event.currentTarget))}
-      >
-        <Glyph name="more" />
-      </button>
-    </div>
-  );
-
-  const summary = (
-    <p className="st-files-foot">
-      <span className="num">{bundle.files}</span> {bundle.componentSource ? 'project files' : `file${bundle.files !== 1 ? 's' : ''} in the bundle`}, <span className="num">{sizeWords(bundle.bytes)}</span>.
-      {bundle.componentSource && ' Export includes ready-to-run JavaScript alongside your source.'}
-      {bundle.privateFiles > 0 && ` ${bundle.privateFiles} more under builder/ ${bundle.privateFiles === 1 ? 'is' : 'are'} Agent’s notes: kept with the project, not exported.`}
-    </p>
-  );
+  // What is made, and in what language, is the project's: a page of an app in SoftN's own language is a .ui file.
+  const classic = entryPath?.endsWith('.ui') ?? false;
+  const python = paths.some((path) => /^(?!builder\/).*\.py$/i.test(path));
+  const code = classic ? (python ? '.py' : '.logic') : python ? '.py' : paths.some((path) => /^(?!builder\/).*\.tsx?$/i.test(path)) ? '.ts' : '.js';
+  /** Beside the row the keyboard is on, or where the app keeps its own: not among what it shows or serves. */
+  const folderFor = (own: string): string => {
+    const here = folderAt(cursorRow);
+    return cursorRow && !/^(?:assets|backend|server|builder)(?:\/|$)/i.test(here) ? here : own;
+  };
+  const startBackendFile = () => {
+    const there = rows.some((row) => row.path === 'backend');
+    if (!there) setMemory((was) => ({ ...was, empty: [...was.empty, 'backend'] }));
+    startNew('new-file', 'backend', { label: 'Backend file', ending: '.php', madeFolder: !there });
+  };
+  const off = busy ? BUSY_NOTE : null;
+  const heldHere = clip && clip.projectId === projectId;
+  const add: MenuAction[] = [
+    { id: 'page', label: 'Page', icon: <Glyph name="page" />, disabled: off,
+      onSelect: () => startNew('new-file', folderFor(classic && entryPath ? folderOf(entryPath) : ''), { label: 'Page', ending: classic ? '.ui' : '.html' }) },
+    { id: 'code', label: 'Code file', icon: <Glyph name="logic" />, disabled: off,
+      onSelect: () => startNew('new-file', folderFor(classic && paths.some((path) => path.startsWith('logic/')) ? 'logic' : ''), { label: 'Code file', ending: code }) },
+    { id: 'files', label: 'Picture or other file', icon: <Glyph name="picture" />, disabled: off, onSelect: () => pick(null) },
+    { id: 'folder', label: 'Folder', icon: <Glyph name="folder" />, disabled: off, onSelect: () => startNew('new-folder', folderAt(cursorRow)) },
+    ...(heldHere ? [{ id: 'paste', label: 'Paste', icon: <Glyph name="paste" />, disabled: off, onSelect: () => void pasteFromMenu(cursorRow ?? null) }] : []),
+    { id: 'backend', label: 'Backend file', icon: <Glyph name="server" />, group: true, disabled: off, onSelect: startBackendFile },
+    ...(!onOpenFile && files.has('manifest.json') ? [
+      { id: 'table', label: 'Table', icon: <Glyph name="data" />, disabled: off, onSelect: () => setProjectTool('database') },
+      { id: 'formlogic', label: 'FormLogic tables and API', icon: <Glyph name="data" />, disabled: off, onSelect: () => setProjectTool('backend') },
+    ] : []),
+  ];
 
   const nothingYet = rows.length === 0 && !newAt;
 
@@ -995,13 +991,15 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
           void bringIn(picked.map((file) => ({ file })), pickInto.current);
         }}
       />
-      {bar}
-      {!onOpenFile && files.has('manifest.json') && <div className="st-files-project-tools" role="group" aria-label="Project tools">
-        <button type="button" className="st-btn st-btn-sm" aria-haspopup="dialog" disabled={busy} onClick={e => openProjectTool(e.currentTarget, 'database')}>Database</button>
-        <button type="button" className="st-btn st-btn-sm" aria-haspopup="dialog" disabled={busy} onClick={e => openProjectTool(e.currentTarget, 'backend')}>Backend</button>
-      </div>}
+      <div className="wb-panel-head">
+        <h2 className="wb-panel-title">Files</h2>
+        <div className="wb-panel-tools">
+          <AddMenu items={add} />
+          {onHide && <HideButton panel="files" onHide={onHide} />}
+        </div>
+      </div>
       {projectTool && <React.Suspense fallback={null}><StudioProjectTools tool={projectTool} onClose={() => setProjectTool(null)}
-        onCreated={path => { if (confirmShowing(path)) setActiveFilePath(path); }} /></React.Suspense>}
+        onCreated={setActiveFilePath} /></React.Suspense>}
       {busy && (
         <p className="st-files-busy" role="status">
           <span><strong>The AI is working.</strong> Files can be opened, copied and downloaded. Adding, renaming, moving and deleting wait until the run stops.</span>
@@ -1067,17 +1065,18 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
             const current = !row.isDir && row.path === shownPath;
             const isEmpty = row.isDir && row.count === 0;
             const isMain = !row.isDir && row.path === entryPath;
-            const picture = file && mediaKindFor(row.path) === 'image' && size <= THUMBNAIL_LIMIT ? file : null;
-            const dot = row.isDir ? -1 : row.name.lastIndexOf('.');
+            const isUnsaved = unsaved.some((path) => path === row.path || (row.isDir && !row.open && path.startsWith(`${row.path}/`)));
             const said = row.isDir
               ? `${row.name}, folder, ${isEmpty ? 'empty' : row.count === 1 ? '1 file' : `${row.count} files`}${row.isPrivate && row.depth === 0 ? ', Agent’s notes, not exported' : ''}`
               : `${row.name}, ${kind!.word}, ${sizeWords(size)}${isMain ? ', the main page' : ''}${current ? ', on the canvas' : ''}`;
             return (
               <React.Fragment key={`${row.isDir ? 'd' : 'f'}:${row.path}`}>
                 <div
-                  className="st-tree-item"
+                  className="wb-file st-tree-item"
                   role="treeitem"
                   data-row={index}
+                  data-group={row.group ? '' : undefined}
+                  data-open={current || undefined}
                   data-path={row.path}
                   tabIndex={row.path === stop ? 0 : -1}
                   aria-level={row.depth + 1}
@@ -1086,11 +1085,11 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
                   aria-expanded={row.isDir ? row.open : undefined}
                   aria-selected={row.path === cursor}
                   aria-current={current ? 'true' : undefined}
-                  aria-label={`${said}${liveCut === row.path ? ', cut' : ''}`}
-                  title={row.isDir ? row.path : `${row.path} · ${sizeWords(size)}`}
+                  aria-label={`${said}${isUnsaved ? ', changes not saved' : ''}${liveCut === row.path ? ', cut' : ''}`}
+                  title={row.group ? undefined : row.isDir ? row.path : `${row.path} · ${sizeWords(size)}`}
                   data-cut={liveCut !== null && (row.path === liveCut || row.path.startsWith(`${liveCut}/`)) ? 'true' : undefined}
                   data-drop={row.isDir && dropAt === row.path ? 'true' : undefined}
-                  draggable={!busy && !row.isPrivate && !renaming}
+                  draggable={!busy && !row.isPrivate && !renaming && !row.group}
                   style={{ paddingLeft: indentOf(row.depth) }}
                   onFocus={(event) => {
                     if (event.target === event.currentTarget) setCursor(row.path);
@@ -1104,7 +1103,7 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
                   onContextMenu={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
-                    if (renaming) return;
+                    if (renaming || row.group) return;
                     openMenu(row, { x: event.clientX, y: event.clientY }, event.currentTarget);
                   }}
                   onDragStart={(event) => {
@@ -1117,33 +1116,20 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
                     setDropAt(undefined);
                   }}
                 >
-                  <span className="st-tree-twist">{row.isDir && <Glyph name="chevron" size={12} />}</span>
-                  {row.isDir ? (
-                    <span className="st-tree-kind"><Glyph name={row.open ? 'folder-open' : 'folder'} /></span>
-                  ) : picture ? (
-                    <Thumbnail path={row.path} content={picture.content} />
-                  ) : (
-                    <span className="st-tree-kind" data-language={kind!.language ? 'true' : undefined}><Glyph name={kind!.glyph} /></span>
-                  )}
+                  <Glyph name={row.group ? 'chevron' : row.isDir ? (row.open ? 'folder-open' : 'folder') : kind!.glyph} size={row.group ? 12 : 16} />
                   {renaming ? nameBox(`New name for ${row.name}`) : (
                     <>
-                      <span className="st-tree-name">
-                        {dot > 0 ? (
-                          <>
-                            {row.name.slice(0, dot)}
-                            <span className={kind?.language ? 'ext lang' : 'ext'}>{row.name.slice(dot)}</span>
-                          </>
-                        ) : row.name}
-                      </span>
+                      <span className="wb-file-name">{row.name}</span>
+                      {/* On the file, or on the closed folder it is in. */}
+                      {isUnsaved && (
+                        <span className="st-tree-unsaved" title="Changes not saved" />
+                      )}
                       {/* Studio's own folder, said where it is listed: it is in the project and not in the bundle. */}
                       {row.isDir && row.depth === 0 && row.isPrivate && <span className="st-tree-tag">not exported</span>}
-                      {isMain && <span className="st-tree-tag">main page</span>}
                       {isEmpty && <span className="st-tree-tag">empty</span>}
-                      {row.isDir && !isEmpty && <span className="st-tree-meta" title={row.count === 1 ? '1 file' : `${row.count} files`}>{row.count}</span>}
-                      {file && typeof file.content !== 'string' && <span className="st-tree-meta">{shortSize(size)}</span>}
-                      <button
+                      {!row.group && <button
                         type="button"
-                        className="st-files-tool st-tree-more"
+                        className="wb-icon st-tree-more"
                         // With the row in the tab order, so a keyboard without a menu key reaches the menu too.
                         tabIndex={row.path === stop ? 0 : -1}
                         aria-label={`More actions for ${row.name}`}
@@ -1159,11 +1145,11 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
                         }}
                       >
                         <Glyph name="more" />
-                      </button>
+                      </button>}
                     </>
                   )}
                 </div>
-                {renaming && hintRow(indentOf(row.depth) + 34)}
+                {renaming && hintRow(indentOf(row.depth) + 24)}
                 {newAt && row.isDir && newAt.folder === row.path && newRow(row.depth + 1)}
               </React.Fragment>
             );
@@ -1184,13 +1170,12 @@ export const FilesPanel: React.FC<{ onOpenFile?: () => void }> = ({ onOpenFile }
                 Undo
               </button>
             )}
-            <button type="button" className="st-files-tool" aria-label="Dismiss" title="Dismiss" onClick={() => setNotice(null)}>
+            <button type="button" className="wb-icon" aria-label="Dismiss" title="Dismiss" onClick={() => setNotice(null)}>
               <Glyph name="close" size={13} />
             </button>
           </div>
         )}
       </div>
-      {!nothingYet && summary}
 
       {menu && (
         <FileMenu

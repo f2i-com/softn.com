@@ -30,7 +30,7 @@ describe('what was last done to the files', () => {
     const rename = [event('update', 'main.js', 'earlier'), event('delete', 'pages/home.html', 'rename'), event('create', 'pages/start.html', 'rename'), event('update', 'index.html', 'rename')];
     expect(movedByLastStep(rename, 'pages/home.html', 'pages/start.html')).toBe(true);
     // Another file, the other way round, or no file at all: not that.
-    expect(movedByLastStep(rename, 'pages/about.html', 'pages/start.html')).toBe(false);
+    expect(movedByLastStep(rename, 'pages/finished.html', 'pages/start.html')).toBe(false);
     expect(movedByLastStep(rename, 'pages/start.html', 'pages/home.html')).toBe(false);
     expect(movedByLastStep(rename, null, 'pages/start.html')).toBe(false);
     expect(movedByLastStep(rename, 'pages/home.html', null)).toBe(false);
@@ -61,7 +61,7 @@ describe('a phone, with Files showing', () => {
 
   beforeEach(() => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    useEditStore.getState().close();
+    useEditStore.getState().closeAll();
     useVFSStore.getState().reset();
     workspace().reset();
     openExampleInStores(READING_LIST);
@@ -79,10 +79,10 @@ describe('a phone, with Files showing', () => {
   it('shows a file that is chosen', () => {
     act(() => workspace().setActiveFilePath('pages/home.html'));
     expect(shown).toBe(1);
-    act(() => workspace().setActiveFilePath('pages/about.html'));
+    act(() => workspace().setActiveFilePath('pages/finished.html'));
     expect(shown).toBe(2);
     // The same file again is no change, and the canvas left with no file of its own is nothing to show.
-    act(() => workspace().setActiveFilePath('pages/about.html'));
+    act(() => workspace().setActiveFilePath('pages/finished.html'));
     act(() => workspace().setActiveFilePath(null));
     expect(shown).toBe(2);
   });
@@ -101,11 +101,11 @@ describe('a phone, with Files showing', () => {
   });
 
   it('stays where it is when the open file is moved, by itself or with its folder', () => {
-    act(() => workspace().setActiveFilePath('pages/about.html'));
+    act(() => workspace().setActiveFilePath('pages/finished.html'));
     act(() => {
-      expect(moveEntry('pages/about.html', false, '').ok).toBe(true);
+      expect(moveEntry('pages/finished.html', false, '').ok).toBe(true);
     });
-    expect(workspace().activeFilePath).toBe('about.html');
+    expect(workspace().activeFilePath).toBe('finished.html');
     expect(shown).toBe(1);
 
     act(() => workspace().setActiveFilePath('pages/home.html'));
@@ -124,7 +124,7 @@ describe('a phone, with Files showing', () => {
     });
     expect(shown).toBe(1);
     // Chosen now: the rename is still the newest step, and it is not what brought this file up.
-    act(() => workspace().setActiveFilePath('pages/about.html'));
+    act(() => workspace().setActiveFilePath('pages/finished.html'));
     expect(shown).toBe(2);
     act(() => workspace().setActiveFilePath('pages/start.html'));
     expect(shown).toBe(3);
@@ -133,7 +133,7 @@ describe('a phone, with Files showing', () => {
       expect(deleteEntry('main.js', false).ok).toBe(true);
     });
     act(() => workspace().setActiveFilePath('main.js'));
-    act(() => workspace().setActiveFilePath('pages/about.html'));
+    act(() => workspace().setActiveFilePath('pages/finished.html'));
     expect(shown).toBe(5);
   });
 });

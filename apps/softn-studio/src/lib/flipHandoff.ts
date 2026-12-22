@@ -33,6 +33,7 @@
 
 import { HANDOFF_DB, HANDOFF_DB_VERSION, HANDOFF_PARAM, HANDOFF_STORE, HANDOFF_TTL_MS, sameOriginTarget, sha256Hex } from '@softn/bundle-format/handoff';
 import { randomUUID } from '@softn/bundle-format/crypto';
+import { appSlug } from '@softn/bundle-format/links';
 
 export { sameOriginTarget };
 
@@ -48,6 +49,8 @@ export interface FlipOut {
   projectId: string;
   /** Each of the project's files as Studio held it when it was handed over. */
   sent: FileDigests;
+  /** The listed app the project is a copy of, for the Builder to credit when it is published from there. */
+  remixOf?: string;
 }
 
 /** What the Builder sends back with its bundle. */
@@ -139,9 +142,9 @@ const isDigests = (value: unknown): value is FileDigests =>
 const isPaths = (value: unknown): value is string[] => Array.isArray(value) && value.every((path) => typeof path === 'string');
 
 function isFlip(value: unknown): value is FlipOut | FlipBack {
-  const flip = value as { kind?: unknown; projectId?: unknown; sent?: unknown; changed?: unknown; deleted?: unknown } | null;
+  const flip = value as { kind?: unknown; projectId?: unknown; sent?: unknown; changed?: unknown; deleted?: unknown; remixOf?: unknown } | null;
   if (!flip || typeof flip !== 'object' || typeof flip.projectId !== 'string' || !isDigests(flip.sent)) return false;
-  if (flip.kind === 'open') return true;
+  if (flip.kind === 'open') return flip.remixOf === undefined || appSlug(flip.remixOf) !== null;
   return flip.kind === 'return' && isPaths(flip.changed) && isPaths(flip.deleted);
 }
 
@@ -315,8 +318,8 @@ export function flipTaken(projectId: string, storage: KeyStore | undefined = own
 
 /** What to tell the person when a flip could not be read. */
 export function describeFlipFailure(reason: FlipFailure, to: FlipSide): string {
-  const other = to === 'builder' ? 'Agent' : 'the Builder';
-  const again = to === 'builder' ? 'Go back to Agent and choose Open in Builder again.' : 'Open the Builder again and choose Back to Agent: your changes are still there.';
+  const other = to === 'builder' ? 'Agent' : 'Builder';
+  const again = to === 'builder' ? 'Go back to Agent and choose Open in Builder again.' : 'Open Builder again and choose Back to Agent: your changes are still there.';
   switch (reason) {
     case 'no-id':
     case 'unknown':

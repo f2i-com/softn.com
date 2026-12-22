@@ -1,18 +1,14 @@
 /** @vitest-environment jsdom */
 /**
- * The status bar's file count and size are the bundle's: what Export bundle
- * will write.
- *
- * It counted and weighed every file the project holds, Studio's own notes
- * under builder/ among them, beside the word "Bundle": a new app read
- * "14 files, Bundle 6.3 KB" and exported seven files of 2.9 KB.
+ * The status bar says two things: whether an AI is there to change the app,
+ * and whether the app has problems. It also counted the files and weighed the
+ * bundle, and said "Web target" of every project.
  */
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { StatusBar } from '../src/components/layout/StatusBar';
-import { planBundle } from '../src/lib/exportBundle';
 import { useAIStore, useVFSStore, useWorkspaceStore } from '../src/stores';
 
 let root: Root;
@@ -40,14 +36,14 @@ afterEach(() => {
 });
 
 describe('the status bar', () => {
-  it('counts and weighs what the export will hold, not Studio’s notes beside it', () => {
+  const items = () => [...container.querySelectorAll('.st-status-item')].map((item) => item.textContent?.replace(/\s+/g, ' ').trim());
+
+  it('says whether there is an AI and whether anything is wrong, and nothing of files, sizes or targets', () => {
     act(() => root.render(<StatusBar />));
-    const plan = planBundle(useVFSStore.getState().files);
-    const bytes = [...plan.entries.values()].reduce((sum, entry) => sum + entry.length, 0);
-    expect(plan.entries.size).toBe(2);
-    expect(bytes).toBeLessThan(1024);
-    const items = [...container.querySelectorAll('.st-status-item')].map((item) => item.textContent?.replace(/\s+/g, ' ').trim());
-    expect(items).toContain('2 files');
-    expect(items).toContain(`Bundle ${bytes} B`);
+    expect(items()).toEqual(['No AI connected', 'No problems']);
+    act(() => useAIStore.setState({ providers: [{ id: 'l', type: 'local', serverKind: 'ollama', name: 'Ollama', apiKey: '', modelId: 'chosen-model' }], activeProviderId: 'l' }));
+    expect(items()).toEqual(['AI ready', 'No problems']);
+    act(() => useWorkspaceStore.getState().addError({ file: 'ui/main.ui', message: 'A tag is not closed.', level: 'error', type: 'syntax' } as never));
+    expect(items()).toEqual(['AI ready', '1 error']);
   });
 });

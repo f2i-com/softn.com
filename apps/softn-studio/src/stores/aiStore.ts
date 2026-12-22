@@ -57,6 +57,12 @@ export const REQUEST_TIMEOUT_BOUNDS_MS = { min: 5_000, max: 600_000 } as const;
  */
 export const MAX_OUTPUT_TOKENS_BOUNDS = { min: 256, max: 128_000 } as const;
 
+/** A build that was pressed for while there was no AI to do it. It goes no further than the setup it waits in. */
+export interface WaitingBuild {
+  /** Start it: a provider is saved, and is the active one. */
+  build(): void;
+}
+
 interface AIState {
   // BYOK config
   providers: ProviderConfig[];
@@ -107,22 +113,17 @@ interface AIState {
   draftMessage: string;
 
   /**
-   * The person chose to look around without connecting a provider. Until
-   * then, with no provider, the dashboard asks for one before anything else.
-   */
-  setupSkipped: boolean;
-  /**
    * The AI setup dialog, when it is open: `providerId` is the provider being
-   * edited (to choose its model, say), or null to add one.
+   * edited (to choose its model, say), or null to add one. `waiting` is the
+   * build the person pressed for and that needs an AI first.
    */
-  setupDialog: { providerId: string | null } | null;
+  setupDialog: { providerId: string | null; waiting?: WaitingBuild } | null;
 
   // Actions
   addProvider(provider: ProviderConfig): void;
   /** Add a provider, or replace the one with the same id. */
   saveProvider(provider: ProviderConfig): void;
-  setSetupSkipped(skipped: boolean): void;
-  openProviderSetup(providerId?: string | null): void;
+  openProviderSetup(providerId?: string | null, waiting?: WaitingBuild): void;
   closeProviderSetup(): void;
   removeProvider(id: string): void;
   setActiveProvider(id: string | null): void;
@@ -179,7 +180,6 @@ export const useAIStore = create<AIState>((set) => ({
   messages: [],
   draftMessage: '',
 
-  setupSkipped: false,
   setupDialog: null,
 
   addProvider: (provider) =>
@@ -190,8 +190,7 @@ export const useAIStore = create<AIState>((set) => ({
         ? s.providers.map((p) => (p.id === provider.id ? provider : p))
         : [...s.providers, provider],
     })),
-  setSetupSkipped: (setupSkipped) => set({ setupSkipped }),
-  openProviderSetup: (providerId = null) => set({ setupDialog: { providerId } }),
+  openProviderSetup: (providerId = null, waiting) => set({ setupDialog: { providerId, waiting } }),
   closeProviderSetup: () => set({ setupDialog: null }),
   // The generation model is one of the active provider's own models, so it
   // is cleared when the active provider changes or goes: carried over, it

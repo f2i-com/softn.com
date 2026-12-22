@@ -7,6 +7,8 @@
  */
 
 import { prepareHandoff as prepare, destinationLabel, handoffBase as base, type HandoffDestination, type HandoffOutcome, type PrepareHandoffOptions } from '@softn/editor-shared/handoff';
+import { stageBundleHandoff } from '@softn/bundle-format/handoff';
+import { useWorkspaceStore } from '../stores';
 import { buildRunnableBundle } from './exportBundle';
 import { RUNTIME_URL, SITE_URL } from './siteUrls';
 import type { VFSFile } from '../types/studio';
@@ -32,5 +34,11 @@ export function prepareHandoff(
   deps: Pick<PrepareHandoffOptions, 'stage' | 'sameOrigin'> & { build?: (files: Map<string, VFSFile>) => Uint8Array | Promise<Uint8Array> } = {},
 ): Promise<HandoffOutcome> {
   const { build, ...rest } = deps;
-  return prepare({ to, bundle: () => (build ?? buildRunnableBundle)(files), name: projectName, source: 'studio', bases: BASES, ...rest });
+  // The app this one was made from goes with it: the publish page credits it.
+  const remixOf = useWorkspaceStore.getState().remixOf ?? undefined;
+  return prepare({
+    to, bundle: () => (build ?? buildRunnableBundle)(files), name: projectName, source: 'studio', bases: BASES,
+    ...(remixOf ? { stage: (bytes, label, from, destination) => stageBundleHandoff(bytes, label, from, destination, undefined, { remixOf }) } : {}),
+    ...rest,
+  });
 }

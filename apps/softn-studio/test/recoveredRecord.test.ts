@@ -160,7 +160,7 @@ describe('a saved project that is not readable whole', () => {
     const outcome = await restoreSession();
 
     expect(outcome.restored).toBe(true);
-    expect(outcome.notice).toBe('Notes was opened from a save that could not be read whole. Its 3 files are here; left out: 1 chat message. Export a bundle to keep a copy.');
+    expect(outcome.notice).toBe('Notes was opened from a save that could not be read whole. Its 3 files are here; left out: 1 chat message. Download the .softn file to keep a copy.');
     expect(useVFSStore.getState().files.get('ui/main.ui')?.content).toBe('<App><Text>Work worth keeping</Text></App>');
     const chat = useAIStore.getState().messages;
     expect(chat.map((m) => m.id).slice(0, 2)).toEqual(['m1', 'm2']);

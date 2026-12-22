@@ -380,7 +380,7 @@ export function agentToolsForMode(mode: AgentAppMode = 'legacy-ui'): ToolSpec[] 
         inputSchema: {
           ...t.inputSchema, properties: {
             ...t.inputSchema.properties,
-            preparePlayer: bool('If asked to run a game, a Flash Studio movie or a .NET Visual Studio app, set true to prepare it for the universal player. The person opens the link in chat.'),
+            preparePlayer: bool('If asked to run a game, a Flash Studio movie or a .NET Visual Studio app, set true to prepare it for Runtime, the page that runs a .softn file. The person opens the link in chat.'),
           },
         },
       };

@@ -10,11 +10,10 @@
  * synthesise, so activation is exercised through the click a real Enter
  * produces); remove is a separate labelled button that only calls remove;
  * delete asks first and offers an export; an entry with no saved copy says
- * so and does not open; a failed open lands in a live region.
+ * so and does not open; a failed open lands in a live region. The rest of the
+ * start page is in homeLayout.test.tsx.
  */
 
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,7 +41,7 @@ describe('Dashboard recent projects', () => {
 
   function mount(props: Partial<React.ComponentProps<typeof Dashboard>> = {}): void {
     root = createRoot(container);
-    act(() => root.render(<Dashboard onNewProject={() => {}} recentProjects={entries} {...props} />));
+    act(() => root.render(<Dashboard idea={{ text: '', kind: 'app' }} onIdea={() => {}} onBuild={async () => {}} onMore={() => {}} recentProjects={entries} {...props} />));
   }
 
   async function flush(): Promise<void> {
@@ -57,31 +56,12 @@ describe('Dashboard recent projects', () => {
     act(() => input.dispatchEvent(new Event('change', { bubbles: true })));
   }
 
-  it('opens the selected JSX or single-file component alongside the plain JavaScript starters', async () => {
-    const createStarter = vi.fn().mockResolvedValue(undefined);
-    mount({ onCreateStarter: createStarter });
-    for (const [label, file] of [['React', 'app.js'], ['React JSX', 'App.jsx'], ['Vue', 'app.js'], ['Vue SFC', 'App.vue']]) {
-      await act(async () => { container.querySelector<HTMLButtonElement>(`[aria-label="Create ${label} starter"]`)!.click(); });
-      expect(createStarter).toHaveBeenLastCalledWith(expect.objectContaining({ label, sourceFile: file }));
-    }
-  });
-
-  it('opens the game brief on a first visit without requiring a model or changing provider setup', () => {
-    const onNewProject = vi.fn();
-    const onSkip = vi.fn();
-    mount({ onNewProject, onCreateStarter: vi.fn(), ai: { gate: true, onSkip } });
-    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Start a new game"]')!.click());
-    expect(onNewProject).toHaveBeenCalledWith('game');
-    expect(onSkip).not.toHaveBeenCalled();
-  });
-
-  it('can import and retry a project on first visit without AI setup', async () => {
+  it('opens a file on a first visit, and the same one again after a failure', async () => {
     const onImportProject = vi.fn().mockResolvedValueOnce({ ok: false, message: 'Invalid project' }).mockResolvedValueOnce({ ok: true });
-    const onSkip = vi.fn();
-    mount({ onImportProject, onCreateStarter: vi.fn(), ai: { gate: true, onSkip } });
+    mount({ onImportProject, onOpenExample: () => {}, recentProjects: [] });
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     const picker = vi.spyOn(input, 'click');
-    const button = [...container.querySelectorAll('button')].find((item) => item.textContent?.includes('Import a bundle'));
+    const button = [...container.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Open a file');
     act(() => button!.click());
     expect(picker).toHaveBeenCalledOnce();
     selectFile('Starter.zip');
@@ -90,18 +70,17 @@ describe('Dashboard recent projects', () => {
     selectFile('Starter.zip');
     await flush();
     expect(onImportProject).toHaveBeenCalledTimes(2);
-    expect(onSkip).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it('accepts uppercase bundle extensions and announces a failed import beside the actions', async () => {
+  it('takes a file whose extension is in capitals, and says above the sections why it would not open', async () => {
     const onImportProject = vi.fn(async () => ({ ok: false as const, message: 'The archive checksum is invalid.' }));
     mount({ onImportProject });
     selectFile('Notes.SOFTN');
-    expect(container.querySelector('[role="status"]')?.textContent).toContain('Opening Notes.SOFTN');
+    expect(container.querySelector('[role="status"] .st-notice')?.textContent).toContain('Opening Notes.SOFTN');
     await flush();
     expect(onImportProject).toHaveBeenCalledTimes(1);
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Could not import Notes.SOFTN: The archive checksum is invalid.');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Could not open Notes.SOFTN: The archive checksum is invalid.');
     expect(container.querySelector('[aria-busy="true"]')).toBeNull();
   });
 
@@ -111,7 +90,7 @@ describe('Dashboard recent projects', () => {
     selectFile('photo.png');
     await flush();
     expect(onImportProject).not.toHaveBeenCalled();
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Choose a .softn bundle, .zip archive or .json project file');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Choose a .softn file, a .zip archive or a .json project file.');
   });
 
   it('reports unexpected import errors and allows the same file to be retried', async () => {
@@ -124,62 +103,6 @@ describe('Dashboard recent projects', () => {
     await flush();
     expect(onImportProject).toHaveBeenCalledTimes(2);
     expect(container.querySelector('[role="alert"]')).toBeNull();
-  });
-
-  // The first-visit step is taken off the page when it is done or skipped, and the button
-  // that was pressed goes with it: the focus fell to the page, and a person at the keyboard
-  // was left above the site's own links with the page they had just unlocked far below.
-  it('puts the keyboard on Start a new app when skipping and there are no examples', () => {
-    const named = (name: string) => [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === name)!;
-    root = createRoot(container);
-    const draw = (gate: boolean) => act(() => root.render(
-      <Dashboard onNewProject={() => {}} recentProjects={[]} ai={{ gate, onSkip: () => draw(false) }} />,
-    ));
-    draw(true);
-    const skip = named('Explore examples without AI');
-    skip.focus();
-    expect(document.activeElement).toBe(skip);
-    act(() => skip.click());
-    expect(named('Explore examples without AI')).toBeUndefined();
-    expect(document.activeElement).toBe(named('Start a new app'));
-  });
-
-  it('takes Explore examples to the first runnable example', () => {
-    root = createRoot(container);
-    const draw = (gate: boolean) => act(() => root.render(
-      <Dashboard onNewProject={() => {}} onOpenExample={() => {}} ai={{ gate, onSkip: () => draw(false) }} />,
-    ));
-    draw(true);
-    const explore = container.querySelector<HTMLButtonElement>('.st-onboard-skip button')!;
-    explore.focus();
-    act(() => explore.click());
-    expect(document.activeElement).toBe(container.querySelector('.st-example'));
-  });
-
-  // On a phone the way in without a key was under the whole setup form, about 1000px down a
-  // screen 844 tall: a newcomer with no key met a form first. It is before the form now, in
-  // the page and in the tab order, and in one column the stylesheet places it there too.
-  it('offers the way in without a key before the setup form', () => {
-    mount({ recentProjects: [], ai: { gate: true, onSkip: () => {} } });
-    const onboard = container.querySelector('.st-onboard')!;
-    expect([...onboard.children].map((child) => child.className)).toEqual(['st-onboard-intro', 'st-onboard-skip', 'st-onboard-card']);
-    const buttons = [...onboard.querySelectorAll('button')];
-    expect(buttons[0].textContent?.trim()).toBe('Explore examples without AI');
-    expect(buttons.length).toBeGreaterThan(1);
-
-    const css = readFileSync(resolve(process.cwd(), 'src/styles/ai-setup.css'), 'utf8').replace(/\r\n/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '');
-    const narrow = css.slice(css.indexOf('@media (max-width: 960px) {\n  .st-onboard {'));
-    expect(narrow.slice(0, narrow.indexOf('}'))).toMatch(/grid-template-areas:\s*'intro'\s*'skip'\s*'card'/);
-    // The one-column rule for the line has to come after the rule it changes, or it never applies.
-    const base = css.lastIndexOf('\n.st-onboard-skip {');
-    const narrowSkip = css.lastIndexOf('@media (max-width: 960px) {\n  .st-onboard-skip {');
-    expect(base).toBeGreaterThan(-1);
-    expect(narrowSkip).toBeGreaterThan(base);
-  });
-
-  it('leaves the keyboard alone on a visit that never had the AI step', () => {
-    mount({ ai: { gate: false, onSkip: () => {} } });
-    expect(document.activeElement).toBe(document.body);
   });
 
   it('opens a project from a focused row button', async () => {
@@ -210,7 +133,7 @@ describe('Dashboard recent projects', () => {
     expect(onDeleteProject).not.toHaveBeenCalled();
   });
 
-  it('delete asks first, offers an export, and only then deletes that project', async () => {
+  it('delete asks first, offers the .softn file, and only then deletes that project', async () => {
     const onDeleteProject = vi.fn(async () => ({ ok: true as const }));
     const onExportProject = vi.fn(async () => ({ ok: true as const }));
     mount({ onDeleteProject, onExportProject });
@@ -218,20 +141,20 @@ describe('Dashboard recent projects', () => {
     act(() => del.click());
     expect(onDeleteProject).not.toHaveBeenCalled();
     const group = container.querySelector('[role="group"][aria-label="Delete Alpha"]')!;
-    expect(group.textContent).toMatch(/Export a bundle first/);
+    expect(group.textContent).toMatch(/Download \.softn first/);
     const buttons = Array.from(group.querySelectorAll('button'));
-    act(() => buttons.find((b) => b.textContent === 'Export bundle first')!.click());
+    act(() => buttons.find((b) => b.textContent === 'Download .softn first')!.click());
     await flush();
     expect(onExportProject).toHaveBeenCalledWith('a');
     act(() => buttons.find((b) => b.textContent === 'Delete project')!.click());
     await flush();
     expect(onDeleteProject).toHaveBeenCalledWith('a');
-    expect(container.querySelector('[role="status"]')?.textContent).toMatch(/Deleted Alpha/);
+    expect(container.querySelector('[role="status"] .st-notice')?.textContent).toMatch(/Deleted Alpha/);
   });
 
   // Delete project leaves the page with the focus on it, which fell to the page: the next
   // Tab started from the top. It goes to the next project in the list, else the one before it,
-  // else to Start a new app; and back to the row's Delete when the delete failed or was cancelled.
+  // else to the box; and back to the row's Delete when the delete failed or was cancelled.
   it('puts the keyboard on the next project after a delete, and back on Delete after a cancel', async () => {
     const onDeleteProject = vi.fn(async () => ({ ok: true as const }));
     mount({ onDeleteProject });
@@ -246,14 +169,24 @@ describe('Dashboard recent projects', () => {
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Open Ghost');
   });
 
-  it('puts the keyboard on Start a new app when the last project is deleted', async () => {
+  it('puts the keyboard in the box when the last project is deleted', async () => {
     const onDeleteProject = vi.fn(async () => ({ ok: true as const }));
     mount({ onDeleteProject, recentProjects: [entries[0]] });
     act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Delete Alpha from this browser"]')!.click());
     const del = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="group"] button')).find((b) => b.textContent === 'Delete project')!;
     act(() => { del.focus(); del.click(); });
     await flush();
-    expect(document.activeElement?.textContent).toContain('Start a new app');
+    expect(document.activeElement?.id).toBe('make-idea');
+  });
+
+  it('does so in Safari too, which focuses what is around a button that is pressed', async () => {
+    mount({ onDeleteProject: vi.fn(async () => ({ ok: true as const })), recentProjects: [entries[0]] });
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Delete Alpha from this browser"]')!.click());
+    const del = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="group"] button')).find((b) => b.textContent === 'Delete project')!;
+    container.tabIndex = -1;
+    act(() => { container.focus(); del.click(); });
+    await flush();
+    expect(document.activeElement?.id).toBe('make-idea');
   });
 
   // A bundle exported and imported again is a second project with the same name, and the list

@@ -21,14 +21,16 @@ interface ProviderSetupProps {
   onCancel?(): void;
   /** Text for the cancel button; no button without `onCancel`. */
   cancelLabel?: string;
-  /** Narrow: the settings panel. Wide: the dashboard and the dialog. */
+  /** Text for the button that saves, where saving does something more. */
+  saveLabel?: string;
+  /** Narrow: the settings panel. Wide: the dialog. */
   layout?: 'wide' | 'narrow';
 }
 
-const CHOICES: { type: ProviderType; title: string; line: string; icon: 'desktop' | 'sparkles' | 'zap' }[] = [
-  { type: 'local', title: 'Local model', line: 'Run Ollama, LM Studio or a compatible server on your computer.', icon: 'desktop' },
-  { type: 'openai', title: 'OpenAI API key', line: 'Use your own key. Usage is billed to your OpenAI account.', icon: 'sparkles' },
-  { type: 'anthropic', title: 'Anthropic API key', line: 'Use your own key. Usage is billed to your Anthropic account.', icon: 'zap' },
+const CHOICES: { type: ProviderType; title: string; line: string }[] = [
+  { type: 'local', title: 'Local model', line: 'Run Ollama, LM Studio or a compatible server on your computer.' },
+  { type: 'openai', title: 'OpenAI API key', line: 'Use your own key. Usage is billed to your OpenAI account.' },
+  { type: 'anthropic', title: 'Anthropic API key', line: 'Use your own key. Usage is billed to your Anthropic account.' },
 ];
 
 const KEY_PAGES: Partial<Record<ProviderType, { href: string; label: string }>> = {
@@ -86,15 +88,14 @@ type TestState =
 /**
  * Connect a provider: where the AI runs, how to reach it, which model.
  *
- * One component for every place a provider is set up — the dashboard's
- * first-visit step, the dialog the AI prompts open, and Settings — so the
- * three can never disagree about what a provider needs. The steps are in
- * order and each is shown when the one before it is done: choose a kind,
- * connect (which lists the provider's models), choose a model, then test
- * and save. Nothing here suggests a model name: the list is the
- * provider's own.
+ * One component for both places a provider is set up — the dialog the AI
+ * prompts open, and Settings — so the two can never disagree about what a
+ * provider needs. The steps are in order and each is shown when the one
+ * before it is done: choose a kind, connect (which lists the provider's
+ * models), choose a model, then test and save. Nothing here suggests a model
+ * name: the list is the provider's own.
  */
-export const ProviderSetup: React.FC<ProviderSetupProps> = ({ provider, onDone, onCancel, cancelLabel = 'Cancel', layout = 'wide' }) => {
+export const ProviderSetup: React.FC<ProviderSetupProps> = ({ provider, onDone, onCancel, cancelLabel = 'Cancel', saveLabel, layout = 'wide' }) => {
   const id = useId();
   const editing = !!provider;
   const [type, setType] = useState<ProviderType | null>(provider?.type ?? null);
@@ -322,7 +323,6 @@ export const ProviderSetup: React.FC<ProviderSetupProps> = ({ provider, onDone, 
                   checked={type === choice.type}
                   onChange={() => chooseType(choice.type)}
                 />
-                <span className="st-choice-icon" aria-hidden="true"><Icon name={choice.icon} size={16} /></span>
                 <span className="st-choice-text">
                   <span className="st-choice-title">{choice.title}</span>
                   <span className="st-choice-line">{choice.line}</span>
@@ -403,6 +403,7 @@ export const ProviderSetup: React.FC<ProviderSetupProps> = ({ provider, onDone, 
                   autoComplete="off"
                   spellCheck={false}
                 />
+                {keyPage && <span className="st-field-hint">A key is a password to your own account there, which pays for what is used. It is kept in this browser and sent only to {TYPE_NAME[type]}.</span>}
                 {keyPage && (
                   <a className="st-field-hint st-ext-link" href={keyPage.href} target="_blank" rel="noreferrer">
                     {keyPage.label}
@@ -486,7 +487,7 @@ export const ProviderSetup: React.FC<ProviderSetupProps> = ({ provider, onDone, 
                   {test.state === 'running' ? 'Testing…' : 'Test connection'}
                 </button>
                 <button type="button" className="st-btn st-btn-primary" onClick={save} disabled={!modelId}>
-                  {editing ? 'Save' : 'Save and use'}
+                  {saveLabel ?? (editing ? 'Save' : 'Save and use')}
                 </button>
               </div>
             </>

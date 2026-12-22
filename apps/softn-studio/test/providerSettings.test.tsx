@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 /**
- * Connecting a provider, wherever it is done: the dashboard's first-visit
- * step, the setup dialog every AI prompt opens, and Settings. Provider
+ * Connecting a provider, wherever it is done: the setup dialog every AI
+ * prompt opens, Build it among them, and Settings. Provider
  * responses come from a stubbed fetch.
  */
 import React, { act } from 'react';
@@ -11,12 +11,9 @@ import { SettingsPanel } from '../src/components/panels/SettingsPanel';
 import { AIChat } from '../src/components/ai/AIChat';
 import { ProviderSetup } from '../src/components/ai/ProviderSetup';
 import { ProviderSetupDialog } from '../src/components/ai/ProviderSetupDialog';
-import { needsProviderSetup } from '../src/components/ai/AIStatusPill';
 import { clearModelListCache } from '../src/components/ai/useProviderModels';
-import { Dashboard } from '../src/components/layout/Dashboard';
 import { useAIStore } from '../src/stores/aiStore';
 import { useWorkspaceStore } from '../src/stores/workspaceStore';
-import type { ExampleProject } from '../src/examples';
 
 let root: Root;
 let container: HTMLDivElement;
@@ -27,7 +24,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 beforeEach(() => {
   (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   useAIStore.getState().resetSession();
-  useAIStore.setState({ providers: [], activeProviderId: null, setupSkipped: false, setupDialog: null, modelProfile: { architect: '', builder: '', repair: '', vision: '' } });
+  useAIStore.setState({ providers: [], activeProviderId: null, setupDialog: null, modelProfile: { architect: '', builder: '', repair: '', vision: '' } });
   useWorkspaceStore.getState().reset();
   clearModelListCache();
   fetchMock = vi.fn();
@@ -251,11 +248,42 @@ describe('an old provider that relied on the removed default model', () => {
   });
 });
 
+describe('the setup something is waiting for', () => {
+  // Build it, pressed with no AI connected: the person has read what will be built and pressed
+  // for it, so it begins when the setup is saved. Closing the setup is changing their mind.
+  it('says what it is for, saves with a button that says it builds, and builds once', async () => {
+    fetchMock.mockImplementation(async () => json({ data: [{ id: 'chosen-model' }] }));
+    const build = vi.fn(() => expect(useAIStore.getState().activeProviderId).toBeTruthy());
+    act(() => useAIStore.getState().openProviderSetup(null, { build }));
+    render(<ProviderSetupDialog />);
+    expect(container.querySelector('#st-setup-dialog-title')?.textContent).toBe('Connect an AI to build this');
+    choose('Local model');
+    click('Connect');
+    await settle();
+    pickModel('chosen-model');
+    expect(build).not.toHaveBeenCalled();
+    click('Save and build');
+    await settle();
+    expect(build).toHaveBeenCalledOnce();
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(useAIStore.getState().setupDialog).toBeNull();
+  });
+
+  it('builds nothing when it is closed', () => {
+    const build = vi.fn();
+    render(<ProviderSetupDialog />);
+    act(() => useAIStore.getState().openProviderSetup(null, { build }));
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(build).not.toHaveBeenCalled();
+  });
+});
+
 describe('the chat without a provider', () => {
   it('opens the setup and keeps an unsent draft through panel switches', () => {
     useAIStore.getState().setDraftMessage('Build my appointment app');
     render(<AIChat />);
-    expect(container.textContent).toContain('Connect an AI provider');
+    expect(container.textContent).toContain('Connect an AI to change this app');
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Send message"]')!.click());
     expect(useAIStore.getState().setupDialog).toEqual({ providerId: null });
     expect(useAIStore.getState().messages).toHaveLength(0);
@@ -267,7 +295,7 @@ describe('the chat without a provider', () => {
   it('has one button that opens the setup, not a dead label', () => {
     render(<AIChat />);
     expect(container.textContent).not.toContain('No provider');
-    click('Connect a provider');
+    click('Connect an AI');
     expect(useAIStore.getState().setupDialog).toEqual({ providerId: null });
   });
 
@@ -346,7 +374,7 @@ describe('Settings', () => {
     render(<><SettingsPanel /><ProviderSetupDialog /></>);
     // The panel itself stays a compact list: no setup inline.
     expect(container.querySelector('.st-settings .st-choice')).toBeNull();
-    const opener = button('Connect a provider');
+    const opener = button('Connect an AI');
     act(() => opener.focus());
     act(() => opener.click());
     const dialog = container.querySelector<HTMLElement>('[role="dialog"]')!;
@@ -363,11 +391,11 @@ describe('Settings', () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  it('opens the dialog from Add a provider and a row\'s Edit, and tests a provider from its row', async () => {
+  it('opens the dialog from Connect another AI and a row\'s Edit, and tests a provider from its row', async () => {
     fetchMock.mockImplementation(async (url: string) => (String(url).endsWith('/models') ? json({ data: [{ id: 'model-a' }] }) : json({ choices: [{ message: { content: 'OK' }, finish_reason: 'stop' }], usage: {} })));
     useAIStore.setState({ providers: [{ id: 'p', type: 'openai', name: 'OpenAI', apiKey: 'k', modelId: 'model-a' }], activeProviderId: 'p' });
     render(<><SettingsPanel /><ProviderSetupDialog /></>);
-    click('Add a provider');
+    click('Connect another AI');
     expect(useAIStore.getState().setupDialog).toEqual({ providerId: null });
     click('Cancel');
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Edit OpenAI (model-a)"]')!.click());
@@ -388,58 +416,5 @@ describe('Settings', () => {
     act(() => container.querySelector<HTMLInputElement>('#studio-agent-deletes')!.click());
     expect(useAIStore.getState().agentSettings.confirmDeletes).toBe(false);
     expect(container.querySelector('label[for="studio-agent-steps"]')?.textContent).toBe('Max steps');
-  });
-});
-
-describe('the dashboard asks for a provider first', () => {
-  const example: ExampleProject = { id: 'ex', name: 'Example', description: 'An example.', files: [{ path: 'logic/main.logic', content: 'function go(id) {\n  page = id\n}' }] } as unknown as ExampleProject;
-
-  it('gates only a first visit: no provider, not skipped, not a hosted editor', () => {
-    expect(needsProviderSetup({ hosted: false, providerCount: 0, setupSkipped: false })).toBe(true);
-    expect(needsProviderSetup({ hosted: false, providerCount: 0, setupSkipped: true })).toBe(false);
-    expect(needsProviderSetup({ hosted: false, providerCount: 1, setupSkipped: false })).toBe(false);
-    expect(needsProviderSetup({ hosted: true, providerCount: 0, setupSkipped: false })).toBe(false);
-    // Someone with projects in this browser is past a first visit: theirs were listed under the step, dimmed and dead.
-    expect(needsProviderSetup({ hosted: false, providerCount: 0, setupSkipped: false, projectCount: 0 })).toBe(true);
-    expect(needsProviderSetup({ hosted: false, providerCount: 0, setupSkipped: false, projectCount: 2 })).toBe(false);
-  });
-
-  it('offers web starters alongside AI setup and the way into examples', () => {
-    const onNewProject = vi.fn();
-    const onSkip = vi.fn();
-    render(<Dashboard onNewProject={onNewProject} onCreateStarter={vi.fn()} onOpenExample={() => {}} examples={[example]} ai={{ gate: true, onSkip }} />);
-    const first = container.querySelector('.st-home-inner')!.firstElementChild!;
-    expect(first.querySelector('h1')?.textContent).toBe('Create your first app');
-    expect(first.querySelector('.st-onboard-card h2')?.textContent).toBe('Connect an AI provider');
-    const choices = [...first.querySelectorAll('button[aria-label^="Create "][aria-label$=" starter"]')];
-    expect(choices.map((choice) => choice.getAttribute('aria-label'))).toEqual([
-      'Create Vanilla JS starter', 'Create React starter', 'Create React JSX starter', 'Create Vue starter', 'Create Vue SFC starter',
-    ]);
-    expect(first.querySelector('.st-setup')).toBeTruthy();
-    expect(container.querySelector('#studio-home-title')).toBeNull();
-    expect(container.querySelector('.st-example')).toBeNull();
-    click('Explore examples without AI');
-    expect(onSkip).toHaveBeenCalledOnce();
-  });
-
-  it('once skipped, the examples and a new app are usable, with a way back to the setup', () => {
-    const onNewProject = vi.fn();
-    const onOpenExample = vi.fn();
-    render(<Dashboard onNewProject={onNewProject} onOpenExample={onOpenExample} examples={[example]} ai={{ gate: false, onSkip: () => {} }} />);
-    expect(container.querySelector('[inert]')).toBeNull();
-    expect(container.querySelector('.st-onboard')).toBeNull();
-    act(() => container.querySelector<HTMLButtonElement>('[aria-label^="Open the JavaScript example"]')!.click());
-    expect(onOpenExample).toHaveBeenCalledOnce();
-    click(/Start a new app/);
-    expect(onNewProject).toHaveBeenCalledOnce();
-    expect(container.textContent).toContain('The AI is not connected yet.');
-    click(/Connect AI/);
-    expect(useAIStore.getState().setupDialog).toEqual({ providerId: null });
-  });
-
-  it('shows no AI step or line in a hosted editor, where App passes no `ai`', () => {
-    render(<Dashboard onNewProject={() => {}} />);
-    expect(container.querySelector('.st-onboard')).toBeNull();
-    expect(container.querySelector('.st-ai-pill')).toBeNull();
   });
 });

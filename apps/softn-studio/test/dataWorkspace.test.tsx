@@ -78,6 +78,6 @@ it('proposes an id for a new record that no record has', () => {
     { path: 'xdb/notes.xdb', content: collection([{ id: 'notes-1', title: 'One' }, { id: 'notes-3', title: 'Three' }]) },
   ]);
   act(() => root.render(<StudioDataWorkspace />));
-  act(() => button('+ Add record').click());
+  act(() => button('Add record').click());
   expect(container.querySelector<HTMLInputElement>('form input[type="text"]')!.value).toBe('notes-4');
 });

@@ -107,7 +107,7 @@ describe('the dashboard, of a project it cannot open', () => {
   it('says which of the three it is', () => {
     act(() => root.render(
       <Dashboard
-        onNewProject={() => {}}
+        idea={{ text: '', kind: 'app' }} onIdea={() => {}} onBuild={async () => {}} onMore={() => {}}
         onDeleteProject={async () => ({ ok: true })}
         onExportProject={async () => ({ ok: true })}
         recentProjects={[entry('a', 'Only a name'), entry('b', 'From the future', { why: 'newer' }), entry('c', 'Kept', { saved: true })]}
@@ -127,7 +127,7 @@ describe('the dashboard, of a project it cannot open', () => {
   it('says that storage did not answer, above the list, and tries again when asked', () => {
     const retry = vi.fn();
     act(() => root.render(
-      <Dashboard onNewProject={() => {}} storeSilent onRetryStore={retry} recentProjects={[entry('a', 'Notes', { why: 'silent' })]} />,
+      <Dashboard idea={{ text: '', kind: 'app' }} onIdea={() => {}} onBuild={async () => {}} onMore={() => {}} storeSilent onRetryStore={retry} recentProjects={[entry('a', 'Notes', { why: 'silent' })]} />,
     ));
     const notice = host.querySelector<HTMLElement>('[data-store-silent]')!;
     expect(notice.getAttribute('role')).toBe('alert');
@@ -144,7 +144,7 @@ describe('the dashboard, of a project it cannot open', () => {
   it('shows that it is asking again, until the answer is in', async () => {
     let answered!: () => void;
     const retry = vi.fn(() => new Promise<void>((resolve) => { answered = resolve; }));
-    act(() => root.render(<Dashboard onNewProject={() => {}} storeSilent onRetryStore={retry} recentProjects={[entry('a', 'Notes', { why: 'silent' })]} />));
+    act(() => root.render(<Dashboard idea={{ text: '', kind: 'app' }} onIdea={() => {}} onBuild={async () => {}} onMore={() => {}} storeSilent onRetryStore={retry} recentProjects={[entry('a', 'Notes', { why: 'silent' })]} />));
     const button = () => host.querySelector<HTMLButtonElement>('[data-store-silent] button')!;
     act(() => button().click());
     expect(button().textContent?.trim()).toBe('Asking…');
@@ -157,7 +157,7 @@ describe('the dashboard, of a project it cannot open', () => {
   });
 
   it('says so with no projects listed too: there may be copies it cannot see', () => {
-    act(() => root.render(<Dashboard onNewProject={() => {}} storeSilent onRetryStore={() => {}} recentProjects={[]} />));
+    act(() => root.render(<Dashboard idea={{ text: '', kind: 'app' }} onIdea={() => {}} onBuild={async () => {}} onMore={() => {}} storeSilent onRetryStore={() => {}} recentProjects={[]} />));
     expect(host.querySelector('[data-store-silent]')).not.toBeNull();
   });
 });

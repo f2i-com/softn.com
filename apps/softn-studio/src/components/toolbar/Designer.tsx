@@ -6,7 +6,7 @@ import { editors, installedEditors, type EditorId, type Snapshot } from '@softn/
 import { designerProject, designerRecords } from '../../lib/designerProject';
 import { confirmLeaveDraft } from '../../lib/handEdit';
 import { useAIStore, useVFSStore, useWorkspaceStore } from '../../stores';
-import { Icon } from '../common/Icon';
+import { Glyph } from '../panels/fileGlyphs';
 
 // Toolbar and mobile menu swap at the breakpoint. Keep the session (including
 // the exact file revision used to open the designer) independent of both.
@@ -52,9 +52,9 @@ export function useDesignerAction(enabled = true) {
 export function DesignerButton() {
   const action = useDesignerAction();
   if (!action) return null;
-  return <button type="button" className="st-btn st-btn-sm st-topbar-across" title={action.title}
+  return <button type="button" className="wb-tool st-topbar-across" title={action.title}
     aria-label={'Open ' + action.label} aria-haspopup="dialog" disabled={action.disabled} onClick={action.open}>
-    <Icon name="edit" size={16} /><span>{action.label}</span>
+    <Glyph name="rename" /><span>{action.label}</span>
   </button>;
 }
 
@@ -68,7 +68,7 @@ export function DesignerHost() {
     const vfs = useVFSStore.getState();
     if (vfs.files !== files || useWorkspaceStore.getState().projectId !== id ||
         useAIStore.getState().agentState === 'building') {
-      throw new Error('The project changed in Agent. Export a copy before closing, then reopen the latest project.');
+      throw new Error('The project changed in Agent. Download a copy before closing, then reopen the latest project.');
     }
     const changes = designerRecords(bytes, files);
     if (changes.length) vfs.applyTransaction(changes, 'user', undefined, 'Edit in ' + editors[project.editor].label);

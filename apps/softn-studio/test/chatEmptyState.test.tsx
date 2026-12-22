@@ -6,19 +6,25 @@
  * ready: this bundle is loaded into Studio" and three suggestions about
  * "this imported app". But an import and an example each open with a message
  * of their own, so the only project that ever met that greeting was one just
- * laid out by the brief wizard and not yet built: a person who had imported
- * nothing was told they had, and the one thing they were there to do, build
- * the app they had described, was not among the suggestions.
+ * laid out from a brief and not yet built: a person who had imported nothing
+ * was told they had, and the one thing they were there to do, build the app
+ * they had described, was not among the suggestions.
+ *
+ * With no AI there was a card that asked for one and a greeting under it with
+ * five offers, each of which opened the same setup. The card is the person's
+ * own brief now, with the one button that connects an AI and builds it.
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AIChat } from '../src/components/ai/AIChat';
 import { buildFromBrief } from '../src/lib/agent/buildFromBrief';
+import { greetCopy } from '../src/lib/copyOpened';
 import { sessionUse } from '../src/lib/agent/sessionUse';
 import { runAgentTurn } from '../src/lib/agentOrchestrator';
 import { generateBlueprintFromBrief, inferBlueprintFromFiles } from '../src/lib/studioProject';
 import { useAIStore, useVFSStore, useWorkspaceStore } from '../src/stores';
+import { useCanvasView } from '../src/stores/canvasView';
 import type { ProjectBrief } from '../src/types/studio';
 
 vi.mock('../src/lib/agentOrchestrator', () => ({ runAgentTurn: vi.fn(), abortAgentTurn: vi.fn() }));
@@ -52,7 +58,10 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
-const offer = () => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Build Counter Club as the brief describes');
+const READY = { providers: [{ id: 'local', type: 'custom' as const, name: 'Local', apiKey: '', modelId: 'test' }], activeProviderId: 'local' };
+const named = (text: string) => [...container.querySelectorAll('button')].find((b) => b.textContent === text);
+const offer = () => named('Build Counter Club as I described it');
+const card = () => container.querySelector('[aria-label="AI setup"]')!;
 
 describe('the chat of a project laid out from a brief, before anything is said', () => {
   it('does not call the app imported, and offers to build it, which starts the build', () => {
@@ -72,9 +81,9 @@ describe('the chat of a project laid out from a brief, before anything is said',
   // ready" and "1 page targets") that repeated the Pages panel and the greeting. It is one
   // line now, there only when it has something to say.
   const header = () => container.querySelector('[data-chat-header]');
-  const READY = { providers: [{ id: 'local', type: 'custom' as const, name: 'Local', apiKey: '', modelId: 'test' }], activeProviderId: 'local' };
 
   it('offers edits when the plan describes pages that already exist in the source', () => {
+    useAIStore.setState(READY);
     const file = { path: 'index.html', content: '<h1>Practice set</h1>', mimeType: 'text/html', version: 1, lastModifiedBy: 'user' as const, lastModified: 0 };
     useWorkspaceStore.setState({ blueprint: inferBlueprintFromFiles('Practice set', new Map([[file.path, file]])) });
     act(() => root.render(<AIChat />));
@@ -82,8 +91,16 @@ describe('the chat of a project laid out from a brief, before anything is said',
     expect(offer()).toBeUndefined();
   });
 
-  it.each([true, false])('adds a suggestion to an existing draft for review (provider connected: %s)', (connected) => {
-    useAIStore.setState({ ...(connected ? READY : {}), draftMessage: 'Keep the high-contrast theme.' });
+  it('makes the same offer when a kept brief has no plan', () => {
+    useAIStore.setState(READY);
+    useWorkspaceStore.setState({ blueprint: null });
+    act(() => root.render(<AIChat />));
+    expect(offer()).toBeDefined();
+    expect(container.querySelector('[role="log"]')!.textContent).not.toMatch(/blueprint|data model|generat/i);
+  });
+
+  it('adds a suggestion to an existing draft for review', () => {
+    useAIStore.setState({ ...READY, draftMessage: 'Keep the high-contrast theme.' });
     act(() => root.render(<AIChat />));
     const text = 'Improve the main page and make it feel more polished';
     const button = [...container.querySelectorAll('button')].find((item) => item.textContent === text)!;
@@ -95,20 +112,76 @@ describe('the chat of a project laid out from a brief, before anything is said',
     expect(runAgentTurn).not.toHaveBeenCalled();
   });
 
-  it('keeps a separate draft when a build needs provider setup', () => {
-    useAIStore.setState({ draftMessage: 'Save this thought for later.' });
-    act(() => root.render(<AIChat />));
-    act(() => offer()!.click());
-    expect(useAIStore.getState().draftMessage).toBe('Save this thought for later.');
-    expect(useAIStore.getState().setupDialog).not.toBeNull();
-    expect(buildFromBrief).not.toHaveBeenCalled();
-  });
-
   it('has no header at all with no provider and nothing used: the setup card is the top', () => {
     act(() => root.render(<AIChat />));
     expect(header()).toBeNull();
     expect(container.textContent).not.toMatch(/Plan ready|Brief ready|\d+ pages?\b|0 tokens|runs/);
     expect(container.firstElementChild?.firstElementChild?.querySelector('[aria-label="AI setup"]')).not.toBeNull();
+  });
+
+  it('with no provider, shows the brief with one button, and nothing under it that opens the same setup', () => {
+    useAIStore.setState({ draftMessage: 'Save this thought for later.' });
+    act(() => root.render(<AIChat />));
+    expect(card().querySelector('h3')!.textContent).toBe('What you want to make');
+    expect(card().textContent).toContain('A counter with a button that adds one.');
+    expect([...card().querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Connect AI and build this']);
+    expect(container.querySelector('[role="log"]')!.textContent).toBe('');
+    act(() => named('Connect AI and build this')!.click());
+    expect(useAIStore.getState().setupDialog).not.toBeNull();
+    expect(buildFromBrief).not.toHaveBeenCalled();
+    expect(useAIStore.getState().draftMessage).toBe('Save this thought for later.');
+  });
+
+  it('keeps the greeting of a copy for when there is an AI to ask', () => {
+    useWorkspaceStore.setState({ brief: null, blueprint: null });
+    greetCopy('Service Desk');
+    act(() => root.render(<AIChat />));
+    expect(card().querySelector('h3')!.textContent).toBe('Connect an AI to change this app');
+    expect([...card().querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Connect an AI']);
+    expect(container.textContent).not.toContain('your copy of');
+    act(() => useAIStore.setState(READY));
+    expect(container.querySelector('[role="log"]')!.textContent).toContain('This is your copy of Service Desk. Say what to change, for example:');
+    expect(container.querySelector('[aria-label="AI setup"]')).toBeNull();
+  });
+
+  it('says that an app with files can be changed without an AI, and leads to its code', () => {
+    const file = { path: 'index.html', content: '<h1>Practice set</h1>', mimeType: 'text/html', version: 1, lastModifiedBy: 'user' as const, lastModified: 0 };
+    useVFSStore.getState().hydrateFiles([file]);
+    useWorkspaceStore.setState({ brief: null, blueprint: inferBlueprintFromFiles('Practice set', new Map([[file.path, file]])) });
+    useCanvasView.getState().show('preview');
+    const onShowCode = vi.fn();
+    try {
+      act(() => root.render(<AIChat onShowCode={onShowCode} />));
+      act(() => named('Or change it yourself')!.click());
+      expect(useCanvasView.getState().mode).toBe('code');
+      // On a phone the code is another panel, which the app around the chat shows.
+      expect(onShowCode).toHaveBeenCalledOnce();
+    } finally {
+      useVFSStore.getState().reset();
+      useCanvasView.getState().show('preview');
+    }
+  });
+
+  it('starts that build once an AI is connected, and not when the setup is closed', () => {
+    act(() => root.render(<AIChat />));
+    act(() => named('Connect AI and build this')!.click());
+    act(() => useAIStore.getState().closeProviderSetup());
+    act(() => useAIStore.setState(READY));
+    expect(buildFromBrief).not.toHaveBeenCalled();
+
+    act(() => useAIStore.setState({ providers: [], activeProviderId: null }));
+    act(() => named('Connect AI and build this')!.click());
+    const { waiting } = useAIStore.getState().setupDialog!;
+    act(() => { useAIStore.setState(READY); useAIStore.getState().closeProviderSetup(); });
+    act(() => waiting!.build());
+    expect(buildFromBrief).toHaveBeenCalledOnce();
+    expect(runAgentTurn).not.toHaveBeenCalled();
+  });
+
+  it('asks for the model alone when that is all that is missing', () => {
+    useAIStore.setState({ providers: [{ ...READY.providers[0], modelId: '' }], activeProviderId: 'local' });
+    act(() => root.render(<AIChat />));
+    expect([...card().querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Choose a model and build this']);
   });
 
   it('with a provider and nothing used, names the model and counts nothing', () => {
@@ -125,7 +198,7 @@ describe('the chat of a project laid out from a brief, before anything is said',
     const use = header()!.querySelector('[data-level]')!;
     expect(use.getAttribute('data-level')).toBe('quiet');
     expect(use.textContent).toBe(`3 of 15 runs · ${(12340).toLocaleString()} tokens`);
-    expect(use.getAttribute('title')).toMatch(/Settings, under Budget limits/);
+    expect(use.getAttribute('title')).toMatch(/Settings, under Limits/);
   });
 
   it('speaks up when the limit is close, and when it is reached, with or without a provider', () => {
@@ -147,65 +220,26 @@ describe('the chat of a project laid out from a brief, before anything is said',
     expect(sessionUse({ iterationsUsed: 2, maxIterations: 3, tokensUsed: 10, tokenBudget: 1000 })).toEqual({ text: '1 run left of 3', level: 'near' });
   });
 
-  it('sends the saved game build request as a brief after a provider is connected', () => {
+  it('builds a game from its brief, and says that its scene can be played meanwhile', () => {
     useVFSStore.getState().hydrateFiles(['scene.json', 'sdk.js', 'game.ts', 'backend/schema.sql'].map(path => ({ path, content: '' })));
     try {
       act(() => root.render(<AIChat />));
-      const build = [...container.querySelectorAll('button')].find(b => b.textContent === 'Build game from brief');
-      expect(container.textContent).toContain('TypeScript');
-      expect(container.textContent).toContain('XDB SQLite');
+      expect(card().textContent).toContain('The starting scene is ready to play and edit now.');
+      act(() => useAIStore.setState(READY));
+      const build = [...container.querySelectorAll('button')].find(b => b.textContent === 'Build this game');
       act(() => build!.click());
-      expect(useAIStore.getState().draftMessage).toBe('Build Counter Club as the brief describes');
-      act(() => useAIStore.setState({ ...READY, setupDialog: null }));
-      act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click());
       expect(buildFromBrief).toHaveBeenCalledOnce();
       expect(runAgentTurn).not.toHaveBeenCalled();
-      expect(useAIStore.getState().draftMessage).toBe('');
     } finally {
       act(() => useVFSStore.getState().reset());
     }
   });
 
-  it('clears the offer from the box, where an earlier press without a provider left it, once it starts the build', () => {
-    useAIStore.setState({ providers: [{ id: 'local', type: 'custom', name: 'Local', apiKey: '', modelId: 'test' }], activeProviderId: 'local', draftMessage: 'Build Counter Club as the brief describes' });
-    act(() => root.render(<AIChat />));
-    act(() => offer()!.click());
-    expect(buildFromBrief).toHaveBeenCalledOnce();
-    expect(useAIStore.getState().draftMessage).toBe('');
-  });
-
-  // With no provider the card that says so sits above the conversation, and in a short window
-  // (1280 by 640) the picture, the title and the three lines under it filled what was left: the
-  // offer to build was 41 pixels under the box the message is typed in, found only by scrolling
-  // a conversation that looked empty. While the card is there the greeting is its title and
-  // the offers, and nothing else. (jsdom lays nothing out: the positions are measured in Chromium.)
-  it('with no provider, greets with its title and the offers alone, so they fit under the card', () => {
-    act(() => root.render(<AIChat />));
-    const log = container.querySelector('[role="log"]')!;
-    expect(container.querySelector('[aria-label="AI setup"]')).not.toBeNull();
-    expect(log.textContent).toContain('Ready to build');
-    expect(log.textContent).not.toMatch(/The pages are laid out and waiting/);
-    // No picture above the title: the greeting begins with it.
-    expect(log.firstElementChild?.firstElementChild?.tagName).toBe('P');
-    expect(log.firstElementChild?.firstElementChild?.textContent).toBe('Ready to build');
-    // The offer is the first thing after the title.
-    expect([...log.querySelectorAll('button')].map((b) => b.textContent)[0]).toBe('Build Counter Club as the brief describes');
-    expect(log.querySelector('p')?.nextElementSibling?.querySelector('button')?.textContent).toBe('Build Counter Club as the brief describes');
-  });
-
-  it('with a provider, keeps the whole greeting: there is room for it', () => {
+  it('with a provider, greets with what to do next', () => {
     useAIStore.setState({ providers: [{ id: 'local', type: 'custom', name: 'Local', apiKey: '', modelId: 'test' }], activeProviderId: 'local' });
     act(() => root.render(<AIChat />));
     const log = container.querySelector('[role="log"]')!;
     expect(log.textContent).toMatch(/The pages are laid out and waiting/);
     expect(log.firstElementChild?.firstElementChild?.querySelector('svg')).not.toBeNull();
-  });
-
-  it('with no provider, the offer opens the AI setup and keeps the request for when there is one', () => {
-    act(() => root.render(<AIChat />));
-    act(() => offer()!.click());
-    expect(buildFromBrief).not.toHaveBeenCalled();
-    expect(useAIStore.getState().setupDialog).not.toBeNull();
-    expect(useAIStore.getState().draftMessage).toBe('Build Counter Club as the brief describes');
   });
 });

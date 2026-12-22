@@ -54,6 +54,15 @@ describe('the preview header’s file name', () => {
     }
   });
 
+  // On a phone the header is two rows, the first with room to spare, and "Running" was a dot alone.
+  it('has the word "Running" beside it wherever the controls are on a row below', () => {
+    const sizes = [...css.matchAll(/@container preview-header \(max-width: ([\d.]+)rem\) \{([\s\S]*?)\n\}/g)]
+      .map(([, width, body]) => [width, /\.st-preview-where \.wb-running \{[^}]*font-size:\s*([^;]+);/.exec(body)?.[1]] as const)
+      .filter(([, size]) => size !== undefined);
+    // A dot where one row holds everything, and the word again once the controls are under it.
+    expect(sizes).toEqual([['31', '0'], ['20', '0.75rem']]);
+  });
+
   it('goes over its controls, on a row of its own, before any of them is cut', () => {
     const rules = [...css.matchAll(/(^|\n)\.st-preview-chrome \{([^}]*)\}/g)].map((match) => match[2]).join('\n');
     expect(rules).toMatch(/flex-wrap:\s*wrap/);

@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 /**
- * The phone's project menu exposes Run, Publish and Export bundle, and
+ * The phone's project menu exposes Run, Publish and Download .softn, and
  * Export stays open when Run is shut.
  *
  * The mobile editor never rendered the desktop TopBar, so on a phone there
@@ -50,7 +50,7 @@ describe('MobileProjectMenu', () => {
     return container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
   }
 
-  it('offers Run, Publish and Export bundle as menu items', () => {
+  it('offers Run, Publish and Download .softn as menu items', () => {
     mount();
     const button = trigger();
     expect(button.getAttribute('aria-expanded')).toBe('false');
@@ -60,7 +60,7 @@ describe('MobileProjectMenu', () => {
     expect(menu).not.toBeNull();
     expect(button.getAttribute('aria-controls')).toBe(menu.id);
     const labels = Array.from(menu.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent?.trim());
-    expect(labels).toEqual(['Run', 'Publish', 'Export bundle']);
+    expect(labels).toEqual(['Run', 'Publish', 'Download .softn']);
     expect(menu.textContent).toMatch(/2 files · 0 problems/);
     expect(menu.querySelector('[data-save-state]')).not.toBeNull();
   });
@@ -81,7 +81,7 @@ describe('MobileProjectMenu', () => {
     expect(trigger().getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('keeps Export bundle enabled while a bundle-refused error disables Run and Publish', () => {
+  it('keeps Download .softn enabled while a bundle-refused error disables Run and Publish', () => {
     useWorkspaceStore.getState().addError({ file: 'manifest.json', level: 'error', type: 'bundle-refused', message: 'No main' });
     mount();
     act(() => trigger().click());
@@ -89,8 +89,8 @@ describe('MobileProjectMenu', () => {
     const byLabel = (label: string) => items.find((el) => el.textContent?.trim().startsWith(label))!;
     expect(byLabel('Run').getAttribute('aria-disabled')).toBe('true');
     expect(byLabel('Publish').getAttribute('aria-disabled')).toBe('true');
-    expect(byLabel('Export bundle').getAttribute('aria-disabled')).toBeNull();
-    expect(byLabel('Export bundle').hasAttribute('disabled')).toBe(false);
+    expect(byLabel('Download .softn').getAttribute('aria-disabled')).toBeNull();
+    expect(byLabel('Download .softn').hasAttribute('disabled')).toBe(false);
     expect(container.textContent).toMatch(/1 problem/);
   });
 

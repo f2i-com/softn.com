@@ -108,6 +108,8 @@ export interface ChatMessage {
   tokens?: { input: number; output: number };
   /** The VFS transaction this turn committed, when it committed one; what "Revert this turn" reverts. */
   transactionId?: string;
+  /** What the project opened with said, before anything was asked. The card that asks for an AI stands in for it while there is none. */
+  greeting?: true;
   /** An agent run's timeline, when this message is one. Plain data; see lib/agent/types.ts. */
   run?: import('../lib/agent/types').AgentRunRecord;
 }

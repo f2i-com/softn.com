@@ -5,7 +5,7 @@ import { validateProject } from '../src/lib/validator';
 import { buildBundle, planBundle } from '../src/lib/exportBundle';
 import { generateBlueprintFromBrief, scaffoldProjectFiles } from '../src/lib/studioProject';
 import { buildV2ContainerGuide, projectHasContainerBackend } from '../src/lib/agent/guide';
-import { CONTAINER_FULLSTACK_NOTES } from '../src/examples/containerFullstackNotes';
+import { SHOP_NOTES } from '../src/examples/shopNotes';
 import type { ProjectBrief, VFSFile } from '../src/types/studio';
 
 function toVfs(entries: Array<{ path: string; content: string | Uint8Array }>): Map<string, VFSFile> {
@@ -149,8 +149,8 @@ describe('Studio container backend support (v2 full-stack apps)', () => {
     expect(guide).toContain('safe-sandbox');
   });
 
-  it('ships the bundled Full-Stack Notes PHP + SQLite example with zero errors', () => {
-    const vfs = toVfs(CONTAINER_FULLSTACK_NOTES.files);
+  it('ships the bundled shop notes, which keeps them in PHP and SQLite, with zero errors', () => {
+    const vfs = toVfs(SHOP_NOTES.files);
     const errors = validateProject(vfs, null).filter((p) => p.level === 'error');
     expect(errors).toEqual([]);
     const plan = planBundle(vfs);

@@ -2,6 +2,7 @@ import { isHostedEditor } from '@softn/editor-shared/hostedEditor';
 import { useHostedSaveLabel } from '@softn/editor-shared/useHostedSaveLabel';
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Icon } from '../common/Icon';
+import { DownloadDone } from '../common/DownloadDone';
 import { HandoffReady } from '../common/HandoffReady';
 import { BuilderReturnNotice } from '../common/BuilderReturnNotice';
 import { useBuilderReturnNotice } from '../../lib/builderFlip';
@@ -17,7 +18,7 @@ import { useDesignerAction } from '../toolbar/Designer';
  *
  * The mobile editor draws its own header and never rendered the desktop
  * TopBar, so on a phone there was no Run, no Publish and — the one that
- * matters when storage fails — no Export. The bundle could be built and
+ * matters when storage fails — no download. The app could be built and
  * previewed and could not leave the device. This is the same three actions
  * from the same hook the desktop bar uses, folded into one button, with
  * the save status and a file/problem count in the same place, so the
@@ -27,7 +28,7 @@ import { useDesignerAction } from '../toolbar/Designer';
  * are `menuitem`s, arrow keys move between them, Escape closes and puts
  * focus back on the trigger, and a tap outside closes. Run and Publish are
  * marked `aria-disabled` rather than `disabled` while the validator holds a
- * refusal, so they stay in the tab order and can say why. Export is never
+ * refusal, so they stay in the tab order and can say why. The download is never
  * disabled while there are files: it is the way out.
  */
 export function MobileProjectMenu(): React.ReactElement {
@@ -110,7 +111,7 @@ export function MobileProjectMenu(): React.ReactElement {
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         aria-label="Project actions"
-        title={hosted ? `Project actions: ${saveLabel}, Download ZIP` : 'Project actions: Run, Publish, Export bundle'}
+        title={hosted ? `Project actions: ${saveLabel}, Download ZIP` : 'Project actions: Run, Publish, Download .softn'}
         onClick={() => (open ? close(false) : setOpen(true))}
         style={styles.trigger}
       >
@@ -128,30 +129,31 @@ export function MobileProjectMenu(): React.ReactElement {
           {hosted
             ? item(saveLabel, 'upload', actions.canPublish, actions.describe('publish', 'Return your changes to FormLogic'), actions.publish)
             : <>
-              {item('Run', 'play', actions.canRun, actions.describe('runtime', 'Stage the bundle for the SoftN runtime'), actions.run)}
+              {item('Run', 'play', actions.canRun, actions.describe('runtime', 'Run this app in Runtime'), actions.run)}
               {gameEditor.game && item('Open Game Studio', 'cube', !gameEditor.disabled, gameEditor.title, gameEditor.open)}
               {designer && item('Open ' + designer.label, 'edit', !designer.disabled, designer.title, designer.open)}
-              {item('Publish', 'upload', actions.canPublish, actions.describe('publish', 'Publish directly to the SoftN directory'), () => setPublishOpen(true))}
+              {item('Publish', 'upload', actions.canPublish, actions.describe('publish', 'Publish this app, for anyone to open'), () => setPublishOpen(true))}
             </>}
-          {item(hosted ? 'Download ZIP' : 'Export bundle', 'export', actions.canExport, actions.canExport ? (hosted ? 'Download the editable project as a ZIP' : 'Download the project as a .softn file') : 'No files to export', actions.exportBundle)}
+          {item(hosted ? 'Download ZIP' : 'Download .softn', 'export', actions.canExport, actions.canExport ? (hosted ? 'Download the editable project as a ZIP' : 'Download this app as a .softn file') : 'There are no files to download', actions.exportBundle)}
           {/* The way across to the visual editor, where there is one beside this Studio (lib/builderFlip.ts). */}
           {actions.builderOffered && item(
             actions.openingBuilder ? 'Opening…' : 'Open in Builder',
             'layout',
             actions.canOpenInBuilder,
-            actions.openingBuilder ? 'Saving the project and opening the Builder' : actions.hasFiles ? 'Change this project by hand in the visual editor' : 'No files to open in the Builder',
+            actions.openingBuilder ? 'Saving the project and opening Builder' : actions.hasFiles ? 'Change this project by hand in the visual editor' : 'No files to open in Builder',
             actions.openInBuilder,
           )}
         </div>
       )}
+      <DownloadDone className="st-ready-dock st-downloaded-dock" onPublish={!hosted && actions.canPublish ? () => setPublishOpen(true) : undefined} />
       {(actions.ready || actions.error) && (
-        <div style={styles.readyDock}>
+        <div className="st-ready-dock">
           {actions.error ? <ProjectActionError message={actions.error} onDismiss={actions.dismissError} />
             : actions.ready && <HandoffReady ready={actions.ready} onDone={actions.dismissReady} compact />}
         </div>
       )}
       {returned && !actions.ready && !actions.error && (
-        <div style={styles.readyDock}>
+        <div className="st-ready-dock">
           <BuilderReturnNotice text={returned.text} failed={returned.failed} onDismiss={dismissReturned} />
         </div>
       )}
@@ -159,7 +161,6 @@ export function MobileProjectMenu(): React.ReactElement {
         <StudioPublishDialog
           isOpen={publishOpen}
           onClose={() => setPublishOpen(false)}
-          onFallbackHandoff={actions.publish}
         />
       )}
     </div>
@@ -213,8 +214,7 @@ const styles: Record<string, React.CSSProperties> = {
     marginBottom: 4,
   },
   counts: {
-    fontFamily: 'var(--studio-mono)',
-    fontSize: 11,
+    fontSize: 12,
     color: 'var(--studio-text-muted)',
   },
   item: {
@@ -237,20 +237,11 @@ const styles: Record<string, React.CSSProperties> = {
     flexShrink: 0,
   },
   itemHint: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: 400,
     color: 'var(--studio-text-muted)',
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
-  },
-  readyDock: {
-    position: 'absolute',
-    top: '100%',
-    right: 0,
-    marginTop: 6,
-    zIndex: 25,
-    width: 'calc(100vw - 24px)',
-    maxWidth: 420,
   },
 };

@@ -57,12 +57,12 @@ const button = (name: string) => [...container.querySelectorAll('button')].find(
 const settle = () => act(async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); });
 
 describe('the save bar of a project deleted in another tab', () => {
-  it('says so, and offers to keep it or close it in place of Export bundle', () => {
+  it('says so, and offers to keep it or close it in place of Download .softn', () => {
     expect(container.textContent).toMatch(/Not saved/);
     expect(container.textContent).toMatch(/deleted in another tab/i);
     expect(button('Keep it')).toBeDefined();
     expect(button('Close it')).toBeDefined();
-    expect(button('Export bundle')).toBeUndefined();
+    expect(button('Download .softn')).toBeUndefined();
   });
 
   it('keeps it: saved again, whole, as it is in this tab', async () => {

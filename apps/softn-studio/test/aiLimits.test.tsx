@@ -54,11 +54,15 @@ describe('editing AI limits', () => {
     expect(loadGlobalSettings()?.providers[0].apiKey).toBe('test-only');
   });
 
-  it('sets Max output tokens under Agent runs, and says reasoning models spend it thinking', () => {
+  it('sets Max output tokens under Limits, closed until it is wanted, and says reasoning models spend it thinking', () => {
     const input = container.querySelector<HTMLInputElement>('#studio-max-output-tokens')!;
     const section = input.closest('section')!;
     expect(section.getAttribute('aria-labelledby')).toBe('studio-agent-heading');
-    expect(section.querySelector('h3')?.textContent).toBe('Agent runs');
+    expect(section.querySelector('h4')?.textContent).toBe('For one request');
+    const limits = input.closest('details')!;
+    expect([limits.open, limits.querySelector('summary')?.textContent]).toEqual([false, 'Limits']);
+    // What is a choice and no limit is in sight.
+    expect(container.querySelector('#studio-agent-deletes')!.closest('details')).toBeNull();
     const row = input.closest('.st-limit-row')!;
     expect(row.textContent).toMatch(/Reasoning models spend output tokens thinking/);
     expect(row.textContent).toContain('256–128,000');

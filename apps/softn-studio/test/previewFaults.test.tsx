@@ -236,7 +236,7 @@ describe('the preview of an app whose logic has stopped', () => {
     await act(async () => { root.render(<VisualCanvas />); });
     await settle(1200);
     expect(container.textContent).toContain('Count: 0');
-    expect(container.querySelector('.st-live')?.textContent).toBe('Running');
+    expect(container.querySelector('.wb-running')?.textContent).toBe('Running');
     expect(notice()).toBeNull();
 
     await act(async () => { button('Add one')!.click(); });
@@ -248,7 +248,7 @@ describe('the preview of an app whose logic has stopped', () => {
     expect(notice()?.getAttribute('role')).toBe('alert');
     expect(notice()?.textContent).toContain('This app has stopped.');
     expect(notice()?.textContent).toContain('spin ran until the engine cut it off (script exceeded its instruction budget), which is what an endless loop');
-    expect(container.querySelector('.st-live')).toBeNull();
+    expect(container.querySelector('.wb-running')).toBeNull();
     expect(container.querySelector('.st-preview-stopped')?.textContent).toBe('Stopped');
     expect(useWorkspaceStore.getState().consoleOutput.filter((line) => line.startsWith('[App] '))).toEqual([
       '[App] spin ran until the engine cut it off (script exceeded its instruction budget), which is what an endless loop or a function that calls itself without end does. The app’s logic stopped there: nothing in it runs again until it is restarted.',
@@ -258,7 +258,7 @@ describe('the preview of an app whose logic has stopped', () => {
     await act(async () => { [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Restart the preview')!.click(); });
     await settle(1200);
     expect(notice()).toBeNull();
-    expect(container.querySelector('.st-live')?.textContent).toBe('Running');
+    expect(container.querySelector('.wb-running')?.textContent).toBe('Running');
     expect(container.textContent).toContain('Count: 0');
     await act(async () => { button('Add one')!.click(); });
     await settle();
@@ -278,7 +278,7 @@ describe('the preview of an app whose logic has stopped', () => {
       await settle(300);
     }
     expect(notice()).toBeNull();
-    expect(container.querySelector('.st-live')?.textContent).toBe('Running');
+    expect(container.querySelector('.wb-running')?.textContent).toBe('Running');
     const logged = useWorkspaceStore.getState().consoleOutput.filter((line) => line.startsWith('[App] '));
     expect(logged).toHaveLength(1);
     expect(logged[0]).toMatch(/^\[App\] spin failed: /);
@@ -295,7 +295,7 @@ describe('the preview of an app whose logic has stopped', () => {
     await settle(1500);
     const logged = useWorkspaceStore.getState().consoleOutput.filter((line) => line.startsWith('[App] '));
     expect(logged).toEqual([expect.stringMatching(/^\[App\] A timer callback in the logic failed: .*reading 'length'/)]);
-    expect(container.querySelector('.st-live')?.textContent).toBe('Running');
+    expect(container.querySelector('.wb-running')?.textContent).toBe('Running');
     expect(takePreviewFaults('loop-project')).toEqual([logged[0].slice('[App] '.length)]);
   }, 60_000);
 
@@ -359,7 +359,7 @@ describe('the preview of an app whose logic has stopped', () => {
     await act(async () => { useVFSStore.getState().updateFile('logic/main.logic', logic(), 'user'); });
     await settle(1500);
     expect(notice()).toBeNull();
-    expect(container.querySelector('.st-live')?.textContent).toBe('Running');
+    expect(container.querySelector('.wb-running')?.textContent).toBe('Running');
     await act(async () => { button('Add one')!.click(); });
     await settle();
     expect(container.textContent).toContain('Count: 1');

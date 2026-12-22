@@ -21,14 +21,15 @@ import { persistJournal, type UndoEntry } from './undoJournal';
  *     which parts they are. Nothing either tab wrote is put over silently.
  *
  * The parts: each file by its path; each of the project's own workspace
- * fields (its name, brief, plan, task list, approval, mode); each chat
+ * fields (its name, brief, plan, task list, approval, mode, what it is a
+ * remix of); each chat
  * message by its id; each undo-journal entry by its id; and the run counters,
  * which add up what each tab spent. The layout fields (panels, zoom, the page
  * on the canvas, the log) are this tab's view and are always this tab's.
  */
 
 /** The workspace fields that are the project rather than this tab's view of it. */
-export const PROJECT_FIELDS = ['projectName', 'brief', 'blueprint', 'taskGraph', 'blueprintApproved', 'mode'] as const;
+export const PROJECT_FIELDS = ['projectName', 'brief', 'blueprint', 'taskGraph', 'blueprintApproved', 'mode', 'remixOf'] as const;
 export type ProjectField = (typeof PROJECT_FIELDS)[number];
 
 /** The parts of a merge a person could have changed, each by its key. */
@@ -272,6 +273,7 @@ const FIELD_NAMES: Record<ProjectField, string> = {
   taskGraph: 'the task list',
   blueprintApproved: 'the plan’s approval',
   mode: 'the project’s stage',
+  remixOf: 'what the app is a remix of',
 };
 
 /** Parts of a project, in words: "ui/main.ui and the plan". Empty for none. */

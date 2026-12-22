@@ -1,0 +1,650 @@
+/*
+ * What a new project goes through: the start page (the box, the projects, the
+ * things to start from), the brief and the plan, and the service worker's
+ * notices. Tokens and buttons are in studio.css, form fields in ai-setup.css.
+ * Coral is the two brackets of the box and nothing else here; mint is not used,
+ * since nothing here is running.
+ */
+
+/* ── The start page ────────────────────────────────────────────── */
+
+.st-home {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* A file held over the page: it can be dropped anywhere on it. */
+.st-home[data-drag] {
+  outline: 2px dashed var(--studio-border-strong);
+  outline-offset: -0.75rem;
+}
+
+.st-home-inner {
+  width: 100%;
+  max-width: calc(var(--measure) + 2 * var(--gutter));
+  margin-inline: auto;
+  padding: clamp(1.75rem, 5vh, 3.5rem) var(--gutter) 2rem;
+}
+
+/* The box is @softn/brand's (make-box.css). Agent's focus ring is mint, with !important over
+   its own chrome (studio.css): in the box it is the ink, on the field's edge, as on the front page. */
+.st-home .softn-make { --studio-focus: var(--paper); }
+#root .st-home .softn-make textarea:focus-visible { outline-offset: -1px; }
+
+.st-notice {
+  margin: 1rem 0 0;
+  padding: 0.75rem 1rem;
+  border-radius: var(--studio-radius);
+  background: var(--studio-surface);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--studio-text);
+  overflow-wrap: anywhere;
+  max-width: 44rem;
+}
+
+.st-notice[data-kind='error'] { background: var(--studio-error-soft); }
+.st-notice[data-kind='info'] { padding: 0; background: none; }
+
+.st-home-section {
+  margin-top: clamp(2.5rem, 6vh, 3.5rem);
+  min-width: 0;
+}
+
+.st-home-section .st-notice { margin: 0 0 1rem; }
+
+.st-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.st-section-head > .st-btn { margin-left: auto; }
+
+.st-section-title {
+  font-family: var(--studio-display);
+  font-weight: 700;
+  font-size: clamp(1.5rem, 2vw, 1.75rem);
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.st-section-note {
+  font-size: 0.875rem;
+  color: var(--studio-text-dim);
+}
+
+/* The person's projects */
+
+.st-recent-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--studio-border);
+}
+
+.st-recent-item { border-bottom: 1px solid var(--studio-border); }
+
+/* A row is one line: the name, what kind of app and when, whether it is saved,
+   and what can be done with it. */
+.st-recent-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-inline: -0.5rem;
+  border-radius: var(--studio-radius);
+  transition: background 160ms var(--ease);
+}
+
+.st-recent-row:hover[data-openable='true'] { background: var(--studio-surface-hover); }
+.st-recent-row[data-openable='false'] .st-recent-open { cursor: default; }
+
+.st-recent-open {
+  flex: 1;
+  min-width: 0;
+  min-height: 3rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.25rem 0.5rem;
+  border: none;
+  border-radius: var(--studio-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.st-recent-row[data-openable='false'] .st-recent-name { color: var(--studio-text-dim); }
+
+.st-recent-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+
+.st-recent-name {
+  flex: 0 1 auto;
+  min-width: 3rem;
+  font-size: 1rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The name keeps its room: what kind of app and when give way first. */
+.st-recent-meta {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 0.875rem;
+  color: var(--studio-text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st-recent-more { margin-top: 0.75rem; min-height: 1.5rem; font-size: 0.875rem; }
+
+/* Where a row has no room for both on a line, the kind and the date go under
+   the name, and the row's actions under those: four 44px buttons beside the
+   name left it about 120px on a phone. */
+@media (max-width: 720px) {
+  .st-recent-row { flex-wrap: wrap; padding: 0.25rem 0; }
+  .st-recent-open { flex: 1 1 100%; }
+  .st-recent-info { flex-direction: column; align-items: stretch; gap: 0.0625rem; }
+  .st-recent-meta { flex: none; }
+  .st-recent-actions { margin-left: auto; }
+}
+
+.st-state {
+  flex-shrink: 0;
+  font-size: 0.8125rem;
+  color: var(--studio-text-dim);
+  white-space: nowrap;
+}
+
+/* That it is saved is what a person expects: said to assistive technology and in the
+   row's title, and drawn only when it is otherwise. */
+.st-state[data-state='saved']:not([data-busy]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.st-state[data-state='unsaved'] { color: var(--studio-warning); }
+
+.st-recent-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  flex-shrink: 0;
+}
+
+.st-confirm {
+  margin: 0 0.5rem 0.75rem;
+  padding: 0.875rem 1rem;
+  border-radius: var(--studio-radius);
+  background: var(--studio-error-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.st-confirm p { font-size: 0.875rem; line-height: 1.5; }
+.st-confirm-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+/* Storage did not answer: why nothing below can be opened, and the way to ask again. */
+.st-store-silent {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--studio-radius);
+  background: var(--studio-surface);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.st-store-silent p { margin: 0; flex: 1; min-width: 0; }
+.st-store-silent .st-btn { flex-shrink: 0; }
+
+@media (max-width: 640px) {
+  .st-store-silent { flex-direction: column; align-items: flex-start; }
+}
+
+/* Things that work: the picture is the card. */
+
+.st-cards {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: 1.75rem 1.25rem;
+}
+
+.st-card {
+  display: grid;
+  width: 100%;
+  padding: 0;
+  border: none;
+  border-radius: var(--studio-radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.st-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  object-position: top;
+  margin-bottom: 0.625rem;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius);
+  transition: border-color 160ms var(--ease);
+}
+
+.st-card:hover img { border-color: var(--studio-text-dim); }
+.st-card:focus-visible { outline-offset: 0.375rem !important; }
+.st-card-name { font-size: 1rem; font-weight: 600; line-height: 1.35; }
+.st-card-kind { font-size: 0.875rem; line-height: 1.45; color: var(--studio-text-muted); }
+
+/* What a card is written in, where there is a choice. */
+.st-card-versions { display: flex; gap: 1rem; font-size: 0.875rem; }
+.st-card-versions .st-link-btn { min-height: 1.5rem; font-size: inherit; }
+
+/* The idea, and the two ways on from it while there is no AI. */
+.st-step-label { font-size: 1rem; font-weight: 600; line-height: 1.5; }
+#root .st-step-label:focus { outline: none !important; }
+.st-step-idea {
+  max-width: 44rem;
+  margin: 0.375rem 0 0.25rem;
+  font-size: 1.25rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.st-step .st-link-btn { min-height: 1.5rem; font-size: 0.875rem; }
+/* Beside the setup there is no need of it: the example is in sight. */
+.st-step-jump { margin: 1rem 0 0; font-size: 0.9375rem; }
+.st-step .st-step-jump .st-link-btn { font-size: inherit; }
+.st-step-build { display: grid; justify-items: start; gap: 0.75rem; margin-top: 1.75rem; }
+#st-step-similar:focus { outline: none; }
+.st-step-ways {
+  display: grid;
+  gap: 2.5rem clamp(2rem, 5vw, 4rem);
+  margin-top: 2.5rem;
+}
+.st-step-ways > section { min-width: 0; }
+.st-step-ways .st-section-title { font-size: 1.375rem; }
+.st-step-note { max-width: 40rem; margin: 0.375rem 0 1.25rem; font-size: 0.875rem; line-height: 1.5; color: var(--studio-text-muted); }
+.st-step-ways .st-card { max-width: 20rem; }
+
+@media (min-width: 960px) {
+  .st-step-jump { display: none; }
+  .st-step-ways:has(> section + section) { grid-template-columns: minmax(0, 1fr) 18rem; }
+}
+
+/* Two abreast on a phone, where one card is a screen's worth. */
+@media (max-width: 560px) {
+  .st-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem 0.75rem; }
+}
+
+.st-older {
+  margin-top: 2.5rem;
+  max-width: 44rem;
+}
+
+.st-older:not(:has(.sn-designers)) { display: none; }
+
+.st-older > summary {
+  width: fit-content;
+  padding-block: 0.25rem;
+  font-size: 0.875rem;
+  color: var(--studio-text-muted);
+  cursor: pointer;
+}
+
+.st-older > summary:hover { color: var(--studio-text); }
+.st-older .sn-designers { margin-top: 0.75rem; }
+/* The row's own name, a second time. */
+.st-older .sn-designers > strong { display: none; }
+
+.st-home-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.25rem;
+  margin-top: 2.5rem;
+  font-size: 0.875rem;
+  color: var(--studio-text-dim);
+}
+
+.st-home-foot:empty { display: none; }
+.st-home-offline { display: inline-flex; align-items: center; gap: 0.375rem; }
+.st-home-foot .st-link-btn { min-height: 1.5rem; font-size: inherit; }
+
+@media (max-width: 560px) {
+  .st-section-head > .st-btn { margin-left: 0; }
+  /* "Your projects" is short enough to have the button beside it, with the note under both. */
+  .st-section-note { order: 1; flex-basis: 100%; }
+  .st-section-head:has(> .st-section-note) > .st-btn { margin-left: auto; }
+}
+
+/* A finger's height for what is a line of text to a mouse. */
+@media (pointer: coarse) {
+  .st-card-versions .st-link-btn,
+  .st-step .st-link-btn,
+  .st-recent-more,
+  .st-home-foot .st-link-btn { min-height: 2.75rem; }
+  .st-older > summary { padding-block: 0.75rem; }
+  .st-brief .st-segment,
+  .st-brief .st-input { min-height: 2.75rem; }
+  .st-home .sn-designers button { min-height: 2.75rem; }
+}
+
+/* ── The brief ─────────────────────────────────────────────────── */
+
+.st-brief {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--studio-bg);
+  color: var(--studio-text);
+}
+
+.st-brief-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-shrink: 0;
+  padding: 0.5rem clamp(0.5rem, 2vw, 1.25rem);
+}
+
+.st-brief-back { padding-inline: 0.5rem 0.75rem; }
+
+.st-brief-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.5rem var(--gutter) 2rem;
+}
+
+.st-brief-form {
+  display: grid;
+  gap: 1.5rem;
+  max-width: 46rem;
+  margin-inline: auto;
+}
+
+.st-brief-title {
+  font-family: var(--studio-display);
+  font-weight: 700;
+  font-size: clamp(1.5rem, 2.6vw, 2rem);
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
+
+.st-brief .st-field { gap: 0.5rem; }
+.st-brief .st-field-label { font-size: 0.875rem; }
+.st-brief .st-field-hint { font-size: 0.8125rem; }
+.st-brief .st-input { font-size: 1rem; }
+
+.st-brief-description {
+  padding: 0.75rem;
+  line-height: 1.55;
+  resize: vertical;
+  background: var(--studio-bg-elevated);
+}
+
+.st-brief .st-check { font-size: 0.875rem; color: var(--studio-text); }
+.st-brief .st-check .st-field-hint { display: block; margin-top: 0.125rem; }
+
+/* One answer to a question: its name, and a line about it. */
+.st-pick {
+  display: grid;
+  align-content: start;
+  gap: 0.125rem;
+  min-width: 0;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius);
+  background: transparent;
+  color: var(--studio-text);
+  font: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+
+.st-pick strong { font-size: 0.875rem; font-weight: 600; }
+.st-pick > span:not(.st-style-look) { color: var(--studio-text-muted); }
+.st-pick:hover { border-color: var(--studio-text-dim); }
+.st-pick[aria-pressed='true'] {
+  border-color: var(--studio-accent);
+  box-shadow: inset 0 0 0 1px var(--studio-accent);
+}
+
+.st-picks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.5rem;
+}
+
+.st-scenes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  max-width: 34rem;
+}
+
+.st-scenes img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: 0.375rem;
+  border-radius: var(--studio-radius-sm);
+}
+
+.st-styles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
+  gap: 0.5rem;
+}
+
+.st-style-look {
+  display: grid;
+  align-content: center;
+  gap: 0.3125rem;
+  height: 3.75rem;
+  margin-bottom: 0.375rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid;
+  border-radius: var(--studio-radius-sm);
+}
+
+.st-style-look > span { display: block; }
+
+.st-brief-more { border-block: 1px solid var(--studio-border); }
+.st-brief-more > summary { padding-block: 1rem; cursor: pointer; font-size: 0.875rem; }
+.st-brief-more > summary strong { font-weight: 600; }
+
+/* The answers, on the fold. */
+.st-brief-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.125rem 1rem;
+  margin-top: 0.25rem;
+  color: var(--studio-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.st-brief-more-body { display: grid; gap: 1.5rem; padding-block: 0.25rem 1.25rem; }
+.st-brief-add { display: flex; gap: 0.5rem; }
+
+.st-brief-names { list-style: none; display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.st-brief-names li {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding-left: 0.625rem;
+  border-radius: var(--studio-radius-sm);
+  background: var(--studio-surface);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.st-brief-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.25rem;
+  flex-shrink: 0;
+  padding: 0.75rem max(var(--gutter), calc((100% - 46rem) / 2));
+  border-top: 1px solid var(--studio-border);
+}
+
+.st-brief-said { flex: 1 1 12rem; font-size: 0.875rem; line-height: 1.4; color: var(--studio-text-muted); }
+.st-brief-said:empty { flex: 0; }
+.st-brief-said[data-kind='error'] { color: var(--studio-error); }
+.st-brief-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-left: auto; }
+
+@media (max-width: 560px) {
+  .st-brief-said { flex-basis: 100%; }
+  .st-brief-actions { flex: 1 1 100%; }
+  .st-brief-actions .st-btn { flex: 1 1 auto; }
+}
+
+@media (pointer: coarse) {
+  .st-brief .st-check { min-height: 2.75rem; align-items: center; }
+  .st-brief .st-check input { width: 1.25rem; height: 1.25rem; margin: 0; }
+}
+
+/* Which AI, of several */
+.st-brief-ai { position: relative; min-width: 0; }
+.st-brief-backdrop { position: fixed; inset: 0; z-index: 90; }
+.st-brief-picker {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.375rem);
+  z-index: 91;
+  display: grid;
+  width: max-content;
+  min-width: 14rem;
+  max-width: min(22rem, calc(100vw - 2rem));
+  padding: 0.25rem;
+  border-radius: var(--studio-radius-lg);
+  background: var(--studio-bg-elevated);
+  box-shadow: var(--studio-shadow-pop);
+}
+
+.st-brief-picker button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2.25rem;
+  padding: 0.375rem 0.625rem;
+  border: none;
+  border-radius: var(--studio-radius-sm);
+  background: none;
+  color: var(--studio-text);
+  font: inherit;
+  font-size: 0.875rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.st-brief-picker button:hover { background: var(--studio-surface-hover); }
+.st-brief-picker-setup { color: var(--studio-text-muted) !important; }
+@media (pointer: coarse) { .st-brief-picker button { min-height: 2.75rem; } }
+
+/* ── The plan ──────────────────────────────────────────────────── */
+
+.st-plan-overlay { padding: 24px; }
+.st-plan-body { padding: 24px 24px 20px; }
+
+.st-plan-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 32px;
+}
+
+@media (max-width: 600px) {
+  .st-plan-overlay { padding: 10px; }
+  .st-plan-body { padding: 16px 16px 14px; }
+  .st-plan-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Remove, beside a note, was 22px tall under a finger. */
+@media (pointer: coarse) {
+  .st-plan-tap { min-height: 2.75rem; min-width: 2.75rem; }
+}
+
+/* ── The service worker's notices ──────────────────────────────── */
+
+/* The update card and a failed install (components/common/PWAPrompt.tsx), over
+   the bottom right corner of the page, clear of the status bar. */
+.st-pwa-dock {
+  position: fixed;
+  right: 16px;
+  bottom: 48px;
+  z-index: 1000;
+}
+
+/* A phone's editor has its controls along the bottom: the box a message is
+   typed in with Send beside it, then the panel tabs. The dock sits above both. */
+body:has(.st-mobile-nav) .st-pwa-dock {
+  bottom: calc(124px + env(safe-area-inset-bottom, 0px));
+}
+
+/* A page that has a place for the notices in its own flow (NoticeSlot): the
+   brief, whose buttons are along the bottom. The dock floats over nothing there. */
+.st-pwa-dock.st-pwa-dock-inline {
+  position: static;
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 16px;
+}
+
+.st-pwa-dock-inline .st-pwa-card { margin: 8px 0; }
+.st-notice-slot { flex-shrink: 0; }
+
+.st-pwa-card {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: fit-content;
+  max-width: min(24rem, calc(100vw - 2rem));
+  margin-left: auto;
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  border-radius: var(--studio-radius-lg);
+  background: var(--studio-bg-elevated);
+  box-shadow: var(--studio-shadow-pop);
+  color: var(--studio-text);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.st-pwa-card .st-icon-btn { font-size: 1.125rem; }

@@ -4,9 +4,11 @@ import { useWorkspaceStore, useVFSStore } from '../../stores';
 import { exportAsBundle, projectDownloadName } from '../../lib/exportBundle';
 import { prepareHandoff, type HandoffDestination, type ReadyHandoff } from '../../lib/handoff';
 import { builderOffered, flipNavigation, prepareBuilderVisit } from '../../lib/builderFlip';
+import { unsavedNote } from '../../lib/handEdit';
+import { useDownloadStore } from '../../stores/downloadStore';
 
 /**
- * The project's three ways out — Run, Publish, Export bundle — as one hook,
+ * The project's three ways out — Run, Publish, Download .softn — as one hook,
  * so the desktop bar and the mobile menu are the same actions with the same
  * rules rather than two copies that drift. And its way across: Open in
  * Builder, which takes this tab to the visual editor with the project and
@@ -14,7 +16,7 @@ import { builderOffered, flipNavigation, prepareBuilderVisit } from '../../lib/b
  *
  * The vocabulary is shared across SoftN: *Preview* is the canvas, *Run* is
  * the bundle in the runtime, *Save project* is this browser's storage,
- * *Export bundle* is a .softn file on disk, *Publish* is the directory.
+ * *Download .softn* is a file on disk, *Publish* is the directory.
  *
  * Run and Publish wait while the check holds an error: one the directory
  * would refuse the bundle for, a page that does not parse, logic that does
@@ -63,14 +65,19 @@ export async function exportCurrentProject(): Promise<{ ok: true } | { ok: false
   const files = useVFSStore.getState().files;
   const projectName = useWorkspaceStore.getState().projectName;
   const log = useWorkspaceStore.getState().addConsoleOutput;
-  if (files.size === 0) return { ok: false, message: 'There are no files to export.' };
+  if (files.size === 0) return { ok: false, message: 'There are no files to download.' };
+  // Asked before the file is made: saving a draft meanwhile does not put it in.
+  const note = unsavedNote();
+  useDownloadStore.getState().clear();
   try {
     await exportAsBundle(files, projectName);
-    log(`Exported ${files.size} files as ${projectDownloadName(projectName)}`);
+    const name = projectDownloadName(projectName);
+    useDownloadStore.getState().say({ name, note });
+    log(`Downloaded ${name}, ${files.size} files.${note ? ` ${note}` : ''}`);
     return { ok: true };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
-    log(`Export failed: ${message}`);
+    log(`The download failed: ${message}`);
     return { ok: false, message };
   }
 }
@@ -152,10 +159,10 @@ export function useProjectActions(): ProjectActions {
           return;
         }
         setState({ scope, preparing: null, ready: outcome.ready, error: null });
-        log(to === 'runtime' ? 'The bundle is staged for the runtime. Open it from the link in the bar.' : 'The bundle is staged for the publish page. Open it from the link in the bar.');
+        log(to === 'runtime' ? 'The app is ready for Runtime. Open it from the link in the bar.' : 'The app is ready for the publish page. Open it from the link in the bar.');
       } catch (err: unknown) {
         if (!isCurrent()) return;
-        const message = `Could not prepare the bundle: ${err instanceof Error ? err.message : String(err)}`;
+        const message = `The app could not be made ready: ${err instanceof Error ? err.message : String(err)}`;
         setState({ scope, preparing: null, ready: null, error: message });
         log(message);
       } finally {
@@ -190,7 +197,7 @@ export function useProjectActions(): ProjectActions {
       if (visit.ok) flipNavigation.go(visit.url);
       else stay(visit.stayed ? undefined : visit.message);
     } catch (err: unknown) {
-      stay(`Could not open the project in the Builder: ${err instanceof Error ? err.message : String(err)}`);
+      stay(`Could not open the project in Builder: ${err instanceof Error ? err.message : String(err)}`);
     }
   }, [hasFiles]);
   // The browser's Back from the Builder can show this page as it was left, mid-way out: it is here again.
@@ -206,7 +213,7 @@ export function useProjectActions(): ProjectActions {
 
   const describe = useCallback(
     (to: HandoffDestination, idle: string) => (preparing === to
-      ? 'Preparing the bundle…'
+      ? 'Getting the app ready…'
       : refused
         ? `Fix ${blocking === 1 ? 'the error' : `the ${blocking} errors`} in the problem list first`
         : hasFiles ? idle : 'No files'),
@@ -233,7 +240,7 @@ export function useProjectActions(): ProjectActions {
     publish: () => void handOff('publish'),
     exportBundle: async () => {
       const outcome = await exportCurrentProject();
-      setState((current) => ({ ...current, error: outcome.ok ? null : `Could not export the bundle: ${outcome.message}` }));
+      setState((current) => ({ ...current, error: outcome.ok ? null : `The .softn file could not be made: ${outcome.message}` }));
     },
     dismissReady: () => setState((current) => ({ ...current, ready: null })),
     dismissError: () => setState((current) => ({ ...current, error: null })),

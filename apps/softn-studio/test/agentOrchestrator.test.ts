@@ -280,7 +280,7 @@ describe('each write as a transaction', () => {
     const provider = fakeProvider('openai', [{ calls: [{ name: 'finish', input: { summary: 'Done.' } }] }]);
     await runAgentTurn();
     expect(provider.count()).toBe(0);
-    expect(lastMessage().content).toBe('This session has had its 2 AI runs. In Settings, under Budget limits, raise Max runs or reset what is used, then send again.');
+    expect(lastMessage().content).toBe('This session has had its 2 AI runs. In Settings, under Limits, raise Max runs or reset what is used, then send again.');
 
     // Saved and opened again, as a reload or the list of projects does.
     applyProjectRecord(collectProjectRecord(1)!);
@@ -296,7 +296,7 @@ describe('each write as a transaction', () => {
     const provider = fakeProvider('openai', []);
     await runAgentTurn();
     expect(provider.count()).toBe(0);
-    expect(lastMessage().content).toBe('This session has used its token budget of 1,000. In Settings, under Budget limits, raise the token budget or reset what is used, then send again.');
+    expect(lastMessage().content).toBe('This session has used its token budget of 1,000. In Settings, under Limits, raise the token budget or reset what is used, then send again.');
     expect(useAIStore.getState().lastFailure?.kind).toBe('budget');
   });
 

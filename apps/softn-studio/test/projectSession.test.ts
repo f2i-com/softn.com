@@ -403,23 +403,22 @@ describe('provider settings and another tab', () => {
 });
 
 describe('provider settings across a reload', () => {
-  it('keeps a local provider’s kind and model, and the choice to go without a provider', async () => {
+  it('keeps a local provider’s kind and model', async () => {
     const autosave = startProjectAutosave({ save: async () => ({ ok: true }), debounceMs: 10 });
     const local = { id: 'local', type: 'local' as const, serverKind: 'lmstudio' as const, name: 'LM Studio', apiKey: '', baseUrl: 'http://localhost:1234', modelId: 'picked-model' };
     useAIStore.getState().saveProvider(local);
     useAIStore.getState().setActiveProvider('local');
-    useAIStore.getState().setSetupSkipped(true);
-    expect(loadGlobalSettings()).toMatchObject({ providers: [local], activeProviderId: 'local', setupSkipped: true });
+    expect(loadGlobalSettings()).toMatchObject({ providers: [local], activeProviderId: 'local' });
     autosave.stop();
 
-    useAIStore.setState({ providers: [], activeProviderId: null, setupSkipped: false });
+    useAIStore.setState({ providers: [], activeProviderId: null });
     await restoreSession();
-    expect(useAIStore.getState()).toMatchObject({ providers: [local], activeProviderId: 'local', setupSkipped: true });
+    expect(useAIStore.getState()).toMatchObject({ providers: [local], activeProviderId: 'local' });
   });
 
   it('loads settings saved before the new fields existed, including a provider with no model', async () => {
-    // Written by an older Studio: no setupSkipped, and a provider that relied
-    // on the default model name Studio used to fill in.
+    // Written by an older Studio, with a provider that relied on the default
+    // model name Studio used to fill in.
     storage.data.set('softn.studio.settings.v1', JSON.stringify({
       providers: [{ id: 'old', type: 'openai', name: 'OpenAI', apiKey: 'secret' }],
       activeProviderId: 'old',
@@ -431,7 +430,6 @@ describe('provider settings across a reload', () => {
     const ai = useAIStore.getState();
     expect(ai.providers).toEqual([{ id: 'old', type: 'openai', name: 'OpenAI', apiKey: 'secret' }]);
     expect(ai.providers[0].modelId).toBeUndefined();
-    expect(ai.setupSkipped).toBe(false);
   });
 
   it('rejects a provider kind it does not know rather than half-loading it', () => {

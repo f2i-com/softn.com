@@ -64,7 +64,7 @@ describe('prepareHandoff', () => {
     const before = window.location.href;
     const outcome = await prepareHandoff('publish', files, 'Notes', { stage: async () => null, sameOrigin: () => true });
     expect(outcome.ok).toBe(false);
-    expect(!outcome.ok && outcome.message).toMatch(/Export/);
+    expect(!outcome.ok && outcome.message).toMatch(/Download \.softn/);
     expect(window.open).not.toHaveBeenCalled();
     expect(window.location.href).toBe(before);
   });

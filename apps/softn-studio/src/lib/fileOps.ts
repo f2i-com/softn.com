@@ -50,7 +50,7 @@ import {
 import { runIsWorking } from './handEdit';
 import { canonicalKey, isPrivatePath } from './paths';
 import { getBundleEntryPath } from './studioProject';
-import { hasUnsavedDraft, useEditStore } from '../stores/editStore';
+import { useEditStore } from '../stores/editStore';
 import { useVFSStore, type VFSChangeRecord } from '../stores/vfsStore';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import type { VFSFile } from '../types/studio';
@@ -112,16 +112,11 @@ function lockedReason(paths: readonly string[], verb: 'renamed' | 'moved' | 'del
   return null;
 }
 
-/** Why a file being edited by hand stops this, or null. A draft with nothing unsaved is closed by the caller. */
+/** Why something typed in one of these files, and not saved, stops this, or null. */
 function draftReason(paths: readonly string[]): string | null {
-  const draft = useEditStore.getState().draft;
-  if (!draft || !paths.includes(draft.path) || !hasUnsavedDraft()) return null;
-  return `${draft.path} is open in the editor with changes you have not saved. Save or discard them first.`;
-}
-
-function closeDraftOn(paths: readonly string[]): void {
-  const draft = useEditStore.getState().draft;
-  if (draft && paths.includes(draft.path)) useEditStore.getState().close();
+  const drafts = useEditStore.getState().drafts;
+  const unsaved = paths.find((path) => drafts.has(path));
+  return unsaved ? `${unsaved} has changes you have not saved. Save or discard them first.` : null;
 }
 
 const sizeOf = (file: VFSFile): number => (typeof file.content === 'string' ? new TextEncoder().encode(file.content).byteLength : file.content.byteLength);
@@ -384,7 +379,6 @@ function relocate(from: string, isDir: boolean, to: string, label: string, said:
   const id = commit(records, label);
   if (typeof id !== 'string') return id;
 
-  closeDraftOn(affected);
   // The canvas goes on showing the file it showed.
   const ws = useWorkspaceStore.getState();
   if (ws.activeFilePath && movedPath(ws.activeFilePath, move) !== ws.activeFilePath) ws.setActiveFilePath(movedPath(ws.activeFilePath, move));
@@ -552,7 +546,6 @@ export function deleteEntry(path: string, isDir: boolean): FileOpResult {
   if (going.length === 0) return { ok: true, label, said, transactionId: null, focus: null, notes: [], caution: false };
   const id = commit(going.map((file) => ({ op: 'delete' as const, path: file })), label);
   if (typeof id !== 'string') return id;
-  closeDraftOn(going);
   return { ok: true, label, said, transactionId: id, focus: null, notes: [], caution: false };
 }
 

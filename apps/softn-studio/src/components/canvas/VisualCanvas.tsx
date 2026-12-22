@@ -2,26 +2,30 @@ import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import { useAIStore, useWorkspaceStore, useVFSStore } from '../../stores';
 import { gameEditorOpen } from '../../stores/gameEditor';
 import { Icon } from '../common/Icon';
+import { Glyph, type GlyphName } from '../panels/fileGlyphs';
 import { declarePythonPackage, getBundleEntryPath, MAIN_PAGE_PATH, resolveActivePreviewPath, resolveManifest, undeclaredPythonPackage } from '../../lib/studioProject';
 import { createEphemeralXDBScope, type AppUpdateResult, type SoftNRendererProps, type XDBService } from '@softn/core/authoring';
 import { hostedContainerOptions } from '@softn/runtime-shell/containerHost';
 import { createUiBackendBridge, hasEmbeddedBackend } from '@softn/runtime-shell/uiBackendBridge';
 import { webPreviewEntries } from '@softn/editor-shared/prepareWebSource';
+import { Running } from '@softn/editor-shared/Workbench';
 import { containerSource } from '../../lib/containerSource';
 import type { DevicePreset, ValidationError, VFSFile } from '../../types/studio';
+import { PreviewAsk } from './PreviewAsk';
 import { PreviewError } from './PreviewError';
 import { PAGE_PARSE, pageAndImports, pageParseProblems } from '../../lib/pageDiagnostics';
 import { describeProblem, isSyntaxError, LOGIC_SYNTAX, logicSyntaxProblems } from '../../lib/logicCheck';
 import type { ThemeProviderProps } from '@softn/components';
 import { createPreviewAssetResolver } from '../../lib/previewAssets';
 import { previewDeclaration, previewPermissionConfig } from '../../lib/previewPermissions';
-import { CodeFile, FileEditor } from './FileEditor';
+import { FileEditor } from './FileEditor';
+import { useRoomForBoth, WorkArea } from './WorkArea';
+import { useCanvasView, type CanvasViewMode } from '../../stores/canvasView';
 import { useEditStore } from '../../stores/editStore';
-import { beginHandEdit, confirmLeaveDraft, confirmShowing, handEditRefusal } from '../../lib/handEdit';
 import { askAgentToFix } from '../../lib/agentOrchestrator';
 import { listenToConsoleErrors, notePreviewFault, readAppFault, readAppLog, type AppFault } from '../../lib/previewFaults';
 import { MediaView, mediaKindFor } from './MediaView';
-import { isLogicPath, isPagePath, pageScriptToEdit, projectContainerMode } from '../../lib/sourceKinds';
+import { isLogicPath, isPagePath, projectContainerMode } from '../../lib/sourceKinds';
 import {
   buildPreviewXDBState,
   composePreviewProject,
@@ -113,7 +117,7 @@ const StudioWebContainerPreview: React.FC<{
     if (!el) return;
     let cancelled = false;
     const abortController = new AbortController();
-    setBootStatus('Starting container…');
+    setBootStatus('Starting the app…');
 
     void (async () => {
       try {
@@ -230,27 +234,6 @@ const APP_PRINT_LINES = 40;
  */
 const PREVIEW_THEME_BOX = 'studio-preview';
 
-export type CanvasViewMode = 'preview' | 'code';
-
-/** Where the Preview | Code choice is kept: this tab's session, like the rest of the canvas's view state. */
-const VIEW_MODE_KEY = 'softn.studio.canvasView.v1';
-
-export function readCanvasViewMode(): CanvasViewMode {
-  try {
-    return window.sessionStorage.getItem(VIEW_MODE_KEY) === 'code' ? 'code' : 'preview';
-  } catch {
-    return 'preview';
-  }
-}
-
-export function writeCanvasViewMode(mode: CanvasViewMode): void {
-  try {
-    window.sessionStorage.setItem(VIEW_MODE_KEY, mode);
-  } catch {
-    // Storage can be blocked; the choice then lasts as long as the canvas.
-  }
-}
-
 /** The widths a page is previewed at: a desktop browser's, a tablet's and a phone's. */
 export const DEVICE_WIDTHS: Record<DevicePreset, number> = {
   desktop: 1280,
@@ -259,18 +242,18 @@ export const DEVICE_WIDTHS: Record<DevicePreset, number> = {
 };
 
 const DEVICE_LABELS: Record<DevicePreset, string> = { desktop: 'Desktop', tablet: 'Tablet', mobile: 'Phone' };
-const DEVICE_ICONS: Record<DevicePreset, 'desktop' | 'tablet' | 'mobile'> = { desktop: 'desktop', tablet: 'tablet', mobile: 'mobile' };
+const DEVICE_GLYPHS: Record<DevicePreset, GlyphName> = { desktop: 'desktop', tablet: 'tablet', mobile: 'phone' };
 
 /**
  * Desktop | Tablet | Phone: the width the page is previewed at, kept with the project.
  *
- * Each choice is a picture and its word. Where the header has no room for the words they go and
- * the pictures stay (styles/editor.css, the `preview-header` container): the whole switch used
- * to go there, so with a panel open beside the preview there was no way to choose a width.
+ * Each choice is a word, and where the header has no room for the words a picture stands in for
+ * it (styles/editor.css, the `preview-header` container): the whole switch used to go there, so
+ * with a panel open beside the preview there was no way to choose a width.
  */
 export function DeviceSwitch({ preset, onChange }: { preset: DevicePreset; onChange: (preset: DevicePreset) => void }): React.ReactElement {
   return (
-    <div className="st-view-switch st-device-switch" role="group" aria-label="Preview width">
+    <div className="wb-tabs st-device-switch" role="group" aria-label="Preview width">
       {(Object.keys(DEVICE_WIDTHS) as DevicePreset[]).map((id) => (
         <button
           key={id}
@@ -281,7 +264,7 @@ export function DeviceSwitch({ preset, onChange }: { preset: DevicePreset; onCha
           title={`${DEVICE_LABELS[id]}: ${DEVICE_WIDTHS[id]} px wide`}
           onClick={() => onChange(id)}
         >
-          <Icon name={DEVICE_ICONS[id]} size={13} />
+          <Glyph name={DEVICE_GLYPHS[id]} />
           <span className="st-switch-label">{DEVICE_LABELS[id]}</span>
         </button>
       ))}
@@ -332,18 +315,18 @@ function filesKey(files: Map<string, VFSFile>, include: (path: string) => boolea
   return parts.sort().join('\u0001');
 }
 
-/** Preview | Code, for a file that is both a page and source. */
-export function ViewSwitch({ mode, onChange }: { mode: CanvasViewMode; onChange: (mode: CanvasViewMode) => void }): React.ReactElement {
+/** Preview | Code: the running page, or the file that is open. `beside` is a window where Code keeps the page beside it. */
+export function ViewSwitch({ mode, onChange, beside = false }: { mode: CanvasViewMode; onChange: (mode: CanvasViewMode) => void; beside?: boolean }): React.ReactElement {
   return (
-    <div className="st-view-switch" role="group" aria-label="Show the file as">
+    <div className="wb-tabs" role="group" aria-label="Show">
       {/* The words give way to the pictures in a header with no room for both, as the device
           switch's do; each button keeps its name. */}
       <button type="button" aria-pressed={mode === 'preview'} aria-label="Preview" title="Preview: the page as it runs" onClick={() => onChange('preview')}>
-        <Icon name="eye" size={13} />
+        <Glyph name="open" />
         <span className="st-switch-label">Preview</span>
       </button>
-      <button type="button" aria-pressed={mode === 'code'} aria-label="Code" title="Code: the file’s source" onClick={() => onChange('code')}>
-        <Icon name="code" size={13} />
+      <button type="button" aria-pressed={mode === 'code'} aria-label="Code" title={beside ? 'Code: the file’s source, with the page beside it' : 'Code: the file’s source'} onClick={() => onChange('code')}>
+        <Glyph name="logic" />
         <span className="st-switch-label">Code</span>
       </button>
     </div>
@@ -486,6 +469,7 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   const activeFilePath = useWorkspaceStore((s) => s.activeFilePath);
   const projectId = useWorkspaceStore((s) => s.projectId);
   const projectName = useWorkspaceStore((s) => s.projectName);
+  const aiPanelOpen = useWorkspaceStore((s) => s.leftPanel === 'ai' && s.leftPanelExpanded) && !onShowChat;
   const setActiveFilePath = useWorkspaceStore((s) => s.setActiveFilePath);
   const setDevicePreset = useWorkspaceStore((s) => s.setDevicePreset);
   const checkProblems = useWorkspaceStore((s) => s.errors);
@@ -493,21 +477,16 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   const agentWriting = useAIStore((s) => s.agentState === 'building');
   const aiConnected = useAIStore((s) => s.providers.some((provider) => provider.id === s.activeProviderId));
   const files = useSettledFiles(liveFiles, agentWriting ? 600 : 0);
-  const [activeVFSFile, setActiveVFSFile] = useState<string | null>(null);
+  /** The file that is open: the one chosen in a panel, or the app's main page. */
+  const [selected, setSelected] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   // Whoever replaces the project's files whole asks for the app to be started again
   // (lib/previewRestart.ts): the running app would keep the state of the files it began with.
   useEffect(() => onPreviewRestart(() => setRefreshKey((k) => k + 1)), []);
   const [isExpandedPreview, setIsExpandedPreview] = useState(false);
   const artifactsOnly = Boolean(onShowFiles);
-  const [viewMode, setViewModeState] = useState<CanvasViewMode>(() => artifactsOnly ? 'preview' : readCanvasViewMode());
-  const setViewMode = useCallback((mode: CanvasViewMode) => {
-    // Leaving the code view leaves the editor that may be open in it: a draft that is not
-    // saved is asked about first, and the view stays where it is when the answer is no.
-    if (mode !== 'code' && !confirmLeaveDraft()) return;
-    setViewModeState(mode);
-    if (!artifactsOnly) writeCanvasViewMode(mode);
-  }, [artifactsOnly]);
+  const viewMode = useCanvasView((s) => s.mode);
+  const previewOver = useCanvasView((s) => s.over);
   const [PreviewComponent, setPreviewComponent] =
     useState<React.ComponentType<SoftNRendererProps> | null>(null);
   const [ThemeProviderComponent, setThemeProviderComponent] =
@@ -557,68 +536,89 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   }, [declaration.key]);
   const previewAllowed = declaration.requested.length > 0 && allowedKey === declaration.key;
   const previewPermissions = useMemo(() => previewPermissionConfig(declaration, allowedKey), [declaration, allowedKey]);
-  const manifestPages = Array.isArray(manifest?.pages)
-    ? (manifest.pages as Array<Record<string, unknown>>)
-    : [];
+
+  // What the project asks for is withheld until the person allows it here, as a runtime
+  // withholds it until they allow it there: a call to the network, storage or a device fails,
+  // and the page's pictures and files from other sites wait.
+  const capabilityNote = declaration.requested.length > 0 && (
+    <PreviewAsk
+      key={declaration.key}
+      appName={projectName || 'this app'}
+      requested={declaration.requested}
+      declared={declaration.declared}
+      allowed={previewAllowed}
+      onAnswer={(allow) => setAllowedKey(allow ? declaration.key : null)}
+    />
+  );
 
   const previewWidth = DEVICE_WIDTHS[devicePreset] ?? DEVICE_WIDTHS.desktop;
 
   const hasFiles = files.size > 0;
-  const selectedSurfaceLabel = activeVFSFile
-    ? (activeVFSFile.split('/').pop() ?? activeVFSFile)
-    : (currentPage?.name ?? 'Preview');
 
   useEffect(() => {
-    const nextPath = resolveActivePreviewPath(files, activeVFSFile, activeFilePath);
-    if (nextPath !== activeVFSFile) setActiveVFSFile(nextPath);
-  }, [files, activeFilePath, activeVFSFile]);
+    const nextPath = resolveActivePreviewPath(files, selected, activeFilePath);
+    if (nextPath !== selected) setSelected(nextPath);
+  }, [files, activeFilePath, selected]);
+
+  const isV2Container = useMemo(() => projectContainerMode(files, brief) === 'web', [files, brief]);
+  const webEntry = isV2Container ? getBundleEntryPath(files) : null;
+
+  // The page the preview runs. It is the file that is open when that is a page, and otherwise
+  // the page that was running before it, or the app's main page: a script or a style sheet is
+  // opened with the app still running behind it, or beside it where there is room.
+  const isPage = (path: string | null): path is string =>
+    path !== null && typeof files.get(path)?.content === 'string' && (isPagePath(path) || /\.html?$/i.test(path) || path === webEntry);
+  /** A page a link in the running app went to, while `from` was open and stayed open beside it. */
+  const [followed, setFollowed] = useState<{ from: string | null; page: string } | null>(null);
+  const lastPage = useRef<string | null>(null);
+  const mainPage = getBundleEntryPath(files);
+  const page =
+    followed && followed.from === selected && isPage(followed.page) ? followed.page
+      : [selected, lastPage.current, mainPage].find(isPage) ?? null;
+  lastPage.current = page;
+
+  // What is on the canvas: the file that is open, the page, or both. A page is shown running
+  // or as code, as the switch says; any other file is shown, until Preview is pressed over it.
+  // A draft whose file has gone from the project keeps its editor on the canvas (lib/handEdit.ts).
+  const orphanedDraft = useEditStore((s) => [...s.drafts.keys()].find((path) => !liveFiles.has(path)) ?? null);
+  const openFile = orphanedDraft ?? selected;
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const roomForBoth = useRoomForBoth(canvasRef);
+  const showFile = openFile !== null && (page === null || orphanedDraft !== null || (isPage(selected) ? viewMode === 'code' : previewOver !== selected));
+  const showPreview = page !== null && (!showFile || roomForBoth);
+  const chooseView = (mode: CanvasViewMode) => {
+    // The preview had gone to another page beside this one's code: that page is the one shown now.
+    if (mode === 'preview' && isPage(selected) && page !== null && page !== selected) setActiveFilePath(page);
+    useCanvasView.getState().show(mode, mode === 'preview' && !isPage(selected) ? selected : null);
+  };
+  const shownFile = showFile ? openFile : page;
+  const selectedSurfaceLabel = shownFile ? (shownFile.split('/').pop() ?? shownFile) : (currentPage?.name ?? 'Preview');
 
   // A link in the app to another of its pages shows that page here; see previewLinkTarget.
   const followPreviewLink = useCallback(
     (href: string): boolean => {
-      const path = activeVFSFile ? previewLinkTarget(files, activeVFSFile, href) : null;
-      if (path !== null && path !== activeVFSFile && confirmShowing(path)) setActiveFilePath(path);
+      const path = page ? previewLinkTarget(files, page, href) : null;
+      if (path === null || path === page) return true;
+      // Beside a file that is open, only the preview goes: the file stays where it is.
+      if (showFile) setFollowed({ from: selected, page: path });
+      else setActiveFilePath(path);
       return true;
     },
-    [files, activeVFSFile, setActiveFilePath]
+    [files, page, selected, showFile, setActiveFilePath]
   );
 
-  // Get preview content for the active VFS file
-  const previewFileContent = activeVFSFile
-    ? (() => {
-        const file = files.get(activeVFSFile);
-        return file && typeof file.content === 'string' ? file.content : null;
-      })()
-    : null;
+  const pageFile = page ? files.get(page) : undefined;
+  const previewFileContent = typeof pageFile?.content === 'string' ? pageFile.content : null;
 
-  const activeContent = activeVFSFile ? files.get(activeVFSFile)?.content ?? null : null;
-
-  // Determine if the active file is HTML-renderable
   // A page written as HTML is a page, run as the app runs it; an .html the
   // app keeps among its assets is shown as the file it is.
-  const isHtmlFile = activeVFSFile ? /\.(html|htm)$/i.test(activeVFSFile) && !isPagePath(activeVFSFile) : false;
+  const isHtmlFile = page ? /\.(html|htm)$/i.test(page) && !isPagePath(page) : false;
   // Images, audio, video, fonts and PDFs are shown as themselves; so is any
   // other file kept as bytes, with its name, type and size.
-  const showsAsMedia = Boolean(
-    activeVFSFile && activeContent !== null && (mediaKindFor(activeVFSFile) || typeof activeContent !== 'string'),
-  );
-  const isManifestFile = activeVFSFile === 'manifest.json';
-  const isSoftNUIFile = activeVFSFile ? isPagePath(activeVFSFile) : false;
-  const isV2Container = useMemo(() => projectContainerMode(files, brief) === 'web', [files, brief]);
-  // A page is both something to look at and source: it gets Preview | Code.
-  const canSwitchView = (isSoftNUIFile || isHtmlFile) && previewFileContent !== null;
-  const showCode = canSwitchView && viewMode === 'code';
-  const entryScript = useMemo(() => {
-    if (!isV2Container || !isSoftNUIFile || !activeVFSFile || !previewFileContent) return null;
-    return pageScriptToEdit(activeVFSFile, previewFileContent, files);
-  }, [isV2Container, isSoftNUIFile, activeVFSFile, previewFileContent, files]);
-  const webEntry = isV2Container ? getBundleEntryPath(files) : null;
-  const isContainerEntry = Boolean(isV2Container && activeVFSFile && webEntry && activeVFSFile === webEntry);
-  const previewWebApp = webEntry ? () => {
-    if (!confirmShowing(webEntry)) return;
-    setActiveFilePath(webEntry);
-    setViewMode('preview');
-  } : undefined;
+  const openContent = openFile ? files.get(openFile)?.content ?? null : null;
+  const showsAsMedia = Boolean(openFile && openContent !== null && (mediaKindFor(openFile) || typeof openContent !== 'string'));
+  const isSoftNUIFile = page ? isPagePath(page) : false;
+  const isContainerEntry = Boolean(isV2Container && page && page === webEntry);
 
   useEffect(() => {
     if (isV2Container || !hasFiles) return;
@@ -656,7 +656,7 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   // The preview-data reset policy (see previewDataKey in lib/previewProject.ts):
   // the disposable XDB collections are reseeded from source only when an .xdb
   // file changes — its content, its path or its presence — or when the person
-  // presses "Reset preview data". This memo used to depend on the whole file
+  // presses "Start over with the sample data". This memo used to depend on the whole file
   // map, so a one-character edit to a .ui file threw away every record typed
   // into the preview. `files` is read here on purpose without being a
   // dependency: the key already changes for exactly the edits that should
@@ -729,9 +729,9 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   // logic loaded twice.
   const assetKey = useMemo(() => filesKey(files, (path) => !isPagePath(path) && !isLogicPath(path)), [files]);
   const resolveAssetUrl = useMemo(
-    () => createPreviewAssetResolver(files, activeVFSFile ?? getBundleEntryPath(files) ?? MAIN_PAGE_PATH),
+    () => createPreviewAssetResolver(files, page ?? getBundleEntryPath(files) ?? MAIN_PAGE_PATH),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `files` is read through assetKey: see above
-    [assetKey, activeVFSFile]
+    [assetKey, page]
   );
 
   const previewStoreHasEmbeddedBackend = !isV2Container && hasEmbeddedBackend(manifest);
@@ -780,8 +780,8 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   // runtime would refuse is an error shown in the preview, not a page that
   // renders without the logic Run will then fail on.
   const preview = useMemo(() => {
-    if (isV2Container || !isSoftNUIFile || !activeVFSFile || !previewFileContent) return null;
-    const result = composePreviewProject(files, activeVFSFile);
+    if (isV2Container || !isSoftNUIFile || !page || !previewFileContent) return null;
+    const result = composePreviewProject(files, page);
     if (!result.ok) return result;
     const { composition } = result;
     // The page as it is written. Quoted paths under assets/ used to be swapped for data: URLs
@@ -789,7 +789,7 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
     // runtime loads; asset() and the asset resolver below are what resolve a bundle file.
     const source = stripTemplateComments(composition.source);
     return { ok: true as const, composition, source };
-  }, [isV2Container, isSoftNUIFile, activeVFSFile, previewFileContent, files]);
+  }, [isV2Container, isSoftNUIFile, page, previewFileContent, files]);
   // A project that cannot be composed for a moment (a file half written, an
   // include of a page not saved yet) does not take the running app off the
   // canvas: the last composition that worked stays, for the same page and the
@@ -800,11 +800,11 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   const manifestFile = files.get('manifest.json')?.content;
   const manifestText = typeof manifestFile === 'string' ? manifestFile : null;
   const lastComposed = useRef<{ file: string | null; start: number; manifest: string | null; preview: Extract<NonNullable<typeof preview>, { ok: true }> } | null>(null);
-  if (preview?.ok) lastComposed.current = { file: activeVFSFile, start: refreshKey, manifest: manifestText, preview };
+  if (preview?.ok) lastComposed.current = { file: page, start: refreshKey, manifest: manifestText, preview };
   const heldPreview =
     preview &&
     !preview.ok &&
-    lastComposed.current?.file === activeVFSFile &&
+    lastComposed.current?.file === page &&
     lastComposed.current.start === refreshKey &&
     lastComposed.current.manifest === manifestText
       ? lastComposed.current.preview
@@ -817,7 +817,7 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   const importResolver = useMemo(
     () => latestImportResolver,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new resolver only for new logic files: see resolveAssetUrl
-    [logicKey, activeVFSFile, latestImportResolver === undefined]
+    [logicKey, page, latestImportResolver === undefined]
   );
   const compositionError = preview && !preview.ok ? preview.error : null;
   // What became of the last change to the running app, as its renderer said
@@ -825,10 +825,10 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   // back for a problem, and a start that could not keep the app's variables.
   const [previewUpdate, setPreviewUpdate] = useState<{ file: string | null; result: AppUpdateResult } | null>(null);
   const notePreviewUpdate = useCallback(
-    (result: AppUpdateResult) => setPreviewUpdate({ file: activeVFSFile, result }),
-    [activeVFSFile]
+    (result: AppUpdateResult) => setPreviewUpdate({ file: page, result }),
+    [page]
   );
-  const updateNews = previewUpdate && previewUpdate.file === activeVFSFile ? previewUpdate.result : null;
+  const updateNews = previewUpdate && previewUpdate.file === page ? previewUpdate.result : null;
   // One refusal has a one-edit fix: a .py file importing a package
   // manifest.json does not declare. The fix is offered where the refusal is
   // shown, and made through the VFS so it is one undoable change.
@@ -848,7 +848,7 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   // in, so a changed file or a restart is a new run with nothing stopped, and a late line from
   // the run before it is not taken for this one's.
   const webRunFiles = isV2Container ? files : null;
-  const run = useMemo(() => ({ source: softNSource, webRunFiles, start: refreshKey, file: activeVFSFile }), [softNSource, webRunFiles, refreshKey, activeVFSFile]);
+  const run = useMemo(() => ({ source: softNSource, webRunFiles, start: refreshKey, file: page }), [softNSource, webRunFiles, refreshKey, page]);
   const [stop, setStop] = useState<{ run: object; reason: string } | null>(null);
   const stoppedBecause = stop && stop.run === run ? stop.reason : null;
 
@@ -884,8 +884,8 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
 
   // The files and the page a parse line printed now is about, for the listener below, which is
   // not made again for every change of them.
-  const placing = useRef({ files, page: activeVFSFile });
-  placing.current = { files, page: activeVFSFile };
+  const placing = useRef({ files, page: page });
+  placing.current = { files, page: page };
   // The parse lines put in the log, with the files they were about: the same error, printed
   // again for the same files (by another page that imports the broken one, or a restart), is
   // in the log once. An edit that leaves it there says it again.
@@ -949,13 +949,13 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
   }, [appMounted, run, projectId, logAppLine]);
 
   /** A page that does not parse, or logic that does not compile, in what the frame is showing. */
-  const brokenBy = useMemo(() => previewBrokenBy(checkProblems, files, isSoftNUIFile ? activeVFSFile : null), [checkProblems, files, isSoftNUIFile, activeVFSFile]);
+  const brokenBy = useMemo(() => previewBrokenBy(checkProblems, files, isSoftNUIFile ? page : null), [checkProblems, files, isSoftNUIFile, page]);
   /** The app is actually rendering in the frame as written, and answering: the one thing the chrome marks as live. */
-  const isLive = Boolean((appMounted || containerMounted) && !showCode && !stoppedBecause && !brokenBy);
+  const isLive = Boolean((appMounted || containerMounted) && showPreview && !stoppedBecause && !brokenBy);
   // Narrator starts with a real, empty HTML page. Keep its preview mounted and
   // distinguish it from a broken canvas while Studio is writing the first edit.
-  const waitingForFirstPage = artifactsOnly && agentWriting && !showCode && !stoppedBecause && !brokenBy &&
-    activeVFSFile === webEntry && files.size === 2 && files.has('manifest.json') && !!previewFileContent &&
+  const waitingForFirstPage = artifactsOnly && agentWriting && !showFile && !stoppedBecause && !brokenBy &&
+    page === webEntry && files.size === 2 && files.has('manifest.json') && !!previewFileContent &&
     /<body>\s*<main>\s*<\/main>\s*<\/body>/i.test(previewFileContent) &&
     !/<(?:link|style|script)\b|\s(?:style|on\w+)\s*=/i.test(previewFileContent);
 
@@ -997,42 +997,20 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
     }
   }, []);
 
-  // A draft whose file has gone from the project keeps its editor on the canvas (lib/handEdit.ts).
-  const orphanedDraft = useEditStore((s) => (s.draft && !liveFiles.has(s.draft.path) ? s.draft.path : null));
+  /** The file that is open: a picture or another file kept as bytes as itself, any other as text to edit. */
+  const renderFile = () => {
+    if (!openFile) return null;
+    if (showsAsMedia && openContent !== null) return <MediaView key={openFile} path={openFile} content={openContent} />;
+    return <FileEditor path={openFile} />;
+  };
 
-  const renderPreviewContent = () => {
-    if (orphanedDraft) return <FileEditor path={orphanedDraft} onClose={() => {}} />;
-
+  /** The page, running. It stays mounted while the file is shown in its place, so that it is found again as it was. */
+  const renderPreview = () => {
     if (isV2Container && (isContainerEntry || (isSoftNUIFile && previewFileContent !== null))) {
-      const codeView = activeVFSFile && previewFileContent !== null
-        ? <CodeFile path={activeVFSFile} source={previewFileContent} onPreview={previewWebApp} />
-        : null;
-      const requested = declaration.requested;
-      const capabilityNote =
-        requested.length > 0 ? (
-          <div role="note" style={styles.capabilityNote} data-preview-capabilities={previewAllowed ? 'allowed' : 'withheld'}>
-            {previewAllowed ? (
-              <>
-                Allowed in this preview: {requested.join(', ')}, until the project or its permission.json changes.{' '}
-                <button type="button" className="st-btn st-btn-sm" onClick={() => setAllowedKey(null)}>
-                  Withhold again
-                </button>
-              </>
-            ) : (
-              <>
-                This project asks for {requested.join(', ')}. {requested.length === 1 ? 'It is' : 'They are'} withheld here until you allow{' '}
-                {requested.length === 1 ? 'it' : 'them'}.{' '}
-                <button type="button" className="st-btn st-btn-sm st-btn-primary" onClick={() => setAllowedKey(declaration.key)}>
-                  Allow in preview
-                </button>
-              </>
-            )}
-          </div>
-        ) : null;
       const stopNotice = stoppedBecause ? (
         <div role="alert" className="st-preview-stop-notice" data-preview-stopped="true">
           <p>
-            <strong>Container error.</strong> {stoppedBecause}
+            <strong>This app has stopped.</strong> {stoppedBecause}
           </p>
           <div className="st-preview-stop-actions">
             {aiConnected && !artifactsOnly && (
@@ -1065,20 +1043,17 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
       ) : null;
       const declaredMode = declaredThemeMode(manifest);
       const containerTheme = declaredMode === 'dark' || declaredMode === 'light' ? declaredMode : 'auto';
-      const rendererStyle = showCode && codeView ? { ...styles.rendererWrap, display: 'none' } : styles.rendererWrap;
       return (
-        <>
-          {showCode && codeView}
-          <div style={rendererStyle}>
+        <div style={styles.rendererWrap}>
             {stopNotice}
             {capabilityNote}
             <StudioWebContainerPreview
               key={`${refreshKey}:${previewDataResets}`}
               files={files}
-              activePage={activeVFSFile}
+              activePage={page}
               theme={containerTheme}
               declaredPermissions={declaration.declared}
-              grantedCapabilities={previewAllowed ? requested : NOTHING_GRANTED}
+              grantedCapabilities={previewAllowed ? declaration.requested : NOTHING_GRANTED}
               onConsole={(_level, text) => {
                 logAppLine(text);
               }}
@@ -1088,13 +1063,8 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
                 setStop({ run, reason: err.message });
               }}
             />
-          </div>
-        </>
+        </div>
       );
-    }
-
-    if (showsAsMedia && activeVFSFile && activeContent !== null) {
-      return <MediaView key={activeVFSFile} path={activeVFSFile} content={activeContent} />;
     }
 
     if (previewFileContent === null) {
@@ -1108,13 +1078,6 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
           </div>
         </div>
       );
-    }
-
-    const codeView = activeVFSFile ? <CodeFile path={activeVFSFile} source={previewFileContent} onPreview={previewWebApp} /> : null;
-
-    // Code, for a page whose preview is not running: nothing to keep alive.
-    if (showCode && !(isSoftNUIFile && softNSource && PreviewComponent) && htmlPreview === null) {
-      return codeView;
     }
 
     if (isSoftNUIFile && compositionError && !heldPreview) {
@@ -1185,33 +1148,6 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
     }
 
     if (isSoftNUIFile && softNSource && PreviewComponent) {
-      // What the project asks for is withheld until the person allows it
-      // here, as a runtime withholds it until they allow it there: a call to
-      // the network, storage or a device fails, and the page's pictures and
-      // files from other sites wait. The capabilities are named, with the
-      // Allow that grants them to this preview.
-      const requested = declaration.requested;
-      const capabilityNote =
-        requested.length > 0 ? (
-          <div role="note" style={styles.capabilityNote} data-preview-capabilities={previewAllowed ? 'allowed' : 'withheld'}>
-            {previewAllowed ? (
-              <>
-                Allowed in this preview: {requested.join(', ')}, until the project or its permission.json changes.{' '}
-                <button type="button" className="st-btn st-btn-sm" onClick={() => setAllowedKey(null)}>
-                  Withhold again
-                </button>
-              </>
-            ) : (
-              <>
-                This project asks for {requested.join(', ')}. {requested.length === 1 ? 'It is' : 'They are'} withheld here until you allow{' '}
-                {requested.length === 1 ? 'it' : 'them'}: calls to {requested.length === 1 ? 'it' : 'them'} fail, and nothing is fetched from another site.{' '}
-                <button type="button" className="st-btn st-btn-sm st-btn-primary" onClick={() => setAllowedKey(declaration.key)}>
-                  Allow in preview
-                </button>
-              </>
-            )}
-          </div>
-        ) : null;
       // The app's logic has stopped: said above the app, which still shows its last state and
       // answers nothing. Restart mounts it again with a fresh engine.
       const stopNotice = stoppedBecause ? (
@@ -1259,15 +1195,10 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
           </button>
         </div>
       ) : null;
-      // In Code the running app stays mounted, hidden, so switching back
-      // finds it as it was rather than restarted.
-      const rendererStyle = showCode ? { ...styles.rendererWrap, display: 'none' } : styles.rendererWrap;
       // What the renderer could not draw, titled by what went wrong and placed by the check.
-      const previewError = (error: Error) => <PreviewError error={error} problems={checkProblems} page={activeVFSFile} />;
+      const previewError = (error: Error) => <PreviewError error={error} problems={checkProblems} page={page} />;
       return ThemeProviderComponent ? (
-        <>
-          {showCode && codeView}
-          <div style={rendererStyle}>
+        <div style={styles.rendererWrap}>
           {stopNotice}
           {capabilityNote}
           {updateNote}
@@ -1276,7 +1207,7 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
           <ThemeProviderComponent followHost followSystem declaredMode={declaredThemeMode(manifest)} box={PREVIEW_THEME_BOX}>
             {previewStore && (
               <PreviewComponent
-                key={`${activeVFSFile}\u0000${refreshKey}`}
+                key={`${page}\u0000${refreshKey}`}
                 onUpdate={notePreviewUpdate}
                 source={softNSource}
                 functions={rendererFunctions}
@@ -1298,18 +1229,15 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
             )}
           </ThemeProviderComponent>
           </div>
-          </div>
-        </>
+        </div>
       ) : (
-        <>
-          {showCode && codeView}
-          <div style={rendererStyle}>
+        <div style={styles.rendererWrap}>
           {stopNotice}
           {capabilityNote}
           {updateNote}
           {previewStore && (
             <PreviewComponent
-              key={`${activeVFSFile}\u0000${refreshKey}`}
+              key={`${page}\u0000${refreshKey}`}
               onUpdate={notePreviewUpdate}
               source={softNSource}
               functions={rendererFunctions}
@@ -1329,8 +1257,7 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
               error={previewError}
             />
           )}
-          </div>
-        </>
+        </div>
       );
     }
 
@@ -1356,51 +1283,20 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
           '<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:;" />';
       }
       return (
-        <>
-          {showCode && codeView}
-          <iframe
-            key={refreshKey}
-            srcDoc={hardenedHtmlPreview}
-            style={showCode ? { ...styles.iframe, display: 'none' } : styles.iframe}
-            sandbox=""
-            title="App Preview"
-          />
-        </>
+        <iframe key={refreshKey} srcDoc={hardenedHtmlPreview} style={styles.iframe} sandbox="" title="App Preview" />
       );
     }
 
-    if (isManifestFile) {
-      return (
-        <div style={styles.codePreviewCard}>
-          <div style={styles.manifestSummary}>
-            <div style={styles.manifestStat}>
-              <span style={styles.manifestLabel}>Bundle</span>
-              <strong>{String(manifest?.name ?? 'Imported app')}</strong>
-            </div>
-            <div style={styles.manifestStat}>
-              <span style={styles.manifestLabel}>Entry</span>
-              <strong>{String(manifest?.entry ?? manifest?.main ?? 'n/a')}</strong>
-            </div>
-            <div style={styles.manifestStat}>
-              <span style={styles.manifestLabel}>Pages</span>
-              <strong>{manifestPages.length}</strong>
-            </div>
-          </div>
-          {codeView}
-        </div>
-      );
-    }
-
-    return codeView;
+    return null;
   };
 
   return (
-    <div className="st-canvas">
+    <div className="st-canvas" ref={canvasRef}>
       {/* Canvas area */}
       <div
         style={{
           ...styles.canvasArea,
-          ...(isMobile ? { padding: 0 } : {}),
+          ...(isMobile || (showFile && showPreview) ? { padding: 0 } : {}),
           ...(isExpandedPreview ? { zIndex: 1000, overflow: 'visible' } : {}),
         }}
       >
@@ -1412,59 +1308,53 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
             frameStyle={
               isMobile
                 ? { borderRadius: 0, border: 'none', boxShadow: 'none', width: '100%', transition: 'none' }
-                : { width: DEVICE_WIDTHS.desktop, maxWidth: '100%' }
+                : showFile && showPreview
+                  // The code and the page side by side take all the room there is.
+                  ? { borderRadius: 0, border: 'none', boxShadow: 'none', width: '100%', transition: 'none' }
+                  : { width: DEVICE_WIDTHS.desktop, maxWidth: '100%' }
             }
             onClose={() => setIsExpandedPreview(false)}
             chrome={
               <div className="st-preview-chrome">
                 <div className="st-preview-where">
-                  <span className="st-preview-file" title={activeVFSFile ?? undefined}>
-                    {activeVFSFile && activeVFSFile.includes('/') && (
-                      <span className="dir">{activeVFSFile.slice(0, activeVFSFile.lastIndexOf('/') + 1)}</span>
+                  <span className="st-preview-file" title={shownFile ?? undefined}>
+                    {shownFile && shownFile.includes('/') && (
+                      <span className="dir">{shownFile.slice(0, shownFile.lastIndexOf('/') + 1)}</span>
                     )}
                     {selectedSurfaceLabel}
                   </span>
-                  {isLive && !waitingForFirstPage && <span className="st-live">Running</span>}
-                  {!showCode && entryScript && !handEditRefusal(entryScript, files.get(entryScript)) && (
-                    <button type="button" className="st-btn st-btn-sm st-preview-script" title={`Edit ${entryScript}`}
-                      onClick={() => { if (beginHandEdit(entryScript) === null) setActiveFilePath(entryScript); }}>
-                      Edit {entryScript.split('/').pop()}
-                    </button>
-                  )}
-                  {appMounted && !showCode && !stoppedBecause && brokenBy && (
+                  {isLive && !waitingForFirstPage && <Running />}
+                  {appMounted && showPreview && !stoppedBecause && brokenBy && (
                     <span className="st-preview-stopped" title={`${brokenBy.file}${brokenBy.line ? `:${brokenBy.line}` : ''}: ${brokenBy.message}`}>
                       {brokenBy.type === LOGIC_SYNTAX ? 'Does not compile' : 'Does not parse'}
                     </span>
                   )}
-                  {stoppedBecause && !showCode && <span className="st-preview-stopped" title={stoppedBecause}>Stopped</span>}
+                  {stoppedBecause && showPreview && <span className="st-preview-stopped" title={stoppedBecause}>Stopped</span>}
                 </div>
                 <div style={styles.chromeRight}>
                 {/* A phone draws the page at its own width, whichever is chosen: no switch there. */}
-                {(isSoftNUIFile || isHtmlFile) && !showCode && !isMobile && <DeviceSwitch preset={devicePreset} onChange={setDevicePreset} />}
-                {onShowFiles && <button type="button" className="st-btn st-btn-sm" onClick={onShowFiles}>Files</button>}
-                {canSwitchView && <ViewSwitch mode={viewMode} onChange={setViewMode} />}
-                {!canSwitchView && previewWebApp && (
-                  <button type="button" className="st-btn st-btn-sm" onClick={previewWebApp}>Preview app</button>
-                )}
+                {(isSoftNUIFile || isHtmlFile) && showPreview && !isMobile && <DeviceSwitch preset={devicePreset} onChange={setDevicePreset} />}
+                {onShowFiles && <button type="button" className="wb-tool" onClick={onShowFiles}>Files</button>}
+                {page !== null && !orphanedDraft && <ViewSwitch mode={showFile ? 'code' : 'preview'} onChange={chooseView} beside={roomForBoth} />}
                 <div className="st-preview-tools" role="toolbar" aria-label="Preview controls">
                   {[
-                    ...(!showCode
+                    ...(showPreview
                       ? [
-                          { id: 'refresh', icon: 'refresh' as const, label: 'Refresh preview' },
-                          { id: 'resetdata', icon: 'database' as const, label: 'Reset preview data (reseed from the .xdb files)' },
+                          { id: 'refresh', glyph: 'refresh' as const, label: 'Refresh preview' },
+                          { id: 'resetdata', glyph: 'reset' as const, label: 'Start over with the sample data' },
                         ]
                       : []),
-                    { id: 'newtab', icon: 'maximize' as const, label: showCode ? 'Expand view' : 'Expand preview' },
+                    { id: 'newtab', glyph: 'expand' as const, label: showPreview ? 'Expand preview' : 'Expand view' },
                   ].map((tool) => (
                     <button
                       key={tool.id}
                       type="button"
                       onClick={() => handleToolAction(tool.id)}
-                      className="st-icon-btn"
+                      className="wb-icon"
                       title={tool.label}
                       aria-label={tool.label}
                     >
-                      <Icon name={tool.icon} size={15} />
+                      <Glyph name={tool.glyph} />
                     </button>
                   ))}
                 </div>
@@ -1472,54 +1362,45 @@ export const VisualCanvas: React.FC<VisualCanvasProps> = ({ onStartBrief, onShow
               </div>
             }
           >
-            {/* The page at the chosen device's width, the header above it at the frame's: a
-                tablet's or a phone's width is the page's, and the controls stay where they are. */}
-            <div
-              style={!isMobile && !isExpandedPreview && !showCode && devicePreset !== 'desktop' ? { ...styles.surfaceColumn, ...styles.deviceColumn, width: previewWidth } : styles.surfaceColumn}
-              data-device={devicePreset}
-              className={artifactsOnly ? 'st-artifact-page' : undefined}
-            >
-              {renderPreviewContent()}
-              {waitingForFirstPage && <div role="status" className="st-preview-pending">
-                <span aria-hidden="true"><Icon name="layout" size={19} /></span>
-                Building the first preview…
-              </div>}
-            </div>
+            <WorkArea
+              file={showFile ? renderFile() : null}
+              showPreview={showPreview || !showFile}
+              preview={page === null && showFile ? null : (
+                // The page at the chosen device's width, the header above it at the frame's: a
+                // tablet's or a phone's width is the page's, and the controls stay where they are.
+                <div
+                  style={!isMobile && !isExpandedPreview && showPreview && devicePreset !== 'desktop' ? { ...styles.surfaceColumn, ...styles.deviceColumn, width: previewWidth } : styles.surfaceColumn}
+                  data-device={devicePreset}
+                  className={artifactsOnly ? 'st-artifact-page' : undefined}
+                >
+                  {renderPreview()}
+                  {waitingForFirstPage && <div role="status" className="st-preview-pending">
+                    <span aria-hidden="true"><Icon name="layout" size={19} /></span>
+                    Building the first preview…
+                  </div>}
+                </div>
+              )}
+            />
           </StablePreviewSurface>
         ) : (
           onShowFiles ? <div style={styles.emptyCanvas}>
             <p style={styles.emptyDesc}>Your preview will appear when the first page is ready.</p>
             <button type="button" className="st-btn st-btn-sm" onClick={onShowFiles}>Files</button>
           </div> : <div style={styles.emptyCanvas}>
-            <div style={styles.emptyGraphic}>
-              <div style={styles.emptyPhone}>
-                <div style={styles.emptyPhoneScreen}>
-                  <div style={styles.emptyBar} />
-                  <div style={{ ...styles.emptyBar, width: '60%', opacity: 0.5 }} />
-                  <div style={styles.emptyBlock} />
-                  <div style={{ ...styles.emptyBar, width: '40%', opacity: 0.3, marginTop: 8 }} />
-                </div>
-              </div>
-            </div>
             <h3 style={styles.emptyTitle}>No app yet</h3>
             <p style={styles.emptyDesc}>
-              Use the AI chat or guided brief to describe your app. The AI will generate and modify
-              all files for you.
+              Say what you want to make in the AI panel, or answer a few questions about it first.
             </p>
             <div style={styles.emptyActionRow}>
-              <button
-                onClick={() => useWorkspaceStore.getState().setLeftPanel('ai')}
-                style={styles.emptyActionCard}
-              >
-                <span style={styles.emptyActionKicker}>Fastest start</span>
-                <span style={styles.emptyActionTitle}>Open AI chat</span>
-              </button>
-              {onStartBrief && (
-                <button onClick={onStartBrief} style={styles.emptyActionCard}>
-                  <span style={styles.emptyActionKicker}>Guided</span>
-                  <span style={styles.emptyActionTitle}>Run the brief wizard</span>
+              {!aiPanelOpen && (
+                <button type="button" className="st-btn st-btn-primary" onClick={() => {
+                  if (onShowChat) onShowChat();
+                  else useWorkspaceStore.getState().setLeftPanel('ai');
+                }}>
+                  Open the AI panel
                 </button>
               )}
+              {onStartBrief && <button type="button" className="st-btn" onClick={onStartBrief}>Answer a few questions</button>}
             </div>
           </div>
         )}
@@ -1664,15 +1545,6 @@ const styles: Record<string, React.CSSProperties> = {
     background: 'var(--studio-bg-elevated)',
     minHeight: 0,
   },
-  codePreviewCard: {
-    width: '100%',
-    flex: 1,
-    display: 'flex',
-    flexDirection: 'column',
-    overflow: 'hidden',
-    minHeight: 0,
-    background: 'var(--studio-bg-elevated)',
-  },
   chromeRight: {
     display: 'flex',
     alignItems: 'center',
@@ -1692,30 +1564,6 @@ const styles: Record<string, React.CSSProperties> = {
     margin: '0 auto',
     borderLeft: '1px solid var(--studio-border)',
     borderRight: '1px solid var(--studio-border)',
-  },
-  manifestSummary: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-    gap: 10,
-    padding: 16,
-    borderBottom: '1px solid var(--studio-border)',
-    flexShrink: 0,
-  },
-  manifestStat: {
-    padding: 12,
-    borderRadius: 14,
-    background: 'var(--studio-inset)',
-    border: '1px solid var(--studio-border)',
-    fontFamily: 'var(--studio-mono)',
-    fontSize: 12,
-    color: 'var(--studio-text)',
-    overflowWrap: 'anywhere',
-  },
-  manifestLabel: {
-    display: 'block',
-    fontSize: 10,
-    color: 'var(--studio-text-muted)',
-    marginBottom: 8,
   },
   previewContent: {
     width: '100%',
@@ -1752,40 +1600,6 @@ const styles: Record<string, React.CSSProperties> = {
     textAlign: 'center',
     padding: 40,
   },
-  emptyGraphic: {
-    marginBottom: 24,
-  },
-  emptyPhone: {
-    width: 120,
-    height: 200,
-    borderRadius: 16,
-    border: '2px solid var(--studio-border-strong)',
-    padding: 8,
-    background: 'var(--studio-inset)',
-    boxShadow: 'var(--studio-shadow)',
-  },
-  emptyPhoneScreen: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 10,
-    background: 'var(--studio-surface)',
-    padding: 12,
-  },
-  emptyBar: {
-    width: '80%',
-    height: 6,
-    borderRadius: 3,
-    background: 'var(--studio-surface-hover)',
-    marginBottom: 6,
-  },
-  emptyBlock: {
-    width: '100%',
-    height: 40,
-    borderRadius: 6,
-    background: 'var(--studio-surface-hover)',
-    marginTop: 8,
-    marginBottom: 8,
-  },
   emptyTitle: {
     fontFamily: 'var(--studio-display)',
     fontSize: 26,
@@ -1807,32 +1621,5 @@ const styles: Record<string, React.CSSProperties> = {
     marginTop: 24,
     flexWrap: 'wrap',
     justifyContent: 'center',
-  },
-  emptyActionCard: {
-    minWidth: 180,
-    padding: '14px 16px',
-    borderRadius: 16,
-    background: 'var(--studio-inset)',
-    border: '1px solid var(--studio-border)',
-    textAlign: 'left' as const,
-    boxShadow: 'var(--studio-shadow)',
-    cursor: 'pointer',
-    fontFamily: 'inherit',
-    transition: 'border-color 0.15s, background 0.15s',
-  },
-  emptyActionKicker: {
-    display: 'block',
-    fontSize: 12,
-    fontWeight: 500,
-    color: 'var(--studio-text-dim)',
-    marginBottom: 8,
-  },
-  emptyActionTitle: {
-    display: 'block',
-    fontFamily: 'var(--studio-display)',
-    fontSize: 15,
-    fontWeight: 700,
-    letterSpacing: '-0.02em',
-    color: 'var(--studio-text)',
   },
 };

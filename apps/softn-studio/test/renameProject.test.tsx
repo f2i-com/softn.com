@@ -165,7 +165,7 @@ describe('renaming from the list of projects', () => {
 
   it('asks the app to rename that project, and says when it could not', async () => {
     const onRenameProject = vi.fn(async (_id: string, name: string) => (name === 'Beta' ? { ok: true as const } : { ok: false as const, message: 'storage did not answer.' }));
-    act(() => root.render(<Dashboard onNewProject={() => {}} recentProjects={entries} onRenameProject={onRenameProject} />));
+    act(() => root.render(<Dashboard idea={{ text: '', kind: 'app' }} onIdea={() => {}} onBuild={async () => {}} onMore={() => {}} recentProjects={entries} onRenameProject={onRenameProject} />));
     act(() => button('Rename Alpha')!.click());
     let input = container.querySelector<HTMLInputElement>('input[aria-label="New name for Alpha"]')!;
     expect(input.value).toBe('Alpha');

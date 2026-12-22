@@ -101,7 +101,7 @@ describe('editing a record', () => {
     act(() => rows()[0].querySelector('button')!.click());
     fill(field('tags'), '["x"');
     act(() => button('Save changes').click());
-    expect(container.querySelector('[role="status"]')?.textContent).toContain('tags');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('tags');
     expect(file().records).toEqual([FIRST]);
     fill(field('tags'), '["x","y","z"]');
     act(() => button('Save changes').click());
@@ -112,13 +112,13 @@ describe('editing a record', () => {
 describe('the rest of the collection', () => {
   it('is left as it was by a record added or deleted', () => {
     open({ collection: 'notes', schema: { alias: 'Notes', fields: FIELDS }, records: [FIRST, SECOND] });
-    act(() => button('+ Add record').click());
-    fill(field('title'), 'C');
     act(() => button('Add record').click());
+    fill(field('title'), 'C');
+    act(() => container.querySelector<HTMLButtonElement>('form button[type=submit]')!.click());
     expect(file().schema).toEqual({ alias: 'Notes', fields: FIELDS });
     // What the collection declares is filled in; a field only some records have is not.
     expect((file().records as Json[])[2]).toEqual({ id: 'notes-3', title: 'C', state: '', score: 0 });
-    act(() => [...rows()[1].querySelectorAll('button')].find((b) => b.textContent === 'Del')!.click());
+    act(() => [...rows()[1].querySelectorAll('button')].find((b) => b.textContent === 'Delete')!.click());
     expect((file().records as Json[]).map((record) => record.id)).toEqual([7, 'notes-3']);
     expect(file().schema).toEqual({ alias: 'Notes', fields: FIELDS });
   });
@@ -136,7 +136,7 @@ describe('the rest of the collection', () => {
     act(() => button('Fields').click());
     const name = container.querySelector<HTMLInputElement>('form input[type="text"]')!;
     fill(name, 'owner');
-    act(() => button('+ Add field').click());
+    act(() => button('Add field').click());
     expect(file().schema).toEqual({ alias: 'Notes', fields: added });
     const drop = (field: string) => act(() => rows().find((row) => row.textContent!.startsWith(field))!.querySelector('button')!.click());
     drop('owner');
@@ -149,7 +149,7 @@ describe('the rest of the collection', () => {
     open({ collection: 'notes', records: [SECOND] });
     act(() => button('Fields').click());
     fill(container.querySelector<HTMLInputElement>('form input[type="text"]')!, 'owner');
-    act(() => button('+ Add field').click());
+    act(() => button('Add field').click());
     expect(((file().schema as Json).fields as Json[]).map(({ name, type }) => [name, type])).toEqual([
       ['title', 'string'], ['pinned', 'boolean'], ['count', 'number'], ['owner', 'string'],
     ]);

@@ -1,6 +1,8 @@
 /**
- * An import opens with the chat showing: the first thing in it is the message
- * that says what was imported and what can be asked for next.
+ * An import opens with the chat showing: the first thing in it says whose copy
+ * it is and what can be asked for. It said "Imported `tasks.softn` and mapped
+ * 1 page(s). The project now has 1 page definition(s) …", which is what the
+ * editor did, and not what the person can do.
  *
  * The import asked for the AI panel with the call that toggles a panel: a
  * project that has just been reset already has the AI panel open, so the call
@@ -30,8 +32,7 @@ describe('opening an imported project', () => {
     const named = (name: unknown) => [{ path: 'manifest.json', content: JSON.stringify({ name, version: '1.0.0', main: 'ui/main.ui' }) }, FILES[1]];
     openImportedInStores('Counter Club (1).softn', named('Counter Club'));
     expect(useWorkspaceStore.getState().projectName).toBe('Counter Club');
-    // The message still names the file that was chosen.
-    expect(useAIStore.getState().messages[0].content).toMatch(/^Imported `Counter Club \(1\)\.softn`/);
+    expect(useAIStore.getState().messages[0].content).toMatch(/^This is your copy of Counter Club\./);
 
     for (const missing of ['', '   ', 42, null]) {
       openImportedInStores('backup.softn', named(missing));
@@ -48,12 +49,12 @@ describe('opening an imported project', () => {
     expect(useWorkspaceStore.getState().projectName).toBe('Tasks for the team');
   });
 
-  it('shows the chat, with the message that says what was imported', () => {
+  it('shows the chat, with one message that says whose copy it is and gives examples of what to ask', () => {
     openImportedInStores('tasks.softn', FILES);
     const ws = useWorkspaceStore.getState();
     expect(ws.projectName).toBe('Tasks');
     expect([...useVFSStore.getState().files.keys()].sort()).toEqual(['manifest.json', 'ui/main.ui']);
-    expect(useAIStore.getState().messages.map((m) => m.content)).toEqual([expect.stringMatching(/^Imported `tasks\.softn` and mapped 1 page\(s\)\./)]);
+    expect(useAIStore.getState().messages.map((m) => m.content)).toEqual(['This is your copy of Tasks. Say what to change, for example: change its name and colors, or add a page.']);
     expect(ws.leftPanel).toBe('ai');
     expect(ws.leftPanelExpanded).toBe(true);
   });

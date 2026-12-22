@@ -55,13 +55,15 @@ it('checks the live project, then requires a separate review and submit outside 
   await act(async () => buttons('Review publishing')[0].click());
   expect(api.mock.calls.map(([url]) => url)).toEqual(['/api/categories']);
   const dialog = document.querySelector('[role=dialog]')!;
-  expect(dialog.textContent).toContain('Listing thumbnail');
   expect(dialog.textContent).not.toContain(editKey);
-  expect(buttons('Publish app')[0].disabled).toBe(false);
+  // Nothing in this app points to a category, and none is chosen for it.
+  expect(buttons('Publish').at(-1)!.disabled).toBe(true);
+  act(() => dialog.querySelector<HTMLInputElement>('fieldset input[value=tools]')!.click());
+  expect(buttons('Publish').at(-1)!.disabled).toBe(false);
   api.mockResolvedValueOnce(Response.json({
     ok: true, app: { slug: 'tasks', name: 'Tasks', version: 1, urls: { page: '/app/tasks', run: '/play/tasks' } }, editKey,
   }));
-  await act(async () => buttons('Publish app')[0].click());
+  await act(async () => buttons('Publish').at(-1)!.click());
   expect(api.mock.calls.map(([url]) => url)).toEqual(['/api/categories', '/api/apps']);
   expect(api.mock.calls[1][1].body.get('bundle').size).toBeGreaterThan(0);
   expect(dialog.textContent).toContain('Tasks is live');

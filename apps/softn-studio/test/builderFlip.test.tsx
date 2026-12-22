@@ -49,6 +49,7 @@ import {
 } from '../src/lib/builderFlip';
 import { describeFlipFailure, flipFrom, flipTaken, flipUrl, noteFlipTaken, readFlip, removeFlip, stageFlip, withoutFlip, type FlipBack, type FlipRecord } from '../src/lib/flipHandoff';
 import { TO_BUILDER, leaveRunQuestion } from '../src/lib/leaveRun';
+import { typeInFile } from '../src/lib/handEdit';
 import { useAIStore, useEditStore, useVFSStore, useWorkspaceStore } from '../src/stores';
 import { assertScriptsPassed, fakeProvider, lastRun, resetAgent, say } from './helpers/agentHarness';
 
@@ -79,7 +80,7 @@ beforeEach(() => {
   site.hosted = false;
   window.localStorage.clear();
   resetAgent();
-  useEditStore.getState().close();
+  useEditStore.getState().closeAll();
   useBuilderReturnNotice.getState().dismiss();
 });
 
@@ -128,7 +129,7 @@ describe('the hand-off the two editors share', () => {
     expect(await readFlip(run!.id, 'builder')).toEqual({ ok: false, reason: 'wrong-destination' });
     expect(idb.records(HANDOFF_DB, HANDOFF_STORE).has(run!.id)).toBe(true);
     expect(await readFlip(null, 'builder')).toEqual({ ok: false, reason: 'no-id' });
-    expect(describeFlipFailure('expired', 'studio')).toMatch(/more than ten minutes.*Open the Builder again.*still there/);
+    expect(describeFlipFailure('expired', 'studio')).toMatch(/more than ten minutes.*Open Builder again.*still there/);
   });
 
   it('puts the id in the Builder’s address and the project in Studio’s, and takes both out again', () => {
@@ -203,7 +204,7 @@ describe('Open in Builder', () => {
   it('does not go when the project could not be saved, and says why', async () => {
     openExampleInStores(READING_LIST);
     const visit = await prepareBuilderVisit({ save: async () => ({ failed: { reason: 'quota', message: 'This browser’s storage is full.' }, conflicts: [] }) });
-    expect(visit).toEqual({ ok: false, stayed: false, message: 'Reading list (example) could not be saved to this browser, so it was not opened in the Builder: This browser’s storage is full.' });
+    expect(visit).toEqual({ ok: false, stayed: false, message: 'Reading list (example) could not be saved to this browser, so it was not opened in Builder: This browser’s storage is full.' });
     expect(staged()).toEqual([]);
     const kept = await prepareBuilderVisit({ save: async () => ({ failed: null, conflicts: ['pages/home.html'] }) });
     expect(!kept.ok && !kept.stayed && kept.message).toMatch(/pages\/home\.html was changed in another tab.*save bar/);
@@ -212,9 +213,7 @@ describe('Open in Builder', () => {
 
   it('asks about a draft that is not saved, and stays when the answer is no', async () => {
     openExampleInStores(READING_LIST);
-    const file = files().get('main.js')!;
-    useEditStore.getState().open({ path: 'main.js', text: file.content as string, baseVersion: file.version, baseText: file.content as string });
-    useEditStore.getState().change('let changed = true');
+    typeInFile('main.js', 'let changed = true');
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     expect(await prepareBuilderVisit({ save: saved })).toEqual({ ok: false, stayed: true });
     expect(confirm).toHaveBeenCalledTimes(1);
@@ -233,7 +232,7 @@ describe('Open in Builder', () => {
     const stay = await prepareBuilderVisit({ save: saved, confirm: (question) => { asked.push(question); return false; } });
     expect(stay).toEqual({ ok: false, stayed: true });
     expect(asked).toEqual([leaveRunQuestion('Tea Log', TO_BUILDER)]);
-    expect(asked[0]).toMatch(/still working on Tea Log\. Opening the Builder stops it\..*kept.*goes to the Builder.*ask it again when you are back.*Stop the AI and open the Builder\?/s);
+    expect(asked[0]).toMatch(/still working on Tea Log\. Opening Builder stops it\..*kept.*goes to Builder.*ask it again when you are back.*Stop the AI and open Builder\?/s);
     expect(lastRun().run.status).toBe('running');
     expect(staged()).toEqual([]);
 
@@ -262,15 +261,15 @@ describe('Open in Builder', () => {
     site.builder = 'http://localhost:1422';
     expect(builderOffered()).toBe(false);
     const visit = await prepareBuilderVisit({ save: saved });
-    expect(!visit.ok && !visit.stayed && visit.message).toMatch(/not available alongside Agent.*Export bundle/);
+    expect(!visit.ok && !visit.stayed && visit.message).toMatch(/not available alongside Agent.*Download .softn/);
     expect(staged()).toEqual([]);
   });
 });
 
 describe('Back to Agent', () => {
   const HOME = READING_LIST.files.find((file) => file.path === 'pages/home.html')!.content;
-  const ABOUT = READING_LIST.files.find((file) => file.path === 'pages/about.html')!.content;
-  const EDITED = HOME.replace('>Home<', '>Welcome back<');
+  const FINISHED = READING_LIST.files.find((file) => file.path === 'pages/finished.html')!.content;
+  const EDITED = HOME.replace('>To read<', '>Welcome back<');
 
   it('brings the changes in as one step, named for the Builder, that Undo takes back whole and Redo puts back', async () => {
     const projectId = openExampleInStores(READING_LIST);
@@ -281,15 +280,15 @@ describe('Back to Agent', () => {
       projectId,
       { 'pages/home.html': EDITED, 'pages/contact.html': '<Text>Write to us</Text>', 'manifest.json': '{"name":"Reading list"}', 'main.js': 'not named, so not looked at' },
       ['pages/home.html', 'pages/contact.html'],
-      ['pages/about.html'],
-      { 'pages/home.html': HOME, 'pages/about.html': ABOUT },
+      ['pages/finished.html'],
+      { 'pages/home.html': HOME, 'pages/finished.html': FINISHED },
     );
     const outcome = await takeBuilderReturn({ projectId, id }, { openProject, save: saved });
-    expect(outcome).toMatchObject({ kind: 'applied', step: 'Edited in the Builder: 3 files changed', kept: [], saved: true });
+    expect(outcome).toMatchObject({ kind: 'applied', step: 'Edited in Builder: 3 files changed', kept: [], saved: true });
     expect(openProject).not.toHaveBeenCalled();
     expect(text('pages/home.html')).toBe(EDITED);
     expect(text('pages/contact.html')).toBe('<Text>Write to us</Text>');
-    expect(files().has('pages/about.html')).toBe(false);
+    expect(files().has('pages/finished.html')).toBe(false);
     // What the Builder did not name is the very file it was: not rewritten, not given a new version.
     for (const path of ['manifest.json', 'main.js', 'index.html', 'xdb/books.xdb', 'permission.json', 'assets/icon.svg']) expect(files().get(path), path).toBe(before.get(path));
     // The plan and the chat are the project's, and are as they were.
@@ -300,17 +299,17 @@ describe('Back to Agent', () => {
 
     const units = groupHistory(useVFSStore.getState().history);
     expect(units).toHaveLength(1);
-    expect(describeUnit(units[0])).toEqual({ title: 'Edited in the Builder: 3 files changed', detail: 'pages/home.html, pages/contact.html, pages/about.html' });
-    expect(describeReturn(outcome)).toBe('Back from the Builder: 3 files changed. It is one step in History, and Undo last takes the whole visit back.');
+    expect(describeUnit(units[0])).toEqual({ title: 'Edited in Builder: 3 files changed', detail: 'pages/home.html, pages/contact.html, pages/finished.html' });
+    expect(describeReturn(outcome)).toBe('Back from Builder: 3 files changed. It is one step in History, and Undo last takes the whole visit back.');
 
     useVFSStore.getState().undoLast();
     expect(text('pages/home.html')).toBe(HOME);
-    expect(text('pages/about.html')).toBe(ABOUT);
+    expect(text('pages/finished.html')).toBe(FINISHED);
     expect(files().has('pages/contact.html')).toBe(false);
     useVFSStore.getState().redoLast();
     expect(text('pages/home.html')).toBe(EDITED);
-    expect(files().has('pages/about.html')).toBe(false);
-    expect(describeUnit(groupHistory(useVFSStore.getState().history)[0]).title).toBe('Edited in the Builder: 3 files changed');
+    expect(files().has('pages/finished.html')).toBe(false);
+    expect(describeUnit(groupHistory(useVFSStore.getState().history)[0]).title).toBe('Edited in Builder: 3 files changed');
   });
 
   it('removes the hand-off only once the project is saved with the changes, and says Studio took it', async () => {
@@ -332,29 +331,29 @@ describe('Back to Agent', () => {
     const projectId = openExampleInStores(READING_LIST);
     const outcome = await takeBuilderReturn({ projectId, id: null }, { openProject, save: saved });
     expect(outcome).toEqual({ kind: 'nothing', kept: [] });
-    expect(describeReturn(outcome)).toBe('Back from the Builder. Nothing was changed there.');
+    expect(describeReturn(outcome)).toBe('Back from Builder. Nothing was changed there.');
     expect(useVFSStore.getState().history).toEqual([]);
   });
 
   it('does not write over a file changed here in the meantime unless the person says so', async () => {
     const projectId = openExampleInStores(READING_LIST);
     // Changed in Studio while the Builder had the project: another tab, or a run left working there.
-    useVFSStore.getState().hydrateFiles(READING_LIST.files.map((file) => (file.path === 'pages/home.html' ? { ...file, content: HOME.replace('>Home<', '>Shelf<') } : file)));
-    const give = () => builderReturn(projectId, { 'pages/home.html': EDITED, 'pages/about.html': ABOUT.replace('About', 'About us') }, ['pages/home.html', 'pages/about.html'], [], { 'pages/home.html': HOME, 'pages/about.html': ABOUT });
+    useVFSStore.getState().hydrateFiles(READING_LIST.files.map((file) => (file.path === 'pages/home.html' ? { ...file, content: HOME.replace('>To read<', '>Shelf<') } : file)));
+    const give = () => builderReturn(projectId, { 'pages/home.html': EDITED, 'pages/finished.html': FINISHED.replace('>Finished<', '>Read already<') }, ['pages/home.html', 'pages/finished.html'], [], { 'pages/home.html': HOME, 'pages/finished.html': FINISHED });
 
     const asked: string[] = [];
     const keep = await takeBuilderReturn({ projectId, id: await give() }, { openProject, save: saved, confirm: (question) => { asked.push(question); return false; } });
     expect(asked).toEqual([changedMeanwhileQuestion(['pages/home.html'])]);
-    expect(asked[0]).toMatch(/^pages\/home\.html was changed in Agent while this project was open in the Builder\.\n\nUse the Builder’s version\? Undo last in History puts Agent’s back\. Press Cancel to keep Agent’s version/);
-    expect(keep).toMatchObject({ kind: 'applied', step: 'Edited in the Builder: 1 file changed', kept: ['pages/home.html'] });
+    expect(asked[0]).toMatch(/^pages\/home\.html was changed in Agent while this project was open in Builder\.\n\nUse Builder’s version\? Undo last in History puts Agent’s back\. Press Cancel to keep Agent’s version/);
+    expect(keep).toMatchObject({ kind: 'applied', step: 'Edited in Builder: 1 file changed', kept: ['pages/home.html'] });
     expect(text('pages/home.html')).toContain('>Shelf<');
-    expect(text('pages/about.html')).toContain('About us');
-    expect(describeReturn(keep)).toBe('Back from the Builder: 1 file changed. It is one step in History, and Undo last takes the whole visit back. pages/home.html was left as Agent has it.');
+    expect(text('pages/finished.html')).toContain('>Read already<');
+    expect(describeReturn(keep)).toBe('Back from Builder: 1 file changed. It is one step in History, and Undo last takes the whole visit back. pages/home.html was left as Agent has it.');
 
     // Said yes: the Builder's version, in the same one step, which Undo puts back.
-    useVFSStore.getState().hydrateFiles(READING_LIST.files.map((file) => (file.path === 'pages/home.html' ? { ...file, content: HOME.replace('>Home<', '>Shelf<') } : file)));
+    useVFSStore.getState().hydrateFiles(READING_LIST.files.map((file) => (file.path === 'pages/home.html' ? { ...file, content: HOME.replace('>To read<', '>Shelf<') } : file)));
     const take = await takeBuilderReturn({ projectId, id: await give() }, { openProject, save: saved, confirm: () => true });
-    expect(take).toMatchObject({ kind: 'applied', step: 'Edited in the Builder: 2 files changed', kept: [] });
+    expect(take).toMatchObject({ kind: 'applied', step: 'Edited in Builder: 2 files changed', kept: [] });
     expect(text('pages/home.html')).toBe(EDITED);
     useVFSStore.getState().undoLast();
     expect(text('pages/home.html')).toContain('>Shelf<');
@@ -363,13 +362,13 @@ describe('Back to Agent', () => {
   it('holds a deletion and a new file to the same rule', async () => {
     const projectId = openExampleInStores(READING_LIST);
     useVFSStore.getState().hydrateFiles([
-      ...READING_LIST.files.map((file) => (file.path === 'pages/about.html' ? { ...file, content: `${ABOUT}<!-- edited here -->` } : file)),
+      ...READING_LIST.files.map((file) => (file.path === 'pages/finished.html' ? { ...file, content: `${FINISHED}<!-- edited here -->` } : file)),
       { path: 'pages/contact.html', content: '<Text>Made in Studio</Text>' },
     ]);
-    const flip: FlipBack = { kind: 'return', projectId, changed: ['pages/contact.html', 'Pages/Home.html'], deleted: ['pages/about.html', 'main.js'], sent: { 'pages/about.html': await digest(ABOUT), 'main.js': await digest(text('main.js')), 'Pages/Home.html': await digest(HOME) } };
-    const plan = await planReturn(files(), flip, new Map([['pages/contact.html', strToU8('<Text>Made in the Builder</Text>')], ['Pages/Home.html', strToU8(EDITED)]]));
+    const flip: FlipBack = { kind: 'return', projectId, changed: ['pages/contact.html', 'Pages/Home.html'], deleted: ['pages/finished.html', 'main.js'], sent: { 'pages/finished.html': await digest(FINISHED), 'main.js': await digest(text('main.js')), 'Pages/Home.html': await digest(HOME) } };
+    const plan = await planReturn(files(), flip, new Map([['pages/contact.html', strToU8('<Text>Made in Builder</Text>')], ['Pages/Home.html', strToU8(EDITED)]]));
     // A file both made, and a file deleted there that was changed here: asked about.
-    expect(plan.conflicts.map((conflict) => [conflict.path, conflict.record.op])).toEqual([['pages/contact.html', 'update'], ['pages/about.html', 'delete']]);
+    expect(plan.conflicts.map((conflict) => [conflict.path, conflict.record.op])).toEqual([['pages/contact.html', 'update'], ['pages/finished.html', 'delete']]);
     // Another spelling of a file Studio has is that file, under Studio's spelling.
     expect(plan.records).toEqual([{ op: 'update', path: 'pages/home.html', content: EDITED }, { op: 'delete', path: 'main.js' }]);
   });
@@ -419,8 +418,8 @@ describe('Back to Agent', () => {
     const projectId = openExampleInStores(READING_LIST);
     const outcome = await takeBuilderReturn({ projectId, id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' }, { openProject, save: saved });
     expect(outcome.kind).toBe('failed');
-    expect(describeReturn(outcome)).toMatch(/Nothing from the Builder is waiting here.*Open the Builder again and choose Back to Agent: your changes are still there\./);
-    expect(returnStepName(1)).toBe('Edited in the Builder: 1 file changed');
+    expect(describeReturn(outcome)).toMatch(/Nothing from Builder is waiting here.*Open Builder again and choose Back to Agent: your changes are still there\./);
+    expect(returnStepName(1)).toBe('Edited in Builder: 1 file changed');
   });
 });
 
@@ -467,7 +466,7 @@ describe('the control', () => {
       // (The bar is drawn again when this ends; the log has it as soon as it is said.)
       await vi.waitFor(() => expect(useWorkspaceStore.getState().consoleOutput.join('\n')).toContain('could not be made into a bundle'));
     });
-    expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/could not be made into a bundle for the Builder/);
+    expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/could not be made into a bundle for Builder/);
     expect(go).not.toHaveBeenCalled();
     expect(button()?.textContent).toBe('Open in Builder');
     expect(button()?.disabled).toBe(false);
@@ -491,13 +490,13 @@ describe('the control', () => {
     act(() => root.render(<MobileProjectMenu />));
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click());
     const items = Array.from(container.querySelectorAll('[role="menuitem"]')).map((item) => item.querySelector('span')?.textContent);
-    expect(items).toEqual(['Run', 'Publish', 'Export bundle', 'Open in Builder']);
+    expect(items).toEqual(['Run', 'Publish', 'Download .softn', 'Open in Builder']);
     site.builder = 'http://localhost:1422';
     act(() => root.unmount());
     root = createRoot(container);
     act(() => root.render(<MobileProjectMenu />));
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click());
-    expect(Array.from(container.querySelectorAll('[role="menuitem"]')).map((item) => item.querySelector('span')?.textContent)).toEqual(['Run', 'Publish', 'Export bundle']);
+    expect(Array.from(container.querySelectorAll('[role="menuitem"]')).map((item) => item.querySelector('span')?.textContent)).toEqual(['Run', 'Publish', 'Download .softn']);
   });
 
   it('says in the bar what a return brought in, until it is dismissed', () => {
@@ -507,7 +506,7 @@ describe('the control', () => {
     act(() => useBuilderReturnNotice.getState().say({ kind: 'applied', step: returnStepName(2), paths: ['a', 'b'], kept: [], skipped: [], saved: true }));
     const note = container.querySelector('[data-builder-return="taken"]')!;
     expect(note.getAttribute('role')).toBe('status');
-    expect(note.textContent).toContain('Back from the Builder: 2 files changed.');
+    expect(note.textContent).toContain('Back from Builder: 2 files changed.');
     act(() => note.querySelector('button')!.click());
     expect(container.querySelector('[data-builder-return]')).toBeNull();
     act(() => useBuilderReturnNotice.getState().say({ kind: 'failed', message: 'It could not be read.' }));

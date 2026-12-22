@@ -41,7 +41,7 @@ export function validateProject(
       errors.push({
         file: mentionsPermission ? 'permission.json' : mentionsManifest ? 'manifest.json' : fileNamedIn(line.text, files) ?? 'manifest.json',
         level: line.level === 'error' ? 'error' : 'warning',
-        type: line.level === 'error' ? 'bundle-refused' : 'bundle-note',
+        type: line.level === 'error' ? 'bundle-refused' : line.listing ? 'listing-note' : 'bundle-note',
         message: line.text,
         suggestion: line.level === 'error' ? 'The directory will refuse this bundle until it is fixed.' : undefined,
       });

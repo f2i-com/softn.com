@@ -83,7 +83,7 @@ export const BottomDrawer: React.FC = () => {
             const isAI = line.startsWith('[AI]') || line.startsWith('[Architect]') || line.startsWith('[Builder]');
             const isError = line.toLowerCase().includes('error') || line.toLowerCase().includes('failed');
             const isImport = line.startsWith('Imported') || line.startsWith('  +') || line.startsWith('  ...');
-            const isExport = line.startsWith('Exported') || line.startsWith('[Export]');
+            const isExport = line.startsWith('Downloaded');
 
             let iconName: Parameters<typeof Icon>[0]['name'] = 'terminal';
             let iconColor = 'var(--studio-text-dim)';

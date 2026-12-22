@@ -1,6 +1,7 @@
 import { useAIStore, useEditStore, useVFSStore, useWorkspaceStore } from '../stores';
 import { DEFAULT_TOKEN_BUDGET } from '../stores/aiStore';
 import { bundleNameFromUrl, resolveBundleUrl } from '@softn/bundle-format/url';
+import { appSlug, remixFrom } from '@softn/bundle-format/links';
 import { randomUUID } from '@softn/bundle-format/crypto';
 import { editorHandoff, fetchSameOriginBundle, type EditorBundle } from '@softn/editor-shared/remoteOpen';
 import {
@@ -205,8 +206,8 @@ export function beginNewProjectSession(): string {
     useWorkspaceStore.setState({ projectId, themePreview: theme });
     useVFSStore.getState().reset();
     useAIStore.getState().resetSession();
-    // A draft of a file edited by hand is of the project that is going away.
-    useEditStore.getState().close();
+    // Drafts of files edited by hand are of the project that is going away.
+    useEditStore.getState().closeAll();
   } finally {
     hydrating = false;
   }
@@ -238,6 +239,8 @@ function projectFields(): Pick<PersistedWorkspace, (typeof PROJECT_FIELDS)[numbe
     taskGraph: ws.taskGraph,
     blueprintApproved: ws.blueprintApproved,
     mode: ws.mode,
+    // Absent when there is none, as in a record from before it was kept: the two compare as the same.
+    ...(ws.remixOf ? { remixOf: ws.remixOf } : {}),
   };
 }
 
@@ -308,8 +311,8 @@ export function applyProjectRecord(record: ProjectRecord): void {
   const ws = record.workspace;
   hydrating = true;
   try {
-    // A draft of a file edited by hand was of the project this one replaces.
-    useEditStore.getState().close();
+    // Drafts of files edited by hand were of the project this one replaces.
+    useEditStore.getState().closeAll();
     useWorkspaceStore.getState().reset();
     useWorkspaceStore.setState({
       projectName: ws.projectName,
@@ -319,6 +322,7 @@ export function applyProjectRecord(record: ProjectRecord): void {
       taskGraph: ws.taskGraph,
       blueprintApproved: ws.blueprintApproved,
       mode: normalizeMode(ws.mode),
+      remixOf: appSlug(ws.remixOf),
       leftPanel: ws.leftPanel as never,
       leftPanelExpanded: ws.leftPanelExpanded,
       bottomDrawerOpen: ws.bottomDrawerOpen,
@@ -392,7 +396,7 @@ function bringIn(collected: ProjectRecord, merge: MergeOutcome): MergeParts {
         // The reference images are not saved: this tab's stay with the brief.
         patch.brief = value ? { ...(value as object), referenceImages: useWorkspaceStore.getState().brief?.referenceImages ?? [] } : null;
       } else {
-        patch[field] = field === 'mode' ? normalizeMode(String(value)) : value;
+        patch[field] = field === 'mode' ? normalizeMode(String(value)) : field === 'remixOf' ? appSlug(value) : value;
       }
       applied.fields.push(field);
     }
@@ -458,7 +462,6 @@ function applyGlobalSettings(): void {
     providers: settings.providers,
     activeProviderId: settings.activeProviderId,
     modelProfile: settings.modelProfile,
-    setupSkipped: settings.setupSkipped ?? false,
   });
   // Through the setters, so a value written by an older Studio with wider
   // bounds lands clamped rather than as written. Absent means the default.
@@ -496,7 +499,6 @@ export function persistGlobalSettings(): SaveResult {
     tokenBudget: ai.tokenBudget,
     requestTimeoutMs: ai.requestTimeoutMs,
     maxOutputTokens: ai.maxOutputTokens,
-    setupSkipped: ai.setupSkipped,
     agentSettings: ai.agentSettings,
     toolProtocols: stripHostedToolProtocols(ai.toolProtocols),
     streamModes: ai.streamModes,
@@ -955,7 +957,6 @@ export function startProjectAutosave(options: AutosaveOptions = {}): AutosaveCon
         state.tokenBudget !== previous.tokenBudget ||
         state.requestTimeoutMs !== previous.requestTimeoutMs ||
         state.maxOutputTokens !== previous.maxOutputTokens ||
-        state.setupSkipped !== previous.setupSkipped ||
         state.agentSettings !== previous.agentSettings ||
         state.toolProtocols !== previous.toolProtocols ||
         state.streamModes !== previous.streamModes
@@ -1228,7 +1229,7 @@ export async function restoreSession(now = Date.now()): Promise<RestoreOutcome> 
   });
   return {
     restored: true,
-    notice: 'This project was opened from an older save that could not be moved to project storage. Export it to keep a copy.',
+    notice: 'This project was opened from an older save that could not be moved to project storage. Download the .softn file to keep a copy.',
   };
 }
 
@@ -1271,7 +1272,7 @@ function announceLeftOut(read: ReadRecord): string | null {
   if (read.leftOut.length === 0) return null;
   const name = read.record.workspace.projectName.trim() || 'This project';
   const files = read.record.files.length;
-  const notice = `${name} was opened from a save that could not be read whole. Its ${files} file${files === 1 ? ' is' : 's are'} here; left out: ${read.leftOut.join(', ')}. Export a bundle to keep a copy.`;
+  const notice = `${name} was opened from a save that could not be read whole. Its ${files} file${files === 1 ? ' is' : 's are'} here; left out: ${read.leftOut.join(', ')}. Download the .softn file to keep a copy.`;
   useAIStore.getState().addMessage({ id: newProjectId(), role: 'assistant', content: notice, timestamp: Date.now() });
   return notice;
 }
@@ -1320,11 +1321,14 @@ export async function deleteProject(projectId: string): Promise<OpenOutcome> {
 
 /**
  * The `?open=` link, checked: same origin as this page and a .softn path.
- * Null when there is no such parameter.
+ * Null when there is no such parameter. With it, the listed app that
+ * `&remix=` says the copy is of.
  */
-export function readOpenLink(search: string, origin: string): { url: EditorBundle } | { error: string } | null {
+export function readOpenLink(search: string, origin: string): { url: EditorBundle; remixOf?: string } | { error: string } | null {
+  const remix = remixFrom(search);
+  const copyOf = remix ? { remixOf: remix } : {};
   const local = editorHandoff(search, 'studio');
-  if (local) return { url: local };
+  if (local) return { url: local, ...copyOf };
   const params = new URLSearchParams(search);
   const open = params.get('open');
   if (!open) return null;
@@ -1336,7 +1340,7 @@ export function readOpenLink(search: string, origin: string): { url: EditorBundl
   // The rule (http(s), this origin, no credentials, a .softn) is the bundle
   // contract's; the runtime and the directory apply the same one.
   try {
-    return { url: resolveBundleUrl(open, origin) };
+    return { url: resolveBundleUrl(open, origin), ...copyOf };
   } catch {
     return { error: 'Only a .softn served by this site can be opened from a link.' };
   }
@@ -1350,6 +1354,8 @@ export interface RemoteOpenDeps {
   /** Import the fetched bundle as the owner of `generation`; must re-check ownership before it commits. */
   importFile: (file: File, generation: number) => Promise<void>;
   log: (line: string) => void;
+  /** The app the link says this is a copy of. A hand-off that names one is heard first. */
+  remixOf?: string;
 }
 
 /**
@@ -1373,6 +1379,9 @@ export async function openRemoteBundle(url: EditorBundle, deps: RemoteOpenDeps):
     if (fetched.kind === 'superseded') return;
     const name = 'handoffId' in url ? fetched.name || 'Game' : bundleNameFromUrl(url);
     await deps.importFile(new File([fetched.bytes], `${name}.softn`), claim.generation);
+    if (!ownsWorkspace(claim.generation)) return;
+    const remixOf = fetched.remixOf ?? deps.remixOf;
+    if (remixOf) useWorkspaceStore.getState().setRemixOf(remixOf);
   } catch (error) {
     if (!ownsWorkspace(claim.generation)) return;
     deps.log(`Could not open ${'handoffId' in url ? 'the game' : url.pathname}: ${error instanceof Error ? error.message : String(error)}`);

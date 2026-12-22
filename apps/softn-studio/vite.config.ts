@@ -70,7 +70,7 @@ export default defineConfig({
         // Install the editor tools and lite previews for offline use. A preview that needs
         // the full engine, PHP, Rust, SQLite or torch fetches it once, into the same runtime
         // caches as SoftN Web.
-        globPatterns: ['**/*.{js,css,html,svg,png,jpg,woff2,wasm}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,webp,jpg,woff2,wasm}'],
         globIgnores: [...editorOnDemandGlobs, '**/container-runtime/*/extensions/**'],
         sourceCompilers: true,
         // Full-tier web previews import this helper even when the project has

@@ -22,6 +22,7 @@ import { VisualCanvas } from '../src/components/canvas/VisualCanvas';
 import { READING_LIST } from '../src/examples/readingList';
 import { buildSystemPromptWithRecord, PYTHON_TORCH_SECTION, PYTHON_TORCH_UNDECLARED } from '../src/lib/agentOrchestrator';
 import { normalizeManifestForBundle } from '../src/lib/exportBundle';
+import { placeProject, prepareProject } from '../src/lib/newProject';
 import { isPersistedWorkspace } from '../src/lib/persistence';
 import {
   declarePythonPackage,
@@ -82,7 +83,6 @@ let container: HTMLDivElement;
 
 beforeEach(() => {
   (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  if (!Element.prototype.scrollTo) Element.prototype.scrollTo = () => {};
   rendered.length = 0;
   useWorkspaceStore.getState().reset();
   useVFSStore.getState().reset();
@@ -129,25 +129,22 @@ describe('the brief', () => {
     expect(isPersistedWorkspace({ ...workspace, brief: { ...saved, pythonPackages: 'torch' } })).toBe(false);
   });
 
-  it('is offered in the wizard for Python only, and a generated project declares it', () => {
-    useWorkspaceStore.getState().setBrief(BRIEF);
+  it('is offered in the wizard for Python only, and a project made there declares it', async () => {
     root = createRoot(container);
-    act(() => root!.render(<BriefWizard onBack={() => {}} onSubmit={() => {}} />));
+    act(() => root!.render(<BriefWizard initial={BRIEF} onBack={() => {}} onSubmit={async (brief) => placeProject(await prepareProject(brief))} />));
     const button = (text: string) => [...container.querySelectorAll('button')].find((b) => b.textContent?.includes(text));
-    act(() => button('Next')!.click());
+    const torch = () => [...container.querySelectorAll('label')].find((l) => l.textContent?.includes('Uses machine learning'))?.querySelector('input');
 
-    const torch = button('Uses machine learning')!;
-    expect(torch.getAttribute('aria-pressed')).toBe('false');
-    act(() => torch.click());
-    expect(button('Uses machine learning')!.getAttribute('aria-pressed')).toBe('true');
+    expect(torch()!.checked).toBe(false);
+    act(() => torch()!.click());
+    expect(torch()!.checked).toBe(true);
 
     act(() => button('JavaScript')!.click());
-    expect(button('Uses machine learning')).toBeUndefined();
+    expect(torch()).toBeUndefined();
     act(() => button('Python')!.click());
-    expect(button('Uses machine learning')!.getAttribute('aria-pressed')).toBe('true');
+    expect(torch()!.checked).toBe(true);
 
-    act(() => button('Next')!.click());
-    act(() => button('Generate')!.click());
+    await act(async () => { button('Show the plan')!.click(); });
     expect(useWorkspaceStore.getState().brief?.pythonPackages).toEqual(['torch']);
     const manifest = useVFSStore.getState().files.get('manifest.json')!.content as string;
     expect(JSON.parse(manifest).config.python).toEqual({ packages: ['torch'] });

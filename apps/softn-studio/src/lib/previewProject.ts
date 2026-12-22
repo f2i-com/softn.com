@@ -392,7 +392,7 @@ export function replacePreviewXDBCollections(
  *     records entered against the old shape).
  *   - Editing any other file — .ui, .logic, the manifest, an asset — keeps
  *     the preview's data as it is.
- *   - "Reset preview data" in the canvas toolbar reseeds on demand.
+ *   - "Start over with the sample data" in the canvas toolbar reseeds on demand.
  *   - Closing the canvas or switching project clears the collections.
  *
  * The key is the concatenation of every .xdb file's path and content in

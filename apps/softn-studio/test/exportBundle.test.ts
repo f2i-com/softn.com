@@ -320,7 +320,7 @@ describe('how the export compresses', () => {
   };
 
   it.each([
-    ['Export bundle', (files: Map<string, VFSFile>) => buildRunnableBundle(files)],
+    ['Download .softn', (files: Map<string, VFSFile>) => buildRunnableBundle(files)],
     ['a handoff', async (files: Map<string, VFSFile>) => buildBundle(files)],
   ])('%s stores what is compressed already, deflates the rest, and reads back as the same files', async (_name, build) => {
     const zip = await build(project);

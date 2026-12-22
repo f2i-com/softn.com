@@ -7,7 +7,7 @@ import { generateBlueprintFromBrief, projectLogicLanguage, scaffoldProjectFiles 
 import { projectContainerMode } from '../src/lib/sourceKinds';
 import { buildAgentSystemPrompt } from '../src/lib/agent/prompt';
 import { agentToolsForMode, openAITools, anthropicTools } from '../src/lib/agent/tools';
-import { CONTAINER_FIELDNOTES } from '../src/examples/containerFieldnotes';
+import { BIRD_LOG } from '../src/examples/birdLog';
 import { openExampleInStores } from '../src/examples';
 import { validateProject } from '../src/lib/validator';
 import { buildBundle } from '../src/lib/exportBundle';
@@ -201,7 +201,7 @@ describe('SoftN Studio v2 Web App Containers', () => {
   }, 30_000);
 
   it('preserves container format and container task graph when opening a bundled Web Container example', () => {
-    openExampleInStores(CONTAINER_FIELDNOTES);
+    openExampleInStores(BIRD_LOG);
     const ws = useWorkspaceStore.getState();
     expect(ws.brief?.appFormat).toBe('container');
     expect(ws.brief?.logicLanguage).toBe('typescript');

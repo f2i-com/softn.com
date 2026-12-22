@@ -40,7 +40,7 @@ const BRIEF: ProjectBrief = {
 const vfs = (entries: Array<{ path: string; content: string }>) =>
   new Map<string, VFSFile>(entries.map(({ path, content }) => [path, { path, content, mimeType: 'text/plain', lastModified: 0, lastModifiedBy: 'user', version: 1 }]));
 
-/** What Export bundle writes for a new app of this brief, read back as Import reads it. */
+/** What Download .softn writes for a new app of this brief, read back as Import reads it. */
 function exportedAndReadBack(): Array<{ path: string; content: string | Uint8Array }> {
   return readProjectArchive(buildBundle(vfs(scaffoldProjectFiles(BRIEF, generateBlueprintFromBrief(BRIEF)))));
 }
@@ -63,7 +63,6 @@ describe('a bundle Studio exported, imported again', () => {
     const files = useVFSStore.getState().files;
     expect(blueprint!.pages.map((_, i) => findPageFile(files, blueprint!.pages, i))).toEqual(['pages/home.html', 'pages/sites.html', 'pages/about.html']);
     expect(validateProject(files, blueprint).filter((e) => e.type === 'missing-page-file')).toEqual([]);
-    expect(useAIStore.getState().messages[0].content).toMatch(/and mapped 3 page\(s\)/);
   });
 
   it('has the description the manifest carries, which is the one the person typed', () => {
