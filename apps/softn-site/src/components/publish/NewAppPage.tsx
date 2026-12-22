@@ -47,6 +47,15 @@ function slugifyName(text: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+/** The name this browser last published under. */
+function rememberedAuthor(): string {
+  try {
+    return localStorage.getItem(AUTHOR_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Resolve manifest category / subcategory hints against the directory's live
  * hierarchy. Accepts ids, slugs, names, or `parent/sub` paths.
@@ -110,13 +119,7 @@ export function NewAppPage({
   const info = single?.info ?? null;
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [author, setAuthor] = useState(() => {
-    try {
-      return localStorage.getItem(AUTHOR_KEY) ?? '';
-    } catch {
-      return '';
-    }
-  });
+  const [author, setAuthor] = useState(rememberedAuthor);
   const [category, setCategory] = useState('');
   const [subcategory, setSubcategory] = useState('');
   const [tags, setTags] = useState('');
@@ -153,8 +156,11 @@ export function NewAppPage({
   const [stopping, setStopping] = useState(false);
   /** `busy`, for the drop handlers, which outlive a render: a publish in flight is not to have its selection replaced. */
   const busyRef = useRef(false);
-  /** What the last bundle chosen filled the form with (see takeFiles). */
+  /** What the last bundle chosen put in the form; '' for a field it left as it was (see takeFiles). */
   const filledRef = useRef({ name: '', description: '', author: '', tags: '', category: '', subcategory: '' });
+  /** What the form holds, for callbacks that outlive a render. */
+  const formRef = useRef(filledRef.current);
+  formRef.current = { name, description, author, tags, category, subcategory };
   /** Whether the visitor manually picked a hosting mode, so auto-defaults do not overwrite it. */
   const hostingTouchedRef = useRef(false);
   /** Latest categories list for callbacks that outlive a render. */
@@ -176,13 +182,16 @@ export function NewAppPage({
       .then((p) => {
         setParent(p);
         setParentSlug(p.slug);
-        if (!category) setCategory(p.category);
-        if (!subcategory && p.subcategory) setSubcategory(p.subcategory);
-        if (!tags) setTags(p.tags.join(', '));
+        // Asked now, not when the request left: what was chosen meanwhile stays.
+        const form = formRef.current;
+        if (!form.category) {
+          setCategory(p.category);
+          setSubcategory(p.subcategory ?? '');
+        }
+        if (!form.tags) setTags(p.tags.join(', '));
       })
       .catch(() => setParent(null));
     return () => ac.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remixOf]);
 
   // If categories finish loading after a bundle with a manifest category was dropped,
@@ -231,36 +240,34 @@ export function NewAppPage({
       if (chosen?.status === 'ready' && chosen.info) {
         const i = chosen.info;
         // A field still holding what the last bundle filled in is the new
-        // one's; one the visitor wrote is theirs. Filled only when empty, a
-        // second bundle chosen (Snake, then Tetris) was published under the
-        // first one's name and description.
+        // one's, even when the new one has nothing to put there; one the
+        // visitor wrote is theirs. Filled only when empty, a second bundle
+        // chosen (Snake, then Tetris) was published under the first one's
+        // name; filled only when it had a value, under its author and tags.
+        const form = formRef.current;
         const filled = filledRef.current;
-        setName((n) => (n === '' || n === filled.name ? i.name : n));
-        setDescription((d) => (d === '' || d === filled.description ? i.description : d));
-        const nextAuthor = i.manifestAuthor ?? '';
-        if (nextAuthor) {
-          setAuthor((a) => (a === '' || a === filled.author ? nextAuthor : a));
+        const open = (field: keyof typeof form) => form[field] === '' || form[field] === filled[field];
+        const next = { name: '', description: '', author: '', tags: '', category: '', subcategory: '' };
+        if (open('name')) setName((next.name = i.name));
+        if (open('description')) setDescription((next.description = i.description));
+        if (open('author')) {
+          next.author = i.manifestAuthor ?? '';
+          setAuthor(next.author || rememberedAuthor());
         }
-        const nextTags = i.manifestTags?.length ? i.manifestTags.join(', ') : '';
-        if (nextTags) {
-          setTags((t) => (t === '' || t === filled.tags ? nextTags : t));
-        }
+        if (open('tags')) setTags((next.tags = i.manifestTags?.join(', ') ?? ''));
+        // A subcategory is its category's. One the visitor chose keeps the
+        // category it is in; otherwise the bundle's goes in with its own
+        // category, or beside the visitor's when that is the same one.
         const resolved = resolveManifestCategory(categoriesRef.current, i.manifestCategory, i.manifestSubcategory);
-        if (resolved) {
-          setCategory((c) => (c === '' || c === filled.category ? resolved.category : c));
-          setSubcategory((s) => (s === '' || s === filled.subcategory ? resolved.subcategory : s));
+        if (open('subcategory')) {
+          if (open('category')) setCategory((next.category = resolved?.category ?? ''));
+          const under = open('category') ? next.category : form.category;
+          setSubcategory((next.subcategory = resolved?.category === under ? resolved.subcategory : ''));
         }
         if (!hostingTouchedRef.current) {
           setHosting(i.backendRuntime && isPublicServerHostingAllowed() ? 'hybrid' : 'browser');
         }
-        filledRef.current = {
-          name: i.name,
-          description: i.description,
-          author: nextAuthor,
-          tags: nextTags,
-          category: resolved?.category ?? '',
-          subcategory: resolved?.subcategory ?? '',
-        };
+        filledRef.current = next;
       }
     },
     [selector],

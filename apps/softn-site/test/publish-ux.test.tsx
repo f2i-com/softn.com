@@ -13,6 +13,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { strToU8, zipSync } from 'fflate';
 import type { Category } from '../src/lib/api';
 import { PublishPage } from '../src/pages/PublishPage';
+import { AUTHOR_KEY } from '../src/components/publish/shared';
 import { rememberKey } from '../src/lib/keyStore';
 import { takeDroppedBundles } from '../src/lib/dropped';
 
@@ -114,6 +115,35 @@ describe('PublishPage UX', () => {
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
   };
+
+  it('drops what the last bundle filled in when the next one does not say, and keeps what the visitor wrote', async () => {
+    const field = (label: string) =>
+      [...container.querySelectorAll('form.publish-form label.field')].find((l) => l.querySelector('.field-label')?.textContent === label)!.querySelector('input')!;
+    mount();
+    pick([makeBundle('Neon Runner', { author: 'Kai', category: 'games', subcategory: 'arcade', tags: ['retro', 'neon'] })]);
+    await settle();
+    expect([field('Your name').value, field('Tags').value]).toEqual(['Kai', 'retro, neon']);
+
+    // It went out as Kai's, filed under games and tagged as the other one.
+    pick([makeBundle('Quiet Notes')]);
+    await settle();
+    expect([field('Your name').value, field('Tags').value]).toEqual(['', '']);
+    expect(container.querySelector<HTMLSelectElement>('form.publish-form select')!.value).toBe('');
+
+    // A name this browser remembers is the visitor's own, and comes back.
+    localStorage.setItem(AUTHOR_KEY, 'Sam');
+    pick([makeBundle('Neon Runner', { author: 'Kai', tags: ['retro'] })]);
+    await settle();
+    expect(field('Your name').value).toBe('Kai');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      setter.call(field('Tags'), 'mine');
+      field('Tags').dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    pick([makeBundle('Quiet Notes')]);
+    await settle();
+    expect([field('Your name').value, field('Tags').value]).toEqual(['Sam', 'mine']);
+  });
 
   it('auto-fills manifest metadata, renders live preview card, and syncs quick-pick category/subcategory pills', async () => {
     mount();

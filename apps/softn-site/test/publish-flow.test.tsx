@@ -30,11 +30,17 @@ import { savedKeys } from '../src/lib/keyStore';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const CATEGORIES = [{ id: 'games', name: 'Games', emoji: '🎮', description: '', apps: 1, suggested: false, status: 'approved' }];
+const CATEGORIES = [
+  {
+    id: 'games', name: 'Games', emoji: '🎮', description: '', apps: 1, suggested: false, status: 'approved',
+    subcategories: [{ id: 'games/arcade', slug: 'arcade', parent: 'games', name: 'Arcade', emoji: '🕹️', description: '', apps: 1, suggested: false, status: 'approved' }],
+  },
+  { id: 'tools', name: 'Tools', emoji: '🛠️', description: '', apps: 1, suggested: false, status: 'approved' },
+];
 
-function bundleFile(name: string): File {
+function bundleFile(name: string, extra: Record<string, unknown> = {}): File {
   const bytes = zipSync({
-    'manifest.json': strToU8(JSON.stringify({ name, version: '1.0.0', description: `${name} does things`, main: 'ui/main.ui' }), true),
+    'manifest.json': strToU8(JSON.stringify({ name, version: '1.0.0', description: `${name} does things`, main: 'ui/main.ui', ...extra }), true),
     'ui/main.ui': strToU8('<App/>', true),
   });
   return new File([bytes as BlobPart], `${name.toLowerCase()}.softn`, { type: 'application/zip' });
@@ -210,6 +216,66 @@ describe('a second bundle chosen', () => {
     await settle();
     expect(nameField().value).toBe('My blocks');
     expect(description().value).toBe('Pong does things');
+  });
+});
+
+describe('the category a bundle asks for', () => {
+  const category = () => container.querySelector<HTMLSelectElement>('form.publish-form select')!;
+  const send = async () => {
+    publish.mockResolvedValue(published('alpha'));
+    act(() => container.querySelector<HTMLButtonElement>('form.publish-form button[type="submit"]')!.click());
+    await settle();
+    return publish.mock.calls[0][0] as PublishFields;
+  };
+
+  // The subcategory went in on its own: filed under Tools, with Games' "arcade" sent beside it and nothing on screen to say so.
+  it('is left alone, subcategory and all, when the visitor chose another', async () => {
+    mount();
+    choose(category(), 'tools');
+    pick([bundleFile('Snake', { category: 'games', subcategory: 'arcade' })]);
+    await settle();
+    expect(await send()).toMatchObject({ category: 'tools', subcategory: undefined });
+  });
+
+  it('stays when the visitor chose a subcategory in it, and goes with the next bundle when not', async () => {
+    const subcategory = () => container.querySelectorAll<HTMLSelectElement>('form.publish-form select')[1];
+    mount();
+    pick([bundleFile('Snake', { category: 'games', subcategory: 'arcade' })]);
+    await settle();
+    expect([category().value, subcategory().value]).toEqual(['games', 'arcade']);
+    pick([bundleFile('Ruler', { category: 'tools' })]);
+    await settle();
+    expect(category().value).toBe('tools');
+    pick([bundleFile('Pong', { category: 'games' })]);
+    await settle();
+    expect([category().value, subcategory().value]).toEqual(['games', '']);
+    choose(subcategory(), 'arcade');
+    pick([bundleFile('Ruler', { category: 'tools' })]);
+    await settle();
+    expect(await send()).toMatchObject({ name: 'Ruler', category: 'games', subcategory: 'arcade' });
+  });
+
+  it("does not take the remixed app's category away again when a later bundle names none", async () => {
+    getApp.mockResolvedValue({ slug: 'parent', name: 'Parent', category: 'games', tags: ['retro'], urls: { page: '/app/parent' } } as unknown as AppDetail);
+    mount('/publish?remix=parent');
+    await settle();
+    pick([bundleFile('Snake', { category: 'games', tags: ['retro'] })]);
+    await settle();
+    pick([bundleFile('Tetris')]);
+    await settle();
+    expect(await send()).toMatchObject({ name: 'Tetris', category: 'games', tags: 'retro' });
+  });
+
+  it("keeps what was chosen while the remixed app's details were still on their way", async () => {
+    let arrive!: (app: AppDetail) => void;
+    getApp.mockReturnValue(new Promise<AppDetail>((resolve) => (arrive = resolve)));
+    mount('/publish?remix=parent');
+    choose(category(), 'tools');
+    arrive({ slug: 'parent', name: 'Parent', category: 'games', subcategory: 'arcade', tags: [], urls: { page: '/app/parent' } } as unknown as AppDetail);
+    await settle();
+    pick([bundleFile('Snake')]);
+    await settle();
+    expect(await send()).toMatchObject({ category: 'tools', subcategory: undefined });
   });
 });
 
