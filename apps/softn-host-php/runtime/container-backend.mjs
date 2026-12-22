@@ -1955,7 +1955,9 @@ function loadSelectedBundleVfs(bundleDir, rawKeys) {
       if (totalBytes > MAX_VFS_TOTAL_BYTES) throw new Error('Bundle exceeds max byte limit');
       vfs.set(key, bytes);
     } catch (e) {
-      if (e.code === 'ENOENT' || e.code === 'ENOTDIR') continue;
+      // A seed may be SQL or JSON written in the manifest itself, which is no file's name, and a long one is
+      // longer than a name can be: Linux allows 255 bytes between two slashes.
+      if (e.code === 'ENOENT' || e.code === 'ENOTDIR' || e.code === 'ENAMETOOLONG') continue;
       throw e;
     }
   }

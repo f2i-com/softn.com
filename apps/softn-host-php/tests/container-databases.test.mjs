@@ -259,6 +259,16 @@ test('a migration changed after it was applied is refused, and one that ends the
   }
 });
 
+test('a seed written in the manifest is no file name, however long it is', js, async t => {
+  // Past what any system takes for a path: Linux refused one of 256 bytes, and the app never started.
+  const titles = Array.from({length: 4000}, (_, i) => `note ${i}`);
+  const count = [['rows', 'SELECT count(*) FROM notes']];
+  const inSql = `CREATE TABLE notes(id INTEGER PRIMARY KEY, title TEXT);INSERT INTO notes(title) VALUES${titles.map(title => `('${title}')`).join(',')};`;
+  assert.deepEqual(await sql(makeApp(t, [{name: 'app', file: 'app.db', seedSql: inSql}]), ...count), [[[4000]]]);
+  const inJson = JSON.stringify({notes: titles.map((title, i) => ({id: i + 1, title}))});
+  assert.deepEqual(await sql(makeApp(t, [{name: 'app', file: 'app.db', seedJson: inJson}]), ...count), [[[4000]]]);
+});
+
 test('a parent rebuilt by a migration keeps its children', js, async t => {
   const seedSql = `CREATE TABLE lists(id INTEGER PRIMARY KEY, name TEXT, kind TEXT);
     CREATE TABLE items(id INTEGER PRIMARY KEY, list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE, text TEXT);
