@@ -220,6 +220,49 @@ test('confidential clients authenticate with the registered method and native lo
   }
 });
 
+test('strangers cannot fill the client table: an unapproved registration gives way, an approved client stays', skip, async (t) => {
+  const s = await fixture(t);
+  const mine = await s.register();
+  await (await s.flow(mine)).approve();
+  // Anyone may register, and each was kept for thirty days: 256 of them, and
+  // the owner's own next client was refused until the first ran out.
+  const fill = (update = {}) => {
+    const data = JSON.parse(fs.readFileSync(s.journal, 'utf8'));
+    for (let i = 0; Object.keys(data.oauth.clients).length < 256; i++) {
+      data.oauth.clients['stranger-' + i] = { name: 'x', uris: [callback], auth: 'none', expires: Math.floor(Date.now() / 1000) + 9999, digest: null };
+    }
+    for (const client of Object.values(data.oauth.clients)) Object.assign(client, update);
+    data.oauth.rates = {};
+    fs.writeFileSync(s.journal, JSON.stringify(data));
+  };
+  const clients = () => Object.keys(JSON.parse(fs.readFileSync(s.journal, 'utf8')).oauth.clients);
+  fill();
+  const next = await s.register();
+  assert.equal(clients().length, 256);
+  assert.ok(clients().includes(next.client_id));
+  assert.ok(!clients().includes('stranger-0') && clients().includes('stranger-1'), 'the oldest that nobody approved made room');
+  const code = await (await s.flow(mine)).approve();
+  assert.ok(code, "the owner's client still opens the consent page");
+
+  fill({ approved: true });
+  const refused = await s.api('POST', oauth + 'register', { body: { redirect_uris: [callback], token_endpoint_auth_method: 'none' } });
+  assert.equal(refused.status, 503, 'none is dropped once every one of them was approved');
+  assert.ok(clients().includes(mine.client_id));
+});
+
+test("the consent page's policy lets the answer reach the client's own address, IPv6 loopback included", skip, async (t) => {
+  const s = await fixture(t);
+  const policy = async (uri) => {
+    const { page } = await s.flow(await s.register('none', uri), uri);
+    return page.headers.get('content-security-policy').match(/form-action ([^;]*);/)[1];
+  };
+  assert.equal(await policy(callback), "'self' https://client.example.com");
+  assert.equal(await policy('http://127.0.0.1:2000/cb'), "'self' http://127.0.0.1:2000");
+  // CSP has no way to write an IPv6 host. Chromium drops the source as
+  // invalid and then blocks the redirect, so nothing ever reached the client.
+  assert.equal(await policy('http://[::1]:2000/cb'), "'self' http:");
+});
+
 test('legacy and modern MCP clients use the same scoped tools, request receipts and immediate owner revocation', skip, async (t) => {
   const s = await fixture(t);
   const f = await s.flow(await s.register());

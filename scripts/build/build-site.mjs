@@ -227,7 +227,7 @@ ErrorDocument 404 /index.html
   RewriteCond %{REQUEST_FILENAME} -f
   RewriteRule ^examples/Skybound-Source\.zip$ - [END]
   RewriteCond %{REQUEST_FILENAME} -f
-  RewriteRule (?:(?:^|/)config\.json|\.(?:bak|old|orig|save|sql|sqlite3?(?:-wal|-shm)?|db|tar|tar\.gz|tgz|zip))(?:\.(?:br|gz))?$ - [R=404,L,NC]
+  RewriteRule (?:(?:^|/)config\.json|\.(?:bak|old|orig|save|sql|(?:sqlite3?|db)(?:-wal|-shm|-journal)?|tar|tar\.gz|tgz|zip))(?:\.(?:br|gz))?$ - [R=404,L,NC]
 
   # Directory, publish and app pages come through the API so <meta> tags,
   # JSON-LD and pre-rendered semantic HTML reach browsers, unfurlers and crawlers
@@ -253,7 +253,9 @@ ErrorDocument 404 /index.html
   RewriteRule ^play/(?!assets(?:/|$))[^/]+(?:/.*)?$ api/index.php [L]
 
   # Canonical app roots keep relative assets and service-worker scopes correct.
-  RewriteRule ^(web|builder|studio|game)$ $1/ [R=308,L,NE]
+  # The target starts with a slash: a relative one here is a folder of the
+  # server's own disk, and a redirect tells the browser its path.
+  RewriteRule ^(web|builder|studio|game)$ /$1/ [R=308,L,NE]
 
   # /softn-files/ is a page of links to the bundles under /demos/; a bundle
   # linked at its old address there is found where it is.
@@ -434,7 +436,7 @@ server {
 
     # What a copy of data/ or a backup leaves in this folder, config.json with
     # the admin key above all. The site ships no such file.
-    location ~* (?:/config\.json|\.(?:bak|old|orig|save|sql|sqlite3?(?:-wal|-shm)?|db|tar|tar\.gz|tgz|zip))(?:\.(?:br|gz))?$ { return 404; }
+    location ~* (?:/config\.json|\.(?:bak|old|orig|save|sql|(?:sqlite3?|db)(?:-wal|-shm|-journal)?|tar|tar\.gz|tgz|zip))(?:\.(?:br|gz))?$ { return 404; }
 
     # An app's page goes through the API so its <meta> tags, JSON-LD and
     # pre-rendered HTML are its own.
@@ -506,7 +508,7 @@ server {
     # /softn-files/ is a page of links to the bundles under /demos/; a bundle
     # linked at its old address there is found where it is. Before the .softn
     # location below, which would otherwise answer 404.
-    location ~ ^/softn-files/([^/]+\.softn)$ { return 301 /demos/$1; }
+    location ~ ^/softn-files/[^/]+\.softn$ { rewrite ^/softn-files/([^/]+)$ /demos/$1 permanent; }
 
     # Force the MIME types that older distro mime.types files may omit.
     location ~* \.wasm$ {
@@ -535,10 +537,13 @@ server {
         try_files $uri =404;
     }
 
+    # A rewrite, here and above, because it escapes what it repeats from the
+    # address. A return does not: a line break in the address ended the
+    # Location header, and what followed was a header of the visitor's.
     # A guide asked for without its trailing slash goes to its canonical URL
     # (Apache does this with DirectorySlash); the docs are real files, so
     # the general rules below serve them and 404 what is not there.
-    location ~ ^/docs/[^/.]+$ { return 301 $uri/; }
+    location ~ ^/docs/[^/.]+$ { rewrite ^(.*)$ $1/ permanent; }
     # An address in the runtime whatever it says: an app from a file is at
     # ~<its name>, so "Notes v1.2" must not reach the rules for files above.
     location ^~ /web/app/ { try_files $uri @softn_web; }
@@ -670,7 +675,7 @@ says so.
 ## Apache / cPanel
 
 The included \`.htaccess\` is ready for Apache 2.4. The host must permit
-\`AllowOverride FileInfo Indexes Options\` (or \`AllowOverride All\`) and enable
+\`AllowOverride AuthConfig FileInfo Indexes Options\` (or \`AllowOverride All\`) and enable
 \`mod_rewrite\` and \`mod_mime\`;
 \`mod_headers\` and \`mod_deflate\` add the supplied security, cache and
 compression rules when available.

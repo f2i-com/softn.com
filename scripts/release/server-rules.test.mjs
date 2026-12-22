@@ -125,7 +125,7 @@ async function checkKept(port) {
 /** What every planted file says, which no answer may hold. */
 const NOT_FOR_VISITORS = 'not for visitors';
 /** What a folder uploaded to a host can hold, whichever package it is. */
-const STRAY = ['.git/config', '.git/HEAD', '.env', '.env.local', '.DS_Store', 'config.json', 'backup.zip', 'BACKUP.ZIP', 'backup.tar', 'data.tar.gz', 'site.sql', 'Site.SQL', 'site.sql.gz', 'database.sqlite', 'database.sqlite-wal', 'index.html.bak'];
+const STRAY = ['.git/config', '.git/HEAD', '.env', '.env.local', '.DS_Store', 'config.json', 'backup.zip', 'BACKUP.ZIP', 'backup.tar', 'data.tar.gz', 'site.sql', 'Site.SQL', 'site.sql.gz', 'database.sqlite', 'database.sqlite-wal', 'database.sqlite-journal', 'database.db-wal', 'index.html.bak'];
 /** The site's state, and that same state where a backup of it was left. */
 const SITE_PRIVATE = [...STRAY, 'data/config.json', 'data/categories.json', 'data/README.txt', 'data/apps/notes/app.json', 'data/apps/notes/v1.softn', 'data/apps/notes/comments.json', 'data/apps/notes/storage.sqlite', 'data-backup/config.json'];
 /** data/config.json as other requests spell it, which reach the same file if a rule reads the text. */
@@ -189,6 +189,32 @@ async function checkAddresses(port) {
     assert.equal(page.status, 200, `a reload of ${url}`);
     assert.ok(page.body.includes('The runtime.'), `a reload of ${url} is the runtime's page`);
     assert.equal((await get(port, url, { Accept: '*/*' })).status, 404, `${url} asked for as a file`);
+  }
+}
+
+/** What an answer that sends a browser elsewhere says, asked for as it is written: `get` gives the path as it is. */
+const REDIRECTS = [
+  ['/web', '/web/', 308],
+  ['/builder', '/builder/', 308],
+  ['/studio?project=1', '/studio/?project=1', 308],
+  ['/game', '/game/', 308],
+  ['/softn-files/notes.softn', '/demos/notes.softn', 301],
+];
+
+/**
+ * Each old or short address goes to the site's own address for it. Apache put
+ * the site's folder on the server into the answer for /web, and nginx put a
+ * line break of the visitor's there, and with it any header they liked.
+ */
+async function checkRedirects(port, redirects = REDIRECTS) {
+  for (const url of ['/docs/x%0d%0aX-Planted:%20yes', '/softn-files/x%0d%0aX-Planted:%20yes.softn', '/web%0d%0aX-Planted:%20yes']) {
+    const answer = await get(port, url);
+    assert.equal(answer.headers['x-planted'], undefined, `${url} wrote a header of its own`);
+  }
+  for (const [url, to, status] of redirects) {
+    const answer = await get(port, url);
+    assert.equal(answer.status, status, url);
+    assert.equal(new URL(answer.headers.location ?? '', `http://127.0.0.1:${port}`).href.replace(/^http:\/\/[^/]+/, ''), to, url);
   }
 }
 
@@ -289,7 +315,7 @@ test('coi.js is asked for as sw.js is: sw.js loads it, and a stale copy outlives
 });
 
 /** Apache on `root`, reading its .htaccess files, for as long as `check` runs. */
-async function withApache(dir, root, port, check, rewrite = true) {
+async function withApache(dir, root, port, check, rewrite = true, allow = 'All') {
   const modules = ['mpm_prefork', 'authz_core', 'mime', 'dir', 'headers', 'filter', 'deflate', 'alias'];
   if (rewrite) modules.push('rewrite');
   const conf = path.join(dir, 'httpd.conf');
@@ -305,7 +331,7 @@ async function withApache(dir, root, port, check, rewrite = true) {
     'TypesConfig /etc/mime.types',
     `DocumentRoot "${root}"`,
     '<Directory />\n  AllowOverride None\n  Require all denied\n</Directory>',
-    `<Directory "${root}">\n  AllowOverride All\n  Require all granted\n</Directory>`,
+    `<Directory "${root}">\n  AllowOverride ${allow}\n  Require all granted\n</Directory>`,
     '',
   ].join('\n'));
   await withServer(apache, ['-f', conf, '-D', 'FOREGROUND'], port, path.join(dir, 'error.log'), check);
@@ -344,6 +370,19 @@ test('Apache denies existing .env files even without mod_rewrite', { skip: apach
   }, false);
 });
 
+test('Apache takes the shipped .htaccess with no more allowed than DEPLOY.md asks for', { skip: apache ? false : 'apache2 is not installed' }, async (t) => {
+  const { dir, root } = fixture(t);
+  fs.writeFileSync(path.join(root, '.htaccess'), rawBlock('APACHE_CONFIG'));
+  const allow = buildSource.match(/AllowOverride ([A-Za-z ]+)\\`\s+\(or/)?.[1];
+  assert.ok(allow, 'what DEPLOY.md says the host must permit');
+  const port = await freePort();
+  await withApache(dir, root, port, async () => {
+    const page = await get(port, '/');
+    assert.equal(page.status, 200, `AllowOverride ${allow}: ${fs.readFileSync(path.join(dir, 'error.log'), 'utf8').split('\n').find((line) => line.includes('not allowed here')) ?? ''}`);
+    assert.equal((await get(port, '/.env')).status, 403);
+  }, true, allow);
+});
+
 test('Apache serves each twin under its original type, through the shipped .htaccess', { skip: apache ? false : 'apache2 is not installed' }, async (t) => {
   const { dir, root, files } = fixture(t);
   fs.writeFileSync(path.join(root, '.htaccess'), rawBlock('APACHE_CONFIG'));
@@ -352,6 +391,7 @@ test('Apache serves each twin under its original type, through the shipped .htac
   await withApache(dir, root, port, async () => {
     await checkTwins(port, files, { brotli: true });
     await checkKept(port);
+    await checkRedirects(port);
     // The front door is index.html's twin too, and a missing asset stays a 404.
     const front = await get(port, '/', { 'Accept-Encoding': 'gzip' });
     assert.equal(front.headers['content-encoding'], 'gzip');
@@ -388,6 +428,7 @@ test('nginx starts on the shipped config without ngx_brotli, and serves each .gz
   await withNginx(dir, port, server, async () => {
     await checkTwins(port, files, { brotli: false });
     await checkKept(port);
+    await checkRedirects(port, [...REDIRECTS, ['/docs/hosting', '/docs/hosting/', 301], ['/docs/hosting?a=1', '/docs/hosting/?a=1', 301]]);
     await checkPrivate(port);
     await checkAddresses(port);
     // The API's addresses are routes. PHP-FPM is not here: a 502 is one that reached the location for it.

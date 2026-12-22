@@ -264,6 +264,37 @@ test('restore into a deployed data folder: what the site ships there is not in t
   assert.deepEqual(await inventory(t.base, slugs), before);
 });
 
+test("the server's own .env is not the catalogue's: a restore neither refuses for it nor takes it away", skip, async () => {
+  // data/.env is where the agent password is documented to live, and an
+  // export leaves it out. A forced restore deleted it: the owner console
+  // went off, and nothing said the credential was gone.
+  const { s, slugs } = await seed();
+  fs.writeFileSync(path.join(s.dataDir, '.env'), 'SOFTN_AGENT_PASSWORD="the source server\'s own"\n');
+  const work = scratch();
+  const archive = path.join(work, 'backup.zip');
+  assert.equal(backup(['export', archive, '--data', s.dataDir]).status, 0);
+  assert.ok(!Object.keys(unzipSync(fs.readFileSync(archive))).includes('.env'), 'an export carries no credential');
+
+  const own = 'SOFTN_AGENT_PASSWORD="this server\'s own"\n';
+  const fresh = path.join(work, 'fresh');
+  fs.mkdirSync(fresh);
+  fs.writeFileSync(path.join(fresh, '.env'), own);
+  const plain = backup(['restore', archive, '--into', fresh]);
+  assert.equal(plain.status, 0, plain.stderr + plain.stdout);
+  assert.equal(fs.readFileSync(path.join(fresh, '.env'), 'utf8'), own);
+
+  const live = path.join(work, 'live');
+  fs.mkdirSync(path.join(live, 'agent-access'), { recursive: true });
+  fs.writeFileSync(path.join(live, 'agent-access/grants.json'), '{}');
+  fs.writeFileSync(path.join(live, 'config.json'), '{"adminKey":"the-old-key"}');
+  fs.writeFileSync(path.join(live, '.env'), own);
+  const forced = backup(['restore', archive, '--into', live, '--force']);
+  assert.equal(forced.status, 0, forced.stderr + forced.stdout);
+  assert.equal(fs.readFileSync(path.join(live, '.env'), 'utf8'), own);
+  assert.ok(!fs.existsSync(path.join(live, 'agent-access')), 'grants given on the replaced catalogue are gone with it');
+  assert.deepEqual(fs.readdirSync(path.join(live, 'apps')).sort(), [...slugs].sort());
+});
+
 test('the shipped files do not make an occupied destination look empty', skip, async () => {
   const { s } = await seed();
   const work = scratch();

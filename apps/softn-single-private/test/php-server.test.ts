@@ -887,6 +887,80 @@ describe.skipIf(!available)('softn-serve over php -S', () => {
       }
     });
 
+    // The container takes each of these for the folder `public`. This host
+    // dropped the ones it did not recognise, and the list of what may leave
+    // the server went with them: the backend's own modules were in the pack.
+    it.each([
+      ['public', { frontendRoot: 'public' }],
+      ['./public', { frontendRoot: './public' }],
+      ['public/.', { frontendRoot: 'public/.' }],
+      ['/public//', { frontendRoot: '/public//' }],
+      ['x/../public', { frontendRoot: 'x/../public' }],
+      ['.\\public', { frontendRoot: '.\\public' }],
+      ['frontend.root', { frontend: { root: './public' } }],
+    ])('sends only the front end\'s folder when it is written as %s', async (_, declared) => {
+      const archive = zipSync({
+        'manifest.json': strToU8(JSON.stringify({
+          engine: 2, name: 'Notes', main: 'public/index.html', ...declared,
+          backend: { runtime: 'javascript', entry: 'server.js', mode: 'api', routes: ['/api/'] },
+        })),
+        'public/index.html': strToU8(page),
+        'server.js': strToU8('import { check } from "./lib/auth.js";'),
+        'lib/auth.js': strToU8('export const check = "private-rule";'),
+        'config/settings.json': strToU8('{"note":"private-setting"}'),
+        'data/ledger.bin': strToU8('private-bytes'),
+      });
+      install("'backendUrl' => '/',", archive);
+      const pack = await (await request('?source')).json();
+      expect(pack.text).toEqual({ 'public/index.html': page });
+      expect(pack.entries).toEqual({});
+      expect(pack.manifest.frontendRoot).toBe('public');
+      expect((await request('?entry=data/ledger.bin')).status).toBe(404);
+    });
+
+    it('keeps the files of declared migrations on the server, whatever they are called', async () => {
+      install("'backendUrl' => '/',", zipSync({
+        'manifest.json': strToU8(JSON.stringify({
+          engine: 2, name: 'Notes', main: 'index.html',
+          databases: [{ name: 'app', file: 'app.db', seedSql: 'db/001.txt', migrations: [{ version: 2, file: '/db/./002.txt' }, null, { version: 3, sql: 'SELECT 1' }] }],
+        })),
+        'index.html': strToU8(page),
+        'db/001.txt': strToU8('CREATE TABLE a (x)'),
+        'db/002.txt': strToU8('CREATE TABLE b (x)'),
+      }));
+      const pack = await (await request('?source')).json();
+      expect([...Object.keys(pack.text), ...Object.keys(pack.entries)]).toEqual(['index.html']);
+      expect((await request('?entry=db/002.txt')).status).toBe(404);
+    });
+
+    it('refuses an archive whose front end folder is not one it could have', async () => {
+      install("'backendUrl' => '/',", zipSync({
+        'manifest.json': strToU8(JSON.stringify({ engine: 2, name: 'Notes', main: 'index.html', frontendRoot: 'C:/public' })),
+        'index.html': strToU8(page),
+        'lib/auth.js': strToU8('export const check = "private-rule";'),
+      }));
+      const response = await request('?source');
+      expect(response.status).toBe(503);
+      expect(await response.text()).not.toContain('private-rule');
+    });
+
+    it('never delivers the files tools keep passwords in, nor a backend\'s logs and seeds', async () => {
+      const secrets = ['.npmrc', '.yarnrc', '.pypirc', '.netrc', 'config/.npmrc'];
+      const served = ['app.log', 'database.seed.json'];
+      const archive = zipSync({
+        'manifest.json': strToU8('{"engine":2,"name":"Static","main":"index.html"}'),
+        'index.html': strToU8(page),
+        ...Object.fromEntries([...secrets, ...served].map((name) => [name, strToU8('private-' + name)])),
+      });
+      for (const [setting, hidden] of [['', secrets], ["'backendUrl' => '/',", [...secrets, ...served]]] as const) {
+        install(setting, archive);
+        const pack = await (await request('?source')).json();
+        const names = [...Object.keys(pack.text), ...Object.keys(pack.entries)];
+        expect(names.filter((name) => hidden.includes(name)), setting || 'static').toEqual([]);
+        for (const name of hidden) expect((await request('?entry=' + name)).status, name).toBe(404);
+      }
+    });
+
     it.each(["'true'", '1', 'null'])('rejects non-boolean allowBrowserBackend value %s', async value => {
       // A static bundle would otherwise load, so a 503 must be a configuration error.
       install(`'allowBrowserBackend' => ${value},`, zipSync({ 'index.html': strToU8(page) }));

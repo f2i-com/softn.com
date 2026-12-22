@@ -400,7 +400,7 @@ final class Pages
         if ($hosting['withholdBackend']) {
             $appDir = $resolvedAppDir ?? Catalog::path($slug);
             $srcPath = $appDir . '/' . (string) $ver['file'];
-            $cachePath = $appDir . '/backend-cache/client-v' . (int) $ver['version'] . '-' . substr($bundleSha, 0, 12) . '.softn';
+            $cachePath = Bundle::clientBundleFile($appDir, (int) $ver['version'], $bundleSha);
             Bundle::clientBundlePath($srcPath, $cachePath);
             $clientSha = Bundle::clientBundleSha256($srcPath, $cachePath, $bundleSha);
             $bundleUrl = "/api/apps/$slug/bundle.softn?v=" . (int) $ver['version'] . '&client=1&sha256=' . $clientSha;
@@ -1040,7 +1040,7 @@ final class Pages
         $withhold = (bool) $hosting['withholdBackend'];
         $pageCache = self::pageCache();
         if ($withhold) {
-            $cachePath = $dir . '/backend-cache/client-v' . (int) ($ver['version'] ?? 0) . '-' . substr($bundleSha, 0, 12) . '.softn';
+            $cachePath = Bundle::clientBundleFile($dir, (int) ($ver['version'] ?? 0), $bundleSha);
             try {
                 $bundlePath = Bundle::clientBundlePath($srcPath, $cachePath);
                 $sha = Bundle::clientBundleSha256($srcPath, $cachePath, $bundleSha);
@@ -1077,7 +1077,7 @@ final class Pages
         $pageCache = self::pageCache();
         $snapshotPath = $appDir . '/ssr.html';
         if ($withhold) {
-            $cachePath = $appDir . '/backend-cache/client-v' . (int) ($ver['version'] ?? 0) . '-' . substr($bundleSha, 0, 12) . '.softn';
+            $cachePath = Bundle::clientBundleFile($appDir, (int) ($ver['version'] ?? 0), $bundleSha);
             try {
                 if ($resolvedClientSha !== null && is_file($cachePath)) {
                     $bundlePath = $cachePath;

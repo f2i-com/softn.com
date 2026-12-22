@@ -373,6 +373,46 @@ test('the bundle a hosted backend was extracted into is kept while its version i
   assert.deepEqual(extracted(), ['v2', 'v3']);
 });
 
+test('a withheld backend stays on the server however the front end folder is written, and a copy made by an older rule is not served', skip, async () => {
+  // The container takes each of these for the folder `public`. The directory
+  // never read `frontend.root`, so the client bundle of an app that uses it
+  // held the backend's own modules.
+  const s = await startServer({ prefix: 'softn-client-root-' });
+  try {
+    const admin = { 'X-Admin-Key': s.adminKey };
+    const bundle = (declared) => zipSync({
+      'manifest.json': strToU8(JSON.stringify({
+        engine: 2, name: 'Notes', version: '1.0.0', main: 'public/index.html', ...declared,
+        backend: { runtime: 'javascript', entry: 'server.js', mode: 'api', routes: ['/api/'] },
+      })),
+      'public/index.html': strToU8('<!doctype html><title>Notes</title><p>Hello</p>'),
+      'public/.netrc': strToU8('machine private'),
+      'public/002.txt': strToU8('CREATE TABLE b (x)'),
+      'server.js': strToU8('import { check } from "./lib/auth.js";'),
+      'lib/auth.js': strToU8('export const check = "private-rule";'),
+    });
+    const databases = [{ name: 'app', file: 'app.db', migrations: [{ version: 2, file: 'public/002.txt' }] }];
+    const ways = [{ frontendRoot: 'public', databases }, { frontendRoot: './public', databases }, { frontendRoot: 'public/.', databases }, { frontend: { root: 'public' }, databases }];
+    for (const [i, declared] of ways.entries()) {
+      const bytes = bundle(declared);
+      const slug = 'notes-' + i;
+      const dir = path.join(s.dataDir, 'apps', slug);
+      fs.mkdirSync(path.join(dir, 'backend-cache'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'v1.softn'), bytes);
+      const sha = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+      fs.writeFileSync(path.join(dir, 'backend-cache', `client-v1-${sha}.softn`), bytes);
+      const set = await s.api('PATCH', `/api/apps/${slug}`, { headers: admin, body: { hosting: 'server', withholdBackend: true } });
+      assert.equal(set.status, 200, set.text);
+      const res = await fetch(`${s.base}/api/apps/${slug}/bundle.softn`);
+      assert.equal(res.status, 200);
+      const names = Object.keys(unzipSync(new Uint8Array(await res.arrayBuffer()))).sort();
+      assert.deepEqual(names, ['manifest.json', 'public/index.html'], JSON.stringify(declared));
+    }
+  } finally {
+    await s.stop();
+  }
+});
+
 test('a client bundle no version of a withheld app names any more is pruned once it is not in use, and one a version names is kept', skip, async () => {
   // backend-cache/client-v<N>-<sha>.softn and its .sha256 were never removed:
   // the client bundle of a version dropped at maxVersionsPerApp, of bytes
@@ -392,7 +432,7 @@ test('a client bundle no version of a withheld app names any more is pruned once
     assert.ok(fs.existsSync(path.join(appDir, 'v1.softn')));
     const cacheRoot = path.join(appDir, 'backend-cache');
     const clients = () => (fs.existsSync(cacheRoot) ? fs.readdirSync(cacheRoot) : []).filter((n) => n.startsWith('client-')).sort();
-    const of = (n, bytes) => [`client-v${n}-${sha12(bytes)}.softn`, `client-v${n}-${sha12(bytes)}.softn.sha256`];
+    const of = (n, bytes) => [`client-r2-v${n}-${sha12(bytes)}.softn`, `client-r2-v${n}-${sha12(bytes)}.softn.sha256`];
     const sorted = (...pairs) => pairs.flat().sort();
     const unused = (...names) => {
       const then = new Date(Date.now() - 600_000);

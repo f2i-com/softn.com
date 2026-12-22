@@ -27,11 +27,12 @@
  * Restore verifies first and writes nothing when verification fails. It
  * extracts into a staging folder beside the destination, hashes what
  * landed, and only then takes the destination's catalogue lock and moves
- * the files in. The destination must be absent or empty (lock files and
- * README.txt do not count); `--force` replaces what is there instead. The
- * restored folder is then booted once, which rebuilds the bundle cache,
- * and the inventory the catalogue lists is compared with the one the
- * archive promised: every slug, every version's file and digest.
+ * the files in. The destination must be absent or empty (lock files,
+ * README.txt and the server's own `.env` do not count, and stay); `--force`
+ * replaces what is there instead. The restored folder is then booted
+ * once, which rebuilds the bundle cache, and the inventory the catalogue
+ * lists is compared with the one the archive promised: every slug, every
+ * version's file and digest.
  *
  * The archive holds config.json — the admin key and the visitor-hash salt
  * — and every edit-key hash: keep it as private as data/ itself.
@@ -50,10 +51,13 @@ final class Backup
     /**
      * Names at the top of data/ that a restore may find in an "empty"
      * destination: what a fresh deployment ships there (the deny rule and the
-     * note beside it) and the lock files a first request leaves. A restore
-     * replaces the ones the archive also holds and keeps the rest.
+     * note beside it), the lock files a first request leaves, and the
+     * operator's `.env`: a credential of this server's (AgentConfig), which an
+     * export leaves out, so a restore that removed it left nowhere to get it
+     * back from. A restore replaces the ones the archive also holds and keeps
+     * the rest.
      */
-    private const HARMLESS = ['catalog.lock', 'config.lock', 'storage.lock', 'ratelimits.lock', 'seed.lock', 'README.txt', '.htaccess'];
+    private const HARMLESS = ['catalog.lock', 'config.lock', 'storage.lock', 'ratelimits.lock', 'seed.lock', 'README.txt', '.htaccess', '.env'];
 
     // ── Command line ───────────────────────────────────────────────────────
 

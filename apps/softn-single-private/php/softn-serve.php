@@ -212,11 +212,33 @@ function softn_is_container_manifest(array $manifest): bool
     return in_array($manifest['format'] ?? null, ['web', 'container'], true);
 }
 
+/**
+ * A path manifest.json names, as the runtimes read it (the container's
+ * normalizeManifestPath, the backends' normalizeVfsKey): slashes for
+ * backslashes, no empty or `.` segment, and `..` taking the one before it.
+ */
+function softn_manifest_path(string $path): string
+{
+    $parts = [];
+    foreach (explode('/', str_replace('\\', '/', $path)) as $part) {
+        if ($part === '' || $part === '.') continue;
+        if ($part === '..') array_pop($parts);
+        else $parts[] = $part;
+    }
+    return implode('/', $parts);
+}
+
 function softn_norm_rel_path(string $path): string
 {
-    $norm = str_replace('\\', '/', $path);
-    $norm = (string)preg_replace('#^(?:\./)+#', '', ltrim($norm, '/'));
-    return strtolower(trim($norm, '/'));
+    return strtolower(softn_manifest_path($path));
+}
+
+/** The folder a container's pages are in: `frontendRoot`, or `frontend.root` where that is not given. */
+function softn_frontend_root(array $manifest): string
+{
+    $root = $manifest['frontendRoot'] ?? null;
+    if (!is_string($root)) $root = is_array($manifest['frontend'] ?? null) ? ($manifest['frontend']['root'] ?? null) : null;
+    return is_string($root) ? softn_manifest_path($root) : '';
 }
 
 /** Only an operator setting can authorize sending a container's backend to the browser. */
@@ -233,7 +255,9 @@ function softn_withheld_for_bundle(string $name, array $config, array $manifest,
     if (
         str_starts_with($lower, 'private/') ||
         str_starts_with($lower, '__softn_generated__/private/') ||
-        preg_match('#(?:^|/)\.git(?:/|$)#', $lower) === 1
+        preg_match('#(?:^|/)\.git(?:/|$)#', $lower) === 1 ||
+        // What package tools keep a registry's password in. No app reads one.
+        preg_match('#(?:^|/)\.(?:npmrc|yarnrc|pypirc|netrc)$#', $lower) === 1
     ) {
         return true;
     }
@@ -313,12 +337,17 @@ function softn_withheld_for_bundle(string $name, array $config, array $manifest,
                         return true;
                     }
                 }
+                foreach (is_array($dbCfg['migrations'] ?? null) ? $dbCfg['migrations'] : [] as $migration) {
+                    if (!is_array($migration) || !is_string($migration['file'] ?? null)) continue;
+                    if ($lower === softn_norm_rel_path($migration['file'])) return true;
+                }
             }
         }
         $base = basename($lower);
         if (
             $base === 'seed.json' ||
-            preg_match('/\.(?:tpl|py|logic|sql|db|sqlite|sqlite3|ini|bak|sh|pem|key|secret|toml|yaml|yml)$/', $base) === 1 ||
+            $base === 'database.seed.json' ||
+            preg_match('/\.(?:tpl|py|logic|sql|db|sqlite|sqlite3|ini|bak|log|sh|pem|key|secret|toml|yaml|yml)$/', $base) === 1 ||
             preg_match('/\.(?:db|sqlite|sqlite3)-(?:wal|shm|journal)$/', $base) === 1
         ) {
             return true;
@@ -1022,9 +1051,12 @@ function softn_read_manifest(ZipArchive $zip): array
     $engine = is_array($manifest) ? ($manifest['engine'] ?? null) : null;
     $engineIsContainer = (is_int($engine) || is_float($engine)) && (float)$engine === 2.0;
     $isV2 = is_array($manifest) && softn_is_container_manifest($manifest);
-    $frontendRoot = ($isV2 && is_string($manifest['frontendRoot'] ?? null))
-        ? trim(str_replace('\\', '/', $manifest['frontendRoot']), '/')
-        : '';
+    $frontendRoot = $isV2 && is_array($manifest) ? softn_frontend_root($manifest) : '';
+    // What may leave the server is decided by this folder (softn_withheld_for_bundle),
+    // so one that cannot be used stops the app rather than being passed over.
+    if ($frontendRoot !== '' && !softn_entry_ok($frontendRoot)) {
+        softn_fail(503, 'Invalid application manifest: frontendRoot is not a folder of the archive.');
+    }
     $main = is_string($manifest['main'] ?? null) ? $manifest['main'] : '';
     if ($main === '' && $isV2) {
         if (is_array($manifest['applicationRuntime'] ?? null) && is_string($manifest['applicationRuntime']['entry'] ?? null)) {
@@ -1063,9 +1095,7 @@ function softn_read_manifest(ZipArchive $zip): array
         if (is_array($manifest['importMap'] ?? null)) {
             $out['importMap'] = $manifest['importMap'];
         }
-        if ($frontendRoot !== '' && softn_entry_ok($frontendRoot)) {
-            $out['frontendRoot'] = $frontendRoot;
-        }
+        if ($frontendRoot !== '') $out['frontendRoot'] = $frontendRoot;
         if (($manifest['ssrEntry'] ?? null) === true) {
             $out['ssrEntry'] = $main;
         } elseif (is_string($manifest['ssrEntry'] ?? null) && softn_entry_ok($manifest['ssrEntry'])) {

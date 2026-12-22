@@ -14,6 +14,8 @@ final class AgentMcp
     private const SERVER_META = '/.well-known/oauth-authorization-server';
     private const SCOPE = 'softn:agent';
     private const CLIENT_AUTH = ['none', 'client_secret_basic', 'client_secret_post'];
+    /** Registered clients kept at once; each lasts thirty days. */
+    private const MAX_CLIENTS = 256;
     private const MODERN = '2026-07-28';
     private const LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26'];
     private const INFO = ['name' => 'softn-agent', 'version' => '1.0.0'];
@@ -192,7 +194,13 @@ final class AgentMcp
             return self::error('invalid_client_metadata');
 
         return self::transaction($req, 'register', 12, static function (array &$db) use ($redirects, $auth, $name): Response {
-            if (count($db['clients']) >= 256) return self::error('temporarily_unavailable', 503);
+            // Anyone may register, so what they fill gives way: the oldest that
+            // the owner never approved. Refused at the limit instead, strangers'
+            // registrations shut the owner's next client out for thirty days.
+            if (count($db['clients']) >= self::MAX_CLIENTS) {
+                foreach ($db['clients'] as $old => $client) if (empty($client['approved'])) { unset($db['clients'][$old]); break; }
+                if (count($db['clients']) >= self::MAX_CLIENTS) return self::error('temporarily_unavailable', 503);
+            }
             $id = self::random();
             $secret = $auth === 'none' ? null : self::random();
             $expires = time() + 30 * 86400;
@@ -244,7 +252,11 @@ final class AgentMcp
         $name = $escape($name);
         $callback = $escape($uri);
         $parts = parse_url($uri);
-        $target = $parts['scheme'] . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '');
+        // A policy cannot name an IPv6 host: a browser drops the source as invalid
+        // and blocks the redirect that carries the code. callback() lets one
+        // address in brackets through, the loopback, so its scheme stands for it.
+        $target = $parts['host'] === '[::1]' ? $parts['scheme'] . ':'
+            : $parts['scheme'] . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '');
         $nonce = base64_encode(random_bytes(18));
         $options = '';
         foreach (self::GRANTS as $scope => $label) {
@@ -340,6 +352,7 @@ HTML;
                 $form['expires'] = time() + 60;
                 unset($form['state']);
                 $db['codes'][hash('sha256', $fields['code'])] = $form;
+                $db['clients'][$form['client']]['approved'] = true;
             }
             $redirect = $form['uri'] . (str_contains($form['uri'], '?') ? '&' : '?') . http_build_query($fields, '', '&', PHP_QUERY_RFC3986);
             // A 303 is essential. Never forward the password-bearing POST to the callback.

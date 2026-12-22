@@ -498,9 +498,15 @@ final class Bundle
     private static function normRelPath(mixed $value): string
     {
         if (!is_string($value)) return '';
-        $s = str_replace('\\', '/', trim($value));
-        $s = preg_replace('#^(?:\./)+#', '', ltrim($s, '/')) ?? ltrim($s, '/');
-        return strtolower(trim($s, '/'));
+        // As the runtimes read a path the manifest names (the container's
+        // normalizeManifestPath): no empty or `.` segment, `..` taking the one before it.
+        $parts = [];
+        foreach (explode('/', str_replace('\\', '/', trim($value))) as $part) {
+            if ($part === '' || $part === '.') continue;
+            if ($part === '..') array_pop($parts);
+            else $parts[] = $part;
+        }
+        return strtolower(implode('/', $parts));
     }
 
     private static function isBackendPrivatePath(string $name, string $backendRoot = '', array $exactPrivate = []): bool
@@ -512,7 +518,21 @@ final class Bundle
         if ($rootLower !== '' && ($lower === $rootLower || str_starts_with($lower, $rootLower . '/'))) return true;
         if (preg_match('#^(?:__softn_generated__/)?(?:server|backend|private|db|database|migrations)/#', $lower) === 1) return true;
         if (preg_match('#(?:^|/)\.git(?:/|$)#', $lower) === 1) return true;
-        return preg_match('#(?:^|/)(?:\.htaccess|\.htpasswd|\.env(?:\.[^/]*)?|cargo\.toml|cargo\.lock|composer\.json|composer\.lock|seed\.json)$|\.(?:php|phtml|php5|php7|php8|pht|phps|phar|inc|tpl|rs|py|logic|db|sqlite|sqlite3|sql|ini|bak|log|sh|pem|key|secret|toml|yaml|yml)$|\.(?:db|sqlite|sqlite3)-(?:wal|shm|journal)$#i', $lower) === 1;
+        return preg_match('#(?:^|/)(?:\.htaccess|\.htpasswd|\.env(?:\.[^/]*)?|\.npmrc|\.yarnrc|\.pypirc|\.netrc|cargo\.toml|cargo\.lock|composer\.json|composer\.lock|(?:database\.)?seed\.json)$|\.(?:php|phtml|php5|php7|php8|pht|phps|phar|inc|tpl|rs|py|logic|db|sqlite|sqlite3|sql|ini|bak|log|sh|pem|key|secret|toml|yaml|yml)$|\.(?:db|sqlite|sqlite3)-(?:wal|shm|journal)$#i', $lower) === 1;
+    }
+
+    /**
+     * What decides which files a client bundle holds, by number. It is in the
+     * bundle's name, so one made under an earlier rule is not served again
+     * (pruneClientBundles takes it away): raise it with any change to what
+     * clientBundlePath leaves out.
+     */
+    private const CLIENT_BUNDLE_RULES = 2;
+
+    /** Where an app's `backend-cache/` keeps the client bundle of a version, given the version's own digest. */
+    public static function clientBundleFile(string $appDir, int $version, string $sha256): string
+    {
+        return $appDir . '/backend-cache/client-r' . self::CLIENT_BUNDLE_RULES . "-v$version-" . substr($sha256, 0, 12) . '.softn';
     }
 
     /**
@@ -544,7 +564,10 @@ final class Bundle
         $backendRoot = '';
         $exactPrivate = [];
         $normRel = static fn(mixed $v): string => self::normRelPath($v);
-        $frontendRoot = $normRel($manifest['frontendRoot'] ?? null);
+        // `frontend.root` is the other way the container lets a manifest say it.
+        $frontendRoot = is_string($manifest['frontendRoot'] ?? null)
+            ? $normRel($manifest['frontendRoot'])
+            : (is_array($manifest['frontend'] ?? null) ? $normRel($manifest['frontend']['root'] ?? null) : '');
         $allowedRootFiles = ['permission.json' => true];
         foreach (['icon', 'thumbnail'] as $metaKey) {
             $metaVal = $normRel($manifest[$metaKey] ?? null);
@@ -591,6 +614,10 @@ final class Bundle
                 if ($seedSql !== '') $exactPrivate[$seedSql] = true;
                 $seedJson = $normRel($dbCfg['seedJson'] ?? null);
                 if ($seedJson !== '') $exactPrivate[$seedJson] = true;
+                foreach (is_array($dbCfg['migrations'] ?? null) ? $dbCfg['migrations'] : [] as $migration) {
+                    $file = is_array($migration) ? $normRel($migration['file'] ?? null) : '';
+                    if ($file !== '') $exactPrivate[$file] = true;
+                }
             }
         }
         $dir = dirname($cachePath);
@@ -790,8 +817,8 @@ final class Bundle
      * Remove from an app's `backend-cache/` (`$dir`) the client bundles its
      * versions no longer name, each with its digest, once no request has
      * used one for the grace period; and a digest whose bundle is gone.
-     * `$live` holds the file names the app's listed versions have now,
-     * `client-v<N>-<first 12 of the bundle's SHA-256>.softn`, while it
+     * `$live` holds the file names the app's listed versions have now
+     * (clientBundleFile), while it
      * withholds its backend, and is empty when it does not.
      *
      * A client bundle is superseded when no version names it: the version
@@ -810,7 +837,7 @@ final class Bundle
         if (!is_dir($dir) || is_link($dir)) return;
         $cutoff = time() - self::CLIENT_BUNDLE_GRACE_SECONDS;
         foreach (@scandir($dir) ?: [] as $entry) {
-            if (preg_match('/^(client-v[0-9]+-[0-9a-f]{12}\.softn)(\.sha256)?$/D', $entry, $m) !== 1 || isset($live[$m[1]])) continue;
+            if (preg_match('/^(client-(?:r[0-9]+-)?v[0-9]+-[0-9a-f]{12}\.softn)(\.sha256)?$/D', $entry, $m) !== 1 || isset($live[$m[1]])) continue;
             $path = "$dir/$entry";
             if (is_link($path) || !is_file($path)) continue;
             $digest = ($m[2] ?? '') !== '';

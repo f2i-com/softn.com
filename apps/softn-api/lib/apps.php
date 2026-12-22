@@ -500,7 +500,7 @@ final class Apps
             $verUrl = "/api/apps/$slug/bundle.softn?v=$verNum&sha256=$verSha";
             if ($withhold) {
                 $srcPath = $appDir . '/' . (string) $r['file'];
-                $cachePath = $appDir . '/backend-cache/client-v' . $verNum . '-' . substr($verSha, 0, 12) . '.softn';
+                $cachePath = Bundle::clientBundleFile($appDir, $verNum, $verSha);
                 $liveClients[basename($cachePath)] = true;
                 try {
                     if (is_file($srcPath)) {

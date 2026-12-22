@@ -252,7 +252,7 @@ test('the Apache rules serve the site only for its own pages and 404 the rest, w
     'RewriteRule ^play/?$ /apps [R=302,L]',
     'RewriteRule ^play/index\\.html$ /apps [R=301,L]',
     'RewriteRule ^play/(?!assets(?:/|$))[^/]+(?:/.*)?$ api/index.php [L]',
-    'RewriteRule ^(web|builder|studio|game)$ $1/ [R=308,L,NE]',
+    'RewriteRule ^(web|builder|studio|game)$ /$1/ [R=308,L,NE]',
     'RewriteRule ^(?:assets|demos|softn-files|shared)(?:/|$) - [R=404,L]',
     'RewriteRule ^(?:web|builder|studio|game|play)/(?:assets|demos)(?:/|$) - [R=404,L]',
     'RewriteRule ^web(?:/.*)?$ web/index.html [END]',

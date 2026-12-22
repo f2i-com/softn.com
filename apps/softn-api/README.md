@@ -620,7 +620,8 @@ into a staging folder beside the destination, hashes what landed, takes the
 destination's catalogue lock and moves the files in. The destination must
 be absent or empty (the lock files, and the `.htaccess` and `README.txt` the
 site build ships in `data/`, do not count, and the archive's copies replace
-them); `--force` replaces what is there. Nothing the destination held is
+them; nor does the server's own `data/.env`, which no archive holds and a
+restore leaves as it is); `--force` replaces what is there. Nothing the destination held is
 deleted until every restored file is in place: each is moved aside first and
 put back if a step fails, and the staged files are kept so the restore can be
 finished by hand. The restored folder is booted

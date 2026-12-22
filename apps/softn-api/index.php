@@ -641,7 +641,7 @@ function handle(string $handler, array $args, Request $req): Response
             try {
                 if (!is_file($path)) throw new ApiError(404, 'The bundle file is missing.');
                 if ($hosting['withholdBackend'] || ($hosting['serverHosted'] && ($req->query['client'] ?? '') === '1')) {
-                    $cachePath = "$appDir/backend-cache/client-v" . (int) $ver['version'] . '-' . substr($serveSha, 0, 12) . '.softn';
+                    $cachePath = Bundle::clientBundleFile($appDir, (int) $ver['version'], $serveSha);
                     $serveSha = Bundle::clientBundleSha256($path, $cachePath, $serveSha);
                     $path = $cachePath;
                 }
@@ -723,7 +723,7 @@ function handle(string $handler, array $args, Request $req): Response
             Catalog::release();
             try {
                 if ($hosting['withholdBackend']) {
-                    $cachePath = "$appDir/backend-cache/client-v" . (int) $ver['version'] . '-' . substr((string) $ver['sha256'], 0, 12) . '.softn';
+                    $cachePath = Bundle::clientBundleFile($appDir, (int) $ver['version'], (string) $ver['sha256']);
                     $path = Bundle::clientBundlePath($path, $cachePath);
                 }
                 $listing = Bundle::listSource($path);
@@ -754,7 +754,7 @@ function handle(string $handler, array $args, Request $req): Response
             Catalog::release();
             try {
                 if ($hosting['withholdBackend']) {
-                    $cachePath = "$appDir/backend-cache/client-v" . (int) $ver['version'] . '-' . substr((string) $ver['sha256'], 0, 12) . '.softn';
+                    $cachePath = Bundle::clientBundleFile($appDir, (int) $ver['version'], (string) $ver['sha256']);
                     $path = Bundle::clientBundlePath($path, $cachePath);
                 }
                 $entry = Bundle::readSourceFile($path, $entryPath);
