@@ -295,7 +295,8 @@ export async function preloadContainerFeatures(
   needs: Pick<ContainerRuntimeNeeds, 'three' | 'models' | 'extensions' | 'sqlite' | 'device'>,
   options: { runtimeUrl?: string; hostThree?: () => Promise<unknown>; hostGltfLoader?: () => Promise<unknown> } = {}
 ): Promise<string[]> {
-  const wanted: Array<[string, () => Promise<unknown>]> = [];
+  // An app's sounds are played by a part of its own (softn-app.ts), whatever the app is.
+  const wanted: Array<[string, () => Promise<unknown>]> = [['sound', () => import('./audio-host')]];
   const base = (options.runtimeUrl ?? '/runtime/').replace(/\/?$/, '/');
   if (needs.three) {
     wanted.push(['3D scenes', () => import('./vendor/webgl-scene-host')]);

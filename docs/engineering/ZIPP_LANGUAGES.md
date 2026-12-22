@@ -250,7 +250,7 @@ to at install.
 the full engine (7.06 MB) on demand, and leave the torch package to apps
 that declare it: the first preview or run fetches it, and it is kept for use
 offline. When an app needs the full engine, the page compiles its hashed asset
-(`zippEngineForWorker` in `zipp-wasm-loader.ts`)
+(`zippEngineForWorker` in `zipp-engine-source.ts`)
 and posts the module to every worker it starts, the script, sandbox and
 local-model workers, which therefore fetch and compile none, and
 `assets/core-runtime/` holds no engine. A host that configures the engine's

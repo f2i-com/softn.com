@@ -39,7 +39,7 @@ import { getXDB } from './xdb-registry';
 import { externalCandidates } from './external-values';
 import { inlineLogicImports } from './logic-imports';
 import { moduleSyntaxAsScript } from './module-syntax';
-import { zippEngineForWorker } from './zipp-wasm-loader';
+import { zippEngineForWorker } from './zipp-engine-source';
 import { zippGlueForWorker } from './zipp-glue';
 import { LOCAL_STORAGE_BUDGET, StorageBudget } from './storage-budget';
 import { clipboardWriteRefusal } from './clipboard-gate';

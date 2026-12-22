@@ -19,7 +19,7 @@
  */
 import type { AIPermissionConfig } from '../ai-manager';
 import { describeNetDestination, type NetPermission } from '../egress-policy';
-import { zippEngineForWorker } from '../zipp-wasm-loader';
+import { zippEngineForWorker } from '../zipp-engine-source';
 import { zippGlueForWorker } from '../zipp-glue';
 import { startModuleWorker } from '../module-worker';
 import type { ChatMessage } from './chat-template';

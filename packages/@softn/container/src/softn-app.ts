@@ -16,7 +16,7 @@ import { MAX_ZIP_INPUT_BYTES, openBundleArchive, sha256Hex, validateBundleBytes 
 import { base64ToBytes, bytesToBase64, ContainerArchive, VIRTUAL_ORIGIN } from './archive';
 import { openStudioLevel, type StudioPage } from './studio-levels';
 import { bytesWithin } from './capped-body';
-import { HostAudioController, type AudioPlayOptions, type AudioStreamBlock, type AudioStreamOpenOptions, type AudioStreamUpdateOptions } from './audio-host';
+import type { HostAudioController, AudioPlayOptions, AudioStreamBlock, AudioStreamOpenOptions, AudioStreamUpdateOptions } from './audio-host';
 import { buildBackendRoutingConfig, matchBackendTarget, RemoteBackendTransport } from './backend-transport';
 import { ARTIFACT_SCHEME, ContainerArtifactRegistry, summarizeBundleArtifact } from './bundle-service';
 import { renderConsentBar, renderSaveBar, renderStoppedBar } from './consent-bar';
@@ -2335,20 +2335,35 @@ export async function mountSoftNContainer(
   };
 
   let currentPageEntryPath = archive.manifest.main;
-  const audioHost = new HostAudioController({
-    resolveVfsBlobUrl: (relPath: string) =>
-      archive.getBlobUrl(relPath, currentPageEntryPath) ?? archive.getBlobUrl(relPath),
-    resolveRuntimeBlobUrl: (blobId: string) => archive.getRuntimeBlobUrl(blobId),
-    checkExternalUrl: (rawUrl: string) => {
-      if (targetsEmbeddingHost(rawUrl)) {
-        return { allowed: false, reason: 'Host-origin audio URL is not permitted' };
+  // What plays the app's sounds: fetched once the app is on screen, or with the first sound before that.
+  let audioHost: HostAudioController | null = null;
+  let audioLoading: Promise<HostAudioController> | null = null;
+  const loadAudio = (): Promise<HostAudioController> =>
+    (audioLoading ??= import('./audio-host').then(
+      ({ HostAudioController: Player }) => {
+        audioHost = new Player({
+          resolveVfsBlobUrl: (relPath: string) =>
+            archive.getBlobUrl(relPath, currentPageEntryPath) ?? archive.getBlobUrl(relPath),
+          resolveRuntimeBlobUrl: (blobId: string) => archive.getRuntimeBlobUrl(blobId),
+          checkExternalUrl: (rawUrl: string) => {
+            if (targetsEmbeddingHost(rawUrl)) {
+              return { allowed: false, reason: 'Host-origin audio URL is not permitted' };
+            }
+            if (!isExternalUrlAllowed(rawUrl, permissions.permissions?.net, grantedCaps.has('net'))) {
+              return { allowed: false, reason: 'Remote audio blocked by sandbox policy' };
+            }
+            return { allowed: true, normalizedUrl: rawUrl };
+          },
+        });
+        if (disposed) audioHost.dispose();
+        else if (paused) audioHost.setPaused(true);
+        return audioHost;
+      },
+      (err) => {
+        audioLoading = null;
+        throw new Error(`Sound could not be loaded: ${err instanceof Error ? err.message : String(err)}`);
       }
-      if (!isExternalUrlAllowed(rawUrl, permissions.permissions?.net, grantedCaps.has('net'))) {
-        return { allowed: false, reason: 'Remote audio blocked by sandbox policy' };
-      }
-      return { allowed: true, normalizedUrl: rawUrl };
-    },
-  });
+    ));
 
   const studioRoot=archive;
   let levelArchive:ContainerArchive|undefined;
@@ -2356,7 +2371,7 @@ export async function mountSoftNContainer(
   const teardownPage = () => {
     pendingLevel?.controller.abort();
     pendingLevel=undefined;
-    audioHost.silence();
+    audioHost?.silence();
     clearRaf();
     clearInitWatchdog();
     onSessionStopped = null;
@@ -2629,7 +2644,7 @@ export async function mountSoftNContainer(
     teardownPage();
     place.dispose();
     artifactRegistry.dispose();
-    audioHost.dispose();
+    audioHost?.dispose();
     if (deviceBridge && !options.deviceBridge) {
       try { deviceBridge.dispose?.(); } catch { /* ignore */ }
       deviceBridge = null;
@@ -3150,7 +3165,7 @@ export async function mountSoftNContainer(
       // the same app in every other tab waited for them for good.)
       clearRaf();
       clearInitWatchdog();
-      audioHost.silence();
+      audioHost?.silence();
       if (answerNestedSave) {
         const dismissNested = answerNestedSave;
         answerNestedSave = null;
@@ -3938,6 +3953,12 @@ export async function mountSoftNContainer(
         }
       };
 
+      /** What is to be done to the app's sounds, in the order it was asked: at once where the player is here. */
+      const whenAudio = (run: (audio: HostAudioController) => void, failed?: (err: Error) => void): void => {
+        if (audioHost) run(audioHost);
+        else loadAudio().then((audio) => { if (!disposed && owns() && currentPatcher === patcher) run(audio); }, failed ?? (() => undefined));
+      };
+
       const onWorkerMessage = (msg: WorkerToHostMsg) => {
         if (disposed || !owns() || currentPatcher !== patcher) {
           if (msg.type === 'webgl-frame') {
@@ -3965,6 +3986,7 @@ export async function mountSoftNContainer(
             if (!settledReady) {
               settledReady = true;
               pendingPage = undefined;
+              if (!agent) setTimeout(() => { if (!disposed) loadAudio().catch(() => undefined); }, 0);
               emitStatus({
                 phase: 'ready',
                 message: 'Ready',
@@ -4066,13 +4088,15 @@ export async function mountSoftNContainer(
 
           case 'audio-stream':
             if (agent || !currentTransport) break;
-            if (msg.cmd === 'push') {
-              audioHost.pushStream(msg.streamId, msg.payload as AudioStreamBlock);
-            } else if (msg.cmd === 'update') {
-              audioHost.updateStream(msg.streamId, msg.payload as AudioStreamUpdateOptions);
-            } else if (msg.cmd === 'close') {
-              audioHost.closeStream(msg.streamId);
-            }
+            whenAudio((audio) => {
+              if (msg.cmd === 'push') {
+                audio.pushStream(msg.streamId, msg.payload as AudioStreamBlock);
+              } else if (msg.cmd === 'update') {
+                audio.updateStream(msg.streamId, msg.payload as AudioStreamUpdateOptions);
+              } else if (msg.cmd === 'close') {
+                audio.closeStream(msg.streamId);
+              }
+            });
             break;
 
           case 'session-route':
@@ -5317,20 +5341,23 @@ export async function mountSoftNContainer(
             if (msg.kind === 'audio.op') {
               const op = String(msg.payload?.op ?? '');
               void (async () => {
+                const audio = audioHost ?? (await loadAudio());
+                // Asked for by a page that is gone since: nobody hears the answer, or the sound.
+                if (disposed || !owns() || currentPatcher !== patcher) return undefined;
                 if (op === 'play') {
                   const opts =
                     msg.payload?.options && typeof msg.payload.options === 'object' && !Array.isArray(msg.payload.options)
                       ? (msg.payload.options as AudioPlayOptions)
                       : {};
-                  return audioHost.play(msg.payload?.src, opts);
+                  return audio.play(msg.payload?.src, opts);
                 }
-                if (op === 'stop') return audioHost.stop(typeof msg.payload?.handle === 'string' ? msg.payload.handle : undefined);
-                if (op === 'pause') return audioHost.pause(String(msg.payload?.handle ?? ''));
-                if (op === 'resume') return audioHost.resume(String(msg.payload?.handle ?? ''));
-                if (op === 'stopAll') return audioHost.stopAll();
-                if (op === 'setVolume') return audioHost.setVolume(msg.payload?.volume);
-                if (op === 'setGain') return audioHost.setGain(String(msg.payload?.handle ?? ''), msg.payload?.volume);
-                if (op === 'whenEnded') return audioHost.whenEnded(String(msg.payload?.handle ?? ''));
+                if (op === 'stop') return audio.stop(typeof msg.payload?.handle === 'string' ? msg.payload.handle : undefined);
+                if (op === 'pause') return audio.pause(String(msg.payload?.handle ?? ''));
+                if (op === 'resume') return audio.resume(String(msg.payload?.handle ?? ''));
+                if (op === 'stopAll') return audio.stopAll();
+                if (op === 'setVolume') return audio.setVolume(msg.payload?.volume);
+                if (op === 'setGain') return audio.setGain(String(msg.payload?.handle ?? ''), msg.payload?.volume);
+                if (op === 'whenEnded') return audio.whenEnded(String(msg.payload?.handle ?? ''));
                 return { played: false, reason: `Unknown audio op: ${op}` };
               })().then(
                 (res) => { if (!disposed && owns() && currentPatcher === patcher) reply(true, res); },
@@ -5344,8 +5371,11 @@ export async function mountSoftNContainer(
                 msg.payload?.options && typeof msg.payload.options === 'object' && !Array.isArray(msg.payload.options)
                   ? (msg.payload.options as AudioStreamOpenOptions)
                   : {};
-              const res = streamId ? audioHost.openStream(streamId, opts) : { ok: false, error: 'Missing streamId' };
-              reply(true, res);
+              if (!streamId) {
+                reply(true, { ok: false, error: 'Missing streamId' });
+                break;
+              }
+              whenAudio((audio) => reply(true, audio.openStream(streamId, opts)), (err) => reply(false, undefined, err.message));
               break;
             }
             reply(false, undefined, `Unknown host-request kind: ${msg.kind}`);
@@ -5666,7 +5696,7 @@ export async function mountSoftNContainer(
       if (bar.hasAttribute('data-softn-container-consent')) bar.remove();
     }
     if (!grantedCaps.has('net')) {
-      audioHost.stopRemoteSounds();
+      audioHost?.stopRemoteSounds();
     }
     if (!grantedCaps.has('mic')) {
       currentPatcher?.stopActiveMicrophones();
@@ -5719,7 +5749,7 @@ export async function mountSoftNContainer(
     // An app nested in this one is on screen when this one is.
     for (const child of nestedControls) child.setActive(active);
     currentPatcher?.input.setActive(active);
-    audioHost.setPaused(paused);
+    audioHost?.setPaused(paused);
     if (paused) {
       // A frame already asked of the browser is taken back, and owed.
       if (rafHandle !== null) frameOwed = true;

@@ -1,4 +1,4 @@
-import { zippEngineForWorker } from './zipp-wasm-loader';
+import { zippEngineForWorker } from './zipp-engine-source';
 import { zippGlueForWorker } from './zipp-glue';
 import { startModuleWorker } from './module-worker';
 
