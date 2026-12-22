@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { zipSync } from 'fflate';
 import {
   analyzeHostedAppNeeds,
   pruneHostedRuntimeEntries,
@@ -356,4 +357,53 @@ test('Remote dynamic SSR with no client HTML activates fallback retention, and .
   assert.equal(uiTsNeeds.containerNeedsTypescriptEngine, true);
   assert.equal(uiTsNeeds.containerNeedsLiteEngine, false);
   assert.equal(shouldPruneWebrootAsset('assets/container-runtime/0123456789ab/engines/zipp-typescript.wasm', uiTsNeeds), false);
+});
+
+/** A hosted app that carries another app, whose own files are `files`. */
+function withNestedApp(files) {
+  return analyzeHostedAppNeeds(
+    { id: 'shelf', name: 'Shelf', main: 'index.html' },
+    {
+      'index.html': b('<!doctype html><script>document.title = "Shelf"</script>'),
+      'apps/inner.softn': Buffer.from(zipSync({
+        'manifest.json': b('{"engine":2,"name":"Inner","main":"index.html"}'),
+        'index.html': b('<!doctype html><script src="app.js"></script>'),
+        ...files,
+      })),
+    }
+  );
+}
+const FULL_ENGINE = 'assets/zipp_wasm_bg-AbCd1234.wasm';
+/** Script of about `bytes` that no zip takes for a bomb: numbers that do not repeat. */
+function plainScript(bytes) {
+  let text = '';
+  for (let n = 1; text.length < bytes; n++) text += `const v${n} = ${(n * 2654435761) % 4294967296};\n`;
+  return text;
+}
+
+test('an app inside a hosted app is read whole, as large as a bundled script is', () => {
+  // The script was passed over for its size and read as an empty one, so the
+  // engine it needs went out of the package and the inner app did not start.
+  const needs = withNestedApp({ 'app.js': b(plainScript(400_000) + 'out.textContent = new Intl.NumberFormat().format(1);') });
+  assert.equal(needs.needsFullCoreWasm, true);
+  assert.equal(shouldPruneWebrootAsset(FULL_ENGINE, needs), false);
+  assert.equal(shouldPruneWebrootAsset('assets/vendor-three-AbCd1234.js', needs), true, 'what was read still decides the rest');
+});
+
+test('nothing an inner app might use is pruned when the inner app could not be read whole', () => {
+  const kept = Object.keys(sampleWebrootEntries()).map((name) => name.slice('webroot/'.length));
+  const inner = Buffer.from(zipSync({ 'manifest.json': b('{"engine":2,"name":"Third","main":"index.html"}'), 'index.html': b('<p>Third</p>') }));
+  const many = Object.fromEntries(Array.from({ length: 2100 }, (_, n) => [`notes/${n}.txt`, b('')]));
+  for (const [why, files] of [
+    ['a script beyond what is read', { 'app.js': b(plainScript(5_000_000)) }],
+    ['more files than are read', many],
+    ['an app inside the inner app', { 'third.softn': inner }],
+  ]) {
+    const needs = withNestedApp(files);
+    assert.deepEqual(kept.filter((name) => shouldPruneWebrootAsset(name, needs)), [], why);
+    assert.equal(shouldPruneWebrootAsset('assets/worker-runtime-AbCd1234.js', needs), true, 'a second copy of a file that is there is no use to any app');
+  }
+  // A download that is not an app says nothing either way.
+  const plain = analyzeHostedAppNeeds({ id: 'x', name: 'X', main: 'index.html' }, { 'index.html': b('<p>x</p>'), 'files/notes.zip': b('PK not a zip'), 'files/broken.softn': b('PK not an app at all, and no runtime opens it') });
+  assert.equal(shouldPruneWebrootAsset(FULL_ENGINE, plain), true);
 });

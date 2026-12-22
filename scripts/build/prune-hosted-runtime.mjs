@@ -15,13 +15,18 @@ import zlib from 'node:zlib';
 import { threeAddonChunks } from './on-demand-chunks.mjs';
 
 const MAX_NESTED_ZIP_ENTRIES = 2048;
-const MAX_NESTED_ENTRY_BYTES = 256 * 1024;
-const MAX_NESTED_TOTAL_DECOMPRESSED_BYTES = 2 * 1024 * 1024;
+// A bundler's one script is often over a megabyte. What is over these is not
+// passed over in silence: the archive counts as not read, and nothing is pruned.
+const MAX_NESTED_ENTRY_BYTES = 4 * 1024 * 1024;
+const MAX_NESTED_TOTAL_DECOMPRESSED_BYTES = 24 * 1024 * 1024;
 const MAX_NESTED_COMPRESSION_RATIO = 100;
 
 /**
  * Bounded Central Directory ZIP reader for inspecting nested `.softn`/`.zip` archives
  * without risking ZIP bombs, prototype pollution, or unbounded memory usage.
+ *
+ * Null for what is not a zip archive. `complete` is false when the archive, or
+ * a file of it that says what an app needs, was left unread.
  */
 function readBoundedNestedZip(raw) {
   const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
@@ -38,6 +43,7 @@ function readBoundedNestedZip(raw) {
     }
   }
   if (eocdOffset < 0) return null;
+  const unread = { allNames: [], extracted: Object.create(null), complete: false };
   const disk = buf.readUInt16LE(eocdOffset + 4);
   const cdDisk = buf.readUInt16LE(eocdOffset + 6);
   const totalEntries = buf.readUInt16LE(eocdOffset + 10);
@@ -52,17 +58,18 @@ function readBoundedNestedZip(raw) {
     totalEntries > MAX_NESTED_ZIP_ENTRIES ||
     cdOffset + cdSize > eocdOffset
   ) {
-    return null;
+    return unread;
   }
 
   const allNames = [];
   const extracted = Object.create(null);
   let totalDecompressed = 0;
+  let complete = true;
   let pos = cdOffset;
   const cdEnd = cdOffset + cdSize;
 
   for (let idx = 0; idx < totalEntries && pos + 46 <= cdEnd; idx++) {
-    if (buf.readUInt32LE(pos) !== 0x02014b50) return null;
+    if (buf.readUInt32LE(pos) !== 0x02014b50) return unread;
     const method = buf.readUInt16LE(pos + 10);
     const compSize = buf.readUInt32LE(pos + 20);
     const uncompSize = buf.readUInt32LE(pos + 24);
@@ -71,7 +78,7 @@ function readBoundedNestedZip(raw) {
     const commentLen = buf.readUInt16LE(pos + 32);
     const localOffset = buf.readUInt32LE(pos + 42);
     const nextPos = pos + 46 + nameLen + extraLen + commentLen;
-    if (nextPos > cdEnd) return null;
+    if (nextPos > cdEnd) return unread;
     const rawName = buf.toString('utf8', pos + 46, pos + 46 + nameLen).replace(/\\/g, '/').replace(/^\/+/, '');
     pos = nextPos;
 
@@ -82,6 +89,9 @@ function readBoundedNestedZip(raw) {
     const shouldExtract =
       /(?:^|\/)(?:manifest|permission)\.json$/i.test(rawName) || TEXT_EXT_RE.test(rawName);
     if (!shouldExtract) continue;
+    // Until it is read: each `continue` below leaves the file out.
+    const readBefore = complete;
+    complete = false;
     if (uncompSize > MAX_NESTED_ENTRY_BYTES) continue;
     if (compSize === 0xffffffff || uncompSize === 0xffffffff) continue;
     if (uncompSize > 64 * 1024 && (compSize === 0 || uncompSize / compSize > MAX_NESTED_COMPRESSION_RATIO)) {
@@ -110,12 +120,13 @@ function readBoundedNestedZip(raw) {
       if (totalDecompressed + data.length > MAX_NESTED_TOTAL_DECOMPRESSED_BYTES) continue;
       totalDecompressed += data.length;
       extracted[rawName] = data;
+      complete = readBefore;
     } catch {
       // Ignore corrupt or over-budget nested entries.
     }
   }
 
-  return { allNames, extracted };
+  return { allNames, extracted, complete };
 }
 
 const ALLOWLISTED_EXT_RUNTIMES = new Set([
@@ -297,15 +308,27 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
     if (extId) applicationRuntimes.add(extId);
   }
   const nestedChildNeeds = [];
-  if (depth < 1) {
-    const nestedArchiveNames = names.filter((n) => /\.(?:softn|zip)$/i.test(n)).slice(0, 16);
+  // True once an app inside this one was not read whole: what it needs is not known.
+  let unreadNestedApp = false;
+  const isNestedApp = (name) => /\.softn$/i.test(name);
+  if (depth >= 1) {
+    unreadNestedApp = names.some(isNestedApp);
+  } else {
+    const allNestedArchiveNames = names.filter((n) => /\.(?:softn|zip)$/i.test(n));
+    const nestedArchiveNames = allNestedArchiveNames.slice(0, 16);
+    unreadNestedApp = allNestedArchiveNames.slice(16).some(isNestedApp);
     for (const nestName of nestedArchiveNames) {
       const raw = toUint8Array(clientFiles[nestName]);
-      if (!raw || raw.byteLength < 22 || raw.byteLength > 64 * 1024 * 1024) continue;
+      if (!raw || raw.byteLength < 22) continue;
+      if (raw.byteLength > 64 * 1024 * 1024) {
+        unreadNestedApp ||= isNestedApp(nestName);
+        continue;
+      }
       // Must begin with ZIP local file header or EOCD signature.
       if (raw[0] !== 0x50 || raw[1] !== 0x4b) continue;
       const parsedZip = readBoundedNestedZip(raw);
       if (!parsedZip) continue;
+      if (!parsedZip.complete) unreadNestedApp ||= isNestedApp(nestName);
       for (const innerName of parsedZip.allNames) {
         const nestedExtId = detectExtRuntimeByFilename(innerName);
         if (nestedExtId) applicationRuntimes.add(nestedExtId);
@@ -635,9 +658,11 @@ export function analyzeHostedAppNeeds(manifest, clientFiles, options = {}) {
     needsFullCoreWasm,
     applicationRuntime: manifestAppRuntime,
     applicationRuntimes: [...applicationRuntimes].sort(),
+    unreadNestedApp,
   };
 
   for (const child of nestedChildNeeds) {
+    result.unreadNestedApp = result.unreadNestedApp || child.unreadNestedApp;
     result.hasUiPages = result.hasUiPages || child.hasUiPages;
     result.hasHtmlPages = result.hasHtmlPages || child.hasHtmlPages;
     result.hasPython = result.hasPython || child.hasPython;
@@ -691,6 +716,13 @@ function matchesChunk(norm, prefix) {
  */
 export function shouldPruneWebrootAsset(relPath, needs) {
   const norm = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+
+  // 0. Inline fallback copies, which no app of a deployment uses. Past them, an
+  // app inside this one that was not read whole may need any of the rest.
+  if (matchesChunk(norm, 'worker-runtime') || matchesChunk(norm, 'backend-runtime') || matchesChunk(norm, 'zipp_wasm')) {
+    return true;
+  }
+  if (needs.unreadNestedApp) return false;
 
   // 1. Three.js, Scene3D, and 19 Three JSM addons
   if (!needs.usesThree) {
@@ -861,10 +893,7 @@ export function shouldPruneWebrootAsset(relPath, needs) {
     if (/\/worker-chunks\/datagrid-[^/]+\.js(?:\.(?:br|gz))?$/.test(norm) && !needs.usesContainerDatagrid) return true;
   }
 
-  // 12. Inline fallback copies & optional UI extension chunks in assets/
-  if (matchesChunk(norm, 'worker-runtime') || matchesChunk(norm, 'backend-runtime') || matchesChunk(norm, 'zipp_wasm')) {
-    return true;
-  }
+  // 12. Optional UI extension chunks in assets/
   if (!needs.usesContainerChart && matchesChunk(norm, 'chart')) return true;
   if (!needs.usesContainerDatagrid && matchesChunk(norm, 'datagrid')) return true;
   if (!needs.usesIndexedDb && matchesChunk(norm, 'guest-indexeddb')) return true;
