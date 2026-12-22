@@ -693,9 +693,16 @@ async function renderV2ContainerHeadless(
       if (input && api) {
         // Deliver only to the offscreen guest. Keep focus and Studio's shortcuts untouched.
         const canvas = handle.shadowRoot.getElementById('view')!;
-        const hud = () => ['score', 'message'].map(id =>
-          (handle.shadowRoot.getElementById(id)?.textContent ?? '').trim().slice(0, 200)
+        // A game with a display writes there, and leaves the line for the score empty.
+        const hud = () => ['#score', '#message', '.hud-item', '.hud-screen:not([hidden]) h1'].flatMap(part =>
+          [...handle.shadowRoot.querySelectorAll(part)].map(item => (item.textContent ?? '').trim().slice(0, 200))
         ).filter(Boolean).join(' · ') || '(empty HUD)';
+        // A title screen holds the game until its button is pressed.
+        const play = handle.shadowRoot.querySelector<HTMLElement>('.hud-screen:not([hidden]) button');
+        if (play) {
+          play.click();
+          await new Promise(resolve => setTimeout(resolve, 200));
+        }
         const key = input.key === 'space' ? ' ' : input.key;
         const emit = (type: string) => canvas.dispatchEvent(new KeyboardEvent(type, {
           key, code: key === ' ' ? 'Space' : 'Key' + key.toUpperCase(), bubbles: true, cancelable: true, composed: false,

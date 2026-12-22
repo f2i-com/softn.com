@@ -23,7 +23,11 @@
   display: block; font-size: 11px; letter-spacing: .06em; text-transform: uppercase;
   padding: 4px 10px 7px; font-weight: 600; color: var(--signal);
 }
-.logic-menu button { width: 100%; justify-content: flex-start; font-size: 12px; height: 31px }
+.logic-menu button { width: 100%; justify-content: flex-start; font-size: 12px; height: 29px }
+.logic-menu [role=group] + [role=group] { margin-top: 6px }
+.logic-menu .action { display: grid; grid-template-columns: repeat(2, max-content); column-gap: 6px; align-content: start }
+.logic-menu .action [role=group]:first-child { grid-row: span 4 }
+.logic-menu .action [role=group]:nth-child(2) { margin-top: 0 }
 .logic-menu svg { width: 15px; color: var(--signal) }
 .logic-board {
   flex: 1; min-height: 0; position: relative; overflow: hidden; outline: none;
@@ -69,11 +73,15 @@
 .logic-params { padding: 10px 13px; font-size: 12px; color: var(--muted); display: grid; gap: 9px }
 .logic-params > span { line-height: 27px }
 .logic-params label { display: flex; align-items: center; gap: 9px; min-width: 0 }
-.logic-params select, .logic-params input[type=number] {
+.logic-params select, .logic-params input[type=number], .logic-params input[type=text] {
   height: 27px; padding: 0 6px; border: 1px solid #363c48; border-radius: 5px;
   background-color: #171b21; color: var(--text); font-size: 12px;
 }
 .logic-params input[type=number] { text-align: right; flex: 1; width: 50px }
+.logic-params input[type=text] { flex: 1; min-width: 0; width: 50px }
+.logic-params input[aria-invalid=true] { border-color: #fb928c }
+.logic-params label > svg { width: 14px; flex: none }
+.logic-params label > select { min-width: 0 }
 .logic-params select[aria-label=Axis] { flex: none; width: 43px }
 .logic-params > select { width: 100%; min-width: 0 }
 .logic-params select.missing { color: #fb928c }
@@ -161,8 +169,7 @@ main:has(.logic.debugging) > .stage { grid-column: 1 / -1 }
   .logic .bar h2 svg, .logic .logic-zoom { display: none }
   .logic-menu { grid-template-columns: repeat(2, 1fr) }
   .logic-menu button { padding: 0 4px }
-  .logic-menu .action { grid-column: span 2; display: grid; grid-template-columns: repeat(2, 1fr) }
-  .logic-menu .action b { grid-column: span 2 }
+  .logic-menu .action { grid-column: span 2; grid-template-columns: repeat(2, 1fr) }
   .logic.debugging .bar { gap: 2px }
   .logic.debugging .logic-debug { margin-left: 2px }
   .logic .logic-add { margin-left: 5px }
@@ -179,10 +186,7 @@ main:has(.logic.debugging) > .stage { grid-column: 1 / -1 }
   .logic .logic-controls span { margin-right: 3px; font-size: 11px }
 }
 @media(max-width: 960px) {
-  main:not(.playing):has(.logic.debugging) {
-    grid-template-rows: var(--header-size) minmax(0,1fr) var(--footer-size)
-  }
-  main:has(.logic.debugging) > .mobile, main:has(.logic.debugging) > .drawer-shade { display: none }
+  main:has(.logic.debugging) :is(.panel-toggle, .drawer-shade) { display: none }
 }
 @media(max-height: 540px) {
   .logic > .bar { min-height: 37px }

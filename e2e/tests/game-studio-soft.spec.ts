@@ -6,6 +6,7 @@ test('author soft bodies and attach a rope point to a scene object', async ({pag
   const click = (name: string) => page.getByRole('button',{name,exact:true}).click();
   await click('Project menu');
   await click('New scene');
+  await click('Empty');
   await click('Scene settings');
   await page.locator('summary').filter({hasText:/^Physics$/}).click();
   await page.locator('summary').filter({hasText:'New soft body'}).click();

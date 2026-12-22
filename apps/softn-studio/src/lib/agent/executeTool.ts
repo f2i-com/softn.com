@@ -321,7 +321,7 @@ async function gameTool(call: AgentToolCall, files: Map<string, VFSFile>, ctx: T
         return fail(subject, 'Game tools can only change canonical text files.');
       }
       if (!creating && !versions.has(path) && !/^world\/-?\d+_-?\d+\.json$/.test(path)
-        && !['studio-render.json', 'studio-edit.json', 'manifest.json', 'backend/index.js', 'backend/index.ts', 'backend/schema.sql'].includes(path)) {
+        && !['studio-render.json', 'studio-edit.json', 'manifest.json', 'index.html', 'backend/index.js', 'backend/index.ts', 'backend/schema.sql'].includes(path)) {
         return fail(subject, 'This edit would also change ' + path + '. Use the Game Studio editor for this operation.');
       }
       if (creating || !versions.has(path)) {

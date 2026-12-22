@@ -34,7 +34,8 @@ test('race through all six Neon Run gates with imported Godot material maps in Z
   expect(emission[1]).toBeLessThan(30);
   expect(emission[2]).toBeGreaterThan(70);
   const exported = page.waitForEvent('download');
-  await page.getByRole('button', { name: /Export/ }).first().click();
+  await page.getByRole('button',{name:'Share',exact:true}).click();
+  await page.getByRole('button',{name:/^Download \.softn/}).click();
   const bundle = await readFile(await (await exported).path());
   const files = unzipSync(Uint8Array.from(bundle));
   const scene = JSON.parse(strFromU8(files['scene.json']));

@@ -1,4 +1,5 @@
-import { createProject, makeNode, validateProject, type GameProject, type Vec3 } from '@softn/game';
+import { createProject, followDefaults, makeNode, startingLight, validateProject, type GameProject, type Vec3 } from '@softn/game';
+import { chooseSky, skies } from './skies';
 
 // The tool advertises the same closed shapes that it reads. Only take data
 // properties from JSON records. Never copy arbitrary fields into a GameProject.
@@ -40,6 +41,18 @@ function kinds<const K extends string>(...options: K[]): Field<K> {
     },
   };
 }
+
+function flag(description: string): Field<boolean> {
+  return {
+    schema: { type: 'boolean', description },
+    read(value, path) {
+      if (typeof value !== 'boolean') throw Error(`${path} must be a boolean.`);
+      return value;
+    },
+  };
+}
+
+const explained = <T>(field: Field<T>, description: string): Field<T> => ({ ...field, schema: { ...field.schema, description } });
 
 function property(value: object, key: string, path: string) {
   const descriptor = Object.getOwnPropertyDescriptor(value, key);
@@ -95,12 +108,19 @@ const footprint = {
   width: number(0.1, 16, 'Full size on X.'),
   depth: number(0.1, 16, 'Full size on Z.'),
 };
+/** In the order of `skies`. */
+const skyNames = ['clear', 'clouds', 'sunset', 'night'] as const;
 const design = object({
   name: text(64, 'Give the game a title.'),
   speed: number(1, 8, 'Player speed in units per second. Defaults to 3.'),
   background: color,
   ground: color,
-  terrain: kinds('meadow', 'plain'),
+  terrain: explained(kinds('meadow', 'plain', 'none'), 'With none only blocks carry the player, and falling below them loses.'),
+  camera: explained(kinds('overview', 'behind', 'side', 'above', 'first-person'), 'All but overview follow the player. Defaults to overview.'),
+  sky: explained(kinds(...skyNames), 'Sky with matching light, in place of the background.'),
+  screens: object({
+    title: text(80, 'Shown before play, over a Play button.'), win: text(80, 'Shown after a win.'), lose: text(80, 'Shown after a loss.'),
+  }, [], 'Titles of the screens around the game.'),
   player: object(position, ['x', 'z'], 'Start position and fox colour. Defaults to the origin.'),
   // Keep every gameplay target within the 64-entry public observation.
   pickups: list(object({
@@ -113,18 +133,13 @@ const design = object({
   hazards: list(object({
     id, x: position.x, z: position.z, y: position.y, ...footprint,
   }, ['id', 'x', 'z', 'width', 'depth'], 'Red pad 0.18 high. Contact restarts the run. Jump over it or go around.'), 0, 12),
-  unlockFinal: {
-    schema: { type: 'boolean', description: 'If true, hide the last pickup until all quests are complete. Defaults to false.' },
-    read(value: unknown, path: string) {
-      if (typeof value !== 'boolean') throw Error(`${path} must be a boolean.`);
-      return value;
-    },
-  },
+  unlockFinal: flag('If true, hide the last pickup until all quests are complete. Defaults to false.'),
   quests: list(object({
     id, ...position, kind: kinds('fox', 'lantern', 'gate'),
     message: text(80, 'Message on completing this objective.'),
     requires: text(32, 'Optional ID of an earlier quest in the list.'),
     radius: number(0.5, 4, 'Interaction range. Defaults to 1.5.'),
+    again: flag('If true, it can be used again and repeats its message. Defaults to false.'),
   }, ['id', 'x', 'z', 'message'], 'Optional side quest. Interact with its ID before taking the final pickup.'), 0, 12),
   decorations: list(object({
     id, ...position, kind: kinds('maple', 'gate', 'lantern', 'fox', 'box', 'sphere', 'cone', 'cylinder'),
@@ -160,15 +175,7 @@ export function start(game) {
     hint('Interact with every guide to reveal the final pickup');
   }
   if (game.project.nodes.some(n => n.body?.sensor)) hint('Jump over red pads or restart');
-  const pad = typeof document !== 'undefined' && document.getElementById('pad');
-  if (pad && game.project.nodes.some(n => n.interaction) && !document.getElementById('interact')) {
-    const button = document.createElement('button');
-    button.id = 'interact';
-    button.textContent = 'E';
-    button.setAttribute('aria-label', 'Interact');
-    button.addEventListener('click', () => game.interact());
-    pad.appendChild(button);
-  }
+  if (game.project.physics.floor === null) hint('Do not fall');
 }
 
 export function interact(game) {
@@ -179,7 +186,7 @@ export function interact(game) {
 }
 
 export function contact(game, event) {
-  if (game.won || !event.sensor || event.phase !== 'begin') return;
+  if (game.terminal || !event.sensor || event.phase !== 'begin') return;
   const hit = event.a === game.playerId ? event.b : event.b === game.playerId ? event.a : null;
   if (hit) {
     game.restart();
@@ -191,6 +198,7 @@ export function contact(game, event) {
 export function publicState(game) {
   return {
     goal: 'Collect all pickups',
+    outcome: game.outcome || null,
     lockedPickup: pending(game).length && prize(game) ? prize(game).id : null,
     requiredInteractions: pending(game),
     restartPads: game.project.nodes.filter(n => n.body?.sensor).map(n => ({
@@ -202,6 +210,7 @@ export function publicState(game) {
 
 export function update(game) {
   const camera = game.camera;
+  if (!camera.isOrthographicCamera) return;
   const zoom = Math.min(1, camera.aspect);
   if (camera.zoom !== zoom) {
     camera.zoom = zoom;
@@ -216,6 +225,13 @@ export function compileDesign(input: unknown): GameProject {
   const data = design.read(input, 'design');
   if (data.unlockFinal && !data.quests?.length) throw Error('unlockFinal needs at least one quest.');
   const player = data.player ?? {x: 0, z: 0};
+  const floating = data.terrain === 'none';
+  if (floating) {
+    const under = (data.blocks ?? []).filter(b => Math.abs(player.x - b.x) <= b.width / 2 && Math.abs(player.z - b.z) <= b.depth / 2)
+      .map(b => (b.y ?? 0) + b.height).filter(top => player.y === undefined || top <= player.y + 0.05);
+    if (!under.length) throw Error('Without ground the player has to start over a block. Move one under it.');
+    player.y ??= Math.max(...under);
+  }
   const ids = new Set(['player', 'ground', 'rim', 'constructor', 'prototype']);
   const quests = new Set<string>();
   let radius = Math.max(3, Math.hypot(player.x, player.z));
@@ -233,7 +249,11 @@ export function compileDesign(input: unknown): GameProject {
   const project = createProject(data.name);
   const {nodes} = project;
   const ground = data.ground ?? '#8fbd70';
-  if (plain) {
+  if (floating) project.graph = { nodes: [
+    { id: 'fall', kind: 'fall', below: Math.min(...data.blocks!.map(b => b.y ?? 0)) - 4, next: 'lost', x: 60, y: 80 },
+    { id: 'lost', kind: 'end', result: 'lose', x: 340, y: 80 },
+  ] };
+  else if (plain) {
     nodes.push(
       makeNode('cylinder', 'rim', { name: 'Island base', color: '#48506e',
         position: [0, -0.5, 0], scale: [diameter - 0.25, 0.55, diameter - 0.25] }),
@@ -272,7 +292,7 @@ export function compileDesign(input: unknown): GameProject {
     nodes.push(makeNode(npc.kind ?? 'fox', npc.id, { name: npc.id, color: npc.color ?? '#535577',
       position: [npc.x, npc.y ?? 0, npc.z], scale: scale(0.75),
       interaction: { message: npc.message, objective: npc.id, radius: npc.radius ?? 1.5,
-        ...(npc.requires && {requires: npc.requires}) } }));
+        ...(npc.requires && {requires: npc.requires}), ...(npc.again && {again: true}) } }));
   }
   for (const prop of data.decorations ?? []) {
     const size = prop.scale ?? 1;
@@ -280,10 +300,25 @@ export function compileDesign(input: unknown): GameProject {
     nodes.push(makeNode(prop.kind, prop.id, { name: prop.id, ...(prop.color && {color: prop.color}),
       position: [prop.x, (prop.y ?? 0) + height, prop.z], rotation: [0, prop.yaw ?? 0, 0], scale: scale(size) }));
   }
+  const { camera, screens } = data;
+  if (camera && camera !== 'overview') {
+    const inside = camera === 'behind' || camera === 'first-person';
+    Object.assign(project, startingLight, {
+      camera: { position: [player.x, 3, player.z + 8], target: [player.x, 1, player.z], fov: camera === 'first-person' ? 70 : 50,
+        follow: { ...followDefaults[camera], ...(camera === 'behind' && {avoidWalls: true}) } },
+      ...(inside && {controls: {look: 'drag', stick: true}}),
+    });
+    // Forward is away from the camera, as it is in the overview.
+    nodes.find(n => n.id === 'player')!.rotation = [0, 180, 0];
+  } else project.camera = {position: [0, 40, 28], target: [0, 0.3, 0], orthoHeight: diameter * 1.12};
+  if (screens) project.hud = { items: [{id: 'score', kind: 'score', at: 'top-left'}],
+    ...Object.fromEntries(Object.entries(screens).map(([name, title]) => [name, {title}])) };
+  project.background = data.background ?? '#b4dfea';
+  const sky = data.sky && skies[skyNames.indexOf(data.sky)];
+  if (sky) Object.assign(project, chooseSky(sky, project));
   return validateProject({
     ...project, agent: true, speed: data.speed ?? 3, radius,
     code: (data.unlockFinal ? 'const unlockFinal = true;' : 'const unlockFinal = false;') + rules,
-    background: data.background ?? '#b4dfea', physics: {floor: 0, tickRate: 120},
-    camera: {position: [0, 40, 28], target: [0, 0.3, 0], orthoHeight: diameter * 1.12},
+    physics: {floor: floating ? null : 0, tickRate: 120},
   });
 }

@@ -23,6 +23,7 @@ const str = (description: string) => ({ type: 'string', description });
 const int = (description: string) => ({ type: 'integer', description });
 const bool = (description: string) => ({ type: 'boolean', description });
 const vec3 = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 };
+const num = (description: string) => ({ type: 'number', description });
 const gameBackend = { type: 'string', enum: ['js', 'ts'], description: 'Add a ZIPP JavaScript or TypeScript API with persistent XDB SQLite scores, only when requested.' };
 
 export const AGENT_TOOLS: ToolSpec[] = [
@@ -71,7 +72,7 @@ export const AGENT_TOOLS: ToolSpec[] = [
     description: 'Edit 3D objects and world settings by id in one validated Game Studio step. Omitted fields are preserved. For game logic read and edit game.js or game.ts separately.',
     inputSchema: { type: 'object', properties: {
       nodes: {
-        type: 'array', description: 'Add or update objects [{id,kind?,name?,position?,rotation?,scale?,role?,color?,roughness?,metalness?,hidden?,body?}]. New objects need a kind. XYZ, Y up, degrees, #rrggbb. Optional body {type:"static"|"dynamic"|"kinematic",shape?:"box"|"sphere"|"capsule",mass?,friction?,restitution?,velocity?}.',
+        type: 'array', description: 'Add or update objects [{id,kind?,name?,position?,rotation?,scale?,role?,color?,roughness?,metalness?,hidden?,body?,interaction?,sound?,group?,clear?}]. New objects need a kind. XYZ, Y up, degrees, #rrggbb. Optional body {type:"static"|"dynamic"|"kinematic",shape?:"box"|"sphere"|"capsule",mass?,friction?,restitution?,velocity?}. Optional interaction {radius,objective,message,requires?,again?} makes scenery usable with E.',
         items: { type: 'object', required: ['id'], additionalProperties: false, properties: {
           id: str('Letters, digits, underscore or hyphen.'),
           kind: { type: 'string', enum: ['box', 'sphere', 'cylinder', 'cone', 'island', 'fox', 'maple', 'gate', 'coin', 'lantern', 'terrain'] },
@@ -83,6 +84,17 @@ export const AGENT_TOOLS: ToolSpec[] = [
             shape: { type: 'string', enum: ['box', 'sphere', 'capsule'] },
             mass: { type: 'number' }, friction: { type: 'number' }, restitution: { type: 'number' }, velocity: vec3,
           } },
+          interaction: { type: 'object', additionalProperties: false, required: ['radius', 'objective', 'message'], properties: {
+            radius: num('Reach, up to 50.'), objective: str('Id that this completes, a letter and then letters, digits, underscore or hyphen.'),
+            message: str('Shown on use, up to 80 characters.'), requires: str('Objective that has to be complete first.'),
+            again: bool('It can be used each time. Without it, once.'),
+          } },
+          sound: { type: 'object', additionalProperties: false, required: ['clip', 'on', 'volume'], properties: {
+            clip: str('One of the sounds inspect_game lists.'), on: { type: 'string', enum: ['start', 'pickup', 'touch', 'interact'] },
+            volume: num('0 to 1.'), loop: bool('Repeat. Only with start.'), range: num('Silent at this distance from the player.'),
+          } },
+          group: str('Folder in the scene list of the editor.'),
+          clear: { type: 'array', items: { type: 'string', enum: ['interaction', 'sound', 'group'] }, description: 'Take these off the object.' },
         } },
       },
       remove: { type: 'array', items: { type: 'string' }, description: 'Object ids to delete from the scene.' },
@@ -92,9 +104,39 @@ export const AGENT_TOOLS: ToolSpec[] = [
       sun: { type: 'number', description: 'Sun intensity, 0 to 8.' },
       bloom: { type: 'number', description: 'Glow intensity, 0 to 2.' },
       camera: {
-        type: 'object', description: 'Set {position:[x,y,z], target:[x,y,z], fov?:degrees} for a custom camera.',
-        required: ['position', 'target'], properties: { position: vec3, target: vec3, fov: { type: 'number' } },
+        type: 'object', description: 'Set {position:[x,y,z], target:[x,y,z], fov?:degrees} for a fixed camera, or {follow:{mode}} to keep it on the player.',
+        properties: { position: vec3, target: vec3, fov: { type: 'number' },
+          follow: { type: 'object', additionalProperties: false, required: ['mode'], properties: {
+            mode: { type: 'string', enum: ['behind', 'side', 'above', 'first-person', 'fixed'] },
+            distance: { type: 'number' }, height: { type: 'number' }, smoothing: num('Seconds, 0 to 2.'),
+            angle: num('Side and above only. Degrees around the player.'), avoidWalls: bool('Move closer when a body is in between. Needs physics.'),
+          } },
+        },
       },
+      graph: {
+        type: 'object', description: 'Rules without script, in place of all rules there were: {nodes:[{id,kind,next?,otherwise?,...fields}]}, up to 64. next is the block that follows, and conditions go to otherwise when false. No loops: use a repeating timer. '
+          + 'Events: start, update, collect, win, lose, key{key}, contact{target}, enter{target,radius}, interact{target}, timer{seconds,repeat?}, button{button}, fall{below}. '
+          + 'Conditions: held{key}, score{value}, visible{target}, number{name,compare:"="|"<"|">"|"<="|">=",value}, chance{percent}. '
+          + 'Actions: message{text}, set{name,mode:"set"|"add",value}, end{result:"win"|"lose"}, restart, wait{seconds}, travel{level}, visibility{target,mode:"show"|"hide"|"toggle"}, move|spin|impulse{target,axis:"x"|"y"|"z",value}, speed{value}, jump, particles{target,mode:"burst"|"start"|"stop"}, sound{clip,volume?}. '
+          + 'target is an object id or "$player". A named number starts at 0.',
+        properties: { nodes: { type: 'array', items: { type: 'object', required: ['id', 'kind'], properties: { id: { type: 'string' }, kind: { type: 'string' }, next: { type: 'string' }, otherwise: { type: 'string' } } } } },
+        required: ['nodes'],
+      },
+      hud: {
+        type: 'object', description: 'Display over the picture, in place of the one there was: {items:[{id,kind:"text"|"score"|"timer"|"bar"|"button",at,text?,size?,color?,plain?,number?,max?,from?}],title?,win?,lose?:{title,text?,button?},restart?:false}. at is top-left, top, top-right, left, center, right, bottom-left, bottom or bottom-right. {lives} in a text shows the number lives. A timer with from counts down. A title screen holds the game until Play. A button fires the button event with its id.',
+        properties: { items: { type: 'array', items: { type: 'object' } }, title: { type: 'object' }, win: { type: 'object' }, lose: { type: 'object' }, restart: { type: 'boolean' } }, required: ['items'],
+      },
+      controls: {
+        type: 'object', description: 'look turns a behind or first-person view, while dragging or after a click that holds the mouse (lock). stick puts a thumb stick on touch screens. Gamepads play along unless gamepad is false.',
+        properties: { look: { type: 'string', enum: ['drag', 'lock'] }, sensitivity: num('0.1 to 5.'), invert: { type: 'boolean' }, stick: { type: 'boolean' }, gamepad: { type: 'boolean' } },
+      },
+      environment: { type: 'object', description: 'Light from the sky and, with sky, a drawn one: {preset:"alpine"|"sunset"|"studio"|"night",intensity:0..5,rotation:0,background:true,sky?:{style:"clear"|"clouds",zenith:"#rrggbb",horizon:"#rrggbb",cover:0..1,drift:0..5}}.' },
+      sunDirection: { type: 'object', description: 'Where the sun stands.', properties: { elevation: num('0 to 90 degrees.'), azimuth: num('-360 to 360 degrees.') }, required: ['elevation', 'azimuth'] },
+      sunColor: str('Sunlight colour #rrggbb.'),
+      shadows: { type: 'object', description: 'Keep shadows around the camera, for scenes wider than 14 units.', properties: { distance: num('5 to 150.') }, required: ['distance'] },
+      music: { type: 'object', description: 'Repeat one of the sounds inspect_game lists.', properties: { clip: { type: 'string' }, volume: num('0 to 1.') }, required: ['clip', 'volume'] },
+      openSpace: bool('True takes away the flat ground at height 0, so the player can fall between solid bodies. Pair it with a fall rule and a radius that reaches past the edges. False puts it back.'),
+      clear: { type: 'array', items: { type: 'string', enum: ['graph', 'hud', 'controls', 'environment', 'sunDirection', 'sunColor', 'shadows', 'music'] }, description: 'Settings to take away again.' },
       gravity: { type: 'number', description: 'Enable world physics and set downward acceleration from 0 to 100.' },
       tickRate: int('Enable world physics at 60 or 120 ticks per second.'),
       backend: gameBackend,

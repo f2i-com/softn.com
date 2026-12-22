@@ -7,12 +7,12 @@ const mounted = vi.hoisted(() => ({ hooks: undefined as unknown }));
 vi.mock('@softn/game', async load => ({ ...await load<typeof import('@softn/game')>(),
   mountGame: (_canvas: unknown, _project: unknown, hooks: unknown) => {
     mounted.hooks = hooks;
-    return { pause() {}, resume() {}, restart() {}, keys: new Set(), pickups: [], dispose() {} };
+    return { pause() {}, resume() {}, game: { project: {}, pickups: [], interactions: () => [], input: { device: 'keys' } } };
   } }));
 
 beforeEach(() => {
   document.body.innerHTML = ['message', 'score', 'frame-times', 'destinations', 'level-error'].map(id => '<div id="' + id + '"></div>').join('') +
-    ['restart', 'levels', 'w', 'a', 's', 'd', 'jump'].map(id => '<button id="' + id + '"></button>').join('') + '<canvas id="view"></canvas>';
+    ['restart', 'levels', 'w', 'a', 's', 'd', 'use', 'jump'].map(id => '<button id="' + id + '"></button>').join('') + '<canvas id="view"></canvas>';
 });
 
 it.each([undefined, true])('runs createHooks in ordinary Play when agent simulation is %s', agent => {

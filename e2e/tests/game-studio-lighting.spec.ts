@@ -40,7 +40,8 @@ test('edit a fluid and lens, rescue the three Duckling Bay swimmers and restart 
   await page.getByLabel('Set focus').selectOption('Tug');
   await page.getByLabel('Lens blur value').fill('8');
   const pending=page.waitForEvent('download');
-  await page.getByRole('button',{name:/Export/}).first().click();
+  await page.getByRole('button',{name:'Share',exact:true}).click();
+  await page.getByRole('button',{name:/^Download \.softn/}).click();
   const files=unzipSync(Uint8Array.from(await readFile(await (await pending).path())));
   const scene=JSON.parse(strFromU8(files['scene.json']));
   expect(scene.nodes[0].body.fluid).toMatchObject({density:2,drag:4.2});
@@ -84,7 +85,8 @@ test('edit the harbour lights, fog, bloom and orthographic framing and run the e
   await page.getByRole('combobox',{name:'Projection'}).selectOption('ortho');
   await page.getByLabel('View height').fill('11');
   const pending = page.waitForEvent('download');
-  await page.getByRole('button',{name:/Export/}).first().click();
+  await page.getByRole('button',{name:'Share',exact:true}).click();
+  await page.getByRole('button',{name:/^Download \.softn/}).click();
   const bytes = await readFile(await (await pending).path());
   const scene = JSON.parse(strFromU8(unzipSync(Uint8Array.from(bytes))['scene.json']));
   expect(scene).toMatchObject({ camera:{orthoHeight:11}, fog:{density:0.012},bloom:0.48 });

@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, ChevronDown, Crosshair, Diamond, Eye, EyeOff, Move,
 import { applyTransform, constraintInfluence, constraintTypes, createAnimation, ikChain, makeNode, solvePose,
   type ConstraintType, type GameNode, type GameProject, type IKJoint, type ModelAsset, type PoseConstraint,
   type PoseSpace, type PoseTarget, type Vec3 } from '@softn/game';
-import { NumberField, Slider, Vector } from './Fields';
+import { labelled, NumberField, Slider, Vector } from './Fields';
 import { useAnimationCursor } from './Timeline';
 
 const names: Record<ConstraintType,string> = {
@@ -77,7 +77,7 @@ function IKControls({ rule, model, update }: {
     {mask('lock','Lock')}
     {mask('limits','Limit')}
     {['X','Y','Z'].map((axis,i) => !!(((joint.limits ?? 0) & ~(joint.lock ?? 0)) & (1<<i)) &&
-      <div key={axis} className="field"><span>{axis} range °</span>{range('min',i)}<small>to</small>{range('max',i)}</div>)}
+      <div key={axis} className="field"><span>{labelled(axis + ' range °')}</span>{range('min',i)}<small>to</small>{range('max',i)}</div>)}
     {rule.blender && <p>Locks and limits use Blender’s local bone axes.</p>}
   </>;
 }

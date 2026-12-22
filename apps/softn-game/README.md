@@ -41,11 +41,11 @@ npm run dev:game
 3. Keep **forward** selected and click **Advance** with 60 ticks. The player moves to about −1.975 on Z. Time remains fixed between commands.
 4. Click **Interact with sinder**. The public objective list gains `meet_sinder`, and the greeting appears once in the event list. Click **Replay 2** to restart at seed 42 and compare both receipts against their public state hashes.
 5. **Save replay** writes a JSON recording with the bundle digest, runtime build, seed, tick rate, commands and hashes. **Stop simulation** discards temporary data. Closing the dialog or hiding the page also stops the preview.
-6. Click **Export** to download the playable `.softn`. Open the file in the standard SoftN player and explicitly grant the requested access. The manual **Agent simulation** dialog never registers WebMCP tools. **Studio agent** has its own grant and separate draft.
+6. Choose **Share → Download .softn** to download the playable file. Open the file in the standard SoftN player and explicitly grant the requested access. The manual **Agent simulation** dialog never registers WebMCP tools. **Studio agent** has its own grant and separate draft.
 
 ## Adapt an existing project
 
-Assign a player, then use **Gameplay → Interaction** on a scenery object to set its radius, objective ID, message and optional prerequisite. The player can press **E** in range. The agent sends `game.interact` with the same object's ID as `target`. Both use the game's interaction rules.
+Assign a player, then use **Gameplay → Interaction** on a scenery object to set its radius, objective ID, message and optional prerequisite. The player can press **E** in range, or **Use** on a touch screen, which lights up there. Turn on **Can be used again** for something that is not used up, such as a switch. The agent sends `game.interact` with the same object's ID as `target`. Both use the game's interaction rules.
 
 In **Project menu → Agent simulation**, select **Enable agent simulation in exports**. This saves `"agent": true` in the editable project. The exporter generates the versioned manifest, fixed public fields and scopes, with a guest adapter in `sdk.js`. Embed all levels before exporting. An external level disables agent support.
 
@@ -71,6 +71,47 @@ export function createHooks() {
 Ordinary **Play** and exported games use `createHooks()` too, with agent simulation on or off. When a script exports it, hooks exported by name are ignored.
 
 Keep public state small and free of secrets. Use `game.random()`, `game.time`, `game.after(seconds, callback)` and `game.temporary` for simulation logic. Direct network access and persistent saves are unavailable. External clocks or randomness can invalidate replay. Studio flags common script patterns, but a static scan cannot establish determinism. Linked levels support transfer and reset, with replay comparison disabled. A script that requires graphics readback can declare `export const requires = ['gpu-readback'];` so the headless driver refuses startup. Other supported requirement IDs are `unmanaged-dom` and `collision-data`.
+
+## Start from a small game
+
+**Project menu → New scene** offers four beginnings. **Empty** is a blank scene with light and shadows. **Collect** has eight coins in a meadow, a score, a timer and a win screen. **Platformer** is seen from the side, with gaps to jump, where falling loses, and a gate at the end. **Explore** is open country with three lanterns to find, counted in **Logic**. Each can be won as it is. Opening one replaces the project, and **Undo** brings the old one back.
+
+The starters are in `src/starters`. After changing one, or a built-in model, redraw the pictures:
+
+```sh
+node apps/softn-game/scripts/draw-asset-pictures.mjs
+```
+
+The [SDK guide](../../packages/@softn/game/README.md#place-and-arrange-objects) describes placing, arranging, the console and sharing.
+
+## What the editor loads
+
+Play and export carry the game SDK as text, so `bundle.ts` is loaded once the page is idle, or when **Play** or **Share** is about to be used. Import the light parts of the file formats from `projectFile.ts` in anything the editor needs from the start. A built editor opens Skybound and Bellspire from the published `examples/Skybound.softn`. The development server reads their sources.
+
+## Finish a game in the editor
+
+These sections of **Scene settings** cover what a first game needs without a script. The [SDK guide](../../packages/@softn/game/README.md#finish-a-game-without-a-script) has the project fields and limits.
+
+| Section | What it adds |
+| --- | --- |
+| Environment | A drawn sky by day, at sunset or at night, the height and direction of the sun, and shadows that follow the view |
+| Lens and colour | Film colours, depth of field, mist, and **Edges** to choose how outlines are smoothed |
+| Game camera | A camera behind, beside or above the player, or in first person |
+| Controls | Looking around by dragging or with the mouse, gamepads, and a stick for the thumb |
+| Display | Text, score, timer, bars and buttons, with a title, win and lose screen |
+| Sounds | Imported clips and music. Each object has a **Sound** section once there is a clip |
+
+**Logic → Add node** has blocks for arriving at a place, falling below a height, timers, numbers, chance, messages, sounds, particles, winning, losing, restarting and going to another level.
+
+To try them together: give the fox the Player role and choose **Behind the player**. Add a gate. In Logic, wire **Player arrives** at the gate to **Win or lose**, and a **Timer** of 30 seconds to a second one set to **The player loses**. Under Display, add a Timer that counts down from 30, a title screen, a win screen and a lose screen. Press **Play**.
+
+In Play, **Escape** pauses a game that has begun, and a second one stops it. **Ctrl+Enter** stops it at once.
+
+A scene with bodies stands on a flat plane, which the view tints blue. It goes on between platforms, so nobody falls there. For gaps, choose **Open space** under **Physics → Ground** and wire **Player falls below** to **Win or lose**.
+
+Select several objects to set their role, colour, sound and body together. **Mixed** marks a setting in which they differ.
+
+Projects without these settings open, play and export as before.
 
 ## Repeat the checks
 

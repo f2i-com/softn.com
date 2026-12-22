@@ -34,20 +34,25 @@ test('Game Studio exports, reopens and replays Sinder in an isolated ZIPP worker
   };
   async function save(button) {
     const pending = page.waitForEvent('download');
-    await click(button);
+    if (button) await click(button);
+    else {
+      await click('Share');
+      await page.getByRole('button', { name: /^Download \.softn/ }).click();
+    }
     const download = await pending;
     return { name:download.suggestedFilename(), mimeType:'application/octet-stream', buffer:await readFile(await download.path()) };
   }
   await page.goto(server.resolvedUrls.local[0]);
   await open(project);
-  const exported = await save('Export');
+  const exported = await save();
   assert.match(exported.name, /\.softn$/);
   await click('Project menu');
   await click('New scene');
+  await click('Empty');
   await open(exported);
   await page.getByTitle('Play game', {exact:true}).click();
   await page.getByRole('alert').filter({hasText:'Graphics startup failed'}).waitFor();
-  await page.getByTitle('Stop (Esc)', {exact:true}).click();
+  await page.getByTitle('Stop (Ctrl+Enter)', {exact:true}).click();
   await click('Project menu');
   await click('Agent simulation');
   const dialog = page.getByRole('dialog', {name:'Agent simulation'});
@@ -97,9 +102,10 @@ test('Game Studio exports, reopens and replays Sinder in an isolated ZIPP worker
       }
       export function publicState() { return counts; }`;
     await open({name:'Scores.game.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(game))}, game.name);
-    leaderboard = await save('Export');
+    leaderboard = await save();
     await click('Project menu');
     await click('New scene');
+    await click('Empty');
     await open(leaderboard, game.name);
     await click('Project menu');
     await click('Agent simulation');

@@ -5,7 +5,7 @@ import {
   createModifier, modifierPatch, modifierReference, primitiveMesh,
   type GameNode, type MeshModifier, type ModifierKind, type ModifierReference, type Primitive, type Vec3,
 } from '@softn/game';
-import { NumberField, Slider, Vector } from './Fields';
+import { labelled, NumberField, Slider, Vector } from './Fields';
 import { GeometryNodeFields } from './GeometryNodeFields';
 import './ModifierFields.css';
 
@@ -52,7 +52,7 @@ function Settings({ item, change, node, nodes }: Pick<Props, 'node' | 'nodes'> &
     <label className="modifier-check"><input type="checkbox" checked={value}
       onChange={() => change(set(!value))}/>{label}</label>;
   const number = (label: string, value: number, min: number, max: number, set: (n: number) => MeshModifier, step = .01) =>
-    <label className="field"><span>{label}</span>
+    <label className="field"><span>{labelled(label)}</span>
       <NumberField label={label} value={value} min={min} max={max} step={step}
         onChange={n => change(set(n), label)}/></label>;
   const axes = (mask: number, set: (n: number) => MeshModifier, title = 'Axes', skip = -1) =>

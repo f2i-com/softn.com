@@ -1,0 +1,36 @@
+.player { display: flex; flex-direction: column }
+.play-view { position: relative; flex: 1; min-height: 0 }
+/* The game's own page says its name in the middle. */
+.play-view > .loading { top: auto; bottom: 24px }
+.play-console { flex-shrink: 0; border-top: 1px solid var(--border); background: #13161b }
+.play-tabs { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 8px }
+.play-tabs button { height: 24px; padding: 0 9px; font-size: 12px }
+.play-tabs .icon { width: 28px; padding: 0 }
+.play-tabs > span { flex: 1 }
+.play-tabs .count { padding: 0 6px; border-radius: 9px; background: var(--field); color: var(--text); font: 11px/17px var(--mono) }
+.play-tabs .count.bad { background: #5a2b2a; color: #ffc1b7 }
+#play-pane { height: clamp(96px, 24vh, 230px); border-top: 1px solid var(--border); display: flex; flex-direction: column }
+#play-pane > p { padding: 12px 16px }
+#play-pane ol { flex: 1; min-height: 0; margin: 0; padding: 0; overflow: auto; list-style: none; font: 12px/1.55 var(--mono) }
+#play-pane li { display: flex; gap: 9px; align-items: flex-start; padding: 4px 14px; border-bottom: 1px solid #ffffff08; color: #d4dfed }
+#play-pane li > span { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere }
+#play-pane li > svg, #play-pane li > i { width: 14px; height: 14px; margin-top: 2px; flex-shrink: 0 }
+#play-pane li.error { color: #ffc1b7; background: #ef90800f }
+#play-pane li.warn { color: #f7d794; background: #f3c7620b }
+#play-pane li b { font-weight: 500; background: var(--field); border-radius: 9px; padding: 0 7px }
+#play-pane li button { height: 19px; padding: 0 6px; font: 12px var(--mono); color: var(--accent); text-decoration: underline }
+#play-pane .frame-times { flex: 1; min-height: 0; margin: 0; padding: 10px 16px; overflow: auto; font: 12px/1.6 var(--mono); color: #dafff0; white-space: pre-wrap }
+#play-pane ol:focus-visible, #play-pane pre:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px }
+.play-failure { display: grid; gap: 12px }
+.play-failure button { justify-self: start; background: var(--field); color: var(--text) }
+.editor .source-field > .marked-line { bottom: auto; height: 23.4px; background: #ef90802b; box-shadow: inset 2px 0 #ef9080; pointer-events: none }
+.script-fault { display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 16px; color: #ffc1b7; background: #2a1f22; border-bottom: 1px solid #5a3a38; font-size: 12px }
+.script-fault span { flex: 1; min-width: 0; overflow-wrap: anywhere }
+@media (pointer: coarse) {
+  .play-tabs { height: 44px }
+  .play-tabs button { height: 40px; min-width: 40px }
+  #play-pane li button { height: 40px }
+}
+@media (max-height: 490px) {
+  #play-pane { height: 96px }
+}

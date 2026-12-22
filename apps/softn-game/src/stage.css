@@ -1,0 +1,28 @@
+.select-box { position: absolute; border: 1px solid var(--accent); background: #71e2c11f; pointer-events: none; z-index: 1 }
+.select-box[hidden] { display: none }
+.viewport:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.card-ghost {
+  position: fixed; z-index: 20; width: 96px; height: 76px; transform: translate(-50%,-50%); pointer-events: none;
+  opacity: .85; filter: drop-shadow(0 6px 10px #0008)
+}
+.edit-mode.placing { display: flex; align-items: center; gap: 10px; padding-right: 4px }
+.edit-mode.placing button { height: 26px; color: var(--accent) }
+.snap-steps > button { width: 18px; height: 26px; padding: 0; color: var(--muted) }
+.snap-steps > button svg { width: 12px }
+.snap-steps .options { min-width: 118px }
+.snap-steps .options h2 { font-size: 11px; font-weight: 500; color: var(--muted); padding: 6px 11px 4px }
+.snap-steps .options button { height: 28px }
+.snap-steps .options button svg { margin-left: auto }
+.view-bar .tools { gap: 1px }
+.folder .icon:first-child { width: 22px; margin-left: -4px }
+.folder .node { padding-left: 0; gap: 8px }
+.folder .node small { color: var(--dim); font: 11px var(--mono); margin-left: auto; padding-right: 4px }
+.folder .node svg { color: #c4b78f }
+.folder .node[aria-pressed=true] { color: #a5f4dc }
+.row.child.inside { padding-left: 52px }
+.row.child.selected:not(.lead) { background: #21353a; box-shadow: none }
+.several .field > span { flex: 1; width: auto }
+.several .tools .icon { width: 32px; background: var(--field); margin-left: 4px }
+.several .field input[type=text] { flex: 2; background: var(--field); border: 1px solid #343943; border-radius: 5px; height: 30px; padding: 0 9px }
+.several .actions { flex-wrap: wrap }
+.object-name strong { font-weight: 600 }

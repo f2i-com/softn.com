@@ -90,9 +90,9 @@ test('keep a scripted camera across resize and resume without advancing paused t
   await expect.poll(message).not.toEqual(before);
   await expect.poll(message).toMatch(/^3 51 [\d.]+ 1$/);
   await click(page,'Pause game');
-  await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Resume game',exact:true})).toBeVisible();
   await page.waitForTimeout(250);
-  await click(page,'Resume');
+  await click(page,'Resume game');
   await expect.poll(message).toMatch(/^3 51 [\d.]+ 2$/);
   await page.keyboard.press('r');
   await expect.poll(message).toMatch(/^3 51 [\d.]+ 3$/);

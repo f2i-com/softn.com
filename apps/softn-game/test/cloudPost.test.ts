@@ -191,10 +191,10 @@ describe('Cloud Post',()=>{
     try {
       const bursts=vi.spyOn(game,'emit');
       drop();
-      waitFor('Hold D');
+      waitFor('Fly right');
       expect(bursts).toHaveBeenCalledWith('Splash');
       game.setKey('arrowright',true);
-      waitFor('Hold A');
+      waitFor('Fly back');
       expect(game.score).toBe(0);
       game.setKey('arrowright',false);
       game.setKey('a',true);

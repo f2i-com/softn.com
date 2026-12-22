@@ -62,7 +62,8 @@ test('link a typed Studio export over HTTPS, deny early access, reject tampering
     document.getElementById('message').textContent=[game.levelId,game.stats.gems,game.totalScore,game.previousLevel,game.playerId].join('/');
   }`);
   const pending=page.waitForEvent('download');
-  await page.getByRole('button',{name:/Export/}).first().click();
+  await page.getByRole('button',{name:'Share',exact:true}).click();
+  await page.getByRole('button',{name:/^Download \.softn/}).click();
   const bytes=await readFile(await (await pending).path());
   await open('Landing',`export function start(game:any) {
     game.score=11;game.stats.gems=7;document.getElementById('message').textContent='Enter';

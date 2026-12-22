@@ -4,6 +4,7 @@ import { autoWeights, bindRig, createRig, primitiveMesh, removeBone, rigBounds, 
   type GameNode, type Primitive, type Rig, type RigBone, type Vec3 } from '@softn/game';
 import { NumberField, Slider, Vector } from './Fields';
 import { StudioDialog } from './StudioDialog';
+import { useDialogUndo } from './undoKeys';
 import { RigView } from './RigView';
 
 interface Props {
@@ -33,6 +34,13 @@ export function RigEditor({ node, apply, cancel }: Props) {
     setHistory({ current, back: [...back.slice(-29), rig], next: [] });
     report('');
   }
+  function undo() {
+    if (back.length) setHistory({ current: back[back.length-1], back: back.slice(0,-1), next: [rig, ...next] });
+  }
+  function redo() {
+    if (next.length) setHistory({ current: next[0], back: [...back,rig], next: next.slice(1) });
+  }
+  useDialogUndo(rig, undo, redo);
   function edit(bones: RigBone[]) {
     change({ ...rig, bones, nextId: bones.length > rig.bones.length ? rig.nextId + 1 : rig.nextId,
       weights: automatic ? autoWeights(rig.mesh, bones) : rig.weights });
@@ -62,10 +70,8 @@ export function RigEditor({ node, apply, cancel }: Props) {
     return Math.min(n, 8);
   }
   return <StudioDialog title={'Rig · ' + node.name} cancel={cancel} actions={<>
-    <button className="icon" title="Undo rig change" disabled={!back.length} onClick={() =>
-      setHistory({ current: back[back.length-1], back: back.slice(0,-1), next: [rig, ...next] })}><Undo2/></button>
-    <button className="icon" title="Redo rig change" disabled={!next.length} onClick={() =>
-      setHistory({ current: next[0], back: [...back,rig], next: next.slice(1) })}><Redo2/></button>
+    <button className="icon" title="Undo rig change" disabled={!back.length} onClick={undo}><Undo2/></button>
+    <button className="icon" title="Redo rig change" disabled={!next.length} onClick={redo}><Redo2/></button>
     <button className="play" onClick={bind}>Bind skin</button>
   </>}>
     <div className="dialog-body">

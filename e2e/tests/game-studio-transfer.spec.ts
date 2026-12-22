@@ -2,10 +2,10 @@ import { expect, test, type Page } from '@playwright/test';
 import { BUILDER_EXPORT_TITLE } from '../helpers/editors';
 import { keepShadowRoots, textIn } from '../helpers/container';
 
-async function sendCopy(scene: Page, tool: 'Agent' | 'Universal player' | 'Builder') {
-  await scene.getByRole('button', { name: 'Open in another SoftN app' }).click();
+async function sendCopy(scene: Page, tool: 'Continue in Agent' | 'Play in Runtime' | 'Continue in Builder') {
+  await scene.getByRole('button', { name: 'Share', exact: true }).click();
   await scene.getByRole('button', { name: new RegExp('^' + tool) }).click();
-  const dialog = scene.getByRole('dialog', { name: 'Open in ' + tool });
+  const dialog = scene.getByRole('dialog', { name: tool });
   const link = dialog.getByRole('link', { name: 'Open in new tab' });
   await expect(link).toBeInViewport({ ratio: 1 });
   await expect(link).toBeFocused();
@@ -36,7 +36,7 @@ test('a game edited through Agent and Game Studio runs from Builder and returns 
   const script = page.getByLabel('Game script', { exact: true });
   const code = (await script.inputValue()) + '\n// Came from Game Studio';
   await script.fill(code);
-  const { page: agent, href } = await sendCopy(page, 'Agent');
+  const { page: agent, href } = await sendCopy(page, 'Continue in Agent');
   await expect(agent).toHaveURL(/\/studio\/$/);
   const edit = agent.getByRole('button', { name: 'Open Game Studio', exact: true });
   await edit.click({ timeout: 30000 });
@@ -44,7 +44,7 @@ test('a game edited through Agent and Game Studio runs from Builder and returns 
   await editor.getByRole('button', { name: 'Script', exact: true }).click();
   const copy = editor.getByLabel('Game script', { exact: true });
   await expect(copy).toHaveValue(code);
-  await expect(editor.getByRole('button', { name: 'Open in another SoftN app' })).toHaveCount(0);
+  await expect(editor.getByRole('button', { name: 'Share', exact: true })).toHaveCount(0);
   const winning = code.replace('game.speed = game.project.speed;',
     'for (const item of game.pickups) game.objects.get(item.id).position.copy(game.player.position);');
   expect(winning).not.toBe(code);
@@ -80,12 +80,12 @@ test('Game Studio can send independent playable copies to Builder and Runtime on
   await page.goto('/game/');
   test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
     Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
-  const { page: builder } = await sendCopy(page, 'Builder');
+  const { page: builder } = await sendCopy(page, 'Continue in Builder');
   await expect(builder).toHaveURL(/\/builder\/$/);
   await expect(builder.getByTitle('Maple Shrine', { exact: true }).first()).toBeVisible({ timeout: 30000 });
   await score(builder, 0);
   await builder.close();
-  const { page: player } = await sendCopy(page, 'Universal player');
+  const { page: player } = await sendCopy(page, 'Play in Runtime');
   await expect(player).toHaveURL(/\/web\//);
   await score(player, 0);
 });
@@ -98,15 +98,18 @@ test('Game Studio offers a keyboard-accessible file export if local transfers ar
     });
   });
   await page.goto('/game/');
-  const trigger = page.getByRole('button', { name: 'Open in another SoftN app' });
+  const trigger = page.getByRole('button', { name: 'Share', exact: true });
   await trigger.press('ArrowDown');
-  await expect(page.getByRole('button', { name: /^Agent/ })).toBeFocused();
+  await expect(page.getByRole('button', { name: /^Publish to SoftN/ })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('button', { name: /^Continue in Agent/ })).toBeFocused();
   await page.keyboard.press('Enter');
-  const dialog = page.getByRole('dialog', { name: 'Open in Agent' });
+  const dialog = page.getByRole('dialog', { name: 'Continue in Agent' });
   await expect(dialog.getByRole('alert')).toContainText('storage is unavailable');
   await expect(dialog.getByRole('link')).toHaveCount(0);
   const downloaded = page.waitForEvent('download');
-  await dialog.getByRole('button', { name: 'Export .softn' }).press('Enter');
+  await dialog.getByRole('button', { name: 'Download .softn' }).press('Enter');
   expect((await downloaded).suggestedFilename()).toBe('Maple Shrine.softn');
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toBeFocused();

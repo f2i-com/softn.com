@@ -8,6 +8,7 @@ import {
 } from '@softn/game';
 import { NumberField, Vector } from './Fields';
 import { CurvePathFields } from './CurvePathFields';
+import { undoKey } from './undoKeys';
 import './geometryNodes.css';
 
 interface Props {
@@ -169,7 +170,7 @@ export function GeometryNodeFields({graph,change,node,nodes}:Props) {
       {sources.map((s,i)=><option value={i} key={i}>{s.name} · {s.graph.groups[0].name}</option>)}
     </select>}
     {open && createPortal(<section className="gn-panel" role="dialog" aria-label="Geometry Nodes"
-      onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape')setOpen(false);}}>
+      onKeyDown={e=>{if(!undoKey(e))e.stopPropagation();if(e.key==='Escape')setOpen(false);}}>
       <div className="gn-bar">
         <Network size={16}/><strong>Geometry Nodes</strong>
         <select aria-label="Geometry group" value={g.id} onChange={e=>{setActive(e.target.value);setSelected('');}}>

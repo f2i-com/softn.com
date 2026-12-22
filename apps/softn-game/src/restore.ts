@@ -1,7 +1,7 @@
 import { openBundleArchive } from '@softn/bundle-format';
 import { cellPath, levelIdPattern, maxTextureAssets, shaderSamplers, textureAssetPath, validateProject,
   type GameNode, type GameProject, type ShaderTexture } from '@softn/game';
-import { embeddedLevel, maxProjectBytes } from './bundle';
+import { embeddedLevel, maxProjectBytes } from './projectFile';
 import { agentBlocker, isGameAgent } from './agentProject';
 
 type Content = string | Uint8Array;

@@ -57,7 +57,7 @@ export function VehicleFields({ body, project, node, update, change }: VehiclePr
       {!vehicle ? <button onClick={() => update({ vehicle: createVehicleSettings(node.scale, mass) })}>
         Add four wheels
       </button> : <>
-        <p>Drive with physics.setVehicleInput(&apos;{node.id}&apos;, throttle, steering, brake). Use −1 to 1 for throttle and steering, 0 to 1 for brake.</p>
+        <p>Drive with physics.setVehicleInput(&apos;{node.id}&apos;, throttle, steering, brake). Use −1 to 1 for throttle and steering, 0 to 1 for brake. For keys and a gamepad alike, pass game.input.drive, game.input.moveX and game.input.brake.</p>
         {missing > 0 && <button disabled={full || vehicle.wheels.some(w => !w.visual && w.radius > 50)}
           onClick={createVisuals}>Create wheel visuals ({missing})</button>}
         {full && <p>Free up space in the scene or link existing scenery below.</p>}

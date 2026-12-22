@@ -1,15 +1,35 @@
-import { createGameCamera, frameCamera, type GameLens, type GameProject } from '@softn/game';
+import { useEffect, useState } from 'react';
+import { createGameCamera, frameCamera, lensScale, type GameLens, type GameProject } from '@softn/game';
 import { Vector3 } from 'three';
+import { edgeChoice, keepEdgesSmooth } from './edges';
 import { ColorField, NumberField, Slider } from './Fields';
+
+/** What supersampling comes to when the game fills this window. */
+function useSupersampling() {
+  const measure = () => {
+    const density = Math.min(window.devicePixelRatio || 1, 2);
+    return lensScale(window.innerWidth * density, window.innerHeight * density, { supersample: true }, false);
+  };
+  const [scale, set] = useState(measure);
+  useEffect(() => {
+    const update = () => set(measure());
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+  return Math.round(scale * 100);
+}
 
 export function LensFields({project,change}:{
   project:GameProject;
   change:(fields:Partial<GameProject>,group?:string)=>boolean;
 }) {
   const lens=project.lens ?? {};
+  const plain=!project.lens && !project.bloom && !project.occlusion;
+  const supersampling=useSupersampling();
   function set(fields:GameLens) {
-    change({lens:{ ...lens,...fields }},'lens-'+Object.keys(fields)[0]);
+    change(keepEdgesSmooth(project,{lens:{ ...lens,...fields }}),'lens-'+Object.keys(fields)[0]);
   }
+  const smooth:GameLens={edges:lens.edges ?? 'fast',antialias:undefined};
   function focus(id:string) {
     const node=project.nodes.find(n=>n.id===id);
     if(!node) return;
@@ -20,17 +40,25 @@ export function LensFields({project,change}:{
   }
   return <>
     <div className="actions">
-      <button onClick={()=>set({filmic:true,exposure:-.45,saturation:1.08,contrast:1.04,warmth:.16,vignette:.28,antialias:true})}>Cinema</button>
+      <button onClick={()=>set({filmic:true,exposure:-.45,saturation:1.08,contrast:1.04,warmth:.16,vignette:.28,...smooth})}>Cinema</button>
       <button onClick={()=>set({filmic:true,exposure:-.3,saturation:1.18,contrast:1.02,warmth:0,vignette:.22,
-        antialias:true,aperture:17,focusRange:.6,focusDistance:project.camera ? new Vector3(...project.camera.position)
+        ...smooth,aperture:17,focusRange:.6,focusDistance:project.camera ? new Vector3(...project.camera.position)
           .distanceTo(new Vector3(...project.camera.target)) : 19})}>Miniature</button>
-      <button disabled={!project.lens} onClick={()=>change({lens:undefined})}>Reset lens</button>
+      <button disabled={!project.lens} onClick={()=>change({lens:project.bloom || project.occlusion ? {edges:'fast'} : undefined})}>Reset lens</button>
     </div>
-    <label className="field"><input type="checkbox" checked={!!lens.antialias}
-      onChange={e=>set({antialias:e.target.checked})}/>Edge smoothing</label>
-    <label className="field" title="Render at up to 150% per axis, within the post-processing pixel budget. Disabled in Performance mode.">
+    {plain ? <p>Edges are smooth without effects. Bloom, occlusion and the settings below add a choice of how to smooth them.</p> :
+      <label className="field"><span>Edges</span><select value={edgeChoice(lens)} onChange={e=>{
+        const edges=e.target.value;
+        set({edges:edges==='fast' || edges==='fine' ? edges : undefined,antialias:undefined});
+      }}>
+        <option value="off">Off</option><option value="fast">Fast</option><option value="fine">Fine</option>
+      </select></label>}
+    {lens.edges==='fine' && <p>Four samples per pixel. Phones and Performance quality use Fast.</p>}
+    <label className="field" title="Draw a larger picture and shrink it. Off in Performance quality.">
       <input type="checkbox" checked={!!lens.supersample}
         onChange={e=>set({supersample:e.target.checked})}/>Supersampling</label>
+    {lens.supersample && <p>Full screen in this window draws {supersampling}% of the width and height.
+      {supersampling<120 && ' A window this large leaves little room for it. Try Fine edges.'}</p>}
     <label className="field"><input type="checkbox" checked={!!lens.filmic}
       onChange={e=>set({filmic:e.target.checked})}/>Filmic highlights</label>
     <Slider label="Exposure" min={-6} max={6} step={.05} value={lens.exposure ?? 0} change={exposure=>set({exposure})}/>

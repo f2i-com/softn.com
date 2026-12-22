@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Crosshair, Move, Plus, Trash2 } from 'lucide-react';
-import { maxLights, type GameProject, type SceneLight } from '@softn/game';
+import { defaultSunColor, maxLights, maxShadowDistance, minShadowDistance, startingLight, sunDirection,
+  type GameProject, type SceneLight, type SunDirection } from '@softn/game';
 import { ColorField, NumberField, Slider, Vector } from './Fields';
 
 export type LightHandle = { id:string; part:'position'|'target' };
@@ -9,6 +10,30 @@ export interface LightingProps {
   change: (patch: Partial<GameProject>, group?: string) => boolean;
   handle?: LightHandle;
   editLight: (value?: LightHandle) => void;
+}
+
+const tenth = (angle: number) => Math.round(angle*10)/10;
+
+/** Where the sun stands, its colour and how far its shadows reach. */
+export function SunFields({ project, change }: Pick<LightingProps,'project' | 'change'>) {
+  const { shadows, weather } = project, sun = sunDirection(project);
+  const aim = (fields: Partial<SunDirection>, group: string) =>
+    change({ sunDirection:{ ...sun,...fields } },group);
+  return <>
+    {weather ? <p>Weather sets where the sun stands and its colour.</p> : <>
+      <Slider label="Sun height °" max={90} step={1} value={tenth(sun.elevation)} change={elevation => aim({elevation},'sunHeight')}/>
+      <Slider label="Sun direction °" min={-180} max={180} step={1} value={tenth(((sun.azimuth+540)%360+360)%360-180)}
+        change={azimuth => aim({azimuth},'sunAzimuth')}/>
+      <ColorField label="Sun colour" color={project.sunColor ?? defaultSunColor} change={sunColor => change({sunColor},'sunColor')}/>
+    </>}
+    <label className="field"><span>Shadows follow the view</span><input type="checkbox" checked={!!shadows}
+      onChange={e => change({shadows:e.target.checked ? {...startingLight.shadows} : undefined})}/></label>
+    {shadows ? <>
+      <Slider label="Shadow distance" min={minShadowDistance} max={maxShadowDistance} step={1} value={shadows.distance}
+        change={distance => change({shadows:{distance}},'shadowDistance')}/>
+      <p>A shorter distance gives sharper shadows. Performance quality reaches half as far.</p>
+    </> : <p>Sun shadows stay within 7 units of the centre. Let them follow the view in a larger world.</p>}
+  </>;
 }
 
 export function LightFields({ project, change, handle, editLight }: LightingProps) {
@@ -74,23 +99,5 @@ export function LightFields({ project, change, handle, editLight }: LightingProp
       {lights.filter(l => !l.hidden && l.type !== 'point' && l.shadow).length > 2 &&
         <p>Only the first two enabled shadow lights cast shadows.</p>}
     </> : <p>Add a point, spot or directional light. Move and aim it in the viewport.</p>}
-  </>;
-}
-
-export function CameraFields({project,change}: Pick<LightingProps,'project'|'change'>) {
-  const camera = project.camera;
-  if (!camera) return <p>Frame a shot and choose Use view for play from the camera menu.</p>;
-  const height = camera.orthoHeight;
-  return <>
-    <label className="field"><span>Projection</span><select value={height ? 'ortho' : 'perspective'}
-      onChange={e => change({camera:{ ...camera,orthoHeight:e.target.value === 'ortho' ? 10 : undefined }})}>
-      <option value="perspective">Perspective</option><option value="ortho">Orthographic</option>
-    </select></label>
-    {height ? <div className="field"><span>View height</span><NumberField label="View height" min={0.01} value={height}
-      onChange={orthoHeight => change({camera:{...camera,orthoHeight}},'view-height')}/></div>
-      : <Slider label="Vertical FOV" min={5} max={150} step={0.1} value={camera.fov ?? 32}
-        change={fov => change({camera:{...camera,fov}},'view-fov')}/>}
-    <Vector title="Position" value={camera.position} onChange={position => change({camera:{...camera,position}},'view-position')}/>
-    <Vector title="Look at" value={camera.target} onChange={target => change({camera:{...camera,target}},'view-target')}/>
   </>;
 }

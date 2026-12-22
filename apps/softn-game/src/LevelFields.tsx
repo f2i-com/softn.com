@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { ChevronDown, MapPinned, Trash2 } from 'lucide-react';
 import { sha256Hex } from '@softn/bundle-format';
 import { maxLevelBytes, validateLevels, type GameProject, type LevelLink } from '@softn/game';
-import { embeddedLevel, inspectLevel } from './bundle';
+import { embeddedLevel, inspectLevel } from './projectFile';
 
 export function LevelFields({project,change,fail}:{
   project:GameProject;

@@ -1,0 +1,27 @@
+.studio-dialog.new-scene { width: min(880px, 95vw); height: fit-content; max-height: 92dvh; background: #161a21; border-radius: 16px }
+.starters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 20px; overflow: auto }
+.starters img, .starters i { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover }
+.starters i { display: grid; place-items: center; background: #1a1f27; color: var(--dim) }
+.starters i svg { width: 34px; height: 34px }
+.starters .sample-open strong, .starters .sample-open span { padding-inline: 14px }
+.starters .sample-open strong { font-size: 15px; font-weight: 600; color: var(--text); margin-top: 6px }
+.starters .sample-open span { font-size: 12px; font-weight: 400; color: var(--muted) }
+.play-warnings > button { width: 34px; height: 34px; padding: 0; color: #f7d794; background: #3a3222; border: 1px solid #6b5a33 }
+.play-warnings .options { right: 0; left: auto; width: min(320px, calc(100vw - 24px)); padding: 12px }
+.play-warnings .options h2 { margin-bottom: 6px }
+.play-warnings .options p { font-size: 13px; color: var(--text) }
+.play-warnings .options li { padding: 8px 0 }
+.play-warnings .options li + li { border-top: 1px solid var(--border) }
+.play-warnings .options ul { list-style: none; margin: 0; padding: 0 }
+.play-warnings .options li div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px }
+.play-warnings .options li button { width: auto; height: 30px; background: #343d48 }
+@media (max-width: 760px) {
+  .studio-dialog.new-scene { width: 95vw; height: fit-content; border-radius: 14px }
+  .starters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px }
+}
+@media (max-width: 640px) {
+  .play-warnings .options { position: fixed; right: 8px; top: 49px; max-height: calc(100dvh - 60px) }
+}
+@media (pointer: coarse) {
+  .play-warnings .options li button { height: 44px }
+}

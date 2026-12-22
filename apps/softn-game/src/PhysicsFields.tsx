@@ -53,11 +53,21 @@ function WorldFields({ project, change }: PhysicsProps) {
       <NumberField label="Floor height" value={settings?.floor ?? 0}
         onChange={floor => update({ floor }, 'floor')}/>
     </div>}
+    <p>{settings?.floor === null ? 'Whatever has nothing below it falls.' : 'The plane goes on between your objects, so nothing falls past it. The view tints it blue.'}</p>
     <p>Add a body or terrain to start simulating. Terrain replaces the ground under its surface.</p>
     <NewSoftBody project={project} change={change}/>
     {settings && <button onClick={() => change({ physics: undefined })}>Reset world physics</button>}
   </div>;
 }
+
+type BodyType = BodySettings['type'];
+/** The body of an object after another choice in the Body list. What only a dynamic body has goes with it. */
+export function bodyOfType(body: BodySettings | undefined, type?: BodyType): BodySettings | undefined {
+  const dynamic = type === 'dynamic';
+  return type && { ...body, type, vehicle: dynamic ? body?.vehicle : undefined, fluid: dynamic ? undefined : body?.fluid, joint: dynamic ? body?.joint : undefined };
+}
+/** A wheel moves with its chassis and has no body of its own. */
+export const chassisOf = (node: GameNode, { nodes }: GameProject) => nodes.find(n => n.body?.vehicle?.wheels.some(w => w.visual === node.id));
 
 type UpdateBody = (fields: Partial<BodySettings>, group?: string) => void;
 
@@ -228,20 +238,15 @@ function AxisLocks({ title, value = [false, false, false], change }: {
 function BodyFields({ node, patch, project, change }: PhysicsProps & { node: GameNode }) {
   const body = node.body;
   const player = node.role === 'player';
-  const chassis = project.nodes.find(n => n.body?.vehicle?.wheels.some(w => w.visual === node.id));
+  const chassis = chassisOf(node, project);
   if (chassis) return <div className="fields"><p>Wheel visual for {chassis.name}. Unlink it under Vehicle on
     that chassis to give it a separate rigid body.</p></div>;
   const update = (fields: Partial<BodySettings>, group?: string) =>
     patch({ body: { ...body!, ...fields } }, group);
   return <div className="fields">
     <label className="field"><span>Body</span>
-      <select value={body ? (player ? 'dynamic' : body.type) : 'auto'} onChange={e => {
-        const type = e.target.value;
-        patch({ body: type === 'auto' ? undefined : { ...body, type: type as BodySettings['type'],
-          vehicle: type === 'dynamic' ? body?.vehicle : undefined,
-          fluid: type === 'dynamic' ? undefined : body?.fluid,
-          joint: type === 'dynamic' ? body?.joint : undefined } });
-      }}>
+      <select value={body ? (player ? 'dynamic' : body.type) : 'auto'} onChange={e =>
+        patch({ body: bodyOfType(body, e.target.value === 'auto' ? undefined : e.target.value as BodyType) })}>
         <option value="auto">{player || node.role === 'solid' ? 'Automatic' : 'None'}</option>
         {!player && <option value="static">Static</option>}
         {!player && <option value="kinematic">Kinematic</option>}

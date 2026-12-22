@@ -1,6 +1,6 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { createGameBackend } from '../../packages/@softn/game/src/backend';
-import { createProject, makeNode } from '../../packages/@softn/game/src/project';
+import { createProject, makeNode, type GameProject } from '../../packages/@softn/game/src/project';
 import { keepShadowRoots, seeIn, textIn } from '../helpers/container';
 import { test } from '../helpers/offlineSite';
 
@@ -50,6 +50,53 @@ test('the runtime opens a Game Studio project and restores its XDB score offline
   await card.click();
   await expect.poll(() => textIn(page, '#saved-score'), { timeout: 45_000 }).toBe('Score 14');
   await expect.poll(renderer).toMatch(/^(webgpu|webgl2)$/);
+});
+
+/** Open a project in the runtime as a person does, and touch nothing after that. */
+async function openProject(page: Page, project: GameProject) {
+  await keepShadowRoots(page);
+  await page.goto('/web/');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open file', exact: true }).click();
+  await (await chooser).setFiles({ name: 'Game.game.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(project)) });
+}
+
+test('the runtime answers a game\'s screens by keyboard without a click in it first', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openProject(page, { ...createProject('Quick Loss'), nodes: [makeNode('fox', 'fox', { role: 'player' })],
+    hud: { items: [], title: { title: 'Quick Loss' }, lose: { title: 'Too slow' } },
+    graph: { nodes: [{ id: 'soon', kind: 'timer', seconds: 1, next: 'lose', x: 0, y: 0 }, { id: 'lose', kind: 'end', result: 'lose', x: 200, y: 0 },
+      { id: 'begin', kind: 'start', next: 'say', x: 0, y: 200 }, { id: 'say', kind: 'message', text: 'Be quick', x: 200, y: 200 }] } });
+  const screen = () => textIn(page, '.hud-screen:not([hidden]) h1');
+  await expect.poll(async () => (await seeIn(page, '#loading'))?.text ?? 'gone', { timeout: 60_000, intervals: [50] }).toContain('Quick Loss');
+  await expect.poll(async () => (await seeIn(page, '#loading'))?.text ?? 'gone', { timeout: 60_000 }).toBe('gone');
+  expect([await screen(), await textIn(page, '#message')]).toEqual(['Quick Loss', '']);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => textIn(page, '#message')).toBe('Be quick');
+  await expect.poll(screen, { timeout: 30_000 }).toBe('Too slow');
+  await page.waitForTimeout(700);
+  await page.keyboard.press('Space');
+  await expect.poll(screen, { intervals: [50] }).toBeFalsy();
+  await expect.poll(screen, { timeout: 30_000 }).toBe('Too slow');
+  // Tab finds the screen's button first, for what lies behind it is out of reach.
+  await page.keyboard.press('Tab');
+  expect((await seeIn(page, '.hud-screen:not([hidden]) button'))?.focused).toBe(true);
+});
+
+test('a browser that cannot draw in a worker is told so', async ({ browser, baseURL, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Takes OffscreenCanvas away as the worker is fetched.');
+  // A service worker would answer for the file before the test can change it.
+  const context = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+  const page = await context.newPage();
+  await page.addInitScript(() => { delete (window as { OffscreenCanvas?: unknown }).OffscreenCanvas; });
+  await page.route(/container-worker[^/]*\.js/, async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: 'delete self.OffscreenCanvas;' + await response.text() });
+  });
+  await openProject(page, { ...createProject('Old Browser'), nodes: [makeNode('fox', 'fox', { role: 'player' })] });
+  await expect.poll(() => textIn(page, '#loading'), { timeout: 60_000 }).toBe('Old Browser' +
+    'This browser cannot play 3D games: update it, or open the game in a current version of Chrome, Edge, Firefox or Safari.');
+  await context.close();
 });
 
 test('the built player opens an opted-in editable game and runs a disposable manual session', async ({ page }) => {

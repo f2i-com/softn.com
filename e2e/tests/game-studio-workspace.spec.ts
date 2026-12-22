@@ -166,8 +166,7 @@ test('try Manta School without replacing the open draft, then edit and undo', as
   await expect(page.locator('.now-playing')).toHaveText('Manta School');
   await expect(page.locator('.player .loading')).toHaveCount(0, { timeout: 30000 });
   await button('Pause game').click();
-  await expect(button('Resume')).toBeVisible();
-  await button('Resume').click();
+  await button('Resume game').click();
   await expect(button('Pause game')).toBeVisible();
   await button('Stop').click();
   await expect(search).toHaveValue('reef');

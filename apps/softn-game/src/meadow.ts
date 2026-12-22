@@ -138,10 +138,14 @@ export function start(game) {
   const butterfly = game.objects.get('butterfly');
   if (butterfly) hoverHeight = butterfly.position.y;
 
-  const tip = document.getElementById('message');
-  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-  if (tip) tip.textContent = touch ? 'Hold an arrow to collect the coins'
-    : 'Collect the coins  ·  WASD to move  ·  E to bounce';
+  device(game);
+}
+
+// Again when the player goes over to a gamepad or back to the keys. A touch screen has no button to bounce with.
+export function device(game) {
+  const tip = document.getElementById('message'), { input } = game;
+  if (tip && !game.won) tip.textContent = input.device === 'touch' ? 'Hold an arrow to collect the coins'
+    : 'Collect the coins  ·  ' + input.nameOf('move') + ' to move  ·  ' + input.nameOf('use') + ' to bounce';
 }
 
 export function update(game) {

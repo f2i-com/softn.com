@@ -8,12 +8,17 @@ import { ConstraintFields } from './ConstraintFields';
 import { PhysicsFields } from './PhysicsFields';
 import { EnvironmentFields } from './EnvironmentFields';
 import { LensFields } from './LensFields';
+import { keepEdgesSmooth } from './edges';
 import { NavigationFields } from './NavigationFields';
 import { MotionFields } from './MotionFields';
 import { ParticleFields } from './ParticleFields';
 import { TerrainFields } from './TerrainFields';
-import { CameraFields, LightFields, type LightingProps } from './LightingFields';
-import { Camera, Lightbulb } from 'lucide-react';
+import { LightFields, type LightingProps } from './LightingFields';
+import { CameraFields } from './CameraFields';
+import { ObjectSound, SoundFields } from './SoundFields';
+import { DisplayFields } from './DisplayFields';
+import { ControlsFields } from './ControlsFields';
+import { AppWindow, Keyboard, Camera, Lightbulb, Volume2 } from 'lucide-react';
 import { RigEditor } from './RigEditor';
 import { ModifierFields } from './ModifierFields';
 import { useRef, useState, type ReactNode } from 'react';
@@ -42,6 +47,10 @@ interface InspectorProps extends LightingProps {
   bone: number;
   selectBone: (bone: number) => void;
   setBrush: (brush: TerrainBrush | null) => void;
+  /** Shown in place of the fields of one object. */
+  several?: ReactNode;
+  /** Look through the game camera in the viewport. */
+  showCamera?: () => void;
 }
 
 function Section({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
@@ -54,7 +63,7 @@ function Section({ icon, title, children }: { icon: ReactNode; title: string; ch
 function NameField({ value, change, maxLength = 80 }: { value: string; change: (name: string) => void; maxLength?: number }) {
   const [empty, setEmpty] = useState(false);
   return <input type="text" aria-label="Name" maxLength={maxLength} value={empty ? '' : value}
-    onChange={e => { setEmpty(!e.target.value); if (e.target.value) change(e.target.value); }}
+    onChange={e => { setEmpty(!e.target.value); if (e.target.value && e.target.value !== value) change(e.target.value); }}
     onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} onBlur={() => setEmpty(false)} />;
 }
 
@@ -64,7 +73,7 @@ function InteractionFields({ node, project, patch }: Pick<InspectorProps, 'proje
   if (action?.requires) objectives.add(action.requires);
   function field(key: 'message'|'objective', title: string) {
     if (!action) return;
-    return <label className="field"><span>{title}</span>
+    return <label className="field words"><span>{title}</span>
       <input type="text" key={action[key]} maxLength={80} defaultValue={action[key]}
         onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
         onBlur={e => {
@@ -88,7 +97,10 @@ function InteractionFields({ node, project, patch }: Pick<InspectorProps, 'proje
       </label>
       <Slider label="Interaction radius" value={action.radius} min={0.01} max={50}
         change={radius=>patch({interaction:{...action,radius}},'interaction-radius')}/>
-      <p>Press E in range to complete this objective once. Agents use the same interaction with target <code>{node.id}</code>.</p>
+      <label className="field"><span>Can be used again</span><input type="checkbox" checked={!!action.again}
+        onChange={e=>patch({interaction:{...action,again:e.target.checked || undefined}})}/></label>
+      <p>Press E{project.controls?.gamepad !== false && ', or X / Square on a gamepad,'} in range to use it{action.again ? ', as often as you like' : ' once'}. Agents
+        use the same interaction with target <code>{node.id}</code>.</p>
     </>}
   </>;
 }
@@ -172,7 +184,7 @@ export function Inspector(props: InspectorProps) {
         </>}
       </div>
     </div>
-    {node ? <div key={node.id} className="scroll">
+    {props.several ?? (node ? <div key={node.id} className="scroll">
       <div className="object-name"><NodeIcon kind={node.kind}/><NameField value={node.name} change={name => patch({ name }, 'name')}/>
         <span className="object-role" data-role={node.role}>{node.role}</span>
       </div>
@@ -228,14 +240,15 @@ export function Inspector(props: InspectorProps) {
         <p>{{
           player: 'Move with WASD or the arrow keys. Press Space to jump.',
           pickup: 'Touch to collect. Collect every pickup to win.',
-          solid: 'Blocks the player. Add a body to customize its collider.',
-          scenery: node.softBody ? 'Remove the soft body under Physics before changing role or adding a rig.' :
-            'Add a body under Physics to enable collisions.',
+          solid: node.body ? 'Blocks the player.' : 'Blocks the player. Add a body to customize its collider.',
+          scenery: node.softBody ? 'Remove the soft body under Physics before changing role or adding a rig.' : node.body ?
+            'Its body under Physics decides what it collides with.' : 'Add a body under Physics to enable collisions.',
         }[node.role]}</p>
       </Section>}
       <Section title="Navigation" icon={<Waypoints/>}><NavigationFields project={project} node={node} change={change} patch={patch}/></Section>
       <MotionFields project={project} selected={node} change={change}/>
       <ParticleFields node={node} nodes={project.nodes} patch={patch}/>
+      <ObjectSound project={project} node={node} patch={patch} fail={props.fail}/>
       <PhysicsFields project={project} node={node} change={change} patch={patch}/>
     </div> : <div className="scroll">
       <div className="object-name"><Globe2 size={16}/><NameField value={project.name} maxLength={64} change={name => change({ name }, 'title')}/></div>
@@ -243,7 +256,7 @@ export function Inspector(props: InspectorProps) {
         <ColorField color={project.background} change={background => change({ background }, 'background')}/>
         <Slider label="Sunlight" value={project.sun} max={8} change={sun => change({ sun }, 'sun')}/>
         <Slider label="Fill" max={4} value={project.fill ?? 1} change={fill => change({fill},'fill')}/>
-        <Slider label="Bloom" max={2} value={project.bloom ?? 0} change={bloom => change({bloom},'bloom')}/>
+        <Slider label="Bloom" max={2} value={project.bloom ?? 0} change={bloom => change(keepEdgesSmooth(project,{bloom}),'bloom')}/>
         <EnvironmentFields project={project} change={change} fail={props.fail}/>
         <label className="field"><span>Distance fog</span><input type="checkbox" checked={!!project.fog}
           onChange={e => change({fog:e.target.checked ? {color:project.background,density:0.04} : undefined})}/></label>
@@ -260,7 +273,10 @@ export function Inspector(props: InspectorProps) {
       <AnimationLODFields project={project} change={change}/>
       <LevelFields project={project} change={change} fail={props.fail}/>
       <Section title="Lights" icon={<Lightbulb/>}><LightFields {...props}/></Section>
-      <Section title="Game camera" icon={<Camera/>}><CameraFields project={project} change={change}/></Section>
+      <Section title="Game camera" icon={<Camera/>}><CameraFields project={project} change={change} show={props.showCamera}/></Section>
+      <Section title="Controls" icon={<Keyboard/>}><ControlsFields project={project} change={change}/></Section>
+      <Section title="Display" icon={<AppWindow/>}><DisplayFields project={project} change={change}/></Section>
+      <Section title="Sounds" icon={<Volume2/>}><SoundFields project={project} change={change} fail={props.fail}/></Section>
       <Section title="Lens and colour" icon={<Camera/>}><LensFields project={project} change={change}/></Section>
       <Section title="Gameplay" icon={<Gamepad2/>}>
         {speed}
@@ -271,6 +287,6 @@ export function Inspector(props: InspectorProps) {
       <Section title="Navigation" icon={<Waypoints/>}><NavigationFields project={project} change={change} patch={patch}/></Section>
       <MotionFields project={project} change={change}/>
       <PhysicsFields project={project} change={change} patch={patch}/>
-    </div>}
+    </div>)}
   </aside>;
 }

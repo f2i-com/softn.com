@@ -74,8 +74,8 @@ it('clears a failed preview when a new project starts in the same player',async(
     await act(async()=>root.render(<Player project={createProject('Broken')} />));
     expect(host.textContent).toContain('Invalid scene');
     await act(async()=>root.render(<Player project={createProject('Working')} />));
-    expect(host.textContent).toBe('Starting ZIPP…');
+    expect(host.querySelector('.play-view')!.textContent).toBe('Starting ZIPP…');
     await act(async()=>finish(handle));
-    expect(host.textContent).toBe('');
+    expect(host.querySelector('.play-view')!.textContent).toBe('');
   } finally {act(()=>root.unmount());}
 });

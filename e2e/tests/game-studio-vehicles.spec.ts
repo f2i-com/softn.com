@@ -65,14 +65,14 @@ test('release the Stunt Lab ragdoll, land on the mat and restore the harness on 
   await page.locator('button.node').filter({ hasText: 'Left thigh' }).click();
   await expect(page.getByLabel('Minimum twist')).toHaveValue('-35');
   await play();
-  await message().toContain('Release the harness');
+  await message().toContain('release the harness');
   // A tap between display frames must reach the next ZIPP update.
   await page.keyboard.press('Space');
   await score().toBe('Landed');
   await message().toContain('On target!');
   await page.keyboard.press('r');
   await score().toBe('Ready');
-  await message().toContain('Release the harness');
+  await message().toContain('release the harness');
 });
 
 // The HUD and physics could still work with a missing model or a stale

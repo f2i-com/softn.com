@@ -8,6 +8,7 @@ import { MaterialCanvas, rampBackground, toHex } from './MaterialCanvas';
 import { TextureField } from './TextureField';
 import { mountShaderPreview, noPreview } from './ShaderEditor';
 import { StudioDialog } from './StudioDialog';
+import { useDialogUndo } from './undoKeys';
 import './material.css';
 
 interface Draft extends Pick<ShaderProgram, 'texture'|'maps'> { graph: MaterialGraph }
@@ -110,18 +111,18 @@ function Ramp({ node, edit }: { node: MaterialNode; edit: (patch: Partial<Materi
   }
   return <>
     <div className="mat-ramp" style={{ background: stops.length === 1 ? toHex(stop.color) : rampBackground(node) }}>
-      {stops.map((s,j) => <button key={j} aria-label={'Color stop ' + (j+1)} aria-pressed={j === i}
+      {stops.map((s,j) => <button key={j} aria-label={'Colour stop ' + (j+1)} aria-pressed={j === i}
         style={{ left: (s.at * 100) + '%', background: toHex(s.color) }} onClick={() => pick(j)}/>)}
     </div>
     <div className="actions">
       <select aria-label="Selected stop" value={i} onChange={e => pick(+e.target.value)}>
         {stops.map((s,j) => <option key={j} value={j}>Stop {j+1} · {Math.round(s.at*100)}%</option>)}
       </select>
-      <button className="icon" title="Add color stop" disabled={stops.length >= 32} onClick={add}><Plus/></button>
-      <button className="icon" title="Remove color stop" disabled={stops.length <= 1}
+      <button className="icon" title="Add colour stop" disabled={stops.length >= 32} onClick={add}><Plus/></button>
+      <button className="icon" title="Remove colour stop" disabled={stops.length <= 1}
         onClick={() => edit({ stops: stops.filter((_s,j) => j !== i) })}><Trash2/></button>
     </div>
-    <ColorField label="Stop color" color={toHex(stop.color)} change={c => update({ color: linear(c) }, 'stop')}/>
+    <ColorField label="Stop colour" color={toHex(stop.color)} change={c => update({ color: linear(c) }, 'stop')}/>
     <Slider label="Position" min={stops[i-1]?.at ?? 0} max={stops[i+1]?.at ?? 1} value={stop.at}
       change={at => update({ at }, 'at')}/>
     <Slider label="Opacity" value={stop.alpha} change={alpha => update({ alpha }, 'alpha')}/>
@@ -143,7 +144,7 @@ function Properties({ node, edit, remove, draft, load, report }: {
       select={image => edit({ image })} change={load} report={report}/>}
     {node.type === 'Surface' && node.links.Shader && <p>The connected shader replaces the material settings below.</p>}
     {node.type === 'Coordinates' && <p>Generated coordinates span the mesh bounds. UV uses the mesh’s texture coordinates.</p>}
-    {node.type === 'Glass' && <p>The tint shows light transmitted through one world unit. Increase thickness for deeper color or IOR for stronger refraction.</p>}
+    {node.type === 'Glass' && <p>The tint shows light transmitted through one world unit. Increase thickness for a deeper colour or IOR for stronger refraction.</p>}
     {node.type === 'Principled' && <p>Raise Transmission to refract the opaque scene through the nonmetallic part of this surface.</p>}
     {node.type === 'Geometry' && <p>Position is in Blender world axes. Directions and normals use view space.</p>}
     {spec.operations && <label className="field"><span>{node.stops ? 'Interpolation' : node.type === 'Wave' ? 'Direction' : 'Operation'}</span>
@@ -231,6 +232,7 @@ export function MaterialEditor({ node, apply, cancel }: Props) {
     mark(true);
     fit(f => f+1);
   }
+  useDialogUndo(draft, () => restore(true), () => restore(false));
   const change = (graph: MaterialGraph) => update({ ...draft, graph });
   const edit = (patch: Partial<MaterialNode>, key?: string) => {
     const nodes = graph.nodes.map(n => n === current ? { ...n, ...patch } : n);
@@ -295,7 +297,6 @@ export function MaterialEditor({ node, apply, cancel }: Props) {
   </>}>
     <div className="dialog-body" onKeyDown={e => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); restore(!e.shiftKey); }
       if (e.key === 'Delete') remove();
     }}>
       <div className="mat-left">
@@ -313,7 +314,7 @@ export function MaterialEditor({ node, apply, cancel }: Props) {
             fit(f => f+1);
           }}>
             <option value="" disabled>Presets</option>
-            <option value="Color">Solid color</option><option value="Checker">Checker</option>
+            <option value="Color">Solid colour</option><option value="Checker">Checker</option>
             <option value="Noise">Mineral</option><option value="Wave">Moving bands</option>
             <option value="Glaze">Glazed cells</option>
             <option value="Tiles">Porcelain tiles</option>

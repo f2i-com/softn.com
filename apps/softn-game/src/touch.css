@@ -1,0 +1,65 @@
+/* A finger needs more room than a pointer. Loaded last, for it only makes things larger. */
+@media (pointer: coarse) {
+  button, summary, .options a { min-height: 40px }
+  .icon, .add > button, .object-filter > button, .section-links > button, .panel-toggle, .view-bar .icon, .toolbox .icon,
+  .inspector .tools button, .library .bar .fold-assets, .constraints .actions .icon { width: 40px; height: 40px; flex-shrink: 0 }
+  .tools, .commands .tools { gap: 4px }
+  nav button, .panel-toggle, .commands > button, .commands .menu > button, .file > button, .options button, .options a,
+  .tree .node, .settings, .search input, .studio-dialog > .bar button { height: 44px }
+  .search input, .object-name input, .vector input, .field input:not([type=range],[type=checkbox],[type=color]), .fields select, .field select, .color { min-height: 44px }
+  .object-name input, .vector label, .fields select, .field select, .color { height: 44px }
+  .field { min-height: 44px }
+  input[type=color] { height: 32px }
+  .fields label.field > input[type=checkbox] { width: 24px; height: 24px }
+  /* The line stays thin. Only what answers to a finger grows. */
+  .field input[type=range] { height: 40px; background: linear-gradient(var(--track), var(--track)) center / 100% 4px no-repeat }
+  .field input[type=range]::-webkit-slider-thumb { width: 22px; height: 22px }
+  .workspace .panel-toggle, .commands .menu > button { min-width: 44px }
+  .tree .row .eye { width: 40px }
+  .tree .settings, .panel .bar { height: auto; min-height: 44px }
+  .root-row .icon, .folder .icon:first-child { width: 40px; margin-left: -8px }
+  .view-bar .snap-steps > button { width: 40px; margin-left: -8px }
+  .camera > button { height: 48px }
+  .library .bar button { height: 40px; min-width: 40px }
+  .library .bar { min-height: 48px }
+  .library { height: clamp(150px, 21vh, 195px) }
+  .toast .icon { width: 44px; height: 44px }
+  footer button, footer .hints, footer .save-state button { min-height: 0 }
+  .skip { display: none }
+}
+@media (pointer: coarse) and (min-width: 961px) and (max-width: 1240px) {
+  main:not(.playing) { grid-template-columns: 224px minmax(0,1fr) 300px }
+}
+@media (pointer: coarse) and (max-width: 960px) {
+  main:not(.playing) header { grid-template-columns: minmax(0,1fr) auto auto }
+  main:not(.playing) { --header-size: 60px }
+  .panel .bar { min-height: 52px }
+}
+@media (pointer: coarse) and (max-width: 800px) {
+  main:not(.playing) .brand { display: none }
+}
+@media (pointer: coarse) and (max-width: 640px) {
+  main:not(.playing) { --header-size: 108px }
+  main:not(.playing) header { grid-template-columns: minmax(0,1fr) auto; grid-template-rows: 54px 50px }
+  .commands .icon { width: 40px }
+  .commands { gap: 6px }
+  /* What the camera looks from is in the menu, and the first letters of it say little. */
+  .camera > button { width: 52px; padding: 0; font-size: 0; gap: 4px }
+  .view-bar .tools { gap: 0 }
+  .toolbox { gap: 2px }
+}
+@media (pointer: coarse) and (max-width: 430px) {
+  nav svg { display: none }
+}
+@media (pointer: coarse) and (max-width: 345px) {
+  .expand { bottom: 68px }
+}
+@media (pointer: coarse) and (max-height: 490px) {
+  main:not(.playing) { --header-size: 50px }
+  .toolbox .icon { width: 40px; height: 40px }
+  .library:not(.timeline-active)[data-folded=false] { min-height: 128px }
+}
+@media (pointer: coarse) and (max-width: 640px) and (max-height: 490px) {
+  main:not(.playing) { --header-size: 98px }
+  main:not(.playing) header { grid-template-rows: 49px 48px }
+}

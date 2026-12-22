@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { makeNode, type GameNode, type GamePrefab } from '@softn/game';
 import { bundleGame } from '../src/bundle';
+import { projectFile } from '../src/projectFile';
 import { autosave, captureDownloads, draft, draftKey, openEditor, scene, stored, stubBrowser } from './editorHarness';
 
 const MB = 1024 * 1024;
@@ -80,6 +81,13 @@ it('refuses to save a project file that Open project would reject', async () => 
   expect(files).toHaveLength(0);
   expect(editor.alerts()).toMatch(/99 MB.*96 MB/s);
   await editor.close();
+});
+
+it('measures a project in bytes, not in characters', () => {
+  // Each of these letters takes two bytes in the file.
+  const accents = (millions: number) => ({ ...scene('Cast'), code: 'é'.repeat(millions * MB) });
+  expect(() => projectFile(accents(49))).toThrow(/99 MB.*96 MB/s);
+  expect(JSON.parse(projectFile(accents(47))).code).toHaveLength(47 * MB);
 });
 
 it('refuses to export a game that players would reject', () => {

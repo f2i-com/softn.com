@@ -48,7 +48,8 @@ test('export a skinned ragdoll from an imported Blender NLA armature',async({pag
   await expect(page.getByLabel('Ragdoll driver')).toHaveValue('skin1-0');
   await page.getByLabel('Physics weight value').fill('0.75');
   const pendingExport=page.waitForEvent('download');
-  await page.getByRole('button',{name:/Export/}).first().click();
+  await page.getByRole('button',{name:'Share',exact:true}).click();
+  await page.getByRole('button',{name:/^Download \.softn/}).click();
   const files=unzipSync(Uint8Array.from(await readFile(await (await pendingExport).path())));
   const scene=JSON.parse(strFromU8(files['scene.json']));
   const arm=scene.nodes.find((n:{name:string})=>n.name==='Arm');
@@ -108,7 +109,7 @@ test('edit a locomotion tree then use root motion to finish Trailrunner in ZIPP'
   await current.selectOption('Idle');
   await click('Preview');
   await click('Play');
-  await message().toContain('Hold D to run');
+  await message().toContain('Run right');
   // start() sets the prompt before the first guest frame attaches input.
   await expect.poll(() => textIn(page,'#score'),{timeout:20000}).toContain('Idle');
   await page.keyboard.down('Shift');
@@ -120,7 +121,7 @@ test('edit a locomotion tree then use root motion to finish Trailrunner in ZIPP'
   }
   await expect.poll(() => textIn(page,'#score')).toContain('3 / 3');
   await page.keyboard.press('r');
-  await message().toContain('Hold D to run');
+  await message().toContain('Run right');
   await expect.poll(() => textIn(page,'#score')).toContain('0 / 3');
 });
 

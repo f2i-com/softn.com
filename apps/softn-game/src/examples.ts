@@ -1,5 +1,6 @@
 import { createGrove, validateProject, type GameProject } from '@softn/game';
-import { bundleGame, embeddedLevel } from './bundle';
+import { gameBuilder } from './gameBuilder';
+import { projectFromBundle } from './restore';
 
 export interface GameExample {
   name: string;
@@ -17,13 +18,34 @@ function example(name: string, category: GameExample['category'], description: s
 }
 
 async function linkedTrail() {
-  const { wildlightTrail, wildlightRidge } = await import('../../../examples/game-studio/Wildlight-Trail');
+  const [{ wildlightTrail, wildlightRidge }, { bundleGame, embeddedLevel }] = await Promise.all([
+    import('../../../examples/game-studio/Wildlight-Trail'), gameBuilder()]);
   return { ...wildlightTrail(), levels: [embeddedLevel('ridge', bundleGame(wildlightRidge()))] };
 }
 
-const islands = import.meta.glob<string>('../../../examples/game-studio/skybound/projects/*.game.json',
-  { query: '?raw', import: 'default' });
-async function island(name: 'Driftwood' | 'Bellspire') {
+const skybound = 'Skybound.softn';
+/** The published game holds everything the editor needs of both islands, so a built editor
+ * opens that one instead of carrying 46 MB of the same models and sounds as scripts. */
+export async function publishedIsland(level?: string, base: string = import.meta.env.BASE_URL) {
+  const missing = new Error('This copy of Game Studio comes without the Skybound example.');
+  const answer = await fetch(new URL('../examples/' + skybound, new URL(base, location.href)));
+  if (answer.status === 404) throw missing;
+  if (!answer.ok) throw new Error('The example could not be loaded (' + answer.status + '). Try again.');
+  const bytes = new Uint8Array(await answer.arrayBuffer());
+  // A server may answer an unknown address with its start page.
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw missing;
+  const project = projectFromBundle(bytes);
+  if (!level) return project;
+  const bundle = project.levels?.find(link => link.id === level)?.bundle;
+  if (!bundle) throw missing;
+  return projectFromBundle(Uint8Array.from(atob(bundle), c => c.charCodeAt(0)));
+}
+
+// Only the development server and the scripts that build that game read the sources.
+const islands = import.meta.env.PROD && !import.meta.env.SSR ? undefined :
+  import.meta.glob<string>('../../../examples/game-studio/skybound/projects/*.game.json', { query: '?raw', import: 'default' });
+async function island(name: 'Driftwood' | 'Bellspire', level?: string) {
+  if (!islands) return publishedIsland(level);
   const read = islands['../../../examples/game-studio/skybound/projects/' + name + '.game.json'];
   if (!read) throw new Error('Missing Skybound project ' + name);
   return validateProject(JSON.parse(await read()));
@@ -35,7 +57,7 @@ export const examples = [
   example('Skybound', 'Gameplay', 'Repair an airship and restore the beacon with Sinder',
     () => island('Driftwood')),
   example('Bellspire', 'Worlds', 'Skybound’s second island and bell chamber puzzle',
-    () => island('Bellspire')),
+    () => island('Bellspire', 'bellspire')),
   example('Amber Run', 'Gameplay', 'Timed run with a saved XDB score',
     async () => (await import('../../../examples/game-studio/Amber-Run')).amberRun()),
   example('Wildlight Trail', 'Worlds', 'Linked levels and player progress',

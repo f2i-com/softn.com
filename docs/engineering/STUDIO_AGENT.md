@@ -158,7 +158,7 @@ Expect `terminal: true` and `star` in inventory. A run that touches the red pad 
 
 ## Scope and local checks
 
-The compact `softn_studio_design` schema supports one level, two terrain styles, colours, speed, up to 20 pickups, 32 solid walls or platforms, 12 hazards, 12 optional or chained quests and 32 decorations. Collecting all pickups wins. Set `unlockFinal` to require all quests before the last prize. In this mode only built-in assets and gameplay hooks are available. The game can be further customised manually in Game Studio.
+The compact `softn_studio_design` schema supports one level, two terrain styles, colours, speed, up to 20 pickups, 32 solid walls or platforms, 12 hazards, 12 optional or chained quests and 32 decorations. Collecting all pickups wins. Set `unlockFinal` to require all quests before the last prize. Set `again` on a quest that can be used more than once. With `"terrain":"none"` only the blocks carry the player, and falling below them loses: `publicState.outcome` is then `lose`. Optional fields choose a `camera` that follows the player, a `sky` with its light, and the titles of the `screens` before and after the game. In this mode only built-in assets and gameplay hooks are available. The game can be further customised manually in Game Studio.
 
 The review limit for compact games is 2 MiB compressed and 8 MiB expanded. A 2D canvas produces the compact game's JPEG cover. Scripted projects and apps allow 12 MiB compressed and 48 MiB expanded across the entire submission. The server inspects embedded levels recursively and never executes a submitted program. The browser checks test results. The server checks the file, grant and approval independently. A test result is not a security guarantee.
 

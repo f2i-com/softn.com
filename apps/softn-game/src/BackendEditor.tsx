@@ -3,7 +3,7 @@ import { BookOpen, Check, ChevronDown, Code2, Copy, Database, Download, LoaderCi
 import { createGameBackend, gameBackendFiles, gameBackendSourceLimit, gameScoreHook,
   type GameBackend, type GameProject } from '@softn/game';
 import { hostedContainerOptions } from '@softn/runtime-shell/containerHost';
-import { starterCode } from './bundle';
+import { starterCode } from './projectFile';
 import { download, PreviewId, previewStorage } from './projectState';
 import { SourceEditor } from './SourceEditor';
 import './backend.css';

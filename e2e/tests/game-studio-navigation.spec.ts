@@ -22,7 +22,8 @@ test('Cloud Post streams a canal route while LOD, visibility and fountain collis
   await page.getByLabel('Incremental activation').uncheck();
   await page.getByLabel('Incremental activation').check();
   const pending=page.waitForEvent('download');
-  await page.getByRole('button',{name:/Export/}).first().click();
+  await page.getByRole('button',{name:'Share',exact:true}).click();
+  await page.getByRole('button',{name:/^Download \.softn/}).click();
   const files=unzipSync(Uint8Array.from(await readFile(await (await pending).path())));
   const scene=JSON.parse(strFromU8(files['scene.json']));
   expect(scene.streaming.incremental).toBe(true);
@@ -95,7 +96,8 @@ test('cross stacked decks and inspect play performance in Prism Port on ZIPP',as
   await page.getByLabel('Play resolution').selectOption('0.5');
   await page.getByLabel('Play effects').selectOption('performance');
   const pending=page.waitForEvent('download');
-  await page.getByRole('button',{name:/Export/}).first().click();
+  await page.getByRole('button',{name:'Share',exact:true}).click();
+  await page.getByRole('button',{name:/^Download \.softn/}).click();
   const files=unzipSync(Uint8Array.from(await readFile(await (await pending).path())));
   const scene=JSON.parse(strFromU8(files['scene.json']));
   expect(scene.navigation.mesh.levels).toBe(2);
@@ -133,7 +135,8 @@ test('bake Lantern Vale, avoid a moving screen and reach three goals in ZIPP',as
   await page.getByLabel('Reflections value').fill('0.75');
   await page.getByLabel('Mist density value').fill('0.035');
   const pending=page.waitForEvent('download');
-  await page.getByRole('button',{name:/Export/}).first().click();
+  await page.getByRole('button',{name:'Share',exact:true}).click();
+  await page.getByRole('button',{name:/^Download \.softn/}).click();
   const files=unzipSync(Uint8Array.from(await readFile(await (await pending).path())));
   const scene=JSON.parse(strFromU8(files['scene.json']));
   expect(scene.navigation.mesh.heights).toHaveLength(840);

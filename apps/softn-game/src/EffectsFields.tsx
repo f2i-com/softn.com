@@ -40,7 +40,7 @@ function Expression({ shader, apply }: { shader: SurfaceShader; apply: (value: s
   }
   return <>
     <p>Write a GLSL vec3 using base, accent, p, n, time, strength, light or rim.</p>
-    <textarea aria-label="Color expression" className="glsl" rows={5} spellCheck={false} maxLength={1024}
+    <textarea aria-label="Colour expression" className="glsl" rows={5} spellCheck={false} maxLength={1024}
       value={value} onChange={e => set(e.target.value)}/>
     {error && <p className="glsl-error" aria-live="polite">{error}</p>}
     <div className="actions"><button onClick={check}>Apply shader</button></div>

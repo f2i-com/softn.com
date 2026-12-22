@@ -159,7 +159,7 @@ test('touchscreen viewport startup and recovery', async t => {
     assert.deepEqual(await page.locator('.player [role=alert]').allTextContents(),[]);
     if (process.env.SOFTN_MOBILE_SCREENSHOT) await page.screenshot({path:process.env.SOFTN_MOBILE_SCREENSHOT+'play.png',scale:'css'});
     await page.getByRole('button',{name:'Pause game'}).tap();
-    await page.locator('.game-paused').waitFor();
+    await page.getByRole('button',{name:'Resume game'}).waitFor();
     await page.locator('button.stop').tap();
     await verify(page,'mobile');
     assert.equal(await page.evaluate(() => window.graphics.framebuffers),0);
@@ -184,10 +184,10 @@ test('touchscreen viewport startup and recovery', async t => {
     if (process.env.SOFTN_MOBILE_SCREENSHOT) await page.screenshot({path:process.env.SOFTN_MOBILE_SCREENSHOT+'software.png',scale:'css'});
     await software.tap({position:{x:200,y:185}});
     await page.waitForFunction(() => {
-      const name = document.querySelector('.mobile span')?.textContent ?? '';
+      const name = document.querySelector('.tree-list .row.selected .node')?.textContent ?? '';
       return name && name !== 'dock' && !name.startsWith('Skybound');
     });
-    const choice = await page.locator('.mobile span').textContent();
+    const choice = await page.locator('.tree-list .row.selected .node').textContent();
     await page.setViewportSize(landscape);
     await page.waitForFunction(() => { const c=document.querySelector('canvas.viewport'); return c && c.width > c.height; });
     await page.getByRole('button',{name:'2D map',exact:true}).tap();

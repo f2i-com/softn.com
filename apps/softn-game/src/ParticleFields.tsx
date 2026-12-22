@@ -129,7 +129,7 @@ export function ParticleFields({node,nodes,patch}:{
           <div style={{background:`linear-gradient(to right,${p.color},${p.endColor ?? p.color})`}}/>
           <label>End<input aria-label="End tint" type="color" value={p.endColor ?? p.color}
             onChange={e=>set({endColor:e.target.value},'particleEndTint')}/></label>
-          <button title="Match start color" aria-label="Match start color" disabled={p.endColor===undefined}
+          <button title="Match start colour" aria-label="Match start colour" disabled={p.endColor===undefined}
             onClick={()=>set({endColor:undefined})}><RotateCcw/></button>
         </div>
         <Slider label="Size" min={.01} max={5} step={.005} value={p.size} change={size=>set({size},'pointSize')}/>

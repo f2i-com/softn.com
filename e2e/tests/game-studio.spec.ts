@@ -77,7 +77,8 @@ test('convert a Blender armature and play a binary Godot script and shader throu
   await expect.poll(() => textIn(page, '#message'), { timeout: 30000 }).toBe('Crystal moves');
   await click('Stop');
   const download = page.waitForEvent('download');
-  await click('Export');
+  await click('Share');
+  await page.getByRole('button', { name: /^Download \.softn/ }).click();
   const file = await download;
   await openBundle(page, file.suggestedFilename(), await readFile(await file.path()));
   await expect.poll(() => textIn(page, '#message'), { timeout: 30000 }).toBe('Crystal moves');
@@ -120,6 +121,7 @@ test('edit an imported stack and node graph, reopen the source and run the evalu
   const source = await download;
   await click('Project menu');
   await click('New scene');
+  await click('Empty');
   await click('Project menu');
   const open = page.waitForEvent('filechooser');
   await click('Open project');
@@ -262,6 +264,7 @@ test.describe('linked assets and physics', () => {
     }
     await click('Project menu');
     await click('New scene');
+    await click('Empty');
     await click('Project menu');
     const chooser = page.waitForEvent('filechooser');
     await click('Open project');
@@ -307,7 +310,8 @@ test.describe('linked assets and physics', () => {
     await play();
     await click('Stop');
     const download = page.waitForEvent('download');
-    await click('Export');
+    await click('Share');
+    await page.getByRole('button', { name: /^Download \.softn/ }).click();
     const file = await download;
     await openBundle(page, file.suggestedFilename(), await readFile(await file.path()));
     await play();
@@ -344,7 +348,8 @@ test.describe('linked assets and physics', () => {
       }
     }`);
     const pending = page.waitForEvent('download');
-    await click('Export');
+    await click('Share');
+    await page.getByRole('button', { name: /^Download \.softn/ }).click();
     const file = await pending;
     await openBundle(page, file.suggestedFilename(), await readFile(await file.path()));
     await expect.poll(() => textIn(page, '#message'), { timeout: 30000 }).toBe('Layers and maps');
@@ -471,7 +476,7 @@ export function update(game, dt) {
   await click('Play');
   await expect.poll(() => textIn(page, '#message'), { timeout: 30000 }).toContain('Space to launch');
   await page.keyboard.down('Space');
-  try { await expect.poll(() => textIn(page, '#message')).toContain('arrow keys for flippers'); }
+  try { await expect.poll(() => textIn(page, '#message')).toBe('Left and right for the flippers'); }
   finally { await page.keyboard.up('Space'); }
   await page.keyboard.down('a');
   try { await expect.poll(() => textIn(page, '#message')).toBe('Flipper raised'); }
@@ -488,6 +493,7 @@ test('bind a new rig, key a joint and compile a full GLSL shader for ZIPP', asyn
   const click = async (name: string) => page.getByRole('button', { name, exact: true }).click();
   await click('Project menu');
   await click('New scene');
+  await click('Empty');
   await click('Primitives');
   await click('Sphere');
   await click('Create rig');
@@ -526,7 +532,8 @@ test('bind a new rig, key a joint and compile a full GLSL shader for ZIPP', asyn
   await expect.poll(() => textIn(page, '#message'), { timeout: 30000 }).toBe('Rig and program loaded');
   await click('Stop');
   const pending = page.waitForEvent('download');
-  await click('Export');
+  await click('Share');
+  await page.getByRole('button', { name: /^Download \.softn/ }).click();
   const file = await pending;
   await openBundle(page, file.suggestedFilename(), await readFile(await file.path()));
   await expect.poll(() => textIn(page, '#message'), { timeout: 30000 }).toBe('Rig and program loaded');
@@ -563,7 +570,8 @@ test('edit a mesh, play through ZIPP and reopen the exported game in SoftN Web',
   }
   await button('Stop').click();
   const pending = page.waitForEvent('download');
-  await button('Export').click();
+  await button('Share').click();
+  await page.getByRole('button', { name: /^Download \.softn/ }).click();
   const file = await pending;
   expect(file.suggestedFilename()).toBe('Maple Shrine.softn');
   await openBundle(page, file.suggestedFilename(), await readFile(await file.path()));
@@ -590,10 +598,10 @@ test('animate a textured model, edit GLSL, launch a body from Logic and replay t
   await page.getByLabel('Pose rotation Z').fill('-65');
   await choose('pond');
   await page.getByLabel('Shader', { exact: true }).selectOption('Custom');
-  await page.getByLabel('Color expression').fill('missing()');
+  await page.getByLabel('Colour expression').fill('missing()');
   await button('Apply shader').click();
   await expect(page.locator('.glsl-error')).toBeVisible();
-  await page.getByLabel('Color expression').fill('vec3(1., 0.3, 0.8)');
+  await page.getByLabel('Colour expression').fill('vec3(1., 0.3, 0.8)');
   await button('Apply shader').click();
   await expect(page.locator('.glsl-error')).toHaveCount(0);
   await choose('meadow');
@@ -626,7 +634,8 @@ export function update(game) {
   } finally { await page.keyboard.up('p'); }
   await button('Stop').click();
   const pending = page.waitForEvent('download');
-  await button('Export').click();
+  await button('Share').click();
+  await page.getByRole('button', { name: /^Download \.softn/ }).click();
   const file = await pending;
   expect(file.suggestedFilename()).toBe('Flutter Meadow.softn');
   await openBundle(page, file.suggestedFilename(), await readFile(await file.path()));

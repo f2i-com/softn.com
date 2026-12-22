@@ -7,14 +7,14 @@ import { Vector } from './Fields';
 import { download } from './projectState';
 import './prefabs.css';
 
-export function PrefabLibrary({project,selected,change,choose,cancel}:{
-  project:GameProject; selected?:GameNode; change:(data:Partial<GameProject>)=>boolean;
+export function PrefabLibrary({project,selected,also=[],change,choose,cancel}:{
+  project:GameProject; selected?:GameNode; also?:GameNode[]; change:(data:Partial<GameProject>)=>boolean;
   choose:(id:string)=>void; cancel:()=>void;
 }) {
   const library=project.prefabs ?? [];
   const link=selected?.prefab;
   const current=library.find(p=>p.id===link?.template);
-  const [ids,pick]=useState<string[]>(selected ? [selected.id]:[]);
+  const [ids,pick]=useState<string[]>([...new Set([selected,...also].flatMap(n=>n ? [n.id]:[]))]);
   const [name,rename]=useState(selected?.name ?? '');
   const origin=current && link ? project.nodes.find(n=>n.prefab?.instance===link.instance &&
     n.prefab.source===current.nodes[0].id) : selected;

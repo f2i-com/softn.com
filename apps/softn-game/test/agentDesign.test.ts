@@ -108,6 +108,63 @@ describe('Game Studio agent design', () => {
     } finally { session.dispose(); }
   });
 
+  it('lets a quest be used again, and once without that', async () => {
+    const well = {id: 'well', x: 1, z: 0, message: 'You drink.'};
+    for (const again of [undefined, false, true]) {
+      const project = compileDesign({...trail, quests: [{...well, ...(again !== undefined && {again})}]});
+      const session = await play(projectFromBundle(bundleGame(project)));
+      try {
+        await session.ready;
+        await session.perform('game.interact', {target: 'well'});
+        expect(session.observe().nearby.find(n => n.id === 'well')?.available).toBe(!!again);
+        if (again) expect((await session.perform('game.interact', {target: 'well'})).state.events).toHaveLength(2);
+      } finally { session.dispose(); }
+    }
+    expect(() => compileDesign({...trail, quests: [{...well, again: 'yes'}]})).toThrow('design.quests[0].again');
+  });
+
+  it('loses by a fall where there is no ground, and wins by jumping between the blocks', async () => {
+    const step = {width: 2, height: 0.5, depth: 2};
+    const project = compileDesign({name: 'Over the clouds', terrain: 'none', pickups: [{id: 'star', x: 0, y: 1, z: -3.5}],
+      blocks: [{id: 'start', x: 0, y: 0.5, z: 0, ...step}, {id: 'goal', x: 0, y: 0.5, z: -3.2, ...step}]});
+    expect(project.nodes.some(n => ['ground', 'rim'].includes(n.id))).toBe(false);
+    const session = await play(projectFromBundle(bundleGame(project)));
+    try {
+      await session.ready;
+      const start = session.observe();
+      expect(start.player!.position[1]).toBeCloseTo(1, 1);
+      expect(start.publicState?.outcome).toBeNull();
+      const fell = await session.advance(200, ['forward']);
+      expect(fell.state).toMatchObject({terminal: true, score: 0, publicState: {outcome: 'lose'}});
+      expect(fell.state.player!.position[1]).toBeLessThan(-3);
+      await session.reset();
+      const won = await session.advance(90, ['forward', 'jump']);
+      expect(won.state).toMatchObject({terminal: true, score: 1, inventory: ['star']});
+    } finally { session.dispose(); }
+    // Without ground the start is as easy to get wrong as a hazard on it.
+    expect(() => compileDesign({...trail, terrain: 'none'})).toThrow('over a block');
+    expect(() => compileDesign({...trail, terrain: 'none', player: {x: 5, z: 0}, blocks: [{id: 'start', x: 0, z: 0, ...step}]})).toThrow('over a block');
+  });
+
+  it('takes a camera that follows, a sky and screens, and moves the same way', async () => {
+    const plain = compileDesign(trail);
+    expect([plain.camera?.follow, plain.controls, plain.hud, plain.environment, plain.shadows]).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    for (const camera of ['behind', 'side', 'above', 'first-person'] as const) {
+      const project = projectFromBundle(bundleGame(compileDesign({...trail, camera, sky: 'sunset', screens: {title: 'Lantern Trail', win: 'Home!', lose: 'Lost'}})));
+      expect(project.camera?.follow?.mode).toBe(camera);
+      expect(project.environment?.sky?.style).toBe('clouds');
+      expect(project.hud).toMatchObject({items: [{kind: 'score'}], title: {title: 'Lantern Trail'}, win: {title: 'Home!'}, lose: {title: 'Lost'}});
+      const session = await play(project);
+      try {
+        await session.ready;
+        const won = await session.advance(90, ['forward']);
+        expect(won.state, camera).toMatchObject({terminal: true, inventory: ['star']});
+      } finally { session.dispose(); }
+    }
+    expect(compileDesign({...trail, camera: 'overview'})).toEqual(plain);
+    for (const bad of [{camera: 'free'}, {sky: 'purple'}, {screens: {pause: 'x'}}]) expect(() => compileDesign({...trail, ...bad})).toThrow('design.');
+  });
+
   it('keeps every agent-provided value out of executable source', () => {
     const text = 'throw new Error("fake")';
     const project = compileDesign({...trail, name: text, quests: [{id: 'guide', x: 1, z: 0, message: text}]});

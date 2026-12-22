@@ -115,14 +115,14 @@ test('an agent-designed quest can also be won in ordinary rendered Play with E a
   assert.deepEqual(await names(agent), []);
   await agent.getByTitle('Play game', { exact: true }).click();
   const message = expected => expect.poll(() => textIn(agent, '#message'), { timeout: 30_000 }).toContain(expected);
-  await message('E to interact');
+  await message('E to use');
   await agent.keyboard.press('e');
   await message('Final pickup unlocked!');
   await agent.keyboard.down('w');
   try { await message('All collected!'); }
   finally { await agent.keyboard.up('w'); }
   assert.match(await textIn(agent, '#score'), /1\s*\/\s*1/);
-  await agent.getByTitle('Stop (Esc)', { exact: true }).click();
+  await agent.getByTitle('Stop (Ctrl+Enter)', { exact: true }).click();
   assert.deepEqual(errors, []);
 });
 

@@ -38,8 +38,8 @@ describe('Snowcap Sprint',()=>{
       expect(message.textContent).toContain('launch');
       game.setKey('w',true);
       for(let i=0;i<190 && !message.textContent.includes('retry');i++){
-        if (message.textContent.includes('Tap A')) tap('a');
-        else if (message.textContent.includes('Tap D')) tap('d');
+        if (message.textContent.includes('Move left')) tap('a');
+        else if (message.textContent.includes('Move right')) tap('d');
         else tick(1);
       }
       expect(game.score).toBe(8);

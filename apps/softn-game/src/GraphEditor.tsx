@@ -6,11 +6,12 @@ import {
   Bug, Circle, Pause, Play, RotateCcw, StepForward, Square,
 } from 'lucide-react';
 import {
-  graphActions, graphConditions, graphEvents, maxGraphNodes, validateGraph,
+  graphConditions, graphEvents, maxGraphNodes, validateGraph,
   type GameProject, type GraphKind, type GraphNode, type LogicSnapshot, type LogicTrace,
 } from '@softn/game';
 import { NumberField } from './Fields';
 import { Player, type LogicPreview } from './Player';
+import { BlockFields, blockHeight, blockHints, blockKinds, blockTargets, menuGroups, newBlock } from './LogicBlocks';
 import './graph.css';
 
 type Point = { x: number; y: number };
@@ -26,7 +27,7 @@ const kinds = {
   held: ['Key held?', GitBranch], score: ['Score reached?', BadgeCheck], visible: ['Is visible?', ScanEye],
   speed: ['Set speed', Gauge], move: ['Move', Move3d], spin: ['Rotate', Rotate3d],
   jump: ['Jump', ArrowUpFromLine], visibility: ['Visibility', Eye], impulse: ['Apply impulse', Zap],
-  animation: ['Animation', Film], motion: ['Scene motion', Play],
+  animation: ['Animation', Film], motion: ['Scene motion', Play], ...blockKinds,
 } as const;
 const keys = ['shift', ' ', 'enter', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ...'abcdefghijklmnopqrstuvwxyz0123456789'];
 const descriptions = {
@@ -37,18 +38,18 @@ const event = (kind: GraphKind) => graphEvents.some(k => k === kind);
 const branch = (kind: GraphKind) => graphConditions.some(k => k === kind);
 const group = (kind: GraphKind) => event(kind) ? 'trigger' : branch(kind) ? 'condition' : 'action';
 const width = 180;
-const height = (n: GraphNode) => branch(n.kind) ? 135 : n.kind === 'motion' && n.action === 'play' ? 160 :
-  'axis' in n || n.kind === 'visibility' || n.kind === 'animation' || n.kind === 'motion' ? 124 : 83;
+const height = (n: GraphNode) => blockHeight(n) ?? (branch(n.kind) ? 135 : n.kind === 'motion' && n.action === 'play' ? 160 :
+  'axis' in n || n.kind === 'visibility' || n.kind === 'animation' || n.kind === 'motion' ? 124 : 83);
 const ports = (n: GraphNode): Port[] => branch(n.kind) ? ['next', 'otherwise'] : ['next'];
 const outlet = (n: GraphNode, port: Port) => ({
-  x: n.x + width, y: n.y + (branch(n.kind) ? port === 'next' ? 94 : 119 : 18),
+  x: n.x + width, y: n.y + (branch(n.kind) ? height(n) - (port === 'next' ? 41 : 16) : 18),
 });
 function curve(a: Point, b: Point) {
   const reach = Math.max(42, Math.min(180, Math.abs(a.x - b.x) * .55));
   return 'M' + a.x + ' ' + a.y + ' C' + (a.x + reach) + ' ' + a.y + ', ' + (b.x - reach) + ' ' + b.y + ', ' + b.x + ' ' + b.y;
 }
 
-function newNode(kind: GraphKind, id: string, pos: Point, project: GameProject): GraphNode {
+function newNode(kind: GraphKind, id: string, pos: Point, project: GameProject, after?: string): GraphNode {
   const base = { id, ...pos };
   const target = project.nodes.find(n => !n.hidden && n.role === 'player') ? '$player' : project.nodes[0]?.id ?? '$player';
   switch (kind) {
@@ -63,16 +64,21 @@ function newNode(kind: GraphKind, id: string, pos: Point, project: GameProject):
       const clip = project.motion?.current ?? project.motion?.clips[0]?.name;
       return { ...base, kind, action:clip ? 'play' : 'resume', clip, fade:0 };
     }
-    default: return { ...base, kind };
+    case 'start': case 'update': case 'collect': case 'win': case 'jump': return { ...base, kind };
+    default: return newBlock(kind, base, project, after)!;
   }
 }
 
 function Parameters({ node, project, edit }: {
   node: GraphNode; project: GameProject; edit: (patch: Partial<GraphNode>) => void;
 }) {
-  const missing = 'target' in node && (node.target === '$player'
+  const special = blockTargets(node.kind, project);
+  const targets = special ?? project.nodes;
+  const missing = 'target' in node && (node.target === '$player' && !special
     ? !project.nodes.some(n => n.role === 'player' && !n.hidden)
-    : !project.nodes.some(n => n.id === node.target));
+    : !targets.some(n => n.id === node.target));
+  // An older project can wait for the player to arrive at itself. Say so instead of calling it missing.
+  const itself = node.kind === 'enter' && project.nodes.find(n => n.role === 'player' && (n.id === node.target || node.target === '$player'));
   const low = node.kind === 'speed' || node.kind === 'score' ? 0 : -3600;
   const high = node.kind === 'speed' ? 30 : node.kind === 'score' ? 1000000 : 3600;
   const model = node.kind === 'animation' ? project.nodes.find(n =>
@@ -92,9 +98,10 @@ function Parameters({ node, project, edit }: {
     </label>}
     {'target' in node && <select aria-label="Target object" className={missing ? 'missing' : ''} value={node.target}
       onChange={e => edit(node.kind === 'animation' ? { target: e.target.value, clip: 'pause' } : { target: e.target.value })}>
-      <option value="$player">{missing && node.target === '$player' ? 'Missing player' : 'Player'}</option>
-      {missing && node.target !== '$player' && <option value={node.target}>Missing · {node.target}</option>}
-      {project.nodes.map(n => <option key={n.id} value={n.id}>{n.name}</option>)}
+      {!special && <option value="$player">{missing && node.target === '$player' ? 'Missing player' : 'Player'}</option>}
+      {missing && (special || node.target !== '$player') && <option value={node.target}>{itself ? itself.name : special && !special.length
+        ? 'No such object yet' : 'Missing · ' + node.target}</option>}
+      {targets.map(n => <option key={n.id} value={n.id}>{n.name}</option>)}
     </select>}
     {node.kind === 'animation' && <select aria-label="Animation action" disabled={!model} value={model ? node.clip : 'missing'}
       onChange={e => {
@@ -140,7 +147,8 @@ function Parameters({ node, project, edit }: {
         <option value="toggle">Toggle</option><option value="show">Show</option><option value="hide">Hide</option>
       </select>
     </label>}
-    {'value' in node && <label>
+    <BlockFields node={node} project={project} edit={edit}/>
+    {'value' in node && node.kind !== 'number' && node.kind !== 'set' && <label>
       {'axis' in node && <select aria-label="Axis" value={node.axis} onChange={e => edit({ axis: e.target.value as typeof node.axis })}>
         <option value="x">X</option><option value="y">Y</option><option value="z">Z</option>
       </select>}
@@ -281,9 +289,9 @@ export function GraphEditor({ project, change }: Props) {
     const x = attach ? from.x + width + 64 : (32 - view.x) / view.zoom + column * (width + 64);
     let y = attach ? from.y + (wire.port === 'otherwise' ? 152 : 0) : (36 - view.y) / view.zoom;
     // Place beside the source or in a free slot in this type's column.
-    const space = kind === 'motion' ? 180 : 155;
+    const space = kind === 'motion' || kind === 'number' ? 190 : 155;
     while (nodes.some(n => Math.abs(n.x - x) < width + 28 && n.y + height(n) + 18 > y && n.y < y + space)) y += space;
-    const next = [...(attach ? linked(nodes, id) : nodes), newNode(kind, id, { x: Math.round(x), y: Math.round(y) }, project)];
+    const next = [...(attach ? linked(nodes, id) : nodes), newNode(kind, id, { x: Math.round(x), y: Math.round(y) }, project, attach ? from.id : selected)];
     if (commit(next)) {
       cancel();
       select(id);
@@ -355,14 +363,15 @@ export function GraphEditor({ project, change }: Props) {
       </div>
     </div>
     {menu && <div className="logic-menu">
-      {([['Events', graphEvents], ['Conditions', graphConditions], ['Actions', graphActions]] as const)
-        .map(([label, list]) => <div key={label} className={group(list[0])}>
-          <b>{label}</b>
+      {menuGroups.map(column => <div key={column[0].title} className={group(column[0].kinds[0])}>
+        {column.map(({ title, kinds: list }) => <div key={title} role="group" aria-label={title}>
+          <b>{title}</b>
           {list.map(kind => {
-            const [title, Icon] = kinds[kind];
-            return <button key={kind} onClick={() => add(kind)}><Icon/>{title}</button>;
+            const [label, Icon] = kinds[kind];
+            return <button key={kind} onClick={() => add(kind)}><Icon/>{label}</button>;
           })}
         </div>)}
+      </div>)}
     </div>}
     <div className="logic-board" tabIndex={0} ref={board}
       aria-label="Logic graph" style={{ backgroundPosition: view.x + 'px ' + view.y + 'px', backgroundSize: 22 * view.zoom + 'px ' + 22 * view.zoom + 'px' }}
@@ -458,6 +467,7 @@ export function GraphEditor({ project, change }: Props) {
           <div><dt>Speed</dt><dd>{format(snapshot.speed)}</dd></div>
           <div><dt>Score</dt><dd>{snapshot.score}</dd></div>
           <div><dt>Time</dt><dd>{snapshot.time.toFixed(2)} s</dd></div>
+          {Object.entries(snapshot.numbers ?? {}).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{format(value)}</dd></div>)}
         </dl></>}
       </div>
       <div className="logic-trace">
@@ -484,6 +494,7 @@ export function GraphEditor({ project, change }: Props) {
         : selectedKind === 'contact' ? <><Bolt/>Fires when the selected body starts touching another body or the ground.</>
         : selectedKind === 'spin' || selectedKind === 'move'
         ? <><Move3d/>Every frame uses a rate per second. Other events apply a single step.</>
+        : selectedKind && blockHints[selectedKind] ? <><MousePointer2/>{blockHints[selectedKind]}</>
         : <><MousePointer2/>Drag between ports to connect. Click a wire to remove it.</>}
       {wire && from && <>
         {from[wire.port] && <button onClick={() => connect()}><Link2Off/>Unlink</button>}

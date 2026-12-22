@@ -3,6 +3,9 @@ import { defaultReflectionPlanes, maxReflectionPlanes, panoramas, type GameEnvir
 import { Upload } from 'lucide-react';
 import { readPanorama } from './hdr';
 import { Slider } from './Fields';
+import { SunFields } from './LightingFields';
+import { SkyFields } from './SkyFields';
+import { keepEdgesSmooth } from './edges';
 
 export function EnvironmentFields({project,change,fail}:{
   project:GameProject;
@@ -22,6 +25,8 @@ export function EnvironmentFields({project,change,fail}:{
     } catch(e) { fail((e as Error).message); }
   };
   return <>
+    <SkyFields project={project} change={change}/>
+    <SunFields project={project} change={change}/>
     <label className="field"><span>Play renderer</span><select value={project.renderer ?? 'auto'}
       onChange={e=>change({renderer:e.target.value==='webgl2'?'webgl2':undefined})}>
       <option value="auto">WebGPU preferred</option>
@@ -79,7 +84,7 @@ export function EnvironmentFields({project,change,fail}:{
       <p>Prepare nearby models and keep recent scenery ready for return trips. Press F3 in Play to see cache hits.</p>
       <p>Under Gameplay, mark large surfaces and scripted objects Always loaded.</p>
     </>}
-    <Slider label="Occlusion" max={2} value={project.occlusion ?? 0} change={occlusion=>change({occlusion},'occlusion')}/>
+    <Slider label="Occlusion" max={2} value={project.occlusion ?? 0} change={occlusion=>change(keepEdgesSmooth(project,{occlusion}),'occlusion')}/>
     <Slider label="Reflection planes" max={maxReflectionPlanes} step={1} value={project.reflectionPlanes ?? defaultReflectionPlanes}
       change={reflectionPlanes=>change({reflectionPlanes},'reflectionPlanes')}/>
     <label className="field"><span>HDR sky</span><select aria-label="HDR sky" value={env?.preset ?? ''} onChange={e=>{
@@ -94,6 +99,7 @@ export function EnvironmentFields({project,change,fail}:{
     {env && <>
       <Slider label="Sky light" max={5} value={env.intensity} change={intensity=>set({intensity},'skyLight')}/>
       <Slider label="Sky rotation" min={-360} max={360} step={1} value={env.rotation} change={rotation=>set({rotation},'skyRotation')}/>
+      {env.sky && <p>The drawn sky covers this picture, which still lights the scene and shows in reflections.</p>}
       <label className="field"><span>Show sky</span><input type="checkbox" checked={env.background}
         onChange={e=>set({background:e.target.checked})}/></label>
     </>}

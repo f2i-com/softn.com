@@ -222,6 +222,75 @@ describe('Studio agent with Game Studio', () => {
     expect(scene.nodes.find(n => n.id === 'ball')?.body).toEqual({ type: 'dynamic', shape: 'sphere', restitution: 0.8, mass: 5 });
   });
 
+  it('builds rules, uses, screens and light, shows them again and takes them away', async () => {
+    setup({ gameStudio: true });
+    await call('inspect_game');
+    const interaction = { radius: 2, objective: 'drank', message: 'You drink.', again: true };
+    const logic = [
+      { id: 'gap', kind: 'fall', below: -5, next: 'lost' }, { id: 'lost', kind: 'end', result: 'lose' },
+      { id: 'drink', kind: 'interact', target: 'well', next: 'count' }, { id: 'count', kind: 'set', name: 'sips', mode: 'add', value: 1 },
+    ];
+    const hud = { items: [{ id: 'sips', kind: 'score', at: 'top-left', text: 'Sips', number: 'sips' }], title: { title: 'The well' }, lose: { title: 'You fell' } };
+    const sky = { style: 'clouds', zenith: '#2468c2', horizon: '#c9dff0', cover: 0.5, drift: 1 };
+    const environment = { preset: 'alpine', intensity: 0.8, rotation: 0, background: true, sky };
+    // The display brings styles for the page, which is read first like any other file.
+    expect((await call('edit_game', { hud })).content).toContain('read_file on these files first, then retry with the current versions: index.html');
+    const edit = async (input: Record<string, unknown>) => {
+      await call('read_file', { path: 'index.html' });
+      return call('edit_game', input);
+    };
+    const light = { sunDirection: { elevation: 36, azimuth: -50 }, sunColor: '#fff4e2', shadows: { distance: 40 } };
+    const result = await edit({
+      nodes: [{ id: 'well', kind: 'cylinder', position: [2, 0.5, 0], interaction, group: 'Village' }],
+      graph: { nodes: logic }, openSpace: true, camera: { follow: { mode: 'side', height: 4 } }, controls: { stick: true }, hud, environment, ...light,
+    });
+    expect(result.isError, result.content).toBe(false);
+    const scene = projectFromBundle(buildBundle(vfs().files));
+    expect(scene).toMatchObject({ hud, environment, controls: { stick: true }, physics: { floor: null }, graph: { nodes: logic }, ...light });
+    expect(scene.nodes.find(n => n.id === 'well')).toMatchObject({ interaction, group: 'Village' });
+    // What is left out of the camera comes from the mode and from the scene.
+    expect(scene.camera).toMatchObject({ position: [8, 8.5, 15], follow: { mode: 'side', distance: 12, height: 4 } });
+    // Blocks without a place of their own do not lie on each other in the Logic tab.
+    expect(new Set(scene.graph!.nodes.map(n => n.x + ' ' + n.y)).size).toBe(4);
+    const seen = JSON.parse((await call('inspect_game')).content);
+    expect(seen).toMatchObject({ graph: { nodes: logic }, hud, openSpace: true, environment, controls: { stick: true }, camera: { follow: { mode: 'side' } }, ...light });
+    expect(seen.nodes.find((n: { id: string }) => n.id === 'well')).toMatchObject({ interaction, group: 'Village' });
+    // The camera at the side looks along -Z, whatever its saved place.
+    expect(seen.initialMovementXZ.w.map(Math.round)).toEqual([0, -1]);
+
+    expect(text('index.html')).toContain('.hud-screen');
+    expect((await edit({ clear: ['hud', 'graph', 'controls', 'sunColor'], openSpace: false, camera: { follow: { mode: 'fixed' } },
+      nodes: [{ id: 'well', clear: ['interaction'] }] })).isError).toBe(false);
+    const plain = projectFromBundle(buildBundle(vfs().files));
+    for (const key of ['hud', 'graph', 'controls', 'sunColor'] as const) expect(plain[key], key).toBeUndefined();
+    expect(text('index.html')).not.toContain('.hud-screen');
+    expect(plain.camera?.follow).toBeUndefined();
+    expect(plain.nodes.find(n => n.id === 'well')).toMatchObject({ group: 'Village' });
+    expect(plain.nodes.find(n => n.id === 'well')?.interaction).toBeUndefined();
+    expect(plain).toMatchObject({ physics: { floor: 0 }, environment });
+  });
+
+  it.each([
+    [{ graph: { nodes: [{ id: 'gap', kind: 'fall' }] } }, /logic node/i],
+    [{ graph: { nodes: [{ id: 'gap', kind: 'fall', below: -5, next: 'nowhere' }] } }, /./],
+    [{ nodes: [{ id: 'coin1', interaction: { radius: 2, objective: 'a', message: 'b', again: 'yes' } }] }, /./],
+    [{ hud: { items: [], pause: { title: 'x' } } }, /display/],
+    [{ camera: { follow: { mode: 'orbit' } } }, /Follow with/],
+    [{ music: { clip: 'none', volume: 1 } }, /No sound clip none/],
+    [{ graph: { nodes: [{ id: 'gap', kind: 'fall', below: -5, next: 'ding' }, { id: 'ding', kind: 'sound', clip: 'ding' }] } }, /No sound clip ding/],
+    [{ clear: ['nodes'] }, /Clear only/],
+    [{ nodes: [{ id: 'coin1', clear: ['position'] }] }, /Clear only/],
+    [{ openSpace: 'yes' }, /openSpace/],
+  ])('refuses %j and keeps the scene', async (input, why) => {
+    setup({ gameStudio: true });
+    await call('inspect_game');
+    const before = text('scene.json');
+    const result = await call('edit_game', input);
+    expect(result.isError).toBe(true);
+    expect(result.content).toMatch(why);
+    expect(text('scene.json')).toBe(before);
+  });
+
   it('adds the XDB API with a manifest read, preserves script, supports TS and catches malformed scenes', async () => {
     setup({ gameStudio: true, logicLanguage: 'typescript' });
     const script = text('game.ts');

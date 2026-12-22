@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { checkModelBudget, createGrove, materialShader, refreshModifierDependencies, validateProject,
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { checkModelBudget, createGrove, materialShader, maxNodes, refreshModifierDependencies, validateProject,
   type GameNode, type GameProject } from '@softn/game';
 import { openDraft, parseDraft, snapshot, unreadableFile, type Snapshot } from './drafts';
 
@@ -35,7 +35,9 @@ export function useProject(initial?: GameProject, example?: string) {
   const { previous, current, next } = history;
   const { project, previewId } = current;
   const [saved, setSaved] = useState<boolean | undefined>();
-  const [error, setError] = useState('');
+  const [error, report] = useState('');
+  // The sentence is for the author. The class of the error is not.
+  const setError = useCallback((text: string) => report(text.replace(/^\w*Error: /, '')), []);
   const stored = useRef(opened?.stored ?? { text: null, revision: 0 });
   // Another tab has saved this draft since. Its version stays in the store.
   const [behind, setBehind] = useState(false);
@@ -126,6 +128,9 @@ export function useProject(initial?: GameProject, example?: string) {
   function commit(change: Partial<GameProject>, mergeKey?: string, fresh = false) {
     try {
       let nodes = change.nodes ?? project.nodes;
+      if (!fresh && nodes.length > maxNodes && nodes.length > project.nodes.length) {
+        throw new Error('A scene holds up to ' + maxNodes + ' objects. This would make ' + nodes.length + '.');
+      }
       if (change.nodes && !fresh) {
         const previous = new Map(project.nodes.map(n => [n.id,n]));
         nodes = refreshModifierDependencies(nodes, project.nodes).map(node => {
@@ -141,6 +146,8 @@ export function useProject(initial?: GameProject, example?: string) {
       const merge = mergeKey && history.mergeKey === mergeKey && time - history.time! < 650;
       setHistory({ previous: merge ? previous : [...previous.slice(-49), current],
         current: fresh ? snapshot(updated) : { project: updated, previewId }, next: [], mergeKey, time });
+      // What went wrong before is over. The caller can still add something of its own.
+      setError('');
       return true;
     } catch (e) {
       setError(String(e));
@@ -148,27 +155,38 @@ export function useProject(initial?: GameProject, example?: string) {
     }
   }
 
+  /** Change several objects in one step. */
+  function patchAll(changes: ReadonlyMap<string, Partial<GameNode>>, group?: string) {
+    return !changes.size || commit({ nodes: withoutLostJoints(project.nodes.map(n => changes.has(n.id) ? { ...n, ...changes.get(n.id) } : n)) }, group);
+  }
   function patch(node: GameNode, fields: Partial<GameNode>, group?: string) {
     const nodes = project.nodes.map(n => {
       if (n.id === node.id) return { ...n, ...fields };
       if (fields.role === 'player' && n.role === 'player') return { ...n, role: 'scenery' as const };
       return n;
     });
-    const targets = new Set(nodes.filter(n => n.body || n.role === 'player' || n.role === 'solid').map(n => n.id));
-    return commit({ nodes: nodes.map(n => n.body?.joint?.target && !targets.has(n.body.joint.target)
-      ? { ...n, body: { ...n.body, joint: undefined } } : n) }, group && node.id + '-' + group);
+    return commit({ nodes: withoutLostJoints(nodes) }, group && node.id + '-' + group);
   }
 
   function undo() {
+    setError('');
     if (previous.length) setHistory({ previous: previous.slice(0, -1), current: previous[previous.length - 1], next: [current, ...next] });
   }
   function redo() {
+    setError('');
     if (next.length) setHistory({ previous: [...previous, current], current: next[0], next: next.slice(1) });
   }
-  return { project, previewId, saved, commit, patch, undo, redo, canUndo: !!previous.length, canRedo: !!next.length, error, setError,
+  return { project, previewId, saved, commit, patch, patchAll, undo, redo, canUndo: !!previous.length, canRedo: !!next.length, error, setError,
     behind, loadOther, unreadable, downloadUnreadable, removeUnreadable };
 }
 
+/** A joint holds on to a body. It goes when the last change took that body away. */
+function withoutLostJoints(nodes: GameNode[]) {
+  const targets = new Set(nodes.filter(n => n.body || n.role === 'player' || n.role === 'solid').map(n => n.id));
+  return nodes.map(n => n.body?.joint?.target && !targets.has(n.body.joint.target) ? { ...n, body: { ...n.body, joint: undefined } } : n);
+}
+
+/** Hand a file to the browser. Returns the name it asked for. */
 export function download(name: string, content: string | Uint8Array) {
   const link = document.createElement('a');
   const bytes = typeof content === 'string' ? content : new Uint8Array(content);
@@ -177,4 +195,5 @@ export function download(name: string, content: string | Uint8Array) {
   link.download = name.replace(/[<>:"/\\|?*]/g, '-');
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
+  return link.download;
 }

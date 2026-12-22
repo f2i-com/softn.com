@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
 import { ContainerArchive } from '@softn/container/archive';
-import { createAnimation, createGrove, createProject, createShader, makeNode, primitiveMesh } from '@softn/game';
+import { createAnimation, createGrove, createProject, createShader, makeNode, primitiveMesh, type GameControls } from '@softn/game';
 import { butterflySource } from '../src/butterfly';
 import { bundleGame, gameFiles, starterCode } from '../src/bundle';
 
@@ -19,7 +19,7 @@ describe('SoftN game export', () => {
     expect(archive.manifest).toMatchObject({ name: project.name, mode: 'web', main: 'index.html' });
     expect(JSON.parse(archive.readText('manifest.json')!).engine).toBe(2);
     expect(JSON.parse(archive.readText('scene.json')!)).toEqual(project);
-    expect(files['sdk.js']).toMatch(/from "three"/);
+    expect(files['sdk.js']).toMatch(/from\s*"three"/);
     expect(files['sdk.js']).not.toContain('@softn/game";');
     expect(files['game.js']).toBe(starterCode);
     expect(files).not.toHaveProperty('permission.json');
@@ -36,6 +36,21 @@ describe('SoftN game export', () => {
     expect(files['index.html']).not.toContain(project.name);
     expect(files['scene.json']).not.toContain(project.code);
     expect(JSON.parse(files['scene.json']).nodes).toEqual(project.nodes);
+  });
+
+  it('keeps the message and the display clear of the touch stick', () => {
+    const page = (controls?: GameControls) => gameFiles({ ...createProject('Phone'), controls, hud: { items: [] } })['index.html'] as string;
+    const css = page({ stick: true }), number = (text: string, pattern: RegExp) => Number(pattern.exec(text)![1]);
+    const [bottom, height] = [/bottom:(\d+)px/, /height:(\d+)px/].map(part => number(/\.stick-base\{.*?\}/.exec(css)![0], part));
+    expect(css).toMatch(/#message\{bottom:var\(--above-pad,120px\)/);
+    // A phone held sideways has room for the message beside the stick.
+    const raised = number(css, /@media\(max-width:640px\)\{body\{--above-pad:(\d+)px\}\}/);
+    expect(raised).toBeGreaterThan(bottom + height + 8);
+    // The message can take two lines under the items of the display.
+    const items = [...css.matchAll(/\.hud\.touch \.hud-stack\[data-at.{0,2}bottom\]\{bottom:calc\(var\(--above-pad,\d+px\) \+ (\d+)px\)\}/g)];
+    expect(items.map(([, room]) => Number(room) > 46)).toEqual([true, true]);
+    expect(page({ look: 'drag' })).not.toContain('--above-pad:');
+    expect(page()).not.toContain('--above-pad:');
   });
 
   it('refuses malformed inputs before generating paths', () => {

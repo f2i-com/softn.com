@@ -124,7 +124,7 @@ export const PWAPrompt: React.FC = () => {
     : compilerNotice
       ? { text: compilerNotice, dismiss: () => setCompilerNotice(null) }
       : offlineReady
-        ? { text: 'SoftN Agent is ready to work offline. Preview a classic app or an app that uses the full engine online first to save its runtime files.', dismiss: () => setOfflineReady(false) }
+        ? { text: 'SoftN Agent is ready to work offline. Preview a classic app, or one that uses the full engine, PHP, Rust or SQLite, online first to save its runtime files.', dismiss: () => setOfflineReady(false) }
         : null;
 
   const dock = (

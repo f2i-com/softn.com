@@ -1,0 +1,12 @@
+.skies { display: grid; grid-template-columns: repeat(auto-fit, minmax(74px, 1fr)); gap: 6px }
+.skies button { display: flex; flex-direction: column; align-items: stretch; gap: 5px; height: auto; padding: 4px 4px 5px; font-size: 12px; text-align: center }
+.skies i { position: relative; display: block; height: 40px; border-radius: 4px; overflow: hidden }
+.skies button[aria-pressed=true] i { box-shadow: 0 0 0 2px var(--accent) }
+/* The sun or the moon, in the colour of its light. */
+.skies i:not(.no-sky)::before { content: ''; position: absolute; left: 64%; top: 20%; width: 8px; height: 8px; border-radius: 50%; background: #fffdf6; box-shadow: 0 0 9px 3px currentColor }
+.skies .sunset::before { left: 28% !important; top: 58% !important }
+.skies .night::before { box-shadow: 0 0 5px 1px #b9ccff66 !important }
+.skies .clouds::after { content: ''; position: absolute; left: 14%; top: 46%; width: 24px; height: 7px; border-radius: 7px; background: #fff; opacity: .88; filter: blur(.6px); box-shadow: 8px -5px 0 0 #fff, 32px 5px 0 -2px #fffb }
+.skies .sunset::after { left: 46%; top: 34%; background: #ffc08a; box-shadow: 8px -5px 0 0 #ffb27c, -16px 6px 0 -2px #ffb27c99 }
+.skies .night::after { background: #6d7fa8; opacity: .7; box-shadow: 8px -5px 0 0 #6d7fa8, 30px 6px 0 -2px #6d7fa899 }
+.no-sky { background: var(--track) linear-gradient(to top left, transparent calc(50% - 1px), #788496 50%, transparent calc(50% + 1px)) }

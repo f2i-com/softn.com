@@ -59,7 +59,7 @@ export function WeatherFields({project,change}:{
         </>}
         <strong>Sky and sunlight</strong>
         <p>Weather replaces the background and distance fog while enabled. Sun and fill scale the Environment lights.</p>
-        {project.environment?.background && <p>The HDR panorama covers the sky colour. Turn off Show sky to see it.</p>}
+        {project.environment?.background && !project.environment.sky && <p>The HDR panorama covers the sky colour. Turn off Show sky to see it.</p>}
         <ColorField label="Sky colour" color={w.skyColor} change={skyColor=>set({skyColor},'sky')}/>
         <ColorField label="Fog tint" color={w.fogColor} change={fogColor=>set({fogColor},'tint')}/>
         <Slider label="Weather fog" max={Math.max(.18,w.fogDensity)} step={.001} value={w.fogDensity}

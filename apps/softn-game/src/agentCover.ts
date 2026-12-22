@@ -1,4 +1,4 @@
-import { frameCamera, GameScene, type GameProject } from '@softn/game';
+import { createGameCamera, frameCamera, GameScene, openingCamera, type GameProject } from '@softn/game';
 import { softwarePreview } from './softwarePreview';
 
 // Draw the actual authored scene without running scripts, requesting a GPU
@@ -11,9 +11,11 @@ export function agentCover(project: GameProject) {
   const world = new GameScene(project);
   try {
     const width = 640, height = 400;
-    frameCamera(world.camera, width / height, project.camera);
+    const pose = openingCamera(project), camera = createGameCamera(pose);
+    frameCamera(camera, width / height, pose);
+    world.updateWorld(camera);
     renderer.setSize(width, height);
-    renderer.render(world.scene, world.camera);
+    world.drawOpening(project, camera, () => renderer.render(world.scene, camera));
     const shade = context.createLinearGradient(0, 235, 0, height);
     shade.addColorStop(0, 'rgba(10, 18, 32, 0)');
     shade.addColorStop(1, 'rgba(10, 18, 32, .95)');

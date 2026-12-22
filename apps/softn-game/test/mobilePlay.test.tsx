@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createProject, makeNode, type GameProject } from '@softn/game';
 import { Player } from '../src/Player';
 import { playFiles } from '../src/bundle';
+import { unsupported } from '../src/unsupported';
 
 const mount = vi.hoisted(() => vi.fn());
 vi.mock('@softn/container/mount', () => ({ mountSoftNContainer: mount }));
@@ -68,7 +69,10 @@ it('keeps desktop rendering settings and aborts a pending mount before the edito
   try {
     await act(async () => root.render(<Player project={project}/>));
     const { source, signal } = mount.mock.calls[0][1];
-    expect(source).toEqual(playFiles(project));
+    // Only the launcher knows that the editor is watching. The rest is what an export holds.
+    const exported = playFiles(project);
+    expect(source).toEqual(playFiles(project, undefined, { authoring: true }));
+    expect({ ...source, 'main.js': exported['main.js'] }).toEqual(exported);
     const aborted = vi.fn();
     signal.addEventListener('abort', aborted);
     await act(async () => root.render(<Editor/>));
@@ -90,5 +94,18 @@ it.each([
     const text = host.querySelector('[role=alert]')?.textContent;
     expect(text).toContain(message);
     expect(text?.includes('Software 3D supports editing only.')).toBe(graphics);
+  } finally { act(() => root.unmount()); }
+});
+
+it('says only what to do in a browser that cannot play', async () => {
+  const { root, project, host } = fixture(true);
+  mount.mockImplementation(async (_target, options) => {
+    // As the container reports it. The kind of error is only in the guest's own stack.
+    options.onError(Object.assign(new Error('[SoftN script-startup] sdk.js:2:573 — ' + unsupported), { guestStack: 'Error: ' + unsupported + '\n    at sdk.js:2:573' }));
+    throw new Error('stopped');
+  });
+  try {
+    await act(async () => root.render(<Player project={project} />));
+    expect(host.querySelector('[role=alert]')?.textContent).toBe(unsupported);
   } finally { act(() => root.unmount()); }
 });

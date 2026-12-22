@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import { docIndexText, readDocs } from '../src/lib/agent/knowledge';
 import { AGENT_TOOLS } from '../src/lib/agent/tools';
+import { followModes, graphActions, graphConditions, graphEvents, hudKinds, hudPlaces } from '../../shared/gameStudio';
 
 /** Every quoted guide slug, with or without a section, in a description. */
 function topicsIn(description: string): string[] {
@@ -30,5 +31,19 @@ describe('the read_docs tool', () => {
       // The index of a JavaScript project leaves the Python guides out.
       expect(docIndexText(false)).toContain(`- ${topic.split('#')[0]}:`);
     }
+  });
+});
+
+describe('the edit_game tool', () => {
+  const { properties } = AGENT_TOOLS.find((tool) => tool.name === 'edit_game')!.inputSchema;
+
+  it('names every rule block, display item and camera the engine has', () => {
+    // These two play a clip of an imported model, which this tool cannot add.
+    const imported = ['animation', 'motion'];
+    for (const kind of [...graphEvents, ...graphConditions, ...graphActions].filter((name) => !imported.includes(name))) {
+      expect(properties.graph.description).toMatch(new RegExp('[ |]' + kind + '\\b'));
+    }
+    for (const word of [...hudKinds, ...hudPlaces]) expect(properties.hud.description).toContain(word);
+    expect(properties.camera.properties!.follow).toMatchObject({ properties: { mode: { enum: [...followModes, 'fixed'] } } });
   });
 });

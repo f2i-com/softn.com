@@ -58,9 +58,11 @@ it('boosts on touch, gives the guide room and clears boost on replay', async()=>
   const url='data:text/javascript;charset=utf-8,'+encodeURIComponent(project.code!)+'#touch';
   const game=new Game(project,await import(/* @vite-ignore */ url));
   try {
+    // As a page with a touch screen has it.
+    game.input.device='touch';
     game.restart();
     expect(hud.jump.textContent).toBe('Boost');
-    expect(hud.message.textContent).toContain('Hold arrows');
+    expect(hud.message.textContent).toBe('Swim to the sun pearls   ·   Arrows');
     const guide=game.objects.get('ray0')!;
     game.setKey(' ',true);
     game.setKey('w',true);

@@ -1,46 +1,14 @@
-import { openBundleArchive } from '@softn/bundle-format';
 import { MAX_ZIP_FILE_BYTES } from '@softn/bundle-format/zip';
-import { archiveScene, gameBackendFiles, maxLevelBytes, maxTextureAssets, packedTextureMarker, studioRenderSettings, textureAssetPath,
-  type GameProject, type LevelLink, type ShaderTexture } from '@softn/game';
+import { archiveScene, gameBackendFiles, maxTextureAssets, packedTextureMarker, studioRenderSettings, textureAssetPath,
+  type GameProject, type ShaderTexture } from '@softn/game';
 import { strToU8, zipSync } from 'fflate';
 import runtime, { agentRuntime } from 'virtual:game-runtime';
+import { controlsCss } from './guestControls';
+import { aboveStick, hudCss } from './hudView';
 import { agentForProject, replayWarning } from './agentProject';
+import { inspectLevel, maxProjectBytes, megabytes, reduceProject, starterCode } from './projectFile';
 
-/** The most Game Studio reads back from a project file or an exported game. */
-export const maxProjectBytes = 96 * 1024 * 1024;
-const reduceProject = 'Remove prefabs you no longer need, or link large levels by address.';
-export const megabytes = (bytes: number) => Math.ceil(bytes / 1024 / 1024) + ' MB';
-
-/** The text of a .game.json file, refused when Open project would refuse it. */
-export function projectFile(project: GameProject) {
-  const text = JSON.stringify(project);
-  const { size } = new Blob([text]);
-  if (size > maxProjectBytes) {
-    throw new Error('This project is ' + megabytes(size) + '. Open project accepts files up to 96 MB. ' + reduceProject);
-  }
-  return text;
-}
-
-export const starterCode = `// Hooks run inside ZIPP. Press Play to try changes.
-export function start(game) {
-  game.speed = game.project.speed;
-}
-
-export function collect(game, pickup) {
-  // Give the player a small burst of speed.
-  game.speed += 0.25;
-}
-
-export function update(game, dt) {
-  // dt is in seconds. Try spinning the gate:
-  // const gate = game.objects.get('gate');
-  // if (gate) gate.rotation.y += dt;
-}
-
-export function win(game) {
-  game.jump();
-}
-`;
+export * from './projectFile';
 
 const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -56,7 +24,7 @@ const html = `<!doctype html>
     #frame-times{top:62px;left:10px;max-width:calc(100% - 36px);padding:6px 8px;font:10px/1.35 monospace}
   }
   #score:empty,#frame-times:empty{display:none}
-  #message{bottom:16px;left:50%;transform:translateX(-50%);white-space:pre;text-align:center}
+  #message{bottom:16px;left:50%;transform:translateX(-50%);white-space:pre-wrap;width:max-content;max-width:calc(100% - 32px);text-align:center}
   button{font:inherit;border:1px solid #ffffff26;color:white;cursor:pointer;touch-action:none;user-select:none}
   #restart{top:16px;right:16px}
   #levels{top:16px;right:112px}
@@ -65,17 +33,25 @@ const html = `<!doctype html>
   #destinations button:hover{background:#297663}
   #level-error{color:#ffc899}
   #level-error:empty{display:none}
+  #loading{position:absolute;inset:0;z-index:9;box-sizing:border-box;padding:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
+    text-align:center;background:#252a35;pointer-events:none}
+  #loading b{font-size:clamp(26px,6vmin,48px);line-height:1.15;overflow-wrap:anywhere;max-width:100%}
+  #loading span{color:#b9c2d0;font-size:15px;line-height:1.5;max-width:34em}
   #pad{display:none}
   @media(pointer:coarse) {
     #pad{display:flex;position:absolute;bottom:16px;left:16px;right:16px;gap:4px;align-items:flex-end}
     #pad button{position:static;width:44px;height:44px;padding:0;font-size:19px}
     #pad button:active{background:#297663}
-    #pad #jump{margin-left:auto;width:68px;font-size:14px}
+    #pad #use,#pad #jump{margin-left:auto;width:68px;font-size:14px}
+    #pad #use{width:56px}
+    #pad #use:not([hidden])+#jump{margin-left:0}
+    #pad #use.ready:not(:active){background:#72e4c4;color:#0d2019}
     #pad div{display:grid;gap:4px}
-    #message{bottom:120px;max-width:calc(100% - 48px);white-space:pre-wrap;width:max-content;overflow-wrap:anywhere;pointer-events:none}
+    #message{bottom:var(--above-pad,120px);max-width:calc(100% - 48px);white-space:pre-wrap;width:max-content;overflow-wrap:anywhere;pointer-events:none}
   }
   @media(pointer:coarse) and (max-height:480px) and (min-width:480px) {
     #message{bottom:16px;left:calc(50% + 36px);max-width:calc(100% - 290px);font-size:12px;padding:7px 10px}
+    body:has(#use:not([hidden])) #message{left:calc(50% + 6px);max-width:calc(100% - 326px)}
   }
   @media(max-width:500px){#message{font-size:11px}}
 </style></head><body>
@@ -83,7 +59,8 @@ const html = `<!doctype html>
 <div id="message">Loading scene…</div><button id="restart">Restart</button>
 <button id="levels" hidden>Levels</button><div id="destinations" hidden></div><div id="level-error"></div>
 <div id="pad"><button id="a">←</button><div><button id="w">↑</button><button id="s">↓</button></div>
-<button id="d">→</button><button id="jump">Jump</button></div>
+<button id="d">→</button><button id="use" hidden>Use</button><button id="jump">Jump</button></div>
+<div id="loading" role="status"><b></b><span id="loading-text">Loading…</span></div>
 <script type="module" src="./main.js"></script></body></html>`;
 
 // The debugger already shows score and restart. Leave its shallow live pane
@@ -96,50 +73,63 @@ const debugHtml = html.replace('</style>', `
     #pad{bottom:4px;left:6px;right:6px}
     #pad button{width:36px;height:36px}
     #pad #jump{width:58px}
+    #pad #use{width:46px}
   }
   @media(max-height:540px) {
     #pad div{display:flex}
   }
 </style>`).replace('</body>', '<div id="logic-debug" hidden></div></body>');
 
-export function inspectLevel(bytes:Uint8Array) {
-  if(bytes.length>maxLevelBytes)throw new Error('Choose a Game Studio .softn file up to 16 MiB.');
-  const zip=openBundleArchive(bytes);
-  if(!zip.has('scene.json') || !zip.has('sdk.js') || !zip.has('game.js') && !zip.has('game.ts') ||
-    (zip.declaredSize('manifest.json')??0)>65536 || (zip.declaredSize('scene.json')??0)>maxLevelBytes)
-    throw new Error('Choose a game exported by SoftN Game Studio.');
-  const read=(name:string)=>JSON.parse(new TextDecoder().decode(zip.read(name)));
-  const scene=read('scene.json');
-  if(read('manifest.json').engine!==2 || scene.version!==1 || !Array.isArray(scene.nodes) || typeof scene.name!=='string')
-    throw new Error('Unsupported Game Studio scene.');
-  return scene.name as string;
+const escapes: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;' };
+
+/** Only a project that has a display or touch controls carries their styles. */
+function page(project: GameProject, source: string) {
+  source = source.replace('<b></b>', () => '<b>' + project.name.replace(/[&<>]/g, c => escapes[c]) + '</b>');
+  const extra = (project.controls ? controlsCss : '') + (project.controls?.stick ? '  @media(max-width:640px){body{' + aboveStick + '}}\n' : '') + (project.hud ? hudCss + `
+  #message{z-index:3;pointer-events:none}
+  #message:empty,#restart[hidden]{display:none}
+` : '');
+  return extra ? source.replace('</style>', () => extra + '</style>') : source;
 }
 
-export function embeddedLevel(id:string,bytes:Uint8Array):LevelLink {
-  const name=inspectLevel(bytes);
-  let raw='';
-  for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
-  return {id,name,bundle:btoa(raw)};
-}
+// In the editor a failed start is thrown from a timer, which reports the lines it
+// passed through. The guest of an exported game only shows its message.
+const authoringScript = `
+const report = error => setTimeout(() => { throw error; });
+const watch = hooks => Object.create(hooks, { start: { value: hooks.start && (game => {
+  const started = hooks.start(game);
+  if (typeof started?.then === 'function') started.then(undefined, report);
+  return started;
+}) } });
+const watched = script.createHooks ? { createHooks: () => watch(script.createHooks()) } : watch(script);
+const view = document.getElementById('view');
+const drawn = () => requestAnimationFrame(() => requestAnimationFrame(() => view.setAttribute('data-game-drawn', '')));
+const at = links => { view.setAttribute('data-game-level', links.id); return links; };
+`;
 
-function launcher(language:string,linked:boolean,breakpoints?:string[],replayable?:boolean) {
-  const args=linked ? ', '+(JSON.stringify(breakpoints)??'undefined')+', links' :
+function launcher(language:string,linked:boolean,breakpoints?:string[],replayable?:boolean,authoring=false) {
+  const level=authoring ? 'at(links)' : 'links';
+  const args=linked ? ', '+(JSON.stringify(breakpoints)??'undefined')+', '+level :
     breakpoints ? ', '+JSON.stringify(breakpoints) : '';
   const options=replayable===undefined ? args :
-    ', '+(JSON.stringify(breakpoints)??'undefined')+', '+(linked?'links':'undefined')+', '+replayable;
-  const boot="fetch('./scene.json').then(response => response.json()).then(scene => play(scene, script"+options+"))";
+    ', '+(JSON.stringify(breakpoints)??'undefined')+', '+(linked?level:'undefined')+', '+replayable;
+  const boot="fetch('./scene.json').then(response => response.json()).then(scene => play(scene, "+(authoring?'watched':'script')+options+"))"+(authoring?'.then(drawn)':'');
   return `import { play } from './sdk.js';
 import * as script from './game.${language}';
-${linked ? `fetch('./studio-levels.json').then(r=>r.json()).then(links=>
+${authoring ? authoringScript : ''}${linked ? `fetch('./studio-levels.json').then(r=>r.json()).then(links=>
     ${boot}.catch(error=>{
       if(links.id==='home')throw error;
       console.warn('Returning home after level startup failed: '+String(error));
       return globalThis.softn.apps.openLevel('home',links.state,true);
     }))` : boot}
-  .catch(error => { console.error(String(error)); document.getElementById('message').textContent = String(error); });`;
+  .catch(error => { ${authoring ? 'report(error)' : 'console.error(String(error))'}; for (const id of ['message', 'loading-text']) { const line = document.getElementById(id); if (line) line.textContent = String(error); } });`;
 }
 
-type BundleOptions = { packTextures?: boolean };
+type BundleOptions = {
+  packTextures?: boolean;
+  /** Played inside the editor, which points errors at the author's lines. */
+  authoring?: boolean;
+};
 
 // Keep pixels out of scene.json so the native worker can load them directly.
 // Shader nodes are resident even in a streamed world. Only copy the affected
@@ -192,8 +182,8 @@ export function gameFiles(project: GameProject, breakpoints?: string[], options?
   assets['studio-render.json']=JSON.stringify(studioRenderSettings(project));
   if(levels.length) {
     assets['studio-levels.json']=JSON.stringify({version:1,id:'home',menu:project.levelMenu,levels:levels.map(({id,name,url,sha256})=>({id,name,url,sha256}))});
-    assets['level-game.js']=launcher('js',true,undefined,replayable);
-    assets['level-game.ts']=launcher('ts',true,undefined,replayable);
+    assets['level-game.js']=launcher('js',true,undefined,replayable,options?.authoring);
+    assets['level-game.ts']=launcher('ts',true,undefined,replayable,options?.authoring);
     const hosts=Array.from(new Set(levels.flatMap(link=>link.url ? [new URL(link.url).hostname] : [])));
     if(hosts.length)assets['permission.json']=JSON.stringify({permissions:{net:{enabled:true,allowed_hosts:hosts}}});
   }
@@ -201,11 +191,11 @@ export function gameFiles(project: GameProject, breakpoints?: string[], options?
     ...assets,
     ...backend.files,
     'manifest.json': JSON.stringify({ name: scene.name, version: '1.0.0', engine: 2, main: 'index.html', theme: 'dark', ...backend.manifest, agent }),
-    'index.html': breakpoints ? debugHtml : html,
+    'index.html': page(project, breakpoints ? debugHtml : html),
     'scene.json': JSON.stringify(scene),
     'sdk.js': options?.packTextures === false ? sdk : packedTextureMarker + sdk,
     ['game.' + language]: code,
-    'main.js': launcher(language,!!levels.length,breakpoints,replayable),
+    'main.js': launcher(language,!!levels.length,breakpoints,replayable,options?.authoring),
   };
 }
 

@@ -71,6 +71,12 @@ header {
 .file button span { max-width: 16vw }
 .file .lucide-chevron-down, .camera .lucide-chevron-down { width: 13px; color: var(--muted) }
 .now-playing { max-width: 48vw; text-overflow: ellipsis; color: var(--text); font-weight: 600 }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+.skip { position: fixed; left: 12px; top: 10px; z-index: 11; padding: 10px 16px; border-radius: 7px; background: var(--accent); color: #0e2723; font-weight: 600 }
+.skip:not(:focus) { transform: translateY(-80px) }
+.workspace { display: flex; align-items: center; gap: 6px; min-width: 0 }
+.workspace .panel-toggle { display: none; width: 34px; padding: 0; background: #20242b; border: 1px solid #2c3039; flex-shrink: 0 }
+.workspace .panel-toggle[aria-expanded=true] { background: var(--tint) }
 nav { padding: 3px; border-radius: 8px; background: #20242b; gap: 3px; border: 1px solid #2c3039 }
 nav button { color: var(--muted); padding: 0 clamp(10px,1vw,16px); height: 30px }
 nav button[aria-pressed=true] { color: var(--accent); background: #27433e; box-shadow: 0 1px 3px #0004 }
@@ -265,7 +271,7 @@ footer b { color: var(--dim); margin-left: 2px; font-weight: 400 }
 .reference p { overflow-wrap: anywhere }
 .reference p { margin-top: 6px }
 code { font: 12px var(--mono); color: var(--accent) }
-.mobile, .expanded .panel, .expanded .library { display: none }
+.expanded .panel, .expanded .library { display: none }
 .expanded .stage, .player { grid-column: 1 / -1 }
 main.playing { grid-template-columns: minmax(0, 1fr) }
 .game-host, .player { height: 100%; width: 100%; min-height: 0; position: relative }
@@ -293,6 +299,7 @@ main.playing { grid-template-columns: minmax(0, 1fr) }
 }
 .toast { display: flex; gap: 12px; align-items: center }
 .draft-notice { max-width: min(90%, 760px) }
+.saved-notice { border-color: #3f6b60; color: var(--text); pointer-events: none }
 .draft-notice span { flex: 1; min-width: 0 }
 .draft-notice .actions { flex-shrink: 0 }
 .draft-notice .actions button { background: var(--field); padding-inline: 11px; flex: none }
@@ -338,17 +345,13 @@ main.playing { grid-template-columns: minmax(0, 1fr) }
   .commands > button { padding-inline: 9px }
   main:not(.playing) {
     --header-size: 54px;
-    --mobile-tools: 38px;
     --footer-size: 28px;
     grid-template-columns: minmax(0,1fr);
-    grid-template-rows: var(--header-size) var(--mobile-tools) minmax(0,1fr) var(--footer-size)
+    grid-template-rows: var(--header-size) minmax(0,1fr) var(--footer-size)
   }
-  .mobile { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); padding-inline: 5px; gap: 5px }
-  .mobile button { font-size: 12px; padding: 0 8px; gap: 6px; height: 32px; flex-shrink: 0 }
-  .mobile button[aria-expanded=true] { background: var(--tint) }
-  .mobile > span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-size: 12px; color: var(--muted) }
+  .workspace .panel-toggle { display: flex }
   .panel, main[data-drawer] .drawer-shade {
-    position: absolute; top: calc(var(--header-size) + var(--mobile-tools)); bottom: var(--footer-size); z-index: 4;
+    position: absolute; top: var(--header-size); bottom: var(--footer-size); z-index: 4;
     display: none; box-shadow: 0 8px 24px #06091280
   }
   main[data-drawer=tree] .tree { display: flex; left: 0; width: min(82vw,285px) }
@@ -377,7 +380,8 @@ main.playing { grid-template-columns: minmax(0, 1fr) }
 @media(max-width:640px) {
   main:not(.playing) { --header-size: 96px }
   main:not(.playing) header { grid-template-columns: minmax(0,1fr) auto; grid-template-rows: 50px 46px; gap: 0 6px; padding-inline: 8px }
-  nav { grid-row: 2; grid-column: 1 / -1; align-self: start; gap: 1px }
+  .workspace { grid-row: 2; grid-column: 1 / -1; align-self: start }
+  nav { flex: 1; min-width: 0; gap: 1px }
   nav button { flex: 1; height: 32px; padding: 0 4px; gap: 6px }
   nav svg { display: block }
   .file button span { max-width: 42vw }
@@ -401,10 +405,9 @@ main.playing { grid-template-columns: minmax(0, 1fr) }
 @media(max-width:370px) {
   nav svg { display: none }
   .commands > button { padding-inline: 7px }
-  .mobile button { padding-inline: 4px }
 }
 @media(max-height:490px) {
-  main:not(.playing) { --header-size: 46px; --mobile-tools: 32px; --footer-size: 0px }
+  main:not(.playing) { --header-size: 46px; --footer-size: 0px }
   main:not(.playing) footer { display:none }
   main:not(.playing) { grid-template-rows: var(--header-size) minmax(0,1fr) 0 }
   .panel { min-height: 0 }

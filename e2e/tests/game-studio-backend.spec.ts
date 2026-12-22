@@ -47,7 +47,8 @@ test('a ZIPP game and the API tester share XDB while a newly opened copy starts 
   await click('Save game.db');
   expect((await readFile(await (await db).path())).subarray(0, 15).toString()).toBe('SQLite format 3');
   const file = page.waitForEvent('download');
-  await click('Export');
+  await click('Share');
+  await page.getByRole('button', { name: /^Download \.softn/ }).click();
   const game = await readFile(await (await file).path());
   await open('Score test.softn', game);
   await expect(page.getByLabel('Backend language')).toHaveValue('ts');

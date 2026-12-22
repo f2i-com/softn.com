@@ -77,7 +77,8 @@ test('play reflective water in ZIPP with HDR lighting, particles and a saved arc
   await expect(page.getByLabel('HDR sky',{exact:true})).toHaveValue('custom');
   await page.getByLabel('Occlusion value').fill('1.1');
   const pending=page.waitForEvent('download');
-  await page.getByRole('button',{name:/Export/}).first().click();
+  await page.getByRole('button',{name:'Share',exact:true}).click();
+  await page.getByRole('button',{name:/^Download \.softn/}).click();
   const bytes=await readFile(await (await pending).path());
   const files=unzipSync(Uint8Array.from(bytes));
   const scene=JSON.parse(strFromU8(files['scene.json']));

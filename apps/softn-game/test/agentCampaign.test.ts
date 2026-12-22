@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { openBundleArchive } from '@softn/bundle-format';
-import { makeNode } from '@softn/game';
-import { campaignStarter, compileCampaign } from '../src/agentCampaign';
+import { createGameSession, makeNode } from '@softn/game';
+import { campaignGuide, campaignStarter, compileCampaign } from '../src/agentCampaign';
 import { bundleGame } from '../src/bundle';
 import { projectFromBundle } from '../src/restore';
 
@@ -80,6 +80,30 @@ describe('Studio source campaigns', () => {
     const model = makeNode('gltf', 'asset', {model:{source, size:[1,1,1], clips:[], bones:[]}});
     expect(() => load({nodes:[...scene.nodes, model]})).toThrow(/data URLs/);
     expect(() => load({prefabs:[{id:'group', name:'Group', nodes:[model]}]})).toThrow(/data URLs/);
+  });
+
+  it('loses by the fall that the guide shows, with what else it names for a scene', async () => {
+    const [, gap, lost] = /then (\{.*?\}) with (\{.*?\})\./.exec(campaignGuide)!;
+    const { nodes, ...scene } = rawScene();
+    const project = compileCampaign(new Map([['scene.game.json', JSON.stringify({ ...scene, code: 'export function start() {}', language: 'js',
+      radius: 20, physics: { floor: null }, graph: { nodes: [JSON.parse(gap), JSON.parse(lost)] },
+      environment: { preset: 'alpine', intensity: 0.8, rotation: 0, background: true,
+        sky: { style: 'clouds', zenith: '#2468c2', horizon: '#c9dff0', cover: 0.5, drift: 1 } },
+      sunDirection: { elevation: 36, azimuth: -50 }, sunColor: '#fff4e2', shadows: { distance: 40 },
+      hud: { items: [{ id: 'coins', kind: 'score', at: 'top-left' }], title: { title: 'Pass' }, lose: { title: 'You fell' } },
+      nodes: [...nodes.filter((n: { role: string }) => n.role === 'player'),
+        makeNode('box', 'edge', { position: [0, -0.5, 0], scale: [3, 1, 3], body: { type: 'static' }, role: 'scenery' }),
+        makeNode('lantern', 'bell', { position: [1, 0, 0], interaction: { radius: 3, objective: 'rang', message: 'Ding', again: true } })] })]]));
+    const session = createGameSession(projectFromBundle(bundleGame(project)), {}, { mode: 'headless', clock: 'manual' });
+    try {
+      await session.ready;
+      for (let i = 0; i < 2; i++) await session.perform('game.interact', { target: 'bell' });
+      expect(session.observe().events).toHaveLength(2);
+      const fell = await session.advance(300, ['forward']);
+      expect(fell.state).toMatchObject({ terminal: true });
+      expect(fell.state.player!.position[1]).toBeLessThan(-4);
+      expect(session.game.outcome).toBe('lose');
+    } finally { session.dispose(); }
   });
 
   it('resolves shared virtual glTF across levels, with the same checks as inline models', () => {

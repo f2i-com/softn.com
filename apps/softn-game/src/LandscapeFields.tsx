@@ -1,10 +1,13 @@
 import { ChevronDown, Dices, RotateCcw, Trees } from 'lucide-react';
-import { createLandscape, type GameProject, type LandscapeBiome, type LandscapeSettings } from '@softn/game';
+import { createLandscape, createProject, type GameProject, type LandscapeBiome, type LandscapeSettings } from '@softn/game';
 import { NumberField, Slider } from './Fields';
 
 const biomes:Record<LandscapeBiome,string>={
   meadow:'Summer meadow',alpine:'Alpine forest',autumn:'Autumn grove',
 };
+
+/** The play area of a new project is a small stage, and a landscape is there to walk through. */
+const stage=createProject().radius, walk=80;
 
 export function LandscapeFields({project,change}:{
   project:GameProject;
@@ -18,7 +21,7 @@ export function LandscapeFields({project,change}:{
     const next=createLandscape(biome as LandscapeBiome,l?.seed);
     if(l) Object.assign(next,{size:l.size,resolution:l.resolution,radius:l.radius,focus:l.focus,
       clearing:l.clearing,level:l.level,trailWidth:l.trailWidth});
-    return change({landscape:next});
+    return change({landscape:next,...(!l && project.radius===stage && {radius:walk})});
   }
   return <details>
     <summary><Trees/>Procedural landscape<ChevronDown size={14}/></summary>

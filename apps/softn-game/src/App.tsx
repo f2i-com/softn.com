@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Mark } from '@softn/brand';
 import { BookOpen, Box, CheckCheck, ChevronDown, Code2, Database, Download, FilePlus2, Focus, FolderOpen, Gamepad2, House, RotateCcw,
-  Grid2x2, Keyboard, Magnet, Maximize, Minimize, MousePointer2, Move, Orbit, Pause, Pencil, Play, Plus,
+  ArrowDownToLine, Axis3d, Check, Grid2x2, Keyboard, Magnet, Maximize, Minimize, MousePointer2, Move, Orbit, Pause, Pencil, Play, Plus,
   Redo2, Rotate3d, PanelLeft, PanelRight, Folder, Save, Scaling, Square, TriangleAlert, Undo2, Workflow, X } from 'lucide-react';
-import { createAnimation, createProject, inspectModel, makeNode, parseOBJ, primitives, validateProject, removeMotionNode,
-  unpackPrefab, type GameNode, type GameProject, type Primitive, type TerrainBrush } from '@softn/game';
+import { copyNodes, createAnimation, dropLinks, freeName, inspectModel, makeNode, parseOBJ, primitives, validateProject,
+  removeMotionNode, unpackPrefab, type GameNode, type GameProject, type Primitive, type TerrainBrush, type Vec3 } from '@softn/game';
 import { PrefabLibrary } from './PrefabLibrary';
 import { butterflySource } from './butterfly';
 import { embedGltf } from './importModel';
@@ -15,17 +15,28 @@ import type { GameExample } from './examples';
 import type { EditorHost } from './editorHost';
 import { Shortcuts } from './Shortcuts';
 import { GraphEditor } from './GraphEditor';
-import { bundleGame, projectFile, starterCode } from './bundle';
+import { projectFile, starterCode } from './projectFile';
+import { gameBuilder, prepareGameBuilder, prepareWhenIdle } from './gameBuilder';
 import { parseGameProject, projectFromBundle } from './restore';
-import { AddList, AssetLibrary, SceneTree, type assets } from './library';
+import { AddList, assetName, AssetLibrary, SceneTree, type Asset } from './library';
+import { align, distribute } from './arrange';
+import { copyText, pasteText } from './clipboard';
+import { moveSteps, turnSteps, useEditorSettings } from './editorSettings';
+import { besideOthers } from './placement';
 import { download, PreviewId, useProject } from './projectState';
 import { BackendEditor } from './BackendEditor';
 import { SourceEditor } from './SourceEditor';
-import { Viewport, type Tool, type View } from './Viewport';
+import { SeveralFields } from './SeveralFields';
+import { playProblems } from './projectChecks';
+import { PlayWarnings } from './PlayWarnings';
+import { NewScene } from './NewScene';
+import { useUndoKeys } from './undoKeys';
+import { Viewport, type KeptView, type Spot, type Stage, type Tool, type View } from './Viewport';
 import { initialGraphics, initialProfile, type GraphicsState } from './viewportGraphics';
-import { Player } from './Player';
+import { Player, type GameState } from './Player';
 import type { LightHandle } from './LightingFields';
 import { Inspector } from './Inspector';
+import { HudOverlay, setHudPreview } from './HudOverlay';
 import { ProjectImport, type ImportChoice } from './ProjectImport';
 
 const AgentPreview = lazy(() => import('./AgentPreview'));
@@ -36,7 +47,12 @@ const tools = [
   ['rotate', Rotate3d, 'Rotate (E)'], ['scale', Scaling, 'Scale (R)'],
 ] as const;
 
-function Script({ project, change }: { project: GameProject; change: (data: Partial<GameProject>, group?: string) => void }) {
+/** An error of the last Play, shown at its line until the script changes. */
+interface Fault { line: number; text: string; code?: string }
+
+function Script({ project, change, fault, clear }: {
+  project: GameProject; change: (data: Partial<GameProject>, group?: string) => void; fault?: Fault; clear: () => void;
+}) {
   const code = project.code ?? starterCode;
   const reference = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -53,24 +69,35 @@ function Script({ project, change }: { project: GameProject; change: (data: Part
         <option value="js">JavaScript</option><option value="ts">TypeScript</option>
       </select>
     </div>
-    <SourceEditor label="Game script" language={project.language ?? 'js'} value={code} onChange={code => change({ code }, 'code')}/>
+    {fault && <div className="script-fault" role="status"><TriangleAlert size={16}/><span>Line {fault.line}: {fault.text}</span>
+      <button className="icon" title="Dismiss" onClick={clear}><X/></button></div>}
+    <SourceEditor label="Game script" language={project.language ?? 'js'} value={code} onChange={code => change({ code }, 'code')} mark={fault?.line}/>
     <details ref={reference} className="reference">
       <summary><Code2/>Game API<ChevronDown/></summary>
       {project.backend && <p><code>{"fetch('/api/scores').then(r => r.json())"}</code> calls the starter backend. Test your routes in Backend.</p>}
       <p><code>game.objects.get(id)</code> returns a Three.js object. Select an object to see its ID below.</p>
-      <p><code>game.keys.has(&apos;a&apos;)</code> checks input. <code>game.jump()</code> and <code>game.restart()</code> control play.</p>
+      <p><code>game.keys.has(&apos;a&apos;)</code> checks a key, and <code>game.input.held(&apos;use&apos;)</code> an action on keys, a gamepad or a touch screen. <code>game.jump()</code> and <code>game.restart()</code> control play.</p>
       <p><code>game.time</code> is in seconds. Read <code>game.score</code> and <code>game.won</code> for progress.</p>
       <p><code>game.physics.impulse(id, [0, 6, 0])</code> launches a dynamic body. Logic runs alongside these hooks.</p>
     </details>
   </div>;
 }
 
+/** Tells objects copied in this project from those of another, for as long as the page is open. */
+const origins = new Map<string, string>();
+function originOf(previewId: string) {
+  let origin = origins.get(previewId);
+  if (!origin) origins.set(previewId, origin = Math.random().toString(36).slice(2));
+  return origin;
+}
+const editable = (target: EventTarget | null) => target instanceof Element && target.matches('input,textarea,select,[contenteditable]');
+
 const home = import.meta.env.DEV && !import.meta.env.VITE_GAME_URL ? 'http://localhost:1421/' : '/';
 
 export function App({ initial, connection, example }: {
   initial?: GameProject; connection?: { host: EditorHost; port: MessagePort }; example?: string;
 }) {
-  const { project, previewId, commit, patch, saved, undo, redo, canUndo, canRedo, error, setError,
+  const { project, previewId, commit, patch, patchAll: patchNodes, saved, undo, redo, canUndo, canRedo, error, setError,
     behind, loadOther, unreadable, downloadUnreadable, removeUnreadable } = useProject(initial, example);
   useEffect(() => {
     if (!connection) return;
@@ -81,12 +108,20 @@ export function App({ initial, connection, example }: {
     port.postMessage({ type: 'status', changed: project !== initial });
     return () => { port.onmessage = null; };
   }, [connection, initial, project]);
-  const [id, setId] = useState<string | undefined>(() => project.nodes.find(n => n.role === 'player')?.id ?? project.nodes[0]?.id);
-  const selected = project.nodes.find(node => node.id === id);
+  // In the order they were selected. The last one leads: the inspector shows it alone,
+  // and the others follow its gizmo.
+  const [ids, setIds] = useState<string[]>(() => project.nodes.filter(n => n.role === 'player').concat(project.nodes).slice(0, 1).map(n => n.id));
+  const group = useMemo(() => ids.flatMap(id => project.nodes.find(node => node.id === id) ?? []), [ids, project.nodes]);
+  const selected: GameNode | undefined = group[group.length - 1];
+  const several = group.length > 1;
   const [tool, setTool] = useState<Tool>('select');
   const [grid, setGrid] = useState(true);
   const [handle,editLight] = useState<LightHandle>();
   const [snap, setSnap] = useState(false);
+  const [{ snap: steps, space }, setSettings] = useEditorSettings();
+  // A finger cannot drag a card out of a list that scrolls. Tap the card, then the scene.
+  const [placing, setPlacing] = useState<Asset>();
+  const carried = useRef<{ kind: Asset; node?: GameNode }>();
   const [tab, setTab] = useState<'Scene' | 'Script' | 'Logic' | 'Backend'>('Scene');
   const [brush, setBrush] = useState<TerrainBrush | null>(null);
   const [bone, selectBone] = useState(0);
@@ -99,14 +134,19 @@ export function App({ initial, connection, example }: {
   const kept = unreadable[0];
   const [importing, setImporting] = useState<ImportChoice>();
   const [prefabs, showPrefabs] = useState(false);
+  const [starting, showStarters] = useState(false);
+  const problems = useMemo(() => playProblems(project), [project]);
   const [simulation, showSimulation] = useState(false);
   const [authoring, showAuthoring] = useState(() => !connection && window.top === window &&
     new URLSearchParams(location.search).get('agent') === '1');
   // A gallery preview is a temporary play session, outside the undo stack,
   // autosave and any Builder/Agent connection until the user chooses Edit.
-  const [session, setSession] = useState<{ sample?: GameProject; paused: boolean }>();
+  const [session, setSession] = useState<{ sample?: GameProject; paused: boolean; started?: boolean }>();
+  /** Escape was the last thing pressed in Play. Another one leaves it, whatever the game did with the first. */
+  const escaped = useRef(false), escapeGame = useRef<() => void>();
   const playing = !!session;
   const [backend,setBackend]=useState('');
+  const [fault, setFault] = useState<Fault>();
   // A browser block or user-selected software view survives tab and Play
   // changes. Only an explicit retry should request a new context then.
   const [graphics, setGraphics] = useState<GraphicsState>(initialGraphics);
@@ -116,9 +156,11 @@ export function App({ initial, connection, example }: {
   const cage = selected?.modifiers?.control;
   const face = faceId !== null && (cage ?? selected?.mesh)?.faces[faceId] ? faceId : null;
   // Isolate the source mesh for picking. Saves, OBJ and Play use the evaluated result.
-  const editing = face !== null && selected && cage ? { ...selected, mesh: cage, modifiers: undefined } : undefined;
-  const viewport = editing ? { ...project, nodes: project.nodes.map(n => n === selected ? editing : n) } : project;
+  const editing = useMemo(() => face !== null && selected && cage ? { ...selected, mesh: cage, modifiers: undefined } : undefined, [face, selected, cage]);
+  const viewport = useMemo(() => editing ? { ...project, nodes: project.nodes.map(n => n === selected ? editing : n) } : project, [editing, project, selected]);
   const view = useRef<((name: View) => void) | null>(null);
+  const stage = useRef<Stage | null>(null);
+  const keptView = useRef<KeptView>();
   const fileInput = useRef<HTMLInputElement>(null);
   const [drawer, setDrawer] = useState<'tree' | 'inspector' | ''>('');
   const [angle, setAngle] = useState<View>('Perspective');
@@ -135,7 +177,6 @@ export function App({ initial, connection, example }: {
     if (next === tab) return;
     setDrawer('');
     expand(false);
-    if (next === 'Scene') setAngle('Perspective');
     setTab(next);
   }
   function openExample(item: GameExample) {
@@ -143,13 +184,18 @@ export function App({ initial, connection, example }: {
     void load(async () => replace(await item.load()));
   }
 
-  function choose(newId?: string) {
+  function chooseMany(next: string[]) {
     editLight(undefined);
     selectBone(0);
     setBrush(null);
-    setId(newId);
+    setIds(next);
     setFace(null);
     setDrawer('');
+  }
+  /** Select one object. With `add`, take it into the selection or out of it again. */
+  function choose(newId?: string, add = false) {
+    if (add && !newId) return;
+    chooseMany(!newId ? [] : !add ? [newId] : ids.includes(newId) ? ids.filter(id => id !== newId) : [...ids, newId]);
   }
   function selectTool(next: Tool) {
     editLight(undefined);
@@ -157,72 +203,103 @@ export function App({ initial, connection, example }: {
     setFace(null);
     setTool(next);
   }
-  function add(node: GameNode) {
+  function add(node: GameNode, at?: Spot) {
     let number = 1;
     while (project.nodes.some(n => n.id === node.kind + number) ||
       project.graph?.nodes.some(n => 'target' in n && n.target === node.kind + number)) number++;
     const id = node.kind + number;
-    const baseName = node.name.slice(0, 75);
-    while (project.nodes.some(n => n.name === node.name)) node = { ...node, name: baseName + ' ' + ++number };
-    if (node.role === 'player' && project.nodes.some(n => n.role === 'player')) node = { ...node, role: 'scenery' };
-    if (commit({ nodes: [...project.nodes, { ...node, id }] })) {
+    node = { ...node, name: freeName(node.name, new Set(project.nodes.map(n => n.name))) };
+    if (node.role === 'player' && project.nodes.some(n => n.role === 'player')) node.role = 'scenery';
+    const position = stage.current ? stage.current.place(node, at) : besideOthers(node.position, project.nodes);
+    // Dropped on the sky.
+    if (!position) return;
+    if (commit({ nodes: [...project.nodes, { ...node, id, position }] })) {
       choose(id);
       setTab('Scene');
       setTool('translate');
     }
   }
-  function addKind(kind: typeof assets[number]) {
-    if (kind === 'gltf') return load(async () => add(await importedNode('Butterfly', butterflySource(), true)));
+  function assetNode(kind: Asset): GameNode | Promise<GameNode> {
+    if (kind === 'gltf') return importedNode('Butterfly', butterflySource(), true);
     const primitive = primitives.includes(kind as Primitive);
     const node = makeNode(kind, 'new', {
       position: [0, primitive ? 0.5 : kind === 'coin' ? 0.77 : 0, 0],
       role: kind === 'coin' ? 'pickup' : kind === 'fox' ? 'player' : 'scenery',
     });
     if (kind === 'box') node.name = 'Cube';
-    add(node);
+    return node;
+  }
+  function addKind(kind: Asset, at?: Spot) {
+    setPlacing(undefined);
+    const node = assetNode(kind);
+    if (node instanceof Promise) void load(async () => add(await node, at));
+    else add(node, at);
+  }
+  /** Outline an asset under the pointer while it is dragged over the scene. */
+  function dragAsset(kind?: Asset, at?: Spot) {
+    if (!kind || !at) {
+      if (!kind) carried.current = undefined;
+      return stage.current?.outline();
+    }
+    let item = carried.current;
+    if (item?.kind !== kind) {
+      item = carried.current = { kind };
+      const started = item;
+      void Promise.resolve(assetNode(kind)).then(node => { started.node = node; }, () => {});
+    }
+    if (item.node) stage.current?.outline(item.node, at);
   }
   function duplicate() {
-    if (!selected) return;
-    const [x, y, z] = selected.position;
-    const vehicle=selected.body?.vehicle;
-    add({ ...selected, prefab:undefined, ragdoll:undefined, body: selected.body && { ...selected.body, joint: undefined,
-      vehicle:vehicle && {...vehicle,wheels:vehicle.wheels.map(w=>({...w,visual:undefined}))} },
-      name: selected.name.slice(0, 75) + ' copy', position: [x + 0.8, y, z + 0.3] });
+    if (group.length) insert(copyNodes(project, group, [0.8, 0, 0.3]));
+  }
+  function insert(copies: GameNode[]) {
+    if (!commit({ nodes: [...project.nodes, ...copies] })) return;
+    chooseMany(copies.map(node => node.id));
+    setTab('Scene');
+    setTool('translate');
   }
   function remove() {
-    if (!selected) return;
-    const nodes=selected.prefab ? unpackPrefab(project.nodes,selected.prefab.instance) : project.nodes;
-    commit({ motion:removeMotionNode(project.motion,selected.id),
-      motionLayers:project.motionLayers?.map(layer=>({...layer,graph:removeMotionNode(layer.graph,selected.id)!})),
-      nodes: nodes.filter(node => node.id !== selected.id).map(node => {
-      const collisions=node.particles?.collisions;
-      if(collisions?.some(c=>c.type==='object' && c.target===selected.id)) {
-        node={...node,particles:{...node.particles!,collisions:collisions.filter(c=>c.type!=='object'||c.target!==selected.id)}};
-      }
-      if((node.navigation?.type==='agent' || node.navigation?.type==='link') && node.navigation.target===selected.id)
-        node={...node,navigation:{...node.navigation,target:undefined}};
-      if(node.softBody?.pins?.some(pin=>pin.target===selected.id))
-        node={...node,softBody:{...node.softBody,pins:node.softBody.pins.map(pin=>
-          pin.target===selected.id ? {index:pin.index} : pin)}};
-      if(node.ragdoll?.links.some(link=>link.body===selected.id)) {
-        const links=node.ragdoll.links.filter(link=>link.body!==selected.id);
-        node={...node,ragdoll:links.length ? {...node.ragdoll,links} : undefined};
-      }
-      const vehicle=node.body?.vehicle;
-      if(vehicle?.wheels.some(w=>w.visual===selected.id)) node={...node,body:{...node.body!,vehicle:{
-        ...vehicle,wheels:vehicle.wheels.map(w=>w.visual===selected.id ? {...w,visual:undefined} : w),
-      }}};
-      if (node.body?.joint?.target === selected.id) node = { ...node, body: { ...node.body, joint: undefined } };
-      const rules = node.animation?.constraints;
-      if (!rules?.some(c => c.target === selected.id || c.pole === selected.id)) return node;
-      return { ...node, animation: { ...node.animation!, constraints: rules.filter(c => c.target !== selected.id)
-        .map(c => c.pole === selected.id ? { ...c,pole:undefined } : c) } };
-    }) });
+    if (!group.length) return;
+    const gone = new Set(ids);
+    let { nodes } = project, { motion, motionLayers } = project;
+    for (const node of group) {
+      if (node.prefab) nodes = unpackPrefab(nodes, node.prefab.instance);
+      motion = removeMotionNode(motion, node.id);
+      motionLayers = motionLayers?.map(layer => ({ ...layer, graph: removeMotionNode(layer.graph, node.id)! }));
+    }
+    commit({ motion, motionLayers, nodes: nodes.filter(node => !gone.has(node.id)).map(node => dropLinks(node, id => !gone.has(id))) });
     choose();
+  }
+  function patchAll(changes: ReadonlyMap<string, Partial<GameNode>>, merge?: string) {
+    return patchNodes(changes, merge && merge + ids.join());
+  }
+  const each = (fields: Partial<GameNode>) => new Map(ids.map(id => [id, fields]));
+  function drop() {
+    if (!group.length || !stage.current) return;
+    patchAll(new Map(Array.from(stage.current.drop(ids), ([id, position]) => [id, { position }])));
+  }
+  function arrange(move: typeof distribute) {
+    const boxes = new Map(ids.flatMap(id => { const box = stage.current?.bounds(id); return box ? [[id, box] as const] : []; }));
+    return (axis: 0 | 1 | 2) => patchAll(move(group, boxes, axis));
+  }
+  function nudge(direction: Vec3) {
+    patchAll(new Map(group.map(node => [node.id, { position: node.position.map((v, i) => Math.round((v + direction[i] * steps.move) * 1000) / 1000) as Vec3 }])), 'nudge');
+  }
+  function makeGroup() {
+    if (several) patchAll(each({ group: freeName('Group', new Set(project.nodes.flatMap(n => n.group ?? []))) }));
   }
   function patchSelected(fields: Partial<GameNode>, group?: string) {
     return selected ? patch(selected, fields, group) : false;
   }
+  // A win screen is looked at from Scene settings. It would stay over the work after that.
+  const settingsOpen = !selected && !playing;
+  useEffect(() => () => setHudPreview({ screen: undefined }), [settingsOpen, tab, previewId]);
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   const previousPreview = useRef(previewId);
   useLayoutEffect(() => {
     // Loading, undoing and redoing a whole project all need a valid scene
@@ -230,7 +307,9 @@ export function App({ initial, connection, example }: {
     if (previousPreview.current === previewId) return;
     previousPreview.current = previewId;
     expand(false);
-    choose(project.nodes.find(n => n.role === 'player')?.id ?? project.nodes[0]?.id);
+    const first = project.nodes.find(n => n.role === 'player') ?? project.nodes[0];
+    chooseMany(first ? [first.id] : []);
+    setPlacing(undefined);
     setTab('Scene');
     setTool('select');
     setAngle('Perspective');
@@ -311,17 +390,33 @@ export function App({ initial, connection, example }: {
     }
   }
   function save() {
-    try { download(project.name + '.game.json', projectFile(project)); }
+    setError('');
+    try { setNotice('Saved ' + download(project.name + '.game.json', projectFile(project)) + '.'); }
     catch (e) { setError(String(e)); }
   }
-  function exportGame() {
-    try { download(project.name + '.softn', bundleGame(project)); }
-    catch (e) { setError(String(e)); }
+  async function downloadGame() {
+    setError('');
+    try {
+      const { bundleGame } = await gameBuilder();
+      setNotice('Saved ' + download(project.name + '.softn', bundleGame(project)) + '.');
+    } catch (e) { setError(String(e)); }
+  }
+  useEffect(prepareWhenIdle, []);
+  function openScript(line: number, text: string) {
+    setSession(undefined);
+    setFault({ line, text, code: project.code });
+    setTab('Script');
+  }
+  async function takePicture() {
+    if (!stage.current) switchTab('Scene');
+    for (let i = 0; i < 40 && !stage.current; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    return stage.current?.picture(1280, 800);
   }
   function startPlay(sample?: GameProject) {
     setBackend('');
+    setFault(undefined);
     setDrawer('');
-    setAngle('Perspective');
+    escaped.current = false;
     setSession({ sample, paused: false });
   }
   function togglePlay() {
@@ -331,12 +426,18 @@ export function App({ initial, connection, example }: {
   function togglePause() {
     setSession(current => current && { ...current, paused: !current.paused });
   }
+  const gameState = useCallback((state: GameState) => {
+    // Gone on with, perhaps from a gamepad.
+    if (state === 'playing') escaped.current = false;
+    setSession(current => current && { ...current, paused: state === 'paused', started: !!state });
+  }, []);
   function editSample() {
     if (session?.sample && commit(session.sample, undefined, true)) {
       setSession(undefined);
       setExampleQuery(undefined);
     }
   }
+  const undoKeys = useUndoKeys(project, undo, redo);
   useEffect(() => {
     const keyDown = (e: KeyboardEvent) => {
       if (loading || document.querySelector('dialog[open]')) return;
@@ -346,43 +447,98 @@ export function App({ initial, connection, example }: {
         return;
       }
       if (playing) {
-        if (e.key === 'Escape') setSession(undefined);
-        if (e.key === 'Pause' && !e.repeat) togglePause();
+        if (e.repeat) return;
+        if (e.key === 'Escape') {
+          if (session.paused || !session.started || escaped.current) setSession(undefined);
+          else {
+            escaped.current = true;
+            escapeGame.current?.();
+          }
+          return;
+        }
+        escaped.current = false;
+        if (e.key === 'Pause') togglePause();
         return;
       }
       const key = e.key.toLowerCase();
       const mod = e.ctrlKey || e.metaKey;
       if (mod && key === 's') { e.preventDefault(); save(); return; }
-      if (e.target instanceof Element && e.target.matches('input,textarea,select')) return;
+      if (undoKeys(e) || editable(e.target)) return;
       if (mod && key === 'k') { e.preventDefault(); setExampleQuery(''); return; }
       if (key === '?' && !mod) { setShortcuts(true); return; }
-      if (mod && ['z','y','d'].includes(key)) {
+      if (mod && tab === 'Scene' && (key === 'a' || key === 'g')) {
         e.preventDefault();
-        if (key === 'd') { if (tab === 'Scene') duplicate(); }
-        else if (key === 'y' || e.shiftKey) redo();
-        else undo();
+        if (key === 'a') chooseMany(project.nodes.map(n => n.id));
+        else if (e.shiftKey) patchAll(each({ group: undefined }));
+        else makeGroup();
+        return;
+      }
+      if (mod && key === 'd') {
+        e.preventDefault();
+        if (tab === 'Scene') duplicate();
       } else if (!mod && !e.altKey) {
-        if (key === 'escape') { if (drawer) { setDrawer(''); return; } setFace(null); setBrush(null); expand(false); setDrawer(''); }
+        if (key === 'escape') { if (placing) { setPlacing(undefined); return; } if (drawer) { setDrawer(''); return; } setFace(null); setBrush(null); expand(false); setDrawer(''); }
         if (tab !== 'Scene') return;
         if (key === 'delete') remove();
+        if (key === 'end' && group.length) { e.preventDefault(); drop(); }
+        // Elsewhere the arrow keys belong to the list or menu that has the focus.
+        if (group.length && stage.current && e.target instanceof Element && e.target.matches('body,canvas.viewport')) {
+          const { right, up } = stage.current.axes();
+          const direction = { arrowright: right, arrowleft: right.map(v => -v), arrowup: up, arrowdown: up.map(v => -v),
+            pageup: [0, 1, 0], pagedown: [0, -1, 0] }[key];
+          if (direction) { e.preventDefault(); nudge(direction as Vec3); }
+        }
         if (key === 'f') focus();
         if (key === 'g') setGrid(!grid);
         const index = 'qwer'.indexOf(key);
         if (index >= 0) selectTool(tools[index][0]);
       }
     };
+    // Text in a field, and text the reader has marked, still copy as usual.
+    const ours = (e: ClipboardEvent) => tab === 'Scene' && !playing && !loading && !editable(e.target) && !document.querySelector('dialog[open]');
+    const copy = (e: ClipboardEvent) => {
+      if (!group.length || !ours(e) || !(getSelection()?.isCollapsed ?? true)) return;
+      e.preventDefault();
+      e.clipboardData?.setData('text/plain', copyText(group, originOf(previewId)));
+      if (e.type === 'cut') remove();
+    };
+    const paste = (e: ClipboardEvent) => {
+      if (!ours(e)) return;
+      try {
+        const copies = pasteText(e.clipboardData?.getData('text/plain') ?? '', project, originOf(previewId), [0.8, 0, 0.3]);
+        if (!copies) return;
+        e.preventDefault();
+        insert(copies);
+      } catch (error) { setError(String(error)); }
+    };
+    const pressed = () => { escaped.current = false; };
+    document.addEventListener('pointerdown', pressed, true);
     document.addEventListener('keydown', keyDown);
-    return () => document.removeEventListener('keydown', keyDown);
+    document.addEventListener('copy', copy);
+    document.addEventListener('cut', copy);
+    document.addEventListener('paste', paste);
+    return () => {
+      document.removeEventListener('pointerdown', pressed, true);
+      document.removeEventListener('keydown', keyDown);
+      document.removeEventListener('copy', copy);
+      document.removeEventListener('cut', copy);
+      document.removeEventListener('paste', paste);
+    };
   });
 
   return <PreviewId.Provider value={previewId}>
   <main className={(expanded && tab === 'Scene' && !playing ? 'expanded ' : '') + (playing ? 'playing' : '')} data-drawer={drawer} data-tab={tab}>
+    {!playing && tab !== 'Backend' && <a className="skip" href="#scene" onClick={e => {
+      e.preventDefault();
+      (document.getElementById('scene') ?? document.getElementById('stage'))?.focus();
+    }}>Skip to the {tab.toLowerCase()}</a>}
+    <h1 className="sr-only">{project.name}, Game Studio</h1>
     <header>
       <div className="project-area">
       <div className="brand"><Mark size={30}/><strong>SoftN</strong><span>Game Studio</span></div>
       {!playing && <Menu className="file" title="Project menu" label={<><Folder/><span>{project.name}</span><ChevronDown/></>}>
         <div className="file-actions">
-        <button onClick={() => replace(createProject())}><FilePlus2/>New scene</button>
+        <button onClick={() => showStarters(true)}><FilePlus2/>New scene</button>
         <button onClick={() => open('.json,.softn')}><FolderOpen/>Open project</button>
         <button onClick={save}><Save/>Save project<kbd>Ctrl S</kbd></button>
         {example && initial && <>
@@ -406,12 +562,18 @@ export function App({ initial, connection, example }: {
       </Menu>}
       </div>
       <input type="file" hidden ref={fileInput} onChange={e => { const files = Array.from(e.target.files ?? []); void load(() => read(files)); }}/>
-      {!playing ? <nav aria-label="Workspace">
-        <button aria-pressed={tab === 'Scene'} onClick={() => switchTab('Scene')}><Box/>Scene</button>
-        <button aria-pressed={tab === 'Logic'} onClick={() => switchTab('Logic')}><Workflow/>Logic</button>
-        <button aria-pressed={tab === 'Script'} onClick={() => switchTab('Script')}><Code2/>Script</button>
-        <button aria-label="Backend" title="Backend" aria-pressed={tab === 'Backend'} onClick={() => switchTab('Backend')}><Database/><span>Backend</span></button>
-      </nav> : <span className="now-playing"><Gamepad2/>{session.sample?.name ?? project.name}</span>}
+      {!playing ? <div className="workspace">
+        {tab !== 'Backend' && <button className="panel-toggle" title="Scene tree" aria-label="Scene tree" aria-expanded={drawer === 'tree'}
+          onClick={() => setDrawer(drawer === 'tree' ? '' : 'tree')}><PanelLeft/></button>}
+        <nav aria-label="Workspace">
+          <button aria-pressed={tab === 'Scene'} onClick={() => switchTab('Scene')}><Box/>Scene</button>
+          <button aria-pressed={tab === 'Logic'} onClick={() => switchTab('Logic')}><Workflow/>Logic</button>
+          <button aria-pressed={tab === 'Script'} onClick={() => switchTab('Script')}><Code2/>Script</button>
+          <button aria-label="Backend" title="Backend" aria-pressed={tab === 'Backend'} onClick={() => switchTab('Backend')}><Database/><span>Backend</span></button>
+        </nav>
+        {tab !== 'Backend' && <button className="panel-toggle" title="Inspector" aria-label="Inspector" aria-expanded={drawer === 'inspector'}
+          onClick={() => setDrawer(drawer === 'inspector' ? '' : 'inspector')}><PanelRight/></button>}
+      </div> : <span className="now-playing"><Gamepad2/>{session.sample?.name ?? project.name}</span>}
       <div className="commands">
         {!playing && <div className="tools">
           <button className="icon" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}><Undo2/></button>
@@ -425,34 +587,37 @@ export function App({ initial, connection, example }: {
           {session.paused ? <Play fill="currentColor"/> : <Pause fill="currentColor"/>}
           <span>{session.paused ? 'Resume' : 'Pause'}</span>
         </button>}
-        <button className={playing ? 'stop' : 'play'} onClick={togglePlay} title={playing ? 'Stop (Esc)' : 'Play game'}>
+        {!playing && <PlayWarnings problems={problems} project={project} change={commit} addPlayer={() => addKind('fox')}
+          select={next => { setTab('Scene'); chooseMany(next); }}/>}
+        <button className={playing ? 'stop' : 'play'} onClick={togglePlay} onPointerEnter={prepareGameBuilder} onFocus={prepareGameBuilder} title={playing ? 'Stop (Ctrl+Enter)' : 'Play game'}>
           {playing ? <><Square fill="currentColor"/>Stop</> : <><Play fill="currentColor"/>Play</>}
         </button>
-        {!playing && <button className="export" aria-label="Export" title="Download .softn game" onClick={exportGame}><Download/><span>Export</span></button>}
-        {!playing && !connection && <OpenIn project={project} exportGame={exportGame}/>}
+        {!playing && (connection ?
+          <button className="export" aria-label="Download .softn" title="Download .softn" onClick={() => void downloadGame()}><Download/><span>Download</span></button> :
+          <OpenIn project={project} download={() => void downloadGame()} picture={takePicture}/>)}
       </div>
     </header>
     {session ? <Player project={session.sample ?? project} temporary={!!session.sample} onRenderer={setBackend}
-      paused={session.paused} resume={togglePause}/> : tab === 'Backend' ?
+      paused={session.paused} resume={togglePause} onState={gameState} escape={escapeGame} openScript={session.sample ? undefined : openScript}/> : tab === 'Backend' ?
       <BackendEditor key={previewId} project={project} change={commit} showScript={() => setTab('Script')}/> : <>
-      <div className="mobile">
-        <button aria-label="Scene tree" aria-expanded={drawer === 'tree'} onClick={() => setDrawer(drawer === 'tree' ? '' : 'tree')}><PanelLeft/>Scene tree</button>
-        <span>{selected?.name ?? project.name}</span>
-        <button aria-expanded={drawer === 'inspector'} onClick={() => setDrawer(drawer === 'inspector' ? '' : 'inspector')}><PanelRight/>Inspector</button>
-      </div>
       {drawer && <button className="drawer-shade" aria-label="Close panel" onClick={() => setDrawer('')}/>}
       <SceneTree key={previewId} browse={() => setExampleQuery('')} settings={sceneSettings} project={project}
-        selected={selected} choose={choose} toggle={n => patch(n, { hidden: !n.hidden })} focus={focus}>
+        selected={selected} group={group} choose={choose} chooseMany={chooseMany} focus={focus}
+        toggle={nodes => patchAll(new Map(nodes.map(n => [n.id, { hidden: !nodes.every(o => o.hidden) }])))}>
         <Menu className="add" title="Add object" label={<Plus/>}><AddList add={addKind}/></Menu>
       </SceneTree>
-      <section className="stage">
-        {tab === 'Script' ? <Script project={project} change={commit}/> : tab === 'Logic' ? <GraphEditor key={previewId} project={project} change={commit}/> : <>
+      <section className="stage" id="stage" tabIndex={-1}>
+        {tab === 'Script' ? <Script project={project} change={commit} fault={fault?.code === project.code ? fault : undefined} clear={() => setFault(undefined)}/> : tab === 'Logic' ? <GraphEditor key={previewId} project={project} change={commit}/> : <>
           <div className="canvas-frame">
             <Viewport graphics={graphics} setGraphics={setGraphics} project={software ? project : viewport} selected={software ? selected : editing ?? selected}
-              tool={software ? 'select' : tool} grid={!software && grid} snap={snap} brush={software ? null : brush} onSelect={choose} onCamera={camera => commit({ camera })}
+              group={software || editing ? selected ? [selected] : [] : group} onSelectBox={chooseMany} onMove={patchAll} stage={stage} space={space}
+              playArea={!software} onPlayArea={radius => commit({ radius })}
+              placing={!!placing} onPlace={at => { if (placing) addKind(placing, at); }}
+              tool={software ? 'select' : tool} grid={!software && grid} snap={snap ? steps : undefined} brush={software ? null : brush} onSelect={choose} onCamera={camera => commit({ camera })}
               handle={software ? undefined : handle} moveLight={(lamp,v) => commit({lights:project.lights?.map(l => l.id === lamp.id ? {...l,[lamp.part]:v} : l)})}
-              onViewCamera={() => setAngle('Game camera')}
+              onView={setAngle} previewId={previewId} kept={keptView}
               onTransform={patchSelected} view={view} face={software ? null : face} setFace={setFace}/>
+            {project.hud && !software && <HudOverlay project={project}/>}
             <div className="view-bar">
               <Menu className="camera" title="Camera view" label={<><Orbit/>{angle}<ChevronDown/></>}>
                 {(['Perspective', 'Top', 'Front', 'Right'] as const).map(name =>
@@ -476,33 +641,50 @@ export function App({ initial, connection, example }: {
                 <div className="tools glass">
                   <button className="icon" title="Grid (G)" aria-pressed={grid} onClick={() => setGrid(!grid)}><Grid2x2/></button>
                   <button className="icon" title="Snap transforms" aria-pressed={snap} onClick={() => setSnap(!snap)}><Magnet/></button>
+                  <Menu className="snap-steps" title="Snap steps" label={<ChevronDown/>}>
+                    <h2>Move by</h2>
+                    {moveSteps.map(move => <button key={move} aria-pressed={steps.move === move}
+                      onClick={() => { setSettings(s => ({ ...s, snap: { ...s.snap, move } })); setSnap(true); }}>{move}{steps.move === move && <Check/>}</button>)}
+                    <h2>Rotate by</h2>
+                    {turnSteps.map(turn => <button key={turn} aria-pressed={steps.turn === turn}
+                      onClick={() => { setSettings(s => ({ ...s, snap: { ...s.snap, turn } })); setSnap(true); }}>{turn}°{steps.turn === turn && <Check/>}</button>)}
+                  </Menu>
+                  <button className="icon" title="Local axes" aria-pressed={space === 'local'}
+                    onClick={() => setSettings(s => ({ ...s, space: space === 'local' ? 'world' : 'local' }))}><Axis3d/></button>
                 </div>}
             </div>
             <div className="toolbox glass">
               {software ? <span className="software-label">Software 3D</span> : tools.map(([name, Icon, title]) => <button key={name} className="icon" title={title} aria-pressed={tool === name && face === null && !brush}
                 onClick={() => selectTool(name)}><Icon /></button>)}
               <hr/><button className="icon" title="Frame selection (F)" onClick={focus}><Focus/></button>
+              {!software && <button className="icon" title="Drop to surface (End)" disabled={!group.length} onClick={drop}><ArrowDownToLine/></button>}
             </div>
             <button className="icon glass expand" title={expanded ? 'Restore panels' : 'Maximize viewport'} onClick={() => expand(!expanded)}>
               {expanded ? <Minimize/> : <Maximize/>}
             </button>
+            {placing && <span className="edit-mode placing" role="status">Tap the scene to place {assetName(placing)}
+              <button onClick={() => setPlacing(undefined)}>Cancel</button></span>}
             {!software && face !== null && <span className="edit-mode">{editing ? 'Control mesh · Face ' : 'Editing face '}{face + 1}</span>}
             {!software && brush && selected?.terrain && <span className="edit-mode">Sculpt · {brush.mode}</span>}
           </div>
-          <AssetLibrary add={addKind} importFile={() => open('.obj,.gltf,.glb,.bin,.jpg,.jpeg,.webp,.png,.blend,.zip,.godot,.tscn,.escn,.scn,.res,.tres,.gd,.gdshader,.shader')}
-            selected={selected} patch={patchSelected} bone={activeBone} selectBone={selectBone}/>
+          <AssetLibrary add={addKind} drag={dragAsset} arm={graphics.mode === 'map' ? undefined : setPlacing} importFile={() => open('.obj,.gltf,.glb,.bin,.jpg,.jpeg,.webp,.png,.blend,.zip,.godot,.tscn,.escn,.scn,.res,.tres,.gd,.gdshader,.shader')}
+            selected={several ? undefined : selected} patch={patchSelected} bone={activeBone} selectBone={selectBone}/>
         </>}
       </section>
-      <Inspector key={'inspector-' + previewId} project={project} selected={selected} duplicate={duplicate} remove={remove} change={commit} patch={patchSelected}
+      <Inspector key={'inspector-' + previewId} project={project} selected={selected} several={several ? <SeveralFields nodes={group} project={project} patch={patchAll}
+          align={(axis, edge) => arrange((nodes, boxes, at) => align(nodes, boxes, at, edge))(axis)} distribute={arrange(distribute)} drop={drop}
+          group={makeGroup} ungroup={() => patchAll(each({ group: undefined }))} rename={name => patchAll(each({ group: name }), 'group')}
+          prefab={() => showPrefabs(true)}/> : undefined} duplicate={duplicate} remove={remove} change={commit} patch={patchSelected}
         handle={handle} editLight={next => { editLight(next); if (next) { setTool('translate'); setTab('Scene'); } }}
         moveTarget={id => { choose(id); selectTool('translate'); }}
-        bone={activeBone} selectBone={selectBone} brush={brush} setBrush={setBrush} face={face} setFace={setFace} focus={focus} fail={setError}/>
+        bone={activeBone} selectBone={selectBone} brush={brush} setBrush={setBrush} face={face} setFace={setFace} focus={focus} fail={setError}
+        showCamera={tab === 'Scene' ? () => { setAngle('Game camera'); view.current?.('Game camera'); } : undefined}/>
     </>}
     <footer>
       <div className="save-state">{session?.sample ? 'Example preview' : connection ? 'Apply changes to save in ' + connection.host : saved === undefined ? 'Saving…' :
         saved ? <><CheckCheck/>{example ? 'Example draft saved' : 'Saved locally'}</> :
         behind ? <button onClick={() => hideNotice('')}><TriangleAlert/>Changed in another tab</button> : <button onClick={save}><Download/>Save a copy to keep edits</button>}</div>
-      {playing ? <span>F3 for performance · Esc to stop</span> : tab === 'Backend' ? <span>Web Container</span> : tab !== 'Scene' ? <span>{selected ? 'Selected ID    ' + selected.id : 'Choose an object to see its ID'}</span> :
+      {playing ? <span>F3 for performance · {session.started && !session.paused ? 'Esc to pause, again to stop' : 'Esc to stop'}</span> : tab === 'Backend' ? <span>Web Container</span> : tab !== 'Scene' ? <span>{selected ? 'Selected ID    ' + selected.id : 'Choose an object to see its ID'}</span> :
         graphics.mode === 'map' ? <span>Select objects on the map and edit in Inspector</span> :
         software ? <span>Orbit, select a model and edit in Inspector</span> :
         <button className="hints" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setShortcuts(true)}><Keyboard/><span>Drag <b>Orbit</b></span><span>Right drag <b>Pan</b></span><span>Scroll <b>Zoom</b></span><span>F <b>Focus</b></span></button>}
@@ -522,7 +704,8 @@ export function App({ initial, connection, example }: {
     {simulation && <Suspense fallback={<div className="asset-loading">Opening simulation…</div>}>
       <AgentPreview project={project} change={commit} cancel={() => showSimulation(false)}/>
     </Suspense>}
-    {prefabs && <PrefabLibrary project={project} selected={selected} change={commit}
+    {starting && <NewScene cancel={() => showStarters(false)} open={data => { showStarters(false); replace(data); }}/>}
+    {prefabs && <PrefabLibrary project={project} selected={selected} also={group} change={commit}
       choose={id=>{choose(id);setTab('Scene');}} cancel={()=>showPrefabs(false)}/>}
     {importing && <ProjectImport choice={importing} cancel={() => setImporting(undefined)}
       apply={data => {
@@ -541,6 +724,7 @@ export function App({ initial, connection, example }: {
           {downloaded === kept.key && <button onClick={() => removeUnreadable(kept.key)}>Remove it</button>}</div>
         <button title="Dismiss" className="icon" onClick={() => hideNotice(kept.key)}><X/></button>
       </div>}
+    <div role="status" className={notice && !error ? 'toast saved-notice' : ''}>{!error && notice}</div>
   </main>
   </PreviewId.Provider>;
 }

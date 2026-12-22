@@ -1,13 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { BrowseExamples } from './ExamplesPanel';
 import { Menu } from './Menu';
-import * as THREE from 'three';
-import { createModel, disposeModel, disposeObject, makeNode, models, parseModel, primitives, type GameNode, type GameProject, type NodeKind } from '@softn/game';
-import { butterflySource } from './butterfly';
-import { initialGraphics } from './viewportGraphics';
+import { models, primitives, type GameNode, type GameProject, type NodeKind } from '@softn/game';
+import type { Spot } from './Viewport';
 import { Timeline, type TimelineProps } from './Timeline';
 import { Box, Cat, ChevronDown, ChevronRight, Circle, CircleDollarSign, Cone, Cylinder, Eye, EyeOff, Globe2,
-  Check, ChevronUp, Filter, Lamp, Landmark, Layers, Leaf, Mountain, Plus, Search, Settings2, Shapes, Upload, Waypoints } from 'lucide-react';
+  Check, ChevronUp, Filter, Folder, FolderOpen, Lamp, Landmark, Layers, Leaf, Mountain, Plus, Search, Settings2, Shapes, Upload, Waypoints } from 'lucide-react';
 
 const icons = {
   maple: Leaf, gate: Landmark, fox: Cat, lantern: Lamp, coin: CircleDollarSign, island: Mountain,
@@ -23,63 +21,72 @@ export function NodeIcon({ kind }: { kind: NodeKind }) {
   return <Icon className={'icon-' + kind} size={16} />;
 }
 
-type Asset = Exclude<NodeKind, 'mesh'>;
+export type Asset = Exclude<NodeKind, 'mesh'>;
 const gallery = [models[0], 'gltf', ...models.slice(1)] as const;
 const shapes = [...primitives, 'terrain'] as const;
 export const assets: Asset[] = [...gallery, ...shapes];
+export const assetName = (kind: Asset) => names[kind];
 
-// One short-lived renderer for the whole catalogue, using the same models as the game.
-let thumbnails: ReturnType<typeof makeThumbnails> | undefined;
-async function makeThumbnails() {
-  const images: Partial<Record<Asset, string>> = {};
-  // The built-in icons already identify every model. Avoid competing with
-  // the scene for a second GPU context when opening Studio on a phone.
-  const graphics = initialGraphics();
-  if (graphics.mode !== 'webgl' || graphics.profile !== 'standard') return images;
-  const canvas = document.createElement('canvas');
-  const context = canvas.getContext('webgl2', { antialias: true, alpha: true });
-  if (!context) return images;
-  let renderer: THREE.WebGLRenderer | undefined;
-  try {
-    renderer = new THREE.WebGLRenderer({ canvas, context });
-    await drawThumbnails(renderer, images);
-    return images;
-  } finally {
-    renderer?.dispose();
-    context.getExtension('WEBGL_lose_context')?.loseContext();
+// Drawn from the same models as the game by scripts/draw-asset-pictures.mjs.
+const pictures: Record<string, string> = import.meta.glob('./assets/*.webp', { eager: true, query: '?url&no-inline', import: 'default' });
+const picture = (kind: Asset) => pictures['./assets/' + kind + '.webp'];
+
+/** Drag a card out over the scene. The browser's own drag and drop hides where the
+ * pointer is until it is released, so follow the pointer instead. */
+function useCardDrag(add: (kind: Asset, at?: Spot) => void, drag: (kind?: Asset, at?: Spot) => void) {
+  const [ghost, setGhost] = useState<Spot & { kind: Asset }>();
+  const end = useRef<() => void>();
+  // The browser also reports a click when the card is dropped back on itself.
+  const dragged = useRef(false);
+  useEffect(() => () => end.current?.(), []);
+  function down(e: PointerEvent, kind: Asset) {
+    dragged.current = false;
+    if (e.pointerType === 'touch' || e.button !== 0) return;
+    const from = { x: e.clientX, y: e.clientY };
+    let over: Spot | undefined;
+    const move = (event: globalThis.PointerEvent) => {
+      const at = { x: event.clientX, y: event.clientY };
+      if (!dragged.current && Math.hypot(at.x - from.x, at.y - from.y) < 6) return;
+      dragged.current = true;
+      over = document.elementFromPoint(at.x, at.y)?.matches('canvas.viewport') ? at : undefined;
+      drag(kind, over);
+      setGhost(over ? undefined : { ...at, kind });
+    };
+    const stop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', stop);
+      document.removeEventListener('keydown', key, true);
+      end.current = undefined;
+      setGhost(undefined);
+      drag();
+    };
+    const up = () => {
+      const at = over;
+      stop();
+      if (at) add(kind, at);
+    };
+    const key = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || !dragged.current) return;
+      event.stopPropagation();
+      stop();
+    };
+    end.current?.();
+    end.current = stop;
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', stop);
+    document.addEventListener('keydown', key, true);
   }
+  return { ghost, down, dragged };
 }
 
-async function drawThumbnails(renderer: THREE.WebGLRenderer, images: Partial<Record<Asset, string>>) {
-  renderer.setSize(192, 152);
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(26, 192 / 152, 0.01, 200);
-  const sun = new THREE.DirectionalLight(0xfff0df, 2.6);
-  sun.position.set(-2, 5, 4);
-  scene.add(sun, new THREE.HemisphereLight(0xffffff, 0xd4d2ff, 1.9));
-  for (const kind of assets) {
-    const model = kind === 'gltf' ? (await parseModel(butterflySource())).scene : createModel(makeNode(kind, kind));
-    if (kind === 'gltf') model.rotation.x = 0.8;
-    scene.add(model);
-    const bounds = new THREE.Box3().setFromObject(model);
-    const center = bounds.getCenter(new THREE.Vector3());
-    const size = bounds.getSize(new THREE.Vector3());
-    const extent = Math.max(size.x * 0.92, size.y + size.z * 0.24);
-    camera.position.set(kind === 'gate' || kind === 'gltf' ? 0.18 : 0.57,
-      kind === 'island' || kind === 'terrain' ? 0.85 : 0.4, 1).setLength(extent * 2.62).add(center);
-    camera.lookAt(center);
-    try {
-      renderer.render(scene, camera);
-      images[kind] = renderer.domElement.toDataURL();
-    } finally {
-      if (kind === 'gltf') { scene.remove(model); disposeModel(model); }
-      else disposeObject(model);
-    }
-  }
-}
-
-export function AssetLibrary({ add, importFile, selected, patch, bone, selectBone }: TimelineProps & {
-  add: (kind: Asset) => void;
+export function AssetLibrary({ add, drag, arm, importFile, selected, patch, bone, selectBone }: TimelineProps & {
+  add: (kind: Asset, at?: Spot) => void;
+  /** Follow an asset over the scene. Without a kind the drag has ended. */
+  drag: (kind?: Asset, at?: Spot) => void;
+  /** Wait for a tap on the scene. Left out when there is no 3D view to tap. */
+  arm?: (kind: Asset) => void;
   importFile: () => void;
 }) {
   const animated = selected?.model && (selected.model.bones.length || selected.model.clips.length) ? selected : undefined;
@@ -100,8 +107,7 @@ export function AssetLibrary({ add, importFile, selected, patch, bone, selectBon
     setTab(next);
     setFolded(false);
   }
-  const [pictures, setPictures] = useState<Partial<Record<Asset, string>>>({});
-  useEffect(() => { void (thumbnails ??= makeThumbnails()).then(setPictures).catch(console.error); }, []);
+  const { ghost, down, dragged } = useCardDrag(add, drag);
   return <section className={'library' + (animated && tab === 'Timeline' ? ' timeline-active' : '')} data-folded={folded}>
     <div className="bar">
       <h2><Shapes />Assets</h2>
@@ -116,11 +122,16 @@ export function AssetLibrary({ add, importFile, selected, patch, bone, selectBon
       <Timeline selected={animated} patch={patch} bone={bone} selectBone={selectBone}/> :
       <div className="cards">
         {(tab === 'Primitives' ? shapes : gallery).map(kind =>
-          <button key={kind} title={'Add ' + names[kind]} onClick={() => add(kind)}>
-            <span aria-hidden="true">{pictures[kind] ? <img src={pictures[kind]} alt="" /> : <NodeIcon kind={kind} />}</span>
+          <button key={kind} title={'Add ' + names[kind]} onPointerDown={e => down(e, kind)} onClick={e => {
+            if (dragged.current) return;
+            if (arm && (e.nativeEvent as globalThis.PointerEvent).pointerType === 'touch') arm(kind);
+            else add(kind);
+          }}>
+            <span aria-hidden="true"><img src={picture(kind)} alt="" width="192" height="152" draggable={false}/></span>
             {names[kind]}
           </button>)}
       </div>}
+    {ghost && <img className="card-ghost" src={picture(ghost.kind)} alt="" style={{ left: ghost.x, top: ghost.y }}/>}
   </section>;
 }
 
@@ -134,15 +145,17 @@ interface TreeProps {
   settings: () => void;
   project: GameProject;
   selected?: GameNode;
-  choose: (id?: string) => void;
-  toggle: (node: GameNode) => void;
+  group: GameNode[];
+  choose: (id?: string, add?: boolean) => void;
+  chooseMany: (ids: string[]) => void;
+  toggle: (nodes: GameNode[]) => void;
   focus: () => void;
   children: ReactNode;
 }
 
 const filters = ['All objects', 'Player', 'Pickup', 'Solid', 'Scenery', 'Hidden'] as const;
 
-export function SceneTree({ project, selected, choose, toggle, focus, children, browse, settings }: TreeProps) {
+export function SceneTree({ project, selected, group, choose, chooseMany, toggle, focus, children, browse, settings }: TreeProps) {
   const [filter, setFilter] = useState('');
   const [collapsed, setCollapsed] = useState(false);
   const [role, setRole] = useState<typeof filters[number]>('All objects');
@@ -151,10 +164,55 @@ export function SceneTree({ project, selected, choose, toggle, focus, children, 
   const filtered = !!query || role !== 'All objects';
   const matches = project.nodes.filter(n => (role === 'All objects' || (role === 'Hidden' ? n.hidden : n.role === role.toLowerCase())) &&
     (!query || [n.name, n.id, n.kind, n.role].some(s => s.toLowerCase().includes(query))));
+  const [closed, setClosed] = useState<readonly string[]>([]);
+  // Members of a group stand together where the first of them is.
+  const rows: ({ group: string; nodes: GameNode[] } | GameNode)[] = [];
+  const folders = new Map<string, GameNode[]>();
+  for (const node of matches) {
+    if (filtered || node.group === undefined) { rows.push(node); continue; }
+    let nodes = folders.get(node.group);
+    if (!nodes) {
+      folders.set(node.group, nodes = []);
+      rows.push({ group: node.group, nodes });
+    }
+    nodes.push(node);
+  }
+  const order = rows.flatMap(row => 'nodes' in row ? closed.includes(row.group) ? [] : row.nodes : [row]);
+  const anchor = useRef<string>();
+  function pick(e: MouseEvent, node: GameNode) {
+    const from = order.findIndex(n => n.id === (anchor.current ?? selected?.id)), to = order.indexOf(node);
+    if (!e.shiftKey || from < 0) {
+      anchor.current = node.id;
+      return choose(node.id, e.ctrlKey || e.metaKey);
+    }
+    const range = order.slice(Math.min(from, to), Math.max(from, to) + 1).map(n => n.id);
+    if (from > to) range.reverse();
+    chooseMany(range);
+  }
+  function move(e: KeyboardEvent) {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!step || !(e.target as Element).matches('.node')) return;
+    e.preventDefault();
+    const names = Array.from(list.current!.querySelectorAll<HTMLElement>('.node'));
+    names[names.indexOf(e.target as HTMLElement) + step]?.focus();
+  }
   useEffect(() => {
-    const el = list.current?.querySelector<HTMLElement>('.selected');
-    if (el && el.clientHeight) el.scrollIntoView({ block: 'nearest' });
+    // Only the list may move. Scrolling the row itself into view would also decide
+    // where the Tab key starts, before anybody has pressed a key.
+    const row = list.current?.querySelector('.selected.lead')?.getBoundingClientRect(), box = list.current?.getBoundingClientRect();
+    if (!row?.height || !box) return;
+    list.current!.scrollTop += Math.min(0, row.top - box.top) || Math.max(0, row.bottom - box.bottom);
   }, [selected?.id, collapsed]);
+  const line = (node: GameNode, inside = false) =>
+    <div key={node.id} className={'row child' + (inside ? ' inside' : '') + (node.hidden ? ' hidden' : '') +
+      (group.includes(node) ? ' selected' : '') + (selected === node ? ' lead' : '')}>
+      <button className="node" title={node.id} aria-pressed={group.includes(node)} onClick={e => pick(e, node)} onDoubleClick={focus}>
+        <NodeIcon kind={node.kind}/><span>{node.name}</span>
+      </button>
+      <button className="icon eye" title={(node.hidden ? 'Show ' : 'Hide ') + node.name} onClick={() => toggle([node])}>
+        {node.hidden ? <EyeOff /> : <Eye />}
+      </button>
+    </div>;
   return <aside className="tree panel">
     <div className="bar"><h2><Layers />Scene <small aria-label="Object count">{filtered ? matches.length + '/' : ''}{project.nodes.length}</small></h2>{children}</div>
     <div className="tree-search"><label className="search"><Search size={15}/><input aria-label="Search objects" type="search" placeholder="Search objects" value={filter}
@@ -169,7 +227,7 @@ export function SceneTree({ project, selected, choose, toggle, focus, children, 
       </Menu>
     </div>
     {role !== 'All objects' && <button className="filter-clear" onClick={() => setRole('All objects')}>{role} · Clear filter</button>}
-    <div className="tree-list" ref={list}>
+    <div className="tree-list" ref={list} onKeyDown={move}>
       <div className="row root-row">
         <button className="icon" title={collapsed ? 'Expand scene' : 'Collapse scene'} onClick={() => setCollapsed(!collapsed)}>
           {collapsed ? <ChevronRight/> : <ChevronDown/>}
@@ -178,15 +236,27 @@ export function SceneTree({ project, selected, choose, toggle, focus, children, 
           <Globe2 size={16}/><span>{project.name}</span>
         </button>
       </div>
-      {(!collapsed || filtered) && matches.map(node =>
-        <div key={node.id} className={'row child' + (node.hidden ? ' hidden' : '') + (selected === node ? ' selected' : '')}>
-          <button className="node" title={node.id} aria-pressed={selected === node} onClick={() => choose(node.id)} onDoubleClick={focus}>
-            <NodeIcon kind={node.kind}/><span>{node.name}</span>
-          </button>
-          <button className="icon eye" title={(node.hidden ? 'Show ' : 'Hide ') + node.name} onClick={() => toggle(node)}>
-            {node.hidden ? <EyeOff /> : <Eye />}
-          </button>
-        </div>)}
+      {(!collapsed || filtered) && rows.map(row => {
+        if (!('nodes' in row)) return line(row);
+        const shut = closed.includes(row.group), hidden = row.nodes.every(n => n.hidden);
+        const chosen = row.nodes.every(n => group.includes(n));
+        return <div key={'group ' + row.group} role="group" aria-label={row.group}>
+          <div className={'row child folder' + (hidden ? ' hidden' : '')}>
+            <button className="icon" title={(shut ? 'Expand ' : 'Collapse ') + row.group} aria-expanded={!shut}
+              onClick={() => setClosed(shut ? closed.filter(name => name !== row.group) : [...closed, row.group])}>
+              {shut ? <ChevronRight/> : <ChevronDown/>}
+            </button>
+            <button className="node" aria-pressed={chosen} title={'Select everything in ' + row.group}
+              onClick={() => chooseMany(row.nodes.map(n => n.id))}>
+              {shut ? <Folder size={16}/> : <FolderOpen size={16}/>}<span>{row.group}</span><small>{row.nodes.length}</small>
+            </button>
+            <button className="icon eye" title={(hidden ? 'Show ' : 'Hide ') + row.group} onClick={() => toggle(row.nodes)}>
+              {hidden ? <EyeOff/> : <Eye/>}
+            </button>
+          </div>
+          {!shut && row.nodes.map(node => line(node, true))}
+        </div>;
+      })}
       {!matches.length && (filtered ? <p>No matching objects</p> : <p><Plus size={14}/> Add a model or primitive to get started.</p>)}
     </div>
     <BrowseExamples open={browse}/>

@@ -22,7 +22,7 @@ test('reverse the Parcel Express conveyor and route four parcels into matching c
   for (const [i, key] of ['a','d','d','a'].entries()) {
     // Release after each score and wait until the next load is armed,
     // including two successive loads sent in the same direction.
-    await message().toContain(key === 'a' ? 'Hold A' : 'Hold D');
+    await message().toContain(key === 'a' ? 'Send it left' : 'Send it right');
     await page.keyboard.down(key);
     try { await score().toBe((i + 1) + ' / 4'); }
     finally { await page.keyboard.up(key); }
@@ -30,5 +30,5 @@ test('reverse the Parcel Express conveyor and route four parcels into matching c
   await message().toContain('All parcels delivered!');
   await page.keyboard.press('r');
   await score().toBe('0 / 4');
-  await message().toContain('Hold A');
+  await message().toContain('Send it left');
 });

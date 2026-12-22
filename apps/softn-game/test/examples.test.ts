@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { validateProject } from '@softn/game';
+import { Game, validateProject, type GameHooks, type InputDevice } from '@softn/game';
 import { examples, findExamples } from '../src/examples';
 import { bundleGame } from '../src/bundle';
 import { projectFromBundle } from '../src/restore';
@@ -30,6 +30,39 @@ it('opens every listed scene as a valid editable project', async ({ onTestFinish
     expect(new Set(scene.nodes.map(node => node.id)).size, item.name).toBe(scene.nodes.length);
   }
 }, 30000);
+
+it('names the button of what the player has in hand, and no key to who holds a gamepad', async ({ onTestFinished }) => {
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  vi.stubGlobal('self', globalThis);
+  vi.stubGlobal('ProgressEvent', Event);
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
+  // Amber Run asks its server for the best score.
+  const fetch = globalThis.fetch;
+  vi.stubGlobal('fetch', (url: string) => url === '/api/scores' ? new Promise(() => {}) : fetch(url));
+  const page: Record<string, { textContent: string }> = {}, said = () => page.message?.textContent ?? '';
+  vi.stubGlobal('document', { getElementById: (id: string) => page[id] ??= { textContent: '' } });
+  const key = /WASD|\bSpace\b|\bShift\b|\bHold [ADEWS]\b(?! \/ Cross)|\b[ADERWS] (?:to|or|\/ (?!Cross))|[Aa]rrows/;
+  let named = 0;
+  // These two draw their own display, with pictures of the buttons.
+  for (const { name, load } of examples) if (!['Skybound', 'Bellspire'].includes(name)) {
+    const project = await load(), code = project.code ?? '';
+    const texts = code.match(/'(?:[^'\\\n]|\\.)*'/g) ?? [];
+    expect(texts.filter(text => key.test(text) && !/^'(?:Shift|Arrows)'$/.test(text)), name).toEqual([]);
+    const hooks = await import(/* @vite-ignore */ 'data:text/javascript;charset=utf-8,' + encodeURIComponent(code) + '#device') as GameHooks;
+    page.message = { textContent: '' };
+    const game = new Game(project, hooks);
+    // Some write their line in every frame.
+    const use = (device: InputDevice) => { game.input.device = device; hooks.device?.(game, device); game.step(1 / 60); return said(); };
+    try {
+      game.restart();
+      const before = use('keys');
+      if (key.test(before)) named++;
+      expect(use('gamepad'), name).not.toMatch(key);
+      expect(use('keys'), name).toBe(before);
+    } finally { game.dispose(); }
+  }
+  expect(named).toBeGreaterThan(12);
+}, 60000);
 
 it('restores both Skybound sound banks, scripts and linked data on an editor re-import', async () => {
   const home = await examples.find(item => item.name === 'Skybound')!.load();

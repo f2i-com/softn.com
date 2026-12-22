@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { NavigationWorld, navCenter, navigationDefaults,
   type GameProject, type GameNode, type NavigationRole, type NavigationSettings } from '@softn/game';
-import { NumberField, Vector } from './Fields';
+import { labelled, NumberField, Vector } from './Fields';
 
 const previews=new WeakMap<GameProject,NavigationWorld|string>();
 function preview(project:GameProject){
@@ -14,7 +14,9 @@ function preview(project:GameProject){
   return value;
 }
 
-export function navigationOverlay(project:GameProject) {
+export type NavigationMaterials={tiles:THREE.Material;links:THREE.Material;paths:THREE.Material};
+
+export function navigationOverlay(project:GameProject,materials:NavigationMaterials) {
   const world=preview(project),group=new THREE.Group();
   if(typeof world==='string' || !world.mesh)return group;
   const mesh=world.mesh,positions:number[]=[],indices:number[]=[];
@@ -27,8 +29,7 @@ export function navigationOverlay(project:GameProject) {
   const geo=new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
   geo.setIndex(indices);
-  const tiles=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0x00eeb6,transparent:true,opacity:.42,
-    side:THREE.DoubleSide,depthWrite:false}));
+  const tiles=new THREE.Mesh(geo,materials.tiles);
   group.add(tiles);
   const paths:number[]=[],links:number[]=[];
   for(const node of project.nodes){
@@ -48,13 +49,13 @@ export function navigationOverlay(project:GameProject) {
   if(links.length){
     const g=new THREE.BufferGeometry();
     g.setAttribute('position',new THREE.Float32BufferAttribute(links,3));
-    const lines=new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0x54aeff,transparent:true,depthTest:false,depthWrite:false}));
+    const lines=new THREE.LineSegments(g,materials.links);
     lines.renderOrder=9;group.add(lines);
   }
   if(paths.length){
     const g=new THREE.BufferGeometry();
     g.setAttribute('position',new THREE.Float32BufferAttribute(paths,3));
-    const routes=new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0xffcb47,transparent:true,depthTest:false,depthWrite:false}));
+    const routes=new THREE.LineSegments(g,materials.paths);
     routes.renderOrder=10;group.add(routes);
   }
   return group;
@@ -130,7 +131,7 @@ export function NavigationFields({project,node,patch,change}:{
   ] as const;
   return <>
     {overlay}
-    {fields.map(([key,label,min,max,step])=><div className="field" key={key}><span>{label}</span>
+    {fields.map(([key,label,min,max,step])=><div className="field" key={key}><span>{labelled(label)}</span>
       <NumberField label={label} value={settings[key]} min={min} max={max} step={step} onChange={v=>set({[key]:v})}/>
     </div>)}
     {typeof world==='string' ? <p role="alert">{world}</p> : world?.mesh ?

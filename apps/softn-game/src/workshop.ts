@@ -133,9 +133,12 @@ export function createWorkshop(): GameProject {
       { id: 'bounce', kind: 'impulse', target: 'orb', axis: 'y', value: 7, x: 300, y: 365 },
     ] },
     code: `// Edit the controls and sensor response in Logic.
-export function start(game) {
+export function start(game) { device(game); }
+
+// Again when the player goes over to a gamepad or back to the keys. A touch screen has no button to swing with.
+export function device({ input }) {
   const tip = document.getElementById('message');
-  if (tip) tip.textContent = 'E to swing  ·  Space to bounce  ·  R to reset';
+  if (tip) tip.textContent = (input.device === 'touch' ? '' : input.nameOf('use') + ' to swing  ·  ') + input.nameOf('jump') + ' to bounce';
 }
 
 export function update(game) {
