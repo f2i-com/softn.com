@@ -832,6 +832,46 @@ async fn no_answer_leaves_its_type_to_the_browser() {
     }
 }
 
+/// The health check says how many script workers there are to take a call, and fails when
+/// there is none: it answered "ok" of a host whose every request timed out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_health_check_counts_the_script_workers() {
+    use crate::runtime::recovery_tests::{eventually, pool, Service};
+    let service = Service::default();
+    let runtime = pool(&service, 1);
+    let mut ctx = legacy_app(serde_json::json!({}));
+    Arc::get_mut(&mut ctx).unwrap().runtime = Some(runtime.clone());
+    let addr = serve(ctx).await;
+    let health = || async move {
+        let (status, _, body) = send(addr, "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".to_string()).await;
+        (status, serde_json::from_str::<serde_json::Value>(&body).unwrap_or(body.into()))
+    };
+    assert_eq!(health().await, (200, serde_json::json!({"status":"ok","workers":{"live":1,"of":1}})));
+    // Its one worker meets a fault, and the service its script needs is away.
+    tokio::task::block_in_place(|| {
+        assert!(runtime.call("fault", vec![]).is_err());
+        eventually("the worker is out", || runtime.live_workers() == 0);
+    });
+    assert_eq!(health().await, (503, serde_json::json!({"status":"no script workers","workers":{"live":0,"of":1}})));
+    service.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    tokio::task::block_in_place(|| eventually("it is back", || runtime.live_workers() == 1));
+    assert_eq!(health().await.0, 200);
+
+    // One app of several: the host is up, and says that one of them is not.
+    let (status, Json(body)) = worker_health(serde_json::json!({"tenants":2}), [&pool(&service, 1), &{
+        let out = pool(&service, 1);
+        tokio::task::block_in_place(|| {
+            assert!(out.call("fault", vec![]).is_err());
+            eventually("the worker is out", || out.live_workers() == 0);
+        });
+        out
+    }].into_iter());
+    assert_eq!((status, body), (StatusCode::OK, serde_json::json!({"tenants":2,"status":"degraded","workers":{"live":1,"of":2},"withoutWorkers":1})));
+    // An app with no script has no workers to count.
+    let (status, Json(body)) = worker_health(serde_json::json!({}), std::iter::empty());
+    assert_eq!((status, body), (StatusCode::OK, serde_json::json!({"status":"ok"})));
+}
+
 /// A handler's answer and the host's own errors carry what the PHP host's
 /// do: not to be stored, and nothing in them to load, run or be framed. A
 /// file of the bundle is the page's, and carries neither.
@@ -1150,7 +1190,7 @@ fn the_native_store_reads_a_filtered_collection() {
     let dir = crate::test_dirs::temp_path("softn-filtered", "");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("xdb.sqlite");
-    let db = crate::pool::ServerDb::new(xdb::create_shared_db(path.clone()).unwrap(), &path, 2).unwrap();
+    let db = crate::pool::ServerDb::open(&path, 2).unwrap();
     let mut bridges = crate::host::BridgeSet {
         db: Some(Box::new(crate::bridges::db::NativeDbBridge::new(db))),
         http: None, fs: None, env: None, sql: None, crypto: None,

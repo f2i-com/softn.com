@@ -97,8 +97,6 @@ impl AppContext {
             "xdb.sqlite".to_string()
         } else { format!("{}.sqlite", manifest.name) });
         crate::bridges::sql::reject_symlink(&db_path)?;
-        let shared_db = xdb::create_shared_db(db_path.clone())
-            .map_err(|e| format!("Failed to open DB: {}", e))?;
         let read_pool_size = manifest.config.as_ref()
             .and_then(|c| c.get("server"))
             .and_then(|s| s.get("readPoolSize"))
@@ -109,7 +107,7 @@ impl AppContext {
                     .map(|n| (n.get() * 2).min(32) as u32)
                     .unwrap_or(8)
             });
-        let db = ServerDb::new(shared_db, &db_path, read_pool_size)?;
+        let db = ServerDb::open(&db_path, read_pool_size)?;
         tracing::info!("Database opened (read pool: {} connections)", read_pool_size);
 
         // Auth token: prefer SOFTN_AUTH_TOKEN env var (avoids embedding secrets

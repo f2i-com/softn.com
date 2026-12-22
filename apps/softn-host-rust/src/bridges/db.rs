@@ -53,6 +53,8 @@ fn xdb_to_record(r: xdb::Record) -> DbRecord {
     }
 }
 
+/// The most a script's write may hand over, and the most the record it makes may be: larger
+/// than an op a client pushes (sync.rs MAX_OP_DATA_BYTES), and a message every client takes.
 const MAX_BRIDGE_RECORD_BYTES: usize = 1024 * 1024;
 const MAX_COLLECTION_NAME_BYTES: usize = 128;
 const MAX_BRIDGE_QUERY_BYTES: usize = 16 * 1024 * 1024;
@@ -181,7 +183,7 @@ impl DbBridge for NativeDbBridge {
         let json: serde_json::Value = serde_json::from_str(data)
             .map_err(|e| format!("db.update: invalid JSON: {}", e))?;
         let mut db = self.db.write();
-        match db.update_record(id, json) {
+        match db.update_record_within(id, json, MAX_BRIDGE_RECORD_BYTES) {
             Ok((r, _)) => {
                 self.announce(&db, &r, false);
                 Ok(Some(xdb_to_record(r)))
@@ -215,7 +217,7 @@ impl DbBridge for NativeDbBridge {
         if current != expected {
             return Ok(DbUpdateIf::Conflict);
         }
-        match db.update_record(id, json) {
+        match db.update_record_within(id, json, MAX_BRIDGE_RECORD_BYTES) {
             Ok((r, _)) => {
                 self.announce(&db, &r, false);
                 Ok(DbUpdateIf::Updated(xdb_to_record(r)))
@@ -297,7 +299,7 @@ mod tests {
         let dir = crate::test_dirs::temp_path("softn-db-bridge", "");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("xdb.sqlite");
-        let db = ServerDb::new(xdb::create_shared_db(path.clone()).unwrap(), &path, 2).unwrap();
+        let db = ServerDb::open(&path, 2).unwrap();
         let mut bridge = NativeDbBridge::new(db);
         let admin = bridge.create("admin", r#"{"role":"owner"}"#).unwrap();
         assert!(bridge.hard_delete("notes", &admin.id).is_err());
@@ -314,7 +316,7 @@ mod tests {
         let dir = crate::test_dirs::temp_path("softn-db-bridge", "");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("xdb.sqlite");
-        let db = ServerDb::new(xdb::create_shared_db(path.clone()).unwrap(), &path, 2).unwrap();
+        let db = ServerDb::open(&path, 2).unwrap();
         let mut bridge = NativeDbBridge::new(db);
         // Twenty records of a megabyte: sixteen fit under the cap.
         let body = "x".repeat(1_000_000);
@@ -352,6 +354,46 @@ mod tests {
         assert!(found.finish().is_err());
     }
 
+    /// A route that merges what visitors send into one record cannot grow it past what a
+    /// `db.create` may make. Each change was held to the limit and the record was not: forty
+    /// changes of 900 KB made one of 34 MB, a message no sync client takes, after which
+    /// `db.query` of its collection failed for everyone. A record already past the limit,
+    /// from before or from a push, may be made smaller and no larger.
+    #[test]
+    fn merged_updates_do_not_grow_a_record_past_its_limit() {
+        let dir = crate::test_dirs::temp_path("softn-db-bridge", "");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("xdb.sqlite");
+        let db = ServerDb::open(&path, 2).unwrap();
+        let stream = crate::sync::sync_stream();
+        let mut listening = stream.subscribe();
+        let mut bridge = NativeDbBridge::with_stream(db.clone(), stream);
+        let big = |key: &str, bytes: usize| format!(r#"{{"{key}":"{}"}}"#, "x".repeat(bytes));
+        let note = bridge.create("notes", r#"{"open":true}"#).unwrap();
+        bridge.update(&note.id, &big("a", 900_000)).unwrap();
+        while listening.try_recv().is_ok() {}
+
+        let refused = bridge.update(&note.id, &big("b", 900_000)).expect_err("the merged record is over the limit");
+        assert!(refused.contains("1800027 bytes") && refused.contains("1048576"), "{refused}");
+        let refused = bridge.update_if(&note.id, &big("b", 900_000), "open", "true").err().expect("nor by updateIf");
+        assert!(refused.starts_with("db.updateIf failed") && refused.contains("1800027 bytes"), "{refused}");
+        assert!(bridge.get("notes", &note.id).unwrap().unwrap().data.get("b").is_none());
+        assert!(listening.try_recv().is_err(), "a refused write is told to nobody");
+        // What fits is stored, up to the limit itself: {"open":true,"a":"…","c":"…"}.
+        bridge.update(&note.id, &big("c", MAX_BRIDGE_RECORD_BYTES - 900_000 - 27)).unwrap();
+        assert!(bridge.update(&note.id, r#"{"d":1}"#).is_err());
+
+        // One from before the limit was the record's.
+        let old: serde_json::Value = serde_json::from_str(&big("a", 3_000_000)).unwrap();
+        let id = db.write().create_record("notes", old).unwrap().0.id;
+        assert!(bridge.update(&id, r#"{"n":1}"#).is_err());
+        bridge.update(&id, &big("a", 900_000)).unwrap();
+        bridge.update(&id, r#"{"n":1}"#).unwrap();
+        let id = db.write().create_record("notes", serde_json::json!({"a": "x".repeat(2_000_000), "b": "x".repeat(2_000_000)})).unwrap().0.id;
+        bridge.update(&id, r#"{"a":""}"#).unwrap();
+        assert_eq!(bridge.get("notes", &id).unwrap().unwrap().data["b"].as_str().unwrap().len(), 2_000_000, "smaller, and still over");
+    }
+
     /// What a route's (or a hook's) `db.*` writes reaches every connected
     /// sync client, as another client's push does: it reached a device only
     /// when it next connected and pulled. The whole record goes, since
@@ -361,7 +403,7 @@ mod tests {
         let dir = crate::test_dirs::temp_path("softn-db-bridge", "");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("xdb.sqlite");
-        let db = ServerDb::new(xdb::create_shared_db(path.clone()).unwrap(), &path, 2).unwrap();
+        let db = ServerDb::open(&path, 2).unwrap();
         let stream = crate::sync::sync_stream();
         let mut listening = stream.subscribe();
         let mut bridge = NativeDbBridge::with_stream(db, stream);

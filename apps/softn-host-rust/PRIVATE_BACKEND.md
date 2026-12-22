@@ -356,15 +356,20 @@ as on the PHP host.
 Every request runs in a VM of its own, as on the PHP host: nothing a handler
 leaves in memory is there for the next request, on the same worker or
 another. The VM that served a request is thrown away and the script compiled
-and run again before that worker's next one, so the script's top level runs
-once for each request. A VM used to be kept when every top-level variable
+again as soon as the answer has gone, and its top level runs when that worker
+takes its next request: once for each request, and never ahead of one, since
+it may write a record or call a service. A VM used to be kept when every top-level variable
 was a number, a string or the like, and only those variables were put back:
 what a handler had hung on a function (`h.cache = …`), on `JSON`, on
 `Object.prototype`, on `console`, or on a global it never declared, was read
-by whoever that worker served next. The price is the compile: about a
-millisecond a request for a small script and three for one of 20 KB, on one
-worker (a script with an object, an array or a class at its top level
-already paid it). Keep the top level cheap, and keep state in the database.
+by whoever that worker served next. The price is the compile, which grows
+with the script: about a millisecond for a small one, three for one of 20 KB
+and tens for one of 400. A request pays it only when it comes straight after
+the last one and no other worker is free; a worker with nothing to do has its
+next VM compiled already, and a call to it takes the top level's time and its
+own. Keep the top level cheap, and keep state in the database. A VM may be
+made well before the request it serves, so `performance.now()` is good for
+the time between two readings and says nothing alone.
 
 One push is one request, however many ops it carries. The per-op sync hooks
 of a push (`onBeforeSync` for each op, and after the push is stored
@@ -438,6 +443,19 @@ meant for both should stay inside each:
   row, so on a table past roughly half a million rows such a migration
   needs splitting (several files, each within the limit), or the work done
   with the server stopped.
+
+A container app (`"engine": 2` with a `backend`) serves its pages from the same
+bundle its backend is in, and this host sends a visitor no file that is the
+backend's (`src/client_files.rs`; the rule and its cases are in
+`apps/softn-api/test/withheld-files.json`). Say in `manifest.json` which is
+which: `"frontendRoot": "public"` sends that folder alone, and
+`"withhold": ["db.js", "routes/", "*.csv"]` keeps those and sends the rest. A
+backend with a folder of its own (`"entry": "backend/server.js"`) is that
+folder. Where the backend starts at the top of the bundle and the manifest says
+neither, a visitor is sent what lies in `public/`, `assets/`, `js/` and the
+like, pictures, fonts, styles and media, and the files a page is seen to load.
+The rest is answered 403, and the log names those files at the start, with the
+line of the manifest that settles it.
 
 A container app (`"engine": 2` with a `backend`) declares its upgrades per
 database instead, in `databases[].migrations`, and they run here under the
@@ -604,6 +622,24 @@ replacement can be started, the worker is left in the pool and serves again
 when its call returns. A call that no worker took within 30 seconds is
 logged as that, not as a wedged worker.
 
+A worker that loses its VM to a fault in the host starts again from the
+script. When the script does not load then (a service its top level calls is
+away, say), the worker tries again after a second, and then after twice as
+long each time, up to a minute, and takes no calls until it has loaded. It
+used to leave the pool for good at the first failure, so a few faults could
+leave an app with no worker, every call waiting out its 30 seconds, until the
+server was restarted. As the server starts, a script that does not load still
+stops it.
+
+`GET /health` answers any host name with JSON: `{"status":"ok"}` for an app
+with no script, and with one also `"workers":{"live":2,"of":2}`: how many take
+calls, of how many there should be. It is 503, `"status":"no script workers"`,
+when none does. With several apps the counts are of all of them together,
+`tenants` is how many are served, and `"status":"degraded"` with
+`withoutWorkers` says that some have none left; it is 503 only when no app
+with a script has one. It used to answer the text `ok` whatever the workers
+did.
+
 Multi-tenant: tenant IDs that differ only in case are one tenant (they would
 share a data directory on Windows and macOS), and a `<name>_bundle` directory
 unpacked beside `<name>.softn` is not loaded as a second copy of it. When two
@@ -719,12 +755,14 @@ from before that stamps them by its own clock. `forceServerTimestamps` stamps
 every edit by the server's clock instead, at the cost of an offline edit's
 own time.
 
-A push is one transaction and one saved CRDT document per collection it
-touches. The document is as large as the collection, and it used to be
-written again for every op of the push, under the store's one writer lock:
-a push of 500 ops into a large collection held every other write on the
-host for the length of 500 such writes. The one save per collection is the
-XDB crate's `with_batch` (`crates/softn-xdb`).
+A push is one transaction, and costs its own records whatever the size of the
+collection. The store keeps no CRDT documents
+(`create_shared_db_without_documents`, [xdb](../../docs/engineering/xdb/README.md)):
+they are for XDB's own peer sync, which this host has none of. It used to save
+one of the whole collection with each write, under the store's one writer
+lock, so one op into 50,000 records held every other write on the host for
+two to three tenths of a second. A database from before opens as it is; the
+documents in it go as their collections are next written.
 
 Sync hooks: what `onBeforeSync` or `onBeforeSyncBatch` hands back as an op's
 `data` must be an object no larger than a client may send (512 KB);
@@ -793,8 +831,12 @@ collection:
 
 Every record a pull or a delta brings is held to 1 MB per message: records go
 in pieces, and only a record larger than that travels alone. A record a
-client pushes is at most 512 KB; only one the server writes itself (a route's
-`db.update`, which is not held to it) can be larger than a client takes.
+client pushes is at most 512 KB, and one the server writes itself at most
+1 MB: `db.create` weighs what it is given, and `db.update` and `db.updateIf`
+the record as it would be with the change, and the error names the limit.
+Changes that each fitted used to grow a record without end, past what a
+client takes and past what `db.query` can answer. One already past the limit
+can still be made smaller.
 
 `{type:"subscribe", collections}` names the collections whose changes a
 client wants. A connection is sent the deltas of those, and of every

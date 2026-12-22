@@ -19,9 +19,14 @@ pub struct ServerDb {
 }
 
 impl ServerDb {
-    /// Create a ServerDb wrapping an existing SharedDb.
-    /// Opens a separate read-only connection pool to the same SQLite file.
-    pub fn new(writer: SharedDb, db_path: &PathBuf, read_pool_size: u32) -> Result<Self, String> {
+    /// Open the database at `db_path`: the writer, and a pool of read-only connections to
+    /// the same SQLite file.
+    ///
+    /// The writer keeps no CRDT documents. They are what XDB's own peer sync sends, which this
+    /// host has none of: a sync push and a `db.update` read and write the rows alone.
+    pub fn open(db_path: &PathBuf, read_pool_size: u32) -> Result<Self, String> {
+        let writer = xdb::create_shared_db_without_documents(db_path.clone())
+            .map_err(|e| format!("Failed to open DB: {}", e))?;
         let manager = SqliteConnectionManager::file(db_path)
             .with_flags(
                 OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -151,7 +156,6 @@ impl ServerDb {
     /// Recovers from poisoned locks to avoid permanent failure after a thread
     /// panic. This is safe because XdbDatabase wraps SQLite, which automatically
     /// rolls back any uncommitted transaction when the connection is next used.
-    /// The in-memory CRDT `docs` cache is not used by softn-server's sync path.
     pub fn write(&self) -> std::sync::MutexGuard<'_, XdbDatabase> {
         self.writer.lock().unwrap_or_else(|poisoned| {
             tracing::warn!(
@@ -173,7 +177,7 @@ impl ServerDb {
 }
 
 /// The receipt stamp of each write, one that goes up whatever the clock does
-/// (`ServerDb::new` says why): the table that keeps each collection's latest,
+/// (`ServerDb::open` says why): the table that keeps each collection's latest,
 /// and the two triggers that stamp from it. In one transaction, so that no
 /// write falls between the old triggers and these.
 ///
@@ -661,7 +665,7 @@ mod filter_tests {
         let dir = crate::test_dirs::temp_path("softn-pool", "");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("xdb.sqlite");
-        let db = ServerDb::new(xdb::create_shared_db(path.clone()).unwrap(), &path, 2).unwrap();
+        let db = ServerDb::open(&path, 2).unwrap();
         let conn = db.read().unwrap();
         for read in [SyncRead::Since, SyncRead::SinceAfter, SyncRead::Unreceived, SyncRead::Received, SyncRead::ReceivedAfter] {
             let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {}", sync_sql(read))).unwrap();
@@ -686,6 +690,36 @@ mod filter_tests {
         }
         drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A write is the size of its record, not of its collection. The store kept a CRDT
+    /// document of each collection, which nothing here reads, and wrote it whole with every
+    /// record: one record into 50,000 took 183 ms, under the one writer lock. A database an
+    /// older host made opens as it is, and drops the documents its writes leave behind.
+    #[test]
+    fn a_write_costs_its_record_and_not_its_collection() {
+        let dir = crate::test_dirs::temp_path("softn-pool", "");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("xdb.sqlite");
+        let note = |i: usize| Record {
+            id: format!("n{i}"), collection: "notes".into(), data: serde_json::json!({"body": "x".repeat(200)}),
+            created_at: "2026-01-01T00:00:00Z".into(), updated_at: "2026-01-01T00:00:00Z".into(), deleted: false,
+        };
+        xdb::create_shared_db(path.clone()).unwrap().lock().unwrap().upsert_records((0..3000).map(note).collect()).unwrap();
+
+        let db = ServerDb::open(&path, 2).unwrap();
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        let documents = || raw.query_row("SELECT COUNT(*) FROM crdt_state", [], |row| row.get::<_, i64>(0)).unwrap();
+        assert_eq!(documents(), 1, "opening it changes nothing");
+        db.write().update_record("n0", serde_json::json!({"done": true})).unwrap();
+        assert_eq!(documents(), 0);
+
+        raw.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+        db.write().update_record("n1", serde_json::json!({"done": true})).unwrap();
+        db.write().upsert_record(note(3000)).unwrap();
+        let wal = std::fs::metadata(dir.join("xdb.sqlite-wal")).unwrap().len();
+        assert!(wal < 200_000, "two records of 200 bytes wrote {wal} bytes");
+        assert_eq!(read_record(&db.read().unwrap(), "n1").unwrap().data["done"], true);
     }
 
     /// Pages line up through records that have no receipt time.
@@ -731,7 +765,7 @@ mod received_stamp_tests {
             let dir = crate::test_dirs::temp_path("softn-pool-stamp", "");
             std::fs::create_dir_all(&dir).unwrap();
             let path = dir.join("xdb.sqlite");
-            let db = ServerDb::new(xdb::create_shared_db(path.clone()).unwrap(), &path, 2).unwrap();
+            let db = ServerDb::open(&path, 2).unwrap();
             let raw = rusqlite::Connection::open(&path).unwrap();
             Store { dir, path, db: Some(db), raw }
         }
@@ -739,7 +773,7 @@ mod received_stamp_tests {
         /// The host stopped and started again on the same file.
         fn restart(&mut self) {
             self.db = None;
-            self.db = Some(ServerDb::new(xdb::create_shared_db(self.path.clone()).unwrap(), &self.path, 2).unwrap());
+            self.db = Some(ServerDb::open(&self.path, 2).unwrap());
         }
 
         fn db(&self) -> &ServerDb {

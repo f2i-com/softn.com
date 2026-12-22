@@ -488,8 +488,6 @@ fn load_tenant(
         "xdb.sqlite".to_string()
     } else { format!("{}.sqlite", manifest.name) });
     crate::bridges::sql::reject_symlink(&db_path)?;
-    let shared_db = xdb::create_shared_db(db_path.clone())
-        .map_err(|e| format!("Failed to open DB: {}", e))?;
     let read_pool_size = manifest.config.as_ref()
         .and_then(|c| c.get("server"))
         .and_then(|s| s.get("readPoolSize"))
@@ -498,7 +496,7 @@ fn load_tenant(
         // most: a bundle could ask for 64 of them, each tenant.
         .map(|n| (n as u32).clamp(2, 16))
         .unwrap_or(4);
-    let db = ServerDb::new(shared_db, &db_path, read_pool_size)?;
+    let db = ServerDb::open(&db_path, read_pool_size)?;
 
     // Auth token: SOFTN_AUTH_TOKEN_<TENANT_ID> → SOFTN_AUTH_TOKEN → manifest
     let env_key = format!(

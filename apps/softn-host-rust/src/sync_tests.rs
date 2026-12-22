@@ -10,8 +10,7 @@ fn manager_with(script: Option<&str>, workers: usize) -> (Arc<SyncManager>, Serv
     let dir = crate::test_dirs::temp_path("softn-sync", "");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("xdb.sqlite");
-    let shared = xdb::create_shared_db(path.clone()).unwrap();
-    let db = ServerDb::new(shared, &path, 2).unwrap();
+    let db = ServerDb::open(&path, 2).unwrap();
     let runtime = script.map(|source| {
         let rt = ServerRuntime::new(|| crate::host::BridgeSet {
             db: None, http: None, fs: None, env: None, sql: None, crypto: None,
@@ -56,7 +55,7 @@ fn a_full_ticket_table_is_busy_and_a_wrong_token_unauthorized() {
     let dir = crate::test_dirs::temp_path("softn-sync", "");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("xdb.sqlite");
-    let db = ServerDb::new(xdb::create_shared_db(path.clone()).unwrap(), &path, 2).unwrap();
+    let db = ServerDb::open(&path, 2).unwrap();
     let settings = SyncSettings { max_storage_bytes: 0, sync_permits: 4, force_server_timestamps: false, max_connections: 2, max_connections_per_visitor: 2 };
     let guarded = SyncManager::new(db, None, Some("s3cret".into()), path, settings);
     let ip: std::net::IpAddr = "198.51.100.2".parse().unwrap();
@@ -83,7 +82,7 @@ fn one_visitor_cannot_take_every_connection() {
     let dir = crate::test_dirs::temp_path("softn-sync", "");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("xdb.sqlite");
-    let db = ServerDb::new(xdb::create_shared_db(path.clone()).unwrap(), &path, 2).unwrap();
+    let db = ServerDb::open(&path, 2).unwrap();
     let settings = SyncSettings { max_storage_bytes: 0, sync_permits: 4, force_server_timestamps: false, max_connections: 10, max_connections_per_visitor: 2 };
     let sync = SyncManager::new(db, None, None, path, settings);
     let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
@@ -943,7 +942,7 @@ fn a_push_is_answered_and_broadcast_before_its_after_hooks_run() {
     let dir = crate::test_dirs::temp_path("softn-sync-after", "");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("xdb.sqlite");
-    let db = ServerDb::new(xdb::create_shared_db(path.clone()).unwrap(), &path, 2).unwrap();
+    let db = ServerDb::open(&path, 2).unwrap();
     let hook_db = db.clone();
     let runtime = ServerRuntime::new(move || crate::host::BridgeSet {
         db: Some(Box::new(crate::bridges::db::NativeDbBridge::new(hook_db.clone()))),
@@ -1004,15 +1003,15 @@ fn a_before_hook_that_runs_out_of_time_leaves_the_rest_for_the_client() {
     assert_eq!(ids, vec!["c2", "c3"]);
 }
 
-/// A push writes each collection's CRDT document once, not once an op,
-/// and what it writes is still every op of the push but the one refused.
+/// A push writes its records and nothing beside them, and every op of it but the one the
+/// store refuses.
 #[test]
-fn a_push_saves_each_collections_document_once() {
+fn a_push_writes_its_records_alone_and_all_but_a_refused_one() {
     let ops = |prefix: &str| -> Vec<SyncOp> {
         (0..20).map(|n| op(&format!("{prefix}{n}"), "notes", "create", &format!("n{n}"), serde_json::json!({"n": n}))).collect()
     };
-    // Twenty ops in one push, and the same twenty a push each: the rows
-    // are the same, and the one push saves the document nineteen fewer times.
+    // Twenty ops in one push, and the same twenty a push each: the same rows. A document of
+    // the collection was saved with each push, so these differed by nineteen.
     let (together, db_together) = manager(None);
     let before = db_together.write().total_changes();
     let responses = together.handle_sync_push(ops("c"), "a");
@@ -1025,11 +1024,10 @@ fn a_push_saves_each_collections_document_once() {
         apart.handle_sync_push(vec![single], "a");
     }
     let twenty_pushes = db_apart.write().total_changes() - before;
-    assert_eq!(twenty_pushes - one_push, 19, "{one_push} changes for one push, {twenty_pushes} for twenty");
+    assert_eq!(twenty_pushes, one_push);
 
     // One op of a push refused by the store (an update of a record that
-    // is not there); the rest, on both sides of it, are in the document a
-    // peer would be sent.
+    // is not there); the rest, on both sides of it, are stored.
     let mixed = together.handle_sync_push(vec![
         op("u1", "notes", "update", "n1", serde_json::json!({"edited": true})),
         op("u-missing", "notes", "update", "nobody", serde_json::json!({"edited": true})),
@@ -1039,15 +1037,9 @@ fn a_push_saves_each_collections_document_once() {
     done.sort();
     assert_eq!(done, vec!["u1", "u2"], "{mixed:?}");
     assert_eq!(rejected(&mixed), vec!["u-missing"]);
-    let state = db_together.write().get_full_state("notes").unwrap();
-    let dir = crate::test_dirs::temp_path("softn-sync-peer", "");
-    std::fs::create_dir_all(&dir).unwrap();
-    let peer = xdb::create_shared_db(dir.join("peer.sqlite")).unwrap();
-    let peer_db = ServerDb::new(peer, &dir.join("peer.sqlite"), 2).unwrap();
-    peer_db.write().apply_remote_update("notes", &state).unwrap();
-    let replicated = peer_db.write().get_collection("notes").unwrap();
-    assert_eq!(replicated.len(), 20);
-    let edited: Vec<&str> = replicated.iter().filter(|r| r.data["edited"] == true).map(|r| r.id.as_str()).collect();
+    let stored = db_together.write().get_collection("notes").unwrap();
+    assert_eq!(stored.len(), 20);
+    let edited: Vec<&str> = stored.iter().filter(|r| r.data["edited"] == true).map(|r| r.id.as_str()).collect();
     assert_eq!(edited.len(), 2, "{edited:?}");
     assert!(edited.contains(&"n1") && edited.contains(&"n2"));
 }

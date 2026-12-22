@@ -1987,8 +1987,38 @@ fn build_cors(policy: &RequestPolicy) -> CorsLayer {
 
 // ── Single-tenant handlers ──
 
-async fn health() -> &'static str {
-    "ok"
+async fn health(State(ctx): State<Arc<AppContext>>) -> (StatusCode, Json<serde_json::Value>) {
+    worker_health(serde_json::json!({}), ctx.runtime.iter())
+}
+
+/// The health check's answer: `answer`, and how many script workers there are to take a call
+/// of how many there should be. 503 when no app here that has a script has a worker left,
+/// which a restart may mend; one app of several without is said and is not that.
+fn worker_health<'a>(
+    mut answer: serde_json::Value,
+    runtimes: impl Iterator<Item = &'a Arc<crate::runtime::ServerRuntime>>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let (mut live, mut of, mut apps, mut without) = (0, 0, 0, 0);
+    for runtime in runtimes {
+        let serving = runtime.live_workers();
+        live += serving;
+        of += runtime.worker_count();
+        apps += 1;
+        without += usize::from(serving == 0);
+    }
+    let down = apps > 0 && without == apps;
+    answer["status"] = match (down, without) {
+        (true, _) => "no script workers",
+        (false, 0) => "ok",
+        _ => "degraded",
+    }.into();
+    if apps > 0 {
+        answer["workers"] = serde_json::json!({ "live": live, "of": of });
+    }
+    if without > 0 && !down {
+        answer["withoutWorkers"] = without.into();
+    }
+    (if down { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::OK }, Json(answer))
 }
 
 async fn serve_manifest(State(ctx): State<Arc<AppContext>>) -> Json<serde_json::Value> {
@@ -2503,12 +2533,11 @@ async fn api_handler_single(
 
 // ── Multi-tenant handlers ──
 
-async fn health_multi(State(manager): State<Arc<TenantManager>>) -> Json<serde_json::Value> {
-    let tenant_ids: Vec<&str> = manager.tenant_ids();
-    Json(serde_json::json!({
-        "status": "ok",
-        "tenants": tenant_ids.len(),
-    }))
+async fn health_multi(State(manager): State<Arc<TenantManager>>) -> (StatusCode, Json<serde_json::Value>) {
+    worker_health(
+        serde_json::json!({ "status": "ok", "tenants": manager.tenant_ids().len() }),
+        manager.tenants().filter_map(|tenant| tenant.runtime.as_ref()),
+    )
 }
 
 async fn list_tenants(State(manager): State<Arc<TenantManager>>) -> Json<serde_json::Value> {

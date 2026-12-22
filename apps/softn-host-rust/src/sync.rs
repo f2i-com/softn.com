@@ -203,9 +203,10 @@ const SYNC_PULL_CHUNK_SIZE: usize = 500;
 /// (`sync-protocol.json`, `xdb-server-sync.ts` MAX_MESSAGE_BYTES), so a chunk
 /// bounded by count alone — 500 records of up to 512 KB each — could be a
 /// 256 MB frame the client drops, leaving that collection never synced. One
-/// record larger than this still travels alone; only a record written by the
-/// server itself (a route's `db.update`, which is not held to
-/// MAX_OP_DATA_BYTES) can be larger than a client takes.
+/// record larger than this still travels alone. A route's `db.create` and
+/// `db.update` make records of up to a megabyte (bridges/db.rs), which a client
+/// takes; only one that grew past that before `db.update` weighed what it made
+/// can be larger than a client takes.
 pub(crate) const SYNC_PULL_CHUNK_BYTES: usize = 1024 * 1024;
 
 /// Distinct collections one sync_pull may name. Each is a query of up to
@@ -1513,15 +1514,8 @@ impl SyncManager {
             // Without this, each operation auto-commits individually, causing
             // 1000 ops × 1 fsync each = massive I/O overhead and prolonged
             // writer mutex hold time. A single transaction flushes to disk once.
-            //
-            // And as one xdb batch: each record write used to save its
-            // collection's whole CRDT document, which is as large as the
-            // collection, so a push of N ops into a collection of size C
-            // encoded and wrote C bytes N times, all of it under this lock.
-            // The document is now saved once per collection, in the same
-            // transaction as the rows. An op that fails is still refused
-            // alone: xdb keeps the others in the document it saves.
-            let batch_result = db.with_batch(|db| {
+            // An op that fails is refused alone: its savepoint is what is undone.
+            let batch_result = db.with_transaction(|db| {
                 let mut batch_accepted = Vec::new();
                 let mut batch_rejected = Vec::new();
                 let mut batch_replayed = Vec::new();

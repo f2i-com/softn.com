@@ -2,6 +2,7 @@ mod alloc;
 mod app;
 mod bridges;
 mod bundle;
+mod client_files;
 mod container_backend;
 mod host;
 mod http;

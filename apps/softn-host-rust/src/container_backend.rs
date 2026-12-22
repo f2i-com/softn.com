@@ -33,6 +33,7 @@ use zipp_vm::frontend::{
 
 use crate::bridges::sql::{reject_symlink, LIKE_PATTERN_LIMIT};
 use crate::bundle::{ContainerBackendConfig, ContainerDatabaseConfig, ServerManifest};
+use crate::client_files::{self, ClientFiles, Place};
 
 const REQUEST_STEP_BUDGET: u64 = 200_000_000;
 const BOOT_STEP_BUDGET: u64 = 2_000_000_000;
@@ -463,6 +464,7 @@ pub fn is_private_static_path(rel_path: &str) -> bool {
         || base == "composer.json"
         || base == "composer.lock"
         || base == "seed.json"
+        || base == "database.seed.json"
     {
         return true;
     }
@@ -4826,6 +4828,8 @@ pub struct ContainerBackendRuntime {
     backend_entry_route: String,
     private_exact_paths: HashSet<String>,
     private_dir_prefixes: Vec<String>,
+    /// Files of the bundle that do not go to visitors, in lower case (client_files.rs).
+    refused_files: HashSet<String>,
     vfs: Arc<HashMap<String, Vec<u8>>>,
     static_assets: HashMap<String, CachedStaticAsset>,
     vfs_dirs: Arc<HashSet<String>>,
@@ -4855,11 +4859,13 @@ impl ContainerBackendRuntime {
             ));
         }
 
-        let frontend_root = manifest
-            .frontend_root
-            .as_deref()
-            .map(normalize_vfs_key)
-            .filter(|s| !s.is_empty());
+        // As it was written: `ServerManifest` keeps only what the rest of this host reads.
+        let written: Value = vfs
+            .get("manifest.json")
+            .ok_or("Failed to read manifest: the bundle has none")
+            .map_err(str::to_owned)
+            .and_then(|bytes| serde_json::from_slice(bytes).map_err(|e| format!("Failed to parse manifest: {e}")))?;
+        let frontend_root = client_files::frontend_root(&written);
 
         // Dynamically mark declared backend entry/root (and parent directory of backend.entry
         // when non-root and distinct from frontendRoot) and database files as private so
@@ -4872,6 +4878,8 @@ impl ContainerBackendRuntime {
             private_exact_paths.insert(entry_lower.clone());
             if backend.root.is_none() {
                 if let Some((parent, _)) = entry_lower.rsplit_once('/') {
+                    // Not all of FRONT_FOLDERS: beside an entry in `dist/` lies what a backend was
+                    // built into, which this host has always refused.
                     if !parent.is_empty()
                         && parent != fe_lower
                         && !matches!(parent, "public" | "assets" | "static" | "js" | "css")
@@ -4919,6 +4927,28 @@ impl ContainerBackendRuntime {
                 }
             }
         }
+        // Those are the backend's by their names. What else lies in the bundle beside it, a
+        // module of its own or a table of customers, was served to whoever asked for it.
+        let files = ClientFiles::new(&vfs, &written);
+        let app = manifest.id.as_deref().unwrap_or(&manifest.name);
+        if let Some(notice) = files.unplaced_notice() {
+            tracing::warn!("{app}: {notice}");
+        }
+        if !files.kept_at_top().is_empty() {
+            tracing::info!(
+                "{app}: the backend starts at the top of the bundle and its pages are in a folder of their own, so visitors \
+                 are refused what lies beside it: {}. \"frontendRoot\" or \"withhold\" in manifest.json says it otherwise.",
+                client_files::some(files.kept_at_top())
+            );
+        }
+        let refused_files: HashSet<String> = files
+            .places()
+            .filter(|(path, place)| {
+                // The page the app opens on is served at `/` though it lies outside frontendRoot.
+                *place != Place::Front && !(*path == files.main() && frontend_root.is_some() && !files.is_withheld(path))
+            })
+            .map(|(path, _)| path.to_owned())
+            .collect();
 
         let sql_cfg = SqlStorageConfig {
             db_dir: data_dir.join("databases"),
@@ -5225,6 +5255,7 @@ impl ContainerBackendRuntime {
         for (path, bytes) in vfs.iter() {
             let lower = normalize_vfs_key(path).to_ascii_lowercase();
             let is_priv = is_private_static_path(path)
+                || refused_files.contains(&lower)
                 || private_exact_paths.contains(&lower)
                 || private_dir_prefixes.iter().any(|p| lower.starts_with(p));
             if !is_priv {
@@ -5258,6 +5289,7 @@ impl ContainerBackendRuntime {
             backend_entry_route: format!("/{entry_key}").to_ascii_lowercase(),
             private_exact_paths,
             private_dir_prefixes,
+            refused_files,
             vfs,
             static_assets,
             vfs_dirs,
@@ -5327,7 +5359,7 @@ impl ContainerBackendRuntime {
             if !seen.insert(cand.clone()) {
                 continue;
             }
-            if self.is_private_path(&cand) {
+            if self.is_private_path(&cand) || self.refused_files.contains(&cand.to_ascii_lowercase()) {
                 return Err(403);
             }
             if let Some(asset) = self.static_assets.get(&cand) {
@@ -7671,5 +7703,110 @@ function handleRequest(req) {
         assert_eq!(body["tables"], serde_json::json!(["items"]));
         drop(rt);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// What a visitor is answered for each file of an app with this manifest: 200 or 403.
+    fn answers(label: &str, manifest: Value, files: &[(&str, &str)], asked: &[&str]) -> Vec<(String, u16)> {
+        let root = crate::test_dirs::temp_path(label, "");
+        let (bundle, data) = (root.join("bundle"), root.join("data"));
+        fs::create_dir_all(&data).unwrap();
+        let mut full = json!({ "id": format!("com.test.{label}"), "name": "Probe", "version": "1.0.0", "engine": 2 });
+        full.as_object_mut().unwrap().extend(manifest.as_object().unwrap().clone());
+        write_file(&bundle, "manifest.json", &full.to_string());
+        for (path, text) in files {
+            write_file(&bundle, path, text);
+        }
+        let manifest = crate::bundle::load_manifest(&bundle).unwrap();
+        let rt = ContainerBackendRuntime::load(&manifest, &bundle, &data, Some(1)).unwrap().unwrap();
+        asked
+            .iter()
+            .map(|path| {
+                let status = match rt.resolve_ingress("GET", path, "", "localhost", false, &HashMap::new()) {
+                    StaticOrBackend::Static { .. } => 200,
+                    StaticOrBackend::Deny(status) => status,
+                    StaticOrBackend::NotFound => 404,
+                    _ => 0,
+                };
+                (path.to_string(), status)
+            })
+            .collect()
+    }
+
+    const ROOT_BACKEND: &str = "function handleRequest(req) { return { status: 200, json: {} }; }";
+
+    fn root_backend(entry: &str) -> Value {
+        json!({ "runtime": "javascript", "entry": entry, "mode": "api", "routes": ["/api/"] })
+    }
+
+    /// A backend at the top of the bundle has its modules and its data beside it, and a visitor
+    /// who guessed their names was sent them.
+    #[test]
+    fn a_backend_at_the_top_keeps_its_modules_and_its_data() {
+        let files = [
+            ("public/index.html", "<!doctype html><script type=\"module\" src=\"app.js\"></script>"),
+            ("public/app.js", "import { price } from '../shared/price.js'; fetch('/rates.json')"),
+            ("js/menu.js", ""),
+            ("logo.png", ""),
+            ("shared/price.js", "export const price = 1"),
+            ("rates.json", "{}"),
+            ("server.js", ROOT_BACKEND),
+            ("db.js", "secret"),
+            ("routes/users.js", "secret"),
+            ("customers.csv", "secret"),
+        ];
+        let asked = ["/", "/js/menu.js", "/logo.png", "/shared/price.js", "/rates.json", "/server.js", "/db.js", "/DB.js", "/routes/users.js", "/customers.csv"];
+        let given = answers("root-backend", json!({ "main": "public/index.html", "backend": root_backend("server.js") }), &files, &asked);
+        let statuses: Vec<u16> = given.iter().map(|(_, status)| *status).collect();
+        assert_eq!(statuses, [200, 200, 200, 200, 200, 403, 403, 403, 403, 403], "{given:?}");
+    }
+
+    /// With its pages at the top too nothing says whose `db.js` is, and it is refused until the
+    /// manifest does.
+    #[test]
+    fn a_file_that_nothing_places_is_refused_until_the_manifest_places_it() {
+        let files = [
+            ("index.html", "<!doctype html><script src=\"app.js\"></script>"),
+            ("app.js", "fetch('/levels/' + n + '.json')"),
+            ("levels/1.json", "{}"),
+            ("server.js", ROOT_BACKEND),
+            ("db.js", "secret"),
+        ];
+        let asked = ["/", "/app.js", "/levels/1.json", "/db.js", "/server.js"];
+        let statuses = |label: &str, manifest: Value| -> Vec<u16> {
+            answers(label, manifest, &files, &asked).into_iter().map(|(_, status)| status).collect()
+        };
+        let backend = root_backend("server.js");
+        assert_eq!(statuses("unplaced", json!({ "main": "index.html", "backend": backend })), [200, 200, 403, 403, 403]);
+        let withheld = json!({ "main": "index.html", "withhold": ["db.js"], "backend": backend });
+        assert_eq!(statuses("withhold", withheld), [200, 200, 200, 403, 403]);
+    }
+
+    /// `frontendRoot`, or `frontend.root` as the container also reads it, is the whole answer:
+    /// a file at the top is not in the way of the one of its name in the pages' folder.
+    #[test]
+    fn a_frontend_root_is_served_whatever_lies_beside_it() {
+        let files = [
+            ("start.html", "<!doctype html>"),
+            ("web/app.js", "the page's"),
+            ("app.js", "the backend's"),
+            ("web/rows.json", "{}"),
+            ("server.js", ROOT_BACKEND),
+        ];
+        let asked = ["/", "/app.js", "/web/app.js", "/rows.json", "/start.html"];
+        for (label, key, value) in [("frontend-root", "frontendRoot", json!("web")), ("frontend-dot-root", "frontend", json!({ "root": "./web/" }))] {
+            let mut manifest = json!({ "main": "start.html", "backend": root_backend("server.js") });
+            manifest[key] = value;
+            let given = answers(label, manifest, &files, &asked);
+            let statuses: Vec<u16> = given.iter().map(|(_, status)| *status).collect();
+            assert_eq!(statuses, [200, 200, 200, 200, 404], "{label}: {given:?}");
+        }
+    }
+
+    /// What this host refused before it had the shared rule it still refuses.
+    #[test]
+    fn what_a_backend_was_built_into_stays_private() {
+        let files = [("index.html", "<!doctype html>"), ("dist/server.js", ROOT_BACKEND), ("dist/db.js", "secret")];
+        let given = answers("built-backend", json!({ "main": "index.html", "backend": root_backend("dist/server.js") }), &files, &["/", "/dist/db.js"]);
+        assert_eq!(given.iter().map(|(_, status)| *status).collect::<Vec<_>>(), [200, 403]);
     }
 }

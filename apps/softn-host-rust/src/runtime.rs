@@ -112,8 +112,8 @@ struct AbandonmentState {
     /// Threads this pool has beyond the ones it started with: one for each
     /// replacement whose original has not exited yet.
     extra_threads: usize,
-    /// Workers that exited abnormally (failed init / failed post-panic re-init)
-    /// and already released their slot in `GLOBAL_WORKER_COUNT` before drop.
+    /// Workers whose script did not load as the server started, and that
+    /// already released their slot in `GLOBAL_WORKER_COUNT` before drop.
     exited_early: usize,
     /// The runtime is gone and has given its whole thread budget back.
     closed: bool,
@@ -166,7 +166,7 @@ impl Abandonment {
         true
     }
 
-    /// A worker exited early (failed init or failed post-panic re-init). Returns
+    /// A worker exited early (its script did not load as the server started). Returns
     /// true when its slot in `GLOBAL_WORKER_COUNT` is the caller's to release
     /// (false once `Drop for ServerRuntime` has already released the whole pool).
     fn worker_exited_early(&self) -> bool {
@@ -197,6 +197,10 @@ impl Abandonment {
 
     fn live(&self) -> usize {
         self.state().live
+    }
+
+    fn closed(&self) -> bool {
+        self.state().closed
     }
 }
 
@@ -354,6 +358,8 @@ struct CallGuard {
     abandoned: AtomicBool,
     /// The current stall has been reported as one that cannot be replaced.
     wedge_reported: AtomicBool,
+    /// The worker has its script loaded and is in the pool.
+    ready: AtomicBool,
     /// Shared with the watchdog and the runtime.
     abandonment: Arc<Abandonment>,
 }
@@ -365,8 +371,17 @@ impl CallGuard {
             deadline_ms: AtomicU64::new(0),
             abandoned: AtomicBool::new(false),
             wedge_reported: AtomicBool::new(false),
+            ready: AtomicBool::new(false),
             abandonment,
         }
+    }
+
+    /// Whether this worker takes calls, or will when the one it is on returns.
+    fn serves(&self) -> bool {
+        let deadline = self.deadline_ms.load(Ordering::Relaxed);
+        self.ready.load(Ordering::Relaxed)
+            && !self.abandoned.load(Ordering::Relaxed)
+            && (deadline == 0 || elapsed_ms() < deadline.saturating_add(WEDGE_GRACE_MS))
     }
 
     /// Arm for a call that may run for `WALL_TIME_MS`.
@@ -433,6 +448,22 @@ enum EachReply {
     OutOfTime,
 }
 
+/// How long a worker that lost its VM to a fault waits before it tries to load the script
+/// again after a try that failed. Each wait is twice the one before, to the longest.
+const FIRST_RETRY: Duration = if cfg!(test) { Duration::from_millis(10) } else { Duration::from_secs(1) };
+const LONGEST_RETRY: Duration = Duration::from_secs(60);
+
+/// How far a worker's VM has got. A call is given a `Loaded` one, and leaves it `Used`.
+#[derive(Clone, Copy, PartialEq)]
+enum Stage {
+    /// Compiled, and none of the script has run.
+    Compiled,
+    /// The script's top level has run, and no handler.
+    Loaded,
+    /// A handler has run in it, or its top level failed.
+    Used,
+}
+
 /// Everything one worker keeps between requests.
 struct Worker {
     state: ScriptState,
@@ -444,11 +475,7 @@ struct Worker {
     bridges: Rc<RefCell<BridgeSet>>,
     /// The script this worker runs, so it can rebuild itself.
     source: Rc<str>,
-    /// Whether a handler has run in this VM. One that has is rebuilt before
-    /// the next call. A rebuild re-executes the script's top level — including
-    /// any `db.create` or `http.get` written there — so it must not happen on
-    /// a worker that has not run anything since the last one.
-    dirty: bool,
+    stage: Stage,
 }
 
 /// Wraps zipp VMs behind a pool of dedicated OS threads.
@@ -482,6 +509,9 @@ pub struct ServerRuntime {
     /// One per worker — used only during init() for guaranteed 1:1 delivery.
     init_txs: Vec<crossbeam_channel::Sender<ScriptRequest>>,
     worker_count: usize,
+    /// One for each worker the pool has now. The watchdog adds its replacements and takes
+    /// out the ones it gave up on.
+    guards: Arc<std::sync::Mutex<Vec<Arc<CallGuard>>>>,
     /// Global names extracted during init for lock-free has_function lookups.
     known_globals: OnceLock<HashSet<String>>,
     /// Tells the watchdog thread to exit when this runtime is dropped.
@@ -554,7 +584,7 @@ impl ServerRuntime {
         let abandonment = Arc::new(Abandonment::default());
 
         for i in 0..worker_count {
-            match Self::spawn_worker(format!("softn-worker-{}", i), factory.clone(), work_rx.clone(), abandonment.clone()) {
+            match Self::spawn_worker(format!("softn-worker-{}", i), factory.clone(), work_rx.clone(), abandonment.clone(), false) {
                 Ok((init_tx, guard)) => {
                     init_txs.push(init_tx);
                     guards.push(guard);
@@ -578,16 +608,18 @@ impl ServerRuntime {
         let wd_work_rx = work_rx.clone();
         let wd_source = init_source.clone();
         let wd_abandonment = abandonment.clone();
+        let guards = Arc::new(std::sync::Mutex::new(guards));
+        let wd_guards = guards.clone();
         if let Err(e) = std::thread::Builder::new()
             .name("softn-vm-watchdog".to_string())
             .spawn(move || {
-                let mut guards = guards;
-                let mut next_id = guards.len();
+                let mut next_id = worker_count;
                 while !stop.load(Ordering::Relaxed) {
                     std::thread::sleep(WATCHDOG_TICK);
+                    let mut guards = wd_guards.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                     let now = elapsed_ms();
                     let mut replacements = Vec::new();
-                    for g in &guards {
+                    for g in guards.iter() {
                         let deadline = g.deadline_ms.load(Ordering::Relaxed);
                         if deadline == 0 || g.abandoned.load(Ordering::Relaxed) {
                             continue;
@@ -618,6 +650,7 @@ impl ServerRuntime {
                                 wd_factory.clone(),
                                 wd_work_rx.clone(),
                                 wd_abandonment.clone(),
+                                true,
                             )
                             .map_err(|e| format!("a thread could not be started: {e}"))?;
                             // The replacement initialises itself off the same
@@ -649,6 +682,7 @@ impl ServerRuntime {
             work_tx,
             init_txs,
             worker_count,
+            guards,
             known_globals: OnceLock::new(),
             watchdog_stop,
             init_source,
@@ -658,12 +692,14 @@ impl ServerRuntime {
     }
 
     /// Spawn one worker: a thread, its dedicated init channel, and the guard the
-    /// watchdog watches. Returns the init sender and the guard.
+    /// watchdog watches. Returns the init sender and the guard. A `replacement`, which
+    /// nobody waits on, tries again when its script does not load.
     fn spawn_worker<F>(
         name: String,
         factory: Arc<F>,
         work_rx: crossbeam_channel::Receiver<ScriptRequest>,
         abandonment: Arc<Abandonment>,
+        replacement: bool,
     ) -> Result<(crossbeam_channel::Sender<ScriptRequest>, Arc<CallGuard>), std::io::Error>
     where
         F: Fn() -> BridgeSet + Send + Sync + 'static,
@@ -672,7 +708,7 @@ impl ServerRuntime {
         let guard = Arc::new(CallGuard::new(abandonment));
         let guard_clone = guard.clone();
         std::thread::Builder::new().name(name).spawn(move || {
-            Self::script_thread(init_rx, work_rx, &*factory, &guard_clone);
+            Self::script_thread(init_rx, work_rx, &*factory, &guard_clone, replacement);
         })?;
         Ok((init_tx, guard))
     }
@@ -682,19 +718,18 @@ impl ServerRuntime {
         work_rx: crossbeam_channel::Receiver<ScriptRequest>,
         bridge_factory: &F,
         guard: &CallGuard,
+        replacement: bool,
     )
     where
         F: Fn() -> BridgeSet,
     {
         let mut worker: Option<Worker> = None;
-        let mut init_source: Option<String> = None;
 
         // Phase 1: Wait for Init on dedicated channel (guaranteed 1:1 delivery).
-        match init_rx.recv() {
+        let script = match init_rx.recv() {
             Ok(req) => {
-                if let ScriptRequest::Init { ref source, .. } = req {
-                    init_source = Some(source.clone());
-                }
+                let ScriptRequest::Init { ref source, .. } = req else { return };
+                let script = source.clone();
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     Self::handle_request(req, &mut worker, bridge_factory, guard);
                 }));
@@ -706,21 +741,22 @@ impl ServerRuntime {
                     guard.disarm();
                     worker = None;
                 }
+                script
             }
             Err(_) => return,
-        }
+        };
 
         // Never joined the pool. On the startup path `init()` collects the error
-        // and the server refuses to start; a watchdog-spawned replacement has
-        // nobody waiting on its reply, so without this it would sit in the queue
-        // answering "Runtime not initialized" to its share of every request,
-        // silently and forever.
-        if worker.is_none() {
+        // and the server refuses to start.
+        if worker.is_none() && !replacement {
             tracing::error!("Worker failed to initialise — exiting instead of joining the pool");
             if guard.abandonment.worker_exited_early() {
                 GLOBAL_WORKER_COUNT.fetch_sub(1, Ordering::AcqRel);
             }
             return;
+        }
+        if worker.is_none() {
+            worker = Self::start_again(&script, bridge_factory, guard);
         }
 
         // Phase 2: Process Call requests from the shared MPMC queue.
@@ -734,15 +770,6 @@ impl ServerRuntime {
         let mut window_start = Instant::now();
 
         loop {
-            let req = match work_rx.recv() {
-                Ok(r) => r,
-                Err(_) => break,
-            };
-
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                Self::handle_request(req, &mut worker, bridge_factory, guard);
-            }));
-
             // The watchdog gave up on this thread mid-call and started a
             // replacement. The native call it was stuck in has now returned, but
             // the watchdog will never arm against this guard again — so rejoining
@@ -757,8 +784,25 @@ impl ServerRuntime {
                 }
                 return;
             }
+            // The runtime was dropped while the script would not load.
+            if worker.is_none() {
+                return;
+            }
+
+            let req = match work_rx.recv() {
+                Ok(r) => r,
+                Err(_) => break,
+            };
+
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                Self::handle_request(req, &mut worker, bridge_factory, guard);
+                if let Some(w) = worker.as_mut() {
+                    Self::compile_ahead(w, guard);
+                }
+            }));
 
             if let Err(panic_info) = result {
+                guard.ready.store(false, Ordering::Relaxed);
                 Self::log_panic(&panic_info);
                 // A panic can unwind out of a call that armed the guard; leaving
                 // it armed would have the watchdog abort the next request.
@@ -795,27 +839,53 @@ impl ServerRuntime {
                     window_start = Instant::now();
                 }
 
-                // State is potentially corrupted — attempt re-init from stored source
+                // State is potentially corrupted: start again from the script. A thread
+                // the watchdog has given up on has its replacement already.
                 worker = None;
-                if let Some(ref source) = init_source {
-                    match Self::init_worker(source, bridge_factory, guard) {
-                        Ok(w) => {
-                            worker = Some(w);
-                            tracing::info!("Worker re-initialized after panic");
-                        }
-                        Err(e) => {
-                            tracing::error!("Worker failed to re-init after panic, exiting: {}", e);
-                            // Exit the loop — a permanently broken worker draining
-                            // requests and failing them all is worse than a reduced pool.
-                            if guard.abandonment.worker_exited_early() {
-                                GLOBAL_WORKER_COUNT.fetch_sub(1, Ordering::AcqRel);
-                            }
-                            break;
-                        }
-                    }
+                if !guard.abandoned.load(Ordering::Acquire) {
+                    worker = Self::start_again(&script, bridge_factory, guard);
                 }
             }
         }
+    }
+
+    /// Load the script into a new worker, as often as it takes. A script may need something as
+    /// it loads (a service it calls, a file, room in the database) that is away for the moment
+    /// a fault took the worker's VM; one that left the pool for that never came back, and
+    /// enough of them left no pool. It takes no calls until it has loaded.
+    ///
+    /// `None` when there is nothing left to load it for: the runtime was dropped, or the
+    /// watchdog gave up on this thread.
+    fn start_again<F>(source: &str, bridge_factory: &F, guard: &CallGuard) -> Option<Worker>
+    where
+        F: Fn() -> BridgeSet,
+    {
+        let over = || guard.abandoned.load(Ordering::Acquire) || guard.abandonment.closed();
+        let mut wait = FIRST_RETRY;
+        while !over() {
+            let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                Self::init_worker(source, bridge_factory, guard)
+            }));
+            let why = match built {
+                Ok(Ok(w)) => {
+                    tracing::info!("Worker started again");
+                    return Some(w);
+                }
+                Ok(Err(e)) => e,
+                Err(panic_info) => {
+                    guard.disarm();
+                    Self::log_panic(&panic_info);
+                    "a fault in the host".to_string()
+                }
+            };
+            tracing::error!("Worker could not start again, and tries in {:?}: {}", wait, why);
+            let until = Instant::now() + wait;
+            while !over() && Instant::now() < until {
+                std::thread::sleep(WATCHDOG_TICK.min(until.saturating_duration_since(Instant::now())));
+            }
+            wait = (wait * 2).min(LONGEST_RETRY);
+        }
+        None
     }
 
     fn log_panic(panic_info: &Box<dyn std::any::Any + Send>) {
@@ -841,19 +911,18 @@ impl ServerRuntime {
         let bridges = Rc::new(RefCell::new(bridge_factory()));
         let source: Rc<str> = Rc::from(source);
         guard.arm();
-        let built = Self::build_state(&source, &bridges, guard);
+        let built = Self::compile_state(&source).and_then(|mut state| {
+            let slots = Self::load_state(&mut state, &bridges, guard)?;
+            Ok((state, slots))
+        });
         guard.disarm();
         let (state, slots) = built?;
-        Ok(Worker { state, slots, bridges, source, dirty: false })
+        guard.ready.store(true, Ordering::Relaxed);
+        Ok(Worker { state, slots, bridges, source, stage: Stage::Loaded })
     }
 
-    /// Compile and run the script, returning the live VM and its symbol table.
-    /// Used for the first init and for every rebuild.
-    fn build_state(
-        source: &str,
-        bridges: &Rc<RefCell<BridgeSet>>,
-        guard: &CallGuard,
-    ) -> Result<(ScriptState, HashMap<String, u32>), String> {
+    /// Compile the script into a VM of its own. None of it runs.
+    fn compile_state(source: &str) -> Result<ScriptState, String> {
         // One program, so the preamble's bindings are globals the script
         // reaches by name, with the script's own directive prologue in force.
         // Joined as text, the script's `"use strict"` came after the
@@ -862,8 +931,16 @@ impl ServerRuntime {
         // first line (ZIPP 0.0.29; they were the joined text's), under the
         // name `logic`, as in the browser and on the PHP host.
         let origin = ScriptOrigin { name: Some(LOGIC_SCRIPT_NAME.into()), ..ScriptOrigin::default() };
-        let mut state = compile_script_with_preamble_and_origin(PREAMBLE, source, &CompileOptions::default(), &origin)?;
+        compile_script_with_preamble_and_origin(PREAMBLE, source, &CompileOptions::default(), &origin)
+    }
 
+    /// Run a compiled script's top level, with the host's bridges, and return its symbol
+    /// table.
+    fn load_state(
+        state: &mut ScriptState,
+        bridges: &Rc<RefCell<BridgeSet>>,
+        guard: &CallGuard,
+    ) -> Result<HashMap<String, u32>, String> {
         // The bridges outlive any one VM, so the closure holds a handle rather
         // than the set itself. Nothing a bridge does re-enters the VM, so the
         // borrow cannot overlap with another.
@@ -877,9 +954,9 @@ impl ServerRuntime {
         // The caller owns the deadline. Arming here as well would hand the top
         // level a fresh 25s on top of the one covering the request, so a rebuild
         // could outlive the HTTP timeout the wall-time limit exists to stay under.
-        apply_script_limits(&mut state, guard.abort.clone());
+        apply_script_limits(state, guard.abort.clone());
         let init_result = state.run_init();
-        drain_output(&mut state);
+        drain_output(state);
         init_result?;
 
         let preamble = preamble_names();
@@ -890,7 +967,7 @@ impl ServerRuntime {
             }
             slots.insert(s.name, s.index);
         }
-        Ok((state, slots))
+        Ok(slots)
     }
 
     fn handle_request<F>(
@@ -1019,7 +1096,7 @@ impl ServerRuntime {
         apply_script_limits(&mut w.state, guard.abort.clone());
         // Anything the handler touches has to be assumed dirty from here, even
         // if it throws part-way through.
-        w.dirty = true;
+        w.stage = Stage::Used;
         let mut budget = HostValueBudget::new(131_072, 16 * 1024 * 1024);
         let call_result = w.state.call_slot_bounded(slot, &host_args, &mut budget);
         drain_output(&mut w.state);
@@ -1057,21 +1134,38 @@ impl ServerRuntime {
     /// run again, which is the only way to be sure the next request cannot
     /// see the previous one's data (see the note under `PREAMBLE`).
     /// It re-runs the script's top level, so that is run once for each
-    /// request, as on the PHP host.
+    /// request, as on the PHP host. Only the first request after the worker
+    /// started finds it run.
     fn isolate(w: &mut Worker, guard: &CallGuard) -> Result<(), String> {
-        // Nothing has run in this VM, so there is nothing to undo. This is
-        // what keeps a rebuild off the first request after init and off a
-        // worker that has been idle.
-        if !w.dirty {
+        if w.stage == Stage::Loaded {
             return Ok(());
         }
-        let source = Rc::clone(&w.source);
-        let bridges = Rc::clone(&w.bridges);
-        let (state, slots) = Self::build_state(&source, &bridges, guard)?;
-        w.state = state;
-        w.slots = slots;
-        w.dirty = false;
+        if w.stage == Stage::Used {
+            w.state = Self::compile_state(&w.source)?;
+        }
+        // Until it has loaded: a top level that fails part-way is not run twice in one VM.
+        w.stage = Stage::Used;
+        w.slots = Self::load_state(&mut w.state, &w.bridges, guard)?;
+        w.stage = Stage::Loaded;
         Ok(())
+    }
+
+    /// Put the next request's VM, compiled and not run, in the place of the one the last
+    /// request used, once that has its answer. Compiling is most of what a request waits for
+    /// (37 of 38 ms for 400 KB of logic), and a worker with nothing to do has the time. The
+    /// top level waits for its request: it may write a record or call a service, and that is
+    /// done once for each request and never for none.
+    fn compile_ahead(w: &mut Worker, guard: &CallGuard) {
+        if w.stage != Stage::Used || guard.abandoned.load(Ordering::Relaxed) {
+            return;
+        }
+        guard.arm();
+        // One that fails is compiled again for the next request, which is told why.
+        if let Ok(state) = Self::compile_state(&w.source) {
+            w.state = state;
+            w.stage = Stage::Compiled;
+        }
+        guard.disarm();
     }
 
     /// Initialize all workers with the same source code.
@@ -1275,6 +1369,18 @@ impl ServerRuntime {
             tracing::warn!(handler = name, "No worker took the call within {}s — every worker was busy", MAX_CALL_WAIT.as_secs());
             "Handler did not start — every worker was busy".to_string()
         }
+    }
+
+    /// How many workers the pool is to have.
+    pub fn worker_count(&self) -> usize {
+        self.worker_count
+    }
+
+    /// How many of them take calls: not one that lost its VM to a fault and has not loaded
+    /// the script again yet, nor one stuck in a call that ignored its limit.
+    pub fn live_workers(&self) -> usize {
+        let guards = self.guards.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        guards.iter().filter(|guard| guard.serves()).count()
     }
 
     /// Instant lock-free check using global names extracted during init.
@@ -1788,6 +1894,42 @@ mod isolation_tests {
         }
     }
 
+    /// The next request's VM is compiled when the last one has been answered, and not while
+    /// the next waits: a worker that had been idle compiled the script with the caller
+    /// waiting, which grew with the script (37 ms at 400 KB). The top level is still the
+    /// request's own, run once for each and never ahead of one.
+    #[test]
+    fn a_request_to_an_idle_worker_does_not_wait_for_the_scripts_compile() {
+        let service = recovery_tests::Service::default();
+        let for_workers = service.clone();
+        let runtime = ServerRuntime::new(move || BridgeSet {
+            db: None, http: Some(Box::new(for_workers.clone())), fs: None, env: None, sql: None, crypto: None,
+            allow_time: false, development: false, allow_photos: false, app_config: serde_json::Value::Null,
+        }, Some(1)).unwrap();
+        let mut source = String::from("var settings = http.get('https://example.com/settings.json');\nfunction ok() { return {status: 200, body: 'fine'}; }\n");
+        for i in 0..1500 {
+            source.push_str(&format!("function rule{i}(row, user) {{ if (!row || row.owner !== user.id) {{ return {{ status: 403, body: 'rule {i}' }}; }} return {{ status: 200, body: (row.items || []).map(item => item.price * item.count) }}; }}\n"));
+        }
+        let before = Instant::now();
+        runtime.init(source).unwrap();
+        let load = before.elapsed();
+        let asked = || service.asked.load(Ordering::SeqCst);
+        assert_eq!(asked(), 1);
+        let mut waits = Vec::new();
+        for request in 1..=4 {
+            let before = Instant::now();
+            assert_eq!(runtime.call("ok", vec![]).unwrap()["body"], "fine");
+            waits.push(before.elapsed());
+            // The first request has the VM the worker loaded with; each of the rest its own.
+            assert_eq!(asked(), request);
+            std::thread::sleep(load * 2);
+            assert_eq!(asked(), request, "the top level ran with no request to run it for");
+        }
+        // The quickest of those that had their VM made for them: a busy machine slows any one.
+        let wait = waits[1..].iter().min().unwrap();
+        assert!(*wait < load / 2, "loading the script takes {load:?}; calls waited {waits:?}");
+    }
+
     /// A handler that grows its heap without end is stopped at the VM's
     /// limit, and the worker serves the next request; it had no limit, so one
     /// tenant's handler could take the process every tenant runs in.
@@ -2107,6 +2249,122 @@ mod each_slice_tests {
         assert_eq!(stretch_end(taken, slice, Some(taken + Duration::from_secs(60))), taken + slice);
         // Past the deadline already: only the call that is always made.
         assert!(stretch_end(taken, slice, Some(taken - Duration::from_secs(1))) < taken);
+    }
+}
+
+/// Workers that lost their VM to a fault in the host.
+#[cfg(test)]
+pub(crate) mod recovery_tests {
+    use super::*;
+    use crate::bridges::{HttpBridge, HttpResponse};
+
+    /// A service the script's top level calls, and a host fault: `http.get('fault')` panics in
+    /// the bridge, and takes the service away as it does.
+    #[derive(Clone, Default)]
+    pub(crate) struct Service {
+        pub(crate) down: Arc<AtomicBool>,
+        pub(crate) asked: Arc<AtomicU64>,
+    }
+
+    impl HttpBridge for Service {
+        fn get(&self, url: &str) -> Result<HttpResponse, String> {
+            if url == "fault" {
+                self.down.store(true, Ordering::SeqCst);
+                panic!("a fault in the host");
+            }
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            if self.down.load(Ordering::SeqCst) {
+                return Err("HTTP GET error: timeout".into());
+            }
+            Ok(HttpResponse { status: 200, body: "{}".into(), ok: true })
+        }
+        fn post(&self, _: &str, _: &str, _: &str) -> Result<HttpResponse, String> { Err("no".into()) }
+        fn put(&self, _: &str, _: &str, _: &str) -> Result<HttpResponse, String> { Err("no".into()) }
+        fn delete(&self, _: &str) -> Result<HttpResponse, String> { Err("no".into()) }
+    }
+
+    fn bridges(service: &Service) -> BridgeSet {
+        BridgeSet {
+            db: None, http: Some(Box::new(service.clone())), fs: None, env: None, sql: None, crypto: None,
+            allow_time: false, development: false, allow_photos: false, app_config: serde_json::Value::Null,
+        }
+    }
+
+    const SCRIPT: &str = r#"
+        var settings = http.get('https://example.com/settings.json');
+        function ok() { return {status: 200, body: 'fine'}; }
+        function fault() { return http.get('fault'); }
+    "#;
+
+    /// A pool of `workers` whose script asks `service` for its settings as it loads.
+    pub(crate) fn pool(service: &Service, workers: usize) -> Arc<ServerRuntime> {
+        let for_workers = service.clone();
+        let runtime = ServerRuntime::new(move || bridges(&for_workers), Some(workers)).unwrap();
+        runtime.init(SCRIPT.into()).unwrap();
+        runtime
+    }
+
+    pub(crate) fn eventually(what: &str, mut is_so: impl FnMut() -> bool) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !is_so() {
+            assert!(Instant::now() < until, "not within ten seconds: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A worker whose script cannot load again after a fault, because a service it asks as it
+    /// loads is away, tries until it can. It left the pool for good, so faults enough emptied
+    /// it: every call then waited out its thirty seconds until the server was restarted.
+    #[test]
+    fn a_worker_that_cannot_start_again_tries_until_it_can() {
+        let service = Service::default();
+        let runtime = pool(&service, 2);
+        assert_eq!((runtime.live_workers(), runtime.worker_count()), (2, 2));
+        for left in [1, 0] {
+            assert!(runtime.call("fault", vec![]).is_err());
+            let asked = service.asked.load(Ordering::SeqCst);
+            eventually("it is out, and tried again and again", || {
+                runtime.live_workers() == left && service.asked.load(Ordering::SeqCst) >= asked + 3
+            });
+        }
+        service.down.store(false, Ordering::SeqCst);
+        eventually("both are back", || runtime.live_workers() == 2);
+        assert_eq!(runtime.call("ok", vec![]).unwrap()["body"], "fine");
+    }
+
+    /// One the watchdog starts for a wedged worker has nobody waiting on its start, and tries
+    /// in the same way.
+    #[test]
+    fn a_replacement_that_cannot_start_tries_until_it_can() {
+        let service = Service::default();
+        service.down.store(true, Ordering::SeqCst);
+        let (work_tx, work_rx) = crossbeam_channel::bounded(1);
+        let for_worker = service.clone();
+        let (init_tx, guard) = ServerRuntime::spawn_worker(
+            "softn-worker-r0".into(), Arc::new(move || bridges(&for_worker)), work_rx, Arc::new(Abandonment::default()), true,
+        ).unwrap();
+        init_tx.send(ScriptRequest::Init { source: SCRIPT.into(), reply: std::sync::mpsc::channel().0 }).unwrap();
+        eventually("it tried more than once", || service.asked.load(Ordering::SeqCst) >= 3);
+        service.down.store(false, Ordering::SeqCst);
+        let (reply, answer) = std::sync::mpsc::channel();
+        work_tx.send(ScriptRequest::Call {
+            name: "ok".into(), args: vec![], transaction: TransactionMode::None,
+            cancellation: Default::default(), started: Default::default(), reply,
+        }).unwrap();
+        assert_eq!(answer.recv_timeout(Duration::from_secs(10)).unwrap().unwrap()["body"], "fine");
+        drop(guard);
+    }
+
+    /// A worker still trying when its runtime is dropped ends, and with it the app's bridges.
+    #[test]
+    fn a_worker_still_trying_ends_with_its_runtime() {
+        let service = Service::default();
+        let runtime = pool(&service, 1);
+        assert!(runtime.call("fault", vec![]).is_err());
+        let asked = service.asked.load(Ordering::SeqCst);
+        eventually("it is trying", || service.asked.load(Ordering::SeqCst) > asked);
+        drop(runtime);
+        eventually("nothing holds the service", || Arc::strong_count(&service.down) == 1);
     }
 }
 
