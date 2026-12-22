@@ -28,7 +28,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_softnarchive_free: (a: number, b: number) => void;
-    readonly compileLegacyUiJson: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly compileLegacyUiJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly runtimeVersion: () => [number, number];
     readonly softnarchive_compileLegacyUiBundleJson: (a: number, b: number, c: number) => [number, number, number, number];
     readonly softnarchive_fromFilesJson: (a: number, b: number, c: number, d: number) => [number, number, number];

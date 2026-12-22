@@ -79,9 +79,9 @@ pub fn runtime_version() -> String {
 }
 
 #[wasm_bindgen(js_name = compileLegacyUiJson)]
-pub fn wasm_compile_legacy_ui_json(ui_source: &str, ui_path: &str) -> String {
-    let compiled = compile_legacy_ui(ui_source, ui_path, None);
-    serde_json::to_string(&compiled).unwrap_or_else(|_| "{}".into())
+pub fn wasm_compile_legacy_ui_json(ui_source: &str, ui_path: &str) -> Result<String, JsValue> {
+    let compiled = compile_legacy_ui(ui_source, ui_path, None).map_err(js_err)?;
+    Ok(serde_json::to_string(&compiled).unwrap_or_else(|_| "{}".into()))
 }
 
 #[cfg(feature = "full")]
@@ -444,7 +444,7 @@ impl SoftNArchive {
             .inner
             .read_text(&target)
             .ok_or_else(|| js_err(format!("Missing .ui entry: {target}")))?;
-        let compiled = compile_legacy_ui(ui_src, &target, Some(&self.inner));
+        let compiled = compile_legacy_ui(ui_src, &target, Some(&self.inner)).map_err(js_err)?;
         let html_path = "__legacy_ui_index.html".to_string();
         let entry_js_path = "__legacy_ui_entry.js".to_string();
         let xdb_files: Vec<String> = self
@@ -563,7 +563,7 @@ impl SoftNArchive {
                 .read_text(&target)
                 .ok_or_else(|| js_err(format!("Missing .ui entry: {target}")))?
                 .to_string();
-            let compiled = compile_legacy_ui(&ui_src, &target, Some(&self.inner));
+            let compiled = compile_legacy_ui(&ui_src, &target, Some(&self.inner)).map_err(js_err)?;
             let entry_js_path = "__legacy_ui_entry.js".to_string();
             let virtual_html_path = "__legacy_ui_index.html".to_string();
             self.inner.text_files.insert(entry_js_path, compiled.js);
@@ -827,7 +827,8 @@ mod tests {
             archive.read_text("ui/main.ui").unwrap(),
             "ui/main.ui",
             Some(&archive),
-        );
+        )
+        .unwrap();
         assert!(compiled.html.contains("<title>WasmTestApp</title>"));
         assert!(compiled.js.contains("let n = 1;"));
     }

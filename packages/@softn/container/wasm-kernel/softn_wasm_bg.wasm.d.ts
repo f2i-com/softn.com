@@ -2,7 +2,7 @@
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
 export const __wbg_softnarchive_free: (a: number, b: number) => void;
-export const compileLegacyUiJson: (a: number, b: number, c: number, d: number) => [number, number];
+export const compileLegacyUiJson: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const runtimeVersion: () => [number, number];
 export const softnarchive_compileLegacyUiBundleJson: (a: number, b: number, c: number) => [number, number, number, number];
 export const softnarchive_fromFilesJson: (a: number, b: number, c: number, d: number) => [number, number, number];

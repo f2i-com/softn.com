@@ -42,6 +42,14 @@ struct CollectionBinding {
     alias: String,
 }
 
+/// The most source an app's `.ui` and `.logic` files may hold together: the page that opens the app
+/// waits while they are compiled. The largest real app measured holds under 3 MB.
+const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
+
+/// The most mistakes listed for one app; they are all shown in one notice.
+const MAX_DIAGNOSTICS: usize = 20;
+
+#[derive(Default)]
 struct CompileCollector {
     logic_code: String,
     css: String,
@@ -54,7 +62,24 @@ struct CompileCollector {
     visited_ui_comp: BTreeMap<String, String>,
     visited_logic: BTreeSet<String>,
     python_files: Vec<String>,
+    seen_python: BTreeSet<String>,
     diagnostics: Vec<String>,
+    /// Bytes of `.ui` and `.logic` source read so far
+    source_bytes: usize,
+}
+
+impl CompileCollector {
+    /// Counts `bytes` more of source, and says whether the app is still within MAX_SOURCE_BYTES.
+    fn may_read(&mut self, bytes: usize) -> bool {
+        self.source_bytes = self.source_bytes.saturating_add(bytes);
+        self.source_bytes <= MAX_SOURCE_BYTES
+    }
+
+    fn add_python_file(&mut self, path: String) {
+        if self.seen_python.insert(path.clone()) {
+            self.python_files.push(path);
+        }
+    }
 }
 
 fn is_valid_js_ident(s: &str) -> bool {
@@ -138,6 +163,8 @@ fn looks_like_statements(code: &str) -> bool {
     let mut depth_p = 0i32;
     let mut depth_b = 0i32;
     let mut depth_k = 0i32;
+    let mut regex = RegexReader::default();
+    let mut prev: Option<usize> = None;
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'"' || b == b'\'' || b == b'`' {
@@ -153,7 +180,18 @@ fn looks_like_statements(code: &str) -> bool {
                     i += 1;
                 }
             }
+            prev = Some(i - 1);
             continue;
+        }
+        if b == b'/' && regex_may_start(bytes, prev) {
+            if let Some(end) = regex.end(bytes, i) {
+                prev = Some(end - 1);
+                i = end;
+                continue;
+            }
+        }
+        if !b.is_ascii_whitespace() {
+            prev = Some(i);
         }
         match b {
             b'(' => depth_p += 1,
@@ -172,22 +210,15 @@ fn looks_like_statements(code: &str) -> bool {
 
 /// Compile a SoftN v1 `.ui` file (and all imported `.ui` / `.logic` files in `archive`) into
 /// standard HTML + CSS + focus-preserving VDOM JS ready to run in the v2 sandboxed container!
+///
+/// Refuses an app with more than MAX_SOURCE_BYTES of source. Everything else compiles, whatever is
+/// written in it, and the mistakes found are in `diagnostics`. Each pass reads the source once.
 pub fn compile_legacy_ui(
     ui_source: &str,
     ui_path: &str,
     archive: Option<&ContainerArchive>,
-) -> CompiledLegacyUi {
-    let mut col = CompileCollector {
-        logic_code: String::new(),
-        css: String::new(),
-        collections: Vec::new(),
-        components: BTreeMap::new(),
-        visited_ui: BTreeSet::new(),
-        visited_ui_comp: BTreeMap::new(),
-        visited_logic: BTreeSet::new(),
-        python_files: Vec::new(),
-        diagnostics: Vec::new(),
-    };
+) -> Result<CompiledLegacyUi, String> {
+    let mut col = CompileCollector::default();
     col.visited_ui.insert(ui_path.to_string());
 
     // Pre-load manifest-ordered `.logic` modules (e.g., Outerstead `00-state.logic` .. `logic/main.logic`)
@@ -195,9 +226,7 @@ pub fn compile_legacy_ui(
         for lp in &arch.manifest.logic_files {
             if let Some(resolved) = arch.resolve_frontend_path(lp, "") {
                 if resolved.to_ascii_lowercase().ends_with(".py") {
-                    if !col.python_files.contains(&resolved) {
-                        col.python_files.push(resolved);
-                    }
+                    col.add_python_file(resolved);
                     continue;
                 }
                 if !arch.is_frontend_private_path(&resolved) {
@@ -208,6 +237,12 @@ pub fn compile_legacy_ui(
     }
 
     let root_nodes = process_ui_file(ui_source, ui_path, archive, &mut col);
+    if col.source_bytes > MAX_SOURCE_BYTES {
+        return Err(format!(
+            "This app's .ui and .logic files hold more than {} MB, the most that is compiled",
+            MAX_SOURCE_BYTES / (1024 * 1024)
+        ));
+    }
 
     let comp_names: BTreeSet<String> = col.components.keys().cloned().collect();
     let root_expr = emit_nodes_expr(&root_nodes, &comp_names);
@@ -227,11 +262,12 @@ pub fn compile_legacy_ui(
     let mut data_decls = String::new();
     let mut data_sync = String::new();
     let mut seen_aliases = BTreeSet::new();
+    let declared = extract_top_level_declared_vars(&col.logic_code, true);
     for cb in &col.collections {
         if !is_valid_js_ident(&cb.alias) || !seen_aliases.insert(cb.alias.clone()) {
             continue;
         }
-        if !logic_declares_var(&col.logic_code, &cb.alias) {
+        if !declared.contains(&cb.alias) {
             data_decls.push_str(&format!("let {} = [];\n", cb.alias));
         }
         data_sync.push_str(&format!(
@@ -248,7 +284,7 @@ pub fn compile_legacy_ui(
         ("audio", "globalThis.softn.audio"),
         ("files", "globalThis.softn.files"),
     ] {
-        if !logic_declares_var(&col.logic_code, ident) {
+        if !declared.contains(ident) {
             prelude_shims.push_str(&format!("const {ident} = {expr};\n"));
         }
     }
@@ -263,8 +299,11 @@ pub fn compile_legacy_ui(
     for cb in &col.collections {
         candidate_vars.insert(cb.alias.clone());
     }
+    let mut drawn_names = BTreeSet::new();
+    add_names(&root_expr, &mut drawn_names);
+    add_names(&comp_defs, &mut drawn_names);
     for var in candidate_vars {
-        if expr_references_ident(&root_expr, &var) || expr_references_ident(&comp_defs, &var) {
+        if drawn_names.contains(&var) {
             tracked_vars.push(var);
         }
     }
@@ -460,14 +499,14 @@ __renderUi();
     );
 
     let collection_names = col.collections.into_iter().map(|c| c.name).collect();
-    CompiledLegacyUi {
+    Ok(CompiledLegacyUi {
         html,
         js,
         css: col.css,
         collections: collection_names,
         python_files: col.python_files,
         diagnostics: col.diagnostics,
-    }
+    })
 }
 
 fn is_ident_start(b: u8) -> bool {
@@ -478,17 +517,13 @@ fn is_ident_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
 }
 
-fn expr_references_ident(haystack: &str, ident: &str) -> bool {
-    let bytes = haystack.as_bytes();
-    for (idx, _) in haystack.match_indices(ident) {
-        let before_ok = idx == 0 || !is_ident_char(bytes[idx - 1]);
-        let after = idx + ident.len();
-        let after_ok = after >= bytes.len() || !is_ident_char(bytes[after]);
-        if before_ok && after_ok {
-            return true;
+/// Adds every name written in `code` to `names`, in one reading.
+fn add_names(code: &str, names: &mut BTreeSet<String>) {
+    for name in code.split(|c: char| !(c.is_ascii() && is_ident_char(c as u8))) {
+        if !name.is_empty() && !names.contains(name) {
+            names.insert(name.to_string());
         }
     }
-    false
 }
 
 /// Extract top-level mutable variable names (`let` / `var` at brace depth 0) from `.logic` code.
@@ -506,6 +541,9 @@ fn extract_top_level_declared_vars(logic: &str, include_const_and_fn: bool) -> B
     let mut brace_depth = 0usize;
     let mut paren_depth = 0usize;
     let mut bracket_depth = 0usize;
+    let mut regex = RegexReader::default();
+    // The last byte read that is no space and in no comment.
+    let mut prev: Option<usize> = None;
 
     while i < len {
         let b = bytes[i];
@@ -525,51 +563,15 @@ fn extract_top_level_declared_vars(logic: &str, include_const_and_fn: bool) -> B
             i = (i + 2).min(len);
             continue;
         }
-        // Regex literal heuristic: `/` after operator/keyword/punctuation/newline (avoiding division after ident/number/`)`/`]`)
-        if b == b'/' {
-            let mut prev_pos = i;
-            let mut prev_non_ws: Option<u8> = None;
-            while prev_pos > 0 {
-                prev_pos -= 1;
-                let pb = bytes[prev_pos];
-                if !matches!(pb, b' ' | b'\t' | b'\r') {
-                    prev_non_ws = Some(pb);
-                    break;
-                }
+        if b == b'/' && regex_may_start(bytes, prev) {
+            if let Some(end) = regex.end(bytes, i) {
+                prev = Some(end - 1);
+                i = end;
+                continue;
             }
-            let can_start_regex = matches!(
-                prev_non_ws,
-                None | Some(b'(' | b'[' | b'{' | b',' | b';' | b':' | b'=' | b'!' | b'?' | b'&' | b'|' | b'^' | b'~' | b'+' | b'-' | b'*' | b'%' | b'<' | b'>' | b'\n')
-            );
-            if can_start_regex {
-                let mut j = i + 1;
-                let mut in_class = false;
-                let mut closed = false;
-                while j < len && bytes[j] != b'\n' {
-                    if bytes[j] == b'\\' {
-                        j = (j + 2).min(len);
-                    } else if bytes[j] == b'[' {
-                        in_class = true;
-                        j += 1;
-                    } else if bytes[j] == b']' && in_class {
-                        in_class = false;
-                        j += 1;
-                    } else if bytes[j] == b'/' && !in_class {
-                        j += 1;
-                        while j < len && bytes[j].is_ascii_alphabetic() {
-                            j += 1;
-                        }
-                        closed = true;
-                        break;
-                    } else {
-                        j += 1;
-                    }
-                }
-                if closed {
-                    i = j;
-                    continue;
-                }
-            }
+        }
+        if !b.is_ascii_whitespace() {
+            prev = Some(i);
         }
         // Strings & template literals (tracking `${ ... }` inside template strings!)
         if b == b'"' || b == b'\'' {
@@ -652,6 +654,7 @@ fn extract_top_level_declared_vars(logic: &str, include_const_and_fn: bool) -> B
                 i += 1;
             }
             let word = &logic[start..i];
+            prev = Some(i - 1);
             if include_const_and_fn && matches!(word, "function" | "class") {
                 while i < len && matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n' | b'*') {
                     i += 1;
@@ -693,6 +696,16 @@ fn extract_top_level_declared_vars(logic: &str, include_const_and_fn: bool) -> B
                         i = (i + 2).min(len);
                         continue;
                     }
+                    if c == b'/' && regex_may_start(bytes, prev) {
+                        if let Some(end) = regex.end(bytes, i) {
+                            prev = Some(end - 1);
+                            i = end;
+                            continue;
+                        }
+                    }
+                    if c != b'\n' {
+                        prev = Some(i);
+                    }
                     if c == b'"' || c == b'\'' || c == b'`' {
                         let q = c;
                         i += 1;
@@ -724,12 +737,13 @@ fn extract_top_level_declared_vars(logic: &str, include_const_and_fn: bool) -> B
                                     i += 1;
                                 }
                                 vars.insert(logic[ns..i].to_string());
+                                prev = Some(i - 1);
                                 expect_ident = false;
                                 continue;
                             } else if c == b'{' || c == b'[' {
                                 // Collect top-level (and nested) destructured binding identifiers
                                 // (`const { audio, a: { b = "x,y" } } = ...`, `let [x, [y]] = ...`)
-                                i = collect_destructured_bindings(logic, i, &mut vars, 0);
+                                i = collect_destructured_bindings(logic, i, &mut vars, &mut regex, 0);
                                 expect_ident = false;
                                 continue;
                             } else {
@@ -805,6 +819,7 @@ fn collect_destructured_bindings(
     logic: &str,
     start: usize,
     vars: &mut BTreeSet<String>,
+    regex: &mut RegexReader,
     depth: usize,
 ) -> usize {
     let bytes = logic.as_bytes();
@@ -871,7 +886,7 @@ fn collect_destructured_bindings(
                 continue;
             }
             last_ident = None;
-            i = collect_destructured_bindings(logic, i, vars, depth + 1);
+            i = collect_destructured_bindings(logic, i, vars, regex, depth + 1);
             continue;
         }
         if dc == b':' && open == b'{' && in_key {
@@ -887,12 +902,26 @@ fn collect_destructured_bindings(
             // Skip default initializer while honoring strings, comments, and balanced brackets.
             i += 1;
             let mut p = 0usize;
+            let mut prev = Some(i - 1);
             while i < len {
                 if let Some(next) = skip_js_string_or_comment(bytes, i) {
+                    if bytes[i] != b'/' {
+                        prev = Some(i);
+                    }
                     i = next;
                     continue;
                 }
                 let ic = bytes[i];
+                if ic == b'/' && regex_may_start(bytes, prev) {
+                    if let Some(end) = regex.end(bytes, i) {
+                        prev = Some(end - 1);
+                        i = end;
+                        continue;
+                    }
+                }
+                if !ic.is_ascii_whitespace() {
+                    prev = Some(i);
+                }
                 if ic == b'(' || ic == b'[' || ic == b'{' {
                     p += 1;
                 } else if ic == b')' || ic == b']' || ic == b'}' {
@@ -931,11 +960,17 @@ fn collect_destructured_bindings(
     len
 }
 
-fn logic_declares_var(logic: &str, name: &str) -> bool {
-    extract_top_level_declared_vars(logic, true).contains(name)
+/// What opens at a `<` that may begin a `<logic>` or a `<style>`.
+enum RawBlockOpen {
+    /// The block's tag, and where its content begins.
+    Block(&'static str, usize),
+    /// `<logic src="..." />`, which has no content, and where it ends.
+    SelfClosing(usize),
+    /// The opening tag has no `>` before the end of the file.
+    Unfinished,
 }
 
-fn match_raw_block_open(src: &str, pos: usize) -> Option<(&'static str, usize)> {
+fn match_raw_block_open(src: &str, pos: usize) -> Option<RawBlockOpen> {
     let bytes = &src.as_bytes()[pos..];
     for tag in ["logic", "style"] {
         let tlen = tag.len();
@@ -959,18 +994,18 @@ fn match_raw_block_open(src: &str, pos: usize) -> Option<(&'static str, usize)> 
                 } else if b == b'"' || b == b'\'' {
                     quote = Some(b);
                 } else if b == b'>' {
-                    // Self-closing `<logic src="..." />` has no raw body.
                     let mut back = i;
                     while back > 1 + tlen && bytes[back - 1].is_ascii_whitespace() {
                         back -= 1;
                     }
                     if back > 1 + tlen && bytes[back - 1] == b'/' {
-                        return None;
+                        return Some(RawBlockOpen::SelfClosing(pos + i + 1));
                     }
-                    return Some((tag, pos + i + 1));
+                    return Some(RawBlockOpen::Block(tag, pos + i + 1));
                 }
                 i += 1;
             }
+            return Some(RawBlockOpen::Unfinished);
         }
     }
     None
@@ -979,13 +1014,18 @@ fn match_raw_block_open(src: &str, pos: usize) -> Option<(&'static str, usize)> 
 /// Finds `(close_tag_start, close_tag_end)` for a raw `<logic>` / `<style>` block
 /// while skipping single/double/template strings, JS regex literals, and `//` / `/* ... */`
 /// comments so literals containing `"</logic>"`, `"</style>"`, or quotes never mis-parse the block.
-fn find_raw_block_close_span(src: &str, start: usize, tag: &str) -> Option<(usize, usize)> {
+fn find_raw_block_close_span(
+    src: &str,
+    start: usize,
+    tag: &str,
+    regex: &mut RegexReader,
+) -> Option<(usize, usize)> {
     let bytes = src.as_bytes();
     let len = bytes.len();
     let tlen = tag.len();
     let is_logic = tag.eq_ignore_ascii_case("logic");
     let mut i = start;
-    let mut prev_sig: Option<u8> = None;
+    let mut prev: Option<usize> = None;
     while i + 2 + tlen < len {
         let b = bytes[i];
         if b == b'/' && i + 1 < len {
@@ -1004,10 +1044,10 @@ fn find_raw_block_close_span(src: &str, start: usize, tag: &str) -> Option<(usiz
                 }
                 continue;
             }
-            if is_logic && can_precede_regex(prev_sig) {
-                if let Some(after_re) = try_skip_regex_literal(bytes, i) {
+            if is_logic && regex_may_start(bytes, prev) {
+                if let Some(after_re) = regex.end(bytes, i) {
                     i = after_re;
-                    prev_sig = Some(b'/');
+                    prev = Some(after_re - 1);
                     continue;
                 }
             }
@@ -1026,7 +1066,7 @@ fn find_raw_block_close_span(src: &str, start: usize, tag: &str) -> Option<(usiz
                 }
                 i += 1;
             }
-            prev_sig = Some(quote);
+            prev = Some(i - 1);
             continue;
         }
         if b == b'<'
@@ -1042,15 +1082,11 @@ fn find_raw_block_close_span(src: &str, start: usize, tag: &str) -> Option<(usiz
             }
         }
         if !b.is_ascii_whitespace() {
-            prev_sig = Some(b);
+            prev = Some(i);
         }
         i += 1;
     }
     None
-}
-
-fn find_raw_block_close(src: &str, start: usize, tag: &str) -> Option<usize> {
-    find_raw_block_close_span(src, start, tag).map(|(_, end)| end)
 }
 
 fn strip_html_comments_preserving_lines(src: &str) -> String {
@@ -1059,14 +1095,25 @@ fn strip_html_comments_preserving_lines(src: &str) -> String {
     let len = bytes.len();
     let mut i = 0usize;
     let mut seg_start = 0usize;
+    let mut regex = RegexReader::default();
+    let mut raw_blocks = true;
     while i < len {
         if bytes[i] == b'<' {
             // Preserve live `<logic>...</logic>` and `<style>...</style>` blocks verbatim so
             // strings like `"<!--"` inside JS or CSS never trigger HTML comment stripping.
-            if let Some((tag, body_start)) = match_raw_block_open(src, i) {
-                let end = find_raw_block_close(src, body_start, tag).unwrap_or(len);
-                i = end;
-                continue;
+            let open = if raw_blocks { match_raw_block_open(src, i) } else { None };
+            match open {
+                Some(RawBlockOpen::Block(tag, body_start)) => {
+                    i = find_raw_block_close_span(src, body_start, tag, &mut regex).map_or(len, |(_, end)| end);
+                    continue;
+                }
+                Some(RawBlockOpen::SelfClosing(end)) => {
+                    i = end;
+                    continue;
+                }
+                // No block is taken out of the page after a tag that never ends (see next_tag_block).
+                Some(RawBlockOpen::Unfinished) => raw_blocks = false,
+                None => {}
             }
             if src[i..].starts_with("<!--") {
                 out.push_str(&src[seg_start..i]);
@@ -1095,14 +1142,35 @@ fn strip_html_comments_preserving_lines(src: &str) -> String {
     out
 }
 
-fn splice_preserving_lines(before: &str, removed_len_newlines: usize, after: &str) -> String {
-    let mut out = String::with_capacity(before.len() + removed_len_newlines + after.len());
-    out.push_str(before);
-    for _ in 0..removed_len_newlines {
-        out.push('\n');
+/// Takes every part of `src` that `next` finds, from the place it is given on, and hands each to
+/// `take`. The line breaks in a part stay in its place, so a line number in what is left is still the
+/// file's.
+fn take_parts<'a, T>(
+    src: &'a str,
+    mut next: impl FnMut(&'a str, usize) -> Option<(usize, usize, T)>,
+    mut take: impl FnMut(T),
+) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut kept = 0usize;
+    while let Some((start, end, part)) = next(src, kept) {
+        out.push_str(&src[kept..start]);
+        out.extend(src[start..end].chars().filter(|&c| c == '\n'));
+        take(part);
+        kept = end;
     }
-    out.push_str(after);
+    out.push_str(&src[kept..]);
     out
+}
+
+/// Takes every `<tag …>…</tag>` and `<tag … />` out of `src`, handing its attributes and content to `take`.
+fn take_tag_blocks(src: &str, tag: &str, mut take: impl FnMut(&str, &str)) -> String {
+    let lower = src.to_ascii_lowercase();
+    let mut regex = RegexReader::default();
+    take_parts(
+        src,
+        |src, from| next_tag_block(src, &lower, tag, from, &mut regex),
+        |(attrs, body)| take(attrs, body),
+    )
 }
 
 fn process_ui_file(
@@ -1111,61 +1179,45 @@ fn process_ui_file(
     archive: Option<&ContainerArchive>,
     col: &mut CompileCollector,
 ) -> Vec<UiNode> {
+    if !col.may_read(ui_source.len()) {
+        return Vec::new();
+    }
     // Strip HTML comments FIRST (preserving newlines) so commented-out <logic>/<data>/<style>/<import>
     // blocks are never compiled or executed and diagnostic line numbers stay exact.
     let mut rest = strip_html_comments_preserving_lines(ui_source);
 
     // 1. Extract `<logic src="..." />` and inline `<logic>...</logic>`
-    while let Some((before, (attrs, body), after)) = extract_tag_block(&rest, "logic") {
-        let removed_nl = rest.len()
-            .saturating_sub(before.len() + after.len());
-        let nl_count = rest.as_bytes()[before.len()..before.len() + removed_nl]
-            .iter()
-            .filter(|&&b| b == b'\n')
-            .count();
-        let lang_is_python = extract_attr(&attrs, "lang")
-            .or_else(|| extract_attr(&attrs, "type"))
+    rest = take_tag_blocks(&rest, "logic", |attrs, body| {
+        let lang_is_python = extract_attr(attrs, "lang")
+            .or_else(|| extract_attr(attrs, "type"))
             .is_some_and(|l| l.eq_ignore_ascii_case("python") || l.eq_ignore_ascii_case("py") || l.eq_ignore_ascii_case("text/python"));
-        if let Some(src_attr) = extract_attr(&attrs, "src") {
+        if let Some(src_attr) = extract_attr(attrs, "src") {
             if let Some(arch) = archive {
                 if let Some(resolved) = arch.resolve_frontend_path(&src_attr, ui_path) {
                     if lang_is_python || resolved.to_ascii_lowercase().ends_with(".py") {
-                        if !col.python_files.contains(&resolved) {
-                            col.python_files.push(resolved);
-                        }
+                        col.add_python_file(resolved);
                     } else if !arch.is_frontend_private_path(&resolved) {
                         load_logic_recursive(&resolved, arch, col, 0);
                     }
                 }
-            } else if (lang_is_python || src_attr.to_ascii_lowercase().ends_with(".py"))
-                && !col.python_files.contains(&src_attr)
-            {
-                col.python_files.push(src_attr);
+            } else if lang_is_python || src_attr.to_ascii_lowercase().ends_with(".py") {
+                col.add_python_file(src_attr);
             }
         }
         if !body.trim().is_empty() {
             if lang_is_python {
-                let inline_id = format!("{ui_path}#inline-python");
-                if !col.python_files.contains(&inline_id) {
-                    col.python_files.push(inline_id);
-                }
+                col.add_python_file(format!("{ui_path}#inline-python"));
             } else {
-                let inlined = inline_logic_imports(&body, ui_path, archive, col, 0);
+                let inlined = inline_logic_imports(body, ui_path, archive, col, 0);
                 col.logic_code.push_str(&inlined);
                 col.logic_code.push('\n');
             }
         }
-        rest = splice_preserving_lines(&before, nl_count, &after);
-    }
+    });
 
     // 2. Extract `<data>...</data>` collection declarations
-    while let Some((before, (_attrs, body), after)) = extract_tag_block(&rest, "data") {
-        let removed_nl = rest.len().saturating_sub(before.len() + after.len());
-        let nl_count = rest.as_bytes()[before.len()..before.len() + removed_nl]
-            .iter()
-            .filter(|&&b| b == b'\n')
-            .count();
-        let mut scan = body.as_str();
+    rest = take_tag_blocks(&rest, "data", |_attrs, body| {
+        let mut scan = body;
         while let Some(pos) = scan.find("<collection") {
             let tail = &scan[pos..];
             let end = tail.find('>').unwrap_or(tail.len());
@@ -1178,39 +1230,31 @@ fn process_ui_file(
             }
             scan = &tail[end.min(tail.len())..];
         }
-        rest = splice_preserving_lines(&before, nl_count, &after);
-    }
+    });
 
     // 3. Extract `<style>...</style>`
-    while let Some((before, (_attrs, body), after)) = extract_tag_block(&rest, "style") {
-        let removed_nl = rest.len().saturating_sub(before.len() + after.len());
-        let nl_count = rest.as_bytes()[before.len()..before.len() + removed_nl]
-            .iter()
-            .filter(|&&b| b == b'\n')
-            .count();
-        col.css.push_str(&body);
+    rest = take_tag_blocks(&rest, "style", |_attrs, body| {
+        col.css.push_str(body);
         col.css.push('\n');
-        rest = splice_preserving_lines(&before, nl_count, &after);
-    }
+    });
 
     // 4. Strip `//` single-line comments from template markup (preserving URLs like `https://` & quoted strings)
     rest = strip_ui_line_comments(&rest);
 
     // 5. Extract `<import Name from="./path.ui" />` directives recursively!
     let mut local_imports: Vec<(String, String)> = Vec::new();
-    while let Some((before, attrs, after)) = extract_import_tag(&rest) {
-        let removed_nl = rest.len().saturating_sub(before.len() + after.len());
-        let nl_count = rest.as_bytes()[before.len()..before.len() + removed_nl]
-            .iter()
-            .filter(|&&b| b == b'\n')
-            .count();
-        if let Some((comp_name, from_path)) = parse_import_attrs(&attrs) {
-            if is_valid_js_ident(&comp_name) {
-                local_imports.push((comp_name, from_path));
+    let lower = rest.to_ascii_lowercase();
+    rest = take_parts(
+        &rest,
+        |src, from| next_import_tag(src, &lower, from),
+        |attrs| {
+            if let Some((comp_name, from_path)) = parse_import_attrs(attrs) {
+                if is_valid_js_ident(&comp_name) {
+                    local_imports.push((comp_name, from_path));
+                }
             }
-        }
-        rest = splice_preserving_lines(&before, nl_count, &after);
-    }
+        },
+    );
 
     let mut deferred_components: Vec<(String, Vec<UiNode>)> = Vec::new();
     for (comp_name, from_path) in local_imports {
@@ -1269,8 +1313,11 @@ fn load_logic_recursive(
     if depth >= 64 || archive.is_frontend_private_path(logic_path) || !col.visited_logic.insert(logic_path.to_string()) {
         return;
     }
-    if let Some(code) = archive.read_text(logic_path).map(str::to_string) {
-        let processed = inline_logic_imports(&code, logic_path, Some(archive), col, depth + 1);
+    if let Some(code) = archive.read_text(logic_path) {
+        if !col.may_read(code.len()) {
+            return;
+        }
+        let processed = inline_logic_imports(code, logic_path, Some(archive), col, depth + 1);
         col.logic_code.push_str(&processed);
         col.logic_code.push('\n');
     }
@@ -1342,6 +1389,9 @@ fn strip_ui_line_comments(src: &str) -> String {
     let mut in_quote: Option<u8> = None;
     let mut in_tag = false;
     let mut expr_depth = 0usize;
+    let mut regex = RegexReader::default();
+    // The last byte of an expression that is no space.
+    let mut prev: Option<usize> = None;
 
     while i < len {
         let b = bytes[i];
@@ -1355,6 +1405,7 @@ fn strip_ui_line_comments(src: &str) -> String {
             }
             if b == q || b == b'\n' {
                 in_quote = None;
+                prev = Some(i);
             }
             let ch = src[i..].chars().next().unwrap();
             out.push(ch);
@@ -1368,10 +1419,22 @@ fn strip_ui_line_comments(src: &str) -> String {
             continue;
         }
         if expr_depth == 0 {
-            if b == b'<' && bytes.get(i + 1).is_some_and(|n| n.is_ascii_alphabetic() || *n == b'/' || *n == b'!') {
+            if !in_tag && is_escaped_in_text(bytes, i) {
+                out.push_str(&src[i..i + 2]);
+                i += 2;
+                continue;
+            }
+            if b == b'<' && lt_opens_markup(bytes, i) {
                 in_tag = true;
             } else if b == b'>' && in_tag {
                 in_tag = false;
+            }
+        } else if b == b'/' && regex_may_start(bytes, prev) {
+            if let Some(end) = regex.end(bytes, i) {
+                out.push_str(&src[i..end]);
+                prev = Some(end - 1);
+                i = end;
+                continue;
             }
         }
         if b == b'{' {
@@ -1388,6 +1451,9 @@ fn strip_ui_line_comments(src: &str) -> String {
                 continue;
             }
         }
+        if !b.is_ascii_whitespace() {
+            prev = Some(i);
+        }
         let ch = src[i..].chars().next().unwrap();
         out.push(ch);
         i += ch.len_utf8();
@@ -1395,9 +1461,10 @@ fn strip_ui_line_comments(src: &str) -> String {
     out
 }
 
-fn extract_import_tag(src: &str) -> Option<(String, String, String)> {
-    let lower = src.to_ascii_lowercase();
-    let mut search_from = 0usize;
+/// The next `<import …>` from `from` on: where it begins and ends, and what is written in it.
+/// `lower` is `src` in lower case.
+fn next_import_tag<'a>(src: &'a str, lower: &str, from: usize) -> Option<(usize, usize, &'a str)> {
+    let mut search_from = from;
     while let Some(rel) = lower[search_from..].find("<import") {
         let start = search_from + rel;
         let after = start + 7;
@@ -1410,12 +1477,7 @@ fn extract_import_tag(src: &str) -> Option<(String, String, String)> {
             continue;
         }
         let gt = src[after..].find('>')? + after;
-        let raw_attrs = src[after..gt].trim().trim_end_matches('/').trim().to_string();
-        return Some((
-            src[..start].to_string(),
-            raw_attrs,
-            src[gt + 1..].to_string(),
-        ));
+        return Some((start, gt + 1, src[after..gt].trim().trim_end_matches('/').trim()));
     }
     None
 }
@@ -1433,10 +1495,18 @@ fn parse_import_attrs(attrs: &str) -> Option<(String, String)> {
     Some((name, from))
 }
 
-fn extract_tag_block(src: &str, tag: &str) -> Option<(String, (String, String), String)> {
-    let lower = src.to_ascii_lowercase();
+/// The next `<tag …>…</tag>` or `<tag … />` from `from` on: where it begins and ends, its attributes and
+/// its content. None once there is no other, or one is not finished. `lower` is `src` in lower case.
+#[allow(clippy::type_complexity)]
+fn next_tag_block<'a>(
+    src: &'a str,
+    lower: &str,
+    tag: &str,
+    from: usize,
+    regex: &mut RegexReader,
+) -> Option<(usize, usize, (&'a str, &'a str))> {
     let needle = format!("<{tag}");
-    let mut search_from = 0;
+    let mut search_from = from;
     while let Some(rel) = lower[search_from..].find(&needle) {
         let start = search_from + rel;
         let after_name = start + needle.len();
@@ -1471,17 +1541,12 @@ fn extract_tag_block(src: &str, tag: &str) -> Option<(String, (String, String), 
             }
             found_gt?
         };
-        let attrs = src[after_name..gt].trim().to_string();
+        let attrs = src[after_name..gt].trim();
         if attrs.ends_with('/') {
-            let clean_attrs = attrs.trim_end_matches('/').trim().to_string();
-            return Some((
-                src[..start].to_string(),
-                (clean_attrs, String::new()),
-                src[gt + 1..].to_string(),
-            ));
+            return Some((start, gt + 1, (attrs.trim_end_matches('/').trim(), "")));
         }
         let (close_pos, close_end) = if tag == "logic" || tag == "style" {
-            find_raw_block_close_span(src, gt + 1, tag)?
+            find_raw_block_close_span(src, gt + 1, tag, regex)?
         } else {
             let close_pat = format!("</{tag}");
             let mut scan = gt + 1;
@@ -1501,12 +1566,7 @@ fn extract_tag_block(src: &str, tag: &str) -> Option<(String, (String, String), 
             }
             found?
         };
-        let body = src[gt + 1..close_pos].to_string();
-        return Some((
-            src[..start].to_string(),
-            (attrs, body),
-            src[close_end..].to_string(),
-        ));
+        return Some((start, close_end, (attrs, &src[gt + 1..close_pos])));
     }
     None
 }
@@ -1624,46 +1684,72 @@ fn decode_ui_entities(s: &str) -> String {
     out
 }
 
-fn can_precede_regex(prev_sig: Option<u8>) -> bool {
-    matches!(
-        prev_sig,
-        None | Some(b'(' | b'[' | b'{' | b',' | b';' | b':' | b'?' | b'=' | b'!' | b'&' | b'|' | b'^' | b'~' | b'+' | b'-' | b'*' | b'%' | b'<' | b'>')
-    )
+/// Whether a `/` begins a regex literal, not a division: at the start of the code, and after an operator,
+/// an opening bracket, the `}` of a block or a word that a value follows (`return /'/`). `prev` is where
+/// the last byte before it is, white space and comments aside.
+fn regex_may_start(bytes: &[u8], prev: Option<usize>) -> bool {
+    let Some(at) = prev else { return true };
+    if !is_ident_char(bytes[at]) {
+        return matches!(
+            bytes[at],
+            b'(' | b'[' | b'{' | b'}' | b',' | b';' | b':' | b'?' | b'=' | b'!' | b'&' | b'|' | b'^' | b'~' | b'+' | b'-' | b'*' | b'%' | b'<' | b'>'
+        );
+    }
+    const WORDS: [&str; 13] = [
+        "return", "typeof", "case", "do", "else", "in", "instanceof", "new", "void", "delete", "throw", "yield", "await",
+    ];
+    // One byte more than the longest of them is read, so a longer name is none of them.
+    let mut start = at;
+    while start > 0 && at - start < 10 && is_ident_char(bytes[start - 1]) {
+        start -= 1;
+    }
+    let is_member = start > 0 && bytes[start - 1] == b'.';
+    !is_member && WORDS.iter().any(|word| word.as_bytes() == &bytes[start..=at])
 }
 
-fn try_skip_regex_literal(bytes: &[u8], start: usize) -> Option<usize> {
-    if bytes.get(start) != Some(&b'/') {
-        return None;
-    }
-    let next = *bytes.get(start + 1)?;
-    if next == b'/' || next == b'*' || next == b'\n' || next == b'\r' {
-        return None;
-    }
-    let mut i = start + 1;
-    let mut in_class = false;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'\n' || b == b'\r' {
+/// Finds where regex literals end, reading no byte more than twice however many slashes there are.
+///
+/// A `/` with no end on its line begins no regex, and finding that out takes reading the rest of the
+/// line. Read again for every `/` in it, a line of `x=/[ x=/[ ` took seconds. So each byte read is marked,
+/// once for outside a `[…]` class and once for inside. Code is read forwards only, and past each literal
+/// found, so a mark that is met again was left by a `/` that found no end from there.
+#[derive(Default)]
+struct RegexReader {
+    read: Vec<u8>,
+}
+
+impl RegexReader {
+    /// Where the literal whose `/` is at `start` ends, its flags included.
+    fn end(&mut self, bytes: &[u8], start: usize) -> Option<usize> {
+        if matches!(bytes.get(start + 1), None | Some(b'/' | b'*')) {
             return None;
         }
-        if b == b'\\' {
-            i = (i + 2).min(bytes.len());
-            continue;
-        }
-        if b == b'[' {
-            in_class = true;
-        } else if b == b']' {
-            in_class = false;
-        } else if b == b'/' && !in_class {
-            i += 1;
-            while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
-                i += 1;
+        self.read.resize(bytes.len(), 0);
+        let mut i = start + 1;
+        let mut in_class = false;
+        while i < bytes.len() {
+            let mark = if in_class { 2 } else { 1 };
+            if matches!(bytes[i], b'\n' | b'\r') || self.read[i] & mark != 0 {
+                return None;
             }
-            return Some(i);
+            self.read[i] |= mark;
+            match bytes[i] {
+                b'\\' if !matches!(bytes.get(i + 1), Some(b'\n' | b'\r')) => i += 1,
+                b'[' => in_class = true,
+                b']' => in_class = false,
+                b'/' if !in_class => {
+                    i += 1;
+                    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                        i += 1;
+                    }
+                    return Some(i);
+                }
+                _ => {}
+            }
+            i += 1;
         }
-        i += 1;
+        None
     }
-    None
 }
 
 fn is_likely_invalid_js_expr(expr: &str) -> bool {
@@ -1676,7 +1762,8 @@ fn is_likely_invalid_js_expr(expr: &str) -> bool {
     let mut depth_p = 0i32;
     let mut depth_k = 0i32;
     let mut depth_b = 0i32;
-    let mut prev_sig: Option<u8> = None;
+    let mut regex = RegexReader::default();
+    let mut prev: Option<usize> = None;
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'"' || b == b'\'' || b == b'`' {
@@ -1697,7 +1784,7 @@ fn is_likely_invalid_js_expr(expr: &str) -> bool {
             if !closed {
                 return true;
             }
-            prev_sig = Some(q);
+            prev = Some(i - 1);
             continue;
         }
         if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
@@ -1714,10 +1801,10 @@ fn is_likely_invalid_js_expr(expr: &str) -> bool {
             i = (i + 2).min(bytes.len());
             continue;
         }
-        if b == b'/' && can_precede_regex(prev_sig) {
-            if let Some(after_re) = try_skip_regex_literal(bytes, i) {
+        if b == b'/' && regex_may_start(bytes, prev) {
+            if let Some(after_re) = regex.end(bytes, i) {
                 i = after_re;
-                prev_sig = Some(b'/');
+                prev = Some(after_re - 1);
                 continue;
             }
         }
@@ -1746,7 +1833,7 @@ fn is_likely_invalid_js_expr(expr: &str) -> bool {
             _ => {}
         }
         if !b.is_ascii_whitespace() {
-            prev_sig = Some(b);
+            prev = Some(i);
         }
         i += 1;
     }
@@ -1777,11 +1864,86 @@ fn parse_ui_template_with_diagnostics(
         open_tags: Vec::new(),
         ui_path,
         diagnostics,
+        regex: RegexReader::default(),
     };
-    p.parse_nodes(None, None)
+    p.parse_nodes(None, None, &[])
 }
 
 const MAX_UI_DEPTH: usize = 128;
+
+/// A `#` and the word after it that opens, divides or ends a block.
+#[derive(Clone, Copy, PartialEq)]
+enum Directive {
+    If,
+    Each,
+    ElseIf,
+    /// `#elif`, which only this compiler reads, and only where an `#elseif` may stand.
+    ElIf,
+    Else,
+    Empty,
+    End,
+}
+
+/// What ends each branch of a block. Any other directive in it, and each of these in an element, belongs
+/// to no block (see `parse_nodes`).
+const IF_BRANCH_ENDS: &[Directive] = &[Directive::ElseIf, Directive::ElIf, Directive::Else, Directive::End];
+const EACH_BODY_ENDS: &[Directive] = &[Directive::Empty, Directive::End];
+const LAST_BRANCH_ENDS: &[Directive] = &[Directive::End];
+
+/// The directive at `at`, and where it ends. Its word is read in any case and to the end of the name, as
+/// the classic parser reads it: `#End` is one, `#endpoint`, `#end_x` and `#endé` are words of the page.
+/// `#else if (` is an `#elseif` up to its `(`; before anything else, `if` is a word of the `#else`.
+fn directive_at(src: &str, at: usize) -> Option<(Directive, usize)> {
+    let word = src.get(at..)?.strip_prefix('#')?;
+    let len = word
+        .char_indices()
+        .take(7)
+        .find(|(_, c)| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '\u{200c}' | '\u{200d}')))
+        .map_or(word.len(), |(i, _)| i);
+    let end = at + 1 + len;
+    let directive = match word.get(..len.min(7))?.to_ascii_lowercase().as_str() {
+        "if" => Directive::If,
+        "each" => Directive::Each,
+        "elseif" => Directive::ElseIf,
+        "elif" => Directive::ElIf,
+        "empty" => Directive::Empty,
+        "end" => Directive::End,
+        "else" => {
+            let rest = &src[end..];
+            let spaced = rest.trim_start_matches([' ', '\t']);
+            let is_if = spaced.len() < rest.len()
+                && spaced.get(..2).is_some_and(|w| w.eq_ignore_ascii_case("if"))
+                && spaced[2..].trim_start_matches([' ', '\t']).starts_with('(');
+            if is_if {
+                return Some((Directive::ElseIf, src.len() - spaced.len() + 2));
+            }
+            Directive::Else
+        }
+        _ => return None,
+    };
+    Some((directive, end))
+}
+
+/// Whether the `<` at `at` can begin a tag, a closing tag or a comment. Before anything else it is words,
+/// as HTML and the classic parser read it: `1 < 2`, `I <3 it`, `a <= b`.
+fn lt_opens_markup(bytes: &[u8], at: usize) -> bool {
+    bytes
+        .get(at + 1)
+        .is_some_and(|b| b.is_ascii_alphabetic() || matches!(b, b'_' | b'$' | b'/' | b'!'))
+}
+
+/// Whether the byte at `at` is a backslash that makes the one after it a character of the page's words.
+fn is_escaped_in_text(bytes: &[u8], at: usize) -> bool {
+    bytes[at] == b'\\' && matches!(bytes.get(at + 1), Some(b'#' | b'{' | b'<' | b'\\'))
+}
+
+/// The first 80 characters of something quoted in a diagnostic.
+fn shortened(text: &str) -> String {
+    match text.char_indices().nth(80) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
+}
 
 struct UiParser<'a, 'd> {
     src: &'a str,
@@ -1791,9 +1953,21 @@ struct UiParser<'a, 'd> {
     open_tags: Vec<String>,
     ui_path: &'a str,
     diagnostics: &'d mut Vec<String>,
+    regex: RegexReader,
 }
 
 impl<'a, 'd> UiParser<'a, 'd> {
+    /// Notes a mistake at `offset`, up to MAX_DIAGNOSTICS of them for the app.
+    fn report(&mut self, offset: usize, message: &str) {
+        if self.diagnostics.len() < MAX_DIAGNOSTICS {
+            let (line, col) = self.line_col(offset);
+            self.diagnostics
+                .push(format!("{}, line {line}, column {col}: {message}", self.ui_path));
+        } else if self.diagnostics.len() == MAX_DIAGNOSTICS {
+            self.diagnostics.push("there are more mistakes than are listed here".to_string());
+        }
+    }
+
     fn line_col(&self, offset: usize) -> (usize, usize) {
         let clamped = offset.min(self.bytes.len());
         let mut line = 1usize;
@@ -1821,7 +1995,7 @@ impl<'a, 'd> UiParser<'a, 'd> {
         self.pos += 1;
         let start = self.pos;
         let mut depth = 1usize;
-        let mut prev_sig: Option<u8> = None;
+        let mut prev: Option<usize> = None;
         let mut tpl_brace_depths: Vec<usize> = Vec::new();
         while self.pos < self.bytes.len() && depth > 0 {
             let b = self.bytes[self.pos];
@@ -1838,7 +2012,7 @@ impl<'a, 'd> UiParser<'a, 'd> {
                         self.pos += 1;
                     }
                 }
-                prev_sig = Some(q);
+                prev = Some(self.pos - 1);
                 continue;
             }
             if b == b'`' {
@@ -1853,11 +2027,11 @@ impl<'a, 'd> UiParser<'a, 'd> {
                         self.pos += 2;
                         tpl_brace_depths.push(depth);
                         depth += 1;
-                        prev_sig = Some(b'{');
+                        prev = Some(self.pos - 1);
                         break;
                     } else if self.bytes[self.pos] == b'`' {
                         self.pos += 1;
-                        prev_sig = Some(b'`');
+                        prev = Some(self.pos - 1);
                         break;
                     } else {
                         self.pos += 1;
@@ -1882,10 +2056,10 @@ impl<'a, 'd> UiParser<'a, 'd> {
                 self.pos = (self.pos + 2).min(self.bytes.len());
                 continue;
             }
-            if b == b'/' && can_precede_regex(prev_sig) {
-                if let Some(after_re) = try_skip_regex_literal(self.bytes, self.pos) {
+            if b == b'/' && regex_may_start(self.bytes, prev) {
+                if let Some(after_re) = self.regex.end(self.bytes, self.pos) {
                     self.pos = after_re;
-                    prev_sig = Some(b'/');
+                    prev = Some(after_re - 1);
                     continue;
                 }
             }
@@ -1912,11 +2086,11 @@ impl<'a, 'd> UiParser<'a, 'd> {
                             self.pos += 2;
                             tpl_brace_depths.push(depth);
                             depth += 1;
-                            prev_sig = Some(b'{');
+                            prev = Some(self.pos - 1);
                             break;
                         } else if self.bytes[self.pos] == b'`' {
                             self.pos += 1;
-                            prev_sig = Some(b'`');
+                            prev = Some(self.pos - 1);
                             break;
                         } else {
                             self.pos += 1;
@@ -1926,7 +2100,7 @@ impl<'a, 'd> UiParser<'a, 'd> {
                 }
             }
             if !b.is_ascii_whitespace() {
-                prev_sig = Some(b);
+                prev = Some(self.pos);
             }
             self.pos += 1;
         }
@@ -1945,7 +2119,7 @@ impl<'a, 'd> UiParser<'a, 'd> {
         self.pos += 1;
         let start = self.pos;
         let mut depth = 1usize;
-        let mut prev_sig: Option<u8> = Some(b'(');
+        let mut prev = Some(start - 1);
         while self.pos < self.bytes.len() && depth > 0 {
             let b = self.bytes[self.pos];
             if b == b'"' || b == b'\'' || b == b'`' {
@@ -1961,18 +2135,18 @@ impl<'a, 'd> UiParser<'a, 'd> {
                         self.pos += 1;
                     }
                 }
-                prev_sig = Some(q);
+                prev = Some(self.pos - 1);
                 continue;
             }
-            if b == b'/' && can_precede_regex(prev_sig) {
-                if let Some(after_re) = try_skip_regex_literal(self.bytes, self.pos) {
+            if b == b'/' && regex_may_start(self.bytes, prev) {
+                if let Some(after_re) = self.regex.end(self.bytes, self.pos) {
                     self.pos = after_re;
-                    prev_sig = Some(b'/');
+                    prev = Some(after_re - 1);
                     continue;
                 }
             }
             if !b.is_ascii_whitespace() {
-                prev_sig = Some(b);
+                prev = Some(self.pos);
             }
             match b {
                 b'(' => depth += 1,
@@ -1991,60 +2165,53 @@ impl<'a, 'd> UiParser<'a, 'd> {
         self.src[start..self.pos].to_string()
     }
 
-    fn starts_directive(s: &str, name: &str) -> bool {
-        s.starts_with(name)
-            && s[name.len()..]
-                .chars()
-                .next()
-                .map(|c| !c.is_ascii_alphanumeric() && c != '_')
-                .unwrap_or(true)
+    /// The directive at `at`, where `ends` end what is being read: `#elif` is one nowhere else.
+    fn directive_at(&self, at: usize, ends: &[Directive]) -> Option<(Directive, usize)> {
+        directive_at(self.src, at).filter(|(d, _)| *d != Directive::ElIf || ends.contains(d))
     }
 
-    fn parse_nodes(&mut self, stop_tag: Option<&str>, stop_tag_offset: Option<usize>) -> Vec<UiNode> {
+    /// Reads the page up to one of `ends`, the end tag of an element that is open or the end of the page.
+    fn parse_nodes(
+        &mut self,
+        stop_tag: Option<&str>,
+        stop_tag_offset: Option<usize>,
+        ends: &[Directive],
+    ) -> Vec<UiNode> {
         let mut out = Vec::new();
         while self.pos < self.bytes.len() {
             let tail = &self.src[self.pos..];
-            if Self::starts_directive(tail, "#end")
-                || Self::starts_directive(tail, "#elseif")
-                || Self::starts_directive(tail, "#elif")
-                || Self::starts_directive(tail, "#else")
-                || Self::starts_directive(tail, "#empty")
-            {
+            let directive = self.directive_at(self.pos, ends);
+            if directive.is_some_and(|(d, _)| ends.contains(&d)) {
                 break;
             }
 
             // `#if (cond) ... [#elseif (cond) ...] [#else ...] #end`
-            if Self::starts_directive(tail, "#if") {
-                self.pos += 3;
+            if let Some((Directive::If, end)) = directive {
+                self.pos = end;
                 let cond = self.read_balanced_parens();
                 if self.depth >= MAX_UI_DEPTH {
                     continue;
                 }
                 self.depth += 1;
-                let mut branches = vec![(cond, self.parse_nodes(None, None))];
+                let mut branches = vec![(cond, self.parse_nodes(None, None, IF_BRANCH_ENDS))];
                 let mut else_branch = Vec::new();
                 loop {
-                    let rem = &self.src[self.pos..];
-                    if Self::starts_directive(rem, "#elseif") {
-                        self.pos += 7;
-                        let c2 = self.read_balanced_parens();
-                        branches.push((c2, self.parse_nodes(None, None)));
-                    } else if Self::starts_directive(rem, "#elif") {
-                        self.pos += 5;
-                        let c2 = self.read_balanced_parens();
-                        branches.push((c2, self.parse_nodes(None, None)));
-                    } else if Self::starts_directive(rem, "#else") {
-                        self.pos += 5;
-                        else_branch = self.parse_nodes(None, None);
-                        break;
-                    } else {
-                        break;
+                    match directive_at(self.src, self.pos) {
+                        Some((Directive::ElseIf | Directive::ElIf, end)) => {
+                            self.pos = end;
+                            let c2 = self.read_balanced_parens();
+                            branches.push((c2, self.parse_nodes(None, None, IF_BRANCH_ENDS)));
+                        }
+                        Some((Directive::Else, end)) => {
+                            self.pos = end;
+                            else_branch = self.parse_nodes(None, None, LAST_BRANCH_ENDS);
+                            break;
+                        }
+                        _ => break,
                     }
                 }
                 self.depth -= 1;
-                if Self::starts_directive(&self.src[self.pos..], "#end") {
-                    self.pos += 4;
-                }
+                self.take_block_end();
                 out.push(UiNode::If {
                     branches,
                     else_branch,
@@ -2053,8 +2220,8 @@ impl<'a, 'd> UiParser<'a, 'd> {
             }
 
             // `#each (item[, idx] in list) [key={...}] ... [#empty ...] #end`
-            if Self::starts_directive(tail, "#each") {
-                self.pos += 5;
+            if let Some((Directive::Each, end)) = directive {
+                self.pos = end;
                 let spec = self.read_balanced_parens();
                 let saved = self.pos;
                 self.skip_ws();
@@ -2089,16 +2256,14 @@ impl<'a, 'd> UiParser<'a, 'd> {
                     continue;
                 }
                 self.depth += 1;
-                let body = self.parse_nodes(None, None);
+                let body = self.parse_nodes(None, None, EACH_BODY_ENDS);
                 let mut empty = Vec::new();
-                if Self::starts_directive(&self.src[self.pos..], "#empty") {
-                    self.pos += 6;
-                    empty = self.parse_nodes(None, None);
+                if let Some((Directive::Empty, end)) = directive_at(self.src, self.pos) {
+                    self.pos = end;
+                    empty = self.parse_nodes(None, None, LAST_BRANCH_ENDS);
                 }
                 self.depth -= 1;
-                if Self::starts_directive(&self.src[self.pos..], "#end") {
-                    self.pos += 4;
-                }
+                self.take_block_end();
                 out.push(UiNode::Each {
                     item,
                     index,
@@ -2107,6 +2272,22 @@ impl<'a, 'd> UiParser<'a, 'd> {
                     body,
                     empty,
                 });
+                continue;
+            }
+
+            // An `#end`, `#else`, `#elseif` or `#empty` that belongs to no block here. It is passed over
+            // and said, as the classic parser does; read as an end, it cut off the rest of the page.
+            if let Some((d, end)) = directive {
+                let at = self.pos;
+                let word = self.src[at + 1..end].split([' ', '\t']).next().unwrap_or("");
+                self.report(at, &format!(
+                    "\"#{word}\" belongs to no #if or #each open here, so it was passed over and is not drawn. To show the words, write \\#{word}"
+                ));
+                self.pos = end;
+                if d == Directive::ElseIf {
+                    self.read_balanced_parens();
+                }
+                self.skip_ws();
                 continue;
             }
 
@@ -2126,11 +2307,7 @@ impl<'a, 'd> UiParser<'a, 'd> {
                     break;
                 }
                 // Stray/unmatched closing tag: record diagnostic and skip instead of truncating the document.
-                let (line, col) = self.line_col(self.pos);
-                self.diagnostics.push(format!(
-                    "{}, line {}, column {}: Unexpected closing tag: </{}>",
-                    self.ui_path, line, col, name
-                ));
+                self.report(self.pos, &format!("Unexpected closing tag: </{}>", shortened(name)));
                 self.pos = end_gt;
                 continue;
             }
@@ -2145,12 +2322,17 @@ impl<'a, 'd> UiParser<'a, 'd> {
                 continue;
             }
 
+            // `<!DOCTYPE html>` and the like say what the page is, and are not drawn.
+            if tail.starts_with("<!") {
+                self.pos = tail.find('>').map_or(self.bytes.len(), |o| self.pos + o + 1);
+                continue;
+            }
+
             // Start tag
-            if self.bytes[self.pos] == b'<' {
-                if let Some(el) = self.parse_element() {
-                    out.push(el);
-                    continue;
-                }
+            if self.bytes[self.pos] == b'<' && lt_opens_markup(self.bytes, self.pos) {
+                let element = self.parse_element();
+                out.push(element);
+                continue;
             }
 
             // `{expr}` interpolation
@@ -2160,27 +2342,16 @@ impl<'a, 'd> UiParser<'a, 'd> {
                 let trimmed = expr.trim();
                 if !closed {
                     if let Some(tag) = stop_tag {
-                        let (line, col) = self.line_col(stop_tag_offset.unwrap_or(expr_offset));
-                        self.diagnostics.push(format!(
-                            "{}, line {}, column {}: Unclosed tag: <{}>",
-                            self.ui_path, line, col, tag
-                        ));
+                        let offset = stop_tag_offset.unwrap_or(expr_offset);
+                        self.report(offset, &format!("Unclosed tag: <{}>", shortened(tag)));
                     } else {
-                        let (line, col) = self.line_col(expr_offset);
-                        self.diagnostics.push(format!(
-                            "{}, line {}, column {}: Unclosed expression",
-                            self.ui_path, line, col
-                        ));
+                        self.report(expr_offset, "Unclosed expression");
                     }
                     break;
                 }
                 if !trimmed.is_empty() && !trimmed.starts_with("/*") {
                     if is_likely_invalid_js_expr(trimmed) {
-                        let (line, col) = self.line_col(expr_offset);
-                        self.diagnostics.push(format!(
-                            "{}, line {}, column {}: Invalid expression: {}",
-                            self.ui_path, line, col, trimmed
-                        ));
+                        self.report(expr_offset, &format!("Invalid expression: {}", shortened(trimmed)));
                     } else {
                         out.push(UiNode::Expr(expr));
                     }
@@ -2188,49 +2359,53 @@ impl<'a, 'd> UiParser<'a, 'd> {
                 continue;
             }
 
-            // Plain text up to `<`, `{`, or `#if`/`#each`/`#else`/`#elseif`/`#empty`/`#end`
-            let start = self.pos;
+            // Words, up to a tag, a `{` or a directive, with the backslash of `\#`, `\{`, `\<` and `\\` left out
+            let mut text = String::new();
+            let mut start = self.pos;
             while self.pos < self.bytes.len() {
-                let b = self.bytes[self.pos];
-                if b == b'<' || b == b'{' {
-                    break;
+                if is_escaped_in_text(self.bytes, self.pos) {
+                    text.push_str(&self.src[start..self.pos]);
+                    start = self.pos + 1;
+                    self.pos += 2;
+                    continue;
                 }
-                if b == b'#' {
-                    let t = &self.src[self.pos..];
-                    if Self::starts_directive(t, "#if")
-                        || Self::starts_directive(t, "#each")
-                        || Self::starts_directive(t, "#elseif")
-                        || Self::starts_directive(t, "#elif")
-                        || Self::starts_directive(t, "#else")
-                        || Self::starts_directive(t, "#empty")
-                        || Self::starts_directive(t, "#end")
-                    {
-                        break;
-                    }
+                let ends_here = match self.bytes[self.pos] {
+                    b'{' => true,
+                    b'<' => lt_opens_markup(self.bytes, self.pos),
+                    b'#' => self.directive_at(self.pos, ends).is_some(),
+                    _ => false,
+                };
+                if ends_here {
+                    break;
                 }
                 self.pos += 1;
             }
-            let text = &self.src[start..self.pos];
+            text.push_str(&self.src[start..self.pos]);
             if !text.trim().is_empty() || (!text.contains('\n') && !text.is_empty()) {
-                out.push(UiNode::Text(decode_ui_entities(text)));
+                out.push(UiNode::Text(decode_ui_entities(&text)));
             }
         }
         out
     }
 
-    fn parse_element(&mut self) -> Option<UiNode> {
+    /// Passes over the `#end` of the block that has just been read, if it has one.
+    fn take_block_end(&mut self) {
+        if let Some((Directive::End, end)) = directive_at(self.src, self.pos) {
+            self.pos = end;
+        }
+    }
+
+    /// Reads the element whose `<` and name are here (see `lt_opens_markup`).
+    fn parse_element(&mut self) -> UiNode {
         self.pos += 1; // '<'
         let nstart = self.pos;
         while self.pos < self.bytes.len()
             && !self.bytes[self.pos].is_ascii_whitespace()
-            && !matches!(self.bytes[self.pos], b'>' | b'/')
+            && !matches!(self.bytes[self.pos], b'>' | b'/' | b'<')
         {
             self.pos += 1;
         }
         let raw_tag = self.src[nstart..self.pos].to_string();
-        if raw_tag.is_empty() {
-            return None;
-        }
         let mut cond = None;
         let mut each_list = None;
         let mut each_as: Option<AttrVal> = None;
@@ -2257,7 +2432,7 @@ impl<'a, 'd> UiParser<'a, 'd> {
             let astart = self.pos;
             while self.pos < self.bytes.len()
                 && !self.bytes[self.pos].is_ascii_whitespace()
-                && !matches!(self.bytes[self.pos], b'=' | b'>' | b'/')
+                && !matches!(self.bytes[self.pos], b'=' | b'>' | b'/' | b'<')
             {
                 self.pos += 1;
             }
@@ -2349,7 +2524,7 @@ impl<'a, 'd> UiParser<'a, 'd> {
         } else {
             self.depth += 1;
             self.open_tags.push(raw_tag.clone());
-            let ch = self.parse_nodes(Some(&raw_tag), Some(nstart));
+            let ch = self.parse_nodes(Some(&raw_tag), Some(nstart), &[]);
             self.open_tags.pop();
             self.depth -= 1;
             ch
@@ -2391,16 +2566,16 @@ impl<'a, 'd> UiParser<'a, 'd> {
                 .or(item_from_in)
                 .unwrap_or_else(|| "item".to_string());
             let index = clean_ident(each_index);
-            return Some(UiNode::Each {
+            return UiNode::Each {
                 item,
                 index,
                 list,
                 key_expr: None,
                 body: vec![elem],
                 empty: Vec::new(),
-            });
+            };
         }
-        Some(elem)
+        elem
     }
 }
 
@@ -2419,34 +2594,49 @@ fn is_react_event_prop(k: &str) -> bool {
 }
 
 fn emit_nodes_expr(nodes: &[UiNode], components: &BTreeSet<String>) -> String {
-    if nodes.is_empty() {
-        return "null".to_string();
-    }
-    let parts: Vec<String> = nodes
-        .iter()
-        .map(|n| emit_node_expr(n, components))
-        .collect();
-    if parts.len() == 1 {
-        parts.into_iter().next().unwrap()
-    } else {
-        format!("[{}]", parts.join(", "))
+    let mut out = String::new();
+    write_nodes_expr(nodes, components, &mut out);
+    out
+}
+
+/// Writes the expression that draws `nodes` at the end of `out`, each part once: handed up as a string,
+/// what is inside a hundred elements was copied a hundred times.
+fn write_nodes_expr(nodes: &[UiNode], components: &BTreeSet<String>, out: &mut String) {
+    match nodes {
+        [] => out.push_str("null"),
+        [node] => write_node_expr(node, components, out),
+        _ => {
+            out.push('[');
+            write_node_list(nodes, components, out);
+            out.push(']');
+        }
     }
 }
 
-fn emit_node_expr(node: &UiNode, components: &BTreeSet<String>) -> String {
+fn write_node_list(nodes: &[UiNode], components: &BTreeSet<String>, out: &mut String) {
+    for (i, node) in nodes.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        write_node_expr(node, components, out);
+    }
+}
+
+fn write_node_expr(node: &UiNode, components: &BTreeSet<String>, out: &mut String) {
     match node {
-        UiNode::Text(t) => serde_json::to_string(t).unwrap(),
-        UiNode::Expr(e) => format!("({e})"),
+        UiNode::Text(t) => out.push_str(&serde_json::to_string(t).unwrap()),
+        UiNode::Expr(e) => out.push_str(&format!("({e})")),
         UiNode::If {
             branches,
             else_branch,
         } => {
-            let mut expr = emit_nodes_expr(else_branch, components);
-            for (cond, body) in branches.iter().rev() {
-                let then_js = emit_nodes_expr(body, components);
-                expr = format!("(({cond}) ? ({then_js}) : ({expr}))");
+            for (cond, body) in branches {
+                out.push_str(&format!("(({cond}) ? ("));
+                write_nodes_expr(body, components, out);
+                out.push_str(") : (");
             }
-            expr
+            write_nodes_expr(else_branch, components, out);
+            out.push_str(&"))".repeat(branches.len()));
         }
         UiNode::Each {
             item,
@@ -2457,18 +2647,17 @@ fn emit_node_expr(node: &UiNode, components: &BTreeSet<String>) -> String {
             empty,
         } => {
             let idx_param = index.as_deref().unwrap_or("__idx");
-            let body_js = emit_nodes_expr(body, components);
-            let empty_js = emit_nodes_expr(empty, components);
-            let item_wrapped = if let Some(ke) = key_expr {
-                format!(
-                    "__h(globalThis.__softnFragment, {{ key: ({ke}) }}, {body_js})"
-                )
-            } else {
-                body_js
-            };
-            format!(
-                "((function(){{ const __l = ({list}) || []; if (__l.length === 0) return {empty_js}; return __l.map(function({item}, {idx_param}) {{ return {item_wrapped}; }}); }})())"
-            )
+            out.push_str(&format!("((function(){{ const __l = ({list}) || []; if (__l.length === 0) return "));
+            write_nodes_expr(empty, components, out);
+            out.push_str(&format!("; return __l.map(function({item}, {idx_param}) {{ return "));
+            if let Some(ke) = key_expr {
+                out.push_str(&format!("__h(globalThis.__softnFragment, {{ key: ({ke}) }}, "));
+            }
+            write_nodes_expr(body, components, out);
+            if key_expr.is_some() {
+                out.push(')');
+            }
+            out.push_str("; }); })())");
         }
         UiNode::Element {
             tag,
@@ -2479,14 +2668,12 @@ fn emit_node_expr(node: &UiNode, components: &BTreeSet<String>) -> String {
             children,
         } => {
             if tag == "slot" {
-                let fallback = if children.is_empty() {
-                    "null".to_string()
-                } else {
-                    emit_nodes_expr(children, components)
-                };
-                return format!(
-                    "(typeof __props !== 'undefined' && __props && __props.children != null && (!Array.isArray(__props.children) || __props.children.length > 0) ? __props.children : {fallback})"
+                out.push_str(
+                    "(typeof __props !== 'undefined' && __props && __props.children != null && (!Array.isArray(__props.children) || __props.children.length > 0) ? __props.children : ",
                 );
+                write_nodes_expr(children, components, out);
+                out.push(')');
+                return;
             }
             let tag_js = if components.contains(tag) {
                 format!("__ui_comp_{tag}")
@@ -2615,20 +2802,17 @@ fn emit_node_expr(node: &UiNode, components: &BTreeSet<String>) -> String {
                 format!("{{{}}}", prop_parts.join(", "))
             };
 
-            let el_expr = if children.is_empty() {
-                format!("__h({tag_js}, {props_js})")
-            } else {
-                let kids: Vec<String> = children
-                    .iter()
-                    .map(|c| emit_node_expr(c, components))
-                    .collect();
-                format!("__h({tag_js}, {props_js}, {})", kids.join(", "))
-            };
-
             if let Some(c) = cond {
-                format!("(({c}) ? ({el_expr}) : null)")
-            } else {
-                el_expr
+                out.push_str(&format!("(({c}) ? ("));
+            }
+            out.push_str(&format!("__h({tag_js}, {props_js}"));
+            if !children.is_empty() {
+                out.push_str(", ");
+                write_node_list(children, components, out);
+            }
+            out.push(')');
+            if cond.is_some() {
+                out.push_str(") : null)");
             }
         }
     }
@@ -2638,6 +2822,10 @@ fn emit_node_expr(node: &UiNode, components: &BTreeSet<String>) -> String {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    fn compile(ui_source: &str, ui_path: &str, archive: Option<&ContainerArchive>) -> CompiledLegacyUi {
+        compile_legacy_ui(ui_source, ui_path, archive).unwrap()
+    }
 
     #[test]
     fn compiles_fieldnotes_v1_ui_without_react() {
@@ -2659,7 +2847,7 @@ mod tests {
             <Button variant=primary @click=inc>Add</Button>
           </div>
         </App>"#;
-        let compiled = compile_legacy_ui(ui, "ui/main.ui", None);
+        let compiled = compile(ui, "ui/main.ui", None);
         assert_eq!(compiled.collections, vec!["tasks"]);
         assert!(compiled.css.contains(".box { padding: 12px; }"));
         assert!(compiled.js.contains("function inc()"));
@@ -2705,7 +2893,7 @@ mod tests {
                 .to_vec(),
         );
         let archive = ContainerArchive::from_raw_entries("test".into(), files, 500).unwrap();
-        let compiled = compile_legacy_ui(
+        let compiled = compile(
             archive.read_text("ui/main.ui").unwrap(),
             "ui/main.ui",
             Some(&archive),
@@ -2725,7 +2913,7 @@ mod tests {
         <div class="map">
           <div class="line" each={segs} as="segment" index="idx" style={segment.style}>{idx}:{segment.id}</div>
         </div>"#;
-        let compiled = compile_legacy_ui(ui, "ui/test.ui", None);
+        let compiled = compile(ui, "ui/test.ui", None);
         assert!(compiled.js.contains(".map(function(segment, idx)"));
         assert!(compiled.js.contains("segment.style"));
         assert!(!compiled.js.contains("\"each\""));
@@ -2764,7 +2952,7 @@ mod tests {
                 .to_vec(),
         );
         let archive = ContainerArchive::from_raw_entries("test".into(), files, 500).unwrap();
-        let compiled = compile_legacy_ui(
+        let compiled = compile(
             archive.read_text("ui/main.ui").unwrap(),
             "ui/main.ui",
             Some(&archive),
@@ -2810,7 +2998,7 @@ mod tests {
                 .to_vec(),
         );
         let archive = ContainerArchive::from_raw_entries("edge".into(), files, 500).unwrap();
-        let compiled = compile_legacy_ui(
+        let compiled = compile(
             archive.read_text("ui/main.ui").unwrap(),
             "ui/main.ui",
             Some(&archive),
@@ -2833,7 +3021,7 @@ mod tests {
 
     #[test]
     fn reports_parse_diagnostics_with_line_and_column_and_preserves_partial_render() {
-        let unclosed = compile_legacy_ui("<App><Text>{a</Text></App>", "ui/main.ui", None);
+        let unclosed = compile("<App><Text>{a</Text></App>", "ui/main.ui", None);
         assert!(
             unclosed
                 .diagnostics
@@ -2843,7 +3031,7 @@ mod tests {
             unclosed.diagnostics
         );
 
-        let partial = compile_legacy_ui(
+        let partial = compile(
             "<App>\n  <Text>Still drawn</Text>\n  <Text>{1 +}</Text>\n</App>",
             "ui/main.ui",
             None,
@@ -2878,7 +3066,7 @@ let pattern = "a}b";
   <Text>{/a\}b/.test(pattern) ? "ok" : "no"}</Text>
   <button @click={async () => { pattern = "done"; }}>Run</button>
 </App>"#;
-        let compiled = compile_legacy_ui(src, "ui/main.ui", None);
+        let compiled = compile(src, "ui/main.ui", None);
         assert!(
             compiled.diagnostics.is_empty(),
             "unexpected diagnostics: {:?}",
@@ -2906,7 +3094,7 @@ let {
 <App>
   <Text>{marker}</Text>
 </App>"#;
-        let compiled = compile_legacy_ui(src, "ui/main.ui", None);
+        let compiled = compile(src, "ui/main.ui", None);
         assert!(
             compiled.diagnostics.is_empty(),
             "unexpected diagnostics: {:?}",
@@ -2930,7 +3118,7 @@ let label = "ready";
   <p><a href="https://example.com">FormLogic</a> · <a href="https://softn.com">SoftN</a> — ⚡</p>
   <Text>{label}</Text>
 </App>"#;
-        let compiled = compile_legacy_ui(src, "ui/title.ui", None);
+        let compiled = compile(src, "ui/title.ui", None);
         assert!(
             compiled.diagnostics.is_empty(),
             "unexpected diagnostics: {:?}",
@@ -2940,7 +3128,7 @@ let label = "ready";
         assert!(compiled.js.contains("·"));
 
         // Stray closing tag records a diagnostic instead of truncating the rest of the template.
-        let stray = compile_legacy_ui("<App><p>Before</p></stray><p>After</p></App>", "ui/stray.ui", None);
+        let stray = compile("<App><p>Before</p></stray><p>After</p></App>", "ui/stray.ui", None);
         assert!(
             stray.diagnostics.iter().any(|d| d.contains("Unexpected closing tag: </stray>")),
             "expected unexpected closing tag diagnostic, got: {:?}",
@@ -2957,7 +3145,210 @@ let label = "ready";
         let src = format!(
             "<logic>\nlet {open}x{close} = [];\nlet ok = 1;\n</logic>\n<App><Text>{{ok}}</Text></App>"
         );
-        let compiled = compile_legacy_ui(&src, "ui/deep.ui", None);
+        let compiled = compile(&src, "ui/deep.ui", None);
         assert!(compiled.js.contains("let ok = 1;"));
+    }
+
+    /// What a page shows, in the terms of tests/ui-text-cases.json.
+    fn drawn(nodes: &[UiNode]) -> String {
+        nodes
+            .iter()
+            .map(|node| match node {
+                UiNode::Text(text) => text.clone(),
+                UiNode::Expr(code) => if code == "n" { "N".into() } else { format!("{{{code}}}") },
+                UiNode::Element { tag, children, .. } => format!(" {tag}({}) ", drawn(children)),
+                UiNode::If { branches, else_branch } => branches
+                    .iter()
+                    .find(|(cond, _)| cond == "yes")
+                    .map_or_else(|| drawn(else_branch), |(_, body)| drawn(body)),
+                UiNode::Each { list, body, empty, .. } => {
+                    if list == "two" { drawn(body).repeat(2) } else { drawn(empty) }
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn reads_a_pages_words_as_the_classic_parser_does() {
+        let shared: serde_json::Value = serde_json::from_str(include_str!("../tests/ui-text-cases.json")).unwrap();
+        let cases = shared["cases"].as_array().unwrap();
+        assert!(cases.len() > 30);
+        let mut wrong = Vec::new();
+        for case in cases {
+            let source = case["source"].as_str().unwrap();
+            let mut col = CompileCollector::default();
+            let nodes = process_ui_file(source, "ui/main.ui", None, &mut col);
+            let mut draws = drawn(&nodes).split_whitespace().collect::<Vec<_>>().join(" ");
+            for paren in ["(", ")"] {
+                draws = draws.split(paren).map(str::trim).collect::<Vec<_>>().join(paren);
+            }
+            let expected: Vec<String> = case["passedOver"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|entry| {
+                    let (at, word) = entry.as_str().unwrap().split_once(' ').unwrap();
+                    let (line, column) = at.split_once(':').unwrap();
+                    format!("ui/main.ui, line {line}, column {column}: \"{word}\" belongs to no #if or #each open here, so it was passed over and is not drawn. To show the words, write \\{word}")
+                })
+                .collect();
+            if draws != case["draws"].as_str().unwrap() || col.diagnostics != expected {
+                wrong.push(format!("{}: draws {draws:?}, says {:?}", case["what"], col.diagnostics));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_regex_literal_hides_no_declaration_after_it() {
+        for regex in [
+            "/'/g", "/[{]/", "/\"/", "/[/'\"]/", "/`/", "/\\/'/", "/[(]/ig.source", "[/'/, /{/]", "x ? /'/ : /\"/",
+            "typeof /'/", "{ a: /'/ }", "(s) => { return /'/.test(s) }", "f(a / 2, /'/)",
+        ] {
+            for source in [
+                format!("let first = {regex};\nlet notes = [];"),
+                format!("let first = {regex}, notes = [];"),
+                format!("const first = {regex}\nvar notes"),
+                format!("function f(s) {{ return {regex} }}\nlet notes = 1"),
+                format!("let {{ first = {regex}, notes }} = {{}};"),
+            ] {
+                let declared = extract_top_level_declared_vars(&source, true);
+                assert!(declared.contains("notes"), "{source}: {declared:?}");
+            }
+        }
+        // A division is still a division, whatever word comes before it.
+        for source in [
+            "let a = b / 2, c = 'x / y', notes",
+            "let half = total\n  / 2; // it's half\nlet notes",
+            "let a = item.return / 2, c = 'it / s'; let notes",
+            "let a = (b) / 2 / '/'.length; let notes",
+        ] {
+            assert!(extract_top_level_declared_vars(source, true).contains("notes"), "{source}");
+        }
+        let compiled = compile(
+            "<logic>\nfunction bare(s) { return /'/.test(s) }\nlet quotes = /'/g; let notes = [];\n</logic>\n<data><collection name=\"notes\" as=\"notes\" /></data>\n<App>{notes.length}</App>",
+            "ui/main.ui",
+            None,
+        );
+        assert_eq!(compiled.js.matches("let notes = [];").count(), 1);
+        assert!(compiled.js.contains("__uiPrev[0] !== notes"));
+    }
+
+    #[test]
+    fn a_regex_literal_in_a_page_is_kept_whole() {
+        let compiled = compile(
+            "<App>\n<Text>{url.replace(/^https?:\\/\\//, '')}</Text>\n<Text>{s.split(/'/).length} // it's one\n</Text>\n<Button @click={go(s.split(/'/)); stop()}>Go</Button>\n</App>",
+            "ui/main.ui",
+            None,
+        );
+        assert!(compiled.diagnostics.is_empty(), "{:?}", compiled.diagnostics);
+        assert!(compiled.js.contains("(url.replace(/^https?:\\/\\//, ''))"), "{}", compiled.js);
+        assert!(!compiled.js.contains("it's one"));
+        assert!(compiled.js.contains("try { go(s.split(/'/)); stop() } catch"));
+    }
+
+    #[test]
+    fn a_source_built_to_be_slow_compiles_as_fast_as_any_other() {
+        let many = |count: usize, part: &dyn Fn(usize) -> String| (0..count).map(part).collect::<String>();
+        let pages = [
+            ("collections", format!(
+                "<data>{}</data><logic>{}</logic><App/>",
+                many(4000, &|i| format!("<collection name=\"c{i}\" as=\"c{i}\" />")),
+                many(4000, &|i| format!("let v{i} = {i};\n")),
+            )),
+            ("slashes in a script", format!("<logic>let a{}</logic><App/>", " x=/[".repeat(20_000))),
+            ("slashes in a page", format!("<App>{{a{}}}</App>", " x=/[".repeat(20_000))),
+            ("blocks", many(6000, &|i| format!("<logic>f({i})</logic><data></data><style></style>\n"))),
+            ("imports", many(10_000, &|i| format!("<import C{i} from=\"./c.ui\" />\n"))),
+            ("blocks that never end", "<logic \"".repeat(20_000)),
+            ("blocks in a block's tag", format!("{} />", "<logic ".repeat(20_000))),
+            ("stray ends", "</p>\n#end\n".repeat(20_000)),
+            ("branches", format!("#if (a)\n{}#end", "#elseif (b)\nb\n".repeat(8000))),
+        ];
+        for (what, page) in pages {
+            let started = std::time::Instant::now();
+            compile(&page, "ui/main.ui", None);
+            let took = started.elapsed();
+            // Each takes well under a second here, and took from 20 seconds to many minutes.
+            assert!(took.as_secs() < 10, "{what}: {} KB took {took:?}", page.len() / 1024);
+        }
+    }
+
+    /// Every `.ui` file in the repository, cut short and changed at random, always the same way.
+    #[test]
+    fn no_damaged_page_stops_the_compiler() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut pages = Vec::new();
+        let mut folders: Vec<_> = ["docs/examples", "examples", "scripts/bench/fixtures", "packages/@softn/core/demo-bundle", "apps/softn-builder/src/utils/__fixtures__"]
+            .iter()
+            .map(|folder| root.join(folder))
+            .collect();
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() && !path.ends_with("node_modules") {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "ui") {
+                    pages.push(std::fs::read_to_string(&path).unwrap());
+                }
+            }
+        }
+        assert!(pages.len() >= 40, "only {} pages found", pages.len());
+
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut random = move |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below.max(1) as u64) as usize
+        };
+        let bits = [
+            "<", "</", "<!", "<!--", "-->", ">", "/>", "{", "}", "(", ")", "[", "]", "\"", "'", "`", "${", "\\", "/", "//", "/*", "=",
+            "#if", "#else if (", "#each (", "#end", "#empty", "<logic>", "</logic>", "<data>", "<style>", "<import A from=", "é", "日", "&", ";", "\n", "\0",
+        ];
+        for page in &pages {
+            let ends: Vec<usize> = page.char_indices().map(|(i, _)| i).collect();
+            for _ in 0..40 {
+                let cut = ends[random(ends.len())];
+                let mut damaged = page[..cut].to_string();
+                compile(&damaged, "ui/main.ui", None);
+                damaged.push_str(bits[random(bits.len())]);
+                compile(&damaged, "ui/main.ui", None);
+                let from = ends[random(ends.len())];
+                damaged.push_str(&page[from..]);
+                compile(&damaged, "ui/main.ui", None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_of_mistakes_lists_the_first_of_them() {
+        let page = format!("<App>{}<Text>last</Text></App>", format!("</{}>\n", "x".repeat(500)).repeat(300));
+        let compiled = compile(&page, "ui/main.ui", None);
+        assert_eq!(compiled.diagnostics.len(), MAX_DIAGNOSTICS + 1);
+        assert!(compiled.diagnostics[MAX_DIAGNOSTICS - 1].contains(&format!("line {MAX_DIAGNOSTICS}, column")));
+        assert!(compiled.diagnostics.iter().all(|d| d.len() < 200));
+        assert!(compiled.js.contains("\"last\""));
+    }
+
+    #[test]
+    fn refuses_more_source_than_the_page_can_wait_for() {
+        let filler = |bytes: usize| format!("// {}\n", "x".repeat(bytes));
+        let app = |logic: usize, page: usize| {
+            let mut files = BTreeMap::new();
+            files.insert("manifest.json".to_string(), br#"{"name":"Big","main":"ui/main.ui"}"#.to_vec());
+            files.insert("logic/a.logic".to_string(), filler(logic).into_bytes());
+            files.insert("ui/Part.ui".to_string(), filler(page).into_bytes());
+            files.insert(
+                "ui/main.ui".to_string(),
+                b"<logic src=\"../logic/a.logic\" /><import Part from=\"./Part.ui\" /><App><Part /></App>".to_vec(),
+            );
+            let archive = ContainerArchive::from_raw_entries("big".into(), files, 0).unwrap();
+            compile_legacy_ui(archive.read_text("ui/main.ui").unwrap(), "ui/main.ui", Some(&archive))
+        };
+        let half = MAX_SOURCE_BYTES / 2;
+        assert!(app(half - 1000, half - 1000).is_ok());
+        let refused = app(half, half).unwrap_err();
+        assert!(refused.contains("more than 8 MB"), "{refused}");
     }
 }

@@ -104,8 +104,8 @@ if (Symbol.dispose) SoftNArchive.prototype[Symbol.dispose] = SoftNArchive.protot
  * @returns {string}
  */
 export function compileLegacyUiJson(ui_source, ui_path) {
-    let deferred3_0;
-    let deferred3_1;
+    let deferred4_0;
+    let deferred4_1;
     try {
         let ptr0, len0, ptr1, len1;
         try {
@@ -119,11 +119,17 @@ export function compileLegacyUiJson(ui_source, ui_path) {
             throw e;
         }
         const ret = wasm.compileLegacyUiJson(ptr0, len0, ptr1, len1);
-        deferred3_0 = ret[0];
-        deferred3_1 = ret[1];
-        return getStringFromWasm0(ret[0], ret[1]);
+        var ptr3 = ret[0];
+        var len3 = ret[1];
+        if (ret[3]) {
+            ptr3 = 0; len3 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
     } finally {
-        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
     }
 }
 
