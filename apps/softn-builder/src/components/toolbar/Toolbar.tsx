@@ -185,7 +185,9 @@ function ProjectTools({ children }: React.PropsWithChildren) {
   React.useEffect(() => {
     if (!expanded) return;
     const outside = (event: Event) => {
-      if (!group.current?.contains(event.target as Node)) setExpanded(false);
+      const at = event.target as Node;
+      // Safari does not focus a link or a button that is pressed, but what is around it that can be: that is no leaving.
+      if (!group.current?.contains(at) && !(event.type === 'focusin' && at.contains(group.current))) setExpanded(false);
     };
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('focusin', outside, true);

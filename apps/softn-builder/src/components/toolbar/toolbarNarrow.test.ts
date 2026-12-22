@@ -78,6 +78,15 @@ describe('the toolbar in a narrow window', () => {
     expect(document.activeElement).toBe(more);
   });
 
+  it('stays open while something in it is pressed in Safari, which focuses what is around it', () => {
+    const more = host.querySelector('[aria-expanded]') as HTMLButtonElement;
+    act(() => more.click());
+    act(() => { host.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); });
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    act(() => { host.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('offers Run outside the project actions disclosure', () => {
     const run = button('Run')!;
     expect(run.closest('.bl-project-tools')).toBeNull();

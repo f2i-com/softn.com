@@ -263,7 +263,9 @@ function AppMenu({
     }
     ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     const onDoc = (e: Event) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      const at = e.target as Node;
+      // Safari does not focus a link or a button that is pressed, but what is around it that can be: that is no leaving.
+      if (ref.current && !ref.current.contains(at) && !(e.type === 'focusin' && at.contains(ref.current))) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {

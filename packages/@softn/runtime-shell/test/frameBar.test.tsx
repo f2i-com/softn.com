@@ -59,6 +59,17 @@ describe('runtime frame controls', () => {
     expect(document.activeElement).toBe(menuButton());
   });
 
+  it('stays open while something in it is pressed in Safari, which focuses what is around it', () => {
+    act(() => root.render(<FrameBar {...props} />));
+    act(() => menuButton().click());
+    act(() => { container.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); });
+    expect(container.querySelector('[role="menu"]')).toBeTruthy();
+    const other = document.body.appendChild(document.createElement('button'));
+    act(() => other.focus());
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+    other.remove();
+  });
+
   it('exposes a selectable share link when clipboard permission fails', async () => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,

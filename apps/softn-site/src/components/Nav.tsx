@@ -25,7 +25,9 @@ function HomeSections() {
   useEffect(() => {
     const closeOutside = (event: Event) => {
       const el = menu.current;
-      if (el?.open && !el.contains(event.target as Node)) el.open = false;
+      const at = event.target as Node;
+      // Safari does not focus a link or a button that is pressed, but what is around it that can be: that is no leaving.
+      if (el?.open && !el.contains(at) && !(event.type === 'focusin' && at.contains(el))) el.open = false;
     };
     document.addEventListener('pointerdown', closeOutside);
     document.addEventListener('focusin', closeOutside);

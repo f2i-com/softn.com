@@ -9,7 +9,11 @@ export function Menu({ label, title, children, className = '', onOpen }: {
   const options = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    const close = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const close = (e: Event) => {
+      const at = e.target as Node;
+      // Safari does not focus a link or a button that is pressed, but what is around it that can be: that is no leaving.
+      if (!box.current?.contains(at) && !(e.type === 'focusin' && at.contains(box.current))) setOpen(false);
+    };
     const escape = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
       e.preventDefault();
@@ -37,7 +41,8 @@ export function Menu({ label, title, children, className = '', onOpen }: {
     if (!open) show();
     requestAnimationFrame(() => {
       const items = Array.from(options.current?.querySelectorAll<HTMLElement>('button:enabled,input,a[href]') ?? []);
-      const index = items.indexOf(e.target as HTMLElement);
+      // Where the focus is by now: of two presses in one frame, the second goes on from the first.
+      const index = items.indexOf(document.activeElement as HTMLElement);
       if (items.length) items[(index + (down ? 1 : index === -1 ? 0 : -1) + items.length) % items.length].focus();
     });
   }}>

@@ -555,6 +555,8 @@ function buildFrameBarEl(
     if (!menuOpen) return;
     const target = ev.target as Node | null;
     if (target && menuWrap.contains(target)) return;
+    // Safari does not focus a link or a button that is pressed, but what is around it that can be: that is no leaving.
+    if (ev.type === 'focusin' && target?.contains(menuWrap)) return;
     closeMenu(false);
   };
   const onDocKey = (ev: KeyboardEvent) => {

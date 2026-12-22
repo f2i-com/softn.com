@@ -340,6 +340,9 @@ describe('zero-React single-shell (assembleContainer, loadPageContainerApplicati
     // Re-open and click outside to close
     moreBtn.click();
     expect(morePopup.hidden).toBe(false);
+    // Pressed in Safari, an item leaves the focus to what is around the menu.
+    document.body.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(morePopup.hidden).toBe(false);
     document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     expect(morePopup.hidden).toBe(true);
 
