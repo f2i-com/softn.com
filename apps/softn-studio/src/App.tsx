@@ -460,24 +460,6 @@ const App: React.FC = () => {
       if (outcome.notice) useWorkspaceStore.getState().addConsoleOutput(outcome.notice);
       setIsHydrated(true);
       void refreshRecent();
-      const link = openLinkRef.current;
-      if (!link) return;
-      const log = (message: string) => {
-        if (cancelled) return;
-        useWorkspaceStore.getState().addConsoleOutput(message);
-        setOpenError(message);
-      };
-      if ('error' in link) {
-        log(link.error);
-        return;
-      }
-      await openRemoteBundle(link.url, {
-        importFile: async (file, generation) => {
-          const outcome = await handleImportProjectRef.current(file, generation);
-          if (!outcome.ok) throw new Error(outcome.message);
-        },
-        log,
-      });
     })();
     return () => {
       cancelled = true;
@@ -506,6 +488,35 @@ const App: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisibility);
       controller.stop();
       if (autosaveRef.current === controller) autosaveRef.current = null;
+    };
+  }, [isHydrated]);
+
+  // The `?open=` link, once the autosave above is running: opened before it, a bundle that came
+  // quickly was a change nothing heard of, and the project was gone after a reload.
+  useEffect(() => {
+    if (!isHydrated || isHostedEditor()) return;
+    const link = openLinkRef.current;
+    if (!link) return;
+    openLinkRef.current = null;
+    let left = false;
+    const log = (message: string) => {
+      if (left) return;
+      useWorkspaceStore.getState().addConsoleOutput(message);
+      setOpenError(message);
+    };
+    if ('error' in link) {
+      log(link.error);
+    } else {
+      void openRemoteBundle(link.url, {
+        importFile: async (file, generation) => {
+          const outcome = await handleImportProjectRef.current(file, generation);
+          if (!outcome.ok) throw new Error(outcome.message);
+        },
+        log,
+      });
+    }
+    return () => {
+      left = true;
     };
   }, [isHydrated]);
 
