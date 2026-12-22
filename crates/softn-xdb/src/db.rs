@@ -26,6 +26,8 @@ pub enum DbError {
     Crdt(String),
     #[error("Record not found: {0}")]
     NotFound(String),
+    #[error("the record would be {bytes} bytes with this change, over its limit of {limit}")]
+    RecordTooLarge { bytes: usize, limit: usize },
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
     #[error("Invalid database operation: {0}")]
@@ -111,7 +113,9 @@ pub struct CollectionImport {
     pub collection: String,
     /// Replace: every existing record NOT in `records` is tombstoned (a
     /// replicated deletion), then the incoming records are upserted. Merge
-    /// (false): incoming records are upserted over what exists.
+    /// (false): incoming records are upserted over what exists. In a database
+    /// without documents the replaced collection's tombstones, older ones too,
+    /// keep no data.
     #[serde(default)]
     pub replace: bool,
     pub records: Vec<Record>,
@@ -158,6 +162,8 @@ pub struct XdbDatabase {
     db_path: PathBuf,
     /// Set while `with_batch` runs.
     batch: Option<Batch>,
+    /// Whether each collection has a document (`open_without_documents`).
+    keeps_documents: bool,
 }
 
 /// The documents a batch has written to and not yet saved (`with_batch`).
@@ -203,6 +209,24 @@ fn record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Record> {
 impl XdbDatabase {
     /// Create or open an XDB database at the given path
     pub fn open(path: PathBuf) -> DbResult<Self> {
+        Self::open_keeping(path, true)
+    }
+
+    /// `open`, for a database that native peer sync never reaches: it keeps no CRDT document
+    /// beside its records. A document is as large as its collection and is written whole with
+    /// every write to it, so a write cost more the more records there were (one record into
+    /// 50,000: 183 ms), and nothing read it. The writes answer an empty update here, and what
+    /// peer sync asks (`get_state_vector`, `get_updates_since`, `reconcile_plan`,
+    /// `apply_remote_update`) is an error.
+    ///
+    /// A file with documents opens as it is; the first write to a collection drops the
+    /// document it leaves behind. A SoftN that keeps documents opens this one's file and
+    /// starts a document at its next write.
+    pub fn open_without_documents(path: PathBuf) -> DbResult<Self> {
+        Self::open_keeping(path, false)
+    }
+
+    fn open_keeping(path: PathBuf, keeps_documents: bool) -> DbResult<Self> {
         let conn = Connection::open(&path)?;
 
         // Enable WAL mode and NORMAL synchronous for better concurrent read and write performance.
@@ -217,6 +241,7 @@ impl XdbDatabase {
             docs: HashMap::new(),
             db_path: path,
             batch: None,
+            keeps_documents,
         })
     }
 
@@ -290,7 +315,7 @@ impl XdbDatabase {
     /// Reopens the SQLite connection and clears all cached CRDT docs.
     pub fn reload(&mut self) -> DbResult<()> {
         self.require_autocommit("reload")?;
-        *self = Self::open(self.db_path.clone())?;
+        *self = Self::open_keeping(self.db_path.clone(), self.keeps_documents)?;
         Ok(())
     }
 
@@ -302,7 +327,9 @@ impl XdbDatabase {
     /// (core tables, every record row, every saved CRDT document); only then is
     /// it copied over the live connection with SQLite's backup API, which keeps
     /// the current database intact if any step fails (R2-XD-03). Cached CRDT
-    /// documents are dropped so the next access reads the restored state.
+    /// documents are dropped so the next access reads the restored state. A
+    /// database without documents takes none of the snapshot's, and one with
+    /// them completes the snapshot's (`complete_documents`).
     pub fn replace_from_file(&mut self, source_path: &PathBuf) -> DbResult<()> {
         self.replace_from_file_prepared(source_path, |_| Ok(()))
     }
@@ -484,7 +511,7 @@ impl XdbDatabase {
             }
         }
 
-        {
+        if self.keeps_documents {
             let mut src_states =
                 source.prepare("SELECT collection, state_vector, doc_state FROM crdt_state")?;
             let mut dst_states = staging.prepare(
@@ -510,6 +537,7 @@ impl XdbDatabase {
                 Self::records_from_doc(&collection, &doc)?;
                 dst_states.execute(params![&collection, &state_vector, &doc_state])?;
             }
+            Self::complete_documents(&staging)?;
         }
 
         {
@@ -587,6 +615,37 @@ impl XdbDatabase {
         }
         drop(staging);
         self.docs.clear();
+        Ok(())
+    }
+
+    /// Put in each collection's document the records it lacks: all of them where a snapshot
+    /// came from a database without documents, and those written while it was one where a
+    /// version that keeps them wrote to it later. Peers are sent a collection from its
+    /// document, so one restored as the shared state had lost these records on every peer.
+    fn complete_documents(conn: &Connection) -> DbResult<()> {
+        let mut names = conn.prepare("SELECT DISTINCT collection FROM records")?;
+        let names = names.query_map([], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        for collection in names {
+            let doc = Self::load_doc(conn, &collection)?;
+            let mut added = false;
+            {
+                let map = doc.get_or_insert_map("records");
+                let mut txn = doc.transact_mut();
+                let mut rows = conn.prepare(
+                    "SELECT id, collection, data, created_at, updated_at, deleted FROM records WHERE collection = ?1",
+                )?;
+                for record in rows.query_map(params![&collection], record_from_row)? {
+                    let record = record?;
+                    if map.get(&txn, &record.id).is_none() {
+                        map.insert(&mut txn, record.id.clone(), serde_json::to_string(&record)?);
+                        added = true;
+                    }
+                }
+            }
+            if added {
+                Self::save_crdt_state_to_db(conn, &collection, &doc)?;
+            }
+        }
         Ok(())
     }
 
@@ -820,12 +879,13 @@ impl XdbDatabase {
     /// It is `with_transaction` otherwise. A write that fails inside it and
     /// is caught rolls back alone, and the writes before and after it are in
     /// the document that is saved; an error returned from `f` rolls back
-    /// everything. A `with_batch` inside another is part of the outer one.
+    /// everything. A `with_batch` inside another is part of the outer one, and
+    /// in a database without documents it is `with_transaction` and no more.
     pub fn with_batch<F, T>(&mut self, f: F) -> DbResult<T>
     where
         F: FnOnce(&mut Self) -> DbResult<T>,
     {
-        if self.batch.is_some() {
+        if self.batch.is_some() || !self.keeps_documents {
             return self.with_transaction(f);
         }
         self.batch = Some(Batch::default());
@@ -907,6 +967,15 @@ impl XdbDatabase {
         self.docs.clear();
     }
 
+    fn require_documents(&self) -> DbResult<()> {
+        if !self.keeps_documents {
+            return Err(DbError::InvalidOperation(
+                "This database keeps no CRDT documents, so it takes no part in peer sync".into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn require_autocommit(&self, operation: &str) -> DbResult<()> {
         if !self.conn.is_autocommit() {
             return Err(DbError::InvalidOperation(format!(
@@ -925,11 +994,31 @@ impl XdbDatabase {
         Ok(())
     }
 
+    /// The collection's document as it is saved, empty when none is.
+    fn load_doc(conn: &Connection, collection: &str) -> DbResult<Doc> {
+        let doc = Doc::new();
+        let state: Option<Vec<u8>> = conn
+            .query_row(
+                "SELECT doc_state FROM crdt_state WHERE collection = ?1",
+                params![collection],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(state_bytes) = state {
+            let update = Update::decode_v1(&state_bytes).map_err(|e| {
+                DbError::Crdt(format!("Invalid saved CRDT state for {collection}: {e}"))
+            })?;
+            doc.transact_mut()
+                .apply_update(update)
+                .map_err(|e| DbError::Crdt(e.to_string()))?;
+        }
+        Ok(doc)
+    }
+
     /// Get or create a Yrs Doc for a collection
     fn get_or_create_doc(&mut self, collection: &str) -> DbResult<&mut Doc> {
+        self.require_documents()?;
         if !self.docs.contains_key(collection) {
-            let doc = Doc::new();
-
             let batch_ops = self
                 .batch
                 .as_ref()
@@ -937,26 +1026,11 @@ impl XdbDatabase {
             let cleared_in_batch = batch_ops
                 .and_then(|ops| ops.iter().rposition(Option::is_none));
 
-            if cleared_in_batch.is_none() {
-                // Try to load existing CRDT state
-                let state: Option<Vec<u8>> = self
-                    .conn
-                    .query_row(
-                        "SELECT doc_state FROM crdt_state WHERE collection = ?1",
-                        params![collection],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-
-                if let Some(state_bytes) = state {
-                    let update = Update::decode_v1(&state_bytes).map_err(|e| {
-                        DbError::Crdt(format!("Invalid saved CRDT state for {collection}: {e}"))
-                    })?;
-                    let mut txn = doc.transact_mut();
-                    txn.apply_update(update)
-                        .map_err(|e| DbError::Crdt(e.to_string()))?;
-                }
-            }
+            let doc = if cleared_in_batch.is_none() {
+                Self::load_doc(&self.conn, collection)?
+            } else {
+                Doc::new()
+            };
 
             // Inside a batch the snapshot on disk is behind by what the
             // batch has written so far (with_batch). A document dropped by
@@ -981,6 +1055,29 @@ impl XdbDatabase {
         self.docs
             .get_mut(collection)
             .ok_or_else(|| DbError::NotFound(format!("Doc missing for collection: {}", collection)))
+    }
+
+    /// Put `record` in its collection's document and answer the update that says so to a
+    /// peer. Where no documents are kept, one saved before then is dropped instead, in the
+    /// record's own transaction, and there is no update.
+    fn replicate(&mut self, record: &Record) -> DbResult<Vec<u8>> {
+        if !self.keeps_documents {
+            self.drop_saved_doc(&record.collection)?;
+            return Ok(Vec::new());
+        }
+        let record_json = serde_json::to_string(record)?;
+        let doc = self.get_or_create_doc(&record.collection)?;
+        let mut txn = doc.transact_mut();
+        let map = txn.get_or_insert_map("records");
+        map.insert(&mut txn, record.id.clone(), record_json);
+        Ok(txn.encode_update_v1())
+    }
+
+    fn drop_saved_doc(&self, collection: &str) -> DbResult<()> {
+        self.conn
+            .prepare_cached("DELETE FROM crdt_state WHERE collection = ?1")?
+            .execute(params![collection])?;
+        Ok(())
     }
 
     /// Save CRDT state for a collection (static helper to avoid borrow issues)
@@ -1075,16 +1172,7 @@ impl XdbDatabase {
             ],
         )?;
 
-        // Update CRDT doc and get update bytes
-        let update = {
-            let doc = self.get_or_create_doc(collection)?;
-            let mut txn = doc.transact_mut();
-            let map = txn.get_or_insert_map("records");
-            map.insert(&mut txn, id.clone(), serde_json::to_string(&record)?);
-            txn.encode_update_v1()
-        };
-
-        // Save CRDT state (separate borrow scope)
+        let update = self.replicate(&record)?;
         self.save_or_batch(collection, &update)?;
 
         Ok((record, update))
@@ -1123,7 +1211,20 @@ impl XdbDatabase {
     ) -> DbResult<(Record, Vec<u8>)> {
         let id = id.to_string();
         let stamp = stamp.map(str::to_string);
-        self.with_transaction(|this| this.update_record_batched(&id, data, true, stamp.as_deref(), remove))
+        self.with_transaction(|this| this.update_record_batched(&id, data, true, stamp.as_deref(), remove, None))
+    }
+
+    /// `update_record`, refused when the record it makes, not the change alone, is over
+    /// `limit` bytes of JSON and larger than before: changes of new keys, each small enough,
+    /// grew a record without end. One already past the limit may still be made smaller.
+    pub fn update_record_within(
+        &mut self,
+        id: &str,
+        data: serde_json::Value,
+        limit: usize,
+    ) -> DbResult<(Record, Vec<u8>)> {
+        let id = id.to_string();
+        self.with_transaction(|this| this.update_record_batched(&id, data, true, None, &[], Some(limit)))
     }
 
     /// `persist_doc = false` defers the CRDT snapshot write to the caller
@@ -1135,6 +1236,7 @@ impl XdbDatabase {
         persist_doc: bool,
         stamp: Option<&str>,
         remove: &[String],
+        limit: Option<usize>,
     ) -> DbResult<(Record, Vec<u8>)> {
         // Get existing record (need current data for merge)
         let existing = self.get_record(id)?;
@@ -1162,10 +1264,22 @@ impl XdbDatabase {
             (_, incoming) => incoming,
         };
 
+        let merged_json = serde_json::to_string(&merged_data)?;
+        if let Some(limit) = limit.filter(|limit| merged_json.len() > *limit) {
+            let before: i64 = self.conn.query_row(
+                "SELECT LENGTH(CAST(data AS BLOB)) FROM records WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )?;
+            if merged_json.len() as i64 > before {
+                return Err(DbError::RecordTooLarge { bytes: merged_json.len(), limit });
+            }
+        }
+
         // Update SQLite with merged data
         self.conn.execute(
             "UPDATE records SET data = ?1, updated_at = ?2 WHERE id = ?3",
-            params![serde_json::to_string(&merged_data)?, &now, id],
+            params![merged_json, &now, id],
         )?;
 
         let record = Record {
@@ -1176,18 +1290,7 @@ impl XdbDatabase {
             updated_at: now,
             deleted: existing.deleted,
         };
-        let record_json = serde_json::to_string(&record)?;
-
-        // Update CRDT and get update bytes
-        let update = {
-            let doc = self.get_or_create_doc(&collection)?;
-            let mut txn = doc.transact_mut();
-            let map = txn.get_or_insert_map("records");
-            map.insert(&mut txn, id.to_string(), record_json);
-            txn.encode_update_v1()
-        };
-
-        // Save CRDT state (separate borrow scope)
+        let update = self.replicate(&record)?;
         if persist_doc {
             self.save_or_batch(&collection, &update)?;
         }
@@ -1222,7 +1325,7 @@ impl XdbDatabase {
             let mut touched: Vec<String> = Vec::new();
             for (id, data, stamp, remove) in updates {
                 let (record, update) =
-                    this.update_record_batched(&id, data, false, stamp.as_deref(), &remove)?;
+                    this.update_record_batched(&id, data, false, stamp.as_deref(), &remove, None)?;
                 if !touched.contains(&record.collection) {
                     touched.push(record.collection.clone());
                 }
@@ -1264,18 +1367,7 @@ impl XdbDatabase {
 
         record.updated_at = now;
         record.deleted = true;
-        let record_json = serde_json::to_string(&record)?;
-
-        // Update CRDT and get update bytes
-        let update = {
-            let doc = self.get_or_create_doc(&collection)?;
-            let mut txn = doc.transact_mut();
-            let map = txn.get_or_insert_map("records");
-            map.insert(&mut txn, id.to_string(), record_json);
-            txn.encode_update_v1()
-        };
-
-        // Save CRDT state (separate borrow scope)
+        let update = self.replicate(&record)?;
         if persist_doc {
             self.save_or_batch(&collection, &update)?;
         }
@@ -1317,6 +1409,10 @@ impl XdbDatabase {
                 None => {}
             }
             gone.push(id);
+        }
+        if !self.keeps_documents {
+            self.drop_saved_doc(collection)?;
+            return Ok((None, refused));
         }
         // A collection this database never held has no document to take them out of.
         let update = match self.held_doc(collection)? {
@@ -1412,8 +1508,6 @@ impl XdbDatabase {
 
     /// `persist_doc = false` defers the CRDT snapshot write to the caller (audit XD-04).
     fn upsert_record_batched(&mut self, record: Record, persist_doc: bool) -> DbResult<Vec<u8>> {
-        let record_json = serde_json::to_string(&record)?;
-
         // Upsert into SQLite
         self.conn.execute(
             "INSERT OR REPLACE INTO records (id, collection, data, created_at, updated_at, deleted) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -1427,16 +1521,7 @@ impl XdbDatabase {
             ],
         )?;
 
-        // Update CRDT doc and get update bytes
-        let update = {
-            let doc = self.get_or_create_doc(&record.collection)?;
-            let mut txn = doc.transact_mut();
-            let map = txn.get_or_insert_map("records");
-            map.insert(&mut txn, record.id.clone(), record_json);
-            txn.encode_update_v1()
-        };
-
-        // Save CRDT state (separate borrow scope)
+        let update = self.replicate(&record)?;
         if persist_doc {
             self.save_or_batch(&record.collection, &update)?;
         }
@@ -1663,6 +1748,15 @@ impl XdbDatabase {
                             tombstoned += 1;
                         }
                     }
+                    // The deletion is kept, and not what was deleted: an app putting back a
+                    // backup would keep both, and one near its limit could not. Where there
+                    // are documents their entries hold the data, and the rows go on matching.
+                    if !this.keeps_documents {
+                        this.conn.execute(
+                            "UPDATE records SET data = '{}' WHERE collection = ?1 AND deleted = 1",
+                            params![&batch.collection],
+                        )?;
+                    }
                 }
                 let mut imported = 0u64;
                 for record in batch.records {
@@ -1749,6 +1843,7 @@ impl XdbDatabase {
         collection: &str,
         update_bytes: &[u8],
     ) -> DbResult<Vec<Record>> {
+        self.require_documents()?;
         // Parse the update first
         let update = Update::decode_v1(update_bytes).map_err(|e| DbError::Crdt(e.to_string()))?;
 
@@ -1991,6 +2086,7 @@ impl XdbDatabase {
     /// any collection it likes (up to 200 an announcement), and each name it asked after was
     /// a document made and kept in memory for as long as the database was open.
     fn held_doc(&mut self, collection: &str) -> DbResult<Option<&mut Doc>> {
+        self.require_documents()?;
         if !self.has_doc(collection)? {
             return Ok(None);
         }
@@ -2064,6 +2160,55 @@ impl XdbDatabase {
         Ok(())
     }
 
+    /// The bytes of the database that hold something: the pages a removal freed stay in the file
+    /// and are written again before it grows. A document left by a version that kept them does
+    /// not count where none are kept, since the next write to its collection drops it.
+    pub fn used_bytes(&self) -> DbResult<u64> {
+        let read = |name: &str| self.conn.pragma_query_value(None, name, |row| row.get::<_, u32>(0));
+        let pages = read("page_count")?.saturating_sub(read("freelist_count")?);
+        let bytes = u64::from(pages) * u64::from(read("page_size")?);
+        if self.keeps_documents {
+            return Ok(bytes);
+        }
+        let left: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(LENGTH(state_vector) + LENGTH(doc_state)), 0) FROM crdt_state",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(bytes.saturating_sub(left.max(0) as u64))
+    }
+
+    /// The bytes a record takes beside its data. The indexes keep its id once more, its
+    /// collection twice and the date it was made once (`initialize_schema`).
+    pub fn label_bytes(id: &str, collection: &str, created_at: &str, updated_at: &str) -> u64 {
+        (2 * id.len() + 3 * collection.len() + 2 * created_at.len() + updated_at.len()) as u64
+    }
+
+    /// The bytes a record here takes: beside its data (`label_bytes`), and for its data. `None`
+    /// when `collection` has no record of that id, live or deleted.
+    pub fn record_bytes(&self, collection: &str, id: &str) -> DbResult<Option<(u64, u64)>> {
+        let sizes = self
+            .conn
+            .query_row(
+                "SELECT 2 * octet_length(id) + 3 * octet_length(collection) + 2 * octet_length(created_at) + octet_length(updated_at), octet_length(data) FROM records WHERE id = ?1 AND collection = ?2",
+                params![id, collection],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        Ok(sizes.map(|(labels, data)| (labels.max(0) as u64, data.max(0) as u64)))
+    }
+
+    /// The bytes of data the records of a collection hold, deleted ones too: what an import
+    /// that replaces it lets go of in a database without documents.
+    pub fn collection_data_bytes(&self, collection: &str) -> DbResult<u64> {
+        let bytes: i64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(octet_length(data)), 0) FROM records WHERE collection = ?1",
+            params![collection],
+            |row| row.get(0),
+        )?;
+        Ok(bytes.max(0) as u64)
+    }
+
     /// Get database statistics
     pub fn get_stats(&self) -> DbResult<DbStats> {
         let record_count: i64 = self.conn.query_row(
@@ -2116,6 +2261,11 @@ pub struct AuthoritativeRestorePlan {
 
 pub fn create_shared_db(path: PathBuf) -> DbResult<SharedDb> {
     Ok(Arc::new(Mutex::new(XdbDatabase::open(path)?)))
+}
+
+/// `create_shared_db`, for a database no peer syncs with (`XdbDatabase::open_without_documents`).
+pub fn create_shared_db_without_documents(path: PathBuf) -> DbResult<SharedDb> {
+    Ok(Arc::new(Mutex::new(XdbDatabase::open_without_documents(path)?)))
 }
 
 #[cfg(test)]

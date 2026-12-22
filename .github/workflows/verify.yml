@@ -338,7 +338,7 @@ jobs:
           key: rust-core-${{ runner.os }}-${{ hashFiles('crates/softn-xdb/Cargo.lock', 'crates/softn-core/Cargo.lock', 'crates/softn-wasm/Cargo.lock', 'apps/softn-host-rust/Cargo.lock') }}
           restore-keys: rust-core-${{ runner.os }}-
       - name: Test the XDB crate
-        run: cargo test --no-default-features --locked --manifest-path crates/softn-xdb/Cargo.toml
+        run: cargo test --no-default-features --features network --locked --manifest-path crates/softn-xdb/Cargo.toml
       - name: Test and clippy softn-core
         run: |
           cargo test --no-default-features --locked --manifest-path crates/softn-core/Cargo.toml

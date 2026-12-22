@@ -10,6 +10,9 @@
 //! - **CRDT Conflict Resolution**: Concurrent edits automatically merged using Yrs
 //! - **Tauri Integration**: Optional Tauri command handlers (enabled by default)
 //!
+//! P2P sync is the `network` feature, which `tauri-commands` turns on; without either the
+//! crate is the database alone.
+//!
 //! ## Usage
 //!
 //! ### As a Rust Library
@@ -63,6 +66,7 @@
 //! ```
 
 mod db;
+#[cfg(feature = "network")]
 mod network;
 
 #[cfg(feature = "tauri-commands")]
@@ -70,7 +74,7 @@ pub mod tauri;
 
 // Re-export main types
 pub use db::{
-    create_shared_db, CollectionImport, CollectionImportResult, CommittedDeltas, DbError,
+    create_shared_db, create_shared_db_without_documents, CollectionImport, CollectionImportResult, CommittedDeltas, DbError,
     DbResult, DbStats, ImportSummary, Record, RemoteApplyOutcome, SharedDb, XdbDatabase,
 };
 
@@ -81,6 +85,7 @@ pub use tauri::{
     SharedNetworkControl,
 };
 
+#[cfg(feature = "network")]
 pub use network::{
     create_shared_network, NetworkCommand, NetworkEvent, NetworkMessage, NetworkNode,
     NetworkOptions, PeerInfo, PublishOutcome, SharedNetwork, SyncGate, SyncStats,

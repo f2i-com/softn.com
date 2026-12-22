@@ -11,7 +11,7 @@ Moved here with the crate (`crates/softn-xdb`) from its former repository. The c
 - `get_network_status` reports `mode` (`local-only` | `trusted-lan`), `enabled`, `discovery`, `listening`, `is_running`, `sync_paused` and the `stats` counters separately. Nothing is inferred from a connection count.
 - Disabling networking (`set_network_enabled(false)`) shuts the node down: listeners and mDNS stop, the command channel closes, local persistence is untouched. Enabling starts a fresh node with a fresh transport key.
 - The v1 protocol remains a **trusted-LAN development feature**: one GossipSub topic, one default namespace, mDNS discovery, transport-key signatures with the claimed sender checked against the signer. That is transport identity, not application or user authorization. Do not enable it outside an explicitly trusted network.
-- Namespace routing is deny-by-default: named apps (`app_id` other than the default) never enter the protocol (`supports_legacy_sync`), for updates, requests, resets and imports alike. Attaching an `app_id` to the shared topic would not be isolation and is not done.
+- Namespace routing is deny-by-default: named apps (`app_id` other than the default) never enter the protocol (`supports_legacy_sync`), for updates, requests, resets and imports alike. Attaching an `app_id` to the shared topic would not be isolation and is not done. Their databases keep no CRDT documents, which are what the protocol sends (`DbManager::get_db`, `open_without_documents`). A database a later version lets into the protocol needs a document of what is already in it first: a restore makes one (`complete_documents`), opening does not.
 
 ### Not provided yet (still experimental)
 
@@ -94,7 +94,7 @@ Retention and compaction rules (explicit so the offline window is knowable):
 From the repository root:
 
 ```sh
-cargo test --locked --no-default-features --manifest-path crates/softn-xdb/Cargo.toml
+cargo test --locked --no-default-features --features network --manifest-path crates/softn-xdb/Cargo.toml
 cargo test --locked --manifest-path crates/softn-xdb/Cargo.toml
 cargo clippy --manifest-path crates/softn-xdb/Cargo.toml --all-targets
 # XD-04 baseline (see benchmarks.md)

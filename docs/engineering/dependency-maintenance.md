@@ -25,7 +25,9 @@ The native runtime and backend build on the XDB crate in `crates/softn-xdb`
 for its own tests, and each of the two apps resolves it again in theirs, so
 moving one of its dependencies means updating three lockfiles: the crate's,
 the loader's and the backend host's. libp2p 0.57 supplies the patched
-GossipSub, Hickory, and Yamux networking dependencies.
+GossipSub, Hickory, and Yamux networking dependencies. It is behind the
+crate's `network` feature, which the backend host does not take, so the
+host's lockfile has none of it (265 packages, where there were 478).
 
 Local models run on ZIPP's own model stack, vendored as source in
 `packages/@softn/core/vendor/zipp-models/` rather than installed from npm.

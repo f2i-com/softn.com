@@ -1526,3 +1526,211 @@ fn untrusted_backup_rejects_vertical_tab_virtual_table_ddl() {
     );
     assert_eq!(live_ids(&live, "notes"), vec!["safe"]);
 }
+
+/// The collections `path` holds a saved document for.
+fn saved_documents(db: &XdbDatabase) -> Vec<String> {
+    let mut stmt = db.conn.prepare("SELECT collection FROM crdt_state ORDER BY collection").unwrap();
+    let names = stmt.query_map([], |row| row.get(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+    names
+}
+
+fn put(id: &str, collection: &str, title: &str) -> Record {
+    Record { id: id.into(), collection: collection.into(), data: json!({"title": title}), created_at: "2026-01-01T00:00:00+00:00".into(), updated_at: "2026-01-01T00:00:00+00:00".into(), deleted: false }
+}
+
+/// A database nobody replicates (the Rust host's, a named desktop app's) writes a record and
+/// not its collection's whole document. One made before that keeps the documents it has until
+/// a collection is written to: opening it changes nothing, and a document its collection has
+/// moved past is not left in the file for something to take as the collection's state.
+#[test]
+fn a_database_without_documents_writes_records_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plain.sqlite");
+    {
+        let mut db = XdbDatabase::open(path.clone()).unwrap();
+        db.upsert_records(vec![put("n1", "notes", "one"), put("n2", "notes", "two"), put("t1", "tags", "red"), put("l1", "lists", "old")]).unwrap();
+        assert_eq!(saved_documents(&db), ["lists", "notes", "tags"]);
+    }
+    let mut db = XdbDatabase::open_without_documents(path.clone()).unwrap();
+    assert_eq!(saved_documents(&db), ["lists", "notes", "tags"], "opening it writes nothing");
+    assert_eq!(live_ids(&db, "notes"), ["n1", "n2"]);
+
+    // Every way of writing: the record as ever, one row, no document and no update to send.
+    let before = db.total_changes();
+    let (edited, update) = db.update_record("n1", json!({"done": true})).unwrap();
+    assert_eq!(edited.data, json!({"title": "one", "done": true}));
+    assert!(update.is_empty());
+    assert_eq!(db.total_changes() - before, 2, "the record, and the document it left behind");
+    assert_eq!(saved_documents(&db), ["lists", "tags"]);
+    let before = db.total_changes();
+    let (made, update) = db.create_record("notes", json!({"title": "three"})).unwrap();
+    assert!(update.is_empty());
+    assert_eq!(db.total_changes() - before, 1);
+    assert!(db.delete_record("n2").unwrap().is_empty());
+    assert!(db.upsert_record(put("n4", "notes", "four")).unwrap().is_empty());
+    assert_eq!(db.remove_records("notes", std::slice::from_ref(&made.id)).unwrap(), (None, Vec::new()));
+    assert_eq!(db.remove_records("tags", &["t1".to_string()]).unwrap(), (None, Vec::new()));
+    db.update_records(vec![("n1".into(), json!({"n": 1})), ("n4".into(), json!({"n": 4}))]).unwrap();
+    let (summary, _) = db.import_records(vec![CollectionImport { collection: "lists".into(), replace: true, records: vec![put("l2", "lists", "new")] }]).unwrap();
+    assert_eq!((summary.imported, summary.tombstoned), (1, 1));
+    db.with_batch(|db| {
+        db.create_record("batched", json!({"title": "kept"}))?;
+        assert!(db.update_record("nobody", json!({})).is_err());
+        assert!(db.with_transaction(|db| {
+            db.create_record("batched", json!({"title": "undone"}))?;
+            Err::<(), _>(DbError::InvalidOperation("stop".into()))
+        }).is_err());
+        db.clear_collection("lists")?;
+        db.upsert_record(put("l3", "lists", "after the clear")).map(|_| ())
+    }).unwrap();
+    assert!(saved_documents(&db).is_empty(), "{:?}", saved_documents(&db));
+    assert!(db.docs.is_empty(), "and none is held in memory");
+    drop(db);
+
+    let db = XdbDatabase::open_without_documents(path).unwrap();
+    assert_eq!(live_ids(&db, "notes"), ["n1", "n4"]);
+    assert!(db.get_record("n2").unwrap().deleted);
+    assert!(db.get_collection("tags").unwrap().is_empty());
+    assert_eq!(live_ids(&db, "lists"), ["l3"]);
+    assert_eq!(db.get_collection("batched").unwrap().len(), 1);
+}
+
+/// A document left by an earlier version is no part of what the database uses, and one that is
+/// kept up is. It counted as the app's own data and doubled it.
+#[test]
+fn a_document_left_behind_is_not_counted_as_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("used.sqlite");
+    let mut db = XdbDatabase::open(path.clone()).unwrap();
+    db.upsert_record(put("n1", "notes", &"x".repeat(500_000))).unwrap();
+    let with_document = db.used_bytes().unwrap();
+    assert!(with_document > 1_000_000, "{with_document}");
+    drop(db);
+    let mut db = XdbDatabase::open_without_documents(path).unwrap();
+    assert_eq!(saved_documents(&db), ["notes"]);
+    let left_behind = db.used_bytes().unwrap();
+    db.upsert_record(put("n2", "notes", "")).unwrap();
+    assert!(saved_documents(&db).is_empty());
+    let without = db.used_bytes().unwrap();
+    assert!(without < 550_000 && left_behind.abs_diff(without) < 16_384, "{left_behind} and then {without}");
+}
+
+/// An import that replaces a collection leaves the deletion of each record that is gone and
+/// none of its data, that of one deleted before included. The records of other collections
+/// and the ones it brings, a deleted one too, are as they were given.
+#[test]
+fn a_replacing_import_keeps_no_data_of_what_it_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = XdbDatabase::open_without_documents(dir.path().join("replaced.sqlite")).unwrap();
+    db.upsert_records(vec![put("n1", "notes", "one"), put("n2", "notes", "two"), put("n3", "notes", "three"), put("t1", "tags", "red")]).unwrap();
+    db.delete_record("n1").unwrap();
+    db.delete_record("t1").unwrap();
+    let title = |title: &str| json!({ "title": title }).to_string().len() as u64;
+    assert_eq!(db.collection_data_bytes("notes").unwrap(), title("one") + title("two") + title("three"));
+    let brought = Record { deleted: true, ..put("n4", "notes", "four") };
+    let import = CollectionImport { collection: "notes".into(), replace: true, records: vec![put("n3", "notes", "new"), brought] };
+    let (summary, _) = db.import_records(vec![import]).unwrap();
+    assert_eq!((summary.imported, summary.tombstoned), (2, 1));
+    for id in ["n1", "n2"] {
+        let gone = db.get_record(id).unwrap();
+        assert!(gone.deleted && gone.data == json!({}), "{gone:?}");
+    }
+    assert_eq!(db.get_record("n3").unwrap().data, json!({"title": "new"}));
+    assert_eq!(db.get_record("n4").unwrap().data, json!({"title": "four"}));
+    assert_eq!(db.get_record("t1").unwrap().data, json!({"title": "red"}));
+    let tag = db.get_record("t1").unwrap();
+    let labels = XdbDatabase::label_bytes(&tag.id, &tag.collection, &tag.created_at, &tag.updated_at);
+    assert_eq!(db.record_bytes("tags", "t1").unwrap(), Some((labels, title("red"))));
+    assert_eq!(db.record_bytes("notes", "t1").unwrap(), None, "it is another collection's");
+}
+
+/// The document a write drops comes back with the record when the write is undone.
+#[test]
+fn a_write_that_is_undone_leaves_the_saved_document_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("undone.sqlite");
+    XdbDatabase::open(path.clone()).unwrap().upsert_record(put("n1", "notes", "one")).unwrap();
+    let mut db = XdbDatabase::open_without_documents(path).unwrap();
+    let undone: DbResult<()> = db.with_transaction(|db| {
+        db.update_record("n1", json!({"title": "two"}))?;
+        assert!(saved_documents(db).is_empty());
+        Err(DbError::InvalidOperation("stop".into()))
+    });
+    assert!(undone.is_err());
+    assert_eq!(db.get_record("n1").unwrap().data, json!({"title": "one"}));
+    assert_eq!(saved_documents(&db), ["notes"]);
+}
+
+/// What peer sync asks of a database is an error in one that keeps no documents, never an
+/// empty answer: a peer told "nothing here" would take it for the collection's state.
+#[test]
+fn a_database_without_documents_takes_no_part_in_peer_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut peer = database(&dir, "peer.sqlite");
+    peer.create_record("notes", json!({"title": "theirs"})).unwrap();
+    let update = peer.get_full_state("notes").unwrap();
+
+    let mut db = XdbDatabase::open_without_documents(dir.path().join("plain.sqlite")).unwrap();
+    db.create_record("notes", json!({"title": "mine"})).unwrap();
+    // Still so after a reload, which opens the file again.
+    for _ in 0..2 {
+        assert!(matches!(db.get_state_vector("notes"), Err(DbError::InvalidOperation(_))));
+        assert!(matches!(db.get_full_state("notes"), Err(DbError::InvalidOperation(_))));
+        assert!(matches!(db.reconcile_plan(), Err(DbError::InvalidOperation(_))));
+        assert!(matches!(db.apply_remote_update("notes", &update), Err(DbError::InvalidOperation(_))));
+        assert!(matches!(db.apply_remote_update("theirs", &update), Err(DbError::InvalidOperation(_))));
+        assert_eq!(db.get_collection("notes").unwrap().len(), 1);
+        db.reload().unwrap();
+    }
+}
+
+/// A database that keeps documents, given one that did not (a named app's snapshot restored
+/// into the shared database, a file an older SoftN wrote to in between), has a document of
+/// every record: a peer fetching a restored collection was sent the records in its document,
+/// which were none of them.
+#[test]
+fn a_restore_gives_every_record_a_document_where_they_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plain.sqlite");
+    {
+        let mut db = XdbDatabase::open_without_documents(path.clone()).unwrap();
+        db.upsert_records(vec![put("n1", "notes", "one"), put("n2", "notes", "two"), put("t1", "tags", "red")]).unwrap();
+        db.delete_record("n2").unwrap();
+        // One written since by a version that keeps documents, which starts the document there.
+        drop(db);
+        XdbDatabase::open(path.clone()).unwrap().upsert_record(put("n3", "notes", "three")).unwrap();
+    }
+    let snapshot = dir.path().join("snapshot.sqlite");
+    XdbDatabase::open(path).unwrap().export_to_file(&snapshot).unwrap();
+
+    let mut shared = database(&dir, "shared.sqlite");
+    shared.replace_from_file(&snapshot).unwrap();
+    let mut ids: Vec<String> = replicated_records(&mut shared, "notes").into_iter().map(|r| r.id).collect();
+    ids.sort();
+    assert_eq!(ids, ["n1", "n3"]);
+    assert_eq!(replicated_records(&mut shared, "tags").len(), 1);
+    let doc = shared.held_doc("notes").unwrap().unwrap();
+    assert!(XdbDatabase::records_from_doc("notes", doc).unwrap().iter().any(|r| r.id == "n2" && r.deleted), "its deletions too");
+
+    // And the other way about: a snapshot's documents are left out where none are kept.
+    let mut plain = XdbDatabase::open_without_documents(dir.path().join("restored.sqlite")).unwrap();
+    plain.replace_from_file(&snapshot).unwrap();
+    assert_eq!(live_ids(&plain, "notes"), ["n1", "n3"]);
+    assert!(saved_documents(&plain).is_empty());
+}
+
+/// The limit is the merged record's, in bytes of its JSON, and a record past it may shrink.
+#[test]
+fn an_update_held_to_a_limit_weighs_the_record_it_makes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(&dir, "limit.sqlite");
+    let (record, _) = db.create_record("notes", json!({"a": "é".repeat(20)})).unwrap();
+    // {"a":"é…","b":""} is 55 bytes: two for each é.
+    let (fits, _) = db.update_record_within(&record.id, json!({"b": ""}), 55).unwrap();
+    let refused = db.update_record_within(&record.id, json!({"c": 1}), 55);
+    assert!(matches!(refused, Err(DbError::RecordTooLarge { bytes: 61, limit: 55 })), "{refused:?}");
+    assert_eq!(db.get_record(&record.id).unwrap().data, fits.data);
+    assert_eq!(db.get_record(&record.id).unwrap().updated_at, fits.updated_at);
+    assert!(db.update_record_within(&record.id, json!({"b": "x"}), 10).is_err());
+    assert_eq!(db.update_record_within(&record.id, json!({"a": "é"}), 10).unwrap().0.data, json!({"a": "é", "b": ""}), "smaller, and still over");
+}

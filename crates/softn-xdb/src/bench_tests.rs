@@ -232,6 +232,21 @@ fn run(n: usize) -> Vec<Lane> {
     let mut compact = vec![t.elapsed()];
     lanes.push(lane("compaction (checkpoint + VACUUM)", &mut compact, 0, 0, 0));
 
+    // ── the warm single edits again, where no documents are kept ─────────────
+    drop(cold);
+    let mut alone = XdbDatabase::open_without_documents(path).unwrap();
+    alone.update_record("r00000000", json!({"edited": true})).unwrap();
+    checkpoint(&alone);
+    let rows0 = alone.total_changes();
+    let mut samples = Vec::new();
+    for i in 0..EDITS {
+        let id = format!("r{:08}", (i * 7919) % n);
+        let t = Instant::now();
+        alone.update_record(&id, json!({"counter": i, "edited": true})).unwrap();
+        samples.push(t.elapsed());
+    }
+    lanes.push(lane("single edit, no documents (warm)", &mut samples, alone.total_changes() - rows0, wal_bytes(&alone), 0));
+
     lanes
 }
 

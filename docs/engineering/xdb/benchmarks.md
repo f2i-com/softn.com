@@ -22,6 +22,18 @@ Fixed record (~180 B JSON), fixed seeds, 50 single edits, one 100-edit batch. "r
 
 Correctness was held fixed across the change: the transaction wrapper, consistent snapshot export, tombstones and epochs are untouched, and the regression suite (39 tests) includes duplicate remote apply, restart-after-convergence, snapshot import/export and `update_records_commits_all_or_nothing_with_one_snapshot_per_collection`.
 
+## Where no documents are kept (22 December 2026)
+
+The document is for XDB's own peer sync, which only the desktop's default database takes part in. The Rust server and the desktop's named apps now open their databases without documents (`open_without_documents`), so an edit there writes its record's row and nothing else. Medians of 50 edits from the harness's last lane, on a machine doing other work, lower of two runs:
+
+| Records in the collection | single edit (warm) | single edit, no documents (warm) | WAL bytes / op |
+| ---: | ---: | ---: | ---: |
+| 1 000 | 1.84 ms | 0.04 ms | 85 449 → 4 121 |
+| 10 000 | 48.72 ms | 0.04 ms | 164 636 → 4 121 |
+| 50 000 | 333.15 ms | 0.06 ms | 411 341 → 4 121 |
+
+On the Rust server, where every write of an app waits for one writer, a push of one op into a collection of 1 000, 10 000 and 50 000 records went from 2.4, 84 and 289 ms to 0.25, 0.18 and 0.16 ms, and eight clients pushing at once from 136, 19 and 7 pushes a second to 1 105, 820 and 1 357 (medians of three runs of each version, taken in turn).
+
 ## Baseline after the changes (sampled, 14 September 2026, third pass)
 
 Single-operation lanes take seven independent samples (`SAMPLES`), so their p50/p95 are distributions; bulk import and the batch edit are one-shot by nature and print one value twice. Recorded on an otherwise idle machine after `update_records` landed; the batch lane's "delta bytes" is the sum of the 100 returned deltas (the earlier passes reported 0 because the lane discarded them).
@@ -92,6 +104,6 @@ The 50 000-record lane was started under the original code and abandoned after s
 
 ## Remaining work (measured, not yet done)
 
-1. **Per-edit document snapshot.** A 426-byte delta still writes the whole `doc_state` (≈ 165 KB at 1k records, ≈ 4.1 MB at 10k). Append-only persistence of update deltas into a log table with periodic snapshot compaction would make WAL bytes per edit proportional to the delta. Any such change must keep: rollback of cached CRDT state on failure, `export_to_file` consistency, tombstone retention, and the duplicate-update and restart regressions.
+1. **Per-edit document snapshot, where documents are kept.** That is the desktop's default database alone, which no desktop page opens today, so nothing a person uses pays this and the log below is not worth its risk yet. A 426-byte delta still writes the whole `doc_state` (≈ 165 KB at 1k records, ≈ 4.1 MB at 10k). Append-only persistence of update deltas into a log table with periodic snapshot compaction would make WAL bytes per edit proportional to the delta. Any such change must keep: rollback of cached CRDT state on failure, `export_to_file` consistency, tombstone retention, and the duplicate-update and restart regressions.
 2. **Batch edit — done (third pass).** `Database::update_records` commits N updates in one transaction with one document save per touched collection (200 → 101 rows, 1.15 s → 34 ms at 10k). The Tauri command `update_records` (a list of `{ id, data }`) exposes it to hosts; Softn's runtime still issues one `update_record` per edit and can adopt the batch command when its callers batch.
 3. **Large-collection reads.** `get_collection` returns the whole collection; consumers with large views should get pagination or indexed queries instead of repeatedly reading everything.

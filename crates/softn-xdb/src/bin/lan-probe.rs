@@ -14,7 +14,7 @@
 //! (commit cac5bc2) and was not brought here with the crate.
 //!
 //! ```sh
-//! cargo run --manifest-path crates/softn-xdb/Cargo.toml --no-default-features --bin lan-probe -- \
+//! cargo run --manifest-path crates/softn-xdb/Cargo.toml --no-default-features --features network --bin lan-probe -- \
 //!     --data /tmp/a --label a --write hello-from-a --expect 2 --timeout 90
 //! ```
 //!

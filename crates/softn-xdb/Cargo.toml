@@ -21,7 +21,10 @@ name = "xdb"
 
 [features]
 default = ["tauri-commands"]
-tauri-commands = ["dep:tauri"]
+tauri-commands = ["dep:tauri", "network"]
+# Native peer sync (src/network.rs). Off for a host that uses the database alone, which
+# then has none of libp2p's crates to build, update and check for advisories.
+network = ["dep:libp2p", "dep:futures"]
 
 [dependencies]
 # Async runtime
@@ -37,8 +40,8 @@ rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 # CRDT
 yrs = "0.21"
 
-# P2P Networking
-libp2p = { version = "0.57", features = [
+# P2P Networking (the `network` feature)
+libp2p = { version = "0.57", optional = true, features = [
     "tokio",
     "tcp",
     "noise",
@@ -48,7 +51,7 @@ libp2p = { version = "0.57", features = [
     "identify",
     "macros",
 ] }
-futures = "0.3"
+futures = { version = "0.3", optional = true }
 
 # Utilities
 uuid = { version = "1", features = ["v4"] }
@@ -63,6 +66,10 @@ tauri = { version = "2", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+
+[[bin]]
+name = "lan-probe"
+required-features = ["network"]
 
 # Read only when this crate is built on its own; as a dependency, the patches
 # of the package being built apply (the loader patches glib from the same

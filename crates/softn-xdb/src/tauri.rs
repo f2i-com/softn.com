@@ -32,7 +32,7 @@
 //! ```
 
 use crate::db::{
-    create_shared_db, CollectionImport, DbStats, ImportSummary, Record, SharedDb,
+    create_shared_db, create_shared_db_without_documents, CollectionImport, DbStats, ImportSummary, Record, SharedDb,
 };
 use crate::network::{
     create_shared_network, NetworkEvent, NetworkMessage, NetworkNode, NetworkOptions,
@@ -594,7 +594,14 @@ impl DbManager {
             std::fs::create_dir_all(db_dir).map_err(|e| e.to_string())?;
         }
         info!("Opening per-app database: {:?}", db_path);
-        let db = create_shared_db(db_path).map_err(|e| e.to_string())?;
+        // A named app's data never goes to a peer (`supports_legacy_sync`), so it is kept
+        // without the documents that sending it would take, and that every write paid for.
+        let db = if supports_legacy_sync(&canonical) {
+            create_shared_db(db_path)
+        } else {
+            create_shared_db_without_documents(db_path)
+        }
+        .map_err(|e| e.to_string())?;
         dbs.insert(canonical, db.clone());
         Ok(db)
     }
@@ -2041,6 +2048,33 @@ mod tests {
             .is_empty());
         assert!(!supports_legacy_sync("first"));
         assert!(!supports_legacy_sync("second"));
+    }
+
+    /// Only the shared database is replicated, so only it keeps documents: a named app's
+    /// writes stay the size of the record however large its collection grows. A database an
+    /// older SoftN made opens with every record it had.
+    #[test]
+    fn named_apps_keep_no_documents_and_the_shared_database_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let documents = |path: &std::path::Path| -> i64 {
+            rusqlite::Connection::open(path).unwrap().query_row("SELECT COUNT(*) FROM crdt_state", [], |row| row.get(0)).unwrap()
+        };
+        let named = dir.path().join("apps/bundle-1/data.sqlite");
+        std::fs::create_dir_all(named.parent().unwrap()).unwrap();
+        let id = crate::db::XdbDatabase::open(named.clone()).unwrap().create_record("notes", serde_json::json!({"title": "Before"})).unwrap().0.id;
+        assert_eq!(documents(&named), 1);
+
+        let manager = DbManager::new(dir.path().to_path_buf());
+        let db = manager.get_db("bundle-1").unwrap();
+        assert_eq!(db.lock().unwrap().get_record(&id).unwrap().data["title"], "Before");
+        db.lock().unwrap().update_record(&id, serde_json::json!({"title": "After"})).unwrap();
+        db.lock().unwrap().create_record("tags", serde_json::json!({})).unwrap();
+        assert_eq!(documents(&named), 0);
+
+        for alias in ["", "_default", " _DEFAULT "] {
+            manager.get_db(alias).unwrap().lock().unwrap().create_record("notes", serde_json::json!({})).unwrap();
+        }
+        assert_eq!(documents(&dir.path().join("apps/_default/data.sqlite")), 1);
     }
 
     #[test]

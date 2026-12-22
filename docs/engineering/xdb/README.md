@@ -2,7 +2,7 @@
 
 `crates/softn-xdb` stores an app's JSON records in named collections in
 SQLite, keeps a Yrs (CRDT) document per collection for its native peer
-protocol, and can export and restore a database. SoftN's desktop runtime and
+protocol where that is used, and can export and restore a database. SoftN's desktop runtime and
 its Rust server are built on it. It was a separate repository until 19
 October 2026, when it was imported here (the commit that added
 `crates/softn-xdb` names the source revision), and it lives only here now.
@@ -22,8 +22,8 @@ Also here: the [networking and restore policy](networking-and-restore-policy.md)
 
 | Consumer | What it uses |
 | --- | --- |
-| Desktop runtime (`apps/softn-loader`) | The crate with its default feature, `tauri-commands`: Tauri commands persist each app's records in SQLite. |
-| Rust server (`apps/softn-host-rust`) | The crate without Tauri (`default-features = false`). It backs the server's collection API, the `.logic` database bridge and synchronized records; a sync push is one `with_batch`. |
+| Desktop runtime (`apps/softn-loader`) | The crate with its default feature, `tauri-commands`: Tauri commands persist each app's records in SQLite. Named apps' databases keep no CRDT documents; the default one, which peer sync is for, does. |
+| Rust server (`apps/softn-host-rust`) | The crate without Tauri and without the peer network (`default-features = false`), and a database that keeps no CRDT documents. It backs the server's collection API, the `.logic` database bridge and synchronized records; a sync push is one `with_transaction`. |
 | Browser runtime, Studio and Builder | Not this crate: SoftN's own TypeScript service (`packages/@softn/core/src/runtime/xdb.ts`). Browser apps use local storage, and editors keep preview data apart from the running app. In the desktop runtime the same service calls this crate's commands. |
 
 Both apps take it by path:
@@ -40,8 +40,8 @@ xdb = { package = "softn-xdb", path = "../../crates/softn-xdb", default-features
 - **Native XDB peer sync (experimental, opt-in):** libp2p, mDNS discovery,
   GossipSub messages and Yrs documents. It is off by default: opening a
   database never starts it; a host enables it explicitly
-  (`set_network_enabled`, which the desktop runtime puts behind a question)
-  and the choice is persisted. The wire protocol carries the default
+  (`set_network_enabled`; the desktop runtime refuses it to an app with its own
+  database, which is every app opened from a file) and the choice is persisted. The wire protocol carries the default
   database only and is a trusted-LAN development feature. See the
   [policy](networking-and-restore-policy.md).
 - **SoftN browser peer sync:** SoftN's separate Yjs + WebRTC implementation,
@@ -67,7 +67,10 @@ A record has `id`, `collection`, `data`, `created_at`, `updated_at` and
 written to it.
 
 - `update_record` merges object fields shallowly; a payload that is not an
-  object replaces `data`.
+  object replaces `data`. `update_record_within` is the same held to a limit
+  on the JSON of the record it makes, not of the change alone
+  (`DbError::RecordTooLarge`): changes of new keys, each small enough, grew
+  one without end. A record already past the limit may still be made smaller.
 - `delete_record` writes a tombstone. `get_collection` hides deleted
   records; the lower-level `get_record` can return a tombstone.
 - `remove_records` removes records of one collection for good: their rows and
@@ -105,6 +108,18 @@ written to it.
   for the collection N times. A write that fails inside the batch and is
   caught still rolls back alone, and the writes around it are in the
   document that is saved.
+- A database opened with `open_without_documents`
+  (`create_shared_db_without_documents`) keeps no CRDT documents: a write is
+  its row, whatever the size of the collection, and answers an empty update.
+  It takes no part in peer sync: `get_full_state`, `get_state_vector`,
+  `get_updates_since` and `apply_remote_update` fail there and say so. The
+  file is the same either way, so it is a choice of the program that opens
+  it and not of the file. What an older version or `open` saved stays until
+  a collection is next written, whose document is then dropped with that
+  write, since it no longer says what the rows do. A database opened with
+  `open` afterwards starts such a collection's document from what is written
+  from then on, and a restore into one gives every record that lacks an entry
+  its own.
 - Nested transactions use savepoints. A failed operation rolls back its
   SQLite writes and its cached CRDT state, also when the caller catches an
   inner error.
@@ -123,8 +138,10 @@ snapshot's, WAL pages included.
 ## The Rust API
 
 Opening `XdbDatabase` or calling `create_shared_db` does not start
-networking. Without the `tauri-commands` feature the networking types are
-still there for a host that creates a node itself.
+networking. The peer network (libp2p and its 200 or so crates) is the
+`network` feature, which `tauri-commands` turns on. Without either the crate
+is the database alone; a host that creates a node itself takes
+`default-features = false, features = ["network"]`.
 
 ```rust
 use std::path::PathBuf;
@@ -148,7 +165,8 @@ fn save_notes() -> DbResult<()> {
 
 | Method | Purpose |
 | --- | --- |
-| `create_record`, `update_record`, `delete_record`, `upsert_record` | Write a record and return its CRDT update. |
+| `open`, `open_without_documents` | Open or create a database, with a CRDT document per collection or without. |
+| `create_record`, `update_record`, `update_record_within`, `delete_record`, `upsert_record` | Write a record and return its CRDT update. |
 | `remove_records` | Remove records of one collection for good (no tombstone); returns the update and the ids another collection holds. |
 | `get_record`, `get_collection`, `get_collections` | Read persisted records and collection names. |
 | `with_transaction` | Run a group of operations in one transaction. |
@@ -223,6 +241,8 @@ From the repository root (CI runs the first, and checks the desktop runtime,
 which compiles the Tauri commands):
 
 ```sh
+cargo test --locked --no-default-features --features network --manifest-path crates/softn-xdb/Cargo.toml
+# the database alone, as the Rust server takes it
 cargo test --locked --no-default-features --manifest-path crates/softn-xdb/Cargo.toml
 # with the Tauri commands' own tests; needs the platform's Tauri build dependencies
 cargo test --locked --manifest-path crates/softn-xdb/Cargo.toml
