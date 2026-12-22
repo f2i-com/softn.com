@@ -18,6 +18,7 @@ import { keepSavedPoint } from './utils/savedPoint';
 import { useProjectStore } from './stores/projectStore';
 import { awaitZippGlue, awaitZippWasmSource, cacheUncontrolledZippEngine, configureZippTorchSource } from '@softn/core/authoring';
 import { hostedEngineSource, hostedGlueSource, isHostedEditor } from '@softn/editor-shared/hostedEditor';
+import { keepPreviewEngines } from '@softn/editor-shared/keepPreviewEngines';
 import zippSource from '../../../packages/@softn/core/wasm-zipp/SOURCE.json';
 
 // In FormLogic the engine comes from the page that opened the Builder, which
@@ -36,6 +37,7 @@ if (isHostedEditor()) {
 } else if (import.meta.env.PROD && !import.meta.env.TAURI_ENV_PLATFORM) {
   // A project can start its first full preview before the editor's service worker takes control.
   cacheUncontrolledZippEngine('softn-full-engine');
+  keepPreviewEngines();
 }
 
 // Prepare the empty workspace before React can mount a classic canvas. A link

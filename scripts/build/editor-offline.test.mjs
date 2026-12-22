@@ -1,6 +1,7 @@
 /**
  * Studio and Builder install their editor tools and lite previews. A project
- * that first needs the full engine downloads it to a separate cache. A page
+ * that first needs the full engine, PHP, Rust, SQLite or torch downloads it to
+ * a separate cache, which answers for it from then on. A page
  * still loads each feature the first time it draws one, as the runtimes do:
  * the editor's entry reaches none of them statically. Read from each editor's
  * own build, when there is one.
@@ -10,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { repoRoot as root } from '../lib/paths.mjs';
+import { editorOnDemandEngines } from './on-demand-chunks.mjs';
 
 const HEAVY = /three|scene3d|gltf|fbx|stl|postprocessing|zxing/i;
 /** Where the site build keeps what its apps built (scripts/build/build-site.mjs). */
@@ -59,7 +61,7 @@ for (const app of ['softn-studio', 'softn-builder']) {
   const manifestPath = path.join(dist, '.vite', 'manifest.json');
   const built = fs.existsSync(manifestPath) && fs.existsSync(path.join(dist, 'sw.js'));
 
-  test(`${app} installs its offline tools and lite runtime and caches the full engine on demand`, { skip: !built && `build apps/${app} first` }, () => {
+  test(`${app} installs its offline tools and lite runtime and caches the engines few projects need on demand`, { skip: !built && `build apps/${app} first` }, () => {
     // Built for the site, what the app built is installed from the site's one
     // folder of built files (shared-assets.mjs): the same files the app ships,
     // each at its shared address.
@@ -84,7 +86,13 @@ for (const app of ['softn-studio', 'softn-builder']) {
       }
     }
     for (const file of compilers) assert.ok(!urls.has(file), file + ' was eagerly cached');
-    assert.deepEqual(files.filter((file) => !urls.has(file)).sort(), [...new Set([...fullEngines, ...classic, ...compilers])].sort());
+    // The engines few projects need. In the site build the container's are not among the app's
+    // own files, but in the shared folder its addresses name.
+    const wanted = (file) => new RegExp('/container-runtime/[0-9a-f]{12}/engines/' + file.replace('.', '\\.') + '$');
+    const onDemand = files.filter((file) => /^assets\/core-runtime\/zipp_torch\.wasm$/.test(file) || editorOnDemandEngines.some((name) => wanted(name).test('/' + file)));
+    assert.ok(onDemand.includes('assets/core-runtime/zipp_torch.wasm'), 'the torch package is available to projects');
+    assert.deepEqual(files.filter((file) => !urls.has(file)).sort(), [...new Set([...fullEngines, ...onDemand, ...classic, ...compilers])].sort());
+    for (const name of editorOnDemandEngines) assert.ok(![...urls].some((url) => wanted(name).test('/' + url)), name + ' is not installed');
     for (const group of ['controls', 'feedback', 'navigation', 'charts', 'scene3d']) {
       assert.ok(classicAssets[group].some((url) => url.includes('/' + group + '-')), group);
     }
@@ -98,12 +106,21 @@ for (const app of ['softn-studio', 'softn-builder']) {
         else assert.ok(urls.has(file), file);
       }
     }
+    // And each is kept once it has been asked for, by a route of the editor's own worker.
+    const folder = sharedWorker ? sharedWorker.slice(0, sharedWorker.lastIndexOf('/')) : `/${app}/assets/container-runtime/0123456789ab`;
+    for (const [address, handler, cacheName] of [
+      ...editorOnDemandEngines.map((name) => [`${folder}/engines/${name}`, 'CacheFirst', 'softn-container-runtime']),
+      [`/${app}/assets/core-runtime/zipp_torch.wasm`, 'NetworkFirst', 'softn-worker-assets'],
+    ]) {
+      const kept = routes.find(({ pattern, flags }) => new RegExp(pattern, flags).test(address));
+      assert.deepEqual([kept?.handler, kept?.cacheName], [handler, cacheName], address);
+    }
     const pathname = sharedWorker ? `/shared/${fullEngines[0]}` : `/${app}/${fullEngines[0]}`;
     const route = routes.find(({ pattern, flags }) => new RegExp(pattern, flags).test(pathname));
     assert.equal(route?.handler, 'CacheFirst', pathname);
     assert.equal(route.cacheName, 'softn-full-engine');
-    for (const wanted of [/\/container-runtime\/[0-9a-f]{12}\/engines\/zipp-javascript-lite\.wasm$/, /^assets\/core-runtime\/zipp_torch\.wasm$/]) {
-      assert.ok([...urls].some((url) => wanted.test(url)), `${wanted} is installed`);
+    for (const name of ['zipp-javascript-lite.wasm', 'zipp-typescript.wasm', 'zipp-php.glue.js', 'zipp-rust.glue.js', 'xdb-wasm.glue.js']) {
+      assert.ok([...urls].some((url) => wanted(name).test('/' + url)), `${name} is installed`);
     }
     const revisioned = new Set(Object.keys(classicRevisions).map((url) => url.replace(SITE_SHARED, 'assets/')));
     for (const name of ['script-worker.js', 'model-worker.js', 'sandbox-worker.js', 'models/kernels.wasm', 'models/gguf_wasm_bg.wasm']) {

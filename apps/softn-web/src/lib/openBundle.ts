@@ -9,7 +9,7 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
 import type { EditMarks, LiveApp, PermissionConfig, PythonProject } from '@softn/core';
-import { ManifestError, readManifest } from '@softn/core/web-host';
+import { ManifestError, readManifest, zippEngineForWorker } from '@softn/core/web-host';
 import { randomUUID } from '@softn/bundle-format/crypto';
 import {
   createAssetResolver,
@@ -175,6 +175,15 @@ export interface OpenBundleHost {
   ) => void;
   /** The same for a web container, whose needs are read from its archive (lib/containerOfflineInstall.ts). */
   installContainerOffline?: (tabId: string, record: CachedApp, archive: Uint8Array) => void;
+}
+
+/**
+ * Whether a `.ui` app has code to run: a file of it, or some in its first page. Told by the
+ * files' names, since a file is unpacked when it is read and most are not read to open an app.
+ */
+function hasLogic(textFiles: ReadonlyMap<string, string>, main: string): boolean {
+  for (const name of textFiles.keys()) if (/\.(?:logic|py)$/i.test(name)) return true;
+  return /<(?:logic|script)[\s>]/i.test(textFiles.get(main) ?? '');
 }
 
 /** One open: the bytes, and where they came from. */
@@ -526,6 +535,9 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
     let parseProblem: string | undefined;
     let live: LiveApp | undefined;
     if (!containerCheck.isWebContainer) {
+      // The engine beside the files that draw the app, and not after them. A failure is
+      // told where the app's logic starts, which asks again.
+      if (hasLogic(textFiles, manifest.main)) void zippEngineForWorker().catch(() => {});
       const { createLiveApp, preloadRememberedFirstDraw, loadXDBData, processBundle } = await preloadUiAppSurface();
       if (placeholderClosed()) return null;
       live = existingTab?.live ?? createLiveApp();

@@ -31,6 +31,28 @@
         if (meta) meta.setAttribute('content', theme === 'light' ? '#f4f6f9' : '#101317');
       })();
     </script>
+    <!--
+      The bundle a link names (?open=) is asked for here, beside the runtime's own
+      scripts and not after they have arrived and run, and src/lib/remoteBundle.ts takes
+      the answer. The rule is resolveBundleUrl's: a .softn of this site over http(s).
+      Not a preload link: Firefox and Safari then fetch the bundle twice.
+    -->
+    <script>
+      (function () {
+        try {
+          var value = new URLSearchParams(location.search).get('open');
+          var url = value && new URL(value, location.origin);
+          if (!url || url.origin !== location.origin || !/^https?:$/.test(url.protocol)) return;
+          if (url.username || url.password || !/\.softn$/i.test(url.pathname)) return;
+          var stop = new AbortController();
+          var response = fetch(url.href, { credentials: 'same-origin', cache: 'no-cache', signal: stop.signal });
+          response.catch(function () {});
+          window.__softnEarlyBundle = { href: url.href, response: response, stop: stop };
+        } catch (e) {
+          /* The runtime asks for it, or says what is wrong with the address. */
+        }
+      })();
+    </script>
     <title>SoftN Web</title>
     <style>
       * {

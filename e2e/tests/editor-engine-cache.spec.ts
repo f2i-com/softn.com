@@ -91,4 +91,60 @@ for (const editor of ['builder', 'studio']) {
       expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
     });
   }
+
+  // The engines few projects need are not installed with an editor: the first preview that
+  // needs one downloads it, and has to leave it for the previews made offline. On a first
+  // visit the page keeps it, and later the editor's service worker does.
+  for (const visit of ['first', 'later']) {
+    test(`${editor} downloads PHP and SQLite for an app that needs them on a ${visit} visit and keeps them offline`, async ({ page, context, offlineSite }) => {
+      test.setTimeout(240_000);
+      const engines = (paths: Iterable<string>) => [...paths].map((path) => /\/engines\/((?:zipp-php|xdb-wasm)\.wasm)$/.exec(path)?.[1]).filter(Boolean).sort();
+      const bytes = containerBundle({
+        'manifest.json': JSON.stringify({ engine: 2, name: 'Plants', version: '1.0.0', main: 'index.html' }),
+        'index.html': `<p id="result">Loading</p><script type="module">
+document.querySelector('#result').textContent = await (await fetch('/api/count')).text();</script>`,
+        'api/index.php': `<?php
+$db = new PDO('sqlite:app.db');
+$db->exec('CREATE TABLE IF NOT EXISTS plants (name TEXT)');
+$db->exec('DELETE FROM plants');
+$db->exec("INSERT INTO plants VALUES ('fern'), ('moss')");
+echo 'PHP counts ' . $db->query('SELECT COUNT(*) FROM plants')->fetchColumn();`,
+      });
+      const requests = requestedWasm(context);
+      const controlled = () => page.evaluate(() => !!navigator.serviceWorker.controller);
+      await keepShadowRoots(page);
+      if (visit === 'later') {
+        // Installed, with nothing previewed yet: neither engine is there.
+        await page.goto(offlineSite.origin + `/${editor}/`);
+        await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+        expect(engines(requests)).toEqual([]);
+        expect(engines(offlineSite.requestedPaths)).toEqual([]);
+        expect(engines(await cachedWasm(page))).toEqual([]);
+      }
+
+      const appPath = '/examples/Plants.softn';
+      offlineSite.files.set(appPath, bytes);
+      const result = () => textIn(page, '#result');
+      await page.goto(offlineSite.origin + `/${editor}/?open=${appPath}&view=preview`);
+      await expect.poll(result, { timeout: 90_000 }).toBe('PHP counts 2');
+      expect(await controlled()).toBe(visit === 'later');
+      await expect.poll(async () => engines(await cachedWasm(page)), { timeout: 30_000 }).toEqual(['xdb-wasm.wasm', 'zipp-php.wasm']);
+      await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+
+      if (editor === 'studio') {
+        await page.getByRole('button', { name: 'Tablet', exact: true }).click();
+        await expect(page.getByRole('status', { name: /Saved to this browser/ })).toBeVisible();
+      }
+      offlineSite.disconnect();
+      await page.reload();
+      if (editor === 'builder') {
+        const chooser = page.waitForEvent('filechooser');
+        await page.getByRole('button', { name: 'Open', exact: true }).click();
+        await (await chooser).setFiles({ name: 'Plants.softn', mimeType: 'application/octet-stream', buffer: bytes });
+        await expect(page.getByTitle('Plants', { exact: true }).first()).toBeVisible();
+        await page.getByRole('button', { name: 'Preview', exact: true }).click();
+      }
+      await expect.poll(result, { timeout: 90_000 }).toBe('PHP counts 2');
+    });
+  }
 }

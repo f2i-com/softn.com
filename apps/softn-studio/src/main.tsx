@@ -18,6 +18,7 @@ import { AppBoundary } from './components/common/AppBoundary';
 import { PWAPrompt } from './components/common/PWAPrompt';
 import { awaitZippGlue, awaitZippWasmSource, cacheUncontrolledZippEngine, configureZippTorchSource } from '@softn/core/authoring';
 import { hostedEngineSource, hostedGlueSource, isHostedEditor } from '@softn/editor-shared/hostedEditor';
+import { keepPreviewEngines } from '@softn/editor-shared/keepPreviewEngines';
 import zippSource from '../../../packages/@softn/core/wasm-zipp/SOURCE.json';
 
 // In FormLogic the engine comes from the page that opened Studio, which has
@@ -42,6 +43,7 @@ if (isHostedEditor()) {
 } else if (import.meta.env.PROD) {
   // A project can start its first full preview before the editor's service worker takes control.
   cacheUncontrolledZippEngine('softn-full-engine');
+  keepPreviewEngines();
 }
 
 

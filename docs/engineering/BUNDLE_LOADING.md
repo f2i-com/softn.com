@@ -213,6 +213,52 @@ its own per-bundle `documentCache` for the `.ui` files it composes for
 imports, and `useDynamicSoftN` parses the file it watches on disk. Neither
 is on the render path above.
 
+## An app opened by its address
+
+A link to `/web/?open=<bundle>` was answered one step at a time: the page, its
+scripts, the bundle, then the files that draw a `.ui` app, and the engine its
+logic runs in once those had loaded. Two of the steps now start early:
+
+- `apps/softn-web/index.html` asks for the bundle itself, in an inline script,
+  while the runtime's own scripts are on their way. It asks for exactly what the
+  runtime would (the rule of `resolveBundleUrl`: a `.softn` of this origin over
+  http(s), with no credentials in its address) with the same options, and leaves
+  the answer in `window.__softnEarlyBundle` for `fetchRemoteBundle`, which takes
+  it once. It is not `<link rel="preload">`: the runtime asks with
+  `cache: 'no-cache'`, and Firefox and WebKit then download the file twice.
+- `openBundle` asks for the engine as soon as the files of a `.ui` app show it
+  has logic (a `.logic` or `.py` file, or a `<logic>` or `<script>` in its first
+  page), beside the files that draw it. An app without any fetches no engine.
+
+`apps/softn-web/test/earlyStart.test.ts` holds both, and the inline script to
+`resolveBundleUrl`.
+
+## The two readers of a `.ui` page
+
+The v1 hosts parse a page with `packages/@softn/core/src/parser`. The container
+(`/play/<slug>`, `<softn-app>`) compiles it to one JavaScript module instead, with
+`crates/softn-core/src/legacy_ui.rs`, shipped as
+`packages/@softn/container/wasm-kernel/softn_wasm_bg.wasm`. After a change there run
+`npm run build:wasm-kernel -w @softn/container` and then the package's own build.
+
+- **The same words are drawn by both.** What a stray `#else` or `#end`, an
+  `#else if`, a `\#end`, a `<` in a sentence and a forgotten `>` come to is
+  written once, in `crates/softn-core/tests/ui-text-cases.json`. The crate's
+  tests hold the compiler's source to it, and
+  `packages/@softn/container/test/legacy-ui-compile.test.ts` holds the classic
+  parser and the shipped kernel to it. A new rule starts as a case there.
+- **It runs on the page's main thread**, so its time grows with the size of the
+  source and nothing else: every scan goes over a byte a fixed number of times.
+  An app with more than 8 MB of `.ui` and `.logic` files is refused with a
+  message, and at most 20 mistakes are listed.
+- **It does not panic.** A panic in the kernel leaves it unusable for the next
+  app on the page. `no_damaged_page_stops_the_compiler` cuts and changes pages in
+  every way it can; run it after touching the reader.
+
+They still differ in two things. A block header without parentheses (`#if ok`,
+to the end of its line) is read by the first and makes a module that does not
+load in the second. Only the first repairs HTML nesting (a `<p>` inside a `<p>`).
+
 ## What this does not change: downloaded bytes
 
 The whole archive is still fetched, and digested, before any of the above

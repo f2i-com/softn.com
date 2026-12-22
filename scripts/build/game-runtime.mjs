@@ -19,6 +19,8 @@ export function gameRuntimePlugin() {
         entryPoints: ['apps/softn-game/src/guest.ts'], write: false, bundle: true,
         format: 'esm', target: 'es2020', external: ['three'], alias: { '@softn/game': gameSdk },
         define: { __SOFTN_GAME_GUEST__: 'true', __SOFTN_GAME_AGENT__: String(agent) }, metafile: true,
+        // Every exported game carries this file. Names stay, so an error in a game can still be read.
+        minifyWhitespace: true, minifySyntax: true,
       });
       // Leave the manual clock and guest adapter out of ordinary exports.
       // Keep one copy of the shared SDK source in the editor's JS chunk.

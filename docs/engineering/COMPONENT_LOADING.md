@@ -32,12 +32,20 @@ or `ensureRuntimeComponents` in the plugin's generated modules): a preview,
 the Builder's canvas or a built app fetches a feature the first time a page
 draws it, so a page with a chart fetches the charts and a page with no
 `Scene3D` never fetches Three.js. Studio and Builder precache their editing
-tools, lite and TypeScript engines, Three.js and its addons, the QR decoder
-and the workers' files under `core-runtime/`. They leave the full ZIPP engine
-out of that install. The first preview that requires it downloads the
-content-hashed binary and saves it for offline previews.
-`scripts/build/editor-offline.test.mjs` checks the emitted precaches
-and the route for that binary. The Builder's entry fell from 2.4 MB to 1.1 MB. SoftN Web keeps
+tools, lite and TypeScript engines, Three.js and its addons and the QR
+decoder. They leave out of that install the engines few projects need: the
+full ZIPP engine, PHP, Rust, the SQLite of an app's backend and the torch
+package (`editorOnDemandGlobs` in `scripts/build/on-demand-chunks.mjs`).
+Until 2026-12-22 the last four were installed too, 4.1 of the 8.7 MB a first
+visit to either editor downloaded. The first preview that needs one downloads
+it, and it is kept for previews offline: by the editor's service worker, in
+the same caches SoftN Web uses, and on a first visit, whose page that worker
+does not answer yet, by the page
+(`packages/@softn/editor-shared/src/keepPreviewEngines.ts`; the full engine by
+`cacheUncontrolledZippEngine`). So an app on one of these opens offline in an
+editor once it has been previewed online, and Studio's line about working
+offline says so. `scripts/build/editor-offline.test.mjs` checks the emitted
+precaches and the routes for these files. The Builder's entry fell from 2.4 MB to 1.1 MB. SoftN Web keeps
 the shell-only precache below, and installs each app it opens. Studio's agent check, which reads what a
 page shows, preloads every component the page names (on every branch) before
 it renders. The Builder's canvas draws the minimal set at once (it imports

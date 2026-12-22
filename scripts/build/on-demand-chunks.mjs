@@ -159,6 +159,7 @@ export const onDemandGlobIgnores = [
   '**/assets/guest-indexeddb-*.js',
   '**/assets/guest-three-native-*.js',
   '**/assets/guest-vendors-*.js',
+  '**/assets/guest-web-extras-*.js',
   '**/assets/guest-worker-scope-*.js',
   '**/assets/guest-webgl-*.js',
   '**/assets/guest-react-vendor-*.js',
@@ -178,6 +179,55 @@ export const onDemandGlobIgnores = [
  * The runtime routes that keep what a page fetched on demand, so it works
  * offline after its first use.
  */
+const workerAssetRuntimeCaching = {
+  // The workers' files under assets/core-runtime/ (the script worker of an
+  // app that runs in one, the local-model worker) and the torch package. The
+  // route for hashed chunks cannot hold them: they sit two directories down. NetworkFirst rather than
+  // CacheFirst because a worker's entry keeps one name across builds —
+  // `runtime/script-worker.js` — and a worker served from a cache after a
+  // deployment would be the previous release's, talking to this release's
+  // main thread. Online it is always the current one, and the copy is
+  // refreshed; offline the copy answers.
+  urlPattern: /\/assets\/core-runtime\/.+\.(?:js|wasm|json)$/,
+  handler: 'NetworkFirst',
+  options: {
+    cacheName: 'softn-worker-assets',
+    networkTimeoutSeconds: 4,
+    expiration: { maxEntries: 40, maxAgeSeconds: 60 * 60 * 24 * 30 },
+    cacheableResponse: { statuses: [0, 200] },
+  },
+};
+
+const containerRuntimeCaching = {
+  // What @softn/container fetches for an app it runs: its Worker, the engine of the app's
+  // tier and that engine's bindings, a vendor module. Its folder is named by the digest of
+  // its contents (container-runtime-assets.mjs), in the app or under the site's /shared/,
+  // so a copy is right for as long as anything asks for it: CacheFirst, like the hashed
+  // chunks. The runtime keeps only what an app it opened needed.
+  urlPattern: /\/(?:assets|shared)\/container-runtime\/[0-9a-f]{12}\/.+\.(?:m?js|wasm|json|txt|css)$/,
+  handler: 'CacheFirst',
+  options: {
+    cacheName: 'softn-container-runtime',
+    expiration: { maxEntries: 160, maxAgeSeconds: 60 * 60 * 24 * 30 },
+    cacheableResponse: { statuses: [0, 200] },
+  },
+};
+
+/**
+ * The engines Studio and Builder do not install: PHP, Rust and the SQLite of an app's backend,
+ * and the torch package. Each is used by few projects, and together they were nearly half of
+ * what a first visit downloaded. A preview that needs one fetches it, and the routes below
+ * keep it for previews offline (packages/@softn/editor-shared/src/keepPreviewEngines.ts for
+ * the first page, which the service worker does not answer yet).
+ */
+export const editorOnDemandEngines = ['zipp-php.wasm', 'zipp-rust.wasm', 'xdb-wasm.wasm'];
+export const editorOnDemandGlobs = [
+  fullEngineGlob,
+  ...editorOnDemandEngines.map((name) => `**/container-runtime/*/engines/${name}`),
+  '**/assets/core-runtime/zipp_torch.wasm',
+];
+export const editorRuntimeCaching = [fullEngineRuntimeCaching, workerAssetRuntimeCaching, containerRuntimeCaching];
+
 export const onDemandRuntimeCaching = [
   fullEngineRuntimeCaching,
   {
@@ -207,36 +257,6 @@ export const onDemandRuntimeCaching = [
       cacheableResponse: { statuses: [0, 200] },
     },
   },
-  {
-    // The workers' files under assets/core-runtime/ (the script worker of an
-    // app that runs in one, the local-model worker). The route above cannot
-    // hold them: they sit two directories down. NetworkFirst rather than
-    // CacheFirst because a worker's entry keeps one name across builds —
-    // `runtime/script-worker.js` — and a worker served from a cache after a
-    // deployment would be the previous release's, talking to this release's
-    // main thread. Online it is always the current one, and the copy is
-    // refreshed; offline the copy answers.
-    urlPattern: /\/assets\/core-runtime\/.+\.(?:js|wasm|json)$/,
-    handler: 'NetworkFirst',
-    options: {
-      cacheName: 'softn-worker-assets',
-      networkTimeoutSeconds: 4,
-      expiration: { maxEntries: 40, maxAgeSeconds: 60 * 60 * 24 * 30 },
-      cacheableResponse: { statuses: [0, 200] },
-    },
-  },
-  {
-    // What @softn/container fetches for an app it runs: its Worker, the engine of the app's
-    // tier and that engine's bindings, a vendor module. Its folder is named by the digest of
-    // its contents (container-runtime-assets.mjs), in the app or under the site's /shared/,
-    // so a copy is right for as long as anything asks for it: CacheFirst, like the hashed
-    // chunks above. The runtime keeps only what an app it opened needed.
-    urlPattern: /\/(?:assets|shared)\/container-runtime\/[0-9a-f]{12}\/.+\.(?:m?js|wasm|json|txt|css)$/,
-    handler: 'CacheFirst',
-    options: {
-      cacheName: 'softn-container-runtime',
-      expiration: { maxEntries: 160, maxAgeSeconds: 60 * 60 * 24 * 30 },
-      cacheableResponse: { statuses: [0, 200] },
-    },
-  },
+  workerAssetRuntimeCaching,
+  containerRuntimeCaching,
 ];

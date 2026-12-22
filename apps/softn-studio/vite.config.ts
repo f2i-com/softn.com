@@ -11,7 +11,7 @@ import { exampleBundlesPlugin } from '../../scripts/dev/example-bundles.mjs';
 import { scriptPolicyPlugin } from '../../scripts/build/script-policy.mjs';
 import { buildSourcemaps } from '../../scripts/build/sourcemaps.mjs';
 import { sharedRenderBuiltUrl, woff2OnlyFontsPlugin } from '../../scripts/build/shared-assets.mjs';
-import { fullEngineGlob, fullEngineRuntimeCaching, sharedChunkGroups } from '../../scripts/build/on-demand-chunks.mjs';
+import { editorOnDemandGlobs, editorRuntimeCaching, sharedChunkGroups } from '../../scripts/build/on-demand-chunks.mjs';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 
@@ -68,9 +68,10 @@ export default defineConfig({
       },
       workbox: {
         // Install the editor tools and lite previews for offline use. A preview that needs
-        // the full engine fetches it once, into the same runtime cache as SoftN Web.
+        // the full engine, PHP, Rust, SQLite or torch fetches it once, into the same runtime
+        // caches as SoftN Web.
         globPatterns: ['**/*.{js,css,html,svg,png,jpg,woff2,wasm}'],
-        globIgnores: [fullEngineGlob, '**/container-runtime/*/extensions/**'],
+        globIgnores: [...editorOnDemandGlobs, '**/container-runtime/*/extensions/**'],
         sourceCompilers: true,
         // Full-tier web previews import this helper even when the project has
         // never used a classic component. Its JS must be available offline.
@@ -80,7 +81,7 @@ export default defineConfig({
           '../../packages/@softn/components/dist/theme.js',
           '../../packages/@softn/components/dist/lazy.js',
         ],
-        runtimeCaching: [fullEngineRuntimeCaching],
+        runtimeCaching: editorRuntimeCaching,
         // What a web-container preview runs on (@softn/container's Worker, the engines
         // core does not carry, the vendor modules): under assets/ in a build of Studio
         // alone, where the globs find it; in the site build in the one folder all four

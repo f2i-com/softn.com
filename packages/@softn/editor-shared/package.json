@@ -22,6 +22,7 @@
     "./webSourceCompiler": "./src/webSourceCompiler.ts",
     "./prepareWebSource": "./src/prepareWebSource.ts",
     "./useCompilerOfflineNotice": "./src/useCompilerOfflineNotice.ts",
+    "./keepPreviewEngines": "./src/keepPreviewEngines.ts",
     "./useHostedSaveLabel": "./src/useHostedSaveLabel.ts",
     "./directPublish": "./src/directPublish.ts",
     "./PublishModal": "./src/PublishModal.tsx",

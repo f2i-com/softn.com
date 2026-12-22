@@ -23,7 +23,8 @@ interface Props {
   active: boolean;
   bytes: Uint8Array;
   normal: ReactElement;
-  graphicsFailure: boolean;
+  /** Why the game cannot be drawn here. */
+  graphicsFailure?: string;
   clearFailure: () => void;
 }
 
@@ -88,7 +89,7 @@ export default function AgentPlayer({name, digest, version, active, offer, bytes
     if (graphicsFailure && game && !grant) {
       setPlay(false);
       setOpen(true);
-      setNotice('Graphics startup failed. WebGL or WebGPU is unavailable.');
+      setNotice(graphicsFailure);
     }
   }, [graphicsFailure, game, grant]);
   useLayoutEffect(() => {

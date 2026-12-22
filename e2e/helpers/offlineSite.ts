@@ -16,6 +16,8 @@ function endToEndHeaders(headers: http.IncomingHttpHeaders): http.OutgoingHttpHe
 interface OfflineSite {
   origin: string;
   disconnect: () => void;
+  /** Files of the test's own, by path, which a service worker is given as the page is. */
+  files: Map<string, Buffer>;
   /** Includes service-worker requests which some browsers omit from page events. */
   requestedPaths: Set<string>;
 }
@@ -31,8 +33,16 @@ export const test = base.extend<{ offlineSite: OfflineSite }>({
       ? new https.Agent({ keepAlive: true, maxSockets: 8 })
       : new http.Agent({ keepAlive: true, maxSockets: 8 });
     const requestedPaths = new Set<string>();
+    const files = new Map<string, Buffer>();
     const server = http.createServer((req, res) => {
-      if (req.url) requestedPaths.add(new URL(req.url, upstream).pathname);
+      const { pathname } = new URL(req.url ?? '/', upstream);
+      if (req.url) requestedPaths.add(pathname);
+      const file = files.get(pathname);
+      if (file) {
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': file.length });
+        res.end(file);
+        return;
+      }
       const remote = request(upstream, {
         path: req.url,
         method: req.method,
@@ -53,7 +63,7 @@ export const test = base.extend<{ offlineSite: OfflineSite }>({
       agent.destroy();
     };
     try {
-      await use({ origin: 'http://127.0.0.1:' + (server.address() as AddressInfo).port, disconnect, requestedPaths });
+      await use({ origin: 'http://127.0.0.1:' + (server.address() as AddressInfo).port, disconnect, files, requestedPaths });
     } finally {
       disconnect();
     }

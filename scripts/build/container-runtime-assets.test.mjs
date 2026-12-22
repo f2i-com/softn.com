@@ -45,6 +45,8 @@ const RUNTIME = {
   'engines/zipp-python-base.glue.js': Buffer.from('export default 4;'),
   'engines/zipp-torch.wasm': WASM(5),
   'engines/zipp-torch.wasm.br': Buffer.from('br'),
+  'engines/zipp-php.wasm': WASM(6),
+  'engines/zipp-php.glue.js': Buffer.from('export default 6;'),
   'vendor/three.js': Buffer.from('export const REVISION = "170";'),
 };
 
@@ -52,6 +54,8 @@ const HOSTED = [
   'container-worker.js',
   'engines/zipp-javascript-lite.glue.js',
   'engines/zipp-javascript-lite.wasm',
+  'engines/zipp-php.glue.js',
+  'engines/zipp-php.wasm',
   'engines/zipp-python-base.glue.js',
   'engines/zipp-typescript.glue.js',
   'engines/zipp-typescript.wasm',
@@ -224,8 +228,10 @@ test('in the site build an app names the shared folder and keeps none of its own
   const precached = precacheEntries(path.join(temp, 'web'), { globPatterns: ['**/*.js'] });
   assert.ok(precached.some(({ url }) => url === entry));
   assert.ok(precached.some(({ url }) => url === backendEntry));
-  // What an app that installs everything precaches: the shared folder's files, by address.
-  assert.deepEqual(sharedContainerPrecache(env, runtime), HOSTED.map((name) => ({ url: `/shared/container-runtime/${digest}/${name}`, revision: null })));
+  // What an editor installs: the shared folder's files, by address, less the engines few projects need.
+  const installed = HOSTED.filter((name) => !/^engines\/(?:zipp-php|zipp-rust|xdb-wasm)\.wasm$/.test(name));
+  assert.ok(installed.length < HOSTED.length, 'the fixture has one of them');
+  assert.deepEqual(sharedContainerPrecache(env, runtime), installed.map((name) => ({ url: `/shared/container-runtime/${digest}/${name}`, revision: null })));
   assert.deepEqual(sharedContainerPrecache({}, runtime), []);
   assert.equal(sharedContainerRuntimeBase({}), null);
   for (const bad of ['shared/container-runtime/', '/shared/container-runtime', 'https://cdn.example/x/', '/a b/']) {

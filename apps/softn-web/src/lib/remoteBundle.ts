@@ -36,6 +36,24 @@ export interface RemoteBundle {
   directorySlug?: string;
 }
 
+/** The bundle index.html asked for before these scripts had arrived, until it is taken. */
+interface EarlyBundle {
+  href: string;
+  response: Promise<Response>;
+  stop: AbortController;
+}
+
+/** The answer to `href` index.html already asked for, once, given up when `signal` says so. */
+function takeEarlyBundle(href: string, signal?: AbortSignal): Promise<Response> | undefined {
+  const page = globalThis as { __softnEarlyBundle?: EarlyBundle };
+  const early = page.__softnEarlyBundle;
+  if (early?.href !== href) return undefined;
+  delete page.__softnEarlyBundle;
+  if (signal?.aborted) early.stop.abort();
+  signal?.addEventListener('abort', () => early.stop.abort(), { once: true });
+  return early.response;
+}
+
 /**
  * Download a bundle, giving up rather than growing without bound. `name` is
  * what its loading screen calls it while it arrives; without one, the
@@ -44,7 +62,8 @@ export interface RemoteBundle {
 export async function fetchRemoteBundle(url: URL, signal?: AbortSignal, name?: string): Promise<RemoteBundle> {
   // The signal lets a closed tab stop its own download rather than leaving a
   // bundle arriving for a tab that no longer exists.
-  const response = await fetch(url.href, { credentials: 'same-origin', signal, cache: 'no-cache' });
+  // index.html asks for the one in the page's address with the same options.
+  const response = await (takeEarlyBundle(url.href, signal) ?? fetch(url.href, { credentials: 'same-origin', signal, cache: 'no-cache' }));
 
   if (!response.ok) {
     throw new Error(`Could not fetch ${url.pathname} (HTTP ${response.status} ${response.statusText}).`);

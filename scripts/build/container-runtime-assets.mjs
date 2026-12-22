@@ -47,6 +47,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { editorOnDemandEngines } from './on-demand-chunks.mjs';
 
 const defaultContainerRuntimeRoot = fileURLToPath(
   new URL('../../packages/@softn/container/dist/runtime/', import.meta.url)
@@ -161,7 +162,8 @@ export function sharedContainerRuntimeBase(env = process.env) {
 
 /**
  * In the site build, the shared folder's files as precache entries, for an app that installs
- * everything it ships (Studio, the Builder): its own output holds none of them to find. No
+ * what it ships (Studio, the Builder), less the engines few projects need
+ * (on-demand-chunks.mjs): its own output holds none of them to find. No
  * revisions, as their addresses change with their content. Elsewhere nothing: the files are
  * in the app's own output, where its precache finds them.
  */
@@ -172,7 +174,9 @@ export function sharedContainerPrecache(env = process.env, sourceRoot = defaultC
   // ZIPP runtime extension packs (`extensions/`) so Workbox stays small & lazy-loads on demand.
   const digestOpts = { includeExtensions: extensionsProfileEnabled(env) };
   const digest = containerRuntimeDigest(sourceRoot, digestOpts);
-  return hostedRuntimeFiles(sourceRoot, { includeExtensions: false }).map((file) => ({ url: `${base}${digest}/${file}`, revision: null }));
+  return hostedRuntimeFiles(sourceRoot, { includeExtensions: false })
+    .filter((file) => !editorOnDemandEngines.includes(file.replace(/^engines\//, '')))
+    .map((file) => ({ url: `${base}${digest}/${file}`, revision: null }));
 }
 
 /**

@@ -75,6 +75,14 @@ describe('installing a web container for offline use', () => {
     expect(asked(fetch)).toEqual(expect.arrayContaining(['vendor/three-webgpu.js', 'backend-worker.js', 'engines/xdb-wasm.wasm']));
   });
 
+  it('holds the parts of a browser an app may name, which its files are not read for here', async () => {
+    const fetch = serve();
+    fetch.mockImplementation(async (input) => new Response(String(input).endsWith('/container-worker.js') ? `import('./worker-chunks/guest-web-extras-a.js'); import('./worker-chunks/guest-indexeddb-a.js');` : ''));
+    const result = await installContainerOffline(app('plain'), options(container({}), { fetch }));
+    expect(result.ready).toBe(true);
+    expect(asked(fetch).filter((p) => p.startsWith('worker-chunks/'))).toEqual(['worker-chunks/guest-web-extras-a.js']);
+  });
+
   it('does not report a game ready when its renderer imports a missing shared chunk', async () => {
     const fetch = serve(['chunk-missing.js']);
     fetch.mockImplementation(async (input) => {

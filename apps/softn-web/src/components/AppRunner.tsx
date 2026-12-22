@@ -5,6 +5,7 @@ import { requestedCapabilities } from '@softn/runtime-shell/consent';
 import { WebContainerView } from '@softn/runtime-shell/WebContainerView';
 import { createUiBackendBridge, hasEmbeddedBackend } from '@softn/runtime-shell/uiBackendBridge';
 import { LoadProgress } from '@softn/runtime-shell/LoadProgress';
+import { graphicsProblem } from '@softn/runtime-shell/failure';
 import { containerStoragePrefix } from '../lib/appCacheStorage';
 import { buildRunnerInitialState, savedSyncRoomKey } from '../lib/runnerState';
 import { getLoadedUiAppSurface, preloadUiAppSurface, type LoadedUiAppSurface } from '../lib/uiSurfaceLoader';
@@ -100,11 +101,13 @@ interface ErrorBoundaryState {
 
 /**
  * The box an app renders into: everything below the permission bar. See the
- * comment where it is used for why it contains the app's paint.
+ * comment where it is used for why it contains the app's paint. All of the tab
+ * and then shrunk for the bar: with a basis of `auto` the browser lays a tall
+ * app out twice at each change in it, once to learn its height.
  */
 const APP_BOX_STYLE: React.CSSProperties = {
   position: 'relative',
-  flex: '1 1 auto',
+  flex: '1 1 100%',
   minHeight: 0,
   display: 'flex',
   flexDirection: 'column',
@@ -413,7 +416,7 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
     return buildRunnerInitialState({ initialPage, savedRoom });
   }, [initialPage, runtimeAppId]);
 
-  const [graphicsFailure, setGraphicsFailure] = useState<Uint8Array>();
+  const [graphicsFailure, setGraphicsFailure] = useState<{ bytes?: Uint8Array; why: string }>();
 
   // Skeleton tab (source not yet loaded) — show loading inside the tab
   if (!source) {
@@ -511,9 +514,8 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
               active={active}
               theme={themeMode === 'dark' || themeMode === 'light' ? themeMode : hostSiteTheme}
               onConsole={agentOffer ? (level, text) => {
-                if (level === 'error' && /Graphics startup failed|WebGL.*context|context.*WebGL/i.test(text)) {
-                  setGraphicsFailure(bundleData);
-                }
+                const why = level === 'error' && graphicsProblem(text);
+                if (why) setGraphicsFailure({ bytes: bundleData, why });
                 // eslint-disable-next-line no-console -- preserve the container's normal diagnostics
                 console[level]('[SoftN app]', text);
               } : undefined}
@@ -675,7 +677,7 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
       {agentOffer && bundleData && appId && !editMarks ? (
         <React.Suspense fallback={startingScreen(false)}>
           <AgentPlayer key={appId} name={appName} version={bundleVersion} digest={appId} offer={agentOffer}
-            bytes={bundleData} active={active} normal={normalPlayer} graphicsFailure={graphicsFailure === bundleData}
+            bytes={bundleData} active={active} normal={normalPlayer} graphicsFailure={graphicsFailure?.bytes === bundleData ? graphicsFailure?.why : undefined}
             clearFailure={() => setGraphicsFailure(undefined)} />
         </React.Suspense>
       ) : normalPlayer}

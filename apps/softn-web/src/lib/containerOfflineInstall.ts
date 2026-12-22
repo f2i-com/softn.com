@@ -161,7 +161,8 @@ async function performInstall(app: ContainerInstallApp, options: ContainerInstal
       queued.add(path);
       pending.push(path);
     };
-    const wantedChunkPrefixes: string[] = ['chunk-'];
+    // The parts of a browser an app may name (guest-web-extras.ts) are one small file: always held.
+    const wantedChunkPrefixes: string[] = ['chunk-', 'guest-web-extras-'];
     const wf = new Set(needs.workerFeatures ?? []);
     if (needs.three) wantedChunkPrefixes.push('three-worker-host-', 'guest-three-native-');
     if (wf.has('webgpu')) {
