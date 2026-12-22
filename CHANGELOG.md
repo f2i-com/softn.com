@@ -32,6 +32,7 @@ section here. Write the section before tagging. Headings are the tag
 - **Player.** The runtime's editor runs an edited app's backend with the edits. An update is offered the older version's data only when there is some, and all of it is copied or none.
 - **SoftN Stream.** Fast scrolling and high-refresh screens no longer end a session for flooding. A reload waits for the visitor's own place to be free. Characters typed with Option on a Mac arrive. The viewer says why a session ended.
 - **Directory.** A backup restored with `--force` leaves the server's own `data/.env` in place. Strangers' MCP registrations no longer shut out the owner's next client. Choosing a second bundle on the publish form replaces the first one's details and keeps what you typed.
+- **Safari.** Menus no longer close before what is pressed in them is chosen. This was so in the runtime, the editors, on the front page and in an app on a page of its own.
 - **Checks.** A push to `main` is compared with the last commit that passed CI to decide whether the Rust and runner jobs run. Hosted app packages keep every runtime file that an app inside the app may need.
 
 ## v0.0.62
