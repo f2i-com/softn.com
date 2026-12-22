@@ -1,0 +1,124 @@
+/*
+ * The list of SoftN's sections (ProductMenu.tsx), behind "Menu" in the product
+ * bar on a phone and behind the logo in Game Studio, which has a header of its
+ * own. Drawn from the shared tokens; the second value of each is the dark
+ * theme's, for a page that does not load them. A header with colours of its
+ * own sets the --softn-menu-* names. The sizes have a floor in pixels, because
+ * Game Studio's rem is 13 of them.
+ */
+
+.softn-menu {
+  --menu-ground: var(--softn-menu-ground, var(--ink-2, #161a20));
+  --menu-hover: var(--softn-menu-hover, var(--ink-3, #1d222a));
+  --menu-line: var(--softn-menu-line, var(--line, #262c36));
+  --menu-text: var(--softn-menu-text, var(--paper, #f2f0ec));
+  --menu-dim: var(--softn-menu-dim, var(--dim, #8b94a2));
+  --menu-focus: var(--softn-menu-focus, var(--mint, #35e0c0));
+  position: relative;
+  flex-shrink: 0;
+  font-family: var(--body, 'IBM Plex Sans', system-ui, sans-serif);
+}
+
+.softn-menu > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: max(44px, 2.75rem);
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.softn-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* Which way it opens, in the text's own colour. */
+.softn-menu > summary::after {
+  content: '';
+  width: 0.4375rem;
+  height: 0.4375rem;
+  margin: 0 0.125rem 0.1875rem 0;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  opacity: 0.7;
+  transform: rotate(45deg);
+}
+
+.softn-menu[open] > summary::after {
+  margin-bottom: -0.25rem;
+  transform: rotate(225deg);
+}
+
+.softn-menu > summary:focus-visible,
+.softn-menu-list a:focus-visible {
+  outline: 2px solid var(--menu-focus);
+  outline-offset: -2px;
+}
+
+.softn-menu-list {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 0.375rem);
+  left: 0;
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 2rem));
+  max-height: calc(100dvh - 72px);
+  margin: 0;
+  padding: 0.375rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  color: var(--menu-text);
+  background: var(--menu-ground);
+  border: 1px solid var(--menu-line);
+  border-radius: 10px;
+  text-align: left;
+  white-space: normal;
+}
+
+.softn-menu-list li {
+  margin: 0;
+  padding: 0;
+}
+
+/* The source is the one line that is not a place in SoftN. */
+.softn-menu-list li:last-child {
+  margin-top: 0.375rem;
+  padding-top: 0.375rem;
+  border-top: 1px solid var(--menu-line);
+}
+
+.softn-menu-list a {
+  display: grid;
+  grid-template-columns: max(100px, 6.25rem) minmax(0, 1fr);
+  align-items: center;
+  column-gap: 0.75rem;
+  box-sizing: border-box;
+  min-height: max(44px, 2.75rem);
+  padding: 0.375rem 0.75rem;
+  border-radius: 6px;
+  color: inherit;
+  font-size: max(14px, 0.875rem);
+  font-weight: 400;
+  line-height: 1.35;
+  letter-spacing: 0;
+  text-decoration: none;
+}
+
+.softn-menu-list strong {
+  font-weight: 600;
+}
+
+.softn-menu-list span {
+  color: var(--menu-dim);
+}
+
+.softn-menu-list a:is(:hover, [aria-current='page'], [aria-current='true']) {
+  background: var(--menu-hover);
+}

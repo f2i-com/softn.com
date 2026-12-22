@@ -14,7 +14,7 @@
  * it anything.
  */
 
-import { DEFAULT_URLS, type ProductUrls } from './ProductBar';
+import { DEFAULT_URLS, type ProductUrls } from './sections';
 
 export interface SiteUrlInputs {
   /** A desktop (Tauri) build: the site is softn.com, wherever the app runs. */

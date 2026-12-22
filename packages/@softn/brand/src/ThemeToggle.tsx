@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { currentTheme, setTheme, subscribeTheme, type Theme } from './theme';
 
 /**
@@ -11,22 +11,13 @@ import { currentTheme, setTheme, subscribeTheme, type Theme } from './theme';
  * follows the OS live, including while it is open.
  */
 export function ThemeToggle({ className = 'softn-theme-toggle' }: { className?: string }): React.ReactElement {
-  // Seeded from what the pre-paint script decided, so the button agrees with
-  // the page on its very first frame.
-  const [theme, setThemeState] = useState<Theme>(currentTheme);
-
-  useEffect(() => subscribeTheme(setThemeState), []);
-
-  const flip = useCallback(() => {
-    const next: Theme = theme === 'dark' ? 'light' : 'dark';
-    setThemeState(next);
-    setTheme(next);
-  }, [theme]);
-
+  // What the pre-paint script decided, so the button agrees with the page on its very first frame. A page that was
+  // drawn before there was a browser has the dark theme's button; it is put right in place once the script is there.
+  const theme = useSyncExternalStore<Theme>(subscribeTheme, currentTheme, () => 'dark');
   const goingTo = theme === 'dark' ? 'light' : 'dark';
 
   return (
-    <button type="button" className={className} onClick={flip} aria-label={`Switch to ${goingTo} mode`} title={`Switch to ${goingTo} mode`}>
+    <button type="button" className={className} onClick={() => setTheme(goingTo)} aria-label={`Switch to ${goingTo} mode`} title={`Switch to ${goingTo} mode`}>
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
         {theme === 'dark' ? (
           <>

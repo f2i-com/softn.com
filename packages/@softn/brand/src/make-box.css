@@ -1,0 +1,331 @@
+/*
+ * The box where a person says what they want to make (MakeBox.tsx): on the
+ * front page and at the top of Agent. The two brackets are the only colour in
+ * it: coral is the language, what you type. The field's ring is the ink.
+ */
+
+.softn-make {
+  --bracket: 1.875rem;
+  max-width: 47.5rem;
+  color: var(--paper);
+  font-family: var(--body);
+}
+
+.softn-make :is(button, a, legend, span, label) {
+  font-family: inherit;
+}
+
+.softn-make-label {
+  margin: 0 0 0.625rem;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.softn-make-heading {
+  margin: 0 0 1.25rem;
+  font-family: var(--display);
+  font-size: clamp(1.75rem, 3.2vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+
+.softn-make-heading label {
+  font-family: var(--display);
+}
+
+/* What is in the box lines up with what is over and under it, and the brackets hang in the
+   page's margin. Where the margin is too narrow for them, the field alone makes room. */
+.softn-make-field {
+  position: relative;
+  margin-inline: var(--bracket);
+}
+
+@media (min-width: 900px) {
+  .softn-make-field {
+    margin-inline: 0;
+  }
+}
+
+.softn-make-field textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 7.5rem;
+  margin: 0;
+  padding: 1rem 1.125rem;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--ink-2);
+  color: var(--paper);
+  font: 400 1.0625rem/1.6 var(--body);
+  /* The row under it, with the button, comes into view with it. */
+  scroll-margin-block: 5rem;
+}
+
+.softn-make-field textarea::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+
+.softn-make-field textarea:hover {
+  border-color: var(--line-strong);
+}
+
+.softn-make-field textarea:focus-visible {
+  outline: 2px solid var(--paper);
+  outline-offset: -1px;
+  border-radius: 12px;
+}
+
+.softn-make-bracket {
+  position: absolute;
+  top: 0;
+  width: 1.125rem;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: var(--coral);
+  stroke-width: 4px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 150ms var(--ease);
+}
+
+.softn-make-bracket-left {
+  left: calc(-1 * var(--bracket));
+}
+
+.softn-make-bracket-right {
+  right: calc(-1 * var(--bracket));
+}
+
+/* The field is taken up: the brackets make room for it. */
+@media (prefers-reduced-motion: no-preference) {
+  .softn-make-field:focus-within .softn-make-bracket-left {
+    transform: translateX(-4px);
+  }
+
+  .softn-make-field:focus-within .softn-make-bracket-right {
+    transform: translateX(4px);
+  }
+}
+
+.softn-make-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.875rem;
+}
+
+/* ── App or 3D game: white on a quiet track, as the editors' switches are ── */
+
+.softn-make-kinds {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--ink-3);
+}
+
+.softn-make-kinds legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.softn-make-kinds label {
+  position: relative;
+  cursor: pointer;
+}
+
+.softn-make-kinds input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.softn-make-kinds span {
+  display: flex;
+  align-items: center;
+  min-height: 2.25rem;
+  padding-inline: 0.875rem;
+  border-radius: 6px;
+  color: var(--dim);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.softn-make-kinds input:hover + span {
+  color: var(--paper);
+}
+
+.softn-make-kinds input:checked + span {
+  background: var(--ink-2);
+  color: var(--paper);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.softn-make-kinds input:focus-visible + span {
+  outline: 2px solid var(--paper);
+  outline-offset: -2px;
+}
+
+/* ── The buttons ───────────────────────────────────────────────── */
+
+.softn-make-go {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.softn-make-build,
+.softn-make-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 2.75rem;
+  padding: 0 1.25rem;
+  border: 0;
+  border-radius: 8px;
+  font-size: 0.9375rem;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.softn-make-build {
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.softn-make-build:hover {
+  background: var(--invert-hover);
+}
+
+.softn-make-build[aria-busy='true'] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.softn-make-more {
+  padding-inline: 0.875rem;
+  background: none;
+  color: var(--dim);
+  font-weight: 500;
+}
+
+.softn-make-more:hover {
+  background: var(--ink-3);
+  color: var(--paper);
+}
+
+/* ── The lines under it ────────────────────────────────────────── */
+
+.softn-make-said,
+.softn-make-ideas,
+.softn-make-note {
+  margin: 0.875rem 0 0;
+  color: var(--dim);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.softn-make-said {
+  color: var(--paper);
+}
+
+.softn-make-said:empty {
+  display: none;
+}
+
+.softn-make-said[data-kind='error'] {
+  color: var(--danger);
+}
+
+.softn-make-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.25rem;
+}
+
+.softn-make-note {
+  margin-top: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.softn-make :is(.softn-make-ideas, .softn-make-note) button {
+  min-height: 1.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--paper);
+  font-size: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 0.3em;
+  cursor: pointer;
+}
+
+.softn-make :is(.softn-make-ideas, .softn-make-note) button:hover {
+  text-decoration-color: currentColor;
+}
+
+.softn-make :is(button, a):focus-visible {
+  outline: 2px solid var(--paper);
+  outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+  .softn-make {
+    --bracket: 1.125rem;
+  }
+
+  .softn-make-bracket {
+    width: 0.75rem;
+  }
+
+  .softn-make-ideas > span {
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 420px) {
+  .softn-make-go:has(.softn-make-more) {
+    flex: 1 1 100%;
+  }
+
+  .softn-make-go .softn-make-build {
+    flex: 1;
+  }
+}
+
+/* A finger's height for what is a line of text to a mouse. */
+@media (pointer: coarse) {
+  .softn-make-kinds span,
+  .softn-make :is(.softn-make-ideas, .softn-make-note) button {
+    min-height: 2.75rem;
+  }
+}

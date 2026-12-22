@@ -13,6 +13,8 @@
     "./theme": "./src/theme.ts",
     "./tokens.css": "./src/tokens.css",
     "./bar.css": "./src/bar.css",
+    "./menu.css": "./src/menu.css",
+    "./make-box.css": "./src/make-box.css",
     "./fonts": "./src/fonts.ts",
     "./package.json": "./package.json"
   },

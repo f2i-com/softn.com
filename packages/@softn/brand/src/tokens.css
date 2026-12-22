@@ -38,6 +38,8 @@
   --dimmer: #838c9a;
   --coral: #ff8a4c;
   --mint: #35e0c0;
+  /* Where the keyboard is. Ink, and not --mint, which says that something is running. */
+  --focus: var(--paper);
   --sand: #d8c39a;
   --danger: #ff6b6b;
   --warn: #e8a33d;
