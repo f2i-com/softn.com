@@ -6,7 +6,7 @@
  * Such an address is reached only when the app names it in `allowed_hosts`,
  * as every app in use that talks to one already does.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { describeNetDestination, isLocalHostname } from '../src/runtime/egress-policy';
 
 const anyHost = { enabled: true, allow_http: true };
@@ -66,5 +66,40 @@ describe('the person’s own computer and network', () => {
       expect(describeNetDestination(url, anyHost).allowed, url).toBe(true);
     }
     expect(isLocalHostname('local.example.com')).toBe(false);
+  });
+});
+
+/**
+ * Nor is `net` with no host list the site the app is opened on. A request to
+ * it from markup (`<img src>`) is one of the site's own: it goes with the
+ * visitor's session, to an API that takes it for the visitor's doing.
+ */
+describe('the site the app is opened on', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  const openedOn = (origin: string) => vi.stubGlobal('location', { origin });
+
+  it('is not reached with net alone, however it is written', () => {
+    openedOn('https://apps.example.com');
+    for (const url of ['https://apps.example.com/api/tasks', 'https://APPS.example.com:443/', 'https://apps.example.com./api/tasks']) {
+      expect(describeNetDestination(url, anyHost).allowed, url).toBe(false);
+    }
+    for (const url of ['https://example.com/', 'https://apps.example.com:8443/', 'https://api.example.com/']) {
+      expect(describeNetDestination(url, anyHost).allowed, url).toBe(true);
+    }
+  });
+
+  it('is reached when the app names it, and the refusal says how to', () => {
+    openedOn('https://apps.example.com');
+    const refused = describeNetDestination('https://apps.example.com/api/tasks', { enabled: true });
+    const reason = refused.allowed ? '' : refused.reason;
+    expect(reason).toContain('apps.example.com');
+    // What it says to write is what works.
+    const said = /permission\.json: (\{.*\})/.exec(reason);
+    expect(said, reason).not.toBeNull();
+    const { permissions } = JSON.parse(said![1]) as { permissions: { net: { enabled: boolean; allowed_hosts: string[] } } };
+    expect(permissions.net.enabled).toBe(true);
+    expect(describeNetDestination('https://apps.example.com/api/tasks', permissions.net).allowed).toBe(true);
   });
 });

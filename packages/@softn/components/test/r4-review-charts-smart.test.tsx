@@ -152,26 +152,26 @@ describe('SmartStats figures just under a thousand', () => {
 });
 
 describe('a chart’s legend and tooltip swatches', () => {
-  // A colour the charts cannot draw (safeSvgPaint takes no color-mix): the
+  // A colour the charts cannot draw (safeSvgPaint takes no paint server): the
   // series is drawn in the palette's colour, and its swatch said another.
-  const mixed = 'color-mix(in srgb, red 50%, blue)';
+  const paint = 'url(#stripes)';
 
   it.each([
-    ['LineChart', () => <LineChart series={[{ name: 'A', color: mixed, data: [{ x: 0, y: 1 }, { x: 1, y: 2 }] }, { name: 'B', data: [{ x: 0, y: 2 }] }]} />],
-    ['AreaChart', () => <AreaChart series={[{ name: 'A', color: mixed, data: [{ x: 0, y: 1 }, { x: 1, y: 2 }] }, { name: 'B', data: [{ x: 0, y: 2 }] }]} />],
-    ['BarChart', () => <BarChart series={[{ name: 'A', color: mixed, data: [{ label: 'Q1', value: 1 }] }, { name: 'B', data: [{ label: 'Q1', value: 2 }] }]} />],
+    ['LineChart', () => <LineChart series={[{ name: 'A', color: paint, data: [{ x: 0, y: 1 }, { x: 1, y: 2 }] }, { name: 'B', data: [{ x: 0, y: 2 }] }]} />],
+    ['AreaChart', () => <AreaChart series={[{ name: 'A', color: paint, data: [{ x: 0, y: 1 }, { x: 1, y: 2 }] }, { name: 'B', data: [{ x: 0, y: 2 }] }]} />],
+    ['BarChart', () => <BarChart series={[{ name: 'A', color: paint, data: [{ label: 'Q1', value: 1 }] }, { name: 'B', data: [{ label: 'Q1', value: 2 }] }]} />],
     [
       'RadarChart',
       () => (
         <RadarChart
           axes={['speed', 'range']}
-          series={[{ name: 'A', color: mixed, data: [{ axis: 'speed', value: 1 }] }, { name: 'B', data: [{ axis: 'range', value: 2 }] }]}
+          series={[{ name: 'A', color: paint, data: [{ axis: 'speed', value: 1 }] }, { name: 'B', data: [{ axis: 'range', value: 2 }] }]}
         />
       ),
     ],
   ])('%s shows a series in its legend in the colour it is drawn in', (_name, render) => {
     const html = renderToStaticMarkup(render());
-    expect(html).not.toContain('color-mix');
+    expect(html).not.toContain('stripes');
     // The first series is drawn, and its swatch shown, in the palette's first colour.
     expect(html).toMatch(/background-color:var\(--color-chart-1, #6366f1\)/);
   });
@@ -181,7 +181,7 @@ describe('a chart’s legend and tooltip swatches', () => {
     ['AreaChart', AreaChart],
   ] as const)('%s shows a series in its tooltip in the colour it is drawn in', (_name, Chart) => {
     const series = [
-      { name: 'A', color: mixed, data: [{ x: 0, y: 1 }, { x: 1, y: 2 }] },
+      { name: 'A', color: paint, data: [{ x: 0, y: 1 }, { x: 1, y: 2 }] },
       { name: 'B', data: [{ x: 0, y: 2 }, { x: 1, y: 3 }] },
     ];
     const { container } = draw(<Chart series={series} interactive width={600} height={300} showLegend={false} />);
@@ -195,7 +195,7 @@ describe('a chart’s legend and tooltip swatches', () => {
     )!;
     const swatch = tooltip.querySelector<HTMLElement>('span')!;
     expect(swatch.style.backgroundColor).not.toBe('');
-    expect(swatch.style.backgroundColor).not.toContain('color-mix');
+    expect(swatch.style.backgroundColor).not.toContain('stripes');
     expect(swatch.style.backgroundColor.replace(/\s/g, '')).toBe('var(--color-chart-1,#6366f1)');
   });
 });

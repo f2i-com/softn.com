@@ -15,6 +15,20 @@ import {
 } from '../src/renderer/sanitize-html';
 import { markupUrlJudge } from '../src/runtime/egress-policy';
 
+describe('an SVG in a data: address, in rich text', () => {
+  const SVG = 'data:image/svg+xml;base64,PHN2Zy8+';
+
+  it('is one of an image’s candidates, as it is its source', () => {
+    expect(sanitizeRichText(`<img src="${SVG}">`)).toContain(`src="${SVG}"`);
+    expect(sanitizeRichText(`<img src="a.png" srcset="${SVG} 1x, a.png 2x">`)).toContain(`srcset="${SVG} 1x, a.png 2x"`);
+  });
+
+  it('is no link', () => {
+    expect(sanitizeRichText(`<a href="${SVG}">x</a>`)).not.toContain('svg+xml');
+    expect(sanitizeSvg(`<svg><use href="${SVG}#a"/><a href="${SVG}"><path d="M0 0"/></a></svg>`)).not.toContain('svg+xml');
+  });
+});
+
 describe('sanitizeSvg', () => {
   it('keeps ordinary icon markup intact', () => {
     const icon =

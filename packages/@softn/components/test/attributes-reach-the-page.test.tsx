@@ -64,6 +64,31 @@ describe('a component of the page', () => {
     unmount();
   });
 
+  // A record's id is a number in most lists (`#each` over rows, `id={row.id}`),
+  // and an element of the page's own takes it as its digits. A component
+  // dropped it, and the link, the label or the script that asked for `#5`
+  // found nothing.
+  it.each([...TAGS, ['Checkbox', null], ['Switch', null], ['Select', null], ['Slider', null], ['NumberInput', null], ['Input', null]] as typeof TAGS)(
+    '<%s> takes an id that is a number, as an element does',
+    (tag, inner) => {
+      const attributes = `id={row.id}${EXTRA[tag] ?? ''}`;
+      const source = inner === null ? `<${tag} ${attributes} />` : `<${tag} ${attributes}>${inner}</${tag}>`;
+      for (const id of [5, 0]) {
+        const { container, unmount } = page(source, { row: { id } });
+        expect(container.querySelectorAll(`[id="${id}"]`), `${tag} id={${id}}`).toHaveLength(1);
+        unmount();
+      }
+      for (const id of [Number.NaN, Number.POSITIVE_INFINITY, { a: 1 }, ['x'], '__SECRET__', true]) {
+        const { container, unmount } = page(source, { row: { id } });
+        expect(
+          Array.from(container.querySelectorAll('[id]'), (el) => el.id).filter((own) => /NaN|Infinity|object|^x$|__|true/.test(own)),
+          `${tag} id={${String(id)}}`
+        ).toEqual([]);
+        unmount();
+      }
+    }
+  );
+
   it('is found by the page’s own stylesheet, which is what the examples rely on', () => {
     const { container, unmount } = page('<Box className="tool" data-on={tool === "wall"}>Wall</Box><Box className="tool" data-on={tool === "door"}>Door</Box>', { tool: 'wall' });
     expect(Array.from(container.querySelectorAll('.tool[data-on="true"]')).map((el) => el.textContent)).toEqual(['Wall']);

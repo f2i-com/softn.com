@@ -108,8 +108,19 @@ type MirrorNode =
   | { kind: 'island'; id: number; ast: TemplateNode; parent: number }
   | { kind: 'comment'; id: number; parent: number };
 
-const MAX_SHELL_NODES = 20_000;
-const MAX_SHELL_DEPTH = 256;
+/**
+ * The most elements, texts and comments one page's code may have on the page,
+ * the markup's own among them: more than a page is written with, and as many
+ * as an app in a web container is given (`MAX_HOST_NODES`). Past it new ones
+ * are not drawn, and those there go on being changed.
+ */
+export const MAX_SHELL_NODES = 200_000;
+/** How deep what the code puts on the page may nest: as deep as the renderer draws (render.tsx `MAX_NESTING`). */
+const MAX_SHELL_DEPTH = 512;
+/** How many kinds of event a page's code is told of: a framework that listens for every kind there is asks for about ninety. */
+const MAX_EVENT_TYPES = 256;
+/** What the code may ask of a drawn element (`settle`). */
+const SETTLED_PROPS = new Set(['value', 'checked', 'selectedIndex', 'chosen', 'measure', 'focus', 'blur', 'scrollIntoView']);
 const SAFE_SHELL_TAG_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const BLOCKED_SHELL_TAGS = new Set([
   'script',
@@ -195,9 +206,11 @@ export class DocumentShell implements DocumentShellView {
   private readonly drawnBy = new Map<number, ElementNode>();
   private readonly listeners = new Map<number, Set<() => void>>();
   private readonly versions = new Map<number, number>();
-  private readonly pendingProps = new Map<number, Array<[string, unknown]>>();
-  private pendingPropCount = 0;
+  /** What the code asked of each element since it was last drawn, by name: the last of each, in the order they were asked. */
+  private readonly pendingProps = new Map<number, Map<string, unknown>>();
   private readonly listened = new Set<string>();
+  /** The limits the console was told of: each is said once. */
+  private readonly saidLimits = new Set<string>();
   /** Attributes of the markup's elements SoftN draws from a `{value}`, by element. */
   private readonly drawnFromValues = new Map<number, string[]>();
   /** What the shell was last told each of them is, by `id:name`. */
@@ -426,7 +439,6 @@ export class DocumentShell implements DocumentShellView {
     const props = this.pendingProps.get(id);
     if (!props || !this.container) return;
     this.pendingProps.delete(id);
-    this.pendingPropCount = Math.max(0, this.pendingPropCount - props.length);
     const element = this.elementById(id);
     if (!element) return;
     for (const [name, value] of props) {
@@ -462,10 +474,29 @@ export class DocumentShell implements DocumentShellView {
     if (!ops || ops.length === 0) return;
     const isValidNodeId = (v: unknown): v is number =>
       typeof v === 'number' && Number.isSafeInteger(v) && (v > 0 || v === SHELL_HTML_ID);
-    const MAX_PENDING_PROPS_TOTAL = 4096;
     const touched = new Set<number>();
     const navigations: string[] = [];
-    const dropped: number[] = [];
+    // Whose children are which now: the shell tells them once the turn is
+    // over, as they are then. A node is in one place, the last that names it.
+    const lists = new Map<number, unknown[]>();
+    for (const op of ops) if (op[0] === 'c' && isValidNodeId(op[1]) && Array.isArray(op[2])) lists.set(op[1], op[2]);
+    const parents = new Map<number, number>();
+    for (const [id, list] of lists) {
+      for (const child of list) if (isValidNodeId(child) && child !== id && child !== BODY && child !== HTML) parents.set(child, id);
+    }
+    // First what was taken off, so that the new has its room.
+    const moved = this.takeOff(lists, parents, touched);
+    const made: number[] = [];
+    const roomFor = (id: number): boolean => {
+      // Put on the page and taken off again before the turn was over.
+      if (!parents.has(id)) return false;
+      if (this.nodes.size < MAX_SHELL_NODES) return true;
+      this.sayLimit(
+        'nodes',
+        `This page\u2019s code has ${MAX_SHELL_NODES.toLocaleString('en-US')} elements and texts on the page, the most it may have. New ones are not drawn until some are taken off.`
+      );
+      return false;
+    };
     for (const op of ops) {
       switch (op[0]) {
         case 'e': {
@@ -485,7 +516,9 @@ export class DocumentShell implements DocumentShellView {
               existing.touched.add(name);
             }
           } else {
-            if (this.nodes.size >= MAX_SHELL_NODES) break;
+            // (An id that is another kind of node's is not taken over: that node has its place.)
+            if (existing || !roomFor(id)) break;
+            made.push(id);
             this.nodes.set(id, {
               kind: 'element',
               id,
@@ -502,21 +535,24 @@ export class DocumentShell implements DocumentShellView {
           break;
         }
         case 'x': {
-          const [, id, text] = op;
+          const [, id, rawText] = op;
           if (!isValidNodeId(id)) break;
+          const text = String(rawText ?? '');
           const existing = this.nodes.get(id);
           if (existing && existing.kind === 'text') {
             if (existing.text !== text) {
               existing.text = text;
               this.childrenChangedIn(existing.parent, touched);
             }
-          } else if (this.nodes.size < MAX_SHELL_NODES) {
-            this.nodes.set(id, { kind: 'text', id, text: String(text ?? ''), parent: 0 });
+          } else if (!existing && roomFor(id)) {
+            made.push(id);
+            this.nodes.set(id, { kind: 'text', id, text, parent: 0 });
           }
           break;
         }
         case 'm':
-          if (isValidNodeId(op[1]) && !this.nodes.has(op[1]) && this.nodes.size < MAX_SHELL_NODES) {
+          if (isValidNodeId(op[1]) && !this.nodes.has(op[1]) && roomFor(op[1])) {
+            made.push(op[1]);
             this.nodes.set(op[1], { kind: 'comment', id: op[1], parent: 0 });
           }
           break;
@@ -534,75 +570,14 @@ export class DocumentShell implements DocumentShellView {
           touched.add(id);
           break;
         }
-        case 'c': {
-          const [, id, rawChildren] = op;
-          if (!isValidNodeId(id)) break;
-          const node = this.nodes.get(id);
-          if (!node || node.kind !== 'element' || !Array.isArray(rawChildren)) break;
-          // Compute ancestor set + depth of `id` to prevent cycles & excessive nesting.
-          const ancestors = new Set<number>([id]);
-          let walkParent = node.parent;
-          let depth = 0;
-          while (walkParent && depth <= MAX_SHELL_DEPTH) {
-            if (ancestors.has(walkParent)) break;
-            ancestors.add(walkParent);
-            const pNode = this.nodes.get(walkParent);
-            walkParent = pNode ? pNode.parent : 0;
-            depth++;
-          }
-          if (depth >= MAX_SHELL_DEPTH) break;
-          const nextChildren: number[] = [];
-          const now = new Set<number>();
-          const maxChildSubtreeDepth = MAX_SHELL_DEPTH - depth - 1;
-          for (const child of rawChildren) {
-            if (!isValidNodeId(child) || ancestors.has(child) || now.has(child)) continue;
-            const cNode = this.nodes.get(child);
-            if (!cNode) continue;
-            // Fast path: text/leaf nodes have height 0, and children already under this parent
-            // already satisfied the depth invariant when originally attached (avoids O(N^2) DFS on list updates).
-            if (
-              cNode.kind === 'element' &&
-              cNode.children.length > 0 &&
-              cNode.parent !== id &&
-              this.subtreeHeight(child, maxChildSubtreeDepth + 1) > maxChildSubtreeDepth
-            ) {
-              continue;
-            }
-            now.add(child);
-            nextChildren.push(child);
-          }
-          for (const old of node.children) if (!now.has(old)) dropped.push(old);
-          node.children = nextChildren;
-          node.childrenTouched = true;
-          for (const child of nextChildren) {
-            const c = this.nodes.get(child);
-            if (!c) continue;
-            // Detach from any previous parent so a node can never belong to two
-            // parents simultaneously (prevents exponential 2^N DAG render bombs).
-            if (c.parent !== 0 && c.parent !== id) {
-              const prevParent = this.nodes.get(c.parent);
-              if (prevParent && prevParent.kind === 'element') {
-                const idx = prevParent.children.indexOf(child);
-                if (idx >= 0) {
-                  prevParent.children.splice(idx, 1);
-                  prevParent.childrenTouched = true;
-                  touched.add(c.parent);
-                }
-              }
-            }
-            c.parent = id;
-          }
-          touched.add(id);
-          break;
-        }
         case 'p': {
           const [, id, name, value] = op;
-          if (!isValidNodeId(id) || !this.nodes.has(id)) break;
-          if (this.pendingPropCount >= MAX_PENDING_PROPS_TOTAL) break;
-          let list = this.pendingProps.get(id);
-          if (!list) this.pendingProps.set(id, (list = []));
-          list.push([name, value]);
-          this.pendingPropCount++;
+          if (!isValidNodeId(id) || !this.nodes.has(id) || !SETTLED_PROPS.has(name)) break;
+          let asked = this.pendingProps.get(id);
+          if (!asked) this.pendingProps.set(id, (asked = new Map()));
+          // Again, it is the last thing asked: a focus after a blur is a focus.
+          asked.delete(name);
+          asked.set(name, value);
           touched.add(id);
           break;
         }
@@ -617,36 +592,95 @@ export class DocumentShell implements DocumentShellView {
           break;
       }
     }
-    for (const id of dropped) if (!this.isOnPage(id)) this.letGo(id);
-    for (const id of touched) this.changed(id);
+    this.putOn(lists, parents, touched);
+    for (const id of [...moved, ...made]) if (this.nodes.get(id)?.parent === 0) this.letGo(id);
+    for (const id of touched) if (this.nodes.has(id)) this.changed(id);
     // After what the code drew: the last place it asked to go is where it goes.
     if (navigations.length > 0) this.onNavigate?.(navigations[navigations.length - 1]);
   }
 
-  private subtreeHeight(rootId: number, stopAt: number): number {
-    let maxH = 0;
-    const seen = new Set<number>();
-    const stack: Array<[number, number]> = [[rootId, 0]];
-    while (stack.length > 0) {
-      const [curId, h] = stack.pop()!;
-      if (h > maxH) maxH = h;
-      if (maxH >= stopAt) return maxH;
-      if (seen.has(curId)) continue;
-      seen.add(curId);
-      const cur = this.nodes.get(curId);
-      if (cur && cur.kind === 'element') {
-        for (const ch of cur.children) stack.push([ch, h + 1]);
-      }
-    }
-    return maxH;
+  /** Say in the console, once, that the page came to one of the shell's limits. */
+  private sayLimit(limit: string, message: string): void {
+    if (this.saidLimits.has(limit)) return;
+    this.saidLimits.add(limit);
+    console.warn(`[SoftN] ${message}`);
   }
 
-  /** Whether a node is in its parent's children: on the page, or in a part of it taken off whole. */
-  private isOnPage(id: number): boolean {
-    const node = this.nodes.get(id);
-    if (!node) return false;
-    const parent = this.nodes.get(node.parent);
-    return !!parent && parent.kind === 'element' && parent.children.includes(id);
+  /**
+   * Take every node out of the place it is no longer in, and let go of those
+   * that are in none. All of it is done before any node is put in its new
+   * place: read against the page as it was, an element put inside what had
+   * been in it would be inside itself. Returns those that have another place.
+   */
+  private takeOff(lists: Map<number, unknown[]>, parents: Map<number, number>, touched: Set<number>): number[] {
+    const left = new Set<number>(lists.keys());
+    for (const [child, parent] of parents) {
+      // Its old place may not have been told: the code took it out of something that was off the page by then.
+      const old = this.nodes.get(child)?.parent;
+      if (old && old !== parent) left.add(old);
+    }
+    const moved: number[] = [];
+    const gone: number[] = [];
+    for (const id of left) {
+      const node = this.nodes.get(id);
+      if (!node || node.kind !== 'element') continue;
+      const told = lists.has(id);
+      const kept = node.children.filter((child) => (told || parents.has(child) ? parents.get(child) === id : true));
+      if (kept.length === node.children.length) continue;
+      const staying = new Set(kept);
+      for (const child of node.children) {
+        if (staying.has(child)) continue;
+        const c = this.nodes.get(child);
+        if (c) c.parent = 0;
+        (parents.has(child) ? moved : gone).push(child);
+      }
+      node.children = kept;
+      node.childrenTouched = true;
+      touched.add(id);
+    }
+    for (const id of gone) this.letGo(id);
+    return moved;
+  }
+
+  /** Put every node in the place it has now. None goes inside itself, in two places, or deeper than MAX_SHELL_DEPTH. */
+  private putOn(lists: Map<number, unknown[]>, parents: Map<number, number>, touched: Set<number>): void {
+    // How many levels are in each node, for as long as nothing is put in it.
+    const heights = new Map<number, number>();
+    const heightOf = (id: number): number => {
+      const node = this.nodes.get(id);
+      if (!node || node.kind !== 'element' || node.children.length === 0) return 0;
+      let height = heights.get(id);
+      if (height === undefined) {
+        height = 0;
+        for (const child of node.children) height = Math.max(height, heightOf(child) + 1);
+        heights.set(id, height);
+      }
+      return height;
+    };
+    for (const [id, list] of lists) {
+      const node = this.nodes.get(id);
+      if (!node || node.kind !== 'element') continue;
+      const above = new Set<number>();
+      for (let up = id; up !== 0 && !above.has(up); up = this.nodes.get(up)?.parent ?? 0) above.add(up);
+      const children = new Set<number>();
+      for (const child of list as number[]) {
+        const c = this.nodes.get(child);
+        if (!c || parents.get(child) !== id) continue;
+        if (c.parent !== id) {
+          if (above.has(child)) continue;
+          if (above.size + heightOf(child) > MAX_SHELL_DEPTH) {
+            this.sayLimit('depth', `This page\u2019s code nests elements more than ${MAX_SHELL_DEPTH} levels deep. What is deeper is not drawn.`);
+            continue;
+          }
+          c.parent = id;
+        }
+        children.add(child);
+      }
+      node.children = [...children];
+      node.childrenTouched = true;
+      touched.add(id);
+      for (const up of above) heights.delete(up);
+    }
   }
 
   /**
@@ -655,23 +689,19 @@ export class DocumentShell implements DocumentShellView {
    * own nodes are kept, since putting one back must find the markup it
    * stands for, and there are only as many of them as the page has.
    */
-  private letGo(id: number, seen = new Set<number>()): void {
-    if (seen.has(id)) return;
-    seen.add(id);
+  private letGo(id: number): void {
     const node = this.nodes.get(id);
     if (!node) return;
+    // Kept, it is in nothing.
+    node.parent = 0;
     if ((node.kind === 'element' || node.kind === 'text') && node.ast) return;
     if (node.kind === 'island') return;
-    if (node.kind === 'element') for (const child of node.children) this.letGo(child, seen);
     this.nodes.delete(id);
+    if (node.kind === 'element') for (const child of node.children) this.letGo(child);
     this.drawnBy.delete(id);
     this.versions.delete(id);
     this.listeners.delete(id);
-    const pending = this.pendingProps.get(id);
-    if (pending) {
-      this.pendingProps.delete(id);
-      this.pendingPropCount = Math.max(0, this.pendingPropCount - pending.length);
-    }
+    this.pendingProps.delete(id);
   }
 
   /** A text node changed: its element is drawn from the mirror from now on. */
@@ -886,7 +916,11 @@ export class DocumentShell implements DocumentShellView {
 
   private listen(type: string): void {
     if (typeof type !== 'string' || type.length === 0 || type.length > 64) return;
-    if (this.listened.has(type) || this.listened.size >= 64) return;
+    if (this.listened.has(type)) return;
+    if (this.listened.size >= MAX_EVENT_TYPES) {
+      this.sayLimit('events', `This page\u2019s code listens for ${MAX_EVENT_TYPES} kinds of event, the most it is told of. It hears no other kind.`);
+      return;
+    }
     this.listened.add(type);
     if (this.container) this.hear(type);
   }

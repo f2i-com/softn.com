@@ -98,12 +98,30 @@ function typeOver(field: HTMLTextAreaElement, current: string, next: string): bo
   }
 }
 
+/** Bold, italic and struck-out text. An underscore inside a word is the word's: `my_file_name`. */
+function emphasized(text: string): string {
+  return text
+    .replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+    .replace(/(^|[^\p{L}\p{N}_])___([^_]+)___(?![\p{L}\p{N}_])/gu, '$1<strong><em>$2</em></strong>')
+    .replace(/(^|[^\p{L}\p{N}_])__([^_]+)__(?![\p{L}\p{N}_])/gu, '$1<strong>$2</strong>')
+    .replace(/(^|[^\p{L}\p{N}_])_([^_]+)_(?![\p{L}\p{N}_])/gu, '$1<em>$2</em>')
+    .replace(/~~([^~]+)~~/g, '<del>$1</del>');
+}
+
 // Simple markdown to HTML converter
 function markdownToHtml(markdown: string): string {
   let html = markdown;
 
-  // Escape HTML
-  html = html.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  // Escape HTML, and the two characters that mark a placeholder below: a
+  // note that holds them says them, and names no placeholder.
+  html = html
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\uE000/g, '&#xE000;')
+    .replace(/\uE001/g, '&#xE001;');
 
   // The patterns below that start at a line keep to it: `[ \t]` where `\s`
   // would run on across line ends. A note is whoever wrote the record's to
@@ -115,20 +133,25 @@ function markdownToHtml(markdown: string): string {
   // Protect fenced code blocks, inline code, images, and links with placeholders
   // BEFORE running emphasis/heading/list regexes so underscores or asterisks inside
   // code or URLs (e.g. `foo_bar_baz` or `https://example.com/a_b_c`) are never mangled.
-  const preserved: string[] = [];
-  const stash = (rendered: string): string => {
+  // One may hold others (a link around an image or code), each made before it.
+  const PLACEHOLDER = /\uE000MD(\d+)\uE001/g;
+  const preserved: Array<{ rendered: string; written: string }> = [];
+  /** `text` with what was set aside put back as it was written: for an attribute, which holds text and no elements. */
+  const asWritten = (text: string): string => text.replace(PLACEHOLDER, (_m, i: string) => preserved[Number(i)].written);
+  const restored = (text: string): string => text.replace(PLACEHOLDER, (_m, i: string) => restored(preserved[Number(i)].rendered));
+  const stash = (written: string, rendered: string): string => {
     const idx = preserved.length;
-    preserved.push(rendered);
+    preserved.push({ rendered, written: asWritten(written) });
     return `\uE000MD${idx}\uE001`;
   };
 
   // Code blocks
-  html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (_m, lang: string, body: string) =>
-    stash(`<pre><code class="language-${lang}">${body}</code></pre>`)
+  html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (m, lang: string, body: string) =>
+    stash(m, `<pre><code class="language-${lang}">${body}</code></pre>`)
   );
 
   // Inline code
-  html = html.replace(/`([^`\n]+)`/g, (_m, code: string) => stash(`<code>${code}</code>`));
+  html = html.replace(/`([^`\n]+)`/g, (m, code: string) => stash(m, `<code>${asWritten(code)}</code>`));
 
   // Images — before links, since `![alt](url)` also matches the link pattern.
   // Running links first turned every image into `!<a href="url">alt</a>`, so
@@ -137,15 +160,18 @@ function markdownToHtml(markdown: string): string {
   // `](` that never closes is looked past at once rather than read to the end.
   html = html.replace(
     /!\[([^\]\n]{0,256})\]\(([^)\n]{1,2048})\)/g,
-    (_m, alt: string, src: string) =>
-      stash(`<img src="${safeLinkTarget(src)}" alt="${alt.replace(/"/g, '&quot;')}" style="max-width: 100%;" />`)
+    (m, alt: string, src: string) =>
+      stash(
+        m,
+        `<img src="${safeLinkTarget(asWritten(src))}" alt="${asWritten(alt).replace(/"/g, '&quot;')}" style="max-width: 100%;" />`
+      )
   );
 
-  // Links (preserve URL target while allowing simple escaped link text)
+  // Links: the target as written, the text read as the rest of the note is
   html = html.replace(
     /\[([^\]\n]{1,256})\]\(([^)\n]{1,2048})\)/g,
-    (_m, text: string, target: string) =>
-      stash(`<a href="${safeLinkTarget(target)}" target="_blank" rel="noopener noreferrer">${text}</a>`)
+    (m, text: string, target: string) =>
+      stash(m, `<a href="${safeLinkTarget(asWritten(target))}" target="_blank" rel="noopener noreferrer">${emphasized(text)}</a>`)
   );
 
   // Headers
@@ -156,16 +182,8 @@ function markdownToHtml(markdown: string): string {
   html = html.replace(/^##[ \t]+(.*)$/gm, '<h2>$1</h2>');
   html = html.replace(/^#[ \t]+(.*)$/gm, '<h1>$1</h1>');
 
-  // Bold and italic
-  html = html.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
-  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-  html = html.replace(/___([^_]+)___/g, '<strong><em>$1</em></strong>');
-  html = html.replace(/__([^_]+)__/g, '<strong>$1</strong>');
-  html = html.replace(/_([^_]+)_/g, '<em>$1</em>');
-
-  // Strikethrough
-  html = html.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+  // Bold, italic and strikethrough
+  html = emphasized(html);
 
   // Blockquotes
   html = html.replace(/^>[ \t]+(.*)$/gm, '<blockquote>$1</blockquote>');
@@ -183,7 +201,7 @@ function markdownToHtml(markdown: string): string {
   html = html.replace(/^(-{3,}|\*{3,}|_{3,})$/gm, '<hr />');
 
   // Restore stashed HTML tokens (before paragraph wrapping so block <pre> isn't wrapped in <p>)
-  html = html.replace(/\uE000MD(\d+)\uE001/g, (_m, i: string) => preserved[Number(i)] ?? '');
+  html = restored(html);
 
   // Paragraphs (wrap remaining text)
   html = html.replace(/^(?!<[a-z])(.*[^\s].*)$/gm, '<p>$1</p>');

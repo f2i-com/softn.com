@@ -3898,15 +3898,20 @@ export function Scene3D({
   objectsPropRef.current = objects;
   const autoTransformMsRef = useRef(0);
   const hasInteractiveCursorRef = useRef(false);
+  // Where the camera is wanted between two ticks of a game loop: a point that
+  // goes evenly from the place it was last told to the new one (`posAt`,
+  // `lookAt`). The camera is at it, or with `cameraSmoothing` eases to it.
   const camLinearRef = useRef({
     posOn: false,
     posT: 0,
     posMs: 0,
     posFrom: new THREE.Vector3(),
+    posAt: new THREE.Vector3(),
     lookOn: false,
     lookT: 0,
     lookMs: 0,
     lookFrom: new THREE.Vector3(),
+    lookAt: new THREE.Vector3(),
   });
   const orbitRef = useRef(orbit);
   orbitRef.current = orbit;
@@ -4832,27 +4837,29 @@ export function Scene3D({
         camLinear.lookOn = false;
       }
 
-      // Ease toward the last position the host gave: linear across periodic
-      // game-loop ticks (eliminating exponential-lerp velocity sawtooth), or
-      // frame-rate-independent exponential smoothing otherwise.
+      // Ease toward the last position the host gave. Across periodic
+      // game-loop ticks that place itself moves evenly from one to the next:
+      // the camera is at it, or with `cameraSmoothing` eases (frame-rate-
+      // independent, exponential) toward it, as far behind as the smoothing
+      // says. Eased toward the tick's own place it lurched on every tick.
+      const ease = 1 - Math.pow(1 - Math.min(0.95, smoothing), dtScale);
       if (placed) {
         if (resumed) {
           camLinear.posOn = false;
           if (smoothing > 0) cam.position.copy(camTargetRef.current);
-        } else if (camLinear.posOn && !following) {
-          camLinear.posT += elapsedMs;
-          if (camLinear.posT >= camLinear.posMs) {
-            camLinear.posOn = false;
-            cam.position.copy(camTargetRef.current);
-          } else {
-            cam.position.lerpVectors(camLinear.posFrom, camTargetRef.current, camLinear.posT / camLinear.posMs);
+        } else {
+          const between = camLinear.posOn && !following;
+          let goal = camTargetRef.current;
+          if (between) {
+            camLinear.posT += elapsedMs;
+            if (camLinear.posT >= camLinear.posMs) camLinear.posOn = false;
+            else goal = camLinear.posAt.lerpVectors(camLinear.posFrom, goal, camLinear.posT / camLinear.posMs);
           }
-        } else if (smoothing > 0) {
           // A camera that was put nowhere (a place that was not a number)
           // has nothing to be eased from: it is put where it is going, as it
           // is with no smoothing. Eased, it stayed nowhere for good.
-          if (isPlace(cam.position)) cam.position.lerp(camTargetRef.current, 1 - Math.pow(1 - Math.min(0.95, smoothing), dtScale));
-          else cam.position.copy(camTargetRef.current);
+          if (smoothing > 0 && isPlace(cam.position)) cam.position.lerp(goal, ease);
+          else if (smoothing > 0 || between) cam.position.copy(goal);
         }
       }
 
@@ -4866,19 +4873,15 @@ export function Scene3D({
         if (resumed) {
           camLinear.lookOn = false;
           look.copy(want);
-        } else if (camLinear.lookOn && !following) {
-          camLinear.lookT += elapsedMs;
-          if (camLinear.lookT >= camLinear.lookMs) {
-            camLinear.lookOn = false;
-            look.copy(want);
-          } else {
-            look.lerpVectors(camLinear.lookFrom, want, camLinear.lookT / camLinear.lookMs);
-          }
-        } else if (smoothing > 0) {
-          if (isPlace(look)) look.lerp(want, 1 - Math.pow(1 - Math.min(0.95, smoothing), dtScale));
-          else look.copy(want);
         } else {
-          look.copy(want);
+          let goal = want;
+          if (camLinear.lookOn && !following) {
+            camLinear.lookT += elapsedMs;
+            if (camLinear.lookT >= camLinear.lookMs) camLinear.lookOn = false;
+            else goal = camLinear.lookAt.lerpVectors(camLinear.lookFrom, want, camLinear.lookT / camLinear.lookMs);
+          }
+          if (smoothing > 0 && isPlace(look)) look.lerp(goal, ease);
+          else look.copy(goal);
         }
         if (!following && !camLinear.lookOn && look.distanceToSquared(want) < 1e-10) {
           look.copy(want);
@@ -5568,6 +5571,9 @@ export function Scene3D({
           cameraProp.position.y - toldPos.y,
           cameraProp.position.z - toldPos.z
         );
+        // What is moved between ticks is the camera, or with `cameraSmoothing`
+        // the place it eases to: from where that has got to.
+        camLinear.posFrom.copy(!smooth ? cam.position : camLinear.posOn ? camLinear.posAt : camTargetRef.current);
         camTargetRef.current.set(cameraProp.position.x, cameraProp.position.y, cameraProp.position.z);
         // A jump larger than a few metres is a teleport, not a step: no
         // easing. Nor while orbit controls steer, which the easing would
@@ -5578,8 +5584,8 @@ export function Scene3D({
           camLinear.posOn = false;
           cam.position.copy(camTargetRef.current);
           arrived = true;
-        } else if (camAutoMs > 0 && easerRef.current?.live) {
-          camLinear.posFrom.copy(cam.position);
+        } else if (camAutoMs > 0 && easerRef.current?.live && isPlace(camLinear.posFrom)) {
+          camLinear.posAt.copy(camLinear.posFrom);
           camLinear.posT = 0;
           camLinear.posMs = camAutoMs;
           camLinear.posOn = true;
@@ -5616,12 +5622,13 @@ export function Scene3D({
           cameraProp.lookAt.y - told.y,
           cameraProp.lookAt.z - told.z
         );
+        camLinear.lookFrom.copy(!smooth ? lookNowRef.current : camLinear.lookOn ? camLinear.lookAt : told);
         const want = lookTargetRef.current.set(cameraProp.lookAt.x, cameraProp.lookAt.y, cameraProp.lookAt.z);
         const turn = want.distanceTo(lookNowRef.current);
         const jumped = jump > 0 && stepLook > jump;
         if (jumped) camTickCadence.reset();
-        if (turn > 1e-9 && !jumped && camAutoMs > 0 && easerRef.current?.live) {
-          camLinear.lookFrom.copy(lookNowRef.current);
+        if (turn > 1e-9 && !jumped && camAutoMs > 0 && easerRef.current?.live && isPlace(camLinear.lookFrom)) {
+          camLinear.lookAt.copy(camLinear.lookFrom);
           camLinear.lookT = 0;
           camLinear.lookMs = camAutoMs;
           camLinear.lookOn = true;

@@ -95,6 +95,9 @@ export function describeNetDestination(
       `Host not allowed: ${parsed.hostname} is on this computer or its local network. Name it in net.allowed_hosts to reach it.`
     );
   }
+  // Nor is it the site the app is opened on: markup's own requests to that
+  // (`<img src>`) go with the visitor's session, which the site's API takes
+  // for the visitor's doing. An app whose own server that is names it.
   const hostOrigin =
     typeof globalThis.location?.origin === 'string' && globalThis.location.origin !== 'null'
       ? globalThis.location.origin
@@ -117,7 +120,9 @@ export function describeNetDestination(
     }
     if (matchesHostOrigin) {
       return deny(
-        `Host not allowed: ${parsed.hostname} is the host origin. Name it in net.allowed_hosts to reach it.`
+        `Host not allowed: ${parsed.hostname} is the site this app is opened on, which an app reaches only by naming it. ` +
+          `In permission.json: { "permissions": { "net": { "enabled": true, "allowed_hosts": ["${hostLower}"] } } }, ` +
+          'and with it every other host the app reaches.'
       );
     }
   }

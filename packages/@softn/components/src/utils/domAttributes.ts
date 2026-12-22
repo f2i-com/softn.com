@@ -13,7 +13,9 @@ export function domAttributes(rest: object): Record<string, unknown> {
   const attributes: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(rest)) {
     if (name === 'id') {
-      if (typeof value === 'string' && !value.startsWith('__')) attributes[name] = value;
+      // A number is its digits, as on an element: `id={row.id}`.
+      const id = typeof value === 'number' && Number.isFinite(value) ? String(value) : value;
+      if (typeof id === 'string' && !id.startsWith('__')) attributes[name] = id;
       continue;
     }
     if (name.startsWith('data-') || name.startsWith('aria-')) attributes[name] = value;

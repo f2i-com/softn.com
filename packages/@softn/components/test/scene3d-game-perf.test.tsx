@@ -194,6 +194,64 @@ describe('camera-attached viewmodel easing & constant-velocity camera ticks', ()
     expect(minDelta).toBeGreaterThan(0.04);
     expect(maxDelta / minDelta).toBeLessThan(1.4);
   });
+
+  // `cameraSmoothing` said nothing during a game loop: the even motion between
+  // ticks took its place, so 0.1, which the guide gives for a camera that
+  // trails softly behind, was one tick behind like every other value.
+  describe('trails as far behind as its smoothing says', () => {
+    /** A camera carried along x at 9 m/s in 30 Hz ticks, drawn at 60 Hz: how far it and its view are behind, and each frame's step. */
+    const walk = (cameraSmoothing: number, ticks: number) => {
+      let x = 0;
+      const put = () => show([], { camera: { position: at(x, 2, 8), lookAt: at(x, 0, 0) }, cameraSmoothing });
+      put();
+      const cam = canvasOf().__softnCamera;
+      const steps: number[] = [];
+      const draw = () => {
+        const from = cam.position.x;
+        frame(16.5);
+        steps.push(cam.position.x - from);
+      };
+      for (let tick = 0; tick < ticks; tick++) {
+        draw();
+        draw();
+        x += 0.3;
+        put();
+      }
+      const looks = () => {
+        // Where the line of sight meets the plane the point looked at is moved in.
+        const direction = cam.getWorldDirection(cam.position.clone());
+        return cam.position.x - direction.x * (cam.position.z / direction.z);
+      };
+      return { cam, draw, steps, behind: () => x - cam.position.x, viewBehind: () => x - looks() };
+    };
+
+    it('softly at 0.1, closely at 0.4, and evenly at both', () => {
+      const soft = walk(0.1, 40);
+      const softly = soft.behind();
+      // 0.3 m a tick, a tenth of the way made up each frame: 1.4 m, and up to a tick more.
+      expect(softly).toBeGreaterThan(1.2);
+      expect(softly).toBeLessThan(2);
+      const last = soft.steps.slice(-12);
+      expect(Math.max(...last) / Math.min(...last)).toBeLessThan(1.4);
+      expect(soft.viewBehind()).toBeGreaterThan(1.2);
+      expect(soft.viewBehind()).toBeLessThan(2);
+
+      const close = walk(0.4, 40).behind();
+      expect(close).toBeLessThan(0.8);
+      expect(softly / close).toBeGreaterThan(2);
+    });
+
+    it('and comes to rest where it was last put, a little at a time', () => {
+      const soft = walk(0.1, 40);
+      const start = soft.behind();
+      for (let i = 0; i < 4; i++) soft.draw();
+      // The tick is over, the way there is not.
+      expect(soft.behind()).toBeGreaterThan(start * 0.5);
+      for (let i = 0; i < 240; i++) soft.draw();
+      expect(soft.behind()).toBeCloseTo(0, 3);
+      expect(soft.viewBehind()).toBeCloseTo(0, 3);
+    });
+  });
 });
 
 describe('per-scene geometry pooling & hover raycast elision', () => {

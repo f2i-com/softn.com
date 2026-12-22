@@ -46,7 +46,7 @@ const URL_IGNORED = /[\u0000-\u0020\u00a0\u1680\u2000-\u200f\u2028\u2029\u202f\u
  *
  * `data:image/svg+xml` is rejected by default because `<use href>` and `<a href>`
  * execute/render unsanitized SVG in the host origin; pass `allowSvgData = true`
- * only for scriptless image sinks such as `<img src>`.
+ * only for scriptless image sinks such as `<img src>`, `srcset` and `<video poster>`.
  */
 export function isSafeUrl(value: string, allowSvgData = false): boolean {
   if (typeof value !== 'string') return false;
@@ -58,6 +58,12 @@ export function isSafeUrl(value: string, allowSvgData = false): boolean {
     return true;
   }
   return SAFE_URL_SCHEMES.has(scheme[1].toLowerCase() + ':');
+}
+
+/** Whether what an attribute (in lower case) of a sanitized element names is drawn as a picture, in which no script runs. */
+function drawnAsPicture(tag: string, name: string): boolean {
+  if (tag === 'img') return name === 'src' || name === 'srcset';
+  return tag === 'image' && (name === 'href' || name === 'xlink:href');
 }
 
 export interface ParsedSrcSetCandidate {
@@ -791,8 +797,8 @@ function sanitizeFragment(markup: string, allowed: Set<string>, judge?: MarkupUr
           }
           continue;
         }
-        const allowSvgData = (tag === 'img' && name === 'src') || (tag === 'image' && (name === 'href' || name === 'xlink:href'));
-        const safeUrl = name === 'srcset' ? isSafeSrcSet(attr.value, false) : isSafeUrl(attr.value, allowSvgData);
+        const allowSvgData = drawnAsPicture(tag, name);
+        const safeUrl = name === 'srcset' ? isSafeSrcSet(attr.value, allowSvgData) : isSafeUrl(attr.value, allowSvgData);
         if (!safeUrl) {
           node.removeAttribute(attr.name);
           continue;
@@ -861,11 +867,9 @@ function sanitizeFragment(markup: string, allowed: Set<string>, judge?: MarkupUr
       const name = attr.name.toLowerCase();
       if (!name.startsWith(WITHHELD_PREFIX)) continue;
       const original = name.slice(WITHHELD_PREFIX.length);
-      const allowSvgData =
-        (tag === 'img' && original === 'src') ||
-        (tag === 'image' && (original === 'href' || original === 'xlink:href'));
+      const allowSvgData = drawnAsPicture(tag, original);
       const safeWithheld =
-        original === 'srcset' ? isSafeSrcSet(attr.value, false) : isSafeUrl(attr.value, allowSvgData);
+        original === 'srcset' ? isSafeSrcSet(attr.value, allowSvgData) : isSafeUrl(attr.value, allowSvgData);
       if (
         !URL_ATTRIBUTES.has(original) ||
         (tag === 'use' && (original === 'href' || original === 'xlink:href')) ||

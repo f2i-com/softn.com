@@ -275,3 +275,48 @@ describe('raw markup as a prop', () => {
   });
 });
 
+
+/**
+ * An SVG written into an address is drawn where the browser draws it as a
+ * picture, which runs none of its script: `<img src>` was, and a picture's
+ * other candidates and a video's poster were not, though a bundler writes
+ * every small image that way and SoftN hands an app its own .svg files so.
+ */
+describe('an SVG in a data: address', () => {
+  const SVG = 'data:image/svg+xml;base64,PHN2Zy8+';
+  const RAW = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E".replace(/ /g, '%20');
+
+  it('is drawn where it is a picture', () => {
+    for (const svg of [SVG, RAW]) {
+      const written = svg.replace(/'/g, '&#x27;');
+      expect(html(`<img src="${svg}"/>`)).toContain(`src="${written}"`);
+      expect(html(`<img srcset="${svg} 1x, a.png 2x"/>`)).toContain(`srcSet="${written} 1x, a.png 2x"`);
+      expect(html(`<picture><source srcset="${svg}"/><img src="a.png"/></picture>`)).toContain(`srcSet="${written}"`);
+      expect(html(`<video poster="${svg}"></video>`)).toContain(`poster="${written}"`);
+    }
+  });
+
+  it('is refused wherever it would be a page of its own, or part of this one', () => {
+    for (const source of [
+      `<a href="${SVG}">x</a>`,
+      `<area href="${SVG}"/>`,
+      `<a xlink:href="${SVG}">x</a>`,
+      `<svg><a xlink:href="${SVG}"><text>x</text></a></svg>`,
+      `<svg><use href="${SVG}#a"/></svg>`,
+      `<form action="${SVG}"></form>`,
+      `<button formaction="${SVG}">x</button>`,
+      `<iframe src="${SVG}"></iframe>`,
+      `<object data="${SVG}"></object>`,
+      `<embed src="${SVG}"/>`,
+    ]) {
+      expect(html(source), source).not.toContain('svg+xml');
+    }
+  });
+
+  it('brings no other kind of data into a picture', () => {
+    for (const bad of ['data:text/html,x', 'data:text/xml,x', 'data:application/xhtml+xml,x', 'javascript:alert(1)']) {
+      expect(html(`<img srcset="${SVG} 1x, ${bad} 2x"/>`), bad).not.toMatch(/srcset/i);
+      expect(html(`<video poster="${bad}"></video>`), bad).not.toMatch(/poster/i);
+    }
+  });
+});

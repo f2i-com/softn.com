@@ -539,8 +539,23 @@ function insideApp(selectorText: string, app: string, nested: boolean): boolean 
 }
 
 /**
- * The stylesheet as the browser reads it, without the rules that would
- * reach outside the app; null where no browser parser is at hand.
+ * A rule that says nothing, put before a sheet that goes to the page as
+ * written. An `@import` counts only before every rule, so after this one none
+ * does. SoftN has taken every one out of the text (`sanitizeBundleCSS`, and
+ * `rules` above), but should the browser read one where SoftN did not, it
+ * would not be among the rules looked at: a constructed sheet leaves an
+ * `@import` out, and does not say so.
+ */
+const NO_IMPORT_AFTER = '@media not all {}\n';
+
+/**
+ * The stylesheet without the rules that, as the browser reads it, would reach
+ * outside the app; null where no browser parser is at hand.
+ *
+ * As written where there are none. The browser's own writing of what it read
+ * is not the same sheet: a shorthand with a `var()` in it and one of its
+ * longhands after it (`border: 1px solid var(--line); border-top: none`) is
+ * written back as longhands with no value, in every browser.
  */
 function asTheBrowserReadsIt(css: string, app: string): string | null {
   if (typeof CSSStyleSheet !== 'function') return null;
@@ -552,6 +567,11 @@ function asTheBrowserReadsIt(css: string, app: string): string | null {
   } catch {
     return null;
   }
+  let removed = false;
+  const drop = (style: CSSStyleDeclaration, prop: string): void => {
+    style.removeProperty(prop);
+    removed = true;
+  };
   const walk = (owner: { cssRules: CSSRuleList; deleteRule(index: number): void }, nested: boolean): void => {
     for (let i = owner.cssRules.length - 1; i >= 0; i--) {
       const rule = owner.cssRules[i];
@@ -576,12 +596,12 @@ function asTheBrowserReadsIt(css: string, app: string): string | null {
             if (!frameStyle) continue;
             for (const prop of ['appearance', '-webkit-appearance', '-moz-appearance']) {
               if (TOP_LAYER_APPEARANCE.test(frameStyle.getPropertyValue(prop))) {
-                frameStyle.removeProperty(prop);
+                drop(frameStyle, prop);
               }
             }
             for (const prop of ['view-transition-name', 'view-transition-class']) {
               if (frameStyle.getPropertyValue(prop)) {
-                frameStyle.removeProperty(prop);
+                drop(frameStyle, prop);
               }
             }
           }
@@ -591,12 +611,12 @@ function asTheBrowserReadsIt(css: string, app: string): string | null {
       if (keep && style) {
         for (const prop of ['appearance', '-webkit-appearance', '-moz-appearance']) {
           if (TOP_LAYER_APPEARANCE.test(style.getPropertyValue(prop))) {
-            style.removeProperty(prop);
+            drop(style, prop);
           }
         }
         for (const prop of ['view-transition-name', 'view-transition-class']) {
           if (style.getPropertyValue(prop)) {
-            style.removeProperty(prop);
+            drop(style, prop);
           }
         }
       }
@@ -605,13 +625,12 @@ function asTheBrowserReadsIt(css: string, app: string): string | null {
       }
       if (!keep) {
         owner.deleteRule(i);
+        removed = true;
       }
     }
   };
   walk(sheet, false);
-  // Always serialize from CSSOM: `replaceSync()` silently discards disallowed
-  // rules like `@import` without setting `removed = true`, so returning the
-  // original input string when `!removed` would preserve stripped `@import`s.
+  if (!removed) return NO_IMPORT_AFTER + css;
   return Array.from(sheet.cssRules, (rule) => rule.cssText).join('\n');
 }
 

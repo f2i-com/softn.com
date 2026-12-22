@@ -609,6 +609,37 @@ describe('a page whose code is written for a browser', () => {
     expect(container.querySelectorAll('#list li')).toHaveLength(2501);
   }, 30000);
 
+  // Wrapping what is around an element inside it: the element was taken for
+  // one inside itself, and both were lost.
+  it('puts an element inside what was in it', async () => {
+    await mount(
+      `<div id="app"></div><button id="swap">Swap</button>
+<script>
+  const app = document.getElementById('app');
+  const section = document.createElement('section');
+  const article = document.createElement('article');
+  article.textContent = 'inner';
+  section.append(article);
+  app.append(section);
+  document.getElementById('swap').addEventListener('click', () => {
+    const outer = app.firstChild;
+    const inner = outer.firstElementChild;
+    app.append(inner);
+    inner.append(outer);
+  });
+</script>`,
+      () => $('#app > section > article') !== null && $('#swap')?.hasAttribute('data-softn-node') === true
+    );
+    await act(async () => $('#swap')!.click());
+    await settle();
+    expect($('#app > article > section')).not.toBeNull();
+    expect($('#app')!.textContent).toBe('inner');
+    await act(async () => $('#swap')!.click());
+    await settle();
+    expect($('#app > section > article')).not.toBeNull();
+    expect($('#app')!.textContent).toBe('inner');
+  });
+
   // A live list the page keeps in its state is read out with the rest of
   // the state, and must not come back as a copy, which would no longer
   // follow the page.

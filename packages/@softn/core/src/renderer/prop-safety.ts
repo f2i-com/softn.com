@@ -235,6 +235,15 @@ function urlText(value: unknown): string | undefined {
 }
 
 /**
+ * The URL props whose SVG, written into the address, may be drawn: what they
+ * name the browser draws as a picture, in which no script runs. (The tags
+ * whose `src` would open it as a page of its own are never drawn: `iframe`,
+ * `embed`.) An `href`, an `action` or a `<use>` would open the SVG as a
+ * page, or put it in this one.
+ */
+const PICTURE_PROPS = new Set(['src', 'fallbacksrc', 'srcset', 'poster']);
+
+/**
  * The text to hand on for a URL prop, or `undefined` when it must not be.
  * What comes back is the string that was judged, never the value it was
  * read from. When `assetResolver` is active under egress enforcement, fetch
@@ -286,8 +295,8 @@ function judgedUrl(
       }
     }
   }
-  const allowSvgData = canonical === 'src' || canonical === 'fallbacksrc';
-  const safe = canonical === 'srcset' ? isSafeSrcSet(text, false) : isSafeUrl(text, allowSvgData);
+  const allowSvgData = PICTURE_PROPS.has(canonical);
+  const safe = canonical === 'srcset' ? isSafeSrcSet(text, allowSvgData) : isSafeUrl(text, allowSvgData);
   return safe && !isWithheldUrl(name, text, policy) ? text : undefined;
 }
 

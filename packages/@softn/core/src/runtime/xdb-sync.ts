@@ -74,8 +74,9 @@ export interface XDBSyncOptions {
    * global table of rooms by name, so two apps in one document that both
    * chose "lobby" would collide there even though this registry keeps them
    * apart; with a scope the network room is `<scope>/<room>`. Peers meet
-   * when they share both — the stable id a bundle declares, so compatible
-   * builds still find each other. `room` itself stays what the app named.
+   * when they share both: the scope is the host's id for the app, or the id
+   * the bundle declares where the host gives none (sync-room-security.ts).
+   * `room` itself stays what the app named.
    */
   roomScope?: string;
   /**

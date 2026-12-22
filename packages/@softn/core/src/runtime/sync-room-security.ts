@@ -40,12 +40,15 @@
  *    learned the name, the signalling server included, was a peer.
  *
  * What stays exactly as it was, so peers on an older build still meet: the
- * shared password (`softn-shared:<room>`), the wire scope (the bundle's
- * declared `app.id`, else the host's app id), a private room with a key, and
+ * shared password (`softn-shared:<room>`), a private room with a key, and
  * which callers offer a per-user key (the renderer's helpers do; the script
  * runtime's namespace is created without one and its rooms carry only the
  * key the options name). A private room without one (rule 5) does not meet
  * its peers on a build before it.
+ *
+ * The wire scope is the host's id for the app, else the `app.id` the bundle
+ * declares. It was the declared id first, so a peer whose build goes by that
+ * one, or whose host knows the app by another id, is in another room.
  */
 
 import type { PermissionConfig } from './script-runtime';
@@ -251,9 +254,9 @@ export function forgetRoomCollections(appId: string | undefined, room?: string):
 export interface RoomSecurityContext {
   /** The room the script named — the first argument of `startSync`. */
   room: string;
-  /** The host's identity for the app; scopes the flags and, failing a declared id, the wire room. */
+  /** The host's identity for the app: scopes the flags and the wire room. */
   appId?: string;
-  /** The bundle's permission.json; its `app.id` is the wire scope when declared. */
+  /** The bundle's permission.json; its `app.id` is the wire scope when the host gives the app no id. */
   permissionConfig?: PermissionConfig | null;
   /** The host's per-user key for private rooms, when the caller offers one. */
   syncEncryptionKeyHex?: string;

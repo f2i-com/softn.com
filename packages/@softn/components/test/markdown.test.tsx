@@ -72,6 +72,56 @@ describe('images', () => {
   });
 });
 
+describe('what is written in a link’s text', () => {
+  // Code, images and links are set aside while the rest is read, and put back
+  // at the end: one set aside inside another came back as the mark it was set
+  // aside under ("MD0"), and a link's own text was never read at all.
+  it('is an image where it says one: a badge', () => {
+    const link = render('[![build](https://x.test/b.png)](https://x.test/ci)').querySelector('a');
+    expect(link!.getAttribute('href')).toBe('https://x.test/ci');
+    const image = link!.querySelector('img');
+    expect(image?.getAttribute('alt')).toBe('build');
+    expect(link!.textContent).toBe('');
+  });
+
+  it('is code where it says code', () => {
+    const container = render('See [`fetch_user_id`](https://x.test/docs) and `a_b_c` for more');
+    expect(container.querySelector('a > code')?.textContent).toBe('fetch_user_id');
+    expect(container.querySelector('p')?.textContent).toBe('See fetch_user_id and a_b_c for more');
+  });
+
+  it('is bold, italic or struck out where it says so', () => {
+    const container = render('[**Read more**](https://x.test/more) [*a* _b_ ~~c~~](https://x.test/a_b_c) **[bold](https://x.test/d)**');
+    const links = [...container.querySelectorAll('a')];
+    expect(links.map((link) => link.innerHTML)).toEqual([
+      '<strong>Read more</strong>',
+      '<em>a</em> <em>b</em> <del>c</del>',
+      'bold',
+    ]);
+    expect(links[1].getAttribute('href')).toBe('https://x.test/a_b_c');
+    expect(container.querySelector('strong > a')?.textContent).toBe('bold');
+  });
+
+  it('keeps the underscores inside a name', () => {
+    expect(render('[my_file_name.txt](https://x.test/f)').querySelector('a')?.innerHTML).toBe('my_file_name.txt');
+    expect(render('call my_file_name here, _this_ one').querySelector('p')?.innerHTML).toBe('call my_file_name here, <em>this</em> one');
+  });
+
+  it('writes nothing but text into an attribute', () => {
+    const container = render('![`" title="x`](/a.png) [x](/a`" title="y`b)');
+    expect(container.querySelector('img')!.getAttribute('alt')).toBe('`" title="x`');
+    expect(container.querySelector('a')!.getAttribute('href')).toBe('/a`" title="y`b');
+    expect(container.querySelector('img[title], a[title]')).toBeNull();
+  });
+
+  it('is what the note says, marks of the preview’s own included', () => {
+    const own = '\uE000MD0\uE001';
+    const container = render(`${own} \`code\` [${own}](/a)`);
+    expect(container.querySelector('p')?.textContent).toBe(`${own} code ${own}`);
+    expect(container.querySelectorAll('code')).toHaveLength(1);
+  });
+});
+
 describe('a note written to hold the page', () => {
   // A note is whoever wrote the record's, a sync peer's or a server's as much
   // as the app's: a `[` that never closes, or a run of blank lines, cost the

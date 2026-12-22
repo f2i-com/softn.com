@@ -115,11 +115,12 @@ ${form.fields.length ? `  #if (${form.fieldsName})
     ...moduleFiles,
     'manifest.json': json(manifest),
     // No capability is asked for. The bundle's identity goes here as well as
-    // in manifest.json: sync rooms are scoped by permission.json's `app.id`
-    // (see sync-room-security.ts), so two exports of one FormLogic app — with
-    // different bytes, so different host digests — meet in the same room
-    // once a user grants sync. Bundles exported before this carried only
-    // `manifest.id`, which nothing scopes by, and keep their per-export scope.
+    // in manifest.json. It is what the bundle says of itself, so it scopes a
+    // sync room only under a host that gives the app no id of its own: where
+    // the host gives one, that is the scope (see sync-room-security.ts). So
+    // two exports of one FormLogic app — with different bytes, which a host
+    // that goes by a bundle's digest takes for two apps — do not meet in one
+    // room there, though they declare one id.
     'permission.json': json({ permissions: {}, app: { id: manifest.id, name: manifest.name, version: manifest.version } }),
     'logic/main.logic': logic,
     'ui/main.ui': `${imports}
