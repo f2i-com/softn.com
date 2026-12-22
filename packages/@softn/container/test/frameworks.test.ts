@@ -379,6 +379,12 @@ describe('what a framework asked of the page, as a page written by hand shows it
         var byValue = select('by-value'); root.appendChild(byValue); byValue.value = 'l';
         // Chosen while apart, then put on the page.
         var before = select('before'); before.selectedIndex = 2; root.appendChild(before);
+        var apart = select('apart'); apart.value = 'l'; root.appendChild(apart);
+        // Options that come after the select is on the page, as a list drawn from data does, and one that is replaced.
+        var late = document.createElement('select'); late.id = 'late'; root.appendChild(late);
+        late.innerHTML = '<option value="s">S</option><option value="m">M</option>'; late.value = 'm';
+        // None of its options.
+        var none = select('none'); root.appendChild(none); none.value = 'xl';
         // Several.
         var many = select('many', true); root.appendChild(many); many.options[0].selected = true; many.options[2].selected = true;
         // A field focused as it arrives (React's autoFocus, a dialog's first field).
@@ -389,6 +395,9 @@ describe('what a framework asked of the page, as a page written by hand shows it
     expect(find<HTMLSelectElement>('#after').value).toBe('m');
     expect(find<HTMLSelectElement>('#by-value').value).toBe('l');
     expect(find<HTMLSelectElement>('#before').value).toBe('l');
+    expect(find<HTMLSelectElement>('#apart').value).toBe('l');
+    expect(find<HTMLSelectElement>('#late').value).toBe('m');
+    expect(find<HTMLSelectElement>('#none').selectedIndex).toBe(-1);
     expect([...find<HTMLSelectElement>('#many').selectedOptions].map((option) => option.value)).toEqual(['s', 'l']);
     expect(root.activeElement?.id).toBe('field');
     handle.dispose();

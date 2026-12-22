@@ -42,6 +42,7 @@ async function app(at: Element | ShadowRoot = document.body, more: { attended?: 
   made.applyOps([['e', 10, 'canvas', {}], ['e', 11, 'input', {}], ['e', 12, 'a', { href: 'https://example.com/' }], ['c', 1, [10, 11, 12]], ['l', 'keydown']] as ShellOp[]);
   const [canvas, field, link] = Array.from(viewportEl.children) as HTMLElement[];
   apps.push(made);
+  if (more.place) places.push(more.place);
   let token = 0;
   return {
     made, appEl, root, viewportEl, canvas, field, link, heard, links,
@@ -66,6 +67,8 @@ async function app(at: Element | ShadowRoot = document.body, more: { attended?: 
 }
 
 const apps: HostDomPatcher[] = [];
+/** A place handed to the page is not the page's to close: the app that made it does (softn-app.ts), here the test. */
+const places: AppPlace[] = [];
 const press = (el: EventTarget): void => { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true })); };
 const click = (el: EventTarget): void => { press(el); el.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true })); };
 const key = (el: EventTarget, name: string, more: KeyboardEventInit = {}): boolean =>
@@ -74,6 +77,7 @@ const key = (el: EventTarget, name: string, more: KeyboardEventInit = {}): boole
 beforeEach(() => { document.body.innerHTML = ''; });
 afterEach(() => {
   for (const one of apps.splice(0)) one.dispose();
+  for (const place of places.splice(0)) place.dispose();
   document.body.innerHTML = '';
 });
 
@@ -123,7 +127,7 @@ describe('the mouse is an app’s to hold', () => {
 
   it('never while the person is being asked something, and it is let go of when a question comes', async () => {
     const one = await app();
-    const bar = renderConsentBar(['net'], 'A game', () => undefined);
+    const bar = renderConsentBar(['net'], 'A game', () => undefined, {});
     const hosts = document.createElement('div');
     let settleIt = (): void => undefined;
     const questions: Array<[string, () => void, () => void]> = [
@@ -152,7 +156,7 @@ describe('the mouse is an app’s to hold', () => {
       one.mouse();
     }
     // The bar of an app behind another tab asks nobody.
-    const behind = renderConsentBar(['net'], 'Another game', () => undefined);
+    const behind = renderConsentBar(['net'], 'Another game', () => undefined, {});
     Object.assign(behind, { checkVisibility: () => false });
     document.body.append(behind);
     asking(behind);
@@ -243,7 +247,7 @@ describe('the mouse is an app’s to hold', () => {
 
   it('not granted late: a question asked meanwhile, or the app closed, ends it as it comes', async () => {
     const one = await app();
-    const bar = renderConsentBar(['net'], 'A game', () => undefined);
+    const bar = renderConsentBar(['net'], 'A game', () => undefined, {});
     click(one.canvas);
     mouse.next.before = () => { document.body.append(bar); asking(bar); };
     await one.lock();
@@ -553,6 +557,30 @@ describe('an app is told of the gamepads', () => {
     const whole = await app(document.body, { place: new AppPlace(true) });
     whole.ask(['pads']);
     expect(whole.pads()).toEqual([[0, still]]);
+  });
+
+  it('and with the focus resting around it, a whole page’s app may focus its own field, and no other app may', async () => {
+    const tab = document.createElement('div');
+    tab.tabIndex = -1;
+    const beside = document.createElement('input');
+    document.body.append(tab, beside);
+    const focuses = async (place: AppPlace, on: HTMLElement) => {
+      const one = await app(tab, { place });
+      on.focus();
+      one.made.applyOps([['p', 11, 'focus', null]] as ShellOp[]);
+      const has = (one.root as ShadowRoot).activeElement === one.field;
+      one.made.dispose();
+      place.dispose();
+      one.appEl.remove();
+      (document.activeElement as HTMLElement)?.blur();
+      return has;
+    };
+    tab.focus();
+    expect(await focuses(new AppPlace(true), tab)).toBe(true);
+    // An app that is a part of a page, and the person typing somewhere else on it.
+    tab.focus();
+    expect(await focuses(new AppPlace(), tab)).toBe(false);
+    expect(await focuses(new AppPlace(true), beside)).toBe(false);
   });
 
   it('as they come and go, and reads none while there is none', async () => {

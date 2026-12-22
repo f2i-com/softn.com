@@ -147,6 +147,11 @@ export class PageInput implements AppPage {
     return this.p.place.othersTurn;
   }
 
+  /** Whether the focus is on a box around the app that is there for the app alone. */
+  get restsAround(): boolean {
+    return this.p.place.restsAround;
+  }
+
   /** Something the app does to its own page, which is no sign of the person: its focus() of a field. */
   appDoes(action: () => void): void {
     byAppItself(this.doc, action);

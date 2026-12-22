@@ -198,6 +198,11 @@ export function byAppItself(doc: Document, action: () => void): void {
   }
 }
 
+/** Whether a person types into an element: a field, or a region of the page that is edited in place. */
+export function typedInto(el: Element): boolean {
+  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el as HTMLElement).isContentEditable === true || el.getAttribute('contenteditable') === 'true' || el.getAttribute('contenteditable') === '';
+}
+
 /** An app's place on the page, for as long as it is mounted: one page of the app's after another is shown in it. */
 export class AppPlace {
   page: AppPage | null = null;
@@ -272,6 +277,14 @@ export class AppPlace {
   /** Whether another app is the one the person is in: it is not to lose the focus to this one. */
   get othersTurn(): boolean {
     return current !== null && current !== this && current.doc !== null && current.keeps(current.doc);
+  }
+
+  /**
+   * Whether the focus rests on a box around the app where the app is all there is: a host puts it
+   * there as it opens the app, and what is typed is the app's already. Not on a field the box is.
+   */
+  get restsAround(): boolean {
+    return this.wholePage && this.here && !this.isNested() && !taken.has(this.doc!) && this.usable() && this.focus() === 'around' && !typedInto(this.doc!.activeElement!);
   }
 
   /** Whether the person is using the app now. */

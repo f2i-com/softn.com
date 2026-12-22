@@ -50,7 +50,7 @@ import {
 import { namespaceContainerFonts, splitTopLevelCss } from './css-policy';
 import { TypedAhead } from './typed-ahead';
 import { PageInput, type InputOp } from './page-input';
-import { AppPlace } from './person-in-app';
+import { AppPlace, typedInto } from './person-in-app';
 import {
   FRAME_WANTED_ATTR,
   NODE_ID_ATTR,
@@ -2645,6 +2645,8 @@ export class HostDomPatcher {
     if (inside && this.owns(inside)) return true;
     // A game is played with the focus on nothing: that is not nobody's while the person is in it.
     if (this.input.othersTurn) return false;
+    // The runtime rests the focus on the tab it opens an app in: a field the app focuses as it starts has it from there.
+    if (this.input.restsAround) return true;
     while (root instanceof ShadowRoot) {
       const host = root.host;
       const outer = host.getRootNode() as ShadowRoot | Document;
@@ -3991,11 +3993,6 @@ function deepestFocus(el: Element): Element {
 
 /** A key by its place on the keyboard: with Shift let go of in between, the letter that comes up is another. */
 const keyOf = (e: Event): string => (e as KeyboardEvent).code || (e as KeyboardEvent).key;
-
-/** Whether a person types into an element: a field, or a region of the page that is edited in place. */
-function typedInto(el: Element): boolean {
-  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el as HTMLElement).isContentEditable === true || el.getAttribute('contenteditable') === 'true' || el.getAttribute('contenteditable') === '';
-}
 
 const IMPLICIT_SUBMISSION_FIELDS = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'date', 'month', 'week', 'time', 'datetime-local', 'number']);
 
