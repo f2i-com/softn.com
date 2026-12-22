@@ -59,8 +59,13 @@ header {
 }
 .project-area { display:flex; align-items:center; gap: 17px; min-width: 0 }
 .brand { font: 600 17px 'Bricolage Grotesque Variable', system-ui, sans-serif; gap: 5px; letter-spacing: -.5px }
+.brand svg { width: 30px; height: 30px }
 .brand strong { font-weight: 750; margin-left: 4px }
 .brand span { color: #acb4c4; font-weight: 500 }
+/* The logo opens the list of SoftN's other parts (@softn/brand's menu.css), in this page's own colours. */
+details.sections { border: 0 }
+.sections { --softn-menu-ground: #1b2028; --softn-menu-hover: #262d38; --softn-menu-line: var(--border); --softn-menu-focus: var(--accent) }
+.sections > summary { padding-inline: 6px; margin-left: -6px }
 .softn-mark-ground { fill: #292e36 }
 .softn-mark-bracket { stroke: #ff896f }
 .softn-mark-dot { fill: var(--accent) }
@@ -399,7 +404,7 @@ main.playing { grid-template-columns: minmax(0, 1fr) }
   .hints { display: none }
 }
 @media(max-width:400px) {
-  .brand { display:none }
+  .brand, .sections { display:none }
   .playing .brand { display: flex }
 }
 @media(max-width:370px) {

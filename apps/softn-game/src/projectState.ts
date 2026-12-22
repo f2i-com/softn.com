@@ -3,7 +3,7 @@ import { checkModelBudget, createGrove, materialShader, maxNodes, refreshModifie
   type GameNode, type GameProject } from '@softn/game';
 import { openDraft, parseDraft, snapshot, unreadableFile, type Snapshot } from './drafts';
 
-const workspaceKey = 'softn.game.project.v1';
+export const workspaceKey = 'softn.game.project.v1';
 
 export const PreviewId = createContext('');
 /** The project on screen, for the error page that replaces a failed editor. */

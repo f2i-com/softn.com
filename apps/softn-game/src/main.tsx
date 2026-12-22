@@ -1,9 +1,12 @@
 import { createRoot } from 'react-dom/client';
 import '@softn/brand/fonts';
+import '@softn/brand/menu.css';
 import { Editor } from './Editor';
 import { editorHost } from './editorHost';
 import { validateProject } from '@softn/game';
 import { examples } from './examples';
+import { handoffIdFrom } from '@softn/bundle-format/handoff';
+import { openHandedOver } from './handedOver';
 import './style.css';
 import './workspace.css';
 import './examples.css';
@@ -42,6 +45,8 @@ if (window.parent !== window && host) {
     root.render(<div className="starter-status" role="status">Loading {sample.name}…</div>);
     sample.load().then(project => root.render(<Editor initial={validateProject(project)} example={id}/>)).catch(unavailable);
   } else unavailable();
+} else if (handoffIdFrom(location.search, 'game').opened) {
+  void openHandedOver(page => root.render(page), file => root.render(<Editor open={file}/>));
 } else {
   root.render(<Editor/>);
 }

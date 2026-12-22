@@ -36,7 +36,7 @@
   .panel .bar { min-height: 52px }
 }
 @media (pointer: coarse) and (max-width: 800px) {
-  main:not(.playing) .brand { display: none }
+  main:not(.playing) :is(.brand, .sections) { display: none }
 }
 @media (pointer: coarse) and (max-width: 640px) {
   main:not(.playing) { --header-size: 108px }

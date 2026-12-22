@@ -1,5 +1,5 @@
 import { useCallback, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Mark } from '@softn/brand';
+import { Mark, ProductMenu, resolveSiteUrls } from '@softn/brand';
 import { BookOpen, Box, CheckCheck, ChevronDown, Code2, Database, Download, FilePlus2, Focus, FolderOpen, Gamepad2, House, RotateCcw,
   ArrowDownToLine, Axis3d, Check, Grid2x2, Keyboard, Magnet, Maximize, Minimize, MousePointer2, Move, Orbit, Pause, Pencil, Play, Plus,
   Redo2, Rotate3d, PanelLeft, PanelRight, Folder, Save, Scaling, Square, TriangleAlert, Undo2, Workflow, X } from 'lucide-react';
@@ -92,10 +92,13 @@ function originOf(previewId: string) {
 }
 const editable = (target: EventTarget | null) => target instanceof Element && target.matches('input,textarea,select,[contenteditable]');
 
-const home = import.meta.env.DEV && !import.meta.env.VITE_GAME_URL ? 'http://localhost:1421/' : '/';
+const { SITE_URL, PRODUCT_URLS: sections } = resolveSiteUrls({ dev: import.meta.env.DEV && !import.meta.env.VITE_GAME_URL, env: import.meta.env });
+const home = SITE_URL.replace(/\/*$/, '/');
 
-export function App({ initial, connection, example }: {
+export function App({ initial, connection, example, open: sent }: {
   initial?: GameProject; connection?: { host: EditorHost; port: MessagePort }; example?: string;
+  /** A game to start with, opened as "Open project" does: Undo brings back what was here. */
+  open?: File;
 }) {
   const { project, previewId, commit, patch, patchAll: patchNodes, saved, undo, redo, canUndo, canRedo, error, setError,
     behind, loadOther, unreadable, downloadUnreadable, removeUnreadable } = useProject(initial, example);
@@ -402,6 +405,14 @@ export function App({ initial, connection, example }: {
     } catch (e) { setError(String(e)); }
   }
   useEffect(prepareWhenIdle, []);
+  const opening = useRef(sent);
+  useEffect(() => {
+    const file = opening.current;
+    opening.current = undefined;
+    if (file) void load(() => read([file]));
+  // Once, for the file it starts with.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   function openScript(line: number, text: string) {
     setSession(undefined);
     setFault({ line, text, code: project.code });
@@ -526,6 +537,7 @@ export function App({ initial, connection, example }: {
     };
   });
 
+  const logo = <span className="brand"><Mark size={30}/><strong>SoftN</strong><span>Game Studio</span></span>;
   return <PreviewId.Provider value={previewId}>
   <main className={(expanded && tab === 'Scene' && !playing ? 'expanded ' : '') + (playing ? 'playing' : '')} data-drawer={drawer} data-tab={tab}>
     {!playing && tab !== 'Backend' && <a className="skip" href="#scene" onClick={e => {
@@ -535,7 +547,8 @@ export function App({ initial, connection, example }: {
     <h1 className="sr-only">{project.name}, Game Studio</h1>
     <header>
       <div className="project-area">
-      <div className="brand"><Mark size={30}/><strong>SoftN</strong><span>Game Studio</span></div>
+      {/* Inside Builder or Agent the way to the rest of SoftN is around this page; while playing it is Stop, then the logo. */}
+      {connection || playing ? logo : <ProductMenu className="sections" current="game" urls={sections} withHome label="SoftN Game Studio menu">{logo}</ProductMenu>}
       {!playing && <Menu className="file" title="Project menu" label={<><Folder/><span>{project.name}</span><ChevronDown/></>}>
         <div className="file-actions">
         <button onClick={() => showStarters(true)}><FilePlus2/>New scene</button>
