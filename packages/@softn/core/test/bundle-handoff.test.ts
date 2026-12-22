@@ -184,3 +184,21 @@ describe('describeHandoffFailure', () => {
     }
   });
 });
+
+describe('what goes along with a bundle', () => {
+  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+
+  it('brings the listing picture and the app it is a copy of', async () => {
+    const staged = (await stageBundleHandoff(bytesA, 'Moon', 'game', 'publish', Date.now(), { picture: png, remixOf: 'lunar-rover' }))!;
+    const result = await takeBundleHandoff(staged.id, 'publish');
+    expect(result.ok && { picture: result.handoff.picture, remixOf: result.handoff.remixOf }).toEqual({ picture: png, remixOf: 'lunar-rover' });
+  });
+
+  it('leaves out what is not a picture or a directory name, and still delivers the bundle', async () => {
+    const staged = (await stageBundleHandoff(bytesA, 'Moon', 'game', 'publish'))!;
+    Object.assign(fake.records(HANDOFF_DB, HANDOFF_STORE).get(staged.id) as object, { picture: new TextEncoder().encode('<svg onload="x()"/>'), remixOf: '../api' });
+    const result = await takeBundleHandoff(staged.id, 'publish');
+    expect(result.ok && Array.from(result.handoff.bytes)).toEqual(Array.from(bytesA));
+    expect(result.ok && ('picture' in result.handoff || 'remixOf' in result.handoff)).toBe(false);
+  });
+});

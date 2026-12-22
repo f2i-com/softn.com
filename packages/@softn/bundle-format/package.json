@@ -20,6 +20,7 @@
     "./validation": "./src/validation.ts",
     "./builder": "./src/builder.ts",
     "./handoff": "./src/handoff.ts",
+    "./links": "./src/links.ts",
     "./capabilities": "./src/capabilities.ts",
     "./agent": "./src/agent.ts",
     "./publish": "./src/publish.ts",

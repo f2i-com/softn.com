@@ -29,6 +29,8 @@
  */
 
 import { randomUUID, sha256Hex } from './crypto';
+import { appSlug } from './links';
+import { thumbnailMime } from './thumbnail';
 
 // Part of this module's surface since before ./crypto held it.
 export { sha256Hex };
@@ -55,7 +57,14 @@ export interface BundleHandoff {
   /** SHA-256 of `bytes`, hex, as computed when staged. */
   digest: string;
   stagedAt: number;
+  /** A picture of the app for its listing, as the directory takes them (./thumbnail). */
+  picture?: Uint8Array;
+  /** The directory app this is a copy of. */
+  remixOf?: string;
 }
+
+/** What may go along with a bundle. Neither is needed to deliver it: one that is not as it should be is left out. */
+export type HandoffExtras = Pick<BundleHandoff, 'picture' | 'remixOf'>;
 
 export interface StagedHandoff {
   id: string;
@@ -73,6 +82,11 @@ export interface StagedHandoff {
 export type HandoffFailure = 'unknown' | 'expired' | 'wrong-destination' | 'corrupt' | 'storage' | 'no-id';
 
 export type HandoffResult = { ok: true; handoff: BundleHandoff } | { ok: false; reason: HandoffFailure };
+
+function extrasOf(given: Partial<HandoffExtras>): HandoffExtras {
+  const remixOf = appSlug(given.remixOf);
+  return { ...(given.picture instanceof Uint8Array && thumbnailMime(given.picture) ? { picture: new Uint8Array(given.picture) } : {}), ...(remixOf ? { remixOf } : {}) };
+}
 
 function openHandoffDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -120,7 +134,7 @@ function isSource(value: unknown): value is HandoffSource {
  * cleared out on the way, so an abandoned hand-off does not sit in storage
  * for good.
  */
-export async function stageBundleHandoff(bytes: Uint8Array, name: string, from: HandoffSource, to: HandoffDestination, now = Date.now()): Promise<StagedHandoff | null> {
+export async function stageBundleHandoff(bytes: Uint8Array, name: string, from: HandoffSource, to: HandoffDestination, now = Date.now(), extras: HandoffExtras = {}): Promise<StagedHandoff | null> {
   try {
     const digest = await sha256Hex(bytes);
     // An id nobody can guess: 122 random bits from the platform's generator.
@@ -131,7 +145,7 @@ export async function stageBundleHandoff(bytes: Uint8Array, name: string, from: 
       const store = tx.objectStore(HANDOFF_STORE);
       // A copy into a plain buffer: a view over a larger buffer would store the whole buffer.
       const copy = new Uint8Array(bytes);
-      const record: BundleHandoff = { id, bytes: copy, name, from, to, digest, stagedAt: now };
+      const record: BundleHandoff = { id, bytes: copy, name, from, to, digest, stagedAt: now, ...extrasOf(extras) };
       await request(store.put(record, id));
       await pruneExpired(store, now);
       await committed(tx);
@@ -237,7 +251,7 @@ async function claimHandoff(id: string, to: HandoffDestination, now: number): Pr
     const digest = await sha256Hex(raw.bytes!);
     if (digest !== raw.digest) return { ok: false, reason: 'corrupt' };
     const from = isSource(raw.from) ? raw.from : 'runtime';
-    return { ok: true, handoff: { id, bytes: raw.bytes!, name: raw.name!, from, to, digest, stagedAt: raw.stagedAt! } };
+    return { ok: true, handoff: { id, bytes: raw.bytes!, name: raw.name!, from, to, digest, stagedAt: raw.stagedAt!, ...extrasOf(raw) } };
   } finally {
     db.close();
   }
