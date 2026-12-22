@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type MutableRefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
@@ -16,10 +16,16 @@ export interface RigViewProps {
   change: (rig: Rig) => void;
 }
 
-function mount(canvas: HTMLCanvasElement, live: MutableRefObject<RigViewProps>) {
+function mount(canvas: HTMLCanvasElement, live: MutableRefObject<RigViewProps>, available: (yes: boolean) => void) {
   const { mesh } = live.current.rig;
   const { span, center, box } = rigBounds(mesh);
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  let renderer: THREE.WebGLRenderer;
+  // The fields beside the view place, weight and bind the skeleton without it.
+  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); }
+  catch { available(false); return; }
+  const lost = () => available(false), restored = () => { available(true); render(); };
+  canvas.addEventListener('webglcontextlost', lost);
+  canvas.addEventListener('webglcontextrestored', restored);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#202735');
@@ -155,6 +161,8 @@ function mount(canvas: HTMLCanvasElement, live: MutableRefObject<RigViewProps>) 
   resize();
   return { update, dispose() {
     observer.disconnect();
+    canvas.removeEventListener('webglcontextlost', lost);
+    canvas.removeEventListener('webglcontextrestored', restored);
     canvas.removeEventListener('pointerdown', down, true);
     canvas.removeEventListener('pointermove', drag);
     canvas.removeEventListener('pointerup', end);
@@ -174,8 +182,9 @@ export function RigView(props: RigViewProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const live = useRef(props);
   const view = useRef<ReturnType<typeof mount>>();
+  const [shown, setLive] = useState(true);
   useLayoutEffect(() => {
-    view.current = mount(canvas.current!, live);
+    view.current = mount(canvas.current!, live, setLive);
     return () => view.current?.dispose();
   }, []);
   useLayoutEffect(() => {
@@ -184,7 +193,8 @@ export function RigView(props: RigViewProps) {
   }, [props]);
   return <div className="dialog-view">
     <canvas ref={canvas} aria-label="Rig viewport"/>
-    <p className="dialog-note">{props.paint ? 'Paint on the mesh · Alt-drag to orbit' :
-      'Pick a joint or drag the axes · Drag empty space to orbit · Scroll to zoom'}</p>
+    {!shown && <p className="no-preview">No 3D preview in this browser. Use the fields to edit and bind the rig.</p>}
+    {shown && <p className="dialog-note">{props.paint ? 'Paint on the mesh · Alt-drag to orbit' :
+      'Pick a joint or drag the axes · Drag empty space to orbit · Scroll to zoom'}</p>}
   </div>;
 }

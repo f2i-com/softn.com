@@ -19,7 +19,8 @@ Mobile **Play** and example previews start the first scene at half the usual wid
 1. Choose **Software 3D** above the map. If the tab closes during startup, open `/game/?example=skybound&graphics=software` directly. This skips WebGL initialization, including thumbnails. The camera menu also offers **Software 3D** while WebGL is working.
 2. Drag to orbit, pinch to zoom and tap a model to select it. Use **Inspector** for edits. The CPU draws the real scene geometry on demand with simple lighting. Textures, custom shaders, transparency, animated skin deformation and interactive transform handles are unavailable. Large scenes may show only part of the geometry because each frame has pixel and triangle limits.
 3. The **2D map** shows object origins on X and Z. The list lets you select hidden or overlapping objects. **Retry 3D** requests WebGL again without discarding edits. Save a copy before reloading or closing the tab, especially for large examples that exceed local storage.
-4. **Play** needs a working WebGL 2 or WebGPU renderer. For opted-in games, **Project menu → Agent simulation** can run the gameplay without graphics.
+4. The material, GLSL and rig dialogs open without their 3D preview. You can still edit and apply. GLSL is compiled later, in **Play**.
+5. **Play** needs a working WebGL 2 or WebGPU renderer. For opted-in games, **Project menu → Agent simulation** can run the gameplay without graphics.
 
 **Details** shows the startup stage and browser message. The editor makes at most one automatic low-power retry for a transient graphics failure. If the browser explicitly blocks WebGL, Studio stops requesting new editor contexts until you choose to retry. Switching tabs in Studio preserves the chosen fallback.
 
@@ -66,6 +67,8 @@ export function createHooks() {
   };
 }
 ```
+
+Ordinary **Play** and exported games use `createHooks()` too, with agent simulation on or off. When a script exports it, hooks exported by name are ignored.
 
 Keep public state small and free of secrets. Use `game.random()`, `game.time`, `game.after(seconds, callback)` and `game.temporary` for simulation logic. Direct network access and persistent saves are unavailable. External clocks or randomness can invalidate replay. Studio flags common script patterns, but a static scan cannot establish determinism. Linked levels support transfer and reset, with replay comparison disabled. A script that requires graphics readback can declare `export const requires = ['gpu-readback'];` so the headless driver refuses startup. Other supported requirement IDs are `unmanaged-dom` and `collision-data`.
 

@@ -1,9 +1,25 @@
 import { openBundleArchive } from '@softn/bundle-format';
+import { MAX_ZIP_FILE_BYTES } from '@softn/bundle-format/zip';
 import { archiveScene, gameBackendFiles, maxLevelBytes, maxTextureAssets, packedTextureMarker, studioRenderSettings, textureAssetPath,
   type GameProject, type LevelLink, type ShaderTexture } from '@softn/game';
 import { strToU8, zipSync } from 'fflate';
 import runtime, { agentRuntime } from 'virtual:game-runtime';
 import { agentForProject, replayWarning } from './agentProject';
+
+/** The most Game Studio reads back from a project file or an exported game. */
+export const maxProjectBytes = 96 * 1024 * 1024;
+const reduceProject = 'Remove prefabs you no longer need, or link large levels by address.';
+export const megabytes = (bytes: number) => Math.ceil(bytes / 1024 / 1024) + ' MB';
+
+/** The text of a .game.json file, refused when Open project would refuse it. */
+export function projectFile(project: GameProject) {
+  const text = JSON.stringify(project);
+  const { size } = new Blob([text]);
+  if (size > maxProjectBytes) {
+    throw new Error('This project is ' + megabytes(size) + '. Open project accepts files up to 96 MB. ' + reduceProject);
+  }
+  return text;
+}
 
 export const starterCode = `// Hooks run inside ZIPP. Press Play to try changes.
 export function start(game) {
@@ -207,18 +223,38 @@ export function playFiles(project:GameProject,breakpoints?:string[],options?:Bun
   return files;
 }
 
+// Refuse while the project is still open. A player or Open project would only
+// turn the file down later, when it may be the one copy left.
+function checkSizes(files: [string, Uint8Array | [Uint8Array, object]][]) {
+  let total = 0;
+  for (const [name, entry] of files) {
+    const { length } = Array.isArray(entry) ? entry[0] : entry;
+    total += length;
+    if (length > MAX_ZIP_FILE_BYTES) {
+      const what = name === 'studio-edit.json' ? 'The prefab library' : name;
+      throw new Error(what + ' is ' + megabytes(length) + '. A game can hold up to 64 MB in one file. ' +
+        (name === 'studio-edit.json' ? 'Remove prefabs you no longer need.' : 'Use smaller models or textures.'));
+    }
+  }
+  if (total > maxProjectBytes) {
+    throw new Error('This game is ' + megabytes(total) + '. Game Studio opens games up to 96 MB. ' +
+      reduceProject);
+  }
+}
+
 export function bundleGame(project: GameProject, cover?: Uint8Array) {
   const entries = playFiles(project);
   if (cover) {
     entries['manifest.json'] = JSON.stringify({ ...JSON.parse(String(entries['manifest.json'])), thumbnail: 'cover.jpg' });
   }
-  const files = Object.entries(entries).map(([name, source]) => {
+  const files = Object.entries(entries).map(([name, source]): [string, Uint8Array | [Uint8Array, object]] => {
     if(typeof source==='string')return [name,strToU8(source)];
     inspectLevel(source);
     // Embedded levels are already ZIPs. Store them intact for direct reads.
     return [name,[source,{level:0}]];
   });
   if (cover) files.push(['cover.jpg', [cover, {level:0}]]);
+  checkSizes(files);
   // A repeated export of the same files must not invalidate a pinned level URL.
   return zipSync(Object.fromEntries(files), { level: 6, mtime:new Date(2000,0,1) });
 }

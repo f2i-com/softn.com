@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Box, Download, Library, Plus, Save, Upload } from 'lucide-react';
-import { createPrefab, createRagdoll, instantiatePrefab, syncPrefab, unpackPrefab, validatePrefab, validateProject,
-  movePrefab, type GameNode, type GamePrefab, type GameProject, type Vec3 } from '@softn/game';
+import { checkModelBudget, createPrefab, createRagdoll, instantiatePrefab, syncPrefab, unpackPrefab, validatePrefab,
+  validateProject, movePrefab, type GameNode, type GamePrefab, type GameProject, type Vec3 } from '@softn/game';
 import { StudioDialog } from './StudioDialog';
 import { Vector } from './Fields';
 import { download } from './projectState';
@@ -28,7 +28,7 @@ export function PrefabLibrary({project,selected,change,choose,cancel}:{
     try{ await action(); } catch(e){report((e as Error).message);}
   };
   const save=(data:Partial<GameProject>,id?:string)=>{
-    validateProject({...project,...data});
+    checkModelBudget(validateProject({...project,...data}),project);
     if(!change(data)) return report('Could not update the scene. Check the linked objects.');
     if(id) choose(id);
     cancel();

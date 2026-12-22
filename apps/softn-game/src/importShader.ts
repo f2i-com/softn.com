@@ -40,11 +40,13 @@ export function checkPrograms({ project, warnings }: { project: GameProject; war
   const nodes = project.nodes.filter(n => n.shader?.program);
   if (!nodes.length) return;
   const canvas = typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(2, 2);
-  if (!canvas || !canvas.getContext('webgl2')) {
+  let renderer: WebGLRenderer | undefined;
+  try { if (canvas && canvas.getContext('webgl2')) renderer = new WebGLRenderer({ canvas }); }
+  catch { /* The browser can still refuse the renderer its context. */ }
+  if (!renderer) {
     warnings.push('Shader compilation could not be checked in this browser’s import worker.');
     return;
   }
-  const renderer = new WebGLRenderer({ canvas });
   const camera = new PerspectiveCamera();
   const scene = new Scene();
   const mesh = new BoxGeometry();

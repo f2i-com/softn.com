@@ -177,3 +177,22 @@ it('keeps other permissions and refuses to override a custom network policy or e
   files.set('game.db', { content: new Uint8Array() });
   expect(() => gameFileChanges(files, before, { ...before, backend: createGameBackend() })).toThrow(/database/);
 });
+
+it('rebuilds the navigation mesh of a reopened game from the surfaces it still has', () => {
+  const p = createProject('Decks');
+  p.nodes = [makeNode('box', 'deck', { scale: [6, 1, 6], navigation: { type: 'surface' } }),
+    makeNode('fox', 'guide', { navigation: { type: 'agent' } })];
+  const mesh = (project: typeof p) => JSON.parse(String(playFiles(project)['scene.json'])).navigation?.mesh;
+  const without = (project: typeof p) => ({ ...project, nodes: project.nodes.filter(n => n.id !== 'deck') });
+  expect(mesh(p).heights.length).toBeGreaterThan(0);
+  const reopened = projectFromBundle(bundleGame(p));
+  expect(mesh(reopened)).toEqual(mesh(p));
+  expect(mesh(without(reopened))).toBeUndefined();
+  // Projects saved from a reopened game by earlier releases carry the mesh too.
+  const saved = parseGameProject(new TextEncoder().encode(JSON.stringify({ ...p, navigation: { cellSize: .5, mesh: mesh(p) } })));
+  expect(saved.navigation).toEqual({ cellSize: .5 });
+  expect(mesh(without(saved))).toBeUndefined();
+  // A game without its walkable objects has nothing to bake from.
+  const baked = { ...without(p), navigation: { mesh: mesh(p) } };
+  expect(mesh(projectFromBundle(bundleGame(baked)))).toEqual(mesh(p));
+});

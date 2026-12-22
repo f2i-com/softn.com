@@ -292,6 +292,16 @@ main.playing { grid-template-columns: minmax(0, 1fr) }
   overflow: auto; max-height: 65%; width: max-content; max-width: 90%; overflow-wrap: anywhere;
 }
 .toast { display: flex; gap: 12px; align-items: center }
+.draft-notice { max-width: min(90%, 760px) }
+.draft-notice span { flex: 1; min-width: 0 }
+.draft-notice .actions { flex-shrink: 0 }
+.draft-notice .actions button { background: var(--field); padding-inline: 11px; flex: none }
+@media(max-width:640px) {
+  .draft-notice { flex-wrap: wrap }
+  .draft-notice span { flex-basis: 70% }
+  .draft-notice .icon { order: 1 }
+  .draft-notice .actions { order: 2 }
+}
 .loading { top: 48%; border-color: var(--border); color: var(--accent) }
 .asset-loading { position: absolute; inset: 0; z-index: 9; background: #12151a77 }
 .glsl { background: #13161e; color: #b8e4d8; padding: 9px; font: 12px/1.55 var(--mono); resize: vertical; border-radius: 6px }

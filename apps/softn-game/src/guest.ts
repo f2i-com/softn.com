@@ -21,7 +21,8 @@ export function play(project: GameProject, module: GameScript, breakpoints?: str
       });
     }
   }
-  const script=project.agent && module.createHooks ? module.createHooks() : module;
+  // Playtests and agent simulation read the same exports.
+  const script=module.createHooks ? module.createHooks() : module;
   const canvas = document.getElementById('view') as HTMLCanvasElement;
   const message = document.getElementById('message')!;
   const score = document.getElementById('score')!;

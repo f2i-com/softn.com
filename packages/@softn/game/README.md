@@ -217,6 +217,8 @@ node examples/game-studio/pack.mjs --reexport
 
 The standalone editor keeps one working copy in this browser's local storage. **Save project** (Ctrl+S) downloads an editable `.game.json`. **Export** produces a playable `.softn` archive. SoftN Web's **Open file** and drop zone accept either. Use the exported archive for other SoftN players. Game Studio's **Open project** accepts both formats. It restores game data, models, linked levels, gameplay hooks and the standard backend. New exports also keep modifier stacks, rig data and prefab definitions in `studio-edit.json`. Keep the original source for older exports that only contain evaluated geometry. Use Studio to preserve any custom HTML, SDK, additional files or a different server layout.
 
+With the editor open in two tabs, the first tab to save keeps the browser copy. The other tab stops saving and offers **Load the other version** or **Save this version** as a file. If this release cannot open the browser copy, the editor sets it aside unchanged and offers **Download it** until you remove it.
+
 ### Light a scene and frame a shot
 
 Open **Import Blender → Try Moonlight Harbour**. Choose **Scene settings → Lights** and select **Harbour beam**. Click **Aim light**, then drag a coloured arrow in the 3D view. Change the cone's **Half angle** and **Soft edge**. Under **Environment**, lower **Bloom** to zero to compare the lamp silhouettes. **Fill** controls the rim and sky lights. **Distance fog** fades distant geometry toward the selected colour.
@@ -363,7 +365,7 @@ Choose **Import 3D** and select one glTF 2.0 model. A self-contained `.glb` is e
 
 Use uncompressed geometry. The editor supports playback of imported clips and one editable set of pose tracks per model. Rotations interpolate as quaternions. Translation and scale interpolate linearly. Imported glTF models retain their materials and any existing skeleton. Use an editable mesh to build a new skeleton. OBJ supports positions and faces. Material shaders apply to studio shapes, terrain and editable meshes.
 
-Projects support 512 objects and 100,000 polygon corners. Each editable mesh supports 8,192 vertices, 8,192 polygons and 32,768 corners. Each embedded glTF can use up to 16 MB after conversion, with 24 MB across models and shader textures. Each imported model supports 256 bones, 256 clips and 1,024 authored keys. A model can exceed browser local storage. Watch the save indicator and use **Save project** to keep a file copy.
+Projects support 512 objects and 100,000 polygon corners. Each editable mesh supports 8,192 vertices, 8,192 polygons and 32,768 corners. Each embedded glTF can use up to 16 MB after conversion, with 24 MB across models and shader textures. Prefabs share that budget, counting data the scene already holds once. An older project over it still opens, and accepts changes that do not add to it. **Save project** and **Export** refuse a file over 96 MB, or a prefab library over 64 MB in an export, because it could not be opened again. Each imported model supports 256 bones, 256 clips and 1,024 authored keys. A model can exceed browser local storage. Watch the save indicator and use **Save project** to keep a file copy.
 
 ## Import a Blender or Godot project
 

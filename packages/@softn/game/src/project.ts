@@ -201,6 +201,40 @@ const text = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <
 const vector = (v: unknown, min: number, max: number) =>
   Array.isArray(v) && v.length === 3 && v.every(n => numberIn(n, min, max));
 
+/** Embedded models and shader textures one project can hold, prefabs included. */
+export const maxProjectModelBytes = 24 * 1024 * 1024;
+
+const embeddedSources = ({ model, shader }: GameNode) =>
+  [model?.source, shader?.program?.texture?.rgba, ...(shader?.program?.maps ?? []).map(map => map?.rgba)];
+
+/** Every object in the scene counts, as in validateProject. A prefab adds only
+ * the models and textures that neither the scene nor an earlier prefab holds. */
+export function projectModelBytes({ nodes, prefabs = [] }: Pick<GameProject, 'nodes' | 'prefabs'>) {
+  const held = new Set<string>();
+  let bytes = 0;
+  const count = (list: GameNode[], repeats: boolean) => {
+    for (const source of list.flatMap(embeddedSources)) {
+      if (!source || (!repeats && held.has(source))) continue;
+      held.add(source);
+      bytes += source.length;
+    }
+  };
+  count(nodes, true);
+  for (const prefab of prefabs) count(prefab.nodes, false);
+  return bytes;
+}
+
+/** Refuse to add models past the budget. A project saved before prefabs counted
+ * can be over it already, and must still open, change and shrink. */
+export function checkModelBudget(next: GameProject, previous: GameProject) {
+  // validateProject has checked the scene on its own.
+  if (!next.prefabs?.length) return;
+  const bytes = projectModelBytes(next);
+  if (bytes <= maxProjectModelBytes || bytes <= projectModelBytes(previous)) return;
+  throw new Error('Models and textures would use ' + (bytes / 1024 / 1024).toFixed(1) +
+    ' MB with the prefab library. A project can hold 24 MB. Remove a prefab or use a smaller model.');
+}
+
 /** Check editor files before allocating geometry or mounting a game. */
 export function validateProject(value: unknown): GameProject {
   const p = value as GameProject;
@@ -312,7 +346,7 @@ export function validateProject(value: unknown): GameProject {
     if (node.shader !== undefined) validateShader(node.shader);
     if (node.shader?.program) {
       modelBytes += shaderTextureBytes(node.shader.program);
-      if (modelBytes > 24 * 1024 * 1024) throw new Error('Embedded textures and models exceed 24 MB.');
+      if (modelBytes > maxProjectModelBytes) throw new Error('Embedded textures and models exceed 24 MB.');
     }
     if (node.kind === 'terrain') {
       validateTerrain(node.terrain);
@@ -328,7 +362,7 @@ export function validateProject(value: unknown): GameProject {
         for (const face of node.rig.mesh.faces) corners += face.length;
       }
       modelBytes += node.model!.source.length;
-      if (modelBytes > 24 * 1024 * 1024) throw new Error('The combined glTF models exceed 24 MB.');
+      if (modelBytes > maxProjectModelBytes) throw new Error('The combined glTF models exceed 24 MB.');
     }
     if (node.role === 'player' && ++players > 1) throw new Error('Choose a single player.');
     if (node.kind === 'mesh') {

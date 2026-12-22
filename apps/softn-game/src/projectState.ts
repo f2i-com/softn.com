@@ -1,37 +1,18 @@
-import { createContext, useEffect, useState } from 'react';
-import { createGrove, materialShader, refreshModifierDependencies, validateProject, type GameNode, type GameProject } from '@softn/game';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { checkModelBudget, createGrove, materialShader, refreshModifierDependencies, validateProject,
+  type GameNode, type GameProject } from '@softn/game';
+import { openDraft, parseDraft, snapshot, unreadableFile, type Snapshot } from './drafts';
 
 const workspaceKey = 'softn.game.project.v1';
 
-/** Only the editor controls this identity. Opening another file, even a same-named
- * copy, must never hand it a previous game's test database or browser storage. */
-interface Snapshot { project: GameProject; previewId: string }
 export const PreviewId = createContext('');
+/** The project on screen, for the error page that replaces a failed editor. */
+export const OpenProject = createContext<{ current?: GameProject }>({});
 
 export function previewStorage(previewId: string) {
   if (!/^[0-9a-f]{32}$/.test(previewId)) throw new Error('Missing game preview identity.');
   const appId = 'game-preview-' + previewId;
   return { appId, storagePrefix: 'softn-v2:' + appId + ':', persistStorage: true };
-}
-
-function snapshot(project: GameProject): Snapshot {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  const previewId = Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
-  return { project, previewId };
-}
-
-function recover(storageKey: string, starter?: GameProject): Snapshot {
-  try {
-    const saved = localStorage.getItem(storageKey);
-    if (saved) {
-      const data = JSON.parse(saved);
-      if (data.project && typeof data.previewId === 'string' && /^[0-9a-f]{32}$/.test(data.previewId)) {
-        return { project: validateProject(data.project), previewId: data.previewId };
-      }
-      return snapshot(validateProject(data));
-    }
-  } catch { /* A broken or unavailable browser store must not prevent starting. */ }
-  return snapshot(starter ?? createGrove());
 }
 
 interface History {
@@ -47,15 +28,40 @@ export function useProject(initial?: GameProject, example?: string) {
   // supply their own project and must never read or overwrite local drafts.
   const storageKey = example ? workspaceKey + '.' + example : workspaceKey;
   const embedded = !!initial && !example;
+  const [opened] = useState(() => embedded ? undefined : openDraft(storageKey));
   const [history, setHistory] = useState<History>(() => ({
-    previous: [], current: initial && !example ? snapshot(initial) : recover(storageKey, initial), next: [],
+    previous: [], current: opened?.stored.current ?? snapshot(initial ?? createGrove()), next: [],
   }));
   const { previous, current, next } = history;
   const { project, previewId } = current;
   const [saved, setSaved] = useState<boolean | undefined>();
   const [error, setError] = useState('');
+  const stored = useRef(opened?.stored ?? { text: null, revision: 0 });
+  // Another tab has saved this draft since. Its version stays in the store.
+  const [behind, setBehind] = useState(false);
+  const [unreadable, setUnreadable] = useState(opened?.unreadable ?? []);
+  // The store had no room to set an unreadable draft aside. Never replace it.
+  const blocked = unreadable.some(draft => draft.key === storageKey);
+  const flush = useRef(() => {});
+  const mirror = useContext(OpenProject);
+  mirror.current ??= project;
+  useLayoutEffect(() => { mirror.current = project; }, [mirror, project]);
   useEffect(() => {
     if (embedded) return;
+    const changed = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== storageKey) return;
+      try {
+        const text = localStorage.getItem(storageKey);
+        setBehind(text !== null && text !== stored.current.text);
+      } catch { /* Saving reports an unavailable store. */ }
+    };
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
+  }, [embedded, storageKey]);
+  useEffect(() => {
+    if (embedded) return;
+    if (behind || blocked) { setSaved(false); return; }
+    if (current === stored.current.current) { setSaved(true); return; }
     // A drag or script edit may change a multi-megabyte project on every
     // keystroke. Coalesce writes, but always flush before hiding the page.
     setSaved(undefined);
@@ -64,12 +70,20 @@ export function useProject(initial?: GameProject, example?: string) {
       if (!pending) return;
       pending = false;
       try {
+        // Compare all of it, not only the revision. A tab that still runs an
+        // earlier release saves without one.
+        const text = localStorage.getItem(storageKey);
+        if (text !== null && text !== stored.current.text) { setBehind(true); return; }
         // Shader plans also apply to scenes without a model or a backend.
         // Keep this draft's identity on reload, never in the exported file.
-        localStorage.setItem(storageKey, JSON.stringify(current));
+        const revision = stored.current.revision + 1;
+        const next = JSON.stringify({ ...current, revision });
+        localStorage.setItem(storageKey, next);
+        stored.current = { text: next, revision, current };
         setSaved(true);
       } catch { setSaved(false); }
     }
+    flush.current = save;
     const hide = () => { if (document.hidden) save(); };
     const timer = window.setTimeout(save, 220);
     document.addEventListener('visibilitychange', hide);
@@ -79,7 +93,35 @@ export function useProject(initial?: GameProject, example?: string) {
       document.removeEventListener('visibilitychange', hide);
       window.removeEventListener('pagehide', save);
     };
-  }, [current, project, embedded, storageKey]);
+  }, [current, embedded, storageKey, behind, blocked]);
+  // The cleanup above runs for every edit. Only write early when the editor closes.
+  useEffect(() => () => flush.current(), []);
+
+  function loadOther() {
+    try {
+      const text = localStorage.getItem(storageKey);
+      if (text !== null) {
+        const other = parseDraft(text);
+        stored.current = other;
+        // This tab's version stays one undo away.
+        setHistory({ previous: [...previous.slice(-49), current], current: other.current, next: [] });
+      }
+      setBehind(false);
+    } catch (e) { setError(String(e)); }
+  }
+  function downloadUnreadable(key: string) {
+    try {
+      const file = unreadableFile(key);
+      if (file) download(file.name, file.content);
+      return true;
+    } catch (e) { setError(String(e)); return false; }
+  }
+  function removeUnreadable(key: string) {
+    try {
+      localStorage.removeItem(key);
+      setUnreadable(list => list.filter(draft => draft.key !== key));
+    } catch (e) { setError(String(e)); }
+  }
 
   function commit(change: Partial<GameProject>, mergeKey?: string, fresh = false) {
     try {
@@ -94,6 +136,7 @@ export function useProject(initial?: GameProject, example?: string) {
         });
       }
       const updated = validateProject(fresh ? change : { ...project, ...change, nodes });
+      if (!fresh) checkModelBudget(updated, project);
       const time = performance.now();
       const merge = mergeKey && history.mergeKey === mergeKey && time - history.time! < 650;
       setHistory({ previous: merge ? previous : [...previous.slice(-49), current],
@@ -122,7 +165,8 @@ export function useProject(initial?: GameProject, example?: string) {
   function redo() {
     if (next.length) setHistory({ previous: [...previous, current], current: next[0], next: next.slice(1) });
   }
-  return { project, previewId, saved, commit, patch, undo, redo, canUndo: !!previous.length, canRedo: !!next.length, error, setError };
+  return { project, previewId, saved, commit, patch, undo, redo, canUndo: !!previous.length, canRedo: !!next.length, error, setError,
+    behind, loadOther, unreadable, downloadUnreadable, removeUnreadable };
 }
 
 export function download(name: string, content: string | Uint8Array) {

@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import '@softn/brand/fonts';
-import { App } from './App';
+import { Editor } from './Editor';
 import { editorHost } from './editorHost';
 import { validateProject } from '@softn/game';
 import { examples } from './examples';
@@ -18,7 +18,7 @@ if (window.parent !== window && host) {
     window.removeEventListener('message', connect);
     const port = event.ports[0];
     try {
-      root.render(<App connection={{ host: host.name, port }} initial={validateProject(event.data.project)} />);
+      root.render(<Editor connection={{ host: host.name, port }} initial={validateProject(event.data.project)} />);
     } catch (error) {
       port.postMessage({ type: 'error', message: String(error) });
     }
@@ -38,8 +38,8 @@ if (window.parent !== window && host) {
   </div>);
   if (sample && id) {
     root.render(<div className="starter-status" role="status">Loading {sample.name}…</div>);
-    sample.load().then(project => root.render(<App initial={validateProject(project)} example={id}/>)).catch(unavailable);
+    sample.load().then(project => root.render(<Editor initial={validateProject(project)} example={id}/>)).catch(unavailable);
   } else unavailable();
 } else {
-  root.render(<App/>);
+  root.render(<Editor/>);
 }

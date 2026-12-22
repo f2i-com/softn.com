@@ -6,7 +6,7 @@ import { arrangeMaterial, createMaterialGraph, makeNode, materialNode, materialS
 import { ColorField, NumberField, Slider, Vector } from './Fields';
 import { MaterialCanvas, rampBackground, toHex } from './MaterialCanvas';
 import { TextureField } from './TextureField';
-import { mountShaderPreview } from './ShaderEditor';
+import { mountShaderPreview, noPreview } from './ShaderEditor';
 import { StudioDialog } from './StudioDialog';
 import './material.css';
 
@@ -255,8 +255,9 @@ export function MaterialEditor({ node, apply, cancel }: Props) {
     select(item.id);
     fit(f => f+1);
   }
+  const [live, setLive] = useState(true);
   useLayoutEffect(() => {
-    preview.current = mountShaderPreview(canvas.current!, node);
+    preview.current = mountShaderPreview(canvas.current!, node, setLive);
     return () => preview.current?.dispose();
   }, [node]);
   useEffect(() => {
@@ -322,12 +323,13 @@ export function MaterialEditor({ node, apply, cancel }: Props) {
         </div>
         <MaterialCanvas graph={graph} change={change} frame={frame} selected={current.id} select={select} issue={report}/>
         <div className={'mat-status' + (issue ? ' issue' : '')} aria-live="polite">
-          {issue ? <CircleAlert/> : <CircleCheck/>}
-          {issue || (dirty ? 'Updating preview…' : solo ? 'Previewing ' + current.type + ' → ' + selectedOutput + ' · Apply saves the whole material' : 'Compiled · WebGL 2')}
+          {issue || !live ? <CircleAlert/> : <CircleCheck/>}
+          {issue || (dirty ? 'Updating preview…' : !live ? 'Not compiled · Play shows the material' : solo ? 'Previewing ' + current.type + ' → ' + selectedOutput + ' · Apply saves the whole material' : 'Compiled · WebGL 2')}
         </div>
       </div>
       <aside>
-        <div className="mat-preview"><canvas ref={canvas} aria-label="Material preview"/></div>
+        <div className="mat-preview"><canvas ref={canvas} aria-label="Material preview"/>
+          {!live && <p className="no-preview">{noPreview}</p>}</div>
         <div className="actions">
           <button aria-pressed={!sphere} onClick={() => setSphere(false)}>Object</button>
           <button aria-pressed={sphere} onClick={() => setSphere(true)}>Sphere</button>

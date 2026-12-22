@@ -12,6 +12,10 @@
 .file-actions > a:hover { background: #303844 }
 .starter-status { margin: auto; padding: 3rem 1.5rem; text-align: center }
 .starter-status a { color: var(--accent) }
+.editor-failure p { margin-bottom: 9px; overflow-wrap: anywhere }
+.editor-failure .actions { justify-content: center; margin-top: 18px }
+.editor-failure .actions button { flex: none; padding-inline: 14px }
+.editor-failure .play { color: #102620; background: var(--accent) }
 .file-actions svg, .sample-list svg { color: #a8b5c5 }
 .quick-examples { padding-left: 8px; display: flex; flex-direction: column; min-height: 0 }
 .file-actions, .quick-examples { max-height: min(410px, 100dvh - 90px) }

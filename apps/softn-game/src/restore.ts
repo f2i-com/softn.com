@@ -1,7 +1,7 @@
 import { openBundleArchive } from '@softn/bundle-format';
 import { cellPath, levelIdPattern, maxTextureAssets, shaderSamplers, textureAssetPath, validateProject,
   type GameNode, type GameProject, type ShaderTexture } from '@softn/game';
-import { embeddedLevel } from './bundle';
+import { embeddedLevel, maxProjectBytes } from './bundle';
 import { agentBlocker, isGameAgent } from './agentProject';
 
 type Content = string | Uint8Array;
@@ -15,11 +15,21 @@ type EditorNode = Pick<GameNode, 'id' | 'prefab' | 'modifiers' | 'rig'> & {
   graph?: NonNullable<GameNode['shader']>['graph'];
 };
 
+/** An export carries the walkable mesh the editor baked. While the project has
+ * the surfaces to bake it from, a stored copy would outlive the last of them.
+ * A game without any surface has no other source for its mesh. */
+export function dropBakedNavigation(project: GameProject): GameProject {
+  if (!project.navigation?.mesh || !project.nodes.some(n => n.navigation?.type === 'surface')) return project;
+  const navigation = { ...project.navigation };
+  delete navigation.mesh;
+  return { ...project, navigation: Object.keys(navigation).length ? navigation : undefined };
+}
+
 // Import only data. Never load another project's HTML, launcher or SDK into
 // the editor. A new play session uses our own SDK inside the ZIPP worker.
 function restore(files: Reader): GameProject {
   const decoder = new TextDecoder('utf-8', { fatal: true });
-  let remaining = 96 * 1024 * 1024;
+  let remaining = maxProjectBytes;
   function read(path: string) {
     const value = files.read(path);
     if (value === undefined) throw new Error('Missing game file ' + path);
@@ -141,7 +151,7 @@ function restore(files: Reader): GameProject {
   if (project.agent && (customBackend || !isGameAgent(manifest.agent, !!project.backend) || agentBlocker(project))) {
     delete project.agent;
   }
-  return validateProject(project);
+  return dropBakedNavigation(validateProject(project));
 }
 
 export function projectFromFiles(files: ProjectFiles) {
@@ -153,14 +163,14 @@ export function projectFromFiles(files: ProjectFiles) {
 }
 
 export function parseGameProject(bytes: Uint8Array): GameProject {
-  if (bytes.byteLength > 96 * 1024 * 1024) throw new Error('Choose a Game Studio project of 96 MB or less.');
+  if (bytes.byteLength > maxProjectBytes) throw new Error('Choose a Game Studio project of 96 MB or less.');
   let source: unknown;
   try {
     source = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
     throw new Error('This .game.json file is not valid JSON. Save the project again in Game Studio.');
   }
-  return validateProject(source);
+  return dropBakedNavigation(validateProject(source));
 }
 
 export function projectFromBundle(bytes: Uint8Array) {

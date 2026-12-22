@@ -11,6 +11,7 @@ import { previewGraphics } from './previewGraphics';
 import { SceneMap } from './SceneMap';
 import { createGameCamera } from '@softn/game';
 import type { LightHandle } from './LightingFields';
+import { gizmoPatch, vec } from './gizmo';
 import { applyTransform, disposeObject, frameCamera, GameScene, meshGeometry, polygonAt,
   sculptTerrain, terrainHeight, updateTerrain, renderGameFrame,
   type GameNode, type GameProject, type TerrainBrush, type TerrainData, type Vec3 } from '@softn/game';
@@ -36,9 +37,6 @@ interface Props {
   setFace: (index: number) => void;
   view: MutableRefObject<((name: View) => void) | null>;
 }
-
-const rounded = (v: number) => Math.round(v * 1000) / 1000;
-const vec = (v: THREE.Vector3) => v.toArray().map(rounded) as Vec3;
 
 function colliderOutlines(node: GameNode, object: THREE.Object3D) {
   const group = new THREE.Group();
@@ -234,13 +232,7 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     }
     const selected = props.current.selected;
     if (!obj || !selected) return;
-    const rotation: Vec3 = selected.terrain
-      ? [0, rounded(2 * Math.atan2(obj.quaternion.y, obj.quaternion.w) * 180 / Math.PI), 0]
-      : vec(new THREE.Vector3(obj.rotation.x, obj.rotation.y, obj.rotation.z).multiplyScalar(180 / Math.PI));
-    const patch = {
-      position: vec(obj.position.clampScalar(-10000, 10000)),
-      scale: vec(obj.scale.clampScalar(0.01, 100)), rotation,
-    };
+    const patch = gizmoPatch(controls.mode, obj, selected);
     applyTransform(obj, { ...selected, ...patch });
     props.current.onTransform(patch);
   });

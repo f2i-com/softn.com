@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 're
 import { Mark } from '@softn/brand';
 import { BookOpen, Box, CheckCheck, ChevronDown, Code2, Database, Download, FilePlus2, Focus, FolderOpen, Gamepad2, House, RotateCcw,
   Grid2x2, Keyboard, Magnet, Maximize, Minimize, MousePointer2, Move, Orbit, Pause, Pencil, Play, Plus,
-  Redo2, Rotate3d, PanelLeft, PanelRight, Folder, Save, Scaling, Square, Undo2, Workflow, X } from 'lucide-react';
+  Redo2, Rotate3d, PanelLeft, PanelRight, Folder, Save, Scaling, Square, TriangleAlert, Undo2, Workflow, X } from 'lucide-react';
 import { createAnimation, createProject, inspectModel, makeNode, parseOBJ, primitives, validateProject, removeMotionNode,
   unpackPrefab, type GameNode, type GameProject, type Primitive, type TerrainBrush } from '@softn/game';
 import { PrefabLibrary } from './PrefabLibrary';
@@ -15,7 +15,7 @@ import type { GameExample } from './examples';
 import type { EditorHost } from './editorHost';
 import { Shortcuts } from './Shortcuts';
 import { GraphEditor } from './GraphEditor';
-import { bundleGame, starterCode } from './bundle';
+import { bundleGame, projectFile, starterCode } from './bundle';
 import { parseGameProject, projectFromBundle } from './restore';
 import { AddList, AssetLibrary, SceneTree, type assets } from './library';
 import { download, PreviewId, useProject } from './projectState';
@@ -70,7 +70,8 @@ const home = import.meta.env.DEV && !import.meta.env.VITE_GAME_URL ? 'http://loc
 export function App({ initial, connection, example }: {
   initial?: GameProject; connection?: { host: EditorHost; port: MessagePort }; example?: string;
 }) {
-  const { project, previewId, commit, patch, saved, undo, redo, canUndo, canRedo, error, setError } = useProject(initial, example);
+  const { project, previewId, commit, patch, saved, undo, redo, canUndo, canRedo, error, setError,
+    behind, loadOther, unreadable, downloadUnreadable, removeUnreadable } = useProject(initial, example);
   useEffect(() => {
     if (!connection) return;
     const { port } = connection;
@@ -93,6 +94,9 @@ export function App({ initial, connection, example }: {
   const [exampleQuery, setExampleQuery] = useState<string>();
   const [shortcuts, setShortcuts] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [hidden, hideNotice] = useState('');
+  const [downloaded, setDownloaded] = useState('');
+  const kept = unreadable[0];
   const [importing, setImporting] = useState<ImportChoice>();
   const [prefabs, showPrefabs] = useState(false);
   const [simulation, showSimulation] = useState(false);
@@ -306,7 +310,10 @@ export function App({ initial, connection, example }: {
       replace(validateProject(data));
     }
   }
-  const save = () => download(project.name + '.game.json', JSON.stringify(project));
+  function save() {
+    try { download(project.name + '.game.json', projectFile(project)); }
+    catch (e) { setError(String(e)); }
+  }
   function exportGame() {
     try { download(project.name + '.softn', bundleGame(project)); }
     catch (e) { setError(String(e)); }
@@ -493,7 +500,8 @@ export function App({ initial, connection, example }: {
     </>}
     <footer>
       <div className="save-state">{session?.sample ? 'Example preview' : connection ? 'Apply changes to save in ' + connection.host : saved === undefined ? 'Saving…' :
-        saved ? <><CheckCheck/>{example ? 'Example draft saved' : 'Saved locally'}</> : <button onClick={save}><Download/>Save a copy to keep edits</button>}</div>
+        saved ? <><CheckCheck/>{example ? 'Example draft saved' : 'Saved locally'}</> :
+        behind ? <button onClick={() => hideNotice('')}><TriangleAlert/>Changed in another tab</button> : <button onClick={save}><Download/>Save a copy to keep edits</button>}</div>
       {playing ? <span>F3 for performance · Esc to stop</span> : tab === 'Backend' ? <span>Web Container</span> : tab !== 'Scene' ? <span>{selected ? 'Selected ID    ' + selected.id : 'Choose an object to see its ID'}</span> :
         graphics.mode === 'map' ? <span>Select objects on the map and edit in Inspector</span> :
         software ? <span>Orbit, select a model and edit in Inspector</span> :
@@ -522,7 +530,17 @@ export function App({ initial, connection, example }: {
         setImporting(undefined);
       }}/>}
     {loading && <div className="asset-loading"><span className="loading">Loading scene…</span></div>}
-    {error && <div className="toast" role="alert">{error}<button title="Dismiss" className="icon" onClick={() => setError('')}><X/></button></div>}
+    {error ? <div className="toast" role="alert">{error}<button title="Dismiss" className="icon" onClick={() => setError('')}><X/></button></div> :
+      behind && hidden !== 'behind' ? <div className="toast draft-notice" role="alert">
+        <span>This project was changed in another tab. This tab no longer saves, so neither version is lost.</span>
+        <div className="actions"><button onClick={loadOther}>Load the other version</button><button onClick={save}>Save this version</button></div>
+        <button title="Dismiss" className="icon" onClick={() => hideNotice('behind')}><X/></button>
+      </div> : kept && hidden !== kept.key && <div className="toast draft-notice" role="alert">
+        <span>A draft saved in this browser could not be opened. {kept.reason} It is kept here until you remove it.</span>
+        <div className="actions"><button onClick={() => { if (downloadUnreadable(kept.key)) setDownloaded(kept.key); }}>Download it</button>
+          {downloaded === kept.key && <button onClick={() => removeUnreadable(kept.key)}>Remove it</button>}</div>
+        <button title="Dismiss" className="icon" onClick={() => hideNotice(kept.key)}><X/></button>
+      </div>}
   </main>
   </PreviewId.Provider>;
 }

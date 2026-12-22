@@ -37,8 +37,20 @@ function previewWall() {
   return wall;
 }
 
-export function mountShaderPreview(canvas: HTMLCanvasElement, node: GameNode) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, canvas });
+export const noPreview = 'No 3D preview in this browser. You can still edit and apply.';
+
+/** Without WebGL the dialogs still edit, check and apply. Only the picture is
+ * missing, and `available` says so whenever the browser takes the context away. */
+export function mountShaderPreview(canvas: HTMLCanvasElement, node: GameNode, available: (yes: boolean) => void) {
+  let renderer: THREE.WebGLRenderer;
+  try { renderer = new THREE.WebGLRenderer({ antialias: true, canvas }); }
+  catch {
+    available(false);
+    return { compile(shader: SurfaceShader) { validateShader(shader); }, dispose() {} };
+  }
+  const lost = () => available(false), restored = () => available(true);
+  canvas.addEventListener('webglcontextlost', lost);
+  canvas.addEventListener('webglcontextrestored', restored);
   const camera = new THREE.PerspectiveCamera(38, 1, .001, 50000);
   const controls = new OrbitControls(camera, canvas);
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
@@ -67,7 +79,7 @@ export function mountShaderPreview(canvas: HTMLCanvasElement, node: GameNode) {
     frame = requestAnimationFrame(animate);
   }
   frame = requestAnimationFrame(animate);
-  function compile(shader: SurfaceShader, target = node) {
+  function compile(shader: SurfaceShader, target: GameNode = node) {
     validateShader(shader);
     const trial = createModel({ ...target, position: [0,0,0], rotation: [0,0,0], hidden: false, shader });
     if (framed !== target) {
@@ -98,7 +110,8 @@ export function mountShaderPreview(canvas: HTMLCanvasElement, node: GameNode) {
     scene.background = shader.program?.sceneColor ? (wall ??= previewWall()) : background;
     try {
       renderGameFrame(renderer, scene, camera);
-      if (errors.length) throw new Error(errors.join('\n'));
+      // A lost context fails every program, including the good ones.
+      if (errors.length && !renderer.getContext().isContextLost()) throw new Error(errors.join('\n'));
     } catch (e) {
       scene.background = previous;
       disposeObject(trial);
@@ -111,6 +124,8 @@ export function mountShaderPreview(canvas: HTMLCanvasElement, node: GameNode) {
   }
   return { compile, dispose() {
     cancelAnimationFrame(frame);
+    canvas.removeEventListener('webglcontextlost', lost);
+    canvas.removeEventListener('webglcontextrestored', restored);
     observer.disconnect();
     controls.dispose();
     disposeObject(scene);
@@ -131,6 +146,7 @@ export function ShaderEditor({ node, apply, cancel }: {
   const [uniforms, setUniforms] = useState(() => JSON.stringify(program.uniforms, null, 2));
   const [issue, report] = useState('');
   const [dirty, mark] = useState(false);
+  const [live, setLive] = useState(true);
   const update = (patch: Partial<ShaderProgram>) => { setProgram({ ...program, ...patch }); mark(true); };
   function check(save: boolean) {
     try {
@@ -144,7 +160,7 @@ export function ShaderEditor({ node, apply, cancel }: {
     } catch (e) { report(e instanceof Error ? e.message : String(e)); }
   }
   useLayoutEffect(() => {
-    preview.current = mountShaderPreview(canvas.current!, node);
+    preview.current = mountShaderPreview(canvas.current!, node, setLive);
     const surface = node.shader?.program ? node.shader : createShader('Program');
     try { preview.current.compile(surface); }
     catch (e) { report(e instanceof Error ? e.message : String(e)); }
@@ -168,11 +184,13 @@ export function ShaderEditor({ node, apply, cancel }: {
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); check(false); }
           }}/>
         <div className={'compiler-output' + (issue ? ' issue' : '')} aria-live="polite">
-          {issue || (dirty ? 'Changes pending · Ctrl + Enter to preview' : 'Compiled and linked · WebGL 2')}
+          {issue || (dirty ? 'Changes pending · Ctrl + Enter to ' + (live ? 'preview' : 'check') :
+            live ? 'Compiled and linked · WebGL 2' : 'Not compiled · Play reports GLSL errors')}
         </div>
       </div>
       <aside>
-        <div className="shader-preview"><canvas aria-label="Shader preview" ref={canvas}/></div>
+        <div className="shader-preview"><canvas aria-label="Shader preview" ref={canvas}/>
+          {!live && <p className="no-preview">{noPreview}</p>}</div>
         <div className="fields">
           {node.shader?.graph && <p className="issue">Applying raw GLSL detaches this material from its node graph. Close to keep editing the graph.</p>}
           <label className="field"><span>Syntax</span>
