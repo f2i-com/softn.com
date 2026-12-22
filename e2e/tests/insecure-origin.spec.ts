@@ -15,7 +15,7 @@ import { chromium, expect, test, type Browser, type BrowserContext } from '@play
 import { watchConsole } from '../helpers/console';
 import { keepShadowRoots, shown } from '../helpers/container';
 import { DEMO } from '../helpers/demo';
-import { BUILDER_EXPORT_DIALOG, BUILDER_EXPORT_TITLE, openBuilderWithDemo } from '../helpers/editors';
+import { openBuilderWithDemo } from '../helpers/editors';
 
 /** The example's slug in the seeded directory. */
 const SLUG = 'urbanward';
@@ -62,18 +62,14 @@ test.describe('a page that is not a secure context', () => {
     const page = await context.newPage();
     const log = watchConsole(page, testInfo);
     await openBuilderWithDemo(page);
-    await page.getByTitle(BUILDER_EXPORT_TITLE).click();
-    await expect(page.getByRole('dialog', { name: BUILDER_EXPORT_DIALOG, exact: true })).toBeVisible();
-    const open = page.getByRole('button', { name: 'Open in runtime…' });
-    await expect(open).toBeEnabled({ timeout: 30_000 });
-    await open.click();
-    const status = page.getByRole('status').filter({ hasText: 'is ready for the runtime' });
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
+    const status = page.getByRole('status').filter({ hasText: 'is ready for Runtime' });
     await expect(status).toBeVisible({ timeout: 30_000 });
 
-    const [runtime] = await Promise.all([context.waitForEvent('page'), status.getByRole('link', { name: /Open in the runtime/ }).click()]);
+    const [runtime] = await Promise.all([context.waitForEvent('page'), status.getByRole('link', { name: 'Open in a new tab', exact: true }).click()]);
     const runtimeLog = watchConsole(runtime, testInfo);
     await expect(runtime.getByText(DEMO.firstScreenText)).toBeVisible({ timeout: 60_000 });
-    await expect(runtime.getByText('Nothing was handed')).toHaveCount(0);
+    await expect(runtime.getByText('This copy was opened already')).toHaveCount(0);
 
     await log.attach('builder');
     await runtimeLog.attach('runtime');

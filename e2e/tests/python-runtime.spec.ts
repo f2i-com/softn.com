@@ -38,14 +38,14 @@ def bump():
     label = "added " + str(count)
 `;
 
-/** Open `buffer` through the workspace's "Open file" button. */
+/** Open `buffer` through Runtime's "Open a file" button. */
 async function openBundle(page: Page, name: string, buffer: Buffer): Promise<void> {
   await page.goto('/web/');
-  await expect(page.getByRole('heading', { name: 'Your app workspace', exact: true })).toBeVisible({
+  await expect(page.getByRole('heading', { name: 'Your apps', exact: true })).toBeVisible({
     timeout: 60_000,
   });
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open file', exact: true }).click();
+  await page.getByRole('button', { name: 'Open a file', exact: true }).click();
   await (await chooser).setFiles({ name, mimeType: 'application/octet-stream', buffer });
 }
 

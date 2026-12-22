@@ -3,6 +3,7 @@ import { createGameBackend } from '../../packages/@softn/game/src/backend';
 import { createProject, makeNode, type GameProject } from '../../packages/@softn/game/src/project';
 import { keepShadowRoots, seeIn, textIn } from '../helpers/container';
 import { test } from '../helpers/offlineSite';
+import { savedApp } from '../helpers/library';
 
 test('the runtime opens a Game Studio project and restores its XDB score offline', async ({ page, offlineSite }) => {
   test.setTimeout(150_000);
@@ -33,7 +34,7 @@ test('the runtime opens a Game Studio project and restores its XDB score offline
     }`,
   };
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open file', exact: true }).click();
+  await page.getByRole('button', { name: 'Open a file', exact: true }).click();
   await (await chooser).setFiles({
     name: 'Woods.game.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(project)),
   });
@@ -41,13 +42,13 @@ test('the runtime opens a Game Studio project and restores its XDB score offline
   await expect.poll(() => textIn(page, '#saved-score'), { timeout: 45_000 }).toBe('Score 13');
   await expect.poll(renderer).toMatch(/^(webgpu|webgl2)$/);
   await page.locator('.softn-frame-home').first().click();
-  const card = page.getByRole('button', { name: 'Open Summer Woods', exact: true });
-  await expect(card).toHaveAccessibleDescription(/Offline ready/i, { timeout: 60_000 });
+  const card = savedApp(page, 'Summer Woods');
+  await expect(card.offline).toHaveAttribute('data-state', 'ready', { timeout: 60_000 });
   expect([...offlineSite.requestedPaths].some(path => path.startsWith('/api/scores'))).toBe(false);
 
   offlineSite.disconnect();
   await page.goto(scope);
-  await card.click();
+  await card.open.click();
   await expect.poll(() => textIn(page, '#saved-score'), { timeout: 45_000 }).toBe('Score 14');
   await expect.poll(renderer).toMatch(/^(webgpu|webgl2)$/);
 });
@@ -57,7 +58,7 @@ async function openProject(page: Page, project: GameProject) {
   await keepShadowRoots(page);
   await page.goto('/web/');
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open file', exact: true }).click();
+  await page.getByRole('button', { name: 'Open a file', exact: true }).click();
   await (await chooser).setFiles({ name: 'Game.game.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(project)) });
 }
 
@@ -101,7 +102,7 @@ test('a browser that cannot draw in a worker is told so', async ({ browser, base
 test('the built player opens an opted-in editable game and runs a disposable manual session', async ({ page }) => {
   await page.goto('/web/?agent=1');
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open file', exact: true }).click();
+  await page.getByRole('button', { name: 'Open a file', exact: true }).click();
   await (await chooser).setFiles('examples/game-studio/sinder/Sinder.game.json');
   const panel = page.getByRole('region', { name: 'Agent access' });
   const click = (name: string) => panel.getByRole('button', { name, exact: true }).click();

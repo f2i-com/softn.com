@@ -7,13 +7,12 @@
  * does not answers a real 404, so a stale link is seen as one by a crawler
  * and a person alike, rather than the site's front page with a 200.
  *
- * The bar is the same element on every surface, with the same products on
- * the site as in the runtime, Agent and Builder, and it is the only bar a page
- * has: the front page's own places (all the apps, making one, how it works)
- * are the hero's actions, not a second row of links under the bar.
- * At a phone's 390 px every link must be on screen at once — the bar may
- * scroll sideways as a fallback, but at this width nothing should be hidden off
- * its edge, and the page itself must not scroll sideways.
+ * The bar is the same element on every surface, with the same seven sections on
+ * the site as in Runtime, Agent, Builder and the guides, and it is the only bar
+ * a page has: the front page's own places are the hero's actions, not a second
+ * row of links under the bar. Game Studio's header has the same menu.
+ * On a phone the bar is one 48 px row: the mark, the section's name, the theme
+ * switch and Menu, which lists every section with a line about each.
  */
 import { expect, test } from '@playwright/test';
 import { watchConsole } from '../helpers/console';
@@ -23,15 +22,9 @@ const PRODUCTS = [
   { label: 'Runtime', href: '/web/' },
   { label: 'Agent', href: '/studio/' },
   { label: 'Builder', href: '/builder/' },
+  { label: 'Game Studio', href: '/game/' },
   { label: 'Publish', href: '/publish' },
   { label: 'Docs', href: '/docs/' },
-] as const;
-
-/** The front page's own places: the hero's two buttons and the link beside them. */
-const LANDING = [
-  { label: /^Explore all apps/, href: '/apps' },
-  { label: /^Create an app/, href: '#create' },
-  { label: /^How it works$/, href: '#how' },
 ] as const;
 
 test('/docs/ serves a guide, and a guide that does not exist is a 404', async ({ page }) => {
@@ -50,7 +43,7 @@ test('/docs/ serves a guide, and a guide that does not exist is a 404', async ({
   expect(missing.status()).toBe(404);
 });
 
-test('Agent and Game Studio have distinct guides and workspace links', async ({ page }) => {
+test('Agent and Game Studio have guides of their own and a link each in the bar', async ({ page }) => {
   await page.goto('/docs/');
   const input = page.getByRole('searchbox', { name: 'Search these guides' });
   await input.fill('SoftN Agent');
@@ -58,7 +51,7 @@ test('Agent and Game Studio have distinct guides and workspace links', async ({ 
   await input.press('Enter');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('SoftN Agent');
   const nav = page.getByRole('navigation', { name: 'SoftN', exact: true }).first();
-  await expect(nav.getByRole('link', { name: 'Game Studio', exact: true })).toHaveCount(0);
+  await expect(nav.getByRole('link', { name: 'Game Studio', exact: true })).toHaveAttribute('href', '/game/');
   await expect(nav.getByRole('link', { name: 'Builder', exact: true })).toHaveAttribute('href', '/builder/');
   await nav.getByRole('link', { name: 'Agent', exact: true }).click();
   await expect(page).toHaveURL(/\/studio\/$/);
@@ -96,34 +89,47 @@ test('guide search takes keyboard users directly to the matching Builder section
   await expect(page.locator('.toc-sidebar a[aria-current="location"]')).toHaveAttribute('href', '#section-visual-designers');
 });
 
-test('the mobile section menu supports keyboard dismissal and jumps to the games gallery', async ({ page }) => {
+test('the bar has every section at 1024 px, and marks the one it is on', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  for (const path of ['/apps', '/web/', '/docs/']) {
+    await page.goto(path);
+    const bar = page.getByRole('navigation', { name: 'SoftN', exact: true }).first();
+    const links = bar.locator('.softn-bar-links a');
+    await expect(links).toHaveText(PRODUCTS.map(product => product.label));
+    expect(await links.evaluateAll(all => all.map(link => link.getAttribute('href')))).toEqual(PRODUCTS.map(product => product.href));
+    await expect(links.last()).toBeInViewport({ ratio: 1 });
+    await expect(bar.locator('.softn-bar-links [aria-current]')).toHaveText(PRODUCTS.find(product => product.href === path)!.label);
+    await expect(bar.getByRole('link', { name: 'SoftN on GitHub', exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(bar.locator('.softn-menu')).toBeHidden();
+  }
+});
+
+test('the menu opens, closes and gives focus back by keyboard at 320 px', async ({ page, browserName }) => {
   await page.setViewportSize({ width: 320, height: 740 });
-  await page.goto('/');
-  const menu = page.locator('.home-sections');
-  const toggle = menu.locator('summary');
-  const games = menu.getByRole('link', { name: '3D games' });
-  await toggle.click();
-  await expect(games).toBeVisible();
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Escape');
-  await expect(toggle).toBeFocused();
-  await expect(games).toBeHidden();
-  await toggle.press('Enter');
-  const missing = await menu.locator('a').evaluateAll(links =>
-    links.filter(link => !document.getElementById((link as HTMLAnchorElement).hash.slice(1))).map(link => link.textContent));
-  expect(missing).toEqual([]);
-  await games.click();
-  await expect(games).toBeHidden();
-  await expect(page.locator('#games')).toBeFocused();
-  await expect(page.locator('#games')).toBeInViewport();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  for (const path of ['/', '/docs/']) {
+    await page.goto(path);
+    const menu = page.locator('.softn-bar .softn-menu');
+    const toggle = menu.locator('summary');
+    const game = menu.getByRole('link', { name: 'Game Studio Make a 3D game' });
+    await toggle.focus();
+    await toggle.press('Enter');
+    await expect(game).toBeVisible();
+    // Safari's Tab passes links by, unless its settings say otherwise.
+    if (browserName === 'webkit') await menu.getByRole('link').first().focus();
+    else await page.keyboard.press('Tab');
+    await expect(menu.getByRole('link').first()).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(toggle).toBeFocused();
+    await expect(game).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
 });
 
 test.describe('at 390 px', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
   for (const [where, path] of [['the site', '/'], ['the runtime', '/web/'], ['Agent', '/studio/'], ['Builder', '/builder/'], ['the docs', '/docs/']] as const) {
-  test(`on ${where}, the product bar shows every destination without scrolling`, async ({
+  test(`on ${where}, the bar is one row and its menu lists every section`, async ({
     page,
   }, testInfo) => {
     const log = watchConsole(page, testInfo);
@@ -131,24 +137,26 @@ test.describe('at 390 px', () => {
       await page.goto(path);
       const bar = page.getByRole('navigation', { name: 'SoftN', exact: true }).first();
       await expect(bar).toBeVisible({ timeout: 30_000 });
-      const links = bar.locator('.softn-bar-links a');
-      await expect(links).toHaveCount(PRODUCTS.length);
+      await expect.poll(async () => (await bar.boundingBox())?.height).toBe(48);
+      await expect(bar.locator('.softn-bar-links')).toBeHidden();
+      const here = PRODUCTS.find((product) => product.href === path);
+      if (here) await expect(bar.locator('.softn-bar-here')).toHaveText(here.label);
+      const toggle = bar.locator('.softn-menu > summary');
+      await expect(toggle).toHaveText('Menu');
+      await expect(toggle).toBeInViewport({ ratio: 1 });
+      await toggle.click();
+      const rows = bar.locator('.softn-menu-list a');
+      await expect(rows).toHaveCount(PRODUCTS.length + 1);
       for (const [i, product] of PRODUCTS.entries()) {
-        const link = links.nth(i);
-        await expect(link).toHaveText(product.label);
-        await expect(link).toHaveAttribute('href', product.href);
-        await expect(link).toBeInViewport({ ratio: 1 });
-        if (product.href === path) {
-          await expect(link).toHaveAttribute('aria-current', 'page');
-          const underline = await link.evaluate((node) => getComputedStyle(node).borderBottomWidth);
-          expect(parseFloat(underline), 'the current tool has a visible underline').toBeGreaterThan(0);
-        }
+        const row = rows.nth(i);
+        await expect(row.locator('strong')).toHaveText(product.label);
+        await expect(row.locator('span')).not.toBeEmpty();
+        await expect(row).toHaveAttribute('href', product.href);
+        await expect(row).toBeInViewport({ ratio: 1 });
+        expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        if (product === here) await expect(row).toHaveAttribute('aria-current', 'page');
       }
-      const strip = bar.locator('.softn-bar-links');
-      expect(
-        await strip.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
-        'the link strip does not scroll'
-      ).toBe(true);
+      await expect(rows.last().locator('strong')).toHaveText('GitHub');
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
         'the page does not scroll sideways'
@@ -160,7 +168,7 @@ test.describe('at 390 px', () => {
   });
   }
 
-  test('on the front page, one bar, and the hero\'s own actions and the first app\'s Play are in the first screen', async ({ page }, testInfo) => {
+  test('on the front page, one bar, and the box to make an app and the links under it are in the first screen', async ({ page }, testInfo) => {
     const log = watchConsole(page, testInfo);
     try {
       await page.goto('/');
@@ -170,13 +178,18 @@ test.describe('at 390 px', () => {
       // The second row of links the front page had under the bar is gone, here and everywhere.
       await expect(page.getByRole('navigation', { name: 'On this page', exact: true })).toHaveCount(0);
       const hero = page.locator('#top');
-      for (const place of LANDING) {
-        const link = hero.getByRole('link', { name: place.label });
-        await expect(link).toHaveAttribute('href', place.href);
-        await expect(link).toBeInViewport({ ratio: 1 });
-      }
-      // A way to try an app without scrolling: the shelf's lead, and its Play, whole.
+      const browse = hero.getByRole('link', { name: 'Browse apps', exact: true });
+      await expect(browse).toHaveAttribute('href', '/apps');
+      await expect(browse).toBeInViewport({ ratio: 1 });
+      await expect(hero.getByRole('button', { name: 'Open a file', exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(hero.getByRole('textbox', { name: 'What do you want to make?' })).toBeInViewport({ ratio: 1 });
+      await expect(hero.getByRole('link', { name: 'Build it', exact: true })).toBeInViewport({ ratio: 1 });
+      // Under them the apps begin, and a wide screen has the first one's Play on it as well.
+      await expect(hero.getByRole('heading', { name: 'Featured apps' })).toBeInViewport({ ratio: 1, timeout: 30_000 });
+      await page.setViewportSize({ width: 1440, height: 900 });
       await expect(hero.getByRole('link', { name: /^Play / }).first()).toBeInViewport({ ratio: 1, timeout: 30_000 });
+      await expect(hero.getByRole('link', { name: 'Build it', exact: true })).toBeInViewport({ ratio: 1 });
+      await page.setViewportSize({ width: 390, height: 844 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
       await page.goto('/apps');
       await expect(page.getByRole('navigation', { name: 'SoftN', exact: true }).first()).toBeVisible({ timeout: 30_000 });

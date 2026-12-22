@@ -1,6 +1,6 @@
 /**
- * Agent → Run → the runtime, and Agent → Publish → the publish page, on
- * the built deployment. SHR-01, SHR-02 and QA-01 in the audit.
+ * Agent → Run → the runtime, and Agent → Publish, which asks in a dialog of
+ * its own, on the built deployment. SHR-01, SHR-02 and QA-01 in the audit.
  *
  * What went wrong before: Agent opened the receiver with
  * `window.open(url, '_blank', 'noopener')`, read the null that a noopener
@@ -18,16 +18,15 @@
  *   SHR-02  `editorUrlAfterStaging` / `mainFrameNavigations` — the editor
  *           is not navigated by staging or by opening the receiver, and
  *           exactly two pages exist afterwards; the receiver's `window.opener` is null.
- *   SHR-01  the ready link's href is `/publish?from=handoff&handoff=<id>`
- *           and the opened page lands on /publish with the bundle's file
- *           name in the form, not on the home page.
+ *   SHR-01  a hand-off addressed to /publish lands on the publish page, and
+ *           not on the home page (Runtime sends one).
  */
 import { expect, test, type Page, type FrameLocator } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { watchConsole } from '../helpers/console';
 import { DEMO } from '../helpers/demo';
-import { BUILDER_EXPORT_DIALOG, BUILDER_EXPORT_TITLE } from '../helpers/editors';
+import { BUILDER_OPEN, builderDownload } from '../helpers/editors';
 
 /** A hand-off id as the protocol mints them (a UUID or 32 hex chars). */
 const HANDOFF_ID = /[A-Za-z0-9-]{16,64}/;
@@ -83,7 +82,7 @@ test.describe('Agent hands a bundle to the runtime and to the publish page', () 
     await assertStyles(true);
     await expect(preview.locator('#fn-title')).toHaveValue('Keep this draft while changing appearance');
     await expect(preview.locator('[aria-label="Total tasks"]')).toHaveText('6');
-    await expect(page.getByRole('status', { name: /Saved to this browser/ })).toBeVisible();
+    await expect(page.getByRole('status', { name: /Saved on this device/ })).toBeVisible();
     await page.reload();
     await assertStyles(true);
     await expect(preview.locator('[aria-label="Total tasks"]')).toHaveText('5');
@@ -149,7 +148,7 @@ test.describe('Agent hands a bundle to the runtime and to the publish page', () 
       'The app button is not covered at its centre'
     ).toBe(true);
     const [studioDownload] = await Promise.all([
-      page.waitForEvent('download'), page.getByRole('button', { name: 'Export bundle', exact: true }).click(),
+      page.waitForEvent('download'), page.getByRole('button', { name: 'Download .softn', exact: true }).click(),
     ]);
     const studioFile = testInfo.outputPath('studio', 'PortableNotes.softn');
     await studioDownload.saveAs(studioFile);
@@ -163,7 +162,7 @@ test.describe('Agent hands a bundle to the runtime and to the publish page', () 
     const builderLog = watchConsole(builder, testInfo);
     await builder.goto('/builder/');
     const chooser = builder.waitForEvent('filechooser');
-    await builder.getByRole('button', { name: 'Open', exact: true }).click();
+    await builder.getByRole('button', { name: BUILDER_OPEN }).click();
     await (await chooser).setFiles(studioFile);
     await expect(builder.getByTitle('PortableNotes', { exact: true })).toBeVisible();
     await builder.getByRole('button', { name: 'Preview', exact: true }).click();
@@ -175,12 +174,10 @@ test.describe('Agent hands a bundle to the runtime and to the publish page', () 
     await expect(builder.getByRole('table').getByRole('textbox').first()).toHaveValue('A portable seed record');
     await builder.getByRole('tab', { name: 'Relationships · 1', exact: true }).click();
     await expect(builder.getByRole('list', { name: 'Relationships', exact: true })).toContainText('tasks');
-    await builder.getByTitle(BUILDER_EXPORT_TITLE).click();
-    const [builderDownload] = await Promise.all([
-      builder.waitForEvent('download'), builder.getByRole('dialog', { name: BUILDER_EXPORT_DIALOG, exact: true }).getByRole('button', { name: 'Export .softn', exact: true }).click(),
-    ]);
+    const action = await builderDownload(builder);
+    const [saved] = await Promise.all([builder.waitForEvent('download'), action.click()]);
     const builderFile = testInfo.outputPath('builder', 'PortableNotes.softn');
-    await builderDownload.saveAs(builderFile);
+    await saved.saveAs(builderFile);
     const builderArchive = unzipSync(new Uint8Array(await readFile(builderFile)));
     expect(JSON.parse(strFromU8(builderArchive['manifest.json'])).builder.schema).toEqual(schema);
     expect(JSON.parse(strFromU8(builderArchive['data/tasks.xdb'])).records).toEqual(seed.records);
@@ -189,11 +186,11 @@ test.describe('Agent hands a bundle to the runtime and to the publish page', () 
     const declaration = builderArchive['permission.json'];
     expect(declaration ? JSON.parse(strFromU8(declaration)) : { permissions: {} }).toEqual({ permissions: {} });
 
-    await page.getByTitle('Back to home', { exact: true }).click();
+    await page.getByRole('button', { name: 'Home', exact: true }).click();
     await page.locator('input[type="file"]').setInputFiles(builderFile);
     await verifyApp(preview);
     await page.getByRole('button', { name: 'Run', exact: true }).click();
-    const status = page.getByRole('status').filter({ hasText: 'is ready for the runtime' });
+    const status = page.getByRole('status').filter({ hasText: 'is ready for Runtime' });
     const [runtime] = await Promise.all([
       context.waitForEvent('page'), status.getByRole('link', { name: 'Open in a new tab' }).click(),
     ]);
@@ -215,7 +212,7 @@ test.describe('Agent hands a bundle to the runtime and to the publish page', () 
     await page.getByRole('button', { name: 'Run', exact: true }).click();
 
     // Staging is announced, not navigated to.
-    const status = page.getByRole('status').filter({ hasText: 'is ready for the runtime' });
+    const status = page.getByRole('status').filter({ hasText: 'is ready for Runtime' });
     await expect(status).toBeVisible({ timeout: 30_000 });
     await expect(status).toContainText(DEMO.name);
     const editorUrlAfterStaging = page.url();
@@ -240,7 +237,7 @@ test.describe('Agent hands a bundle to the runtime and to the publish page', () 
     await expect(popup).toHaveURL(/\/web\//);
     await expect(popup.getByText(DEMO.firstScreenText)).toBeVisible({ timeout: 60_000 });
     await expect(popup).toHaveTitle(DEMO.name);
-    await expect(popup.getByText('Nothing was handed')).toHaveCount(0);
+    await expect(popup.getByText('This copy was opened already')).toHaveCount(0);
 
     // And the editor is still the editor.
     expect(context.pages()).toHaveLength(2);
@@ -254,58 +251,36 @@ test.describe('Agent hands a bundle to the runtime and to the publish page', () 
     expect(popupLog.uncaught, 'no uncaught exception in the runtime').toEqual([]);
   });
 
-  test('Publish stages the bundle and the ready link lands on /publish with the bundle in the form', async ({ page, context }, testInfo) => {
+  test('Publish asks what the publish page asks, about the app that is open, and leaves the editor where it is', async ({ page, context }, testInfo) => {
     const log = watchConsole(page, testInfo);
     const editorUrl = await openStudioWithDemo(page);
     const navigations = countMainFrameNavigations(page);
 
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    const openFullPublish = page.getByRole('button', { name: /Open full \/publish page/ });
-    await expect(openFullPublish).toBeVisible({ timeout: 30_000 });
-    await openFullPublish.click();
+    const dialog = page.getByRole('dialog', { name: 'Publish an app', exact: true });
+    await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(DEMO.name, { timeout: 30_000 });
+    await expect(dialog.getByRole('region', { name: 'How it will look', exact: true })).toContainText(DEMO.name);
+    await expect(dialog.getByRole('button', { name: 'Choose a picture', exact: true })).toBeVisible();
+    await expect(dialog.locator('input[type="file"]')).toBeHidden();
+    await expect(dialog.getByText('More details', { exact: true })).toBeVisible();
+    await expect(dialog.getByRole('textbox', { name: 'Tags', exact: true })).toBeHidden();
+    // Nothing has been sent, and nothing is until this is pressed.
+    await expect(dialog.getByRole('button', { name: 'Publish', exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
 
-    const status = page.getByRole('status').filter({ hasText: 'is ready for the publish page' });
-    await expect(status).toBeVisible({ timeout: 30_000 });
+    expect(context.pages()).toHaveLength(1);
     expect(page.url()).toBe(editorUrl);
     expect(navigations()).toEqual([]);
-
-    // SHR-01: the publish route, not the site root.
-    const link = status.getByRole('link', { name: 'Open in a new tab' });
-    const href = await link.getAttribute('href');
-    expect(href).toMatch(new RegExp(`^/publish\\?from=handoff&handoff=${HANDOFF_ID.source}$`));
-    await expect(link).toHaveAttribute('rel', /\bnoopener\b/);
-
-    const [popup] = await Promise.all([context.waitForEvent('page'), link.click()]);
-    const popupLog = watchConsole(popup, testInfo);
-    await popup.waitForLoadState('domcontentloaded');
-    expect(await popup.evaluate(() => window.opener === null), 'rel=noopener: the receiver must not hold the editor').toBe(true);
-    await expect(popup).toHaveURL(/\/publish(\?|$)/);
-
-    // The form has the bundle: its file name and what the inspection read from it.
-    await expect(popup.getByRole('heading', { name: 'Put an app in the directory' })).toBeVisible({ timeout: 30_000 });
-    const dropzone = popup.locator('.dropzone-file');
-    await expect(dropzone).toBeVisible({ timeout: 30_000 });
-    await expect(dropzone).toContainText(`${DEMO.name}.softn`);
-    await expect(dropzone).toContainText(`${DEMO.name} v${DEMO.version}`);
-    await expect(popup.getByText('Nothing was handed')).toHaveCount(0);
-    await expect(popup.getByRole('alert')).toHaveCount(0);
-
-    // The editor is untouched.
-    expect(context.pages()).toHaveLength(2);
-    expect(page.url()).toBe(editorUrl);
-    expect(navigations()).toEqual([]);
-
     await log.attach('studio');
-    await popupLog.attach('publish');
     expect(log.uncaught).toEqual([]);
-    expect(popupLog.uncaught).toEqual([]);
   });
 
   test('a hand-off id that was never staged is reported by the publish page, with the ordinary form still there', async ({ page }, testInfo) => {
     const log = watchConsole(page, testInfo);
     await page.goto('/publish?from=handoff&handoff=00000000-0000-4000-8000-000000000000');
-    await expect(page.getByRole('alert')).toContainText('Nothing was handed', { timeout: 30_000 });
-    await expect(page.getByText('Drop .softn files here')).toBeVisible();
+    await expect(page.getByRole('alert')).toContainText('This copy was opened already', { timeout: 30_000 });
+    await expect(page.getByText('Drop your .softn file here')).toBeVisible();
     // One-shot: the address no longer carries the claim.
     await expect(page).toHaveURL(/\/publish$/);
     await log.attach('publish');

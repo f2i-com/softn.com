@@ -1,10 +1,10 @@
 /**
- * Builder's Export dialog owns focus while it is open. UX-01 in the audit.
+ * Builder's Download dialog owns focus while it is open. UX-01 in the audit.
  *
  * What went wrong before: the overlay was a div with no dialog semantics —
  * Tab left it for the toolbar behind it, Escape did nothing, and closing
  * dropped focus on the body, so a keyboard user who opened Export was
- * somewhere on the page with no idea where. The dialog now has
+ * somewhere on the page with no idea where. The dialog has
  * `role="dialog"`, `aria-modal`, a Tab trap that wraps at both ends, an
  * Escape that closes it, and focus that is meant to go back to the control
  * that opened it.
@@ -13,11 +13,12 @@
  *   UX-01  focus is inside the dialog once it opens; Tab from the last
  *          control lands on the first and Shift+Tab from the first lands on
  *          the last, and a long run of Tabs never leaves the dialog; Escape
- *          closes it; and — the second test — the toolbar's Export button
+ *          closes it; and — the second test — the toolbar's Download button
  *          has focus again afterwards.
  *
- * The dialog's controls change while it is open — the preflight inspection
- * enables the hand-off buttons when it finishes — so the wrap is checked
+ * Focus starts on the button that downloads the file, which is what the
+ * dialog was opened for. Its controls can change while it is open — Change
+ * opens the boxes, More details the version and icon — so the wrap is checked
  * against the focusable set as it stands at each step, read from the DOM,
  * rather than against a fixed count.
  *
@@ -34,7 +35,7 @@
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { watchConsole } from '../helpers/console';
-import { BUILDER_EXPORT_DIALOG, BUILDER_EXPORT_TITLE, openBuilderWithDemo } from '../helpers/editors';
+import { BUILDER_DOWNLOAD, BUILDER_OPEN, builderDownload, openBuilderWithDemo } from '../helpers/editors';
 
 /** The same selector the dialog uses, so "first" and "last" mean what it means. */
 const FOCUSABLE =
@@ -46,7 +47,7 @@ async function focused(page: Page): Promise<{ inDialog: boolean; inMessage: bool
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     const active = document.activeElement as HTMLElement | null;
     const items = dialog
-      ? Array.from(dialog.querySelectorAll<HTMLElement>(selector)).filter((el) => !el.hidden && el.style.display !== 'none' && el.getAttribute('aria-hidden') !== 'true')
+      ? Array.from(dialog.querySelectorAll<HTMLElement>(selector)).filter((el) => el.checkVisibility() && el.getAttribute('aria-hidden') !== 'true')
       : [];
     const inDialog = Boolean(dialog && active && dialog.contains(active));
     // A message's own buttons, in the status bar (see the note at the top).
@@ -66,27 +67,28 @@ async function focused(page: Page): Promise<{ inDialog: boolean; inMessage: bool
 
 /** Open the dialog from the keyboard, so the opener is a focused control. */
 async function openFromKeyboard(page: Page): Promise<{ trigger: Locator; dialog: Locator }> {
-  const trigger = page.getByTitle(BUILDER_EXPORT_TITLE);
+  const trigger = page.getByRole('toolbar', { name: 'Project', exact: true }).getByRole('button', { name: BUILDER_DOWNLOAD, exact: true });
   await trigger.focus();
   await expect(trigger).toBeFocused();
   await page.keyboard.press('Enter');
-  const dialog = page.getByRole('dialog', { name: BUILDER_EXPORT_DIALOG });
+  const dialog = page.getByRole('dialog', { name: BUILDER_DOWNLOAD, exact: true });
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAttribute('aria-modal', 'true');
   return { trigger, dialog };
 }
 
-test.describe('the Export dialog', () => {
+test.describe('the Download dialog', () => {
   test('takes focus, traps Tab at both ends, and closes on Escape without moving the editor', async ({ page }, testInfo) => {
     const log = watchConsole(page, testInfo);
     const editorUrl = await openBuilderWithDemo(page);
     const { dialog } = await openFromKeyboard(page);
 
-    // Focus moved in, to the first control.
+    // Focus moved in, to the download: Enter is all that is left to press.
     await expect.poll(async () => (await focused(page)).inDialog, { message: 'focus moves into the dialog on open' }).toBe(true);
     let at = await focused(page);
     expect(at.count, 'the dialog has controls to move between').toBeGreaterThan(1);
-    expect(at.index, 'the first control has focus').toBe(0);
+    expect(at.label, 'the download has focus').toBe(BUILDER_DOWNLOAD);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).focus();
 
     /** Press `key` until the focus is in the dialog again: past a message's buttons, never onto the page behind. */
     const backIntoDialog = async (key: 'Tab' | 'Shift+Tab'): Promise<Awaited<ReturnType<typeof focused>>> => {
@@ -130,7 +132,7 @@ test.describe('the Export dialog', () => {
     expect(log.uncaught).toEqual([]);
   });
 
-  test('returns focus to the Export button when it closes', async ({ page }, testInfo) => {
+  test('returns focus to the button that opened it when it closes', async ({ page }, testInfo) => {
     const log = watchConsole(page, testInfo);
     await openBuilderWithDemo(page);
 
@@ -187,15 +189,15 @@ test('draws a record relationship and preserves its model and data through expor
   await page.goto('/builder/?open=%2Fexamples%2FFieldnotes.softn');
   await expect(page.getByTitle('Fieldnotes', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Data', exact: true }).click();
-  await page.getByRole('button', { name: '+ Add collection', exact: true }).click();
-  const collectionName = page.getByRole('textbox', { name: 'Collection name', exact: true });
+  await page.getByRole('button', { name: '+ Add list', exact: true }).click();
+  const collectionName = page.getByRole('textbox', { name: 'List name', exact: true });
   await collectionName.fill('customers');
   await collectionName.press('Enter');
   await expect.poll(() => page.locator('.react-flow__node').evaluateAll(nodes => {
     if (nodes.length !== 2) return false;
     const [a, b] = nodes.map(node => node.getBoundingClientRect());
     return a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
-  }), { message: 'A new collection is placed beside existing collections' }).toBe(true);
+  }), { message: 'A new list is placed beside the ones there' }).toBe(true);
   await page.getByRole('button', { name: '+ Add field', exact: true }).click();
   const newField = page.getByRole('textbox', { name: 'Field name: newField', exact: true });
   await newField.fill('name');
@@ -203,10 +205,10 @@ test('draws a record relationship and preserves its model and data through expor
 
   // The diagram gesture is the entry point, not just the keyboard alternative.
   await page.getByRole('button', { name: 'Fit View', exact: true }).click();
-  await page.getByLabel('Link tasks to a collection', { exact: true }).dragTo(page.getByLabel('Connect to customers', { exact: true }));
+  await page.getByLabel('Link tasks to another list', { exact: true }).dragTo(page.getByLabel('Connect to customers', { exact: true }));
   let dialog = page.getByRole('dialog', { name: 'Add relationship', exact: true });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('combobox', { name: 'Source collection', exact: true })).toContainText('tasks');
+  await expect(dialog.getByRole('combobox', { name: 'Source list', exact: true })).toContainText('tasks');
   await dialog.getByRole('combobox', { name: 'Reference field Optional', exact: true }).selectOption('new');
   await dialog.getByRole('textbox', { name: 'New reference field name', exact: true }).fill('customerId');
   await dialog.getByRole('button', { name: 'Add relationship', exact: true }).click();
@@ -235,18 +237,18 @@ test('draws a record relationship and preserves its model and data through expor
   await dialog.getByRole('button', { name: 'Save relationship', exact: true }).click();
   await expect(page.getByRole('list', { name: 'Relationships', exact: true })).toContainText('1:1');
 
-  await page.getByTitle(BUILDER_EXPORT_TITLE).click();
+  const action = await builderDownload(page);
   const exported = page.waitForEvent('download');
-  await page.getByRole('dialog', { name: BUILDER_EXPORT_DIALOG, exact: true }).getByRole('button', { name: 'Export .softn', exact: true }).click();
+  await action.click();
   const bundle = await exported;
   const savedPath = testInfo.outputPath('relationships.softn');
   await bundle.saveAs(savedPath);
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
-  // The export kept the project as saved, so opening the file asks nothing.
+  // The project is in the file now, so opening the file asks nothing.
   // (This waited for a browser confirm that never came, and passed regardless.)
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await page.getByRole('button', { name: BUILDER_OPEN }).click();
   await (await chooser).setFiles(savedPath);
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expect(page.getByTitle('Fieldnotes', { exact: true })).toHaveText('Fieldnotes');
@@ -273,8 +275,8 @@ test('draws a record relationship and preserves its model and data through expor
   // Keyboard deletion from the graph removes only its selected relationship.
   await page.getByRole('button', { name: '+ Add relationship', exact: true }).click();
   dialog = page.getByRole('dialog', { name: 'Add relationship', exact: true });
-  await dialog.getByRole('combobox', { name: 'Source collection', exact: true }).selectOption({ label: 'tasks' });
-  await dialog.getByRole('combobox', { name: 'Target collection', exact: true }).selectOption({ label: 'customers' });
+  await dialog.getByRole('combobox', { name: 'Source list', exact: true }).selectOption({ label: 'tasks' });
+  await dialog.getByRole('combobox', { name: 'Target list', exact: true }).selectOption({ label: 'customers' });
   await dialog.getByRole('button', { name: 'Add relationship', exact: true }).click();
   await page.getByRole('button', { name: 'Select relationship tasks → customers', exact: true }).click();
   await page.locator('.react-flow__edge').focus();
@@ -301,13 +303,13 @@ test('asks in its own dialog before Open replaces unsaved work, and Cancel keeps
   const chosen = await theme.getByRole('radio', { checked: true }).textContent();
   const other = chosen === 'Dark' ? 'Light' : 'Dark';
   await theme.getByRole('radio', { name: other, exact: true }).click();
-  await expect(page.getByText('Unsaved', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Saved on this device', { exact: true }).first()).toBeVisible();
 
-  const replace = page.getByRole('alertdialog', { name: 'Unsaved changes', exact: true });
+  const replace = page.getByRole('alertdialog', { name: 'Replace Fieldnotes?', exact: true });
   let chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await page.getByRole('button', { name: BUILDER_OPEN }).click();
   await (await chooser).setFiles(file);
-  await expect(replace).toContainText('Open a new project? Unsaved changes will be lost.');
+  await expect(replace).toContainText('It is kept only in this browser, which holds one project at a time.');
   await expect(replace.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
   // The page behind is out of reach while it asks.
   await page.keyboard.press('Control+o');
@@ -315,12 +317,12 @@ test('asks in its own dialog before Open replaces unsaved work, and Cancel keeps
   await replace.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(replace).toHaveCount(0);
   await expect(theme.getByRole('radio', { name: other, exact: true })).toHaveAttribute('aria-checked', 'true');
-  await expect(page.getByText('Unsaved', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Saved on this device', { exact: true }).first()).toBeVisible();
 
   chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await page.getByRole('button', { name: BUILDER_OPEN }).click();
   await (await chooser).setFiles(file);
-  await replace.getByRole('button', { name: 'Discard and open', exact: true }).click();
+  await replace.getByRole('button', { name: 'Replace it', exact: true }).click();
   await expect(replace).toHaveCount(0);
   await expect(theme.getByRole('radio', { name: chosen!, exact: true })).toHaveAttribute('aria-checked', 'true');
   await log.attach('builder-confirm');

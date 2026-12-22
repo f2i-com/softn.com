@@ -97,7 +97,7 @@ test('it cannot hold the mouse while SoftN asks the person something, and lets g
   await page.mouse.click(again.x, again.y);
   await expect.poll(() => textIn(page, '#held')).toBe('held');
   // The question comes back while the mouse is held, as it does when the app asks for what it was not allowed.
-  await page.evaluate(() => (document.querySelector('.softn-consent-chip') as HTMLElement).click());
+  await page.getByRole('button', { name: 'Review permissions', exact: true }).evaluate((review) => (review as HTMLElement).click());
   await expect.poll(() => textIn(page, '#held')).toBe('free');
   expect(await held(page)).toBe(false);
   await expect(bar).toHaveAttribute('data-softn-consent', 'asking');

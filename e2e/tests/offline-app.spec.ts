@@ -15,6 +15,7 @@ import { strToU8, zipSync } from 'fflate';
 import { readFileSync } from 'node:fs';
 import { tinyQwen3 } from '../../packages/@softn/core/test/helpers/tiny-gguf';
 import { watchConsole } from '../helpers/console';
+import { savedApp } from '../helpers/library';
 
 const NAME = 'Offline Everything';
 
@@ -116,11 +117,11 @@ test('an app opened once online opens from Home and works with the network gone'
   const log = watchConsole(page, testInfo);
   try {
     await page.goto(offlineSite.origin + '/web/');
-    await expect(page.getByRole('heading', { name: 'Your app workspace', exact: true })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('heading', { name: 'Your apps', exact: true })).toBeVisible({ timeout: 60_000 });
     // The install waits for the service worker to control the page; so does this.
     await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller), null, { timeout: 60_000 });
     const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Open file', exact: true }).click();
+    await page.getByRole('button', { name: 'Open a file', exact: true }).click();
     await (await chooser).setFiles({ name: 'OfflineEverything.softn', mimeType: 'application/octet-stream', buffer: bundle() });
     // Leave the tools page unvisited. Its dependencies must be installed without
     // first running a script, rendering its charts, or calling its Wasm module.
@@ -129,8 +130,10 @@ test('an app opened once online opens from Home and works with the network gone'
 
     // Home says when the install has everything.
     await page.locator('.softn-frame-home').first().click();
-    const card = page.getByRole('button', { name: `Open ${NAME}`, exact: true });
-    await expect(card.locator('.softn-launcher-offline')).toHaveAttribute('data-state', 'ready', { timeout: 120_000 });
+    const card = savedApp(page, NAME);
+    await expect(card.offline).toHaveAttribute('data-state', 'ready', { timeout: 120_000 });
+    // Its scripts run on the full engine, and that is the only one it was saved with.
+    await expect(card.offline).toHaveAttribute('title', /Saved with it: Full engine\.$/);
     expect(await cachedWasm(page)).toContainEqual(expect.stringMatching(fullEngine));
 
     for (const group of ['charts', 'scene3d']) {
@@ -138,8 +141,8 @@ test('an app opened once online opens from Home and works with the network gone'
     }
     offlineSite.disconnect();
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Your app workspace', exact: true })).toBeVisible({ timeout: 60_000 });
-    await page.getByRole('button', { name: `Open ${NAME}`, exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Your apps', exact: true })).toBeVisible({ timeout: 60_000 });
+    await card.open.click();
     await tools.click();
     await usesEverything(page);
     expect(log.uncaught).toEqual([]);
@@ -165,16 +168,17 @@ test('a linked Python page runs its declared torch package on its first offline 
   await page.goto(offlineSite.origin + '/web/');
   await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open file', exact: true }).click();
+  await page.getByRole('button', { name: 'Open a file', exact: true }).click();
   await (await chooser).setFiles({ name: 'Sum.softn', mimeType: 'application/octet-stream', buffer: Buffer.from(archive) });
   const link = page.getByRole('link', { name: 'Open sum' });
   await expect(link).toBeVisible();
   await page.locator('.softn-frame-home').first().click();
-  const card = page.getByRole('button', { name: `Open ${name}`, exact: true });
-  await expect(card.locator('.softn-launcher-offline')).toHaveAttribute('data-state', 'ready', { timeout: 60_000 });
+  const card = savedApp(page, name);
+  await expect(card.offline).toHaveAttribute('data-state', 'ready', { timeout: 60_000 });
+  await expect(card.offline).toHaveAttribute('title', /Saved with it: Full engine\.$/);
   offlineSite.disconnect();
   await page.reload();
-  await card.click();
+  await card.open.click();
   await link.click();
   await expect(page.getByText('Sum: 42', { exact: true })).toBeVisible({ timeout: 30_000 });
 });

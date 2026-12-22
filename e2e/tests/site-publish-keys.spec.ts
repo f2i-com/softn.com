@@ -29,7 +29,7 @@ test.describe('publishing keeps its key through a failed lookup', () => {
   test('publish → key shown → Your apps lists it → lookup fails → key kept, row says so, retry offered', async ({ page }, testInfo) => {
     const log = watchConsole(page, testInfo);
     await page.goto('/publish');
-    await expect(page.getByRole('heading', { name: 'Put an app in the directory' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('heading', { name: 'Publish an app', exact: true })).toBeVisible({ timeout: 30_000 });
 
     // The bundle, through the form's own file input.
     await page.locator('input[type="file"][accept*=".softn"]').setInputFiles(DEMO.file);
@@ -41,17 +41,18 @@ test.describe('publishing keeps its key through a failed lookup', () => {
     const nameField = page.getByPlaceholder('What it is called');
     await expect(nameField).toHaveValue(DEMO.name);
     await nameField.fill(appName);
-    const category = page.locator('form.publish-form select').first();
-    await expect(category).toBeVisible();
     // The form is there before the categories are: a server that has just started takes a while to answer with them.
-    const firstReal = () => category.locator('option').evaluateAll((options) => (options as HTMLOptionElement[]).map((o) => o.value).find((v) => v !== ''));
-    await expect.poll(firstReal, 'the directory has categories to choose from').toBeTruthy();
-    await category.selectOption((await firstReal())!);
+    const category = page.getByRole('group', { name: 'Category', exact: true }).getByRole('radio').first();
+    await expect(category, 'the directory has categories to choose from').toBeAttached({ timeout: 30_000 });
+    await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
+    // The label is what is seen and pressed.
+    await category.locator('xpath=ancestor::label').click();
+    await expect(category).toBeChecked();
 
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
 
     // Published: the key is shown once and kept in this browser.
-    await expect(page.getByRole('heading', { name: `${appName} is live.` })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('heading', { name: `${appName} is published.` })).toBeVisible({ timeout: 60_000 });
     const key = (await page.locator('.keybox-key').textContent())?.trim() ?? '';
     expect(key.length, 'an edit key is shown').toBeGreaterThan(16);
     const pageHref = await page.getByRole('link', { name: 'Open its page' }).getAttribute('href');

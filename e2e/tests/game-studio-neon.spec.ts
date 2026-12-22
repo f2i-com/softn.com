@@ -59,11 +59,11 @@ test('race through all six Neon Run gates with imported Godot material maps in Z
     } finally { await page.keyboard.up(key); }
   }
 
-  // Also exercise the binary archive path in the universal player. Editor
+  // Also exercise the binary archive path in Runtime. Editor
   // Play supplies uncompressed files directly to the container.
   await page.goto('/web/');
   const chooser = page.waitForEvent('filechooser');
-  await click('Open file');
+  await click('Open a file');
   await (await chooser).setFiles({ name: 'NeonRun.softn', mimeType: 'application/octet-stream', buffer: bundle });
   await message().toContain('Space to race');
   await expect.poll(async () => (await seeIn(page, '#view'))?.attrs['data-game-renderer'],

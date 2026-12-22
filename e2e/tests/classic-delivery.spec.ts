@@ -1,6 +1,7 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { test } from '../helpers/offlineSite';
 import { clickIn, keepShadowRoots, textIn } from '../helpers/container';
+import { savedApp } from '../helpers/library';
 
 // Resolve the exact hashed files the deployed worker uses, including split
 // helpers whose filenames don't tell us which renderer owns them.
@@ -52,8 +53,8 @@ test('Runtime installs the classic groups Fieldnotes needs and reopens both form
   await expect.poll(() => textIn(page, '#summary')).toBe('1 of 5 packed');
   const home = page.locator('.softn-frame-home').first();
   await home.click();
-  const trail = page.getByRole('button', { name: 'Open Trail Pack', exact: true });
-  await expect(trail).toHaveAccessibleDescription(/Offline ready/i, { timeout: 60_000 });
+  const trail = savedApp(page, 'Trail Pack');
+  await expect(trail.offline).toHaveAttribute('data-state', 'ready', { timeout: 60_000 });
   expect(groups.renderer.filter(path => offlineSite.requestedPaths.has(path))).toEqual([]);
 
   await page.goto(scope + '?open=/examples/Fieldnotes.softn');
@@ -61,8 +62,8 @@ test('Runtime installs the classic groups Fieldnotes needs and reopens both form
   await page.getByRole('button', { name: /Add task/ }).click();
   await expect(page.locator('[aria-label="Total tasks"]')).toHaveText('6');
   await home.click();
-  const classic = page.getByRole('button', { name: 'Open Fieldnotes', exact: true });
-  await expect(classic).toHaveAccessibleDescription(/Classic SoftN.*Offline ready/i, { timeout: 60_000 });
+  const classic = savedApp(page, 'Fieldnotes');
+  await expect(classic.offline).toHaveAttribute('data-state', 'ready', { timeout: 60_000 });
   const cached = new Set(await cachedPaths(page));
   expect(groups.renderer.every(path => cached.has(path))).toBe(true);
   // Fieldnotes uses HTML inputs and a native select inside its classic App.
@@ -70,13 +71,13 @@ test('Runtime installs the classic groups Fieldnotes needs and reopens both form
 
   offlineSite.disconnect();
   await page.reload();
-  await classic.click();
+  await classic.open.click();
   await expect(page.getByText('Keep my offline notes', { exact: true })).toBeVisible();
   await page.locator('#fn-title').fill('Added while offline');
   await page.getByRole('button', { name: /Add task/ }).click();
   await expect(page.locator('[aria-label="Total tasks"]')).toHaveText('7');
   await home.click();
-  await trail.click();
+  await trail.open.click();
   await expect.poll(() => textIn(page, '#summary')).toBe('1 of 5 packed');
   await expect(page.locator('.softn-runner-loading')).toBeHidden();
   await clickIn(page, '#pack-snack');

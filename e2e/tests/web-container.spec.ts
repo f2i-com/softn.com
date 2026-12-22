@@ -29,6 +29,7 @@ import zlib from 'node:zlib';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { savedApp } from '../helpers/library';
 
 const SHARED_FOLDER = /^\/shared\/container-runtime\/[0-9a-f]{12}\//;
 
@@ -178,7 +179,7 @@ test('opening a web app folder runs nested modules and keeps its saved data when
   const openFolder = async () => {
     await page.goto('/web/');
     const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Open folder', exact: true }).click();
+    await page.getByRole('button', { name: 'Open a folder', exact: true }).click();
     await (await chooser).setFiles(folder);
   };
 
@@ -355,14 +356,14 @@ offlineTest('a web container opened once online is installed, and opens from Hom
   const NAME = 'Offline Shop';
   try {
     await page.goto(offlineSite.origin + '/web/');
-    await expect(page.getByRole('heading', { name: 'Your app workspace', exact: true })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('heading', { name: 'Your apps', exact: true })).toBeVisible({ timeout: 60_000 });
     // The install waits for the service worker to control the page; so does this.
     await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller), null, { timeout: 60_000 });
     // A new Home installation has no apps. Its service worker must not fetch the full engine.
     expect((await cachedWasm(page)).filter((path) => fullEngine.test(path))).toEqual([]);
     expect([...requests].filter((path) => fullEngine.test(path))).toEqual([]);
     const chooser = page.waitForEvent('filechooser');
-    await page.getByRole('button', { name: 'Open file', exact: true }).click();
+    await page.getByRole('button', { name: 'Open a file', exact: true }).click();
     await (await chooser).setFiles({
       name: 'OfflineShop.softn',
       mimeType: 'application/octet-stream',
@@ -372,17 +373,17 @@ offlineTest('a web container opened once online is installed, and opens from Hom
 
     // Home says when the install has everything: no card of a container ever did.
     await page.locator('.softn-frame-home').first().click();
-    const card = page.getByRole('button', { name: `Open ${NAME}`, exact: true });
-    await expect(card.locator('.softn-launcher-offline')).toHaveAttribute('data-state', 'ready', { timeout: 120_000 });
-    await expect(card).toHaveAccessibleDescription(/Lite JavaScript \+ Full engine/);
+    const card = savedApp(page, NAME);
+    await expect(card.offline).toHaveAttribute('data-state', 'ready', { timeout: 120_000 });
+    await expect(card.offline).toHaveAttribute('title', /Saved with it: Lite JavaScript \+ Full engine/);
     const installed = await cachedWasm(page);
     expect(installed.filter((path) => fullEngine.test(path))).toHaveLength(1);
     expect(installed.filter((path) => liteEngine.test(path))).toHaveLength(1);
 
     offlineSite.disconnect();
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Your app workspace', exact: true })).toBeVisible({ timeout: 60_000 });
-    await page.getByRole('button', { name: `Open ${NAME}`, exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Your apps', exact: true })).toBeVisible({ timeout: 60_000 });
+    await card.open.click();
     // The Worker, the lite engine and its bindings, all from what the service worker kept.
     await expect.poll(() => shown(page), { timeout: 60_000 }).toContain('Basket: 0');
     const add = await centreOf(page, '#add');
@@ -1570,7 +1571,8 @@ test.describe('the page around the body', () => {
       const context = canvas.getContext('2d')!;
       context.drawImage(image, 0, 0);
       const at = (x: number, y: number) => [...context.getImageData(x, y, 1, 1).data.slice(0, 3)].join(' ');
-      return [at(3, 60), at(image.width - 22, image.height - 5)];
+      const scale = image.width / innerWidth;
+      return [at(3 * scale, 60 * scale), at(image.width - 22 * scale, image.height - 5 * scale)];
     }, shot);
   };
 

@@ -2,6 +2,7 @@ import { expect } from '@playwright/test';
 import { test } from '../helpers/offlineSite';
 import { clickIn, keepShadowRoots, textIn } from '../helpers/container';
 import { cachedWasm, fullEngine, liteEngine, requestedWasm } from '../helpers/engines';
+import { savedApp } from '../helpers/library';
 
 // These are the production bundles linked by the site and built from examples/offline-web-apps/.
 const examples = [
@@ -31,19 +32,19 @@ test('Runtime Home finds both a classic SoftN app and a web app by name', async 
   await expect.poll(() => textIn(page, '#summary'), { timeout: 60_000 }).toBe('0 of 5 packed');
   await page.locator('.softn-frame-home').first().click();
   const search = page.getByRole('searchbox', { name: 'Find a saved app' });
-  const classic = page.getByRole('button', { name: 'Open Fieldnotes', exact: true });
-  const web = page.getByRole('button', { name: 'Open Trail Pack', exact: true });
+  const { card: classic } = savedApp(page, 'Fieldnotes');
+  const { card: web } = savedApp(page, 'Trail Pack');
   await search.fill('FIELD');
-  await expect(classic).toHaveAccessibleDescription(/Classic SoftN/);
+  await expect(classic).toBeVisible();
   await expect(web).toHaveCount(0);
   await search.fill('trail');
-  await expect(web).toHaveAccessibleDescription(/Web app/);
+  await expect(web).toBeVisible();
   await expect(classic).toHaveCount(0);
   await search.fill('missing');
   await expect(page.getByText('No saved apps match “missing”.')).toBeVisible();
   await search.fill('');
-  await expect(classic).toBeVisible();
-  await expect(web).toBeVisible();
+  await expect(classic).toHaveAttribute('data-format', 'classic');
+  await expect(web).toHaveAttribute('data-format', 'web');
 });
 
 for (const editor of ['builder', 'studio']) {
@@ -51,7 +52,7 @@ for (const editor of ['builder', 'studio']) {
     const requests = requestedWasm(context);
     await page.goto('/' + editor + '/');
     await expect(page.getByRole('button', {
-      name: editor === 'studio' ? 'Explore examples without AI' : 'New',
+      name: editor === 'studio' ? 'Build it' : 'More choices',
       exact: true,
     })).toBeVisible({ timeout: 60_000 });
     // Editors let existing pages keep their version. Wait for installation rather than
@@ -74,9 +75,9 @@ for (const app of examples) {
     await expect.poll(value).toBe(app.online[1]);
 
     await page.locator('.softn-frame-home').first().click();
-    const card = page.getByRole('button', { name: 'Open ' + app.name, exact: true });
-    await expect(card.locator('.softn-launcher-offline')).toHaveAttribute('data-state', 'ready', { timeout: 120_000 });
-    await expect(card).toHaveAccessibleDescription(/Lite JavaScript/);
+    const card = savedApp(page, app.name);
+    await expect(card.offline).toHaveAttribute('data-state', 'ready', { timeout: 120_000 });
+    await expect(card.offline).toHaveAttribute('title', /Saved with it: Lite JavaScript\.$/);
     const enginePath = (path: string) => /\/zipp[-_]/.test(path);
     const liteOnly = [expect.stringMatching(liteEngine)];
     expect((await cachedWasm(page)).filter(enginePath)).toEqual(liteOnly);
@@ -84,7 +85,7 @@ for (const app of examples) {
 
     offlineSite.disconnect();
     await page.reload();
-    await card.click();
+    await card.open.click();
     await expect.poll(value, { timeout: 60_000 }).toBe(app.online[1]);
     // This is a fresh Worker. Its framework handlers still run with the network disconnected.
     await clickIn(page, app.offline[0]);

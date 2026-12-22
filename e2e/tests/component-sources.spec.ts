@@ -3,17 +3,17 @@ import { expect, type Page, type TestInfo } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import { test } from '../helpers/offlineSite';
 import { clickIn, keepShadowRoots, openBundle, textIn } from '../helpers/container';
-import { BUILDER_EXPORT_DIALOG } from '../helpers/editors';
+import { openSmallAppInAgent } from '../helpers/agentStart';
+import { BUILDER_OPEN, builderDownload, createSmallApp } from '../helpers/editors';
+import { savedApp } from '../helpers/library';
 
 const formats = [
-  { id: 'jsx', name: 'React', studioLabel: 'React JSX', builderLabel: 'JSX', file: 'App.jsx', app: 'Practice set' },
-  { id: 'vue', name: 'Vue', studioLabel: 'Vue SFC', builderLabel: 'Vue single-file component', file: 'App.vue', app: 'Reading log' },
+  { id: 'jsx', name: 'React', file: 'App.jsx', app: 'Practice set' },
+  { id: 'vue', name: 'Vue', file: 'App.vue', app: 'Reading log' },
 ] as const;
 
 async function exportProject(page: Page, editor: string, info: TestInfo, version: string) {
-  if (editor === 'builder') await page.getByRole('button', { name: 'Export', exact: true }).click();
-  const action = editor === 'studio' ? page.getByRole('button', { name: 'Export bundle', exact: true })
-    : page.getByRole('dialog', { name: BUILDER_EXPORT_DIALOG }).getByRole('button', { name: 'Export .softn', exact: true });
+  const action = editor === 'studio' ? page.getByRole('button', { name: 'Download .softn', exact: true }) : await builderDownload(page);
   const [download] = await Promise.all([page.waitForEvent('download'), action.click()]);
   const archive = info.outputPath(version + '.softn');
   await download.saveAs(archive);
@@ -45,13 +45,9 @@ for (const editor of ['builder', 'studio']) {
       expect([...own, ...unused].filter(path => offlineSite.requestedPaths.has(path))).toEqual([]);
 
       if (editor === 'studio') {
-        await page.getByRole('button', { name: 'Create ' + format.studioLabel + ' starter', exact: true }).click();
+        await openSmallAppInAgent(page, format.name, true);
       } else {
-        await page.getByRole('button', { name: 'New', exact: true }).click();
-        const dialog = page.getByRole('dialog');
-        await dialog.getByRole('button', { name: format.name, exact: true }).click();
-        await dialog.getByRole('radio', { name: format.builderLabel + ' ' + format.file, exact: true }).check();
-        await dialog.getByRole('button', { name: 'Create app', exact: true }).click();
+        await createSmallApp(page, format.name, format.file);
       }
       const offlineNotice = format.id === 'jsx' ? 'JSX is ready to edit offline.' : 'Vue components are ready to edit offline.';
       await expect(page.getByText(offlineNotice, { exact: true }).first()).toBeVisible({ timeout: 60_000 });
@@ -75,8 +71,9 @@ for (const editor of ['builder', 'studio']) {
         await openBundle(runtime, first.name, first.bytes);
         await expect.poll(() => counter(runtime), { timeout: 60_000 }).toBe('0');
         await runtime.locator('.softn-frame-home').first().click();
-        await expect(runtime.getByRole('button', { name: 'Open ' + format.app, exact: true }))
-          .toHaveAccessibleDescription(/Lite JavaScript.*Offline ready/i, { timeout: 60_000 });
+        const card = savedApp(runtime, format.app);
+        await expect(card.offline).toHaveAttribute('data-state', 'ready', { timeout: 60_000 });
+        await expect(card.offline).toHaveAttribute('title', /Saved with it: .*Lite JavaScript/);
 
         offlineSite.disconnect();
         if (editor === 'builder') {
@@ -86,16 +83,16 @@ for (const editor of ['builder', 'studio']) {
         await page.reload();
         if (editor === 'builder') {
           const chooser = page.waitForEvent('filechooser');
-          await page.getByRole('button', { name: 'Open', exact: true }).click();
+          await page.getByRole('button', { name: BUILDER_OPEN }).click();
           await (await chooser).setFiles({ name: first.name, mimeType: 'application/zip', buffer: first.bytes });
           await page.getByRole('button', { name: 'Code', exact: true }).click();
         } else {
-          await page.getByRole('button', { name: 'Edit ' + format.file, exact: true }).click();
+          await page.getByRole('button', { name: 'Code', exact: true }).click();
         }
         const field = page.getByRole('textbox', { name: 'Edit ' + format.file, exact: true });
         await expect(field).toHaveValue(original);
         await field.fill(source);
-        await page.getByRole('button', { name: editor === 'builder' ? 'Preview' : 'Save & preview', exact: true }).click();
+        await page.getByRole('button', { name: editor === 'builder' ? 'Preview' : 'Save', exact: true }).click();
         await expect.poll(() => counter(page), { timeout: 60_000 }).toBe('0');
         await clickIn(page, '#increment');
         await expect.poll(() => counter(page)).toBe('4');

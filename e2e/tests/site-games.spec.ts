@@ -10,13 +10,17 @@ test('the landing page loops silent game footage without starting the games', as
   });
   await page.goto('/');
   expect(fetched).toEqual([]);
-  await page.locator('#top').getByRole('link', { name: /3D games/ }).click();
+  await page.goto('/#games');
   await expect(page.locator('#games')).toBeInViewport();
   const cards = page.locator('#games article');
   await expect(cards).toHaveCount(4);
+  let source: string | null = null;
   for (const card of await cards.all()) {
     const name = await card.getByRole('heading').innerText();
-    const bundle = (await card.getByRole('link', { name: 'Download ' + name }).getAttribute('href'))!;
+    // Play, and the file; the editors are behind "Change it".
+    await expect(card.getByRole('link', { name: /^(With AI|By hand|In 3D)/ })).toHaveCount(0);
+    await card.getByText('Change it', { exact: true }).click();
+    const bundle = (await card.getByRole('link', { name: 'Download ' + name, exact: true }).getAttribute('href'))!;
     const image = card.locator('img');
     await image.scrollIntoViewIfNeeded();
     await expect.poll(() => image.evaluate(i => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
@@ -24,13 +28,15 @@ test('the landing page loops silent game footage without starting the games', as
     expect(archive.ok()).toBe(true);
     const files = unzipSync(await archive.body());
     expect(JSON.parse(new TextDecoder().decode(files['scene.json'])).name).toBe(name);
-    for (const [label, path] of [['Play ' + name, '/web/'], ['Open ' + name + ' in Agent', '/studio/']]) {
+    for (const [label, path] of [['Play ' + name, '/web/'], [/^With AI/, '/studio/'], [/^By hand/, '/builder/']] as const) {
       const url = new URL((await card.getByRole('link', { name: label }).getAttribute('href'))!, page.url());
       expect(url.pathname).toBe(path);
       expect(url.searchParams.get('open')).toBe(bundle);
     }
+    if (bundle.endsWith('/Skybound.softn')) source = await card.getByRole('link', { name: 'Download its project', exact: true }).getAttribute('href');
+    await page.keyboard.press('Escape');
+    await expect(card.getByRole('link', { name: /^With AI/ })).toHaveCount(0);
   }
-  const source = await page.getByRole('link', { name: 'Download Project', exact: true }).getAttribute('href');
   expect(source).toBe('/examples/Skybound-Source.zip');
   const projects = unzipSync(await (await request.get(source!)).body());
   expect(projects['skybound/projects/Driftwood.game.json']).toBeDefined();
@@ -49,18 +55,22 @@ test('the landing page loops silent game footage without starting the games', as
   expect(fetched.filter(path => /Maple-Shrine|Amber-Run|Manta-School|Skybound/.test(path))).toEqual([]);
 });
 
-test('reduced motion leaves demos idle until requested', async ({ page }) => {
+test('reduced motion leaves previews and demos still until requested', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const bundles: string[] = [];
   page.on('request', request => {
     if (request.url().endsWith('.softn')) bundles.push(request.url());
   });
   await page.goto('/#games');
-  for (const id of ['flash-showcase', 'office-bi-showcase', 'native-apps-showcase']) {
-    await page.locator('#' + id).scrollIntoViewIfNeeded();
-    await expect(page.locator('#' + id + ' .flash-idle-cta').first()).toBeVisible();
-  }
+  await expect(page.locator('#games')).toBeInViewport();
+  await expect(page.locator('#games').getByRole('button', { name: 'Resume previews' })).toBeVisible();
   await expect(page.locator('#games video[src]')).toHaveCount(0);
+  // Even an address that names a demo, which starts it for everybody else.
+  await page.goto('/runtimes?flash=vector-clock#flash-showcase');
+  for (const id of ['flash-showcase', 'office-bi-showcase', 'native-apps-showcase']) {
+    await page.locator('#' + id + ' .demo-stage').scrollIntoViewIfNeeded();
+    await expect(page.locator('#' + id).getByRole('button', { name: /^Play / })).toBeVisible();
+  }
   expect(bundles).toEqual([]);
 });
 
@@ -71,7 +81,8 @@ test('a game starter reopens its own edits and leaves the main workspace intact'
   await button('Script').click();
   await source.fill('// original workspace');
   await page.goto('/#games');
-  await page.getByRole('link', { name: 'Edit Amber Run in Game Studio' }).click();
+  await page.locator('#game-amber-run').getByText('Change it', { exact: true }).click();
+  await page.locator('#game-amber-run').getByRole('link', { name: /^In 3D/ }).click();
   await expect(button('Project menu')).toContainText('Amber Run');
   await button('Backend').click();
   await expect(page.getByLabel('Backend handler')).toBeVisible();
@@ -101,7 +112,8 @@ test('play a game, return to its card and open the same game in Agent', async ({
   await page.locator('.softn-frame-close').first().click();
   await expect(page).toHaveURL(/\/#game-amber-run$/);
   await expect(page.locator('#game-amber-run')).toBeInViewport();
-  await page.getByRole('link', { name: 'Open Amber Run in Agent' }).click();
+  await page.locator('#game-amber-run').getByText('Change it', { exact: true }).click();
+  await page.locator('#game-amber-run').getByRole('link', { name: /^With AI/ }).click();
   await page.getByRole('button', { name: 'Open Game Studio', exact: true }).click();
   const embedded = page.frameLocator('[title="Game Studio editor"]');
   await expect(embedded.getByRole('button', { name: 'Project menu' })).toContainText('Amber Run');

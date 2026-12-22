@@ -2,7 +2,7 @@
  * Studio's desktop editor at 200 % zoom. STU-07 and TEST_PLAN.md §1.
  *
  * The audit's STU-07 note was that 200 % zoom had not been verified in a
- * browser: the top bar's Run / Publish / Export bundle and the chat
+ * browser: the top bar's Run / Publish / Download .softn and the chat
  * composer beneath it are laid out with fixed heights and could, once
  * everything is twice the size, end up under one another or off the right
  * edge. The zoom-200 project emulates the zoom the way a browser does it
@@ -57,7 +57,7 @@ test('the primary actions stay on screen and clear of the chat composer at 200 %
   const actions: Array<[string, Locator]> = [
     ['Run', page.getByRole('button', { name: 'Run', exact: true })],
     ['Publish', page.getByRole('button', { name: 'Publish', exact: true })],
-    ['Export bundle', page.getByRole('button', { name: 'Export bundle', exact: true })],
+    ['Download .softn', page.getByRole('button', { name: 'Download .softn', exact: true })],
   ];
   const composerBox = await boxOf(composer, 'the chat composer');
 

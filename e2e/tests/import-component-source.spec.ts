@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import { containerBundle } from '../helpers/bundle';
 import { clickIn, keepShadowRoots, openBundle, seeIn, textIn } from '../helpers/container';
-import { BUILDER_EXPORT_DIALOG } from '../helpers/editors';
+import { BUILDER_OPEN, builderDownload } from '../helpers/editors';
 
 // These are ordinary source projects. Their .js entry imports a component, which
 // imports another component. No manifest, import map or framework vendor is supplied.
@@ -56,10 +56,9 @@ for (const { editor, framework, files } of projects) {
     const archive = containerBundle(files);
     await keepShadowRoots(page);
     await page.goto(`/${editor}/`);
-    if (editor === 'studio') await page.getByRole('button', { name: 'Explore examples without AI' }).click();
     const [chooser] = await Promise.all([
       page.waitForEvent('filechooser'),
-      page.getByRole('button', { name: editor === 'builder' ? 'Open' : 'Import a bundle', exact: true }).click(),
+      page.getByRole('button', editor === 'builder' ? { name: BUILDER_OPEN } : { name: 'Open a file', exact: true }).click(),
     ]);
     await chooser.setFiles({ name: `Original-${framework}.zip`, mimeType: 'application/zip', buffer: archive });
     // Builder opens imported web app files in Code. Switch to their running preview.
@@ -69,9 +68,7 @@ for (const { editor, framework, files } of projects) {
     }
     await useCounter(page, framework);
 
-    if (editor === 'builder') await page.getByRole('button', { name: 'Export', exact: true }).click();
-    const exportButton = editor === 'studio' ? page.getByRole('button', { name: 'Export bundle', exact: true })
-      : page.getByRole('dialog', { name: BUILDER_EXPORT_DIALOG }).getByRole('button', { name: 'Export .softn', exact: true });
+    const exportButton = editor === 'studio' ? page.getByRole('button', { name: 'Download .softn', exact: true }) : await builderDownload(page);
     const [download] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
     const file = info.outputPath('original-source.softn');
     await download.saveAs(file);

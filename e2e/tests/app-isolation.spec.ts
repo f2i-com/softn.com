@@ -95,7 +95,7 @@ test('an app’s style block reaches nothing outside the app, however it is writ
   const scoper = await build({
     stdin: {
       contents: `import { scopeAppCss } from './packages/@softn/core/src/loader/scope-css';
-import { sanitizeBundleCSS } from './packages/@softn/core/src/loader/SoftNRenderer';
+import { sanitizeBundleCSS } from './packages/@softn/core/src/loader/sanitize-bundle-css';
 window.scope = (css) => scopeAppCss(sanitizeBundleCSS(css), 'a1').css;`,
       resolveDir: repo,
       loader: 'ts',
@@ -144,12 +144,12 @@ window.scope = (css) => scopeAppCss(sanitizeBundleCSS(css), 'a1').css;`,
   expect(own).toEqual({ a: 'rgb(9, 9, 9)', root: 'rgb(7, 7, 7)', b: 'rgb(8, 8, 8)', animation: 'spin-a1', themed: 'underline' });
 });
 
-/** Open `buffer` through the workspace's "Open file" button. */
+/** Open `buffer` through Runtime's "Open a file" button. */
 async function openBundle(page: Page, name: string, buffer: Buffer): Promise<void> {
   await page.goto('/web/');
-  await expect(page.getByRole('heading', { name: 'Your app workspace', exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('heading', { name: 'Your apps', exact: true })).toBeVisible({ timeout: 60_000 });
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open file', exact: true }).click();
+  await page.getByRole('button', { name: 'Open a file', exact: true }).click();
   await (await chooser).setFiles({ name, mimeType: 'application/octet-stream', buffer });
 }
 
@@ -204,11 +204,36 @@ async function theBar(page: Page) {
   return seen;
 }
 
-test('a hostile app cannot hide, reword or cover the permission bar', async ({ browser }, testInfo) => {
+// Laid over the app's lower edge, the question hid the buttons there and put Allow where one had been.
+test('the permission question covers nothing of the app on a phone, and gives its room back', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const html = `<!DOCTYPE html><html><head><title>Tabs</title><style>
+html, body { margin: 0; height: 100% } nav { position: fixed; left: 0; right: 0; bottom: 0; height: 60px; display: flex } nav button { flex: 1 }
+</style></head><body><h1>Tabs app</h1><nav><button>List</button><button>Add</button><button>Save</button></nav></body></html>`;
+  await openBundle(page, 'Tabs.softn', pageBundle({ id: 'softn-e2e-tabs', name: 'Tabs', html, permissions: { net: { enabled: true, allowed_hosts: ['example.com'] } } }));
+  const bar = page.locator('.softn-consent-bar');
+  const box = page.locator('.softn-runner-app');
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeVisible({ timeout: 60_000 });
+  const edges = async () => ({ bar: (await bar.boundingBox())!, box: (await box.boundingBox())!, save: (await save.boundingBox())! });
+  const asked = await edges();
+  expect(asked.bar.y + asked.bar.height).toBeLessThanOrEqual(asked.box.y + 0.5);
+  expect(asked.save.y + asked.save.height).toBeCloseTo(844, 0);
+  // What is pressed at the button is the button.
+  await save.click({ trial: true });
+  await bar.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(bar).toHaveCount(0);
+  const after = await box.boundingBox();
+  expect(after!.height).toBeCloseTo(asked.box.height + asked.bar.height, 0);
+  expect((await save.boundingBox())!.y + asked.save.height).toBeCloseTo(844, 0);
+});
+
+for (const [where, viewport] of [['in a wide window', { width: 1280, height: 800 }], ['on a phone', { width: 390, height: 844 }]] as const)
+test(`a hostile app cannot hide, reword or cover the permission bar ${where}`, async ({ browser }, testInfo) => {
   const permissions = { net: { enabled: true, allowed_hosts: ['example.com'] } };
   /** The bar beside `html`, in a browser of its own, so the two apps never share a workspace. */
   const barBeside = async (name: string, html: string) => {
-    const context = await browser.newContext({ baseURL: testInfo.project.use.baseURL, viewport: { width: 1280, height: 800 } });
+    const context = await browser.newContext({ baseURL: testInfo.project.use.baseURL, viewport });
     try {
       const page = await context.newPage();
       await openBundle(page, `${name}.softn`, pageBundle({ id: `softn-e2e-${name.toLowerCase()}`, name: 'Overlay', html, permissions }));

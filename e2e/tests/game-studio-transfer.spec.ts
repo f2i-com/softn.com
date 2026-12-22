@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { BUILDER_EXPORT_TITLE } from '../helpers/editors';
+import { BUILDER_OPEN, builderDownload, openCreateDialog } from '../helpers/editors';
 import { keepShadowRoots, textIn } from '../helpers/container';
 
 async function sendCopy(scene: Page, tool: 'Continue in Agent' | 'Play in Runtime' | 'Continue in Builder') {
@@ -26,12 +26,10 @@ const score = (page: Page, amount: number) =>
 test('a game edited through Agent and Game Studio runs from Builder and returns to Agent', async ({ page, context }) => {
   test.setTimeout(150000);
   await keepShadowRoots(context);
-  await page.goto('/#create');
+  await page.goto('/#how');
   test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
     Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
-  const tools = page.locator('#create .start-tool');
-  await expect(tools.locator('strong')).toHaveText(['Agent', 'Builder', 'Game Studio', 'Runtime']);
-  await tools.filter({ hasText: 'Game Studio' }).click();
+  await page.locator('#how').getByRole('link', { name: 'Game Studio', exact: true }).click();
   await page.getByRole('button', { name: 'Script', exact: true }).click();
   const script = page.getByLabel('Game script', { exact: true });
   const code = (await script.inputValue()) + '\n// Came from Game Studio';
@@ -56,9 +54,9 @@ test('a game edited through Agent and Game Studio runs from Builder and returns 
   const back = agent.getByRole('button', { name: /Back to Agent/ });
   await expect(back).toBeVisible({ timeout: 30000 });
   await agent.getByRole('button', { name: 'Run', exact: true }).click();
-  const ready = agent.getByRole('status').filter({ hasText: 'is ready for the runtime' });
+  const ready = agent.getByRole('status').filter({ hasText: 'is ready for Runtime' });
   const opened = context.waitForEvent('page');
-  await ready.getByRole('link', { name: /Open in t/ }).click();
+  await ready.getByRole('link', { name: 'Open in a new tab', exact: true }).click();
   const player = await opened;
   await score(player, 5);
   await player.close();
@@ -69,7 +67,7 @@ test('a game edited through Agent and Game Studio runs from Builder and returns 
   await expect(script).toHaveValue(code);
   const replay = await context.newPage();
   await replay.goto(href);
-  await expect(replay.getByRole('alert').filter({ hasText: 'already been used' })).toBeVisible();
+  await expect(replay.getByRole('alert').filter({ hasText: 'was opened already' })).toBeVisible();
   await expect(replay).toHaveURL(/\/studio\/$/);
 });
 
@@ -122,7 +120,7 @@ test('Builder creates a game and keeps Game Studio edits across a phone layout a
   test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
     Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  await button('New').click();
+  await openCreateDialog(page);
   const create = page.getByRole('dialog');
   await create.getByRole('radio', { name: /Game Studio/ }).check();
   await create.getByRole('button', { name: 'Create game', exact: true }).click();
@@ -158,13 +156,13 @@ test('Builder creates a game and keeps Game Studio edits across a phone layout a
   await score(page, 5);
 
   // A downloaded game should reopen in the editor with only the applied edits.
-  await page.getByTitle(BUILDER_EXPORT_TITLE).click();
+  const action = await builderDownload(page);
   const download = page.waitForEvent('download');
-  await button('Export .softn').click();
+  await action.click();
   const saved = testInfo.outputPath('maple.softn');
   await (await download).saveAs(saved);
   const picker = page.waitForEvent('filechooser');
-  await button('Open').click();
+  await page.getByRole('button', { name: BUILDER_OPEN }).click();
   await (await picker).setFiles(saved);
   await editScript();
   await expect(script).toHaveValue(code);
@@ -198,7 +196,7 @@ test('Builder opens a saved .game.json without overwriting the standalone draft'
   await expect.poll(readDraft).toContain('Private to the standalone workspace');
   const before = await readDraft();
   await page.goto('/builder/');
-  const [picking] = await Promise.all([page.waitForEvent('filechooser'), button('Open').click()]);
+  const [picking] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: BUILDER_OPEN }).click()]);
   await picking.setFiles(file);
   const frame = page.frameLocator('iframe[title="Game Studio editor"]');
   await frame.getByRole('button', { name: 'Script', exact: true }).click({ timeout: 30000 });

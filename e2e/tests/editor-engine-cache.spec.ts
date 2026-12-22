@@ -3,6 +3,7 @@ import { containerBundle } from '../helpers/bundle';
 import { keepShadowRoots, textIn } from '../helpers/container';
 import { cachedWasm, fullEngine, requestedWasm } from '../helpers/engines';
 import { test } from '../helpers/offlineSite';
+import { BUILDER_OPEN } from '../helpers/editors';
 
 // The editors' prompt-mode workers first control the page on reload. A preview
 // opened by a direct link can already have used the full engine by then.
@@ -33,13 +34,13 @@ for (const editor of ['builder', 'studio']) {
     }, renderer), { timeout: 60_000 }).toBe(true);
     if (editor === 'studio') {
       await page.getByRole('button', { name: 'Tablet', exact: true }).click();
-      await expect(page.getByRole('status', { name: /Saved to this browser/ })).toBeVisible();
+      await expect(page.getByRole('status', { name: /Saved on this device/ })).toBeVisible();
     }
     offlineSite.disconnect();
     await page.reload();
     if (editor === 'builder') {
       const chooser = page.waitForEvent('filechooser');
-      await page.getByRole('button', { name: 'Open', exact: true }).click();
+      await page.getByRole('button', { name: BUILDER_OPEN }).click();
       await (await chooser).setFiles({ name: 'Fieldnotes.softn', mimeType: 'application/octet-stream', buffer: bytes });
       await expect(page.getByTitle('Fieldnotes', { exact: true }).first()).toBeVisible();
       await page.getByRole('button', { name: 'Preview', exact: true }).click();
@@ -75,14 +76,14 @@ for (const editor of ['builder', 'studio']) {
 
       if (editor === 'studio') {
         await page.getByRole('button', { name: 'Tablet', exact: true }).click();
-        await expect(page.getByRole('status', { name: /Saved to this browser/ })).toBeVisible();
+        await expect(page.getByRole('status', { name: /Saved on this device/ })).toBeVisible();
       }
       await page.unroute(offlineSite.origin + appPath);
       offlineSite.disconnect();
       await page.reload();
       if (editor === 'builder') {
         const chooser = page.waitForEvent('filechooser');
-        await page.getByRole('button', { name: 'Open', exact: true }).click();
+        await page.getByRole('button', { name: BUILDER_OPEN }).click();
         await (await chooser).setFiles({ name: filename, mimeType: 'application/octet-stream', buffer: bytes });
         await expect(page.getByTitle(app.name, { exact: true }).first()).toBeVisible();
         await page.getByRole('button', { name: 'Preview', exact: true }).click();
@@ -133,13 +134,13 @@ echo 'PHP counts ' . $db->query('SELECT COUNT(*) FROM plants')->fetchColumn();`,
 
       if (editor === 'studio') {
         await page.getByRole('button', { name: 'Tablet', exact: true }).click();
-        await expect(page.getByRole('status', { name: /Saved to this browser/ })).toBeVisible();
+        await expect(page.locator('[data-save-state="saved"]')).toBeVisible();
       }
       offlineSite.disconnect();
       await page.reload();
       if (editor === 'builder') {
         const chooser = page.waitForEvent('filechooser');
-        await page.getByRole('button', { name: 'Open', exact: true }).click();
+        await page.getByRole('button', { name: BUILDER_OPEN }).click();
         await (await chooser).setFiles({ name: 'Plants.softn', mimeType: 'application/octet-stream', buffer: bytes });
         await expect(page.getByTitle('Plants', { exact: true }).first()).toBeVisible();
         await page.getByRole('button', { name: 'Preview', exact: true }).click();

@@ -6,6 +6,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { watchConsole } from '../helpers/console';
 import { DEMO } from '../helpers/demo';
+import { savedApp } from '../helpers/library';
 
 async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
@@ -15,7 +16,7 @@ async function expectNoHorizontalOverflow(page: Page): Promise<void> {
   }
 }
 
-test('a pinned release survives a player reload and both editor links keep its revision', async ({ page, request }) => {
+test('a pinned release survives a player reload and opens offline from the bytes of that release', async ({ page, request }) => {
   const slug = DEMO.name.toLowerCase();
   const { app } = await (await request.get('/api/apps/' + slug)).json();
   const bundle = app.versions[0].bundle;
@@ -31,13 +32,8 @@ test('a pinned release survives a player reload and both editor links keep its r
   await page.reload();
   await expect(page.locator('.softn-frame-name-label')).toHaveText(DEMO.name);
   expect(fetched).toEqual([bundle, bundle]);
-  await page.locator('.softn-frame-menu-btn').click();
-  for (const name of ['Edit in Agent', 'Edit in Builder']) {
-    const href = await page.getByRole('menuitem', { name, exact: true }).getAttribute('href');
-    expect(new URL(href!, page.url()).searchParams.get('open')).toBe(bundle);
-  }
   // Without a network response the player must still open the cached bytes
-  // of this exact release, retaining the same edit address.
+  // of this exact release, at the same address.
   await page.route('**/api/apps/' + slug + '/bundle.softn*', route => route.abort('internetdisconnected'));
   await page.reload();
   await expect(page.locator('.softn-frame-name-label')).toHaveText(DEMO.name);
@@ -68,14 +64,14 @@ test('directory apps open alongside the current app and stay in the runtime libr
     await expectNoHorizontalOverflow(page);
     await page.locator('.softn-frame-home').click();
 
-    await expect(page.getByRole('heading', { name: 'Your app workspace', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your apps', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Stop Fieldnotes', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Open Fieldnotes', exact: true })).toBeVisible();
+    await expect(savedApp(page, 'Fieldnotes').open).toBeVisible();
     const explore = page.getByRole('region', { name: 'Explore apps', exact: true });
-    await expect(explore.getByRole('link', { name: /Browse all apps/ })).toHaveAttribute('href', '/apps');
+    await expect(explore.getByRole('link', { name: 'Browse all apps', exact: true })).toHaveAttribute('href', '/apps');
     await expect(explore.getByRole('link', { name: `About ${DEMO.name}`, exact: true })).toHaveAttribute('href', `/app/${demoSlug}`);
 
-    const runDemo = explore.getByRole('button', { name: `Run ${DEMO.name}`, exact: true });
+    const runDemo = explore.getByRole('button', { name: `Play ${DEMO.name}`, exact: true });
     await runDemo.click();
     const game = page.getByText(DEMO.firstScreenText, { exact: true });
     await expect(game).toBeVisible({ timeout: 60_000 });
@@ -86,7 +82,7 @@ test('directory apps open alongside the current app and stay in the runtime libr
     await expect(page.locator('.softn-launcher-run')).toHaveCount(2);
     await expect(page.getByRole('button', { name: 'Stop Fieldnotes', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: `Stop ${DEMO.name}`, exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: `Open ${DEMO.name}`, exact: true })).toBeVisible();
+    await expect(savedApp(page, DEMO.name).open).toBeVisible();
     expect(bundleRequests).toHaveLength(1);
 
     await runDemo.click();
@@ -104,8 +100,8 @@ test('directory apps open alongside the current app and stay in the runtime libr
     await testInfo.attach('runtime-two-apps', { body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
 
     await page.reload();
-    await expect(page.getByRole('button', { name: 'Open Fieldnotes', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: `Open ${DEMO.name}`, exact: true })).toBeVisible();
+    await expect(savedApp(page, 'Fieldnotes').open).toBeVisible();
+    await expect(savedApp(page, DEMO.name).open).toBeVisible();
     await expect(page.locator('.softn-launcher-card')).toHaveCount(2);
     await expect(page.getByRole('alert')).toHaveCount(0);
     await expectNoHorizontalOverflow(page);

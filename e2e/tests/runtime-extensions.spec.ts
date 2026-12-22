@@ -61,7 +61,7 @@ test('a player can decline iOS, then allow one launch, including in a nested hub
   await expect.poll(async () => (await seeIn(page, 'canvas'))?.width ?? 0).toBeGreaterThan(0);
 });
 
-test('homepage starts only visible demos, remembers Stop and switches Flash games', async ({ page }) => {
+test('the other formats page starts only what is pressed, remembers Stop and switches demos', async ({ page }) => {
   await keepShadowRoots(page);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const packs = watchPacks(page);
@@ -70,35 +70,45 @@ test('homepage starts only visible demos, remembers Stop and switches Flash game
     const path = new URL(request.url()).pathname;
     if (path.endsWith('.softn')) bundles.push(path);
   });
+  // From the front page, whose own section is pictures.
   await page.goto('/');
+  await page.locator('#formats').getByRole('link', { name: 'See all of them running', exact: true }).click();
+  await expect(page).toHaveURL(/\/runtimes$/);
   const flash = page.locator('#flash-showcase');
   await expect(flash.getByRole('tab', { name: /Brick Breaker/ })).toHaveAttribute('aria-selected', 'true');
   expect(packs.size).toBe(0);
   expect(bundles).toEqual([]);
-  const stage = flash.locator('.flash-viewport');
-  await stage.scrollIntoViewIfNeeded();
+  const live = flash.locator('.demo-stage[data-live="true"]');
+  await flash.getByRole('button', { name: 'Play Brick Breaker', exact: true }).click();
   await expect.poll(() => packs.has('zipp-flash'), { timeout: 30000 }).toBe(true);
-  await expect(flash.locator('.flash-status-dot.is-live')).toBeVisible();
-  expect(bundles).toContain('/examples/BrickBreaker.softn');
+  await expect(live).toBeVisible({ timeout: 30000 });
+  expect(bundles).toEqual(['/examples/BrickBreaker.softn']);
+  // The arrows look through the list while it runs, and leave it running.
+  await flash.getByRole('tab', { name: /Brick Breaker/ }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(flash.getByRole('tab', { name: /Starfield Shooter/ })).toBeFocused();
+  await expect(flash.getByRole('tab', { name: /Brick Breaker/ })).toHaveAttribute('aria-selected', 'true');
   await flash.getByRole('button', { name: 'Stop', exact: true }).click();
-  await page.locator('#office-bi-showcase .flash-viewport').scrollIntoViewIfNeeded();
-  await expect.poll(() => bundles).toContain('/examples/OfficeBiWorkspace.softn');
-  await page.locator('#native-apps-showcase .native-desktop-viewport').scrollIntoViewIfNeeded();
-  await expect.poll(() => bundles).toContain('/examples/DotnetBudgetStudio.softn');
-  await stage.scrollIntoViewIfNeeded();
-  await expect(flash.locator('.flash-idle')).toBeVisible();
+  await expect(flash.getByRole('button', { name: 'Play Brick Breaker', exact: true })).toBeFocused();
+  await page.locator('#native-apps-showcase .demo-stage').scrollIntoViewIfNeeded();
+  await flash.locator('.demo-stage').scrollIntoViewIfNeeded();
+  await expect(flash.getByRole('button', { name: 'Play Brick Breaker', exact: true })).toBeVisible();
   await flash.getByRole('tab', { name: /Starfield Shooter/ }).click();
-  await expect.poll(() => bundles).toContain('/examples/StarfieldShooter.softn');
-  await expect(flash.locator('.flash-status-dot.is-live')).toBeVisible();
-  expect(bundles.filter(path => path.endsWith('/BrickBreaker.softn'))).toHaveLength(1);
+  await expect.poll(() => bundles).toEqual(['/examples/BrickBreaker.softn', '/examples/StarfieldShooter.softn']);
+  await expect(live).toBeVisible({ timeout: 30000 });
+  await expect(page).toHaveURL(/[?&]flash=starfield-shooter\b/);
 });
 
 test('single and dual Flash cabinets fit a phone after rotation', async ({ page }) => {
   await keepShadowRoots(page);
   await page.setViewportSize({ width: 390, height: 844 });
+  // An address from when the demos were on the front page: it opens their own page, and starts the one it names.
   await page.goto('/?flash=flash-arcade#flash-showcase');
-  const stage = page.locator('#flash-showcase .flash-viewport');
+  await expect(page).toHaveURL(/\/runtimes\?flash=flash-arcade#flash-showcase$/);
+  const stage = page.locator('#flash-showcase .demo-stage');
   await stage.scrollIntoViewIfNeeded();
+  // clickIn presses where the button is once it has scrolled to it, and this page scrolls smoothly.
+  await page.evaluate(() => { document.documentElement.style.scrollBehavior = 'auto'; });
   const layout = () => page.evaluate(() => {
     const roots = (window as unknown as { __softnRoots: ShadowRoot[] }).__softnRoots;
     const canvases = roots.flatMap(root => Array.from(root.querySelectorAll('canvas')))
@@ -110,6 +120,8 @@ test('single and dual Flash cabinets fit a phone after rotation', async ({ page 
     return [canvases.length, visible.length];
   });
   await expect.poll(layout, { timeout: 30000 }).toEqual([1, 1]);
+  // Until it is running, the page's own "Opening" is over it.
+  await expect(page.locator('#flash-showcase .demo-stage[data-live="true"]')).toBeVisible({ timeout: 30000 });
   await page.setViewportSize({ width: 320, height: 680 });
   await clickIn(page, '#mode-dual');
   await expect.poll(layout, { timeout: 30000 }).toEqual([2, 2]);

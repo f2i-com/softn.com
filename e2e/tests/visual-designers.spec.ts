@@ -1,7 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { openBriefFold } from '../helpers/agentStart';
 import { clickButtonIn, keepShadowRoots, seeIn, textIn } from '../helpers/container';
+import { BUILDER_OPEN, openCreateDialog } from '../helpers/editors';
 
 // The combined site must include both visual designers and signed player packs.
 test.skip(process.env.SOFTN_E2E_EDITORS !== '1', 'Requires Flash Studio and .NET Visual Studio with their ZIPP packs');
@@ -40,10 +42,11 @@ test('Builder restores a local draft and reopens editable files without dropping
   test.setTimeout(120_000);
   await page.goto('/builder/');
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
-  await click('New');
+  await openCreateDialog(page);
+  await page.getByText('Older formats: Flash and .NET', { exact: true }).click();
   await click('New Flash Studio ActionScript 3');
   const dialog = page.getByRole('dialog', { name: 'Flash Studio', exact: true });
-  const download = dialog.getByRole('button', { name: 'Export .softn' });
+  const download = dialog.getByRole('button', { name: 'Download .softn' });
   await expect(download).toBeEnabled({ timeout: 45_000 });
   const frame = dialog.frameLocator('iframe');
   const actions = frame.getByText('Actions (F9)', { exact: true }).first();
@@ -52,7 +55,8 @@ test('Builder restores a local draft and reopens editable files without dropping
   await code.fill(script);
   await expect(dialog.getByRole('status')).toHaveText('Draft saved');
   await page.reload();
-  await click('New');
+  await openCreateDialog(page);
+  await page.getByText('Older formats: Flash and .NET', { exact: true }).click();
   await page.getByText('Designer drafts (1)').click();
   await page.getByRole('button', { name: /My animation · ActionScript 3/ }).click();
   await expect(download).toBeEnabled({ timeout: 45_000 });
@@ -62,7 +66,7 @@ test('Builder restores a local draft and reopens editable files without dropping
   entries['assets/note.txt'] = strToU8('Keep this file');
   await dialog.getByRole('button', { name: /Builder$/ }).click();
   const chooser = page.waitForEvent('filechooser');
-  await click('Open');
+  await page.getByRole('button', { name: BUILDER_OPEN }).click();
   await (await chooser).setFiles({ name: 'Test.softn', mimeType: 'application/zip', buffer: Buffer.from(zipSync(entries)) });
   await expect(download).toBeEnabled({ timeout: 45_000 });
   await actions.click();
@@ -116,17 +120,18 @@ for (const [editor, language, label] of [
     });
     const click = (name: string) => page.getByRole('button', { name, exact: true }).first().click();
     await page.goto('/studio/');
+    // Pressed with no AI connected: the build waits for one, and begins when it is saved.
+    await page.getByRole('textbox', { name: 'What do you want to make?', exact: true }).fill(`Build an app with ${label} using ${language}.`);
+    await click('More choices');
+    await openBriefFold(page);
+    await page.locator('#brief-app-name').fill(name);
+    await click('Connect AI and build');
     await page.getByText('Local model', { exact: true }).first().click();
     await page.getByText('LM Studio', { exact: true }).first().click();
     await page.getByLabel('Server address', { exact: true }).fill(endpoint);
     await click('Connect');
     await page.getByText(model, { exact: true }).first().click();
-    await click('Save and use');
-    await click('Start a new app');
-    await page.locator('#brief-app-name').fill(name);
-    await page.locator('#brief-description').fill(`Build an app with ${label} using ${language}. Run it in the universal player.`);
-    await click('Generate');
-    await click('Approve and build');
+    await click('Save and build');
     await expect.poll(() => turn, { timeout: compileTimeout }).toBeGreaterThanOrEqual(calls.length);
     const [created, inspected, edited, checked] = results.slice(starter.length);
     expect(created).toContain('saved the editable source');
@@ -135,7 +140,7 @@ for (const [editor, language, label] of [
     expect(checked).toContain(flash ? 'Agent timeline' : revised);
     await expect(page.locator('.st-run').last()).toHaveAttribute('data-state', 'finished', { timeout: 60_000 });
     await expect(page.getByRole('button', { name: 'Open ' + label, exact: true })).toBeVisible();
-    const link = page.getByRole('link', { name: 'Play in universal player' });
+    const link = page.getByRole('link', { name: 'Play in Runtime' });
     await expect(link).toBeVisible();
     await verifyPlayer(await openTab(page, link), flash, revised);
   });
@@ -150,14 +155,15 @@ for (const [label, language, runtime, sourcePath] of [
     const flash = label === 'Flash Studio';
     await keepShadowRoots(context);
     await page.goto('/builder/');
-    await page.getByRole('button', { name: 'New', exact: true }).click();
+    await openCreateDialog(page);
     const create = page.getByRole('dialog', { name: 'Create a new app' });
+    await create.getByText('Older formats: Flash and .NET', { exact: true }).click();
     await create.getByRole('button', { name: `New ${label} ${language}`, exact: true }).click();
     const designer = page.getByRole('dialog', { name: label, exact: true });
     await expect(designer.locator('iframe')).toHaveAttribute('title', label + ' editor');
-    const download = designer.getByRole('button', { name: 'Export .softn' });
+    const download = designer.getByRole('button', { name: 'Download .softn' });
     await expect(download).toBeEnabled({ timeout: 60_000 });
-    await expect(designer.getByRole('checkbox', { name: 'Include source in export' })).toBeChecked();
+    await expect(designer.getByRole('checkbox', { name: 'Include the source' })).toBeChecked();
     if (flash) {
       const frame = designer.frameLocator('iframe');
       await frame.getByText('Actions (F9)', { exact: true }).first().click();
@@ -177,7 +183,7 @@ for (const [label, language, runtime, sourcePath] of [
       expect(source.asVersion).toBe(3);
       expect(source.scenes[0].layers[0].keyframes[0].script).toBe(script);
       // The public export can omit source while our private handoff stays editable.
-      await designer.getByRole('checkbox', { name: 'Include source in export' }).uncheck();
+      await designer.getByRole('checkbox', { name: 'Include the source' }).uncheck();
       const published = await exportBundle(page, download);
       expect(published[sourcePath]).toBeUndefined();
       expect(published[applicationRuntime.entry]?.length).toBeGreaterThan(0);
@@ -189,7 +195,7 @@ for (const [label, language, runtime, sourcePath] of [
     }
 
     await designer.getByRole('button', { name: /Run$/ }).click();
-    await verifyPlayer(await openTab(page, designer.getByRole('link', { name: /Open in universal player/ })), flash);
+    await verifyPlayer(await openTab(page, designer.getByRole('link', { name: /Open in Runtime/ })), flash);
     await designer.getByRole('button', { name: 'Send to Agent' }).click();
     const agent = await openTab(page, designer.getByRole('link', { name: /Open in Agent/ }));
     await expect(agent).toHaveURL(/\/studio\//);

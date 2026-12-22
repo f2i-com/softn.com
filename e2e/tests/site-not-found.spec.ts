@@ -42,12 +42,12 @@ test.describe('the site says what happened', () => {
     await expect(main.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('href', '/');
     await expect(main.getByRole('link', { name: 'Publish an app' })).toHaveAttribute('href', '/publish');
     // It is not the home page wearing a different title.
-    await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Apps', exact: true, level: 1 })).toHaveCount(0);
 
     // The way out works through the router, without a full reload.
     await main.getByRole('link', { name: 'Browse the apps' }).click();
     await expect(page).toHaveURL(/\/apps$/);
-    await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('heading', { name: 'Apps', exact: true, level: 1 })).toBeVisible({ timeout: 30_000 });
 
     await log.attach('not-found');
     expect(log.uncaught).toEqual([]);
@@ -56,7 +56,7 @@ test.describe('the site says what happened', () => {
   test('a failed listing keeps the previous results, says so, and Retry recovers in place', async ({ page }, testInfo) => {
     const log = watchConsole(page, testInfo);
     await page.goto('/apps');
-    await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('heading', { name: 'Apps', exact: true, level: 1 })).toBeVisible({ timeout: 30_000 });
     const cards = page.locator('a.app-card-name');
     await expect(cards.first()).toBeVisible({ timeout: 30_000 });
     const before = await cards.allTextContents();

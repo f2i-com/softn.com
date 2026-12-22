@@ -1,22 +1,24 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
+import { openBriefFold } from '../helpers/agentStart';
 import { keepShadowRoots, openBundle, textIn } from '../helpers/container';
 
-test('Agent can edit, preview and export a Game Studio project for the universal player', async ({ page }) => {
+test('Agent can edit, preview and export a Game Studio project for the Runtime', async ({ page }) => {
   test.setTimeout(120000);
   await keepShadowRoots(page);
   await page.goto('/studio/');
   test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
     Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
-  await click('Explore examples without AI');
-  await click('Start a new app');
+  await page.getByRole('textbox', { name: 'What do you want to make?', exact: true }).fill('A fox collects three coins.');
+  await page.getByRole('radio', { name: '3D game', exact: true }).check({ force: true });
+  await click('More choices');
+  await openBriefFold(page);
   await page.locator('#brief-app-name').fill('Amber Run');
-  await page.locator('#brief-description').fill('A fox collects three coins.');
-  await page.getByRole('button', { name: /^Game Studio/ }).click();
-  await page.getByRole('button', { name: /^TS API/ }).click();
-  await click('Generate');
-  await click('Approve blueprint');
+  await page.getByRole('button', { name: /^In a database/ }).click();
+  await page.getByRole('radiogroup', { name: 'API written in', exact: true }).getByRole('radio', { name: 'TypeScript', exact: true }).check({ force: true });
+  // With no AI connected, the starting scene is there to play and edit.
+  await click('Open the scene');
   await expect.poll(() => textIn(page, '#score'), { timeout: 30000 }).toContain('0 / 3');
 
   // Move all pickups to the player on start for a deterministic win.
@@ -39,13 +41,13 @@ test('Agent can edit, preview and export a Game Studio project for the universal
   await click('Close');
   expect(await page.evaluate(() => localStorage.getItem('softn.game.project.v1'))).toBeNull();
   const download = page.waitForEvent('download');
-  await click('Export bundle');
+  await click('Download .softn');
   const bytes = await readFile(await (await download).path());
   await openBundle(page, 'Amber Run.softn', bytes);
   await won();
 });
 
-test('the landing game brief lets Agent playtest and run a game in the universal player', async ({ page, context }) => {
+test('the home page’s game brief lets Agent playtest a game and run it in the Runtime', async ({ page, context }) => {
   test.setTimeout(120000);
   await keepShadowRoots(context);
   // Only the model is scripted. Agent still builds the starter, edits it via
@@ -97,23 +99,25 @@ test('the landing game brief lets Agent playtest and run a game in the universal
   await page.goto('/studio/');
   test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
     Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
+  await click('Connect');
   await page.getByText('Local model', { exact: true }).first().click();
   await page.getByText('LM Studio', { exact: true }).first().click();
   await page.getByLabel('Server address', { exact: true }).fill(endpoint);
-  await click('Connect');
+  await page.getByRole('dialog').getByRole('button', { name: 'Connect', exact: true }).click();
   await page.getByText(model, { exact: true }).first().click();
   await click('Save and use');
-  await expect(page.getByRole('button', { name: 'Start a new game' })).toBeVisible();
+  await expect(page.locator('.softn-make-note')).toContainText(model);
   await page.goto('/#games');
-  await page.getByRole('link', { name: 'Create a game with AI' }).click();
+  await page.getByRole('link', { name: 'Make a game with AI' }).click();
+  await page.locator('#brief-description').fill('Move forward to collect four coins. Save the best score.');
+  await openBriefFold(page);
   await page.locator('#brief-app-name').fill('Fox Trail');
-  await page.locator('#brief-description').fill('Move forward to collect four coins. Save the best score. Run it in the universal player.');
-  await page.getByRole('button', { name: /^TS API/ }).click();
-  await click('Generate');
-  await click('Approve and build');
+  await page.getByRole('button', { name: /^In a database/ }).click();
+  await page.getByRole('radiogroup', { name: 'API written in', exact: true }).getByRole('radio', { name: 'TypeScript', exact: true }).check({ force: true });
+  await click('Build it');
   await expect(page.locator('.st-run').last()).toHaveAttribute('data-state', 'finished', { timeout: 60000 });
   expect(results.join('\n')).toContain('initialMovementXZ');
-  const play = page.getByRole('link', { name: 'Play in universal player' });
+  const play = page.getByRole('link', { name: 'Play in Runtime' });
   await expect(play).toBeInViewport({ ratio: 1 });
   expect(results.join('\n')).toMatch(/Before: .*0 \/ 4.*\nAfter: .*4 \/ 4/);
   await click('Open Game Studio');

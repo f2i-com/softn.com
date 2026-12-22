@@ -1,15 +1,21 @@
 import { readFile } from 'node:fs/promises';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
-import { BUILDER_EXPORT_DIALOG } from '../helpers/editors';
+import { openSmallAppInAgent } from '../helpers/agentStart';
+import { BUILDER_OPEN, builderDownload } from '../helpers/editors';
 import { test } from '../helpers/offlineSite';
 import { clickIn, keepShadowRoots, openBundle, textIn } from '../helpers/container';
 import { cachedWasm, liteEngine } from '../helpers/engines';
+import { savedApp } from '../helpers/library';
+
+/** Choose from "+ Add", at the head of Agent's Files panel. */
+async function addToProject(page: Page, item: string) {
+  await page.getByRole('button', { name: 'Add to the project', exact: true }).click();
+  await page.getByRole('menuitem', { name: item, exact: true }).click();
+}
 
 async function exportFiles(page: Page, info: TestInfo, editor: 'Agent' | 'Builder') {
-  if (editor === 'Builder') await page.getByRole('button', { name: 'Export', exact: true }).click();
-  const button = editor === 'Agent' ? page.getByRole('button', { name: 'Export bundle', exact: true })
-    : page.getByRole('dialog', { name: BUILDER_EXPORT_DIALOG }).getByRole('button', { name: 'Export .softn', exact: true });
+  const button = editor === 'Agent' ? page.getByRole('button', { name: 'Download .softn', exact: true }) : await builderDownload(page);
   const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
   const path = info.outputPath(editor + '.softn');
   await download.saveAs(path);
@@ -22,24 +28,26 @@ for (const theme of ['dark', 'light'] as const) {
     await page.setViewportSize(theme === 'light' ? { width: 390, height: 580 } : { width: 1280, height: 720 });
     await page.addInitScript((choice) => localStorage.setItem('softn.site.theme', choice), theme);
     await page.goto('/studio/');
-    await page.getByRole('button', { name: 'Create Vanilla JS starter' }).click();
+    await openSmallAppInAgent(page, 'Vanilla JS');
     const files = page.getByRole('button', { name: 'Files', exact: true });
     await files.waitFor();
-    const open = page.getByRole('button', { name: 'Database', exact: true });
+    const open = page.getByRole('button', { name: 'Add to the project', exact: true });
     if (!await open.isVisible()) await files.click();
-    await open.click();
-    const dialog = page.getByRole('dialog', { name: 'Design a database' });
-    const create = dialog.getByRole('button', { name: 'Create collection' });
+    await addToProject(page, 'Table');
+    const dialog = page.getByRole('dialog', { name: 'Add a table' });
+    const create = dialog.getByRole('button', { name: 'Add list' });
     await expect(dialog).toHaveCSS('background-color', /^rgb\(/);
     await expect(create).toHaveCSS('color', /^rgb\(/);
-    await expect(dialog.getByLabel('Collection name')).toBeFocused();
+    await expect(dialog.getByLabel('List name')).toBeFocused();
+    // The first one is filled in, to be changed.
+    await expect(dialog.getByLabel('Field 3 name')).toHaveValue('done');
     const add = dialog.getByRole('button', { name: 'Add field' });
-    for (let i = 2; i <= 9; i++) {
+    for (let i = 4; i <= 9; i++) {
       await add.click();
       await expect(dialog.getByLabel(`Field ${i} name`, { exact: true })).toBeFocused();
     }
     await expect(create).toBeInViewport({ ratio: 1 });
-    await expect(dialog.getByRole('heading', { name: 'Design a database' })).toBeInViewport({ ratio: 1 });
+    await expect(dialog.getByRole('heading', { name: 'Add a table' })).toBeInViewport({ ratio: 1 });
     await dialog.getByRole('button', { name: 'Remove field 9' }).click();
     await expect(dialog.getByLabel('Field 8 name')).toBeFocused();
     await page.keyboard.press('Escape');
@@ -49,20 +57,20 @@ for (const theme of ['dark', 'light'] as const) {
 
 test('design local and shared data in Agent, then edit the same private API in Builder', async ({ page }, info) => {
   await page.goto('/studio/');
-  await page.getByRole('button', { name: 'Create Vanilla JS starter', exact: true }).click();
+  await openSmallAppInAgent(page, 'Vanilla JS');
   const filesPanel = page.getByRole('button', { name: 'Files', exact: true });
   if (await filesPanel.getAttribute('aria-pressed') !== 'true') await filesPanel.click();
   for (const target of ['local', 'formlogic'] as const) {
-    await page.getByRole('button', { name: 'Database', exact: true }).click();
-    const designer = page.getByRole('dialog', { name: 'Design a database' });
-    await designer.getByLabel('Storage').selectOption(target);
-    await designer.getByLabel(target === 'local' ? 'Collection name' : 'Table name').fill('notes');
+    await addToProject(page, 'Table');
+    const designer = page.getByRole('dialog', { name: 'Add a table' });
+    await designer.getByLabel('Keep it').selectOption(target);
+    await designer.getByLabel(target === 'local' ? 'List name' : 'Table name').fill('notes');
     await designer.getByLabel('Field 1 name').fill('title');
-    await designer.getByLabel('Required').check();
-    await designer.getByRole('button', { name: target === 'local' ? 'Create collection' : 'Create table' }).click();
+    await designer.getByLabel('Field 1 required').check();
+    await designer.getByRole('button', { name: target === 'local' ? 'Add list' : 'Add table' }).click();
     await expect(designer).toHaveCount(0);
   }
-  await page.getByRole('button', { name: 'Backend', exact: true }).click();
+  await addToProject(page, 'FormLogic tables and API');
   let api = page.getByRole('dialog', { name: 'FormLogic backend' });
   await api.getByRole('button', { name: 'Add route' }).click();
   await api.getByLabel('Path', { exact: true }).fill('/api/notes');
@@ -82,9 +90,10 @@ test('design local and shared data in Agent, then edit the same private API in B
 
   await page.goto('/builder/');
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await page.getByRole('button', { name: BUILDER_OPEN }).click();
   await (await chooser).setFiles(studio.path);
-  await page.getByRole('button', { name: 'FormLogic backend', exact: true }).click();
+  await page.getByRole('button', { name: 'Add to the project', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'FormLogic tables and API', exact: true }).click();
   api = page.getByRole('dialog', { name: 'FormLogic backend' });
   const imported = api.getByRole('textbox', { name: /handler source/i });
   await expect(imported).toHaveValue(handler);
@@ -97,12 +106,36 @@ test('design local and shared data in Agent, then edit the same private API in B
   expect(builder.read('xdb/notes.xdb')).toBe(studio.read('xdb/notes.xdb'));
 });
 
-for (const [framework, app] of [['Vanilla JS', 'Trail log'], ['React', 'Practice set'], ['Vue', 'Reading log']]) {
+test('an app with no data is given a list and a database from the Data tab, in the words Builder uses', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto('/studio/');
+  await openSmallAppInAgent(page, 'Vanilla JS');
+  await page.getByRole('button', { name: 'Data', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'This app keeps no data yet' })).toBeVisible();
+  await page.getByRole('button', { name: 'Add a list', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Add a list' }).getByLabel('List name')).toHaveValue('tasks');
+  await page.keyboard.press('Enter');
+  const kinds = page.getByRole('group', { name: 'Kind of data' });
+  await expect(kinds.getByRole('button')).toHaveText(['Lists (1)', 'Database']);
+  await kinds.getByRole('button', { name: 'Database' }).click();
+  await page.getByRole('button', { name: 'Add a database', exact: true }).click();
+  await expect(page.getByLabel('New table name')).toHaveValue('tasks', { timeout: 60_000 });
+  await expect(page.getByLabel('New table name')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('tab', { name: 'Browse' })).toHaveAttribute('aria-selected', 'true');
+  await expect(kinds.getByRole('button')).toHaveText(['Lists (1)', 'Database (1)']);
+
+  await page.goto('/builder/?open=%2Fexamples%2FFieldnotes.softn');
+  await page.getByRole('button', { name: 'Data', exact: true }).click();
+  await expect(kinds.getByRole('button')).toHaveText(['Lists (1)', 'Database']);
+});
+
+for (const [framework, app] of [['Vanilla JS', 'Trail log'], ['React', 'Practice set'], ['Vue', 'Reading log']] as const) {
   test(`${framework} reads and updates its local database in a reopened offline Runtime`, async ({ browser, page, offlineSite }, info) => {
     test.setTimeout(120_000);
     await page.goto(offlineSite.origin + '/studio/');
-    await page.getByRole('button', { name: `Create ${framework} starter`, exact: true }).click();
-    await page.getByRole('button', { name: 'Edit app.js', exact: true }).click();
+    await openSmallAppInAgent(page, framework);
+    await page.getByRole('button', { name: 'Code', exact: true }).click();
     const script = page.getByRole('textbox', { name: 'Edit app.js', exact: true });
     const original = await script.inputValue();
     // Keep each starter's own layout and framework rendering. Store its counter as one XDB row.
@@ -115,7 +148,7 @@ function saveCounter(value) {
   else db.create('stats', { id: 'counter', value });
 }
 ${client}`);
-    await page.getByRole('button', { name: 'Save & preview', exact: true }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
     const owner = await exportFiles(page, info, 'Agent');
     const recipient = await browser.newContext({ baseURL: offlineSite.origin });
     try {
@@ -124,21 +157,22 @@ ${client}`);
       await openBundle(runtime, app + '.softn', await readFile(owner.path));
       const value = () => textIn(runtime, '#value');
       const home = runtime.locator('.softn-frame-home').first();
-      const card = runtime.getByRole('button', { name: 'Open ' + app, exact: true });
+      const card = savedApp(runtime, app);
       await expect.poll(value, { timeout: 60_000 }).toBe('0');
       await clickIn(runtime, '#increment');
       await expect.poll(value).toBe('1');
       await home.click();
-      await expect(card).toHaveAccessibleDescription(/Lite JavaScript.*Offline ready/i, { timeout: 60_000 });
+      await expect(card.offline).toHaveAttribute('data-state', 'ready', { timeout: 60_000 });
+      await expect(card.offline).toHaveAttribute('title', /Saved with it: .*Lite JavaScript/);
       offlineSite.disconnect();
       await runtime.reload();
-      await card.click();
+      await card.open.click();
       await expect.poll(value).toBe('1');
       await clickIn(runtime, '#increment');
       await expect.poll(value).toBe('2');
       await home.click();
       await runtime.reload();
-      await card.click();
+      await card.open.click();
       await expect.poll(value).toBe('2');
       expect((await cachedWasm(runtime)).filter(path => /\/zipp[-_]/.test(path))).toEqual([expect.stringMatching(liteEngine)]);
     } finally { await recipient.close(); }

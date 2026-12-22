@@ -17,11 +17,12 @@ test('cross-page section links reach the section and source stays readable on a 
   await page.locator('footer a[href="/#how"]').click();
   const how = page.locator('#how');
   await expect(how).toBeFocused();
-  // Below the bar and the front page's own row of places, which stick (scroll-padding-top: 7rem).
+  // Below the bar, which sticks.
   await expect.poll(() => how.evaluate((element) => Math.round(element.getBoundingClientRect().top))).toBeLessThan(140);
 
   await page.goto(`/apps?q=${SEARCH_DEMO.query}`);
   await page.locator('a.app-card-name', { hasText: SEARCH_DEMO.cardName }).first().click();
+  await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('button', { name: 'View source', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Wrap lines', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.source-current strong')).not.toBeEmpty();
@@ -39,7 +40,7 @@ test('cross-page section links reach the section and source stays readable on a 
 test('search filters survive back and forward', async ({ page }, testInfo) => {
   const log = watchConsole(page, testInfo);
   await page.goto('/apps');
-  await expect(page.getByRole('heading', { name: 'Apps', exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Apps', exact: true, level: 1 })).toBeVisible({ timeout: 30_000 });
 
   const search = page.getByRole('searchbox', { name: 'Search apps' });
   await search.fill(SEARCH_DEMO.query);
@@ -76,33 +77,42 @@ test('search filters survive back and forward', async ({ page }, testInfo) => {
 
 test('search sort and removable filters survive reloads at phone width', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
+  const games = page.getByRole('navigation', { name: 'Categories' }).getByRole('link', { name: /Games/ }).first();
   await page.goto(`/apps?q=${SEARCH_DEMO.query}`);
   const sort = page.getByRole('combobox', { name: 'Sort apps' });
   await sort.selectOption('trending');
   await expect(page).toHaveURL(new RegExp(`q=${SEARCH_DEMO.query}&sort=trending$`));
   await expect(sort).toHaveValue('trending');
-  await page.getByRole('combobox', { name: 'Filter apps by category' }).selectOption('games');
+  await games.click();
+  await expect(games).toHaveAttribute('aria-current', 'page');
+  const filtersButton = page.getByRole('button', { name: /^Filters/ });
+  await filtersButton.click();
+  await page.getByRole('group', { name: 'Where it runs' }).getByRole('button', { name: 'Runs on your device' }).click();
+  await expect(page).toHaveURL(/hosting=browser/);
+  await filtersButton.click();
   const active = page.getByRole('group', { name: 'Active filters' });
-  await expect(active.getByRole('link', { name: 'Remove Category: Games', exact: true })).toBeVisible();
+  const onDevice = active.getByRole('link', { name: 'Remove Runs on your device', exact: true });
+  await expect(onDevice).toBeVisible();
   await page.reload();
   await expect(sort).toHaveValue('trending');
   await expect(page.locator('a.app-card-name', { hasText: SEARCH_DEMO.cardName })).toBeVisible();
-  await active.getByRole('link', { name: `Remove Search: ${SEARCH_DEMO.query}`, exact: true }).click();
-  await expect(page).toHaveURL(/\/apps\?category=games$/);
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await expect(page).not.toHaveURL(/q=/);
   await expect(sort).toHaveValue('trending');
   await expect(page.getByRole('searchbox', { name: 'Search apps' })).toHaveValue('');
-  await active.getByRole('link', { name: 'Clear all', exact: true }).click();
-  await expect(page).toHaveURL(/\/apps$/);
+  await onDevice.click();
+  await expect(page).toHaveURL(/\/apps\?category=games$/);
   await expect(active).toHaveCount(0);
+  await expect(games).toHaveAttribute('aria-current', 'page');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.setViewportSize({ width: 320, height: 740 });
   const search = page.getByRole('searchbox', { name: 'Search apps' });
-  await search.fill('a-long-search-term-that-must-not-push-the-search-button-off-the-screen');
+  await search.fill('a-long-search-term-that-must-not-push-the-clear-button-off-the-screen');
   await search.press('Enter');
   await expect(page.getByText('No app matches that yet.', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  const searchButton = await page.getByRole('button', { name: 'Search', exact: true }).boundingBox();
-  expect(searchButton!.x + searchButton!.width).toBeLessThanOrEqual(320);
+  const clearButton = await page.getByRole('button', { name: 'Clear search' }).boundingBox();
+  expect(clearButton!.x + clearButton!.width).toBeLessThanOrEqual(320);
 });
 
 test('clearing a directory search retains the category and returns focus to the search box', async ({ page }) => {
@@ -117,5 +127,5 @@ test('clearing a directory search retains the category and returns focus to the 
   await expect(page).toHaveURL(/\/apps\?category=games$/);
   await expect(search).toHaveValue('');
   await expect(search).toBeFocused();
-  await expect(page.getByRole('combobox', { name: 'Filter apps by category' })).toHaveValue('games');
+  await expect(page.getByRole('navigation', { name: 'Categories' }).getByRole('link', { name: /Games/ }).first()).toHaveAttribute('aria-current', 'page');
 });
