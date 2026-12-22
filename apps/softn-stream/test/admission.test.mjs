@@ -6,7 +6,7 @@ import { clientAddress, createAdmission, publicSettings } from '../admission.mjs
 const alice = '192.0.2.1';
 const bob = '192.0.2.2';
 
-function issue(gate, client, expected = 204) {
+function issue(gate, client, expected = 204, retry = '15') {
   const headers = new Map();
   let status, ended = false;
   gate.issue(client, {
@@ -17,7 +17,7 @@ function issue(gate, client, expected = 204) {
   assert.equal(status, expected);
   assert.ok(ended);
   if (expected === 429) {
-    assert.equal(headers.get('retry-after'), '15');
+    assert.equal(headers.get('retry-after'), retry);
     assert.ok(!headers.has('set-cookie'));
   }
   return headers.get('set-cookie');
@@ -65,7 +65,7 @@ test('temporary IPv6 addresses in the same /64 share one admission limit', () =>
   assert.notEqual(other, first);
   const gate = createAdmission(2, 1);
   const release = gate.begin(first);
-  issue(gate, address('2001:db8::abcd'), 429);
+  issue(gate, address('2001:db8::abcd'), 429, '1');
   issue(gate, other);
   release();
 });
@@ -106,6 +106,9 @@ test('the rolling minute limit allows six grants per visitor and sixty overall',
   issue(gate, bob, 429);
   time++;
   for (let i = 0; i < 6; i++) issue(gate, alice);
+  const release = gate.begin(alice);
+  issue(gate, alice, 429, '15');
+  release();
   issue(gate, bob, 429);
   time = 61_000;
   issue(gate, bob);
@@ -114,11 +117,12 @@ test('the rolling minute limit allows six grants per visitor and sixty overall',
 test('both issue and begin enforce capacity, and each session releases exactly once', () => {
   const gate = createAdmission(2, 1);
   const endAlice = gate.begin(alice);
-  issue(gate, alice, 429);
+  // Full, and not refused for asking too often: come back as soon as a session has closed.
+  issue(gate, alice, 429, '1');
   assert.equal(gate.begin(alice), null);
   const endBob = gate.begin(bob);
   const third = '192.0.2.3';
-  issue(gate, third, 429);
+  issue(gate, third, 429, '1');
   assert.equal(gate.begin(third), null);
   endAlice();
   issue(gate, alice);

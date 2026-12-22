@@ -89,6 +89,10 @@ node apps/softn-stream/server.mjs --app /opt/private/app.softn \
   A same-origin POST grants one 20-second HttpOnly Secure cookie. Each grant
   can start one session from the same client address. Apply upstream traffic
   limits as well. This is an anonymous demo, not an authentication service.
+- A host that is only full answers `Retry-After: 1`. The player asks again for up
+  to eight seconds, so a reload gets its place back once the last session has
+  closed. Past the start limits the answer is `Retry-After: 15`, and the player
+  says at once that the host is busy.
 - The default public transport sends JPEG over WSS and requires WebSocket
   upgrades on `/demo/stream`. For gateways that remove upgrades, use
   `--transport https`. The player then makes one outstanding HTTPS frame
@@ -142,6 +146,10 @@ The admission counters are per worker and reset when it restarts.
   bounded pointer, scrolling and text input, and JPEG frames until WebRTC plays.
   There is no arbitrary file, URL, browser command or console interface.
   Simultaneous sessions, starts per minute, input rate and frame size are limited.
+- Input that waits for the guest is joined: pointer moves to the latest one, and
+  scrolling to one step of the same length. A viewer sends at most about 80 moves
+  and scrolls a second on any screen. One that sends more than 140 messages a
+  second for longer than a moment, or 40 that cannot be joined, is disconnected.
 - The host denies external guest requests, file selection, downloads, popups,
   nested apps and clipboard forwarding. Use self-contained apps supported by
   the installed browser runtime. Native integrations, extension runtimes and

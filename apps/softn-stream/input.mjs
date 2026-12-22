@@ -18,8 +18,40 @@ function pixel(value, size) {
   return Math.min(size - 1, Math.floor(value * size));
 }
 
-function wheelDelta(value) {
-  return Math.max(-MAX_WHEEL_PX, Math.min(value, MAX_WHEEL_PX));
+/** A scroll distance within what this many wheel messages may come to. */
+function wheelDelta(value, messages = 1) {
+  const limit = MAX_WHEEL_PX * messages;
+  return Math.max(-limit, Math.min(value, limit));
+}
+
+function isWheel(message) {
+  return message?.type === 'wheel' && Object.keys(message).length === 5 &&
+    coordinate(message.x) && coordinate(message.y) &&
+    Number.isFinite(message.dx) && Number.isFinite(message.dy);
+}
+
+/**
+ * Add a message to those waiting. Every action on the page takes it a frame, so a visitor who
+ * scrolls would fill the queue: a wheel message that finds another waiting joins it, as far as both
+ * scroll and at the later one's place. It moves the pointer there too, so a hover before it goes.
+ * Only valid messages are joined, for a malformed one has to be seen and end the session.
+ */
+export function enqueue(queue, message) {
+  let last = queue.at(-1);
+  const drop = () => { queue.pop(); last = queue.at(-1); };
+  if (isWheel(message)) {
+    if (last?.message.type === 'pointer' && last.message.action === 'move') drop();
+    if (isWheel(last?.message)) {
+      const { message: { dx, dy }, count } = last;
+      drop();
+      queue.push({ count: count + 1, message: { ...message,
+        dx: wheelDelta(dx, count) + wheelDelta(message.dx),
+        dy: wheelDelta(dy, count) + wheelDelta(message.dy) } });
+      return;
+    }
+  } else if ((message.type === 'pointer' || message.type === 'touch') && message.action === 'move' &&
+      last?.message.type === message.type && last.message.action === 'move') drop();
+  queue.push({ message, count: 1 });
 }
 
 /** Translate a decoded JSON input message into a fixed set of guest-page actions. */
@@ -31,7 +63,8 @@ export function createInput(page, viewport) {
   let touchSession;
   let touching = false;
 
-  return async function apply(message) {
+  // `count` is how many wheel messages this one was made of, by the host itself (`enqueue`).
+  return async function apply(message, count = 1) {
     // Preserve the current touch contact and its CDP session across resizes.
     const { width, height } = viewport;
     if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
@@ -64,11 +97,10 @@ export function createInput(page, viewport) {
         return true;
       }
       case 'wheel': {
+        if (!isWheel(message)) return false;
         const { x, y, dx, dy } = message;
-        if (fields.length !== 5 || !coordinate(x) || !coordinate(y)) return false;
-        if (!Number.isFinite(dx) || !Number.isFinite(dy)) return false;
         await page.mouse.move(pixel(x, width), pixel(y, height));
-        await page.mouse.wheel(wheelDelta(dx), wheelDelta(dy));
+        await page.mouse.wheel(wheelDelta(dx, count), wheelDelta(dy, count));
         return true;
       }
       case 'key':

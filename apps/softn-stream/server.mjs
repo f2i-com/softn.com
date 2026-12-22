@@ -128,8 +128,9 @@ export async function startHost(config, serve = runSession) {
         }
         if (!session) return polling.handle(request, response, client, new URL(request.url, origin));
         if (polling) response.setHeader('X-SoftN-Transport', 'https');
-        if (active.size >= config.sessions || starts.filter(t => t > Date.now() - 60000).length >= 12) {
-          return response.writeHead(503, { 'Retry-After': '15' }).end();
+        const limited = starts.filter(t => t > Date.now() - 60000).length >= 12;
+        if (limited || active.size >= config.sessions) {
+          return response.writeHead(503, { 'Retry-After': limited ? '15' : '1' }).end();
         }
         return admission.issue(client, response);
       }

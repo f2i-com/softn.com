@@ -22,13 +22,17 @@ test('startup and resizing preserve aspect, even sizes and the public pixel budg
   assert.deepEqual(viewportSize(1, Number.MAX_VALUE), { width: 320, height: 1080 });
 });
 
-function controls(t, settings = config, wait) {
+function controls(t, settings = config, wait, action) {
   const log = [];
   const controller = new AbortController();
   t.after(() => controller.abort());
   const page = {
     setViewportSize: async size => log.push(['viewport', size.width, size.height]),
-    mouse: { move: async (x, y) => log.push(['move', x, y]) },
+    mouse: {
+      move: async (x, y) => { log.push(['move', x, y]); await action?.(); },
+      down: async () => { log.push(['down']); },
+      wheel: async (dx, dy) => { log.push(['wheel', dx, dy]); await action?.(); },
+    },
     context: () => ({
       async newCDPSession() {
         log.push('touch session');
@@ -102,4 +106,61 @@ test('reject malformed resize requests and ignore resize for local transport', t
   const local = controls(t, { ...config, publicOrigin: undefined });
   local.input({ type: 'resize', w: 1280, h: 720 });
   assert.deepEqual(local.log, []);
+});
+
+// An action on the page takes about a frame, and a scroll sends a message for every one of them.
+const frame = () => new Promise(resolve => setTimeout(resolve, 5));
+const sum = (log, axis) => log.filter(([type]) => type === 'wheel').reduce((total, entry) => total + entry[axis], 0);
+
+test('a long scroll keeps its distance and its session, however far the page falls behind', async t => {
+  const { input, log } = controls(t, config, undefined, frame);
+  // What the viewer sent for each frame of three seconds: a hover, and the scroll.
+  for (let i = 0; i < 180; i++) {
+    input({ type: 'pointer', action: 'move', x: 0.5, y: 0.5 });
+    input({ type: 'wheel', x: 0.5, y: 0.5, dx: -1, dy: 30.5 });
+    if (i % 10 === 9) await frame();
+  }
+  while (log.at(-1)?.[0] !== 'wheel' || sum(log, 2) < 180 * 30.5) {
+    assert.ok(!log.includes(4002), 'closed as flooding');
+    await frame();
+  }
+  assert.deepEqual([sum(log, 1), sum(log, 2)], [-180, 180 * 30.5]);
+});
+
+test('a scroll joins the one that waits, bounded message by message and at the later place', async t => {
+  const { input, log } = controls(t);
+  const wheel = (x, dx, dy) => input({ type: 'wheel', x, y: 0.5, dx, dy });
+  input({ type: 'resize', w: 1000, h: 600 }); // Everything after it waits.
+  wheel(0.1, 1e30, 700);
+  wheel(0.2, 5, 700);
+  input({ type: 'pointer', action: 'move', x: 0.9, y: 0.9 });
+  wheel(0.3, -1e30, 700);
+  input({ type: 'pointer', action: 'down', x: 0.5, y: 0.5 });
+  wheel(0.4, 0, 1);
+  input({ type: 'pointer', action: 'move', x: 0.6, y: 0.5 });
+  await settle();
+  assert.deepEqual(log.slice(3), [
+    ['move', 300, 300], ['wheel', 5, 2100],
+    ['move', 500, 300], ['down'], ['move', 400, 300], ['wheel', 0, 1], ['move', 600, 300],
+  ]);
+});
+
+test('messages that cannot be joined still end a session that floods or sends nonsense', async t => {
+  const capture = Promise.withResolvers();
+  const flood = controls(t, config, capture.promise);
+  flood.input({ type: 'resize', w: 1000, h: 600 });
+  for (let i = 0; i < 41; i++) flood.input({ type: 'key', key: 'Enter' });
+  assert.ok(!flood.log.includes(4002));
+  flood.input({ type: 'wheel', x: 0.5, y: 0.5, dx: 0, dy: 1 });
+  assert.ok(flood.log.includes(4002));
+  capture.resolve();
+  for (const wrong of [{ dy: 'far' }, { x: 2 }, { count: 9 }, { dx: null }]) {
+    const { input, log } = controls(t);
+    input({ type: 'resize', w: 1000, h: 600 });
+    input({ type: 'wheel', x: 0.5, y: 0.5, dx: 0, dy: 1 });
+    input({ type: 'wheel', x: 0.5, y: 0.5, dx: 0, dy: 1, ...wrong });
+    input({ type: 'wheel', x: 0.5, y: 0.5, dx: 0, dy: 1 });
+    await settle();
+    assert.deepEqual(log.slice(3), [['move', 500, 300], ['wheel', 0, 1], 4002]);
+  }
 });

@@ -4,6 +4,9 @@ const keys = new Set([
 ]);
 const invalidText = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+// The host streams 30 frames a second at most and takes 140 messages a second. A 144 or 240 Hz
+// screen would send it one or two for each of its own frames, and be cut off for flooding.
+const sendInterval = 12;
 
 // The surface bounds are the picture bounds, including in fullscreen mode.
 export function bindInput(surface, send, signal, keyboardButton) {
@@ -15,8 +18,11 @@ export function bindInput(surface, send, signal, keyboardButton) {
   const prevent = event => event.preventDefault();
   let pointer = null;
   let lastPoint;
-  let move, wheel, frame;
+  let move, wheel, frame, sent = -Infinity;
   let input;
+  // Option is a character key on Apple's keyboards: `@` on a German one, `[` on a French one.
+  // Elsewhere Alt with a letter is a command of the browser or the system.
+  const optionTypes = /^(?:mac|ip)/i.test(win.navigator?.userAgentData?.platform || win.navigator?.platform);
 
   function position(event) {
     const { left, top, width, height } = surface.getBoundingClientRect();
@@ -32,12 +38,21 @@ export function bindInput(surface, send, signal, keyboardButton) {
   function flush() {
     if (frame != null) win.cancelAnimationFrame(frame);
     frame = null;
-    if (move) send(move);
-    if (wheel && (wheel.dx || wheel.dy)) send(wheel);
+    sent = performance.now();
+    const scroll = wheel && (wheel.dx || wheel.dy) ? wheel : null;
+    // A wheel message moves the guest's pointer to its place as well, so one says both.
+    if (scroll && move?.type === 'pointer') Object.assign(scroll, { x: move.x, y: move.y });
+    else if (move) send(move);
+    if (scroll) send(scroll);
     move = wheel = null;
   }
+  function tick() {
+    frame = null;
+    if (performance.now() - sent < sendInterval) schedule();
+    else flush();
+  }
   function schedule() {
-    frame ??= win.requestAnimationFrame(flush);
+    frame ??= win.requestAnimationFrame(tick);
   }
 
   on(surface, 'contextmenu', prevent);
@@ -84,6 +99,7 @@ export function bindInput(surface, send, signal, keyboardButton) {
     const point = position(event);
     if (!point) return;
     event.preventDefault();
+    if (move?.type === 'pointer') Object.assign(move, point);
     const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? surface.clientHeight : 1;
     wheel = {
       type: 'wheel', ...point,
@@ -98,7 +114,8 @@ export function bindInput(surface, send, signal, keyboardButton) {
   }
   function keydown(event) {
     const { key } = event;
-    if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.isComposing || event.ctrlKey || event.metaKey) return;
+    if (event.altKey && (!optionTypes || keys.has(key))) return;
     if (keys.has(key)) {
       // Tab also follows the local focus order. Shift+Tab stays local.
       if (key === 'Tab' && event.shiftKey) return;

@@ -3,6 +3,43 @@ import test from 'node:test';
 import { createInput } from '../input.mjs';
 import { bindInput } from '../public/input.js';
 
+/** A viewer's surface of 400×300, on a screen of `hz`, with what it sends. */
+function viewer(t, { platform, hz = 60 } = {}) {
+  let now = 1000, frames = [];
+  t.mock.method(performance, 'now', () => now);
+  const view = Object.assign(new EventTarget(), {
+    navigator: { platform },
+    requestAnimationFrame: callback => frames.push(callback),
+    cancelAnimationFrame: id => { frames[id - 1] = null; },
+  });
+  const surface = Object.assign(new EventTarget(), {
+    ownerDocument: { defaultView: view }, clientHeight: 300, focus() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }),
+    setPointerCapture() {}, hasPointerCapture: () => false,
+  });
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const sent = [];
+  bindInput(surface, message => { sent.push(message); return true; }, controller.signal);
+  return {
+    sent,
+    fire: (type, values) => {
+      const event = Object.assign(new Event(type, { cancelable: true }), {
+        isPrimary: true, pointerId: 1, pointerType: 'mouse', button: 0, buttons: 0, deltaMode: 0, deltaX: 0, deltaY: 0, ...values,
+      });
+      surface.dispatchEvent(event);
+      return event;
+    },
+    /** The screen draws. */
+    draw: () => {
+      now += 1000 / hz;
+      const due = frames;
+      frames = [];
+      for (const callback of due) callback?.(now);
+    },
+  };
+}
+
 function guest() {
   const calls = [];
   const record = name => async (...args) => { calls.push([name, ...args]); };
@@ -178,5 +215,66 @@ test('nonmessages and unrelated APIs cannot invoke the page', async () => {
 test('invalid viewport sizes fail before the page accepts input', () => {
   for (const width of [0, -1, 1.5, '800', NaN, Infinity]) {
     assert.throws(() => createInput({}, { width, height: 600 }), RangeError);
+  }
+});
+
+test('a scroll that moves the pointer is one message for each frame, at the latest place', t => {
+  const { sent, fire, draw } = viewer(t);
+  fire('pointermove', { clientX: 40, clientY: 30 });
+  fire('wheel', { clientX: 80, clientY: 30, deltaY: 50 });
+  draw();
+  fire('wheel', { clientX: 80, clientY: 30, deltaY: 50 });
+  fire('wheel', { clientX: 80, clientY: 30, deltaY: 60, deltaX: -5 });
+  fire('pointermove', { clientX: 120, clientY: 30 });
+  draw();
+  // A scroll back to where it was is none, and the pointer has still moved.
+  fire('pointermove', { clientX: 160, clientY: 30 });
+  fire('wheel', { clientX: 200, clientY: 30, deltaY: 50 });
+  fire('wheel', { clientX: 200, clientY: 30, deltaY: -50 });
+  draw();
+  assert.deepEqual(sent, [
+    { type: 'wheel', x: 0.2, y: 0.1, dx: 0, dy: 50 },
+    { type: 'wheel', x: 0.3, y: 0.1, dx: -5, dy: 110 },
+    { type: 'pointer', action: 'move', x: 0.5, y: 0.1 },
+  ]);
+});
+
+test('a fast screen sends no more than the host takes, all of the scroll, and a button at once', t => {
+  for (const hz of [60, 75, 120, 144, 165, 240, 360]) {
+    const { sent, fire, draw } = viewer(t, { hz });
+    for (let i = 0; i < hz * 5; i++) {
+      fire('pointermove', { clientX: i % 400, clientY: 30 });
+      fire('wheel', { clientX: i % 400, clientY: 30, deltaY: 2 });
+      draw();
+    }
+    draw(); draw(); draw(); draw(); draw();
+    // 140 a second are allowed, for everything a visitor does.
+    assert.ok(sent.length <= 5 * 90, hz + ' Hz sent ' + sent.length / 5 + ' messages a second');
+    assert.ok(sent.length >= 5 * 40, hz + ' Hz sent ' + sent.length / 5 + ' messages a second');
+    assert.equal(sent.reduce((total, message) => total + message.dy, 0), hz * 5 * 2);
+    fire('pointermove', { clientX: 0, clientY: 0 });
+    fire('pointerdown', { clientX: 400, clientY: 300 });
+    assert.deepEqual(sent.slice(-2), [
+      { type: 'pointer', action: 'move', x: 0, y: 0 }, { type: 'pointer', action: 'down', x: 1, y: 1 },
+    ]);
+  }
+});
+
+test('Option types a character on an Apple keyboard, and Alt stays the browser\'s elsewhere', t => {
+  const press = (screen, key, values) => screen.fire('keydown', { key, altKey: true, ...values }).defaultPrevented;
+  for (const platform of ['MacIntel', 'iPad']) {
+    const mac = viewer(t, { platform });
+    assert.equal(press(mac, '@'), true);
+    assert.equal(press(mac, 'å', { shiftKey: true }), true);
+    for (const [key, values] of [['ArrowLeft'], ['Backspace'], ['Dead'], ['v', { metaKey: true }], ['v', { ctrlKey: true }]]) {
+      assert.equal(press(mac, key, values), false);
+    }
+    assert.deepEqual(mac.sent, [{ type: 'text', text: '@' }, { type: 'text', text: 'å' }]);
+  }
+  for (const platform of ['Win32', 'Linux x86_64', undefined]) {
+    const other = viewer(t, { platform });
+    assert.equal(press(other, 'f'), false);
+    assert.equal(press(other, 'ArrowLeft'), false);
+    assert.deepEqual(other.sent, []);
   }
 });

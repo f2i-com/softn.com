@@ -13,7 +13,7 @@ const origin = 'https://pit.example';
 const alice = '192.0.2.1', bob = '192.0.2.2';
 
 // Exercise the real HTTP and admission handlers. Only the guest process is a stub.
-async function fixture(t) {
+async function fixture(t, closing) {
   const dir = await mkdtempDisposable(join(tmpdir(), 'softn-poll-'));
   t.after(() => dir.remove());
   const socketPath = process.platform === 'win32' ? '\\\\.\\pipe\\softn-' + randomUUID() : join(dir.path, 'host.sock');
@@ -29,6 +29,7 @@ async function fixture(t) {
     const closed = once(ws, 'close');
     sessions.push({ ws, settings, input, closed });
     await closed;
+    await closing;
   });
   t.after(() => host.close());
 
@@ -139,4 +140,39 @@ test('an idle frame request times out without ending the channel', { timeout: 12
   assert.equal(idle.body.length, 0);
   assert.ok(performance.now() - started >= 4500);
   assert.equal((await post('end', { channel })).status, 204);
+});
+
+test('a viewer that was not waiting when its session ended is told why', async t => {
+  const { post, connect, sessions } = await fixture(t);
+  const channel = await connect();
+  sessions[0].ws.close(4010);
+  for (const route of ['frame', 'input', 'frame']) {
+    const { status, headers } = await post(route, { channel, body: route === 'input' ? '[{"type":"key","key":"Enter"}]' : '' });
+    assert.deepEqual([status, headers['x-softn-close']], [410, '4010']);
+  }
+  const other = await post('frame', { channel, ip: bob });
+  assert.deepEqual([other.status, other.headers['x-softn-close']], [410, undefined]);
+  assert.equal((await post('frame', { channel: 'invalid' })).headers['x-softn-close'], undefined);
+
+  // The session ends over the first message of a batch: the rest of it is refused with the reason.
+  const second = await connect();
+  sessions[1].ws.on('message', () => sessions[1].ws.close(4002));
+  const batch = await post('input', { channel: second, body: JSON.stringify(Array(3).fill({ type: 'key', key: 'F5' })) });
+  assert.deepEqual([batch.status, batch.headers['x-softn-close']], [410, '4002']);
+});
+
+test('a reloaded page is told to come back in a second while its last session closes', async t => {
+  const closing = Promise.withResolvers();
+  t.after(() => closing.resolve());
+  const { post, connect } = await fixture(t, closing.promise);
+  const channel = await connect();
+  await post('end', { channel });
+  const again = await post('session');
+  assert.deepEqual([again.status, again.headers['retry-after']], [429, '1']);
+  await connect(bob);
+  const full = await post('session', { ip: '192.0.2.3' });
+  assert.deepEqual([full.status, full.headers['retry-after']], [503, '1']);
+  closing.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  await connect();
 });

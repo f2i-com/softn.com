@@ -19,12 +19,28 @@ function closeCode(response) {
   return 'unavailable';
 }
 
+function pause(ms, signal) {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+}
+
 export async function admit(signal, finish) {
-  // The browser handles the single-use cookie. It never enters the URL or JS.
-  const response = await post('session', { signal });
-  if (signal.aborted) return;
-  if (response.status !== 204) return finish(closeCode(response));
-  return response.headers.get('X-SoftN-Transport') === 'https' ? 'https' : 'wss';
+  // A page that is loaded again asks for its session while the host is still closing the last one.
+  // The host then says to come back in a second; one that is told to wait longer is really busy.
+  const until = performance.now() + 8000;
+  for (;;) {
+    // The browser handles the single-use cookie. It never enters the URL or JS.
+    const response = await post('session', { signal });
+    if (signal.aborted) return;
+    if (response.status === 204) return response.headers.get('X-SoftN-Transport') === 'https' ? 'https' : 'wss';
+    const code = closeCode(response);
+    const wait = Math.max(1, parseFloat(response.headers.get('Retry-After'))) * 1000;
+    if (code !== 4003 || !(wait <= 2000) || performance.now() + wait > until) return finish(code);
+    await pause(wait, signal);
+    if (signal.aborted) return;
+  }
 }
 
 export function startPolling(query, { signal, connected, receive, finish }) {
@@ -141,6 +157,16 @@ export function startPolling(query, { signal, connected, receive, finish }) {
   frames().catch(failed);
   return function send(message) {
     if (!channel || signal.aborted) return false;
+    let wheel = message.type === 'wheel' ? message : null;
+    const waiting = queue.at(-1)?.wheel;
+    if (wheel && waiting) {
+      // On a slow connection a scroll waits here. Sent as one it is as long, up to what one may be.
+      const dx = waiting.dx + wheel.dx, dy = waiting.dy + wheel.dy;
+      if (Math.abs(dx) <= 1200 && Math.abs(dy) <= 1200) {
+        queue.pop();
+        message = wheel = { ...wheel, dx, dy };
+      }
+    }
     const json = JSON.stringify(message);
     const size = encoder.encode(json).length;
     if (size > 1500) return false;
@@ -156,7 +182,7 @@ export function startPolling(query, { signal, connected, receive, finish }) {
       }
       queue.splice(stale, 1);
     }
-    queue.push({ json, size, move });
+    queue.push({ json, size, move, wheel });
     // A pointer transition flushes its final motion synchronously. Send them
     // together so the button need not wait an extra network round trip.
     if (!sending) {

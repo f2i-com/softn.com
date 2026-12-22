@@ -32,6 +32,7 @@ class Channel extends EventEmitter {
   close(code = 1000) {
     if (this.readyState !== 1) return;
     this.readyState = 3;
+    this.closeCode = code;
     clearTimeout(this.lease);
     if (this.waiting) {
       this.waiting.setHeader('X-SoftN-Close', String(code));
@@ -117,7 +118,7 @@ class Channel extends EventEmitter {
       const messages = events.map(event => Buffer.from(JSON.stringify(event)));
       if (messages.some(msg => msg.length > 1500)) return res.writeHead(400).end();
       for (const msg of messages) {
-        if (this.readyState !== 1) return res.writeHead(410).end();
+        if (this.readyState !== 1) return res.writeHead(410, { 'X-SoftN-Close': String(this.closeCode) }).end();
         this.emit('message', msg, false);
       }
       res.writeHead(204).end();
@@ -128,6 +129,14 @@ class Channel extends EventEmitter {
 
 export function createPolling(admission, start) {
   const channels = new Map();
+  // Why a session ended, for the viewer that was not waiting for a frame just then. Its next
+  // request comes within one round trip, and what is kept is a code for each session of 20 seconds.
+  const ended = new Map();
+  function remember(key, { client, closeCode }) {
+    channels.delete(key);
+    ended.set(key, { client, closeCode });
+    setTimeout(() => ended.delete(key), 20_000).unref();
+  }
   function handle(req, res, client, url) {
     if (url.pathname === '/demo/connect') {
       if (!admission.consume(client, req.headers.cookie)) return res.writeHead(403).end();
@@ -135,13 +144,18 @@ export function createPolling(admission, start) {
       channel.vp8 = req.headers['x-softn-codec'] === 'vp8';
       const key = randomBytes(32).toString('base64url');
       channels.set(key, channel);
-      channel.once('close', () => channels.delete(key));
+      channel.once('close', () => remember(key, channel));
       if (!start(channel, client, url)) return res.writeHead(503).end();
       res.setHeader('X-SoftN-Channel', key);
       return res.writeHead(204).end();
     }
-    const channel = channels.get(req.headers['x-softn-channel']);
-    if (!channel || channel.client !== client) return res.writeHead(410).end();
+    const key = req.headers['x-softn-channel'];
+    const channel = channels.get(key);
+    if (!channel || channel.client !== client) {
+      const last = ended.get(key);
+      if (last?.client === client) res.setHeader('X-SoftN-Close', String(last.closeCode));
+      return res.writeHead(410).end();
+    }
     if (url.pathname === '/demo/frame') return channel.frame(res);
     if (url.pathname === '/demo/input') return channel.input(req, res);
     if (url.pathname === '/demo/jpeg') {

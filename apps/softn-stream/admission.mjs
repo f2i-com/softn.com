@@ -47,8 +47,11 @@ export function createAdmission(maxClients, perClient, now = Date.now) {
     const time = now();
     while (issued.length && issued[0].time <= time - minute) issued.shift();
     for (const [token, grant] of pending) if (grant.expires <= time) pending.delete(token);
-    if (full(client) || issued.length >= 60 || issued.filter(item => item.client === client).length >= 6) {
-      response.setHeader('Retry-After', '15');
+    const limited = issued.length >= 60 || issued.filter(item => item.client === client).length >= 6;
+    if (limited || full(client)) {
+      // A place is free again as soon as a session has closed, and on a reload that is the
+      // visitor's own. The limits on new sessions last for up to a minute.
+      response.setHeader('Retry-After', limited ? '15' : '1');
       response.writeHead(429).end();
       return;
     }

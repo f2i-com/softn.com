@@ -1,5 +1,5 @@
 import { chromium } from 'playwright';
-import { createInput } from './input.mjs';
+import { createInput, enqueue } from './input.mjs';
 import { mountGuest } from './guest.mjs';
 import { streamFrames } from './media.mjs';
 
@@ -58,7 +58,8 @@ export function sessionInput(page, ws, config, { capture, signal, stop, onActivi
           await capture.resize(size.width, size.height);
           if (!signal.aborted) ws.send(JSON.stringify({ type: 'resize', ...viewport }));
         } else if (queue.length) {
-          if (!await apply(queue.shift())) return stop(4002);
+          const { message, count } = queue.shift();
+          if (!await apply(message, count)) return stop(4002);
           onActivity();
         } else break;
       }
@@ -73,10 +74,7 @@ export function sessionInput(page, ws, config, { capture, signal, stop, onActivi
       pendingSize = viewportSize(msg.w, msg.h, config.publicOrigin);
     } else {
       if (queue.length > 40) return stop(4002);
-      const last = queue.at(-1);
-      if ((msg.type === 'pointer' || msg.type === 'touch') && msg.action === 'move' &&
-          last?.type === msg.type && last.action === 'move') queue.pop();
-      queue.push(msg);
+      enqueue(queue, msg);
     }
     void drain();
   };
