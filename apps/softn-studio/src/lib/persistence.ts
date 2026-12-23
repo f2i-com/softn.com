@@ -10,6 +10,7 @@ import type {
   VFSFile,
 } from '../types/studio';
 import { randomUUID } from '@softn/bundle-format/crypto';
+import { GAME_TEMPLATES } from '../types/studio';
 import { normalizeProjectPath } from './projectImport';
 import type { PersistedUndoJournal } from './undoJournal';
 
@@ -251,7 +252,7 @@ function isPersistedBrief(value: unknown): boolean {
     (value.logicLanguage === undefined || LOGIC_LANGUAGES.has(String(value.logicLanguage))) &&
     (value.appFormat === undefined || APP_FORMATS.has(String(value.appFormat))) &&
     (value.gameStudio === undefined || typeof value.gameStudio === 'boolean') &&
-    (value.gameTemplate === undefined || value.gameTemplate === 'arena' || value.gameTemplate === 'grove') &&
+    (value.gameTemplate === undefined || GAME_TEMPLATES.some((id) => id === value.gameTemplate)) &&
     // Optional too, and for the same reason: a brief from before torch.
     (value.pythonPackages === undefined || isStringArray(value.pythonPackages))
   );

@@ -24,6 +24,9 @@ const int = (description: string) => ({ type: 'integer', description });
 const bool = (description: string) => ({ type: 'boolean', description });
 const vec3 = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 };
 const num = (description: string) => ({ type: 'number', description });
+/** What @softn/game calls surfaceKinds. That package comes only with a game (agentToolExamples.test.ts compares the two). */
+export const surfaceNames = ['brick', 'stone', 'cobbles', 'rock', 'concrete', 'plaster', 'tiles', 'marble', 'shingles', 'asphalt', 'gravel', 'soil', 'sand',
+  'grass', 'snow', 'leaves', 'planks', 'bark', 'metal', 'plate', 'rust', 'fabric', 'leather'];
 const gameBackend = { type: 'string', enum: ['js', 'ts'], description: 'Add a ZIPP JavaScript or TypeScript API with persistent XDB SQLite scores, only when requested.' };
 
 export const AGENT_TOOLS: ToolSpec[] = [
@@ -54,28 +57,85 @@ export const AGENT_TOOLS: ToolSpec[] = [
   },
   {
     name: 'create_game',
-    description: 'Create a playable 3D Game Studio project in an empty Web Container or untouched web starter. Read any starter files being replaced first. For an existing game use inspect_game then edit_game.',
+    description: 'Create a playable 3D or 2D Game Studio project in an empty Web Container or untouched web starter. Read any starter files being replaced first. For an existing game use inspect_game then edit_game. To begin an existing game again with another scene, for example to go from 3D to 2D, pass replaceScene true with a template.',
     inputSchema: { type: 'object', properties: {
       name: { ...str('Game title, up to 64 characters. Defaults to the brief name.'), minLength: 1, maxLength: 64 },
       language: { type: 'string', enum: ['js', 'ts'], description: 'Game hook language. Defaults to the brief language.' },
-      template: { type: 'string', enum: ['arena', 'grove'], description: 'Minimal arena with player and three pickups, or a detailed shrine with a fox and five coins.' },
+      template: { type: 'string', enum: ['arena', 'grove', 'platformer-2d', 'adventure-2d', 'shooter-2d', 'blank-2d'], description: '3D: arena is minimal with a player and three pickups, grove a detailed shrine with a fox and five coins. 2D: platformer-2d looks from the side, adventure-2d from above, shooter-2d is a space shooter, blank-2d is empty.' },
+      replaceScene: bool('Put the template in place of the scene of the game that is open. Its script, API and sounds stay. Call inspect_game first.'),
       backend: gameBackend,
     }, required: [] },
   },
   {
     name: 'inspect_game',
-    description: 'Inspect the current Game Studio scene, its settings, player, score pickups, live game script path, backend and up to 32 objects. Call before edit_game and after manual changes.',
-    inputSchema: { type: 'object', properties: { offset: int('First object index, starting at 0.') }, required: [] },
+    description: 'Inspect the current Game Studio scene, its settings, player, score pickups, live game script path, backend and up to 32 objects. Call before a tool that changes the game and after manual changes.',
+    inputSchema: { type: 'object', properties: {
+      offset: int('First object index, starting at 0.'),
+      id: str('Only this object, whole, with the rows of its tiles and what is attached to it.'),
+      sheet: str('Only this sprite sheet, with its pixels.'),
+    }, required: [] },
+  },
+  {
+    name: 'upgrade_graphics',
+    description: 'Give the whole game modern lighting in one step, consistently on every object: light from the sky (HDR image-based), physically based materials with colour, normal and roughness maps chosen by what each object is, sun and contact shadows, ambient occlusion, reflections, atmospheric haze, cinematic tone mapping, bloom, temporal anti-aliasing and velocity-based motion blur. Rules, controls, physics and scripts stay as they are, and the cost follows the measured frame rate. Tells what it changed. Fine-tune with edit_game: lens, environment, fog, lights and each object\'s surface.',
+    inputSchema: { type: 'object', properties: {
+      style: { type: 'string', enum: ['realistic', 'cinematic', 'stylised', 'fast'], description: 'Default realistic. cinematic adds depth and film grain, stylised keeps plain colours, fast is for phones.' },
+      time: { type: 'string', enum: ['day', 'golden', 'dusk', 'overcast', 'night', 'studio'], description: 'Light and sky. Leave out to keep a sky the game has.' },
+      surfaces: bool('False keeps plain colours on every object.'),
+    }, required: [] },
+  },
+  {
+    name: 'model_object',
+    description: 'Model your own 3D objects from shapes, as in a modelling program: a tree, a car, a house, a sword, a character. Work around the origin with the ground at y = 0 and in real sizes (a person is 1.8 units). One object has one material, so give each material its own object. The others hang on the first and move with it. at, turn and size then place the whole, and copies puts more of it in the scene. An existing id is replaced and keeps its role and rules. Example well: {"objects":[{"id":"well","surface":"stone","parts":[{"shape":"cylinder","size":[2,1,2],"position":[0,0.5,0]},{"shape":"cylinder","size":[1.5,2,1.5],"position":[0,1,0],"operation":"subtract"}]},{"id":"well-roof","surface":"shingles","parts":[{"shape":"cone","size":[2.6,0.9,2.6],"position":[0,2.6,0],"sides":4}]},{"id":"well-posts","surface":"planks","parts":[{"shape":"box","size":[0.15,2.2,0.15],"position":[0.9,1.1,0],"mirror":"x","bevel":0.02}]}],"at":[4,0,-3],"turn":30}',
+    inputSchema: { type: 'object', properties: {
+      objects: { type: 'array', description: 'The objects, up to 64.', items: { type: 'object', required: ['id', 'parts'], additionalProperties: false, properties: {
+        id: str('Letters, digits, underscore or hyphen.'), name: { type: 'string' },
+        parts: { type: 'array', description: 'Shapes in order, up to 128. Each has shape and optional size [x,y,z], position and rotation in degrees. box, sphere, cylinder and cone are 1 unit wide before size (sides for rounder). lathe turns profile [[radius,height],...] around Y: vases, wheels, columns. extrude pushes outline [[x,y],...] out by depth along Z: signs, gears, blades. tube follows path [[x,y,z],...] with radius (one number, or one per point to taper) and straight or closed: branches, pipes, limbs. mesh takes vertices and faces.',
+          items: { type: 'object', required: ['shape'], properties: {
+            shape: { type: 'string', enum: ['box', 'sphere', 'cylinder', 'cone', 'lathe', 'extrude', 'tube', 'mesh'] },
+            operation: { type: 'string', enum: ['join', 'union', 'subtract', 'intersect'], description: 'join stands it beside the parts before it (default), subtract cuts it out of them, as for windows and holes.' },
+            size: vec3, position: vec3, rotation: vec3, sides: int('3 to 64.'), bevel: num('Width of the edge taken off. Makes edges catch the light.'),
+            mirror: { type: 'string', enum: ['x', 'y', 'z'], description: 'Add its mirror image.' },
+            repeat: { type: 'object', description: 'count of them, each moved by offset and turned by turn from the last around the origin. {"count":8,"turn":[0,45,0]} makes a ring, an offset with it a spiral stair.', properties: { count: int('1 to 128.'), offset: vec3, turn: vec3 }, required: ['count'] },
+          } } },
+        modifiers: { type: 'array', description: 'Applied to the whole object: {kind:"subdivision",levels:1} rounds it, {kind:"bevel",width}, {kind:"solidify",thickness}, {kind:"deform",method:"twist"|"bend"|"taper"|"stretch",axis:0|1|2,angle,factor}, {kind:"mirror",axes:1}, {kind:"array",count,relative:[1.1,0,0]}, {kind:"displace",strength}.', items: { type: 'object', required: ['kind'], properties: { kind: { type: 'string' } } } },
+        surface: { type: 'string', enum: surfaceNames, description: 'Realistic material with its own colour, normal and roughness maps. color changes its tint.' },
+        color: { type: 'string' }, roughness: { type: 'number' }, metalness: { type: 'number' }, glow: num('Light given off, 0 to 20.'), coat: num('Clear varnish as on car paint, 0 to 1.'),
+        smooth: num('Faces that meet below this angle look round. 35 for round shapes.'),
+        position: vec3, rotation: vec3, scale: vec3, role: { type: 'string', enum: ['scenery', 'player', 'solid', 'pickup'] },
+        body: { type: 'object' }, group: { type: 'string' }, attach: str('Hang on this object in place of the first one.'), hidden: { type: 'boolean' },
+      } } },
+      at: { ...vec3, description: 'Where the origin of the model goes.' }, turn: num('Degrees around Y.'), size: num('Factor for the whole.'),
+      copies: { type: 'array', description: 'More of the whole: [{at:[x,y,z],turn?,size?}].', items: { type: 'object', properties: { at: vec3, turn: { type: 'number' }, size: { type: 'number' }, id: { type: 'string' } } } },
+    }, required: ['objects'] },
+  },
+  {
+    name: 'build_level',
+    description: '2D games: write a level as rows of characters, one for each square. The last row is the ground. It replaces the level with the same id, with its objects, and moves the player to P. Ready tiles from the side: # ground, = stone, % brick, - platform to jump through, ^ spikes, H ladder, ~ water, X crate, S spring. From above: # hedge, = stone, % brick, , lawn, _ floor, ~ water, X crate. Objects: P player, o coin, s slime, b bat, M moving platform, C checkpoint, F goal, T tree. A dot is empty. A jump clears 3 squares up and about 5 across, so keep gaps and steps below that.',
+    inputSchema: { type: 'object', properties: {
+      rows: { type: 'array', items: { type: 'string' }, description: 'From the top, for example ["....o....","..P...s.F","#########"].' },
+      id: str('Default map.'), size: num('Units for one square, default 1.'), at: { type: 'array', items: { type: 'number' }, description: '[x,y] of the lower left corner, default [0,0].' },
+      key: { type: 'object', description: 'Tiles of your own for other characters: {"L":{"sheet":"lava","frame":0,"touch":"hurt"}} or {"L":{"color":"#ff5500","touch":"hurt"}}. touch is solid, platform, hurt, bounce, ladder, water or goal. top is the frame where nothing of its kind is above.' },
+    }, required: ['rows'] },
+  },
+  {
+    name: 'edit_sprites',
+    description: '2D games: draw sprite sheets pixel by pixel, or take ready ones by name. Example {"sheets":{"gem":{"palette":{"a":"#7be0ff","b":"#2a8fc4"},"frames":[["..aa..",".aaab.","aaabbb",".aabb.","..bb.."]],"clips":{"idle":{"frames":[0],"fps":4}}},"slime":"slime"}}. All frames have the same size, a dot is clear, and 12 to 32 pixels a side is usual. Clips the player picks by itself: idle, run, jump, fall, climb and swim from the side; idle, idle-up, idle-down, walk-side, walk-up and walk-down from above.',
+    inputSchema: { type: 'object', properties: {
+      sheets: { type: 'object', description: '{name: {palette:{char:"#rrggbb" or "#rrggbbaa"},frames:[[row,...],...],clips?:{name:{frames:[index],fps,once?}}} or the name of a ready one: hero, walker, slime, bat, coin, heart, tiles, tree, cloud, hills, stars, ship, raider, rock, bolt, goal, post}. An existing sheet keeps what you leave out.' },
+      remove: { type: 'array', items: { type: 'string' }, description: 'Names of sheets to delete.' },
+    }, required: [] },
   },
   {
     name: 'edit_game',
-    description: 'Edit 3D objects and world settings by id in one validated Game Studio step. Omitted fields are preserved. For game logic read and edit game.js or game.ts separately.',
+    description: 'Edit objects and world settings of a 3D or 2D game by id in one validated Game Studio step. Omitted fields are preserved. For game logic read and edit game.js or game.ts separately.',
     inputSchema: { type: 'object', properties: {
       nodes: {
-        type: 'array', description: 'Add or update objects [{id,kind?,name?,position?,rotation?,scale?,role?,color?,roughness?,metalness?,hidden?,body?,interaction?,sound?,group?,clear?}]. New objects need a kind. XYZ, Y up, degrees, #rrggbb. Optional body {type:"static"|"dynamic"|"kinematic",shape?:"box"|"sphere"|"capsule",mass?,friction?,restitution?,velocity?}. Optional interaction {radius,objective,message,requires?,again?} makes scenery usable with E.',
+        type: 'array', description: 'Add or update objects [{id,kind?,name?,position?,rotation?,scale?,role?,color?,roughness?,metalness?,hidden?,body?,interaction?,sound?,group?,surface?,glow?,attach?,particles?,shader?,sprite?,flat?,tiles?,clear?}]. New objects need a kind. XYZ, Y up, degrees, #rrggbb. Optional body {type:"static"|"dynamic"|"kinematic",shape?:"box"|"sphere"|"capsule",mass?,friction?,restitution?,velocity?}. Optional interaction {radius,objective,message,requires?,again?} makes scenery usable with E.',
         items: { type: 'object', required: ['id'], additionalProperties: false, properties: {
           id: str('Letters, digits, underscore or hyphen.'),
-          kind: { type: 'string', enum: ['box', 'sphere', 'cylinder', 'cone', 'island', 'fox', 'maple', 'gate', 'coin', 'lantern', 'terrain'] },
+          kind: { type: 'string', enum: ['box', 'sphere', 'cylinder', 'cone', 'island', 'fox', 'maple', 'gate', 'coin', 'lantern', 'terrain', 'sprite', 'tiles'] },
+          piece: { type: 'string', enum: ['level', 'player', 'coin', 'slime', 'bat', 'platform', 'checkpoint', 'goal', 'tree', 'heart', 'ship', 'raider', 'rock', 'cloud', 'hills', 'stars'], description: '2D games, in place of kind: a ready object with its picture and part in the game.' },
           role: { type: 'string', enum: ['scenery', 'player', 'pickup', 'solid'] },
           name: { type: 'string' }, color: { type: 'string' }, hidden: { type: 'boolean' },
           position: vec3, rotation: vec3, scale: vec3, roughness: { type: 'number' }, metalness: { type: 'number' },
@@ -94,10 +154,20 @@ export const AGENT_TOOLS: ToolSpec[] = [
             volume: num('0 to 1.'), loop: bool('Repeat. Only with start.'), range: num('Silent at this distance from the player.'),
           } },
           group: str('Folder in the scene list of the editor.'),
-          clear: { type: 'array', items: { type: 'string', enum: ['interaction', 'sound', 'group'] }, description: 'Take these off the object.' },
+          surface: { type: 'object', description: 'Realistic material with normal and roughness maps. It brings its usual colour and shine unless you set them.', additionalProperties: false, required: ['kind'], properties: {
+            kind: { type: 'string', enum: surfaceNames }, size: num('Units one repeat covers.'), relief: num('Depth, 1 by default.'), second: str('Colour of mortar, grout or rust.'), turn: bool('A quarter turn.') } },
+          glow: num('Light given off in its colour, 0 to 20.'), coat: num('Clear varnish as on car paint, 0 to 1.'), smooth: num('Models only: faces that meet below this angle look round.'),
+          attach: str('Id of the object it goes along with. It keeps its place relative to it.'),
+          particles: { type: 'object', description: 'Particles from the object: {style:"Fireflies"|"Sparks"|"Snow"|"Spray"|"Vortex"|"Nebula"|"Fireworks"|"Rain",color?,endColor?,count?,size?,lifetime?,speed?,gravity?,spread?}.', properties: { style: { type: 'string' } } },
+          shader: { type: 'object', description: '{style:"Toon"|"Water"|"Mirror"|"Hologram",accent:"#rrggbb",strength:0..1,speed}. Water makes a flat box a lake.', properties: { style: { type: 'string' } } },
+          sprite: { type: 'object', description: '2D: {sheet,clip?,frame?,flip?,repeat?:[across,up]}. scale is its width and height in units, and position z its layer.', properties: { sheet: { type: 'string' } } },
+          flat: { type: 'object', description: '2D part in the game: {touch:"solid"|"platform"|"hurt"|"bounce"|"ladder"|"water"|"goal"|"checkpoint",move:{kind:"walk"|"fly"|"chase",speed,by?:[x,y],range?},stomp?:true,health?,size?:[width,height],parallax?:-1..1}.' },
+          tiles: { type: 'object', description: '2D: {size?,rows?,key?} of a tile map. build_level is easier.' },
+          clear: { type: 'array', items: { type: 'string', enum: ['interaction', 'sound', 'group', 'surface', 'glow', 'coat', 'smooth', 'attach', 'particles', 'shader', 'flat', 'body'] }, description: 'Take these off the object.' },
         } },
       },
-      remove: { type: 'array', items: { type: 'string' }, description: 'Object ids to delete from the scene.' },
+      remove: { type: 'array', items: { type: 'string' }, description: 'Object ids to delete from the scene, with what is attached to them.' },
+      copies: { type: 'array', description: 'Copy objects with what is attached to them: [{of:"tree",at:[x,y,z],turn?,size?,id?}].', items: { type: 'object', required: ['of'], properties: { of: { type: 'string' }, id: { type: 'string' }, at: vec3, turn: { type: 'number' }, size: { type: 'number' } } } },
       background: str('Background colour #rrggbb.'),
       speed: { type: 'number', description: 'Player movement speed, 0 to 30.' },
       radius: { type: 'number', description: 'Playable radius, 0.1 to 500.' },
@@ -105,7 +175,7 @@ export const AGENT_TOOLS: ToolSpec[] = [
       bloom: { type: 'number', description: 'Glow intensity, 0 to 2.' },
       camera: {
         type: 'object', description: 'Set {position:[x,y,z], target:[x,y,z], fov?:degrees} for a fixed camera, or {follow:{mode}} to keep it on the player.',
-        properties: { position: vec3, target: vec3, fov: { type: 'number' },
+        properties: { position: vec3, target: vec3, fov: { type: 'number' }, orthoHeight: num('Parallel view with this height in units. How much a 2D game shows.'),
           follow: { type: 'object', additionalProperties: false, required: ['mode'], properties: {
             mode: { type: 'string', enum: ['behind', 'side', 'above', 'first-person', 'fixed'] },
             distance: { type: 'number' }, height: { type: 'number' }, smoothing: num('Seconds, 0 to 2.'),
@@ -130,13 +200,22 @@ export const AGENT_TOOLS: ToolSpec[] = [
         type: 'object', description: 'look turns a behind or first-person view, while dragging or after a click that holds the mouse (lock). stick puts a thumb stick on touch screens. Gamepads play along unless gamepad is false.',
         properties: { look: { type: 'string', enum: ['drag', 'lock'] }, sensitivity: num('0.1 to 5.'), invert: { type: 'boolean' }, stick: { type: 'boolean' }, gamepad: { type: 'boolean' } },
       },
-      environment: { type: 'object', description: 'Light from the sky and, with sky, a drawn one: {preset:"alpine"|"sunset"|"studio"|"night",intensity:0..5,rotation:0,background:true,sky?:{style:"clear"|"clouds",zenith:"#rrggbb",horizon:"#rrggbb",cover:0..1,drift:0..5}}.' },
+      environment: { type: 'object', description: 'Light from the sky and, with sky, a drawn one: {preset:"alpine"|"sunset"|"studio"|"night"|"sky",intensity:0..5,rotation:0,background:true,sky?:{style:"clear"|"clouds",zenith:"#rrggbb",horizon:"#rrggbb",cover:0..1,drift:0..5}}. Preset sky takes the light from the drawn sky itself.' },
       sunDirection: { type: 'object', description: 'Where the sun stands.', properties: { elevation: num('0 to 90 degrees.'), azimuth: num('-360 to 360 degrees.') }, required: ['elevation', 'azimuth'] },
       sunColor: str('Sunlight colour #rrggbb.'),
       shadows: { type: 'object', description: 'Keep shadows around the camera, for scenes wider than 14 units.', properties: { distance: num('5 to 150.') }, required: ['distance'] },
       music: { type: 'object', description: 'Repeat one of the sounds inspect_game lists.', properties: { clip: { type: 'string' }, volume: num('0 to 1.') }, required: ['clip', 'volume'] },
+      sounds: { type: 'object', description: 'Make sounds from notes: {"jump":{"notes":[[392,0.06],[587,0.12]],"wave":"square"}} with [hertz, seconds] and wave chime, square or noise. null takes one away.' },
+      fill: num('Light from all sides, 0 to 4.'), occlusion: num('Soft shade in corners, 0 to 2.'),
+      fog: { type: 'object', description: '{color,density:0..1}. 0.01 is a clear day in a wide scene.', properties: { color: { type: 'string' }, density: { type: 'number' } } },
+      lens: { type: 'object', description: 'Camera and post processing, field by field: toneMapping "filmic"|"aces"|"agx"|"neutral", exposure -6..6 stops, autoExposure 0..1, contrast and saturation 0..2, warmth -1..1, edges "fast"|"fine"|"temporal", motionBlur 0..1, contactShadows 0..1, reflections 0..1, mist density with mistColor, sunScattering 0..4 for light shafts, aperture with focusDistance and focusRange for depth of field, vignette, grain, sharpen, fringe 0..1. Temporal edges, contact shadows, motion blur, auto exposure and light shafts need no other setting.' },
+      lights: { type: 'array', description: 'Up to 8 lamps in place of all there were: [{type:"point"|"spot"|"directional",position,target?,color?,intensity?,range?,angle?,penumbra?,shadow?}]. intensity 20 lights a room.', items: { type: 'object', required: ['position'], properties: { position: vec3 } } },
+      landscape: { type: 'object', description: 'Endless hills around the player with grass and trees: {biome:"meadow"|"alpine"|"autumn",seed?,amplitude?,wavelength?,clearing?,trailWidth?,grass?,trees?,ground?:"grass"|"soil"|"sand"|"gravel"|"snow"|"rock"|"stone"}. The player walks on it.', properties: { biome: { type: 'string' } } },
+      weather: { type: 'object', description: '{preset:"Clear"|"Dawn"|"Mist"|"Rain"|"Snow"|"Storm"|"Dusk",rain?,snow?,gusts?,cycle?:{target,hold,fade}}.', properties: { preset: { type: 'string' } } },
+      motion: { type: 'object', description: 'Keyframes, playing from the start: {clips:[{name,duration,loop,tracks:[{node:id,keys:[{time,position?,rotation?,scale?}]}]}],current:name}. For doors, lifts and turning parts. Move only objects without a body.', properties: { clips: { type: 'array', items: { type: 'object' } } }, required: ['clips'] },
+      flat: { type: 'object', description: '2D rules, field by field: {gravity,jump:height in units,jumps:1..3,wallJump,lives,hurt:"respawn"|"knock",fallBelow,light:0..1 for darkness with lamps,follow,scroll:[x,y] per second,edges,facing:"flip"|"turn"|"none",shot:{sheet?,color?,size,speed,every,life?,aim:"facing"|"up"|"right"|"nearest"}}. The number lives is kept in lives and what was shot in defeated.' },
       openSpace: bool('True takes away the flat ground at height 0, so the player can fall between solid bodies. Pair it with a fall rule and a radius that reaches past the edges. False puts it back.'),
-      clear: { type: 'array', items: { type: 'string', enum: ['graph', 'hud', 'controls', 'environment', 'sunDirection', 'sunColor', 'shadows', 'music'] }, description: 'Settings to take away again.' },
+      clear: { type: 'array', items: { type: 'string', enum: ['graph', 'hud', 'controls', 'environment', 'sunDirection', 'sunColor', 'shadows', 'music', 'lens', 'fog', 'lights', 'landscape', 'weather', 'motion', 'fill', 'occlusion'] }, description: 'Settings to take away again.' },
       gravity: { type: 'number', description: 'Enable world physics and set downward acceleration from 0 to 100.' },
       tickRate: int('Enable world physics at 60 or 120 ticks per second.'),
       backend: gameBackend,
@@ -348,10 +427,10 @@ export type AgentAppMode = 'web' | 'legacy-ui';
 export const TOOL_NAMES = new Set(AGENT_TOOLS.map((t) => t.name));
 
 /** The tools that change files. */
-export const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'delete_file', 'rename_file', 'design_database', 'sqlite_execute', 'create_game', 'edit_game', 'create_designer_project', 'edit_designer_project', 'build_designer_project']);
+export const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'delete_file', 'rename_file', 'design_database', 'sqlite_execute', 'create_game', 'edit_game', 'upgrade_graphics', 'model_object', 'build_level', 'edit_sprites', 'create_designer_project', 'edit_designer_project', 'build_designer_project']);
 
 const LEGACY_UI_ONLY_TOOLS = new Set(['lookup_components', 'run_app_function']);
-const CONTAINER_TOOLS = new Set(['create_game', 'inspect_game', 'edit_game', 'create_designer_project', 'inspect_designer_project', 'edit_designer_project', 'build_designer_project']);
+const CONTAINER_TOOLS = new Set(['create_game', 'inspect_game', 'edit_game', 'upgrade_graphics', 'model_object', 'build_level', 'edit_sprites', 'create_designer_project', 'inspect_designer_project', 'edit_designer_project', 'build_designer_project']);
 
 export function agentToolsForMode(mode: AgentAppMode = 'legacy-ui'): ToolSpec[] {
   if (mode !== 'web') return AGENT_TOOLS.filter((t) => !CONTAINER_TOOLS.has(t.name));

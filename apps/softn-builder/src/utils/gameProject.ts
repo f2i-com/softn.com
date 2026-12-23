@@ -1,6 +1,6 @@
 import { openBundleArchive } from '@softn/bundle-format';
 import type { GameEditSession } from '../../../shared/GameEditorDialog';
-import { createGrove, createProject, gameFileChanges, playFiles, projectFromFiles, validateProject } from '../../../shared/gameStudio';
+import { createFlatProject, createGrove, createProject, gameFileChanges, playFiles, projectFromFiles, validateProject } from '../../../shared/gameStudio';
 import { useProjectStore } from '../stores/projectStore';
 import { buildProjectBundle } from './buildProjectBundle';
 import { parseBundleFiles } from './bundleExporter';
@@ -11,8 +11,9 @@ const encoder = new TextEncoder();
 const encode = (content: string | Uint8Array) => typeof content === 'string' ? encoder.encode(content) : content;
 const snapshot = (files: Map<string, Uint8Array>) => prepareProjectSnapshot(loadBundleContents(parseBundleFiles(files)));
 
-export function newGameSnapshot(name: string, template: 'grove' | 'blank', language: 'js' | 'ts') {
-  const scene = template === 'grove' ? createGrove() : createProject();
+export type GameStart = 'grove' | 'blank' | 'platformer-2d' | 'blank-2d';
+export function newGameSnapshot(name: string, template: GameStart, language: 'js' | 'ts') {
+  const scene = template === 'grove' ? createGrove() : template === 'blank' ? createProject() : createFlatProject(template === 'blank-2d' ? 'blank' : 'platformer', name);
   const project = validateProject({ ...scene, name, language });
   return snapshot(new Map(Object.entries(playFiles(project)).map(([path, value]) => [path, encode(value)])));
 }

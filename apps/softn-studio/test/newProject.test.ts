@@ -83,6 +83,22 @@ describe('a new project', () => {
     expect(journal).toEqual([]);
   }, 10_000);
 
+  it('starts from the 2D scene that the words ask for, and says so in the plan', async () => {
+    const scene = (text: string) => newBrief({ text, kind: 'game' }).gameTemplate;
+    expect(scene('A 2D platformer with a knight')).toBe('platformer-2d');
+    expect(scene('Pixel art dungeon with keys')).toBe('adventure-2d');
+    expect(scene('A top-down farm')).toBe('adventure-2d');
+    expect(scene('A space shooter')).toBe('shooter-2d');
+    expect(scene('A 3D space shooter')).toBeUndefined();
+    expect(scene('A platformer with a fox')).toBeUndefined();
+    expect(newBrief({ text: 'A 2D plan of my garden', kind: 'app' })).not.toHaveProperty('gameTemplate');
+    const { blueprint, files } = await prepareProject(newBrief({ text: 'A 2D platformer with a knight', kind: 'game' }));
+    expect(blueprint.assumptions[0]).toMatch(/2D platformer.*agent can change/);
+    const project = JSON.parse(String(files.find((file) => file.path === 'scene.json')!.content));
+    expect(project.flat).toMatchObject({ view: 'side' });
+    expect(project.name).toBe('New game');
+  }, 10_000);
+
   it('keeps the person’s notes when it is laid out again from a changed brief', async () => {
     const brief = newBrief({ text: 'A tea diary', kind: 'app' });
     const { blueprint } = await prepareProject(brief);

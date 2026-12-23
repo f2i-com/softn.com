@@ -81,7 +81,7 @@ describe('a visit with nothing to open', () => {
     await open();
     expect(host.querySelector('h1')?.textContent).toBe('What do you want to build?');
     expect([...host.querySelectorAll('[data-start] strong')].map((name) => name.textContent)).toEqual([
-      'Trail Pack', 'Ratio Bar', 'Swatchbook', 'A page I can design by dragging', 'A 3D game', 'Open a file',
+      'Trail Pack', 'Ratio Bar', 'Swatchbook', 'A page I can design by dragging', 'A game', 'Open a file',
     ]);
     // Nothing that is done to a project: there is none.
     for (const label of ['Download .softn', 'Run', 'Publish']) expect(host.querySelector(`button[aria-label="${label}"]`), label).toBeNull();

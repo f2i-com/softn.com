@@ -106,7 +106,7 @@ describe('Studio agent with Game Studio', () => {
   });
 
   it('offers game tools in the web protocols and keeps legacy UI separate', async () => {
-    for (const name of ['create_game', 'inspect_game', 'edit_game']) {
+    for (const name of ['create_game', 'inspect_game', 'edit_game', 'upgrade_graphics', 'model_object', 'build_level', 'edit_sprites']) {
       expect(anthropicTools('web').some(t => t.name === name)).toBe(true);
       expect(openAITools('web').some(t => t.function.name === name)).toBe(true);
       expect(textProtocolGuide('web')).toContain(name);
@@ -289,6 +289,140 @@ describe('Studio agent with Game Studio', () => {
     expect(result.isError).toBe(true);
     expect(result.content).toMatch(why);
     expect(text('scene.json')).toBe(before);
+  });
+
+  const scene = () => projectFromBundle(buildBundle(vfs().files));
+  /** The scene without what a graphics upgrade may touch. */
+  const gameplay = (project: ReturnType<typeof scene>) => ({
+    ...Object.fromEntries((['name', 'speed', 'radius', 'graph', 'hud', 'controls', 'physics', 'code', 'language', 'backend', 'camera', 'sounds'] as const).map((key) => [key, project[key]])),
+    nodes: project.nodes.map(({ surface: _surface, roughness: _roughness, metalness: _metalness, glow: _glow, coat: _coat, color: _color, ...rest }) => rest),
+  });
+
+  it('upgrades the graphics of a whole game in one step and leaves the gameplay alone', async () => {
+    setup({ gameStudio: true, gameTemplate: 'grove' });
+    expect((await call('upgrade_graphics')).content).toContain('inspect_game');
+    await call('inspect_game');
+    const before = scene();
+    const result = await call('upgrade_graphics', { style: 'realistic', time: 'golden' });
+    expect(result.isError, result.content).toBe(false);
+    // The answer names what the person asked for, so that the agent can report it.
+    for (const word of [/image-based|HDR|dynamic range/i, /contact shadows/i, /tone|AgX/i, /bloom/i, /temporal/i, /motion blur/i, /reflection/i, /mist|haze|fog/i])
+      expect(result.content).toMatch(word);
+    const after = scene();
+    expect(gameplay(after)).toEqual(gameplay(before));
+    expect(after.lens).toMatchObject({ edges: 'temporal', toneMapping: 'agx' });
+    expect(after.lens!.motionBlur).toBeGreaterThan(0);
+    expect(after.lens!.contactShadows).toBeGreaterThan(0);
+    expect(after.environment?.preset).toBe('sky');
+    expect(after.nodes.some((node) => node.surface)).toBe(true);
+    // Another setting of the lens does not undo these, and the scene can lose them again.
+    await call('inspect_game');
+    expect((await call('edit_game', { lens: { grain: 0.2 } })).isError).toBe(false);
+    expect(scene().lens).toEqual({ ...after.lens, grain: 0.2 });
+    expect((await call('edit_game', { lens: { grain: 2 } })).isError).toBe(true);
+    expect((await call('edit_game', { clear: ['lens', 'fog'] })).isError).toBe(false);
+    expect(scene().lens).toBeUndefined();
+    expect((await call('upgrade_graphics', { style: 'best' })).isError).toBe(true);
+  });
+
+  it('brings a newer SDK to a game that was exported before the effects existed, and only then', async () => {
+    setup({ gameStudio: true });
+    const current = text('sdk.js');
+    const old = current.replace(/\n\/\/# softn-game-sdk 2\n$/, '\n');
+    expect(old).not.toBe(current);
+    vfs().updateFile('sdk.js', old);
+    await call('inspect_game');
+    expect((await call('edit_game', { speed: 5 })).isError).toBe(false);
+    expect(text('sdk.js')).toBe(old);
+    const result = await call('edit_game', { nodes: [{ id: 'arena', surface: { kind: 'grass' } }] });
+    expect(result.isError, result.content).toBe(false);
+    expect(text('sdk.js')).toBe(current);
+    expect(JSON.stringify(result.diff)).not.toContain('sdk.js');
+    expect(vfs().revertTransaction(result.transactionId!).ok).toBe(true);
+    expect(text('sdk.js')).toBe(old);
+  });
+
+  it('models objects of several materials, places copies and moves a model as one', async () => {
+    setup({ gameStudio: true });
+    await call('inspect_game');
+    const tree = { objects: [
+      { id: 'pine', surface: 'bark', role: 'solid', parts: [{ shape: 'tube', path: [[0, 0, 0], [0.1, 1.5, 0], [0, 4, 0]], radius: [0.3, 0.2, 0.05] }] },
+      { id: 'pine-top', color: '#2f6b3a', parts: [{ shape: 'cone', size: [2.4, 2, 2.4], position: [0, 2.4, 0] }, { shape: 'cone', size: [1.6, 1.8, 1.6], position: [0, 3.7, 0] }] },
+    ], at: [6, 0, 0], copies: [{ at: [-6, 0, 2], turn: 90, size: 1.5 }, { at: [0, 0, -8] }] };
+    const result = await call('model_object', tree);
+    expect(result.isError, result.content).toBe(false);
+    expect(result.content).toMatch(/Built pine \(\d+ faces\), pine-top/);
+    let nodes = scene().nodes;
+    const trunks = nodes.filter((node) => node.kind === 'mesh' && node.surface?.kind === 'bark');
+    expect(trunks.map((node) => node.position)).toEqual([[6, 0, 0], [-6, 0, 2], [0, 0, -8]]);
+    expect(trunks[1].scale).toEqual([1.5, 1.5, 1.5]);
+    // Each crown hangs on its own trunk.
+    for (const trunk of trunks) expect(nodes.filter((node) => node.attach === trunk.id)).toHaveLength(1);
+    await call('inspect_game');
+    const moved = await call('edit_game', { nodes: [{ id: 'pine', position: [6, 0, 5], rotation: [0, 90, 0] }], copies: [{ of: 'pine', id: 'far-pine', at: [9, 0, -9] }] });
+    expect(moved.isError, moved.content).toBe(false);
+    nodes = scene().nodes;
+    expect(nodes.find((node) => node.id === 'pine-top')).toMatchObject({ position: [6, 0, 5], rotation: [0, 90, 0] });
+    expect(nodes.find((node) => node.attach === 'far-pine')).toMatchObject({ position: [9, 0, -9] });
+    expect(JSON.parse((await call('inspect_game', { id: 'pine' })).content)).toMatchObject({ surface: { kind: 'bark' }, attached: ['pine-top'], mesh: { faces: expect.any(Number) } });
+    expect((await call('edit_game', { remove: ['pine', 'pine-top'] })).isError).toBe(false);
+    expect(scene().nodes.some((node) => node.id.startsWith('pine'))).toBe(false);
+  });
+
+  it.each([
+    [{ objects: [{ id: 'a', parts: [{ shape: 'blob' }] }] }, /Object a: Part 1 \(blob\): Choose a shape/],
+    [{ objects: [{ id: 'a', parts: [{ shape: 'box' }, { shape: 'box', size: [2, 2, 2], operation: 'subtract' }] }] }, /takes away all/],
+    [{ objects: [{ id: 'a', surface: 'gold', parts: [{ shape: 'box' }] }] }, /Surfaces are/],
+    [{ objects: [{ id: 'a', parts: [{ shape: 'box' }], size: 3 }] }, /Unsupported model field size/],
+    [{ objects: [{ id: 'coin1', parts: [{ shape: 'box' }] }] }, /Use another id/],
+    [{ objects: [{ id: 'a', parts: [{ shape: 'sphere', sides: 64, repeat: { count: 100, offset: [2, 0, 0] } }] }] }, /vertices/],
+  ])('says what is wrong with the model %j', async (input, why) => {
+    setup({ gameStudio: true });
+    await call('inspect_game');
+    const before = text('scene.json');
+    const result = await call('model_object', input);
+    expect(result.isError).toBe(true);
+    expect(result.content).toMatch(why);
+    expect(text('scene.json')).toBe(before);
+  });
+
+  it('turns a 3D game into a 2D one, writes its level, draws and sets the rules', async () => {
+    setup({ gameStudio: true });
+    const script = text('game.js');
+    await call('inspect_game');
+    expect((await call('build_level', { rows: ['P.F', '###'] })).content).toContain('replaceScene');
+    expect((await call('create_game', { template: 'blank-2d' })).content).toContain('replaceScene true');
+    // Its display brings styles for the page.
+    await call('read_file', { path: 'index.html' });
+    const begun = await call('create_game', { template: 'platformer-2d', replaceScene: true });
+    expect(begun.isError, begun.content).toBe(false);
+    expect(scene()).toMatchObject({ name: brief.appName, flat: { view: 'side' } });
+    expect(text('game.js')).toBe(script);
+    await call('inspect_game');
+    const level = await call('build_level', { rows: ['...o....', '.P...s.F', '####.L##'], key: { L: { color: '#ff5500', touch: 'hurt' } } });
+    expect(level.isError, level.content).toBe(false);
+    expect(level.content).toContain('8 columns and 3 rows with 1 Coin, 1 Player, 1 Slime, 1 Goal');
+    // Only what the old level put there has gone.
+    expect(scene().nodes.filter((node) => node.sprite?.sheet === 'hills')).toHaveLength(1);
+    expect(scene().nodes.filter((node) => node.role === 'player')).toMatchObject([{ position: [1.5, 1.5, 0.3] }]);
+    const sheet = { palette: { a: '#7be0ff' }, frames: [['.a.', 'aaa', '.a.'], ['...', '.a.', '...']], clips: { idle: { frames: [0, 1], fps: 4 } } };
+    await call('inspect_game');
+    expect((await call('edit_sprites', { sheets: { gem: sheet } })).isError).toBe(false);
+    const edited = await call('edit_game', {
+      flat: { jumps: 2, shot: { size: 0.3, speed: 14, every: 0.3 } }, sounds: { hop: { notes: [[392, 0.06], [587, 0.1]], wave: 'square' } },
+      nodes: [{ id: 'bat9', piece: 'bat', position: [4, 4, 0] }, { id: 'gem1', kind: 'sprite', role: 'pickup', position: [6, 3, 0], sprite: { sheet: 'gem', clip: 'idle' } }],
+    });
+    expect(edited.isError, edited.content).toBe(false);
+    const project = scene();
+    expect(project.flat).toMatchObject({ view: 'side', lives: 3, jumps: 2 });
+    expect(project.sounds!.hop).toMatch(/^data:audio\/wav;base64,/);
+    expect(project.nodes.find((node) => node.id === 'bat9')).toMatchObject({ position: [4, 4, 0.1], flat: { touch: 'hurt' } });
+    const seen = JSON.parse((await call('inspect_game')).content);
+    expect(seen.sprites.gem).toEqual({ size: '3x3', frames: 2, clips: ['idle'] });
+    expect(seen.initialMovementXZ).toBeUndefined();
+    expect(JSON.parse((await call('inspect_game', { id: 'map' })).content).tiles.rows).toEqual(['........', '........', '####.L##']);
+    expect(JSON.parse((await call('inspect_game', { sheet: 'gem' })).content)).toMatchObject(sheet);
+    for (const input of [{ sheets: { gem: { frames: [['b']] } } }, { sheets: { x: 'dragon' } }, { remove: ['gem'] }]) expect((await call('edit_sprites', input)).isError, JSON.stringify(input)).toBe(true);
   });
 
   it('adds the XDB API with a manifest read, preserves script, supports TS and catches malformed scenes', async () => {

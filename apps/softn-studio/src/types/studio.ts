@@ -36,6 +36,10 @@ export type StudioAppFormat = 'container' | 'ui';
 /** Optional backend & database mode for Studio apps (supported on both Web Containers and Classic `.ui`). */
 export type ContainerBackendRuntime = 'none' | 'formlogic' | 'php' | 'javascript' | 'typescript';
 
+/** The scenes a game can start from. The names that end in 2d are 2D games. */
+export const GAME_TEMPLATES = ['arena', 'grove', 'platformer-2d', 'adventure-2d', 'shooter-2d', 'blank-2d'] as const;
+export type GameTemplate = (typeof GAME_TEMPLATES)[number];
+
 /** Brief wizard data */
 export interface ProjectBrief {
   appName: string;
@@ -50,7 +54,7 @@ export interface ProjectBrief {
   /** A Game Studio scene uses the same v2 Web Container file format. */
   gameStudio?: boolean;
   /** Initial Game Studio scene. Existing briefs start from the coin arena. */
-  gameTemplate?: 'arena' | 'grove';
+  gameTemplate?: GameTemplate;
   /** Optional embedded sandboxed backend runtime for v2 Web App Containers (runs locally in ZIPP WASM and hosted in ZIPP safe-sandbox). */
   containerBackend?: ContainerBackendRuntime;
   /**

@@ -19,12 +19,13 @@ function editScript(path: string, code: string) {
   store.updateLogicFile(file.id, code);
 }
 
-it.each([['blank', 'js'], ['grove', 'ts']] as const)('opens a %s game in Builder and leaves a no-op apply untouched', async (template, language) => {
+it.each([['blank', 'js'], ['grove', 'ts'], ['platformer-2d', 'js'], ['blank-2d', 'ts']] as const)('opens a %s game in Builder and leaves a no-op apply untouched', async (template, language) => {
   commitProjectSnapshot(newGameSnapshot('Forest', template, language));
   const commit = vi.fn();
   const { project, apply } = await prepareGameEdit(commit);
   expect(project).toMatchObject({ name: 'Forest', language });
-  expect(project.nodes.some(node => node.role === 'player')).toBe(template === 'grove');
+  expect(project.nodes.some(node => node.role === 'player')).toBe(!template.startsWith('blank'));
+  expect(!!project.flat).toBe(template.endsWith('2d'));
   await apply(project);
   expect(commit).not.toHaveBeenCalled();
 });

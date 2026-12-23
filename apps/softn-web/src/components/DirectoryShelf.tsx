@@ -179,8 +179,8 @@ export function DirectoryShelf({ onOpen }: { onOpen: (bundle: string) => void })
           <a className="softn-explore-secondary" href={productUrls.builder} aria-label="Make an app by hand">
             An app by hand
           </a>
-          <a className="softn-explore-secondary" href={productUrls.game} aria-label="Make a 3D game">
-            A 3D game
+          <a className="softn-explore-secondary" href={productUrls.game} aria-label="Make a game">
+            A game
           </a>
         </div>
       )}

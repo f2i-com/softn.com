@@ -107,7 +107,7 @@ export function StartScreen({ onApp, onDrag, onGame, onOpen, onDropFile, onBlank
               <button type="button" className="bl-start-row" data-start="game" {...state('game')} onClick={choose('game', onGame)}>
                 <span className="bl-start-picture"><img src={shrine} alt="" decoding="async" /></span>
                 <span className="bl-start-words">
-                  <strong>A 3D game</strong>
+                  <strong>A game</strong>
                   <span>{busy === 'game' ? 'Opening…' : 'A small level to change'}</span>
                 </span>
               </button>

@@ -4,10 +4,19 @@ import { useModalFocus } from '@softn/editor-shared/useModalFocus';
 import { COMPONENT_STARTERS, STARTER_APPS, WEB_STARTERS, createStarterApp, createWebStarter, type StarterApp, type StarterFile } from '@softn/editor-shared/webStarters';
 import type { LogicLanguage } from '../../utils/logicFiles';
 import shrine from '../../../../softn-game/src/previews/Maple-Shrine.jpg';
+import flagRun from '../../../../softn-game/src/starters/2d-platformer.webp';
+import type { GameStart } from '../../utils/gameProject';
 import type { ProjectSnapshot } from '../../utils/openProject';
 import { runsBesideCode } from '../../utils/livePreviewChoice';
 import { LayoutThumbnail } from './LayoutThumbnail';
 import { DesignerChoices, type EditorLaunch } from '@softn/editor-shared/AuthoringWorkspace';
+
+const SCENE_DETAILS: Record<GameStart, string> = {
+  grove: 'Move a fox, collect five coins and customise a playable game.',
+  blank: 'Build a scene from scratch with objects, lights and scripts.',
+  'platformer-2d': 'Run and jump to the flag. Paint the level and draw the sprites yourself.',
+  'blank-2d': 'Build a 2D game from scratch with tiles, sprites and scripts.',
+};
 
 export type StarterTemplate = 'blank' | 'landing' | 'dashboard';
 export type NewProjectFormat = 'ui' | 'web';
@@ -89,7 +98,7 @@ function NewProjectForm({ onClose, onCreate, onDesigner, onGame }: Omit<NewProje
   const fieldId = useId();
   const [projectType, setProjectType] = useState<ProjectType>(supportsWeb ? 'starter' : 'ui');
   const game = projectType === 'game';
-  const [scene, setScene] = useState<'grove' | 'blank'>('grove');
+  const [scene, setScene] = useState<GameStart>('grove');
   const [gameLanguage, setGameLanguage] = useState<'js' | 'ts'>('js');
   // A web starter is one of the finished apps, or a small one in the same framework: that is where
   // the choice of App.jsx, App.vue or neither is asked.
@@ -124,7 +133,7 @@ function NewProjectForm({ onClose, onCreate, onDesigner, onGame }: Omit<NewProje
   ];
   const selectedLanguage = starter ? LANGUAGES[0] : language;
   const scriptFile = starter?.sourceFile ?? (classic ? selectedLanguage.classicFile : selectedLanguage.file);
-  const defaultName = game ? (scene === 'grove' ? 'Maple Shrine' : 'Untitled game') : starter?.name ?? 'Untitled App';
+  const defaultName = game ? (scene === 'grove' ? 'Maple Shrine' : scene === 'platformer-2d' ? 'Flag Run' : 'Untitled game') : starter?.name ?? 'Untitled App';
   const defaultDescription = starter?.description ?? '';
 
   function chooseType(next: ProjectType) {
@@ -210,9 +219,20 @@ function NewProjectForm({ onClose, onCreate, onDesigner, onGame }: Omit<NewProje
                       </svg>
                       Blank scene
                     </button>
+                    <button className="bl-choice bl-game-choice" type="button" aria-pressed={scene === 'platformer-2d'} onClick={() => setScene('platformer-2d')}>
+                      <img src={flagRun} alt="" />
+                      2D platformer
+                    </button>
+                    <button className="bl-choice bl-game-choice" type="button" aria-pressed={scene === 'blank-2d'} onClick={() => setScene('blank-2d')}>
+                      <svg aria-hidden="true" viewBox="0 0 180 86" fill="none" stroke="currentColor">
+                        <path opacity=".4" d="M30 13h120v60H30Zm20 0v60m20-60v60m20-60v60m20-60v60m20-60v60M30 33h120M30 53h120"/>
+                        <path strokeWidth="2" strokeLinejoin="round" fill="var(--ink-2)" d="M80 33h20v20H80Z"/>
+                      </svg>
+                      Blank 2D scene
+                    </button>
                   </div>
                   <p className="bl-choice-detail" aria-live="polite">
-                    {scene === 'grove' ? 'Move a fox, collect five coins and customise a playable game.' : 'Build a scene from scratch with objects, lights and scripts.'}
+                    {SCENE_DETAILS[scene]}
                   </p>
                 </fieldset>
                 <fieldset>

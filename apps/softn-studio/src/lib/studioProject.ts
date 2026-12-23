@@ -1,4 +1,5 @@
 import type {
+  GameTemplate,
   AgentTask,
   Blueprint,
   BlueprintCollection,
@@ -11,6 +12,16 @@ import { PYTHON_PACKAGES, parseXDBFile, readPythonPackages } from '@softn/core/a
 import { addFormLogicBackend } from '@softn/editor-shared/formlogicBackend';
 import { isPrivatePath } from './paths';
 import { isJavaScriptLogicPath } from './sourceKinds';
+
+/** What is there before anything is built, for each scene a game can start from. */
+const GAME_STARTS: Record<GameTemplate, string> = {
+  arena: 'Start in the coin arena with a fox and three coins.',
+  grove: 'Start at Maple Shrine with a fox and five coins.',
+  'platformer-2d': 'Start with Flag Run, a 2D platformer with coins, slimes and a flag to reach.',
+  'adventure-2d': 'Start in Garden Walk, a 2D garden seen from above with coins to find.',
+  'shooter-2d': 'Start with Sky Raid, a 2D space shooter.',
+  'blank-2d': 'Start with an empty 2D scene.',
+};
 
 /**
  * The Python packages a project asks the runtime for (today only `torch`).
@@ -213,9 +224,7 @@ export function generateBlueprintFromBrief(brief: ProjectBrief): Blueprint {
     // What is true of every plan made here. The second line used to say "API providers should
     // be configured per role before advanced generation", of a plan that knows nothing of either.
     assumptions: brief.gameStudio ? [
-      brief.gameTemplate === 'grove'
-        ? 'Start at Maple Shrine with a fox and five coins. The agent can change the scene and gameplay.'
-        : 'Start in the coin arena with a fox and three coins. The agent can change the scene and gameplay.',
+      GAME_STARTS[brief.gameTemplate ?? 'arena'] + ' The agent can change the scene and gameplay.',
       ...(brief.containerBackend === 'javascript' || brief.containerBackend === 'typescript'
         ? ['The starter score API saves the best score for each name in XDB SQLite.'] : []),
     ] : [

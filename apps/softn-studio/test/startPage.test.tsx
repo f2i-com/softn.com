@@ -66,7 +66,7 @@ it('takes an idea from the address and shows it, out of the address, and starts 
   // Not scrolled to: on a phone that put the page's title under the header.
   expect(focused).toHaveBeenLastCalledWith({ preventScroll: true });
   focused.mockRestore();
-  expect([container.querySelector('h1')!.textContent, said()]).toEqual(['The 3D game you want to make', 'Delete my projects & build this']);
+  expect([container.querySelector('h1')!.textContent, said()]).toEqual(['The game you want to make', 'Delete my projects & build this']);
   // The idea is written already: what is left to do is to press this.
   expect(document.activeElement).toBe(button('Build it with Ollama'));
   expect(window.location.hash).toBe('');

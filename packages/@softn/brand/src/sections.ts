@@ -49,7 +49,7 @@ export const SECTIONS: readonly Section[] = [
   { id: 'runtime', label: 'Runtime', line: 'Run a .softn file' },
   { id: 'studio', label: 'Agent', line: 'Make an app with AI' },
   { id: 'builder', label: 'Builder', line: 'Make an app by hand' },
-  { id: 'game', label: 'Game Studio', line: 'Make a 3D game' },
+  { id: 'game', label: 'Game Studio', line: 'Make a 2D or 3D game' },
   { id: 'publish', label: 'Publish', line: 'Share what you made' },
   { id: 'docs', label: 'Docs', line: 'Learn how it works' },
 ];

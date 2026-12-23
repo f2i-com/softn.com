@@ -438,7 +438,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       <div className="st-home-inner">
         {step ? (
           <div className="st-step">
-            <h1 id="st-step-heading" className="st-step-label" tabIndex={-1}>{idea.kind === 'game' ? 'The 3D game you want to make' : 'What you want to make'}</h1>
+            <h1 id="st-step-heading" className="st-step-label" tabIndex={-1}>{idea.kind === 'game' ? 'The game you want to make' : 'What you want to make'}</h1>
             <p className="st-step-idea">{idea.text.trim()}</p>
             <button type="button" className="st-link-btn" onClick={() => { setAsking(false); pendingFocus.current = 'start'; }}>Change it</button>
             {nearest && (

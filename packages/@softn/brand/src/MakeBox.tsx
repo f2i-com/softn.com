@@ -28,7 +28,7 @@ export const IDEAS: ReadonlyArray<MakeIdea & { label: string }> = [
 
 const KINDS: ReadonlyArray<{ id: MakeKind; label: string }> = [
   { id: 'app', label: 'App' },
-  { id: 'game', label: '3D game' },
+  { id: 'game', label: 'Game' },
 ];
 
 export interface MakeBoxProps {

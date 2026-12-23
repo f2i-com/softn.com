@@ -172,7 +172,7 @@ describe('the brief wizard', () => {
     expect(useAIStore.getState().setupDialog).toBeNull();
   });
 
-  it('offers both 3D scenes for a game, and the name’s limit is said where it is typed', async () => {
+  it('offers 3D and 2D scenes for a game, and the name’s limit is said where it is typed', async () => {
     useAIStore.setState(READY);
     draw({ initial: newBrief({ text: 'Spot five coins on the island.', kind: 'game' }) });
     expect(host.querySelector('#brief-wizard-title')?.textContent).toBe('New game');
@@ -184,6 +184,7 @@ describe('the brief wizard', () => {
     type('brief-app-name', 'Lantern Lane');
     expect(said()).toBe('');
     expect(pick('Coin Arena').getAttribute('aria-pressed')).toBe('true');
+    expect([...host.querySelectorAll('.st-scenes strong')].map((name) => name.textContent)).toEqual(['Coin Arena', 'Maple Shrine', 'Flag Run', 'Garden Walk', 'Sky Raid']);
     act(() => pick('Maple Shrine').click());
     act(() => pick('TypeScript').click());
     await press('Build it');
@@ -193,7 +194,7 @@ describe('the brief wizard', () => {
   it('turns an app into a game without keeping what a game cannot have', () => {
     draw({ initial: { ...BRIEF, appFormat: 'container', logicLanguage: 'python', containerBackend: 'php' } });
     expect(radio('PHP')!.checked).toBe(true);
-    act(() => radio('3D game')!.click());
+    act(() => radio('Game')!.click());
     expect(pick('Python')).toBeUndefined();
     expect(pick('JavaScript').getAttribute('aria-pressed')).toBe('true');
     expect(pick('Not kept').getAttribute('aria-pressed')).toBe('true');

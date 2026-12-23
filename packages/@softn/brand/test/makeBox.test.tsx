@@ -59,7 +59,7 @@ describe.each([['a link', drawLink], ['a button', () => drawKept()]])('with %s',
 
   it('asks the same question, offers the same two kinds and the same button', () => {
     expect(box().labels![0].textContent).toBe('What do you want to make?');
-    expect([...host.querySelectorAll('fieldset label')].map((l) => l.textContent)).toEqual(['App', '3D game']);
+    expect([...host.querySelectorAll('fieldset label')].map((l) => l.textContent)).toEqual(['App', 'Game']);
     expect(kind('app').checked).toBe(true);
     expect(named('Build it')).toBeTruthy();
   });

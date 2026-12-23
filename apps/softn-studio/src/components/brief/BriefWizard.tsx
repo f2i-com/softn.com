@@ -11,6 +11,9 @@ import { AIStatusPill, openSetupFor, useAIReadiness } from '../ai/AIStatusPill';
 import { NoticeSlot } from '../common/NoticeSlot';
 import arenaImage from './arena.jpg';
 import groveImage from './grove.jpg';
+import platformerImage from './platformer-2d.jpg';
+import adventureImage from './adventure-2d.jpg';
+import shooterImage from './shooter-2d.jpg';
 
 export interface BriefSubmission {
   /** Show the plan before anything is built. */
@@ -56,8 +59,11 @@ const STYLES: ReadonlyArray<{ id: VisualStyle; label: string; bars: ReadonlyArra
 ];
 
 const GAME_SCENES = [
-  { id: 'arena', name: 'Coin Arena', image: arenaImage, detail: 'Open arena, 3 coins' },
-  { id: 'grove', name: 'Maple Shrine', image: groveImage, detail: 'Wooded island, 5 coins' },
+  { id: 'arena', name: 'Coin Arena', image: arenaImage, detail: '3D, an open arena' },
+  { id: 'grove', name: 'Maple Shrine', image: groveImage, detail: '3D, a wooded island' },
+  { id: 'platformer-2d', name: 'Flag Run', image: platformerImage, detail: '2D, run and jump' },
+  { id: 'adventure-2d', name: 'Garden Walk', image: adventureImage, detail: '2D, seen from above' },
+  { id: 'shooter-2d', name: 'Sky Raid', image: shooterImage, detail: '2D, a space shooter' },
 ] as const;
 
 const TARGETS: ReadonlyArray<{ id: RuntimeTarget; label: string; hint: string }> = [
@@ -406,7 +412,7 @@ export const BriefWizard: React.FC<BriefWizardProps> = ({ initial, onBack, onSub
 
           {supportsWeb && (
             <div className="st-segmented" role="radiogroup" aria-label="What kind">
-              {[{ on: false, label: 'App' }, { on: true, label: '3D game' }].map(({ on, label }) => (
+              {[{ on: false, label: 'App' }, { on: true, label: 'Game' }].map(({ on, label }) => (
                 <label key={label} className="st-segment" data-checked={game === on || undefined}>
                   <input type="radio" name="brief-kind" checked={game === on} onChange={() => setGame(on)} />
                   {label}

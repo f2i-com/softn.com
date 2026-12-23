@@ -300,16 +300,16 @@ async function gameTool(call: AgentToolCall, files: Map<string, VFSFile>, ctx: T
       inspectedGames.set(ctx.seen, versions);
       return { subject, content, isError: false };
     }
-    const creating = call.name === 'create_game';
+    const creating = call.name === 'create_game' && !hasGameFiles(files);
     if (!creating) {
       const seen = inspectedGames.get(ctx.seen);
       if (!seen || seen.size !== versions.size || [...versions].some(([path, version]) => seen.get(path) !== version)) {
         return fail(subject, 'Call inspect_game before editing. The scene is new or changed since the last inspection.');
       }
     }
-    const { project, records } = creating
-      ? game.createGamePlan(call.input, files, brief, ctx.blueprint)
-      : game.editGamePlan(call.input, files);
+    const { project, records, note } = creating
+      ? { ...game.createGamePlan(call.input, files, brief, ctx.blueprint), note: '' }
+      : game.sceneToolPlan(call.name, call.input, files);
     if (!records.length) return { subject, content: 'The game already matches these settings.', isError: false };
     const diff: LineDiff[] = [];
     const read: string[] = [];
@@ -321,10 +321,11 @@ async function gameTool(call: AgentToolCall, files: Map<string, VFSFile>, ctx: T
         return fail(subject, 'Game tools can only change canonical text files.');
       }
       if (!creating && !versions.has(path) && !/^world\/-?\d+_-?\d+\.json$/.test(path)
-        && !['studio-render.json', 'studio-edit.json', 'manifest.json', 'index.html', 'backend/index.js', 'backend/index.ts', 'backend/schema.sql'].includes(path)) {
+        && !['studio-render.json', 'studio-edit.json', 'manifest.json', 'index.html', 'sdk.js', 'backend/index.js', 'backend/index.ts', 'backend/schema.sql'].includes(path)) {
         return fail(subject, 'This edit would also change ' + path + '. Use the Game Studio editor for this operation.');
       }
-      if (creating || !versions.has(path)) {
+      // Nobody reads the generated SDK. A newer one comes with what the scene now uses.
+      if (creating || !versions.has(path) && path !== 'sdk.js') {
         const refusal = checkWrite(path, ctx.seen, current, creating ? 'replace' : 'edit');
         if (refusal) read.push(path);
       }
@@ -340,7 +341,7 @@ async function gameTool(call: AgentToolCall, files: Map<string, VFSFile>, ctx: T
     return {
       subject: project.name, changed: true, transactionId, diff, isError: false,
       content: (creating ? 'Created ' : 'Updated ') + project.name + ' in ' + records.map(({ path }) => path).join(', ') + '.\n'
-        + (creating ? game.describeGame(project) : project.nodes.length + ' objects. Use inspect_game for the current scene.'),
+        + (creating ? game.describeGame(project) : (note && note + '\n') + project.nodes.length + ' objects. Use inspect_game for the current scene.'),
     };
   } catch (error) {
     return fail(subject, error instanceof Error ? error.message : String(error));
@@ -375,6 +376,10 @@ export async function executeTool(call: AgentToolCall, ctx: ToolContext): Promis
     case 'create_game':
     case 'inspect_game':
     case 'edit_game':
+    case 'upgrade_graphics':
+    case 'model_object':
+    case 'edit_sprites':
+    case 'build_level':
       return gameTool(call, files, ctx);
     case 'design_database': {
       const subject = str(input, 'name') ?? 'database';

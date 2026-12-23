@@ -239,7 +239,7 @@ describe('runtime directory integration', () => {
     const links = [...container.querySelectorAll('a')];
     const href = (name: string) => links.find(a => (a.getAttribute('aria-label') ?? a.textContent)?.startsWith(name))?.getAttribute('href');
     expect(href('Make an app with AI')).toBe('http://localhost:1423');
-    expect(href('Make a 3D game')).toBe('http://localhost:1425/game/');
+    expect(href('Make a game')).toBe('http://localhost:1425/game/');
     expect(href('Make an app by hand')).toBe('http://localhost:1422');
     expect(href('Publish an app')).toBe('http://localhost:1421/publish');
     expect(href('Browse all apps')).toBe('http://localhost:1421/apps');

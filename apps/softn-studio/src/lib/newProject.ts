@@ -37,6 +37,15 @@ export function supportsWebApps(): boolean {
   return !isHostedEditor() || hostedWebContainersEnabled();
 }
 
+/** The 2D scene that an idea asks for in so many words. It can be changed in the form. */
+function sceneFor(text: string): Pick<ProjectBrief, 'gameTemplate'> {
+  if (/\b3-?d\b/i.test(text)) return {};
+  const flat = /\b2-?d\b|pixel[- ]?art|side[- ]?scroll|top[- ]?down/i.test(text);
+  if (/shoot ?'?em ?up|\bshmup|space (shooter|invaders)/i.test(text) || (flat && /shoot|space ?ship|spaceship|aliens?\b/i.test(text))) return { gameTemplate: 'shooter-2d' };
+  if (/top[- ]?down/i.test(text) || (flat && /adventure|\brpg\b|maze|dungeon|farm|explor|village/i.test(text))) return { gameTemplate: 'adventure-2d' };
+  return flat ? { gameTemplate: 'platformer-2d' } : {};
+}
+
 /** The brief for an idea, with everything the person was not asked about at its default. */
 export function newBrief(idea: Idea): ProjectBrief {
   const web = supportsWebApps();
@@ -49,7 +58,7 @@ export function newBrief(idea: Idea): ProjectBrief {
     authNeeded: false,
     style: 'clean',
     appFormat: web ? 'container' : 'ui',
-    ...(idea.kind === 'game' && web ? { gameStudio: true } : {}),
+    ...(idea.kind === 'game' && web ? { gameStudio: true, ...sceneFor(idea.text) } : {}),
     logicLanguage: 'javascript',
     referenceImages: [],
   };
