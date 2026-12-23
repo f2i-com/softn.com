@@ -113,6 +113,25 @@ describe('check_app', () => {
 });
 
 describe('inspect_preview', () => {
+  it('waits for a game that a slow computer takes long to start before it tries a control', async () => {
+    // It draws its first picture after nine seconds.
+    const game = `document.getElementById('score').textContent = 'Loading';
+setTimeout(() => {
+  const view = document.getElementById('view'), score = document.getElementById('score');
+  score.textContent = '0 / 1';
+  view.addEventListener('keydown', () => { score.textContent = '1 / 1'; });
+  view.setAttribute('data-game-renderer', 'webgl2');
+}, 9000);`;
+    const files = vfs({
+      'manifest.json': JSON.stringify({ name: 'Slow', version: '1.0.0', engine: 2, main: 'index.html' }),
+      'index.html': '<!doctype html><html><head><title>Slow</title></head><body><canvas id="view"></canvas><p id="score"></p><script src="game.js"></script></body></html>',
+      'game.js': game, 'scene.json': '{}', 'sdk.js': '',
+    });
+    const result = await browserEnvironment.inspectPreview(files, 'index.html', { key: 'w', ms: 100 });
+    expect(result.text).toContain('Before: 0 / 1\nAfter: 1 / 1');
+    expect(result.ok).toBe(true);
+  }, 60000);
+
   it('describes headings, text and controls like an accessibility tree', async () => {
     const result = await browserEnvironment.inspectPreview(
       vfs({

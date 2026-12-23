@@ -684,7 +684,9 @@ async function renderV2ContainerHeadless(
       const shown = () => (viewport.textContent ?? '').replace(/\s+/g, ' ').trim();
       const game = hasGameFiles(files) && targetPage === handle.manifest.main;
       const renderer = () => handle.shadowRoot.getElementById('view')?.getAttribute('data-game-renderer');
-      if (game) await settle(shown, () => !!renderer() || errors.length > 0, 300, 8_000, 8_000);
+      // A control check needs the game itself, so a slow computer gets longer to start it.
+      const starting = input ? 30_000 : 8_000;
+      if (game) await settle(shown, () => !!renderer() || errors.length > 0, 300, starting, starting);
       else await settle(shown, () => true, 300, 4_000, 300);
       const api = game && renderer();
       if (game && !api && !errors.length) warnings.push('Game Studio did not report a renderer before the check finished. Verify the scene in Play.');
