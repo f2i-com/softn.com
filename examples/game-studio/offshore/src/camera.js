@@ -60,7 +60,7 @@ export function makeCamera(game, ride) {
         }
         wide = narrow ? 64 + 6 * fast + 6 * inside : 50 + 7 * fast + 16 * inside
       }
-      const { peel, front, pace } = wave.u
+      const { pace } = wave.u
       if (fresh) {
         eye.copy(goal)
         aim.copy(look)

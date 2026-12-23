@@ -14,10 +14,10 @@ node packages/@softn/game/bench/browser.mjs "Cloud Post" --webgpu --route --no-c
 node packages/@softn/game/bench/browser.mjs "Cloud Post" --webgpu --route --complete-start
 node packages/@softn/game/bench/browser.mjs "Neon Run" --webgpu
 node packages/@softn/game/bench/browser.mjs "Cloud Post" --resident --no-lod --no-culling
-node packages/@softn/game/bench/browser.mjs "Snowcap Sprint"
-node packages/@softn/game/bench/browser.mjs "Snowcap Sprint" --no-instancing --sweep
-node packages/@softn/game/bench/browser.mjs "Snowcap Sprint" --no-instancing --tree
-node packages/@softn/game/bench/browser.mjs "Snowcap Sprint" --sweep
+node packages/@softn/game/bench/browser.mjs "Slalom Course"
+node packages/@softn/game/bench/browser.mjs "Slalom Course" --no-instancing --sweep
+node packages/@softn/game/bench/browser.mjs "Slalom Course" --no-instancing --tree
+node packages/@softn/game/bench/browser.mjs "Slalom Course" --sweep
 node packages/@softn/game/bench/browser.mjs "Stunt Lab"
 node packages/@softn/game/bench/browser.mjs "Stunt Lab" --full
 node packages/@softn/game/bench/browser.mjs "Silk Sky" --webgpu --restart
@@ -34,7 +34,7 @@ Use `--restart` to compare the initial physics setup with a restart in the same 
 
 Use `--fixed-budget` to disable adaptive scene scheduling and `--sync-physics` to measure synchronous physics startup. Compare Cloud Post with and without `--immediate-unload` to see how many batches can be reused. F3 reports the most recent physics setup slice count and longest slice separately from running physics.
 
-Use `--full` for full resolution and full effects. Adding `--performance` keeps that resolution while reducing effects. The script opens Studio in a fresh browser context per example, warms up the game and reads six consecutive F3 reports. It releases the harness in Stunt Lab and launches the board in Snowcap Sprint. Use `--no-instancing` to disable automatic batches and `--tree` or `--sweep` to select a collision broad phase. It runs the other examples in their initial state. Update includes physics. Submit measures CPU time spent issuing draw calls. The difference between frame time and these CPU timings also includes scheduling, presentation and any wait for the GPU.
+Use `--full` for full resolution and full effects. Adding `--performance` keeps that resolution while reducing effects. The script opens Studio in a fresh browser context per example, warms up the game and reads six consecutive F3 reports. It releases the harness in Stunt Lab and launches the board in Slalom Course. Use `--no-instancing` to disable automatic batches and `--tree` or `--sweep` to select a collision broad phase. It runs the other examples in their initial state. Update includes physics. Submit measures CPU time spent issuing draw calls. The difference between frame time and these CPU timings also includes scheduling, presentation and any wait for the GPU.
 
 For Cloud Post, `--route` flies to all six docks, delivers the parcels, restarts and records two more F3 reports. Compare the cache hits and the time spent submitting frames with and without `--no-cache`. Use `--complete-start` to turn off incremental activation while keeping the same cache settings. Add `--immediate-unload` to release all departing meshes at once. Use `--no-gpu-culling` to turn off the compute pass and keep occlusion checks on the CPU. Use `--no-culling` to turn off wall tests while keeping the WebGPU frustum pass. Check F3 for instances tested before comparing dense scenes. F3 reports average timings and peak queue sizes over a sampling window. Use a browser trace to measure an individual slow frame. For Neon Run, the script imports the Godot project before timing Play so that the measurement includes loading the road textures and excludes conversion.
 
@@ -151,7 +151,7 @@ These earlier local CPU measurements use Node 24, three warmups and the median o
 
 | Workload | Before (ms) | After (ms) |
 | --- | ---: | ---: |
-| Snowcap Sprint, board travelling straight at 16 m/s | 2.70 | 0.69 |
+| Slalom Course, board travelling straight at 16 m/s | 2.70 | 0.69 |
 | Town with 512 bodies | 12.35 | 3.87 |
 | Gate crossings with 512 bodies | 21.53 | 13.87 |
 | Cloud Post at the dock | 7.49 | 3.33 |
@@ -186,7 +186,9 @@ For the particle tests, run `npm run e2e -- game-studio-particle-collisions.spec
 
 In the WebGL 2 pixel test, drawing a grid of 512 coloured boxes took 512 draw calls with instancing disabled and eight with it enabled. Recolouring, moving and hiding individual boxes produced the same image within two levels per 8-bit channel. A 131,072-point Nebula emitter used one draw, moved with time, disappeared when disabled and reproduced the original pixels on restart. Run `npm run e2e -- game-studio-gpu.spec.ts` to repeat the test on a built site. This comparison uses the SDK with a single orthographic colour pass. Real games also have shadows, reflections, UI and other objects.
 
-### Snowcap Sprint
+### Slalom Course
+
+This scene and Rally Chassis are for tests and measurements. They are in `examples/game-studio` and not in the menu of Studio. The script opens them as files.
 
 The course starts with 340 visible instanced objects in seven batches, 125 registered bodies and 8,192 GPU snowflakes. F3 counts the instances and nonempty batches submitted before culling and reports active particle counts. Pair checks cover the latest discrete physics tick. A zero count between gates is normal because the tree excludes distant bodies.
 
@@ -224,7 +226,7 @@ These figures compare the automatic settings shipped after the first investigati
 | --- | ---: | ---: | ---: | ---: |
 | Stunt Lab | 119.0–119.5 | 75.6–76.2 | 43.6–43.8 | 18.1–18.4 |
 | Puppet Lab | 104.0 | 77.4 | 0.3 | 0.2 |
-| Dune Rally | 85.0 | 56.1 | 7.7 | 4.7 |
+| Rally Chassis | 85.0 | 56.1 | 7.7 | 4.7 |
 | Silk Sky | 125.7 | 81.7 | 45.9 | 33.6 |
 | Lantern Vale | 99.8 | 60.9 | 0 | 0 |
 | Prism Port | 44.5 | 40.4 | 0 | 0 |
@@ -245,7 +247,7 @@ Short diagnostic runs of exported games in SoftN Web used headless Chromium, sof
 | --- | ---: | ---: | ---: | ---: |
 | Stunt Lab | 597 | 120–211 | 359 | 45–83 |
 | Puppet Lab | 361 | 139–165 | 3.3 | 0.4–0.5 |
-| Dune Rally | 243 | 102–146 | 13.2 | 12.2–17.0 |
+| Rally Chassis | 243 | 102–146 | 13.2 | 12.2–17.0 |
 | Silk Sky | 272 | 140–182 | 70.9 | 49.0–69.6 |
 | Lantern Vale | 293 | 95–134 | 0 | 0 |
 

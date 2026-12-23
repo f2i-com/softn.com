@@ -1,4 +1,3 @@
-import * as THREE from 'three'
 import { breaks, planned, wavesInAHeat } from './breaks.js'
 import { makeCamera } from './camera.js'
 import { makeHud, points } from './hud.js'
@@ -7,6 +6,7 @@ import { makeLineup } from './lineup.js'
 import { autopilot, makeRide } from './ride.js'
 import { makeRider } from './rider.js'
 import { takeSea } from './sea.js'
+import { makePace } from '../../arcade/src/pace.js'
 import { makeSound } from './sound.js'
 import { makeSpray, sprayFragment } from './spray.js'
 import { makeWake } from './wake.js'
@@ -119,7 +119,7 @@ function makeSession(game) {
       paddleOut()
     })
     else if (action === 'home') cover(home)
-    else if (action === 'next') state.scene === 'scored' && cover(onward)
+    else if (action === 'next' && state.scene === 'scored') cover(onward)
     else if (action === 'sound') {
       state.sound = sound.on = !state.sound
       if (!state.sound) sound.hush()
@@ -138,13 +138,11 @@ function makeSession(game) {
     state.shown = -1
     visit(state.chosen)
   }
-  let slow = 0,
-    timed = 0
+  const pace = makePace()
   /** Nobody has to find the setting: a picture that is late for seconds becomes a lighter one. */
   function watch(interval) {
-    if (state.asked || !state.fine || state.clock < 1.5 || interval > 250) return
-    slow += (interval - slow) * 0.03
-    if (++timed > 100 && slow > 25) picture(false)
+    if (state.asked || !state.fine || state.clock < 1.5) return
+    if (pace.late(interval)) picture(false)
   }
   function choose(i) {
     state.chosen = i

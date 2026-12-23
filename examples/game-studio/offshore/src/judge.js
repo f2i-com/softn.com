@@ -3,7 +3,7 @@ const degree = 57.29578
 
 /** Watches a ride, names what happens in it and gives it a score from 0 to 10. */
 export function makeJudge(ride) {
-  let way = 0, turned = 0, low = 0, high = 0, speed = 0, critical = 0, still = 0, raw = 0, tube = 0, done = {}, last = ''
+  let way = 0, turned = 0, low = 0, high = 0, speed = 0, critical = 0, still = 0, raw = 0, done = {}, last = ''
   const judge = {
     /** What has just been done, for the display. */
     calls: [],
@@ -13,7 +13,7 @@ export function makeJudge(ride) {
     /** How much a wave has to hold here for about six points. */
     par: 7.6,
     begin() {
-      way = turned = still = raw = tube = 0
+      way = turned = still = raw = 0
       done = {}
       last = ''
       judge.calls.length = judge.moves.length = 0
@@ -39,11 +39,9 @@ export function makeJudge(ride) {
         return
       }
       if (ride.covered) {
-        tube += dt
         way = 0
         return
       }
-      tube = 0
       const now = Math.abs(ride.turning) > 0.85 ? Math.sign(ride.turning) : 0
       if (now && now === way) {
         still = 0

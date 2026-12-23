@@ -416,10 +416,13 @@ test.describe('linked assets and physics', () => {
     }
   });
 
-  test('guide a marble to all five markers on the seven-part Tilt Garden board', async ({ page }) => {
+  test('guide a marble to all five markers on the seven-part Tilting Board', async ({ page }) => {
     const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
     await click('Project menu');
-    await click('Load Tilt Garden');
+    const chooser = page.waitForEvent('filechooser');
+    await click('Open project');
+    await (await chooser).setFiles(resolve('examples/game-studio/Tilting-Board.game.json'));
+    await expect(page.getByText('Tilting Board', { exact: true }).first()).toBeVisible();
     await page.locator('button.node').filter({ hasText: 'Jade board' }).click();
     await expect(page.getByLabel('Collider parts').getByRole('button', { includeHidden: true })).toHaveCount(7);
     await click('Play');
@@ -433,15 +436,17 @@ test.describe('linked assets and physics', () => {
   });
 });
 
-test('carry the capsule player across Skyport on a ferry and motorized slider', async ({ page }) => {
+test('carry the capsule player of the ferry crossing over a ferry and a motorized slider', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
   test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
     typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   await click('Project menu');
-  await click('Load Skyport');
-  await expect(page.getByText('Skyport', { exact: true }).first()).toBeVisible();
+  const chooser = page.waitForEvent('filechooser');
+  await click('Open project');
+  await (await chooser).setFiles(resolve('examples/game-studio/Ferry-Crossing.game.json'));
+  await expect(page.getByText('Ferry Crossing', { exact: true }).first()).toBeVisible();
   await click('Play');
   await expect.poll(() => textIn(page, '#message'), { timeout: 30000 }).toContain('board the ferry');
   await page.keyboard.down('d');
@@ -454,14 +459,16 @@ test('carry the capsule player across Skyport on a ferry and motorized slider', 
   } finally { await page.keyboard.up('d'); }
 });
 
-test('exercise motorized flippers with the Motor Works controls in ZIPP', async ({ page }) => {
+test('exercise motorized flippers with the controls of the hinge table in ZIPP', async ({ page }) => {
   await keepShadowRoots(page);
   await page.goto('/game/');
   test.skip(!await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2') &&
     typeof OffscreenCanvas !== 'undefined' && new OffscreenCanvas(1,1).getContext('webgl2'))), 'Requires WebGL 2.');
   const click = async (name: string) => page.getByRole('button', { name, exact: true }).click();
   await click('Project menu');
-  await click('Load Motor Works');
+  const chooser = page.waitForEvent('filechooser');
+  await click('Open project');
+  await (await chooser).setFiles(resolve('examples/game-studio/Hinge-Table.game.json'));
   await expect(page.getByRole('button', { name: 'Left flipper', exact: true })).toBeVisible();
   await click('Script');
   const editor = page.getByLabel('Game script');

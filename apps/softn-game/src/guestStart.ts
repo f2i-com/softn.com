@@ -12,6 +12,7 @@ export function holdSounds(out: SoundOutput, waiting: () => boolean) {
       new Promise(resolve => { held.set(source, () => resolve(out.play(source, options))); }),
     stop: handle => out.stop(handle),
     setGain: (handle, volume) => out.setGain?.(handle, volume),
+    setRate: (handle, rate) => out.setRate?.(handle, rate),
     pause: out.pause && (handle => out.pause!(handle)),
     resume: out.resume && (handle => out.resume!(handle)),
   };

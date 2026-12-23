@@ -26,13 +26,13 @@ const games = {
   'Maple Shrine': `export { createGrove as default } from '@softn/game'`,
   Skybound: `import p from '${examples}skybound/projects/Driftwood.game.json'; export default () => p`,
   'Cloud Post': `export { cloudPost as default } from '${examples}Cloud-Post.ts'`,
-  'Snowcap Sprint': `export { snowcapSprint as default } from '${examples}Snowcap-Sprint.ts'`,
+  'Slalom Course': `export { slalomCourse as default } from '${examples}Slalom-Course.ts'`,
   'Wildlight Ridge': `export { wildlightRidge as default } from '${examples}Wildlight-Trail.ts'`,
   'Manta School': `export { mantaSchool as default } from '${examples}Manta-School.ts'`,
   'Lantern Vale': `export { lanternVale as default } from '${examples}Lantern-Vale.ts'`,
   'Silk Sky': `import p from '${examples}Silk-Sky.game.json'; export default () => p`,
   'Stunt Lab': `import p from '${examples}Stunt-Lab.game.json'; export default () => p`,
-  'Dune Rally': `import p from '${examples}Dune-Rally.game.json'; export default () => p`,
+  'Rally Chassis': `import p from '${examples}Rally-Chassis.game.json'; export default () => p`,
 };
 
 /**

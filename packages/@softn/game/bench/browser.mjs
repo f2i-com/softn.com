@@ -1,7 +1,15 @@
 // With Game Studio running, e.g. node packages/@softn/game/bench/browser.mjs "Stunt Lab" --full
 // Observe the same F3 meter players see. No script replacement or script access
 // to host state. Each sample covers at least half a second.
+import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
+
+// Scenes for tests and measurements. They are not in the menu, so Studio opens them as files.
+const examples=new URL('../../../../examples/game-studio/',import.meta.url);
+const fixtures={
+  'Slalom Course':async()=>JSON.stringify((await import(new URL('Slalom-Course.ts',examples))).slalomCourse()),
+  'Rally Chassis':()=>readFile(new URL('Rally-Chassis.game.json',examples),'utf8'),
+};
 
 const options=process.argv.slice(2);
 const full=options.includes('--full');
@@ -48,7 +56,7 @@ const worldFlags=[['--no-lod','Automatic LOD'],['--no-culling','Occlusion cullin
 const broad=options.includes('--tree')?'tree':options.includes('--sweep')?'sweep':'auto';
 const effects=options.includes('--performance')?'performance':full?'full':'';
 const samples=options.filter(t=>!t.startsWith('--'));
-if(!samples.length)samples.push('Stunt Lab','Dune Rally','Puppet Lab','Silk Sky','Lantern Vale');
+if(!samples.length)samples.push('Stunt Lab','Rally Chassis','Puppet Lab','Silk Sky','Lantern Vale');
 const url=process.env.SOFTN_GAME_URL ?? 'http://localhost:1425/game/';
 const browser=await chromium.launch({
   channel:gpu || gl ? 'chromium' : undefined,
@@ -84,7 +92,11 @@ try {
       await click('Open converted scene');
       await page.getByRole('button',{name:'Edit material nodes',exact:true}).waitFor();
     }else{
-      await click('Load '+name);
+      if(fixtures[name]){
+        const chooser=page.waitForEvent('filechooser');
+        await click('Open project');
+        await (await chooser).setFiles({name:name+'.game.json',mimeType:'application/json',buffer:Buffer.from(await fixtures[name]())});
+      }else await click('Load '+name);
       await page.getByRole('button',{name:'Project menu'}).getByText(name,{exact:true}).waitFor();
     }
     // Keep the same renderer, geometry and camera for both measurements.
@@ -147,7 +159,7 @@ try {
       }).observe(output,{childList:true,characterData:true,subtree:true});
     });
     await page.waitForFunction(()=>window.frameSamples.length>=2);
-    if(name==='Stunt Lab'||name==='Snowcap Sprint')await page.keyboard.press('Space');
+    if(name==='Stunt Lab'||name==='Slalom Course')await page.keyboard.press('Space');
     const flight=route && name==='Cloud Post';
     if(flight){
       const message=text=>page.waitForFunction(text=>window.findHUD('#message').textContent.includes(text),text);

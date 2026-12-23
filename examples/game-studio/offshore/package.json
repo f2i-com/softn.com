@@ -1,8 +1,4 @@
 {
-  "name": "offshore",
   "private": true,
-  "type": "module",
-  "scripts": {
-    "build": "node tools/build.mjs"
-  }
+  "type": "module"
 }

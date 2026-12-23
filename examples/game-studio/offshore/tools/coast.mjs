@@ -1,5 +1,5 @@
 // Land on the horizon: ridges, gullies, green slopes and cliffs where the sea has cut them.
-import { linear, writeGltf } from './gltf.mjs'
+import { linear, writeGltf } from '../../arcade/tools/gltf.mjs'
 
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v))
 const smooth = (a, b, v) => {

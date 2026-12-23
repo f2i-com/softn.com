@@ -2,7 +2,7 @@
 
 A surfing game on three breaks. Paddle for a wave, stand up, climb and drop along its face, ride inside the tube and leave over the top before it closes out. Five judges score every wave, and the best two of three count against two other surfers.
 
-Open it in Game Studio with **Examples → Offshore**. `npm run games:offshore` writes `dist/Offshore.softn` for the player and `dist/Offshore.game.json` for **Open project**.
+Open it in Game Studio with **Examples → Offshore**. `npm run games:build -- offshore` writes `dist/Offshore.softn` for the player and `dist/Offshore.game.json` for **Open project**.
 
 ## Play
 

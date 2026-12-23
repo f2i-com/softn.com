@@ -21,11 +21,16 @@ The SDK batches compatible primitives in Play. Use **Scene settings → Environm
 | **Load Skybound** | Start a journey at Driftwood Quay. Ask Sinder for directions with Q, interact with E and read the route chart with C. | Inspect the ship and village. The [source project](skybound/README.md) includes the ZIPP hooks, local XDB journal and both editable islands. |
 | **Load Bellspire** | Test the bell puzzle directly from its landing shelf. | Move a bell, export this island and replace the embedded `bellspire` archive in Skybound before exporting the parent. |
 | **Load Offshore** | Hold W to paddle and press Space to stand up. A climbs the wave, D drops down and S stalls for the tube. | Select **Ocean** and open **Material → Open GLSL editor** to see the wave. The [source](offshore/README.md) makes the wave, the surfer and the sounds in code. |
+| **Load Snowcap Sprint** | Carve with A and D through the gates, tuck with W and brake with S. Hold Space before a kicker and let go to jump. In the air A and D spin, W and S flip. | Select **Snow 1** and open **Material → Open GLSL editor** to see how the snow is combed. The [source](snowcap-sprint/README.md) makes the mountain, the trees and the rider in code. |
+| **Load Motor Works** | Hold Space and let go to shoot the ball. A and D are the flippers. The job card says which shot builds the next part of the car. | Select **Playfield 1** and open **Material → Open GLSL editor** to see how the lamps shine through the artwork. The [source](motor-works/README.md) draws the table, the artwork and the sounds in code. |
+| **Load Cargo Drop** | Move the crane with W, A, S and D and hoist with the up and down arrows. Lower the yellow frame onto a box to take it, set it on its place aboard and let go with Space. | Select **Container 1** and open **Material → Open GLSL editor** to see how one box becomes folded, painted and rusty steel. The [source](cargo-drop/README.md) makes the harbour, the crane and the sounds in code. |
+| **Load Tilt Garden** | Lean the tray with the arrow keys or drag with the mouse. Light every stone lantern with the marble, then roll it to the stone ring. | Select **Ground 1** and open **Material → Open GLSL editor** to see how two small pictures become moss, stone and raked sand. The [source](tilt-garden/README.md) makes the gardens, the glass and the sounds in code. |
+| **Load Parcel Express** | Click a sorter to turn it, or press its number. Send every parcel to the lorry with its colour and shape. | Select **Parcel** and open **Material → Open GLSL editor** to see how one box becomes cardboard, tape, a printed label or a present. The [source](parcel-express/README.md) makes the hall, the parcels and the sounds in code. |
+| **Load Skyport** | Run with A and D and jump with Space, as long as you hold it. Reach the airship before it casts off. With an umbrella, hold Space in the air to float. | Select **Stone** and open **Material → Open GLSL editor** to see how rocks get their layers, grass and mist. The [source](skyport/README.md) makes the harbour, the courier, the clouds and the sounds in code. |
 | **Load Wildlight Trail** | Hold W to gather four lights. Press Space to cross into Wildlight Ridge. Gather four more and return home with Space. | **Linked levels** embeds the ridge as its own Studio game. Press F3 to see resident tiles and vegetation. |
 | **Load Wildlight Ridge** | Follow the snow trail with W. R restarts a standalone run. | Change the weather preset, wind and cycle. Try the alpine terrain seed and resolution controls. |
 | **Load Manta School** | Swim through the rays with WASD or the arrows and find three sun pearls. Hold Space or the touch **Boost** button to swim faster. | Press F3 for character counts and skipped poses. Change the sampling rates in **Character detail**. |
 | **Load Cloud Post** | Hold D to pilot the blimp and press Space at each gold dock. A reverses. Deliver six parcels. | Press F3 to watch LOD, hidden objects and loaded cells. Under **Jet 0 → Particles → Collisions**, try changing the sphere's response from Bounce to Stick. |
-| **Load Snowcap Sprint** | Press Space to launch. Tap A/D to switch lanes. W boosts and S brakes. Cross six gold gates for a medal. | Press F3 to see 340 instances in seven batches and 125 bodies in the spatial tree. Stop, select **Powder → Particles** and tune the wind or shuffle the seed. Select **Stars** to change the burst at each gate. |
 | **Import Blender → Try Mosslight Hollow** | Watch fireflies around the cottage. | Select **Amber freckles** or **Moss** and change Seed, Spacing and Density. Look at the surface scatter nodes. |
 | **Import Godot → Try Beacon Bay** | Aim with D, A and A, pressing Space after each turn. | Open **Motion** and inspect the Compass selector and the independently timed Flash branch. |
 | **Load Prism Port** | Press W to ascend, D to cross the gallery and S to return to the dock. | Turn on **Show navigation mesh** to see stacked decks. Select **West lift** to inspect a level link. The **Observatory mirror** reflects a planet behind the camera. |
@@ -70,7 +75,7 @@ The six fountains use GPU collisions against a globe and a world plane. Select *
 | --- | --- | --- |
 | **Load Mirror Lake** | Sail through three glowing stars using WASD or arrows. | Select **Lake** to edit reflection and clarity. Adjust **Scene settings → Environment** or edit a paper lantern in **Prefabs**. |
 | **Load Trailrunner** | Hold D or Right and Shift to collect all three suns and reach the flags. | Open **Trail fox → Motion**. Choose Running and change the blend between Trot and Dash. |
-| **Load Dune Rally** | Use W for throttle, S for reverse, A and D to steer and Space to brake. Cross three gates. Each optional token saves half a second. | Inspect the chassis under **Physics** for wheel links, travel, suspension and grip. |
+| **Load Dune Rally** | Drive three stages against the clock with W, S, A and D. Space is the handbrake. Read the road book at the top for the next bend. | Inspect **Rally car → Physics** for wheel links, travel, suspension and grip, and give the back wheels less grip for longer slides. |
 | **Load Stunt Lab** | Press Space to release the harness. Nudge the dummy with A and D to land on the mat. The final pose holds when the limbs slow down. Press R to try again. | Pick the harness to adjust its breaking force or a thigh for cone and twist limits. |
 | **Import Godot → Try Star Port** | Space launches the ship between docks. P pauses and resumes a flight. | Compare `port.scn` with `port.tscn` and inspect **Motion** and the translated animation signals in **Script**. |
 
@@ -82,13 +87,13 @@ To inspect a small animated Blender hierarchy, open `Object-motion.blend` via **
 
 Unzip the pack. Open **Project menu → Prefabs → Import prefab**, choose a `.prefab.json` from `Prefabs`, then reopen **Prefabs**. Select a library item to place a linked copy at the displayed coordinates. Use **Apply to all**, **Revert** or **Unpack** to control which edits are shared.
 
-The pack includes a paper lantern, mountain pine, star pickup, fountain, rally chassis, stunt double and Pip. The fountain uses a Spray emitter. Place the chassis origin about 0.83 units above a flat track and send driving input with `game.physics.setVehicleInput(id, throttle, steering, brake)`. It includes its four tires. The race controller and decorative trim belong to Dune Rally. Place the stunt double above the floor and set joint iterations to 9 or more. Pip starts with physics enabled. Set **Physics weight** to 0 for an animated start and release the skin with `game.activateRagdoll(id)`. See `prefabs.mjs` for the SDK code that creates these files and validates two instances of each.
+The pack includes a paper lantern, mountain pine, star pickup, fountain, rally chassis, stunt double and Pip. The fountain uses a Spray emitter. Place the chassis origin about 0.83 units above a flat track and send driving input with `game.physics.setVehicleInput(id, throttle, steering, brake)`. It includes its four tires. `Rally-Chassis.game.json` is the small track that it was made on. Place the stunt double above the floor and set joint iterations to 9 or more. Pip starts with physics enabled. Set **Physics weight** to 0 for an animated start and release the skin with `game.activateRagdoll(id)`. See `prefabs.mjs` for the SDK code that creates these files and validates two instances of each.
 
 ## Lights, materials and moving surfaces
 
 - **Import Blender → Try Moonlight Harbour** opens a coastal village with a lighthouse, cottages and a small sailboat. In **Scene settings → Lights**, pick **Harbour beam** and use **Aim light**. Toggle **Distance fog**, adjust **Bloom**, then compare perspective and orthographic projection under **Game camera**.
 - **Import Godot → Try Neon Run** opens a night race. Press Space. Take the first ring in the middle, then use A, D, D, A and A to collect the remaining rings, releasing after each one. Select **Highway → Edit material nodes** to inspect the mapped road surface.
-- **Load Parcel Express** starts a sorting game. Hold A or D to send a box to its matching chute. Release the key between loads. Press R to restart. Inspect **Split conveyor → Physics** to change the surface speed, or select a parcel to see its motion locks.
+- Choose **Open project** and open `Split-Conveyor.game.json`, a small sorting game on the studio's own physics. Hold A or D to send a box to its matching chute. Release the key between loads. Press R to restart. Inspect **Split conveyor → Physics** to change the surface speed, or select a parcel to see its motion locks.
 
 ## Glass Reef
 
@@ -123,21 +128,21 @@ The original example files convert entirely in your browser. No Blender or Godot
 
 The import review lists conversions, approximations and skipped features. Review generated JavaScript and GLSL before running a project. Use projects from sources you trust.
 
-## Cargo Drop
+## Resting Loads
 
-Choose **Load Cargo Drop → Play**. Move the carriage with A or D and press Space or Down to release a load. Wait for each load to settle before dropping the next. The score depends on how neatly you stack all three. See **Script** for the impact impulse and sleep checks.
+Choose **Open project** and open `Resting-Loads.game.json`, a small stacking scene. Press **Play**. Move the carriage with A or D and press Space or Down to release a load. Wait for each load to settle before dropping the next. The score depends on how neatly you stack all three. See **Script** for the impact impulse and sleep checks.
 
-## Tilt Garden
+## Tilting Board
 
-Choose **Load Tilt Garden → Play**. Use the arrow keys or WASD to roll the pearl through all five markers. Follow the prompts and change direction after each pickup. Press R to restart. Stop and select **Jade board → Physics → Collider** to inspect the seven collision shapes on a single moving board. Select a numbered part to adjust its dimensions, offset and rotation.
+Choose **Open project** and open `Tilting-Board.game.json`, a small board on the studio's own physics. Press **Play**. Use the arrow keys or WASD to roll the pearl through all five markers. Follow the prompts and change direction after each pickup. Press R to restart. Stop and select **Jade board → Physics → Collider** to inspect the seven collision shapes on a single moving board. Select a numbered part to adjust its dimensions, offset and rotation.
 
-## Skyport
+## Ferry Crossing
 
-Choose **Load Skyport → Play**. Hold D or the right arrow to board the teal ferry, ride the gold lift and reach the far island. Jump with Space for the high coin. A or the left arrow takes you back for missed coins. R resets the game. Inspect **Pilot** for the capsule collider, **Cloud ferry** for the kinematic body and **Gold elevator** for the motorized slider.
+Choose **Open project** and open `Ferry-Crossing.game.json`, a small crossing on the studio's own physics. Press **Play**. Hold D or the right arrow to board the teal ferry, ride the gold lift and reach the far island. Jump with Space for the high coin. A or the left arrow takes you back for missed coins. R resets the game. Inspect **Pilot** for the capsule collider, **Cloud ferry** for the kinematic body and **Gold elevator** for the motorized slider.
 
-## Motor Works
+## Hinge Table
 
-Choose **Load Motor Works → Play** or open `Motor-Works.game.json`. Time the white guide line and press Space to launch. Use A and D or the left and right arrows for the flippers. Light all three bumpers and land seven hits. Space relaunches after a drain. R resets the table.
+Choose **Open project** and open `Hinge-Table.game.json`, a small pinball table on the studio's own physics. Press **Play**, time the white guide line and press Space to launch. Use A and D or the left and right arrows for the flippers. Light all three bumpers and land seven hits. Space relaunches after a drain. R resets the table.
 
 Select **Left flipper → Physics → Joint** to edit its motor and angle limits. In **Script**, look for `raycast` to see how the guide line stops at the first collider and `overlapSphere` to see how a nearby ball raises the bumper rings.
 

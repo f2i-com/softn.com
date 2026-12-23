@@ -1,6 +1,5 @@
 import * as THREE from 'three'
 import { waveCode } from './ocean.js'
-import { footColumn } from './profile.js'
 
 const slots = 40
 const each = 1 / 30

@@ -121,7 +121,7 @@ audio.play(game.project.sounds.harbour, { loop: true, volume: 0.4 }).then(({ han
 })
 ```
 
-Use `setGain(handle, value)` for one active sound and `setVolume(value)` for the master. Each clamps to 0–1. Older players can omit `setGain`. Blocked loops wait for the first key or pointer gesture. Call `audio.stop(handle)` to silence a loop without waiting for page teardown. `audio.pause?.(handle)` holds a sound where it is and `audio.resume?.(handle)` goes on from there.
+Use `setGain(handle, value)` for one active sound and `setVolume(value)` for the master. Each clamps to 0–1. Older players can omit `setGain`. Blocked loops wait for the first key or pointer gesture. Call `audio.stop(handle)` to silence a loop without waiting for page teardown. `audio.pause?.(handle)` holds a sound where it is and `audio.resume?.(handle)` goes on from there. `audio.setRate?.(handle, rate)` plays one sound faster and higher or slower and lower, from 0.25 to 4: with the speed of the wheels, a loop of a motor revs.
 
 ## Play two linked levels
 
@@ -199,9 +199,18 @@ Open **Scene settings → Environment** to adjust **World streaming**, **Automat
 
 ## Try Snowcap Sprint
 
-Open **Project menu → Load Snowcap Sprint** and press **Play**. Launch with Space or ↑, tap A or D to move one lane, hold W to boost and S to brake. Pass through six of the eight gold gates for a medal. Press R to retry. The [TypeScript project](../../../examples/game-studio/Snowcap-Sprint.ts) includes the JavaScript race logic.
+Open **Project menu → Load Snowcap Sprint** and press **Play**. Carve through the gates with A and D, tuck with W and brake with S. Hold Space before a kicker and let go at its lip. In the air A and D spin and W and S flip, and a landed trick takes time off. The [source](../../../examples/game-studio/snowcap-sprint/README.md) makes the mountain, the woods, the rider and the sounds in code.
 
-Press **F3** at the start to see the 340 instances in seven batches, 125 physics bodies and 8,192 snowflakes. The numbers change as you collect gates and kick up spray. Stop and select **Powder → Particles** to change the snow. Select **Stars** to tune the burst on each gate.
+### Draw one model many times
+
+In Play and in a `.softn` file the player draws the models of the scene. `game.objects.get(id)` moves, turns and hides such a model, but a script finds no meshes inside it. To draw a hundred of one tree, read the model's own file from the game and make an `InstancedMesh`. The file is `models/<node id>.gltf`:
+
+```js
+const answer = await fetch('./models/' + (node.model.archiveId ?? node.id) + '.gltf')
+const gltf = JSON.parse(await answer.text())
+```
+
+[`arcade/src/models.js`](../../../examples/game-studio/arcade/src/models.js) turns such a file into geometry and materials, and [`arcade/src/many.js`](../../../examples/game-studio/arcade/src/many.js) draws it at a list of places. Snowcap Sprint plants 4,000 trees this way.
 
 ## Explore Flutter Meadow
 
@@ -950,9 +959,9 @@ const bob = makeNode('sphere', 'bob', {
 });
 ```
 
-## Skyport and moving platforms
+## Moving platforms
 
-Choose **Load Skyport → Play**. Hold D or the right arrow to board the ferry and ride the gold lift. Press Space to collect the high coin. Use A or the left arrow to return, and R to reset.
+Open `Ferry-Crossing.game.json` from the example pack and choose **Play**. Hold D or the right arrow to board the ferry and ride the gold lift. Press Space to collect the high coin. Use A or the left arrow to return, and R to reset.
 
 - **Pilot** uses a capsule along its local Y axis. The radius defaults to the smallest half-extent of the body. Set `capsuleRadius` in world units to override it. Capsules participate in contacts, sensors, sweeps, raycasts and sphere overlaps.
 - **Cloud ferry** is a kinematic body. Velocity and spin move it without gravity or impulses. The player inherits the motion of the supporting platform. `support(id)` returns its object ID, `null` for the floor or `undefined` in the air.
@@ -966,17 +975,17 @@ const travel = physics.sliderPosition('lift') ?? 0;
 physics.setMotor('lift', travel < 1.6 ? 2 : 0, 250);
 ```
 
-## Cargo Drop and resting contacts
+## Resting contacts
 
-Choose **Load Cargo Drop → Play**. Move the carriage with A and D, then press Space or Down to drop a load. Let each load settle before dropping the next. The controller reads impact impulse and waits for the boxes to sleep. Press R to retry.
+Open `Resting-Loads.game.json` from the example pack and choose **Play**. Move the carriage with A and D, then press Space or Down to drop a load. Let each load settle before dropping the next. The controller reads impact impulse and waits for the boxes to sleep. Press R to retry.
 
 Rotating box faces and ground contacts can supply several points per collision. The solver reuses recent impulses for stable stacks. **Scene settings → Physics → Box iterations** sets `physics.solverIterations` from 3 to 24, default 12. **Allow sleep** sets `body.canSleep`. Players, sensors, jointed and driven bodies stay active. Impulses and support motion wake connected resting bodies.
 
 Use `game.physics.sleeping(id)` and `game.physics.wake(id)` when physics is active. `game.physics.contactsFor(id)` returns snapshots from the last fixed step. Events can include `point`, `pointCount` and `normalImpulse` in N·s. Other shapes and edge contacts can use a single point.
 
-## Tilt Garden and compound colliders
+## Compound colliders
 
-Choose **Load Tilt Garden → Play**. Follow the prompts with D, W, A, W and D to guide the pearl through all five markers. Change direction after collecting each marker. Select **Jade board → Physics → Collider → Compound** to inspect the seven shapes that move together. Select a numbered part to edit its size, offset and rotation. Add or duplicate parts up to a total of eight.
+Open `Tilting-Board.game.json` from the example pack and choose **Play**. Follow the prompts with D, W, A, W and D to guide the pearl through all five markers. Change direction after collecting each marker. Select **Jade board → Physics → Collider → Compound** to inspect the seven shapes that move together. Select a numbered part to edit its size, offset and rotation. Add or duplicate parts up to a total of eight.
 
 Custom colliders replace automatic visual bounds. Dimensions and offsets use world units along the local axes, independent of visual scale. Rotations use XYZ degrees. Capsule height includes both caps. Dynamic bodies use equal density across parts to compute their centre of mass and inertia. Overlapping regions count twice. A body pair produces one begin and end event. Use `colliderA` and `colliderB` on a contact or `collider` on a ray hit to identify the first relevant zero-based part.
 
@@ -997,9 +1006,9 @@ Set `game.physics.paused = true` to hold a result pose while the camera, scripts
 
 In a game hook, `game.physics.setForce('cart', [4, 0, 0])` sets a sustained force in newtons. An optional third argument applies it at a world point. `game.physics.setTorque('cart', [0, 1, 0])` sets sustained torque in N·m. Set either vector to zero to stop that input. Restart clears the inputs. Body gravity scale defaults to 1 and can be negative.
 
-## Parcel Express and moving surfaces
+## Moving surfaces
 
-Choose **Load Parcel Express → Play**. Hold A or D to route each parcel to the matching chute. Release between parcels. The order is A, D, D, A. Inspect **Mint · parcel 1 → Physics** for the locks and **Split conveyor** for surface velocity. The [editable project](../../../examples/game-studio/Parcel-Express.game.json) includes its controller.
+Open `Split-Conveyor.game.json` from the example pack and choose **Play**. Hold A or D to route each parcel to the matching chute. Release between parcels. The order is A, D, D, A. Inspect **Mint · parcel 1 → Physics** for the locks and **Split conveyor** for surface velocity. The [editable project](../../../examples/game-studio/Split-Conveyor.game.json) includes its controller.
 
 Dynamic bodies support `lockLinearAxes` and `lockAngularAxes` as three booleans in world X, Y, Z order. For side-on motion, set `lockLinearAxes: [false,false,true]` and `lockAngularAxes: [true,true,false]`. Full `lockRotation` still locks all spin. `linearDampingAxes` and `angularDampingAxes` supply additional damping on each world axis in the range 0–100.
 
@@ -1258,7 +1267,7 @@ Density is mass per cubic world unit. A one-unit cube of mass 1 floats half-subm
 
 ## Vehicles, ragdolls and breakable joints
 
-**Load Dune Rally** to inspect the chassis, wheel mount positions, travel, spring and damper rates, grip and motor settings. **Create wheel visuals** links scenery objects for missing tires. A wheel uses one suspension ray along the local down axis, so it cannot model full sidewall contacts. Forward is local −Z. Use `game.physics.setVehicleInput(id, throttle, steering, brake)` with throttle and steering from −1 to 1 and brake from 0 to 1. `vehicleState(id)` reports speed, steering and each wheel's pose, compression, load and support.
+**Load Dune Rally → Rally car** to inspect the chassis, wheel mount positions, travel, spring and damper rates, grip and motor settings. **Create wheel visuals** links scenery objects for missing tires. A wheel uses one suspension ray along the local down axis, so it cannot model full sidewall contacts. Forward is local −Z. Use `game.physics.setVehicleInput(id, throttle, steering, brake)` with throttle and steering from −1 to 1 and brake from 0 to 1. `vehicleState(id)` reports speed, steering and each wheel's pose, compression, load and support. A fifth value, the handbrake from 0 to 1, locks the wheels that do not steer, so the tail comes around. **Grip** on a wheel multiplies the grip of the vehicle: a little less at the back makes a car that slides, and less at the front one that runs wide. `game.physics.setVehicleGrip(id, share)` scales all of it for the ground under the car, for example 0.6 off the road, until restart.
 
 **Load Stunt Lab** to inspect a breakaway harness. Set `body.joint.breakForce` in newtons or `breakTorque` in newton metres. A fixed-step reaction above the threshold releases the joint. Inspect `game.physics.jointState(id)` or trigger a release with `game.physics.breakJoint(id)`. Restart restores the joint. The `cone` joint supports swing and twist limits in degrees.
 
@@ -1290,9 +1299,9 @@ game.setRagdoll(actorId, 0, 0.5)
 
 Pass a bone index as the fourth argument to `activateRagdoll` to target the impulse. Query `game.ragdollWeight(actorId)` and `game.bonePosition(actorId, index)` during play. Imported glTF bone clips have a sampling budget of 16,384 keys and 2,048 channels. Unsupported tracks, animated non-bone ancestors and oversized clips can cause a handoff from rest. Check the pose before tuning a fall.
 
-## Motor Works and physics queries
+## Hinge motors and physics queries
 
-Choose **Load Motor Works → Play** to try [the pinball example](../../../examples/game-studio/Motor-Works.game.json). Space launches along the moving guide line. A and D or the left and right arrows move the flippers. Hit the bumpers seven times and light all three. Space launches again after a drain. R resets.
+Open [the hinge table](../../../examples/game-studio/Hinge-Table.game.json) with **Project menu → Open project** and press **Play**. Space launches along the moving guide line. A and D or the left and right arrows move the flippers. Hit the bumpers seven times and light all three. Space launches again after a drain. R resets. **Motor Works** in the project menu is a whole pinball machine with [its own ball physics](../../../examples/game-studio/motor-works/README.md).
 
 A **Hinge** joint constrains a freely rotating dynamic body to an axle. Its axis is local to that body at rest. Set optional stops in degrees relative to the rest pose, a target speed in radians per second and a maximum torque in N·m. Zero speed brakes the hinge. Omitting speed releases the motor.
 

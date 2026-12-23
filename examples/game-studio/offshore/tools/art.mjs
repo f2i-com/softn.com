@@ -1,5 +1,5 @@
 // The pictures of the sea, worked out once while the game is built.
-import { base64 } from './bytes.mjs'
+import { base64 } from '../../arcade/tools/bytes.mjs'
 import { columns, firstPhase, lastPhase, reachArc, reachY, reachZ, rows, waveTable } from '../src/profile.js'
 
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v))

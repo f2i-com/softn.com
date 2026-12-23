@@ -12,7 +12,7 @@ import { meshGeometry } from '../src/modeling';
 import type { GameProject } from '../src/project';
 import stunt from '../../../../examples/game-studio/Stunt-Lab.game.json';
 import silk from '../../../../examples/game-studio/Silk-Sky.game.json';
-import { snowcapSprint } from '../../../../examples/game-studio/Snowcap-Sprint';
+import { slalomCourse } from '../../../../examples/game-studio/Slalom-Course';
 
 const box = { ...stunt.nodes.find(n=>n.id==='deck')!, kind:'box', role:'scenery' };
 const stack = {
@@ -118,7 +118,7 @@ if (process.argv.includes('--spatial')) cases.push(
   ['gates512',crossings],['queries512',district(512,16,0)],
 );
 if (process.argv.includes('--snowcap')) {
-  const course=snowcapSprint();
+  const course=slalomCourse();
   course.nodes.find(n=>n.id==='Board')!.body!.velocity=[0,0,-16];
   cases.push(['snowcap',course],['lanes512',district(512,16,512)]);
 }

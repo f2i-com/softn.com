@@ -13,7 +13,7 @@ import { layoutsOf, propertyList, propertyLists } from '../../../../scripts/buil
 import { validateProject } from '../src/project';
 import { createGameSession } from '../src/session';
 
-it.each(['Stunt-Lab', 'Silk-Sky', 'Dune-Rally'])('there is a layout for each class %s holds many of', async (name) => {
+it.each(['Stunt-Lab', 'Silk-Sky', 'Rally-Chassis'])('there is a layout for each class %s holds many of', async (name) => {
   const file = new URL(`../../../../examples/game-studio/${name}.game.json`, import.meta.url);
   const session = createGameSession(validateProject(JSON.parse(readFileSync(file, 'utf8'))), {}, { mode: 'headless', clock: 'manual', seed: 42 });
   await session.ready;

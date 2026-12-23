@@ -1,4 +1,4 @@
-// Run after exporting Mirror Lake, Puppet Lab and Dune Rally. The same SDK helpers work
+// Run after exporting Mirror Lake, Puppet Lab and Rally Chassis. The same SDK helpers work
 // in a browser tool with an uploaded .game.json in place of readFileSync.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createParticles, createPrefab, createProject, createRagdoll, instantiatePrefab,
@@ -9,7 +9,7 @@ const source = existsSync(new URL('Mirror-Lake.game.json', root)) ? root : new U
 const destination = new URL('Prefabs/', source);
 const load = name => validateProject(JSON.parse(readFileSync(new URL(name + '.game.json', source), 'utf8')));
 const lake = load('Mirror-Lake');
-const rally = load('Dune-Rally');
+const rally = load('Rally-Chassis');
 const lab = load('Puppet-Lab');
 const pip = lab.nodes.find(n => n.ragdoll);
 const links = pip.ragdoll.links.map(link => lab.nodes.find(n => n.id === link.body));

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { resolve } from 'node:path';
 import { keepShadowRoots, textIn } from '../helpers/container';
 
 test.beforeEach(async ({ page }) => {
@@ -72,10 +73,12 @@ test('edit Candy Tower ribbons and bent canes and play the evaluated meshes in Z
   await message(page).toBe('Spirals and hooks');
 });
 
-test('stack all three Cargo Drop loads until they make contact and sleep', async ({ page }) => {
+test('stack all three resting loads until they make contact and sleep', async ({ page }) => {
   await click(page, 'Project menu');
-  await click(page, 'Load Cargo Drop');
-  await expect(page.getByText('Cargo Drop', { exact: true }).first()).toBeVisible();
+  const chooser = page.waitForEvent('filechooser');
+  await click(page, 'Open project');
+  await (await chooser).setFiles(resolve('examples/game-studio/Resting-Loads.game.json'));
+  await expect(page.getByText('Resting Loads', { exact: true }).first()).toBeVisible();
   await click(page, 'Play');
   await message(page).toContain('Space to drop');
   for (let count = 1; count <= 3; count++) {

@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { Game, validateProject, type GameHooks, type InputDevice } from '@softn/game';
 import { examples, findExamples } from '../src/examples';
 import { bundleGame } from '../src/bundle';
@@ -17,18 +17,16 @@ it('finds editable scenes by category, partial title and gameplay feature', () =
   expect(findExamples('')).toEqual(examples);
 });
 
-it('opens every listed scene as a valid editable project', async ({ onTestFinished }) => {
+it.each(examples)('opens $name as a valid editable project', async ({ name, load }) => {
   // Three's glTF loader needs browser image APIs to read Flutter Meadow's embedded texture.
   onTestFinished(() => { vi.unstubAllGlobals(); });
   vi.stubGlobal('self', globalThis);
   vi.stubGlobal('ProgressEvent', Event);
   vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
-  expect(new Set(examples.map(item => item.name)).size).toBe(examples.length);
-  for (const item of examples) {
-    const scene = validateProject(await item.load());
-    expect(scene.nodes.length, item.name).toBeGreaterThan(0);
-    expect(new Set(scene.nodes.map(node => node.id)).size, item.name).toBe(scene.nodes.length);
-  }
+  expect(examples.filter(item => item.name === name)).toHaveLength(1);
+  const scene = validateProject(await load());
+  expect(scene.nodes.length).toBeGreaterThan(0);
+  expect(new Set(scene.nodes.map(node => node.id)).size).toBe(scene.nodes.length);
 }, 30000);
 
 it('names the button of what the player has in hand, and no key to who holds a gamepad', async ({ onTestFinished }) => {
@@ -43,8 +41,8 @@ it('names the button of what the player has in hand, and no key to who holds a g
   vi.stubGlobal('document', { getElementById: (id: string) => page[id] ??= { textContent: '' } });
   const key = /WASD|\bSpace\b|\bShift\b|\bHold [ADEWS]\b(?! \/ Cross)|\b[ADERWS] (?:to|or|\/ (?!Cross))|[Aa]rrows/;
   let named = 0;
-  // These draw their own display. What Offshore writes there is read in offshore.test.ts.
-  for (const { name, load } of examples) if (!['Skybound', 'Bellspire', 'Offshore'].includes(name)) {
+  // These draw their own display. What Offshore, Dune Rally, Snowcap Sprint, Motor Works, Cargo Drop, Tilt Garden, Parcel Express and Skyport write there is read in their own tests.
+  for (const { name, load } of examples) if (!['Skybound', 'Bellspire', 'Offshore', 'Dune Rally', 'Snowcap Sprint', 'Motor Works', 'Cargo Drop', 'Tilt Garden', 'Parcel Express', 'Skyport'].includes(name)) {
     const project = await load(), code = project.code ?? '';
     const texts = code.match(/'(?:[^'\\\n]|\\.)*'/g) ?? [];
     expect(texts.filter(text => key.test(text) && !/^'(?:Shift|Arrows)'$/.test(text)), name).toEqual([]);
@@ -61,7 +59,7 @@ it('names the button of what the player has in hand, and no key to who holds a g
       expect(use('keys'), name).toBe(before);
     } finally { game.dispose(); }
   }
-  expect(named).toBeGreaterThan(12);
+  expect(named).toBeGreaterThan(11);
 }, 60000);
 
 it('restores both Skybound sound banks, scripts and linked data on an editor re-import', async () => {

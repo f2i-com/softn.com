@@ -1,0 +1,5 @@
+{
+  "name": "cargo-drop",
+  "private": true,
+  "type": "module"
+}
