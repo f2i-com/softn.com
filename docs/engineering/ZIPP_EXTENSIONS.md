@@ -84,7 +84,7 @@ npm run sync:extensions:check
 npm run sync:extensions:clean
 
 # Package FormLogic runtime with verified extensions (includes separate LICENSE-RUNTIMES.txt)
-SOFTN_WITH_EXTENSIONS=1 npm run package:formlogic-runtime -- --tag v0.0.62 --with-extensions
+SOFTN_WITH_EXTENSIONS=1 npm run package:formlogic-runtime -- --tag v0.0.63 --with-extensions
 ```
 
 ## Bundle Dispatch (`manifest.json`)

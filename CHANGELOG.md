@@ -6,7 +6,7 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
-## Unreleased
+## v0.0.63
 
 - **A clearer site.** The front page asks what you want to make and shows apps that run, then says how SoftN works in three steps. The front page, Apps, Runtime, Agent, Builder and Game Studio have the same bar, type, buttons and words, in light and dark and on phones. Every control shows where the keyboard is.
 - **One "Change it" menu** on the front page and in Runtime offers the same choices with the same words: tell Agent, open it in Builder or Game Studio, or edit it in Runtime while it runs.

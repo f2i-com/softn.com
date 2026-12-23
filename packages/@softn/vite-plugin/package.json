@@ -1,6 +1,6 @@
 {
   "name": "@softn/vite-plugin",
-  "version": "0.0.62",
+  "version": "0.0.63",
   "description": "Vite plugin for SoftN UI language",
   "license": "Apache-2.0",
   "repository": {

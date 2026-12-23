@@ -2,7 +2,7 @@ import { startGameDriver, type Game, type GameHooks, type GameTarget, type GameC
 import { type GameProject, type Vec3 } from './project';
 import { sha256 } from '../../bundle-format/src/sha256';
 
-export const gameRuntimeBuild='@softn/game@0.0.62';
+export const gameRuntimeBuild='@softn/game@0.0.63';
 const gameInputKeys={forward:'w',backward:'s',left:'a',right:'d',jump:' '} as const;
 export type GameInput=keyof typeof gameInputKeys;
 export type GameStatus='preparing'|'ready'|'advancing'|'loading'|'paused'|'failed'|'disposed';
