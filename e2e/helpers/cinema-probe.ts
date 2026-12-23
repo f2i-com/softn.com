@@ -61,6 +61,17 @@ export async function cinemaPixels() {
   const still=await slab({vignette:0,sharpen:.001},4),smooth=await slab({edges:'temporal'},24);
   const edges={off:still.between,on:smooth.between,flat:smooth.flat.map((v,i)=>Math.abs(v-still.flat[i]))};
 
+  // A view that moves along a fence has no past for what comes in at its side.
+  const pan=await draw({...base,background:'#101418',sun:0,fill:4,nodes:Array.from({length:130},(_,i)=>node('bar'+i,[(i-40)*.2,0,0],[.09,12,.05],'#ffffff',{rotation:[0,0,4]})),
+    camera:{position:[0,0,12],target:[0,0,0],fov:40},lens:{edges:'temporal',sharpen:.001,vignette:0}},{frames:16,each:world=>{world.camera.position.x+=.5;}});
+  const smoothed=(from:number,to:number)=>{
+    let n=0,between=0,top=0;
+    for(let i=0;i<pan.data.length;i+=4)top=Math.max(top,light(pan,i));
+    for(let y=10;y<H-10;y++)for(let x=from;x<to;x++,n++){const part=light(pan,(y*W+x)*4)/top;if(part>.2 && part<.8)between++;}
+    return between/n;
+  };
+  const revealed={side:smoothed(W-8,W-1),middle:smoothed(W/2-30,W/2+30)};
+
   // 4. One flat box flies past another that stands still.
   const flight=async(motionBlur:number,moves=true)=>{
     const p=await draw({...base,background:'#101010',sun:0,fill:1,nodes:[node('fast',[-3,1.5,0],[1.5,1.5,.02],'#909090'),node('still',[0,-1.5,0],[1.5,1.5,.02],'#909090')],
@@ -98,5 +109,5 @@ export async function cinemaPixels() {
   const full=await draw({...project,lens:{...project.lens,grain:0}},{frames:40});
   const cells:number[]=[];
   for(let y=10;y<H;y+=20)for(let x=10;x<W;x+=20)cells.push(Math.round(mean(full,x,y,8)));
-  return {mirror,contact,edges,motion,curves,eye,cells,error:await finish()};
+  return {mirror,contact,edges,revealed,motion,curves,eye,cells,error:await finish()};
 }

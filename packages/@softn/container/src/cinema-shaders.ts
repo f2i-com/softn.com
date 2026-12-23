@@ -331,7 +331,8 @@ fn shade(uv:vec2f,pixel:vec2f)->vec4f {
   let spread:vec3f=sqrt(max(vec3f(0.),square/9.-mean*mean));
   let flow:vec2f=motionAt(front);
   let earlier:vec2f=uv-flow;
-  if(!inside(earlier)){return own;}
+  // What a moving view has just revealed has no past, so its neighbours stand in for the frames to come.
+  if(!inside(earlier)){return vec4f(restore(max(vec3f(0.),toRGB(mean))),own.a);}
   let past:vec3f=toYCC(squeeze(select(sharpHistory(earlier),historyAt(earlier).rgb,${row('state')}.z>0.)));
   // Pull the past towards what surrounds this pixel now, so nothing leaves a ghost.
   let speed:f32=length(flow*${row('size')}.xy);

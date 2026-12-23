@@ -31,7 +31,7 @@ for (const webgpu of [false, true]) test('every effect of the cinematic lens on 
   if (!webgpu) test.skip(!await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2')?.getExtension('EXT_color_buffer_float')), 'Requires WebGL 2 with float buffers.');
   const result = await probe(page, webgpu);
   test.skip(!result && !force, 'Requires WebGPU. Set SOFTN_TEST_WEBGPU=1 to use a software adapter.');
-  const { mirror, contact, edges, motion, curves, eye, cells, error } = result!;
+  const { mirror, contact, edges, revealed, motion, curves, eye, cells, error } = result!;
   expect(error).toBeUndefined();
 
   // A smooth floor shows the wall, and a rough one next to nothing of it.
@@ -41,6 +41,8 @@ for (const webgpu of [false, true]) test('every effect of the cinematic lens on 
   expect(edges.off).toBeLessThan(20);
   expect(edges.on).toBeGreaterThan(120);
   for (const change of edges.flat) expect(change).toBeLessThan(2);
+  // The side that a moving view has just uncovered is as smooth as the rest of the picture.
+  expect(revealed.side).toBeGreaterThan(revealed.middle * .5);
   // What moves is smeared, and what stands still beside it stays sharp.
   expect(motion.on.fast).toBeGreaterThan(motion.off.fast + 6);
   expect(motion.on.still).toBeLessThanOrEqual(motion.off.still + 1);
