@@ -65,12 +65,17 @@ export function terrainHeight(data: TerrainData, x: number, z: number) {
   return h[c + 1] + (1 - tx) * (h[c] - h[c + 1]) + (1 - tz) * (h[a + 1] - h[c + 1]);
 }
 
+/** Radius of the upright cylinder around a terrain, whichever way it is turned. */
+export const terrainReach = (node: GameNode, terrain: TerrainData) =>
+  Math.hypot(node.scale[0], node.scale[2]) * terrain.size * .5000001;
+
 /** World-space surface height. Terrain nodes can be translated, scaled and yawed. */
 export function sampleTerrainHeight(node: GameNode, x: number, z: number): number | undefined {
   const terrain = node.terrain;
   if (!terrain) return;
-  const yaw = node.rotation[1] * Math.PI / 180;
   const dx = x - node.position[0], dz = z - node.position[2];
+  if (dx * dx + dz * dz > terrainReach(node, terrain) ** 2) return;
+  const yaw = node.rotation[1] * Math.PI / 180;
   const lx = (Math.cos(yaw) * dx - Math.sin(yaw) * dz) / node.scale[0];
   const lz = (Math.sin(yaw) * dx + Math.cos(yaw) * dz) / node.scale[2];
   if (Math.max(Math.abs(lx), Math.abs(lz)) > terrain.size / 2 + 1e-8) return;
@@ -114,60 +119,92 @@ export function sculptTerrain(data: TerrainData, brush: TerrainBrush, x: number,
   return { ...data, heights: next };
 }
 
-/** Reuse GPU buffers while the editor previews a stroke. */
+/** Reuse GPU buffers while the editor previews a stroke. A landscape has thousands of corners
+ * and a packed game builds it in an interpreter, so this works on the arrays themselves. */
 export function updateTerrain(mesh: THREE.Mesh, data: TerrainData, tint: string) {
   const geometry = mesh.geometry;
-  const positions = geometry.getAttribute('position');
-  const colors = geometry.getAttribute('color');
-  const { heights, size, resolution: n } = data;
-  const grass = new THREE.Color(tint);
-  const valley = new THREE.Color('#317960');
-  const stone = new THREE.Color('#948980');
-  const peak = new THREE.Color('#eff2ea');
-  const color = new THREE.Color();
-  for (let i = 0; i < heights.length; i++) {
-    const x = i % (n + 1), z = Math.floor(i / (n + 1)), h = heights[i];
-    positions.setXYZ(i, size * (x / n - .5), h, size * (z / n - .5));
-    const slope = Math.max(
-      Math.abs(h - heights[x ? i - 1 : i + 1]),
-      Math.abs(h - heights[z ? i - n - 1 : i + n + 1]),
-    ) * n / size;
-    color.copy(grass).lerp(valley, clamp(.25 - h * .46, 0, .9))
-      .lerp(stone, clamp(Math.max((h - 1.25) / 1.3, slope - .55), 0, 1))
-      .lerp(peak, clamp((h - 2.6) / 1.4, 0, 1))
-      .multiplyScalar(.98 + .074 * Math.sin(31 * i + z));
-    colors.setXYZ(i, color.r, color.g, color.b);
+  const positions = geometry.getAttribute('position'), normals = geometry.getAttribute('normal'), colors = geometry.getAttribute('color');
+  const at = positions.array, normal = normals.array, tone = colors?.array;
+  const { heights, size, resolution: n } = data, row = n + 1, half = size / 2, step = size / n;
+  const [grass, valley, stone, peak] = [tint, '#317960', '#948980', '#eff2ea'].map(value => new THREE.Color(value).toArray());
+  let low = Infinity, high = -Infinity;
+  for (let z = 0, i = 0, k = 0; z <= n; z++) for (let x = 0; x <= n; x++, i++, k += 3) {
+    const h = heights[i];
+    if (h < low) low = h;
+    if (h > high) high = h;
+    at[k] = x * step - half;
+    at[k + 1] = h;
+    at[k + 2] = z * step - half;
+    // The sum of the triangles around a corner, each as large as it is. A cell is cut from its
+    // corner at +X to the one at +Z.
+    const west = x > 0, east = x < n, north = z > 0, south = z < n;
+    let nx = 0, nz = 0, count = 0;
+    if (east && south) { nx += h - heights[i + 1]; nz += h - heights[i + row]; count++; }
+    if (west && south) {
+      const w = heights[i - 1], corner = heights[i + row - 1], s = heights[i + row];
+      nx += w - h + corner - s;
+      nz += w - corner + h - s;
+      count += 2;
+    }
+    if (east && north) {
+      const e = heights[i + 1], up = heights[i - row], corner = heights[i - row + 1];
+      nx += up - corner + h - e;
+      nz += up - h + corner - e;
+      count += 2;
+    }
+    if (west && north) { nx += heights[i - 1] - h; nz += heights[i - row] - h; count++; }
+    const ny = count * step, long = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    normal[k] = nx / long;
+    normal[k + 1] = ny / long;
+    normal[k + 2] = nz / long;
+    if (!tone) continue;
+    const slope = Math.max(Math.abs(h - heights[x ? i - 1 : i + 1]), Math.abs(h - heights[z ? i - row : i + row])) / step;
+    const lowland = clamp(.25 - h * .46, 0, .9), rock = clamp(Math.max((h - 1.25) / 1.3, slope - .55), 0, 1), snow = clamp((h - 2.6) / 1.4, 0, 1);
+    const shade = .98 + .074 * Math.sin(31 * i + z);
+    for (let c = 0; c < 3; c++) {
+      let v = grass[c];
+      v += (valley[c] - v) * lowland;
+      v += (stone[c] - v) * rock;
+      v += (peak[c] - v) * snow;
+      tone[k + c] = v * shade;
+    }
   }
-  positions.needsUpdate = colors.needsUpdate = true;
-  geometry.computeVertexNormals();
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
+  positions.needsUpdate = normals.needsUpdate = true;
+  if (colors) colors.needsUpdate = true;
+  const box = geometry.boundingBox ??= new THREE.Box3(), ball = geometry.boundingSphere ??= new THREE.Sphere();
+  box.min.set(-half, low, -half);
+  box.max.set(half, high, half);
+  box.getBoundingSphere(ball);
 }
 
 export function buildTerrain(node: GameNode) {
   const data = node.terrain;
   validateTerrain(data);
-  const n = data.resolution;
-  const geometry = new THREE.BufferGeometry();
-  const count = data.heights.length;
-  const uv = new Float32Array(count * 2);
-  const indices = [];
-  for (let j = 0; j <= n; j++) {
+  const n = data.resolution, row = n + 1, count = row * row;
+  const geometry = new THREE.BufferGeometry(), uv = new Float32Array(count * 2);
+  const indices = count > 65535 ? new Uint32Array(n * n * 6) : new Uint16Array(n * n * 6);
+  for (let j = 0, k = 0; j <= n; j++) {
     for (let i = 0; i <= n; i++) {
-      const a = j * (n + 1) + i;
+      const a = j * row + i;
       uv[a * 2] = i / n;
       uv[a * 2 + 1] = 1 - j / n;
       if (i === n || j === n) continue;
-      const c = a + n + 1;
-      indices.push(a, c, a + 1, a + 1, c, c + 1);
+      const c = a + row;
+      indices[k++] = a;
+      indices[k++] = c;
+      indices[k++] = a + 1;
+      indices[k++] = a + 1;
+      indices[k++] = c;
+      indices[k++] = c + 1;
     }
   }
-  geometry.setIndex(indices);
+  // A program of its own colours the ground, unless it reads the colours of the corners.
+  const own = node.shader?.program, tinted = !own || /color/i.test(own.vertex);
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  for (const name of tinted ? ['position', 'color', 'normal'] : ['position', 'normal']) geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(count * 3), 3));
   const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: node.roughness, metalness: node.metalness, side: THREE.DoubleSide,
+    vertexColors: tinted, roughness: node.roughness, metalness: node.metalness, side: THREE.DoubleSide,
   }));
   mesh.castShadow = mesh.receiveShadow = true;
   updateTerrain(mesh, data, node.color);

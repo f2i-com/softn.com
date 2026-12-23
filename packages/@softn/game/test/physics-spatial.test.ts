@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { Raycaster, Vector3 } from 'three';
 import { Game, createProject, makeNode, validateProject, createCloth, createRope, createVehicleSettings,
   spatialTreeThreshold, type GameNode, type PhysicsContact, type PhysicsSettings } from '../src';
 
@@ -247,5 +248,41 @@ describe('spatial broad phase',()=>{
     w.tick();
     expect(w.events.length).toBe(69);
     expect(w.events.every(e=>e.phase==='end')).toBe(true);
+  });
+
+  it('finds what the drawn surfaces say for rays at turned boxes and at the corners of turned land',()=>{
+    let seed=7;
+    const random=(a:number,b:number)=>{ seed=(seed*16807)%2147483647; return a+(b-a)*seed/2147483647; };
+    const nodes:GameNode[]=Array.from({length:20},(_,i)=>makeNode('box','crate'+i,{
+      position:[random(-30,30),random(4,12),random(-30,30)],rotation:[random(0,360),random(0,360),random(0,360)],
+      scale:[random(.4,9),random(.4,2),random(.4,9)],body:{type:'static'},
+    }));
+    const heights=Array.from({length:25},()=>random(0,2));
+    [[-20,-20,40],[20,-20,0],[-20,20,115]].forEach(([x,z,turn],i)=>nodes.push(makeNode('terrain','land'+i,{
+      terrain:{size:10,resolution:4,heights},position:[x,0,z],rotation:[0,turn,0],scale:[3,1,1+i],
+    })));
+    const {game,physics,object}=world(nodes,'sweep');
+    const drawn=nodes.map(n=>object(n.id));
+    drawn.forEach(o=>o.updateMatrixWorld());
+    let hits=0, corners=0;
+    for(let k=0;k<1200;k++) {
+      const n=nodes[k%nodes.length], corner=n.terrain && k%2;
+      const near=()=>corner ? Math.sign(random(-1,1))*random(.97,1.01) : random(-1,1);
+      const aim=n.terrain ? new Vector3(near()*5,1,near()*5) : new Vector3(random(-.6,.6),random(-.6,.6),random(-.6,.6));
+      object(n.id).localToWorld(aim);
+      const from=new Vector3(random(-50,50),corner ? 40 : random(20,40),random(-50,50));
+      if(corner) from.set(aim.x+random(-1,1),40,aim.z+random(-1,1));
+      const way=aim.clone().sub(from).normalize(), far=k%3 ? Infinity : aim.distanceTo(from)*random(.8,1.2);
+      const [seen]=new Raycaster(from,way,0,far).intersectObjects(drawn,false);
+      const hit=physics.raycast(from.toArray(),way.toArray(),far);
+      expect(hit?.id,'ray '+k).toBe(seen?.object.userData.nodeId ?? nodes[drawn.indexOf(seen?.object)]?.id);
+      if(!seen) continue;
+      expect(hit!.distance).toBeCloseTo(seen.distance,4);
+      hits++;
+      if(corner && hit!.id===n.id) corners++;
+    }
+    expect(hits).toBeGreaterThan(600);
+    expect(corners).toBeGreaterThan(20);
+    game.dispose();
   });
 });

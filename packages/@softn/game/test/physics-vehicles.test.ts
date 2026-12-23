@@ -91,11 +91,55 @@ describe('raycast vehicle', () => {
     game.dispose();
   });
 
+  it('swings its tail out with the handbrake, or with less grip at the back', () => {
+    const swing = (rear: number | undefined, handbrake: number) => {
+      const car = chassis();
+      for (const w of car.body!.vehicle!.wheels) if (!w.steer && rear !== undefined) w.grip = rear;
+      const game = new Game(validateProject(project([car]))), p = game.physics;
+      step(game, 60);
+      p.setVehicleInput('car', 1);
+      step(game, 180);
+      expect(p.setVehicleInput('car', 0, .6, 0, handbrake)).toBe(true);
+      step(game, 120);
+      const [vx,,vz] = p.velocity('car')!, nose = new Vector3(0,0,-1).applyQuaternion(game.objects.get('car')!.quaternion);
+      const slip = Math.abs(Math.atan2(nose.x * vz - nose.z * vx, nose.x * vx + nose.z * vz)), speed = Math.hypot(vx,vz);
+      game.dispose();
+      return { slip, speed };
+    };
+    const calm = swing(undefined, 0);
+    expect(calm.slip).toBeLessThan(.2);
+    expect(swing(undefined, 1).slip).toBeGreaterThan(calm.slip * 2);
+    expect(swing(undefined, 1).speed).toBeLessThan(calm.speed);
+    expect(swing(.4, 0).slip).toBeGreaterThan(calm.slip * 1.5);
+    const game = new Game(project([chassis()]));
+    expect(game.physics.setVehicleInput('car', 0, 0, 0, 1.2)).toBe(false);
+    game.dispose();
+  });
+
+  it('takes longer to stop on ground that gives less grip, until restart', () => {
+    const game = new Game(project([chassis()])), p = game.physics;
+    const stopping = (share?: number) => {
+      game.restart();
+      if (share !== undefined) expect(p.setVehicleGrip('car', share)).toBe(true);
+      p.setVelocity('car', [0,0,-10]);
+      p.setVehicleInput('car', 0, 0, 1);
+      step(game, 90);
+      return -game.objects.get('car')!.position.z;
+    };
+    const firm = stopping();
+    expect(stopping(.3)).toBeGreaterThan(firm * 1.3);
+    expect(stopping()).toBeCloseTo(firm, 5);
+    expect(p.setVehicleGrip('car', -1)).toBe(false);
+    expect(p.setVehicleGrip('car', NaN)).toBe(false);
+    expect(p.setVehicleGrip('nobody', 1)).toBe(false);
+    game.dispose();
+  });
+
   it('validates mounts, wheel counts, rates and unique scenery links', () => {
     const car = chassis(), body = car.body!, config = body.vehicle!;
     const wheel = config.wheels[0];
     for (const vehicle of [{ wheels:[] }, { wheels:Array(9).fill(wheel) },
-      { ...config, damping:-3 }, { wheels:[{...wheel, radius:0}] },
+      { ...config, damping:-3 }, { wheels:[{...wheel, radius:0}] }, { wheels:[{...wheel, grip:-1}] },
       { wheels:[{...wheel, mount:[NaN,0,0] as Vec3}] }]) {
       expect(() => validateProject(project([{ ...car, body:{ ...body, vehicle } }]))).toThrow(/wheel/);
     }

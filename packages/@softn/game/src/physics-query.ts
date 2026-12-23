@@ -4,6 +4,7 @@ import type { Body } from './physics-body';
 import { clamp, type Collider } from './physics-collider';
 import { capsuleOffset, capsuleRay } from './physics-capsule';
 import type { GameNode, Vec3 } from './project';
+import { terrainReach } from './terrain';
 
 export interface PhysicsQuery {
   /** Bit mask of included body layers, default all. */
@@ -42,6 +43,15 @@ export function overlaps(body: Collider, center: Vector3, radius: number) {
   return d.lengthSq() <= radius ** 2;
 }
 
+/** Whether a ray passes a ball at a distance. Most bodies are out of the way of most rays, and
+ * this is all that they cost. The direction has a length of one. */
+export function clearOf(center: Vector3, radius: number, origin: Vector3, direction: Vector3, maxDistance: number) {
+  const x = center.x - origin.x, y = center.y - origin.y, z = center.z - origin.z;
+  const along = Math.min(maxDistance, Math.max(0, x * direction.x + y * direction.y + z * direction.z));
+  const dx = x - along * direction.x, dy = y - along * direction.y, dz = z - along * direction.z;
+  return dx * dx + dy * dy + dz * dz > (radius * 1.000001 + 1e-6) ** 2;
+}
+
 // A ray starting inside a collider hits the outward surface on exit.
 export function bodyRay(body: Collider, origin: Vector3, direction: Vector3) {
   const offset = origin.clone().sub(body.center);
@@ -78,10 +88,12 @@ export function bodyRay(body: Collider, origin: Vector3, direction: Vector3) {
  * cells, Y and the ray parameter stay in world units under nonuniform scale. */
 export function terrainRay(node: GameNode, origin: Vector3, direction: Vector3, maxDistance: number, enteringOnly = false) {
   const { resolution: n, heights, size } = node.terrain!;
+  const dx = origin.x - node.position[0], dz = origin.z - node.position[2];
+  const level = Math.hypot(direction.x, direction.z);
+  if (dx * dx + dz * dz > (terrainReach(node, node.terrain!) + (level && level * maxDistance)) ** 2) return;
   const yaw = node.rotation[1] * Math.PI / 180;
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const gx = n / (size * node.scale[0]), gz = n / (size * node.scale[2]);
-  const dx = origin.x - node.position[0], dz = origin.z - node.position[2];
   const x = (c * dx - s * dz) * gx + n / 2, z = (s * dx + c * dz) * gz + n / 2;
   const vx = (c * direction.x - s * direction.z) * gx;
   const vz = (s * direction.x + c * direction.z) * gz;

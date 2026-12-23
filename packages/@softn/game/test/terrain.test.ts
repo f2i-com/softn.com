@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Raycaster, Vector3 } from 'three';
+import { createShader } from '../src/shader';
 import type { GameNode } from '../src/project';
 import {
   buildTerrain, createTerrain, sampleTerrainHeight, sculptTerrain, terrainHeight, updateTerrain,
@@ -90,5 +91,29 @@ describe('terrain', () => {
     expect(colors.getX(12)).not.toBe(before);
     mesh.geometry.dispose();
     mesh.material.dispose();
+  });
+
+  it('gives every corner the normal that three.js finds, and closes the box and the ball around it', () => {
+    const heights = Array.from({ length: 81 }, (_, i) => 3 * Math.sin(i * 12.9898) + (i % 7));
+    const mesh = buildTerrain(ground({ size: 20, resolution: 8, heights })), { geometry } = mesh, own = Array.from(geometry.getAttribute('normal').array);
+    const { min, max } = geometry.boundingBox!.clone(), ball = geometry.boundingSphere!.clone();
+    geometry.computeVertexNormals();
+    geometry.getAttribute('normal').array.forEach((v, i) => expect(own[i]).toBeCloseTo(v, 5));
+    geometry.computeBoundingBox();
+    expect(min.distanceTo(geometry.boundingBox!.min)).toBeLessThan(1e-5);
+    expect(max.distanceTo(geometry.boundingBox!.max)).toBeLessThan(1e-5);
+    const place = new Vector3(), at = geometry.getAttribute('position');
+    for (let i = 0; i < at.count; i++) expect(ball.center.distanceTo(place.fromBufferAttribute(at, i))).toBeLessThan(ball.radius + 1e-5);
+    geometry.dispose();
+  });
+
+  it('mixes no colours for a ground that a program draws, unless the program reads them', () => {
+    const node = ground({ size: 4, resolution: 4, heights: new Array(25).fill(0) });
+    const drawn = (vertex: string) => buildTerrain({ ...node, shader: { ...createShader('Program'), program: { ...createShader('Program').program!, vertex } } });
+    const plain = drawn('void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}'), tinted = drawn('varying vec3 c;void main(){c=color;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}');
+    expect(plain.geometry.getAttribute('color')).toBeUndefined();
+    expect(plain.material.vertexColors).toBe(false);
+    expect(tinted.geometry.getAttribute('color').count).toBe(25);
+    expect(tinted.material.vertexColors).toBe(true);
   });
 });

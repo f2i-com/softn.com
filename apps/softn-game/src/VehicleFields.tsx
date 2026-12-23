@@ -96,6 +96,10 @@ export function VehicleFields({ body, project, node, update, change }: VehiclePr
               </div>
               <label className="field"><input type="checkbox" checked={!!wheel.steer}
                 onChange={e => patch({ steer: e.target.checked })}/>Steering</label>
+              <div className="field"><span>Grip</span>
+                <NumberField label={name + ' grip'} min={0} max={10} step={.05}
+                  value={wheel.grip ?? 1} onChange={grip => patch({ grip }, 'grip')}/>×
+              </div>
               <label className="field"><input type="checkbox" checked={wheel.drive !== false}
                 onChange={e => patch({ drive: e.target.checked })}/>Powered</label>
               <button disabled={vehicle.wheels.length === 1}

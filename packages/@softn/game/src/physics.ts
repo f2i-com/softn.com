@@ -4,7 +4,7 @@ import type { Collider, ColliderSettings } from './physics-collider';
 import { Joint } from './physics-joint';
 import { RaycastVehicle, validateVehicle, validateWheelLinks, type VehicleSettings } from './physics-vehicle';
 import { capsuleContact } from './physics-capsule';
-import { bodyRay, included, overlaps, terrainRay, landscapeRay, type PhysicsQuery, type PhysicsRayHit } from './physics-query';
+import { bodyRay, clearOf, included, overlaps, terrainRay, landscapeRay, type PhysicsQuery, type PhysicsRayHit } from './physics-query';
 import { landscapeField, type LandscapeField } from './terrain-field';
 import { separatedBoxes, sweepBodies } from './physics-sweep';
 import { boxContacts, ContactPatch } from './physics-manifold';
@@ -701,10 +701,14 @@ export class PhysicsWorld {
     return body && tuple(body.contactSpin);
   }
 
-  /** Negative throttle reverses. Positive steering turns right. Brake ranges from 0 to 1. */
-  setVehicleInput(id: string, throttle: number, steering = 0, brake = 0) {
-    return this.ready?.vehicles.get(id)?.input(throttle, steering, brake) ?? false;
+  /** Negative throttle reverses. Positive steering turns right. Brake ranges from 0 to 1. The
+   * handbrake, from 0 to 1, locks the wheels that do not steer so that the tail comes around. */
+  setVehicleInput(id: string, throttle: number, steering = 0, brake = 0, handbrake = 0) {
+    return this.ready?.vehicles.get(id)?.input(throttle, steering, brake, handbrake) ?? false;
   }
+
+  /** Scale a vehicle's grip for the ground it is on, until restart. 1 is the grip of its settings. */
+  setVehicleGrip(id: string, share: number) { return this.ready?.vehicles.get(id)?.grip(share) ?? false; }
 
   vehicleState(id: string) { return this.ready?.vehicles.get(id)?.state(); }
 
@@ -771,6 +775,7 @@ export class PhysicsWorld {
     for (const body of near ?? this.bodies.values()) {
       if (!included(body, query) || (source && !source.canContact(body))) continue;
       if (!source && !near) body.readPose();
+      if (clearOf(body.center, body.boundRadius, start, axis, maxDistance)) continue;
       for (const part of body.parts) record(body.node.id, bodyRay(part, start, axis), body.sensor, part.index);
     }
     if (query.ground !== false) {
@@ -863,9 +868,8 @@ export class PhysicsWorld {
     let surface: GameNode | undefined;
     let height = this.landscape?.height(x,z,normal) ?? -Infinity;
     for (const node of this.terrain) {
-      if (!this.objects.get(node.id)?.visible) continue;
       const h = sampleTerrainHeight(node, x, z);
-      if (h !== undefined && h > height) { height = h; surface = node; }
+      if (h !== undefined && h > height && this.objects.get(node.id)?.visible) { height = h; surface = node; }
     }
     const floor = this.project.physics?.floor;
     if (!surface && !this.landscape && floor !== null) height = floor ?? 0;

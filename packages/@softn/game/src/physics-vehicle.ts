@@ -11,6 +11,8 @@ export interface VehicleWheel {
   travel: number;
   drive?: boolean;
   steer?: boolean;
+  /** Multiplies the vehicle's grip, 1 by default. Less at the back lets the tail slide. */
+  grip?: number;
   /** An optional scenery node. Its initial rotation aligns its mesh to the X axle. */
   visual?: string;
 }
@@ -59,6 +61,7 @@ export function validateVehicle(v: VehicleSettings) {
         !bounded(w.radius,.01,100) || !bounded(w.travel,.01,100) ||
         (w.drive !== undefined && typeof w.drive !== 'boolean') ||
         (w.steer !== undefined && typeof w.steer !== 'boolean') ||
+        (w.grip !== undefined && !bounded(w.grip,0,10)) ||
         (w.visual !== undefined && (typeof w.visual !== 'string' || !/^[\w-]{1,80}$/.test(w.visual)))) ||
       [v.stiffness,v.damping,v.engineForce,v.brakeForce].some(n => n !== undefined && !bounded(n,0,1e7)) ||
       (v.grip !== undefined && !bounded(v.grip,0,10)) ||
@@ -109,6 +112,8 @@ export class RaycastVehicle {
   private steering = 0;
   private target = 0;
   private brake = 0;
+  private handbrake = 0;
+  private hold = 1;
   private readonly wheels;
   private readonly driven: number;
   constructor(private readonly a: Body, private readonly settings: VehicleSettings, objects: Map<string,Object3D>) {
@@ -123,7 +128,8 @@ export class RaycastVehicle {
   }
 
   reset() {
-    this.throttle = this.steering = this.target = this.brake = 0;
+    this.throttle = this.steering = this.target = this.brake = this.handbrake = 0;
+    this.hold = 1;
     for (const w of this.wheels) {
       w.spin = w.roll = w.compression = w.load = 0;
       w.support = undefined;
@@ -131,11 +137,19 @@ export class RaycastVehicle {
     this.sync();
   }
 
-  input(throttle: number, steering: number, brake: number) {
-    if (!bounded(throttle,-1,1) || !bounded(steering,-1,1) || !bounded(brake,0,1)) return false;
+  input(throttle: number, steering: number, brake: number, handbrake = 0) {
+    if (!bounded(throttle,-1,1) || !bounded(steering,-1,1) || !bounded(brake,0,1) || !bounded(handbrake,0,1)) return false;
     this.throttle = throttle;
     this.target = steering;
     this.brake = brake;
+    this.handbrake = handbrake;
+    return true;
+  }
+
+  /** What the ground gives: 1 is the grip of the settings, and less is sand or ice. */
+  grip(share: number) {
+    if (!bounded(share,0,10)) return false;
+    this.hold = share;
     return true;
   }
 
@@ -214,15 +228,19 @@ export class RaycastVehicle {
       const forward = new Vector3(Math.sin(angle),0,-Math.cos(angle)).applyQuaternion(q).projectOnPlane(normal).normalize();
       const side = forward.clone().cross(normal);
       const speed = relative.dot(forward);
-      const drive = w.drive === false ? 0 : this.throttle * (s.engineForce ?? 9 * mass) / this.driven;
+      // The handbrake locks the wheels that do not steer. A locked wheel drags straight back
+      // against its slide, so nothing is left to hold the tail.
+      const locked = w.steer ? 0 : this.handbrake;
+      const drive = w.drive === false ? 0 : this.throttle * (1 - locked) * (s.engineForce ?? 9 * mass) / this.driven;
       const headroom = 1 - Math.max(0, speed * Math.sign(drive) / (s.maxSpeed ?? 20));
       const stop = this.brake * (s.brakeForce ?? 16 * mass) / wheels.length + .018 * load;
       const forwardMass = 1 / Math.max(1e-6, pair.inverseMass(forward) * wheels.length);
       const sideMass = 1 / Math.max(1e-6, pair.inverseMass(side) * wheels.length);
-      const thrust = drive * (1 - this.brake) * Math.max(0, headroom) * dt - clamp(speed * forwardMass, stop * dt);
+      const thrust = drive * (1 - this.brake) * Math.max(0, headroom) * dt -
+        clamp(speed * forwardMass, stop * dt + locked * Math.abs(speed) * forwardMass);
       const lateral = -relative.dot(side) * sideMass;
       // A shared friction circle prevents simultaneous full braking and cornering.
-      const capacity = dt * load * (s.grip ?? 1.3) * Math.sqrt(2 * (b?.friction ?? .5));
+      const capacity = dt * load * (s.grip ?? 1.3) * (w.grip ?? 1) * this.hold * (1 - .2 * locked) * Math.sqrt(2 * (b?.friction ?? .5));
       const impulse = forward.multiplyScalar(thrust).addScaledVector(side,lateral).clampLength(0,capacity);
       impulse.addScaledVector(normal, load * dt);
       wheel.spin = -speed / w.radius;
