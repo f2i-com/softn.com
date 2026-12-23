@@ -22,6 +22,8 @@ export interface SoundOutput {
   play(source: string, options: { volume: number; loop?: boolean }): Promise<{ handle?: string } | undefined | void>;
   stop(handle: string): unknown;
   setGain?(handle: string, volume: number): unknown;
+  /** Speed and pitch, where 1 is the clip as it is. */
+  setRate?(handle: string, rate: number): unknown;
   /** Hold a sound where it is, and go on from there. Without them it runs on silently in a pause. */
   pause?(handle: string): unknown;
   resume?(handle: string): unknown;

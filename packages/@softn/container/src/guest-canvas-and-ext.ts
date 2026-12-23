@@ -1146,6 +1146,9 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
     setGain: function (handle, volume, cb) {
       return __audioOp('setGain', { handle: String(handle || ''), volume: volume }, cb);
     },
+    setRate: function (handle, rate, cb) {
+      return __audioOp('setRate', { handle: String(handle || ''), rate: rate }, cb);
+    },
     whenEnded: function (handle, cb) {
       if (handle && typeof handle.then === 'function') {
         return handle.then(function (res) {
@@ -1282,6 +1285,7 @@ export const GUEST_EXTENSIONS_SOURCE = String.raw`
       __exports.stopAll = audio.stopAll;
       __exports.setVolume = audio.setVolume;
       __exports.setGain = audio.setGain;
+      __exports.setRate = audio.setRate;
       __exports.whenEnded = audio.whenEnded;
       __exports.default = audio;
     });

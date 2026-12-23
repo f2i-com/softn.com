@@ -5357,6 +5357,7 @@ export async function mountSoftNContainer(
                 if (op === 'stopAll') return audio.stopAll();
                 if (op === 'setVolume') return audio.setVolume(msg.payload?.volume);
                 if (op === 'setGain') return audio.setGain(String(msg.payload?.handle ?? ''), msg.payload?.volume);
+                if (op === 'setRate') return audio.setRate(String(msg.payload?.handle ?? ''), msg.payload?.rate);
                 if (op === 'whenEnded') return audio.whenEnded(String(msg.payload?.handle ?? ''));
                 return { played: false, reason: `Unknown audio op: ${op}` };
               })().then(

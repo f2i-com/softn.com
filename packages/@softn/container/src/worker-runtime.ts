@@ -283,7 +283,7 @@ const BUILTIN_MODULES = [
   'softn:notifications',
 ];
 
-const ALLOWED_AUDIO_OPS = new Set(['play', 'pause', 'resume', 'stop', 'stopAll', 'setVolume', 'setGain', 'whenEnded']);
+const ALLOWED_AUDIO_OPS = new Set(['play', 'pause', 'resume', 'stop', 'stopAll', 'setVolume', 'setGain', 'setRate', 'whenEnded']);
 const MAX_AUDIO_STREAM_PAYLOAD_CHARS = 3 * 1024 * 1024;
 const MAX_PENDING_HOST_REQS = 256;
 

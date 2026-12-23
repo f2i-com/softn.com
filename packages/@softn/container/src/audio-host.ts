@@ -2,7 +2,7 @@
  * Sandboxed Host Audio & Gapless Web Audio PCM Stream Engine.
  *
  * Implements:
- * 1. `softn.audio.*` (`play`, `pause`, `resume`, `stop`, `stopAll`, `setVolume`, `setGain`, `whenEnded`) with:
+ * 1. `softn.audio.*` (`play`, `pause`, `resume`, `stop`, `stopAll`, `setVolume`, `setGain`, `setRate`, `whenEnded`) with:
  *    - Zero-network VFS blob URL resolution for bundled `.wav` / `.mp3` / `.ogg` / `.m4a` assets
  *    - Strictly allowlisted `data:audio/*` support for synthesized WAV/audio data URLs
  *    - Egress-checked remote audio (requires `net` + `allowed_hosts`, never targets embedding host)
@@ -484,6 +484,16 @@ export class HostAudioController {
     if (!sound || typeof value !== 'number' || !Number.isFinite(value)) return { changed: false };
     sound.volume = Math.max(0, Math.min(1, value));
     sound.el.volume = sound.volume * this.masterVolume;
+    return { changed: true };
+  }
+
+  /** Play one sound faster and higher, or slower and lower: an engine that revs. */
+  setRate(handle: string, value: unknown): { changed: boolean } {
+    const sound = this.playing.get(handle);
+    if (!sound || typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return { changed: false };
+    // A browser keeps the pitch of speech by itself, which stretches a hum into a warble.
+    sound.el.preservesPitch = false;
+    sound.el.playbackRate = Math.max(0.25, Math.min(4, value));
     return { changed: true };
   }
 
