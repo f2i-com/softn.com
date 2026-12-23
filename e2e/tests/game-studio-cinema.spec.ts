@@ -10,7 +10,7 @@ if (force) test.use({ channel: 'chromium', launchOptions: {
 } });
 
 /** Run the game's own scene and passes from their source, as in game-studio-look.spec.ts. */
-async function probe(page: Page, webgpu: boolean): Promise<Result | null> {
+async function load(page: Page, webgpu: boolean) {
   await page.route('**/cinema-probe', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
   await page.goto('http://localhost/cinema-probe');
   const script = await build({
@@ -22,14 +22,15 @@ async function probe(page: Page, webgpu: boolean): Promise<Result | null> {
     } }],
   });
   await page.addScriptTag({ content: script.outputFiles[0].text });
-  return page.evaluate(() => (window as unknown as { cinema: Probe }).cinema.cinemaPixels());
 }
+const floats = (page: Page) => page.evaluate(() => !!document.createElement('canvas').getContext('webgl2')?.getExtension('EXT_color_buffer_float'));
 
 let webgl: Result | undefined;
 for (const webgpu of [false, true]) test('every effect of the cinematic lens on ' + (webgpu ? 'WebGPU' : 'WebGL 2'), async ({ page }) => {
   test.setTimeout(240_000);
-  if (!webgpu) test.skip(!await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2')?.getExtension('EXT_color_buffer_float')), 'Requires WebGL 2 with float buffers.');
-  const result = await probe(page, webgpu);
+  if (!webgpu) test.skip(!await floats(page), 'Requires WebGL 2 with float buffers.');
+  await load(page, webgpu);
+  const result: Result | null = await page.evaluate(() => (window as unknown as { cinema: Probe }).cinema.cinemaPixels());
   test.skip(!result && !force, 'Requires WebGPU. Set SOFTN_TEST_WEBGPU=1 to use a software adapter.');
   const { mirror, contact, edges, revealed, motion, curves, eye, cells, error } = result!;
   expect(error).toBeUndefined();
@@ -59,4 +60,14 @@ for (const webgpu of [false, true]) test('every effect of the cinematic lens on 
     const apart = cells.map((cell, i) => Math.abs(cell - webgl!.cells[i]));
     expect(apart.reduce((sum, n) => sum + n, 0) / apart.length).toBeLessThan(4);
   }
+});
+
+// Phones showed it first: one bad pixel in a shader, and white blocks flashed over the whole game.
+test('a pixel that is no number stays where it is', async ({ page }) => {
+  test.skip(!await floats(page), 'Requires WebGL 2 with float buffers.');
+  await load(page, false);
+  const { result, shaders, error } = await page.evaluate(() => (window as unknown as { cinema: Probe }).cinema.brokenSpeck());
+  expect(error).toBeUndefined();
+  expect(shaders).toBeGreaterThan(10);
+  for (const [name, { far }] of Object.entries(result)) expect(far, name).toBe(0);
 });

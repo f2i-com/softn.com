@@ -38,6 +38,17 @@ void main() {
   gl_Position=vec4(position.xy,0.,1.);
 }`;
 
+/** A colour without values that are no numbers. A material may divide by nothing
+ * at one pixel, and chips differ in whether `max` and `clamp` let that through.
+ * Blurs and the history would then spread it over the whole picture. Compilers
+ * drop comparisons that ordinary numbers always pass, so this looks at the bits. */
+export const wholeGLSL=`vec3 whole(vec3 c){
+  return clamp(mix(c,vec3(0.),greaterThan(floatBitsToUint(c)&uvec3(0x7fffffffu),uvec3(0x7f800000u))),0.,400.);
+}`;
+export const wholeWGSL=`fn whole(c:vec3f)->vec3f {
+  return clamp(select(c,vec3f(0.),(bitcast<vec3u>(c)&vec3u(0x7fffffffu))>vec3u(0x7f800000u)),vec3f(0.),vec3f(400.));
+}`;
+
 const glslHead=`#define saturate(x) clamp(x,0.,1.)
 #define atan2 atan
 in vec2 screen;
@@ -47,6 +58,7 @@ float select(float a,float b,bool c){return c?b:a;}
 vec2 select(vec2 a,vec2 b,bool c){return c?b:a;}
 vec3 select(vec3 a,vec3 b,bool c){return c?b:a;}
 int select(int a,int b,bool c){return c?b:a;}
+${wholeGLSL}
 // Pictures count rows from the bottom, and clip depth runs from -1 to 1.
 const float upward=1.;
 float clipDepth(float d){return d*2.-1.;}
@@ -70,6 +82,7 @@ const wgslHead=`struct Vertex { @builtin(position) position:vec4f, @location(0) 
 // Pictures count rows from the top, and clip depth runs from 0 to 1.
 const upward:f32=-1.;
 fn clipDepth(d:f32)->f32 {return d;}
+${wholeWGSL}
 `;
 const wgslFetch=(name:string)=>`textureLoad(${name}Map,clamp(p,vec2i(0),vec2i(textureDimensions(${name}Map))-1),0)`;
 const wgslTexture=({name,kind}:PassTexture,index:number)=>

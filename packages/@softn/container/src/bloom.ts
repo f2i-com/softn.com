@@ -1,5 +1,6 @@
 import type { Camera, Scene, WebGLRenderer } from 'three';
 import { atmosphereShader, atmosphereUniforms } from './atmosphere';
+import { wholeGLSL } from './cinema-dialect';
 import { edgeSamples, lensScale, lensShader, reserveSamples, type GameLens } from './lens';
 
 type Three = typeof import('three');
@@ -13,8 +14,9 @@ const downsample = `varying vec2 screen;
 uniform sampler2D image;
 uniform vec2 pixel;
 uniform bool extract;
+${wholeGLSL}
 vec3 bright(vec2 p) {
-  vec3 c = clamp(texture2D(image,p).rgb,0.,12.);
+  vec3 c = min(whole(texture2D(image,p).rgb),vec3(12.));
   if (!extract) return c;
   float peak = max(c.r,max(c.g,c.b));
   return c * smoothstep(0.65,1.45,peak) * (1. - 0.5/max(0.5,peak));

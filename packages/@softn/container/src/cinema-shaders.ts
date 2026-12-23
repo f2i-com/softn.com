@@ -180,7 +180,7 @@ fn reflection(uv:vec2f,pixel:vec2f,p:vec3f,n:vec3f,rough:f32,metal:bool,own:vec3
       let spread:vec2f=${row('size')}.zw*(.5+rough*rough*40.*hi/max(.5,-p.z));
       let far:vec3f=.25*(sourceAt(tap+spread).rgb+sourceAt(tap-spread).rgb+
         sourceAt(tap+vec2f(spread.x,-spread.y)).rgb+sourceAt(tap+vec2f(-spread.x,spread.y)).rgb);
-      let bright:vec3f=min(far,vec3f(12.));
+      let bright:vec3f=min(whole(far),vec3f(12.));
       let edge:vec2f=smoothstep(vec2f(0.),vec2f(.08),.5-abs(tap-.5));
       let rim:f32=pow(clamp(1.+dot(facet,incident),0.,1.),5.);
       let weight:f32=sheen.x*keep*edge.x*edge.y*(1.-smoothstep(.7,1.,t));
@@ -247,7 +247,7 @@ fn shade(uv:vec2f,pixel:vec2f)->vec4f {
   let p:vec2i=vec2i(pixel);
   let base:vec4f=sourcePixel(p);
   // Half floats stop at 65504. One endless highlight would spread everywhere.
-  var rgb:vec3f=clamp(base.rgb,vec3f(0.),vec3f(400.));
+  var rgb:vec3f=whole(base.rgb);
   let d:f32=depthPixel(p);
   let v:vec3f=positionAt(uv,d);
   let jitter:f32=select(.5,scatterAt(pixel,0.),${row('state')}.x>0.);
@@ -272,7 +272,7 @@ fn shade(uv:vec2f,pixel:vec2f)->vec4f {
     }
   }
   if(${row('haze')}.x>0.){rgb=atmosphere(uv,v,jitter,rgb);}
-  return vec4f(rgb,base.a);
+  return vec4f(whole(rgb),base.a);
 }`};
 
 /** Average this picture with the ones before it, each followed to where it went. */
@@ -311,7 +311,7 @@ fn sharpHistory(uv:vec2f)->vec3f {
 fn shade(uv:vec2f,pixel:vec2f)->vec4f {
   let p:vec2i=vec2i(pixel);
   let own:vec4f=sourcePixel(p);
-  if(${row('motion')}.w>0.){return own;}
+  if(${row('motion')}.w>0.){return vec4f(whole(own.rgb),own.a);}
   var mean:vec3f=vec3f(0.);
   var square:vec3f=vec3f(0.);
   var nearest:f32=2.;
@@ -319,7 +319,7 @@ fn shade(uv:vec2f,pixel:vec2f)->vec4f {
   for(var y:i32=-1;y<=1;y++){
     for(var x:i32=-1;x<=1;x++){
       let at:vec2i=p+vec2i(x,y);
-      let c:vec3f=toYCC(squeeze(sourcePixel(at).rgb));
+      let c:vec3f=toYCC(squeeze(whole(sourcePixel(at).rgb)));
       mean+=c;
       square+=c*c;
       // Edges move with whatever stands in front.
@@ -340,9 +340,9 @@ fn shade(uv:vec2f,pixel:vec2f)->vec4f {
   let away:vec3f=abs(past-mean)/wide;
   let far:f32=max(away.x,max(away.y,away.z));
   let kept:vec3f=select(past,mean+(past-mean)/max(1.,far),far>1.);
-  let now:vec3f=toYCC(squeeze(own.rgb));
+  let now:vec3f=toYCC(squeeze(whole(own.rgb)));
   let fresh:f32=mix(.07,.18,saturate(speed*.08));
-  return vec4f(restore(max(vec3f(0.),toRGB(mix(kept,now,fresh)))),own.a);
+  return vec4f(whole(restore(max(vec3f(0.),toRGB(mix(kept,now,fresh))))),own.a);
 }`};
 
 /** The fastest movement in each tile of 16 pixels. */
@@ -383,7 +383,7 @@ fn defocus(uv:vec2f,p:vec2i,base:vec3f,turn:f32)->vec3f {
     let tap:vec2f=uv+dir*(r*${row('size')}.zw);
     let there:f32=-viewZ(vec2i(tap*${row('size')}.xy));
     let accept:f32=select(1.,smoothstep(r-.65,r+.35,blurRadius(there)),there<z);
-    sum+=sourceAt(tap).rgb*accept;
+    sum+=whole(sourceAt(tap).rgb)*accept;
     weight+=accept;
   }
   return sum/weight;
@@ -391,7 +391,7 @@ fn defocus(uv:vec2f,p:vec2i,base:vec3f,turn:f32)->vec3f {
 fn shade(uv:vec2f,pixel:vec2f)->vec4f {
   let p:vec2i=vec2i(pixel);
   let base:vec4f=sourcePixel(p);
-  var rgb:vec3f=base.rgb;
+  var rgb:vec3f=whole(base.rgb);
   // Blend the edges of the tiles by looking up a slightly different one.
   let dither:f32=fract(52.9829189*fract(dot(pixel,vec2f(.06711056,.00583715))));
   if(${row('focus')}.z>0.){rgb=defocus(uv,p,rgb,dither*6.2831853);}
@@ -427,7 +427,7 @@ fn shade(uv:vec2f,pixel:vec2f)->vec4f {
     let back:f32=saturate(1.-(z-there)/max(.05,.05*z));
     let accept:f32=front*saturate((theirs*.5-off)/max(.0001,reach*.1)+1.)*step(off,theirs*.5+.0005)+
       back*step(off,own*.5+.0005);
-    sum+=sourceAt(tap).rgb*accept;
+    sum+=whole(sourceAt(tap).rgb)*accept;
     weight+=accept;
   }
   return vec4f(sum/weight,base.a);
@@ -441,7 +441,7 @@ fn shade(uv:vec2f,pixel:vec2f)->vec4f {
 /** The highlights at half size. */
 export const extractPass:CinemaPass={name:'extract',textures:[{name:'source'}],code:`
 fn highlight(uv:vec2f)->vec3f {
-  let c:vec3f=clamp(sourceAt(uv).rgb,vec3f(0.),vec3f(12.));
+  let c:vec3f=min(whole(sourceAt(uv).rgb),vec3f(12.));
   let p:f32=max(c.r,max(c.g,c.b));
   return c*(smoothstep(.65,1.45,p)*(1.-.5/max(.5,p)));
 }`+blurTaps('highlight')};
@@ -457,13 +457,13 @@ fn shade(uv:vec2f,pixel:vec2f)->vec4f {
     for(var x:i32=0;x<16;x++){
       let at:vec2f=(vec2f(vec2i(x,y))+.5)/vec2f(16.,12.);
       let k:f32=1.-.6*length(at-.5);
-      sum+=k*log2(clamp(brightness(sourceAt(at).rgb),.002,50.));
+      sum+=k*log2(clamp(brightness(whole(sourceAt(at).rgb)),.002,50.));
       weight+=k;
     }
   }
   let goal:f32=pow(clamp(.2/exp2(sum/weight),.2,5.),${row('detail')}.z);
   let settle:f32=select(1.-exp(-${row('motion')}.z*2.2),1.,${row('motion')}.w>0.);
-  return vec4f(mix(historyPixel(vec2i(0)).r,goal,settle),0.,0.,1.);
+  return vec4f(mix(whole(historyPixel(vec2i(0)).rgb).r,goal,settle),0.,0.,1.);
 }`};
 
 /** Tone curves, in the order of toneCurves in cinema.ts. */
@@ -550,7 +550,7 @@ fn shade(uv:vec2f,pixel:vec2f)->vec4f {
   let finish:vec4f=${row('finish')};
   let detail:vec4f=${row('detail')};
   let base:vec4f=sourceAt(uv);
-  var rgb:vec3f=base.rgb;
+  var rgb:vec3f=whole(base.rgb);
   if(detail.w>0.){rgb=softEdge(uv,rgb);}
   let out_:vec2f=uv-.5;
   if(finish.w>0.){
@@ -560,10 +560,10 @@ fn shade(uv:vec2f,pixel:vec2f)->vec4f {
   }
   if(detail.x>0.){
     let px:vec2f=1./sourceSize();
-    let a:vec3f=sourceAt(uv+vec2f(px.x,0.)).rgb;
-    let b:vec3f=sourceAt(uv-vec2f(px.x,0.)).rgb;
-    let c:vec3f=sourceAt(uv+vec2f(0.,px.y)).rgb;
-    let d:vec3f=sourceAt(uv-vec2f(0.,px.y)).rgb;
+    let a:vec3f=whole(sourceAt(uv+vec2f(px.x,0.)).rgb);
+    let b:vec3f=whole(sourceAt(uv-vec2f(px.x,0.)).rgb);
+    let c:vec3f=whole(sourceAt(uv+vec2f(0.,px.y)).rgb);
+    let d:vec3f=whole(sourceAt(uv-vec2f(0.,px.y)).rgb);
     // Never brighter or darker than the pixels around, so no halo appears.
     let low:vec3f=min(rgb,min(min(a,b),min(c,d)));
     let high:vec3f=max(rgb,max(max(a,b),max(c,d)));
@@ -581,7 +581,7 @@ fn shade(uv:vec2f,pixel:vec2f)->vec4f {
     let k:f32=brightness(rgb);
     rgb=max(vec3f(0.),rgb+speck*finish.z*.16*sqrt(max(.0001,k))*(1.-.6*saturate(k)));
   }
-  return vec4f(rgb,base.a);
+  return vec4f(rgb,whole(vec3f(base.a)).r);
 }`};
 
 export const cinemaLibrary=library;

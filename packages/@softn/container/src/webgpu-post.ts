@@ -5,6 +5,7 @@ import type { WebGPUShaderCache } from './webgpu-shader-cache';
 import { lensWGSL,postSettings } from './webgpu-lens';
 import { edgeSamples, lensScale, reserveSamples } from './lens';
 import { occlusionFade } from './atmosphere';
+import { wholeWGSL } from './cinema-dialect';
 
 // Composite directly to the canvas. HDR colour and scene depth never leave the device.
 // Three's WebGPU backend owns the main target. Only the four bloom levels are external.
@@ -17,12 +18,13 @@ struct Vertex { @builtin(position) position:vec4f, @location(0) uv:vec2f }
 @group(0) @binding(0) var linearClamp:sampler;
 @group(0) @binding(1) var source:texture_2d<f32>;
 fn sampleColour(p:vec2f)->vec4f {return textureSampleLevel(source,linearClamp,p,0.);}
+${wholeWGSL}
 `;
 
 const reduce=common+`
 override extract:bool=false;
 fn highlight(uv:vec2f)->vec3f{
-  let c=clamp(sampleColour(uv).rgb,vec3f(0.),vec3f(12.));
+  let c=min(whole(sampleColour(uv).rgb),vec3f(12.));
   if(!extract){return c;}
   let p=max(c.r,max(c.g,c.b));
   return c*smoothstep(.65,1.45,p)*(1.-.5/max(.5,p));

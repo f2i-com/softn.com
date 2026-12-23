@@ -2,6 +2,7 @@ import * as T from 'three';
 import { createProject, makeNode, upgradeRendering, type GameLens, type GameProject, type Vec3 } from '../../packages/@softn/game/src';
 import { surfaceMap, type SurfaceRequest } from '../../packages/@softn/container/src/surface-maps';
 import { light, mean, node, pixel, start } from './look-probe';
+import { strictChip } from './strict-chip';
 
 declare const LOOK_WEBGPU:boolean;
 
@@ -110,4 +111,35 @@ export async function cinemaPixels() {
   const cells:number[]=[];
   for(let y=10;y<H;y+=20)for(let x=10;x<W;x+=20)cells.push(Math.round(mean(full,x,y,8)));
   return {mirror,contact,edges,revealed,motion,curves,eye,cells,error:await finish()};
+}
+
+/** What a speck of values that are no numbers does to the picture around it, on a chip that hands them on. */
+export async function brokenSpeck() {
+  let clock=1000;
+  performance.now=()=>clock;
+  const chip=strictChip(),{draw,finish}=start(),W=320,H=180,spot=new T.Vector3(-1.2,1.4,2);
+  const project:GameProject={...createProject(),background:'#90b8e0',bloom:1,nodes:[
+    node('ground',[0,-.5,0],[40,1,40],'#8a8f80'),node('lamp',[1.5,1,0],[1,1,1],'#ffd080',{glow:3})],
+    camera:{position:[0,2,8],target:[0,1,0],fov:45}};
+  const picture=(broken:boolean,lens?:GameLens)=>draw({...project,lens},{half:true,frames:12,each:()=>{clock+=16;},ready:world=>{
+    if(!broken)return;
+    const speck=new T.Mesh(new T.PlaneGeometry(.05,.05),new T.ShaderMaterial({fragmentShader:'void main(){gl_FragColor=vec4(vec3(uintBitsToFloat(0x7fc00000u)),1.);}'}));
+    speck.position.copy(spot);
+    world.scene.add(speck);
+  }});
+  const spoilt=async(lens?:GameLens)=>{
+    const good=await picture(false,lens),bad=await picture(true,lens),at=pixel(bad.camera,spot,W,H);
+    let near=0,far=0;
+    for(let i=0;i<bad.data.length;i+=4) {
+      if(Math.abs(light(good,i)-light(bad,i))<10)continue;
+      if(Math.hypot(i/4%W-at.x,Math.floor(i/4/W)-at.y)<8)near++;else far++;
+    }
+    return {near,far};
+  };
+  const lenses:Record<string,GameLens|undefined>={glow:undefined,film:{toneMapping:'agx',sharpen:.4},
+    history:{edges:'temporal',autoExposure:.5},everything:{edges:'temporal',autoExposure:.5,reflections:.5,contactShadows:.5,motionBlur:.5,aperture:4,sharpen:.4,mist:.01}};
+  const result:Record<string,{near:number;far:number}>={};
+  for(const [name,lens] of Object.entries(lenses))result[name]=await spoilt(lens);
+  chip.undo();
+  return {result,shaders:chip.changed,error:await finish()};
 }
