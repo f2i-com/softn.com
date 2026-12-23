@@ -146,9 +146,10 @@ test('Agent upgrades the picture of a finished game and it still plays', async (
         { shape: 'cylinder', size: [1.5, 2, 1.5], position: [0, 1, 0], operation: 'subtract' }] },
       { id: 'roof', name: 'Well roof', surface: 'shingles', parts: [{ shape: 'cone', size: [2.6, 0.9, 2.6], position: [0, 2.6, 0], sides: 4 }] },
     ], at: [3, 0, -3] }],
-    // On the way that W goes from where the fox stands.
-    ['edit_game', { nodes: [{ id: 'coin1', position: [-0.7, 0.75, 0.28] }] }],
-    ['inspect_preview', { holdKey: 'w', holdMs: 2500 }],
+    // One step on the way that W goes from where the fox stands. A computer without a graphics chip draws
+    // this picture about once a second, and a game goes on by no more than a tenth of a second for each.
+    ['edit_game', { nodes: [{ id: 'coin1', position: [-0.447, 0.75, 0.762] }] }],
+    ['inspect_preview', { holdKey: 'w', holdMs: 5000 }],
     ['finish', { summary: 'Upgraded the picture.', preparePlayer: true }],
   ]);
   await page.getByRole('textbox', { name: 'What do you want to make?', exact: true }).fill('A fox collects three coins.');

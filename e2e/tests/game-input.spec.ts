@@ -12,6 +12,10 @@ import { containerBundle } from '../helpers/bundle';
 import { watchConsole } from '../helpers/console';
 import { centreOf, clickIn, keepShadowRoots, openBundle, seeIn, textIn } from '../helpers/container';
 
+// Chromium's small headless build answers each move of a held mouse on Linux with the same move back, on any
+// page, so that nothing turns. The whole browser, which people have, does not.
+test.use({ channel: [async ({ browserName }, use) => use(browserName === 'chromium' ? 'chromium' : undefined), { scope: 'worker' }] });
+
 /** A look with the mouse, a walk with the left stick, and what happened, as text. */
 const GAME = `<!doctype html><html><head><meta charset="utf-8"><title>Look and walk</title>
 <style>html, body { margin: 0; height: 100%; } canvas { display: block; width: 100%; height: 300px; background: #223; }</style></head>

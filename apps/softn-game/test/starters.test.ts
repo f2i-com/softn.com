@@ -228,12 +228,11 @@ it('says when the flat ground carries the player over a gap, and offers open spa
   expect(playProblems(walls).map(p => p.id)).not.toContain('gaps');
 });
 
-it('says nothing against any of the examples', async () => {
+// One test for each: together they take longer than a minute on a small computer.
+it.each(examples)('says nothing against $name', async item => {
   // Three's glTF loader needs browser image APIs to read Flutter Meadow's embedded texture.
   vi.stubGlobal('self', globalThis);
   vi.stubGlobal('ProgressEvent', Event);
   vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
-  const warned: string[] = [];
-  for (const item of examples) warned.push(...playProblems(await item.load()).map(problem => item.name + ': ' + problem.text));
-  expect(warned).toEqual([]);
+  expect(playProblems(await item.load()).map(problem => problem.text)).toEqual([]);
 }, 60000);
