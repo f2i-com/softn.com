@@ -72,6 +72,7 @@ test('a game with a camera, rules, sounds, a display and controls is made and wo
   await page.waitForTimeout(600);
   await page.keyboard.press('Enter');
   await expect.poll(screen).toBeFalsy();
-  await expect.poll(timer).toBe('0:01');
+  // Shown for one second, which the usual pause between two looks can miss.
+  await expect.poll(timer, { intervals: [100] }).toBe('0:01');
   expect(errors).toEqual([]);
 });

@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { openBriefFold } from '../helpers/agentStart';
 import { keepShadowRoots, openBundle, textIn } from '../helpers/container';
+import { connectScriptedModel } from '../helpers/scriptedModel';
 
 test('Agent can edit, preview and export a Game Studio project for the Runtime', async ({ page }) => {
   test.setTimeout(120000);
@@ -11,7 +12,7 @@ test('Agent can edit, preview and export a Game Studio project for the Runtime',
     Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   await page.getByRole('textbox', { name: 'What do you want to make?', exact: true }).fill('A fox collects three coins.');
-  await page.getByRole('radio', { name: '3D game', exact: true }).check({ force: true });
+  await page.getByRole('radio', { name: 'Game', exact: true }).check({ force: true });
   await click('More choices');
   await openBriefFold(page);
   await page.locator('#brief-app-name').fill('Amber Run');
@@ -51,11 +52,10 @@ test('the home page’s game brief lets Agent playtest a game and run it in the 
   test.setTimeout(120000);
   await keepShadowRoots(context);
   // Only the model is scripted. Agent still builds the starter, edits it via
-  // its actual tools and runs two independent copies under ZIPP.
-  const endpoint = 'http://127.0.0.1:18001';
-  const model = 'game-test';
-  const calls = [
-    ['inspect_game', {}],
+  // its actual tools and runs two independent copies under ZIPP. What it says
+  // fills the chat beyond one screen, just as a live run does.
+  const results = await connectScriptedModel(page, [
+    ['inspect_game', {}, 'I’ll check the camera direction and starting positions of the fox and coins.'],
     ['edit_game', {
       camera: { position: [0, 11, 16], target: [0, 0, 0], fov: 38 },
       speed: 6,
@@ -63,50 +63,11 @@ test('the home page’s game brief lets Agent playtest a game and run it in the 
         ...[1, 2, 3].map(i => ({ id: 'coin' + i, position: [0, 0.75, 1.6 - i * 1.3] })),
         { id: 'gem', name: 'Trail gem', kind: 'coin', role: 'pickup', position: [0, 0.75, -3.6] },
       ],
-    }],
-    ['inspect_preview', { holdKey: 'w', holdMs: 3500 }],
-    ['finish', { summary: 'Built the trail.', preparePlayer: true }],
-  ] as const;
-  let turn = 0;
-  const results: string[] = [];
-  await page.route(endpoint + '/**', async route => {
-    const request = route.request();
-    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
-    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    if (request.url().endsWith('/models')) return route.fulfill({ headers, json: { data: [{ id: model }] } });
-    const body = request.postDataJSON();
-    const latest = body.messages.at(-1);
-    if (latest.role === 'tool') results.push(latest.content);
-    const call = calls[turn++];
-    if (!call) return route.fulfill({ status: 400, headers, json: { error: 'Unexpected extra model turn' } });
-    const tool = { index: 0, id: 'call_' + turn, type: 'function', function: { name: call[0], arguments: JSON.stringify(call[1]) } };
-    const chunks = [
-      // Fill the chat beyond one screen, just as a live run does.
-      { index: 0, delta: { role: 'assistant', content: [
-        'I’ll check the camera direction and starting positions of the fox and coins.',
-        'I’ll line the coins up along the trail and add the fourth pickup.',
-        'I’ll hold W in a fresh preview and check that the fox collects all four.',
-        'The fox reached all four coins. I’ll prepare the game for the player.',
-      ][turn - 1] }, finish_reason: null },
-      { index: 0, delta: { tool_calls: [tool] }, finish_reason: null },
-      { index: 0, delta: {}, finish_reason: 'tool_calls' },
-    ];
-    await route.fulfill({ headers, contentType: 'text/event-stream',
-      body: chunks.map(choice => 'data: ' + JSON.stringify({ choices: [choice] }) + '\n\n').join('') + 'data: [DONE]\n\n' });
-  });
-
+    }, 'I’ll line the coins up along the trail and add the fourth pickup.'],
+    ['inspect_preview', { holdKey: 'w', holdMs: 3500 }, 'I’ll hold W in a fresh preview and check that the fox collects all four.'],
+    ['finish', { summary: 'Built the trail.', preparePlayer: true }, 'The fox reached all four coins. I’ll prepare the game for the player.'],
+  ]);
   const click = (name: string) => page.getByRole('button', { name, exact: true }).first().click();
-  await page.goto('/studio/');
-  test.skip(!await page.evaluate(() => typeof OffscreenCanvas !== 'undefined' &&
-    Boolean(new OffscreenCanvas(1, 1).getContext('webgl2'))), 'Requires 3D acceleration');
-  await click('Connect');
-  await page.getByText('Local model', { exact: true }).first().click();
-  await page.getByText('LM Studio', { exact: true }).first().click();
-  await page.getByLabel('Server address', { exact: true }).fill(endpoint);
-  await page.getByRole('dialog').getByRole('button', { name: 'Connect', exact: true }).click();
-  await page.getByText(model, { exact: true }).first().click();
-  await click('Save and use');
-  await expect(page.locator('.softn-make-note')).toContainText(model);
   await page.goto('/#games');
   await page.getByRole('link', { name: 'Make a game with AI' }).click();
   await page.locator('#brief-description').fill('Move forward to collect four coins. Save the best score.');
@@ -137,4 +98,66 @@ test('the home page’s game brief lets Agent playtest a game and run it in the 
   } finally {
     await player.keyboard.up('w');
   }
+});
+
+/** The scene that Agent left, read from the editor it opens in. */
+const opened = async (page: Page) => {
+  await page.getByRole('button', { name: 'Open Game Studio', exact: true }).first().click();
+  const editor = page.frameLocator('[title="Game Studio editor"]');
+  await expect(editor.locator('.tree-list .row').first()).toBeVisible();
+  return editor;
+};
+
+test('Agent draws, builds and plays a 2D level with its own tools', async ({ page }) => {
+  test.setTimeout(120000);
+  await keepShadowRoots(page);
+  const results = await connectScriptedModel(page, [
+    ['inspect_game', {}],
+    ['edit_sprites', { sheets: { slime: 'slime', gem: { width: 6, height: 5, palette: { a: '#5ad1ff', b: '#d8f6ff' },
+      frames: [['..aa..', '.abba.', 'aabbaa', '.abba.', '..aa..']] } } }],
+    ['build_level', { rows: [
+      '................',
+      '...........---..',
+      '.P..o..o....F...',
+      '################',
+    ] }],
+    ['inspect_preview', { holdKey: 'd', holdMs: 3000 }],
+    ['finish', { summary: 'Built the level.', preparePlayer: true }],
+  ]);
+  await page.getByRole('textbox', { name: 'What do you want to make?', exact: true }).fill('A 2D platformer. Run right, collect two coins and reach the flag.');
+  await page.getByRole('radio', { name: 'Game', exact: true }).check({ force: true });
+  await page.getByRole('button', { name: 'Build it', exact: true }).first().click();
+  await expect(page.locator('.st-run').last()).toHaveAttribute('data-state', 'finished', { timeout: 60000 });
+  expect(results.join('\n')).toContain('A level of 16 columns and 4 rows with 1 Player, 2 Coin, 1 Goal.');
+  // It ran over both coins to the flag, in a real preview.
+  expect(results.join('\n')).toMatch(/Before: .*0 \/ 2.*\nAfter: .*2 \/ 2 · You made it!/);
+  const editor = await opened(page);
+  await expect(editor.getByRole('button', { name: /^Level/ }).first()).toBeVisible();
+});
+
+test('Agent upgrades the picture of a finished game and it still plays', async ({ page }) => {
+  test.setTimeout(150000);
+  await keepShadowRoots(page);
+  const results = await connectScriptedModel(page, [
+    ['inspect_game', {}],
+    ['upgrade_graphics', { style: 'realistic', time: 'golden' }],
+    ['model_object', { objects: [
+      { id: 'well', name: 'Well', surface: 'stone', parts: [{ shape: 'cylinder', size: [2, 1, 2], position: [0, 0.5, 0] },
+        { shape: 'cylinder', size: [1.5, 2, 1.5], position: [0, 1, 0], operation: 'subtract' }] },
+      { id: 'roof', name: 'Well roof', surface: 'shingles', parts: [{ shape: 'cone', size: [2.6, 0.9, 2.6], position: [0, 2.6, 0], sides: 4 }] },
+    ], at: [3, 0, -3] }],
+    // On the way that W goes from where the fox stands.
+    ['edit_game', { nodes: [{ id: 'coin1', position: [-0.7, 0.75, 0.28] }] }],
+    ['inspect_preview', { holdKey: 'w', holdMs: 2500 }],
+    ['finish', { summary: 'Upgraded the picture.', preparePlayer: true }],
+  ]);
+  await page.getByRole('textbox', { name: 'What do you want to make?', exact: true }).fill('A fox collects three coins.');
+  await page.getByRole('radio', { name: 'Game', exact: true }).check({ force: true });
+  await page.getByRole('button', { name: 'Build it', exact: true }).first().click();
+  await expect(page.locator('.st-run').last()).toHaveAttribute('data-state', 'finished', { timeout: 90000 });
+  expect(results.join('\n')).toContain('Rules, controls, physics and scripts are as they were.');
+  expect(results.join('\n')).toContain('Built well');
+  expect(results.join('\n')).toMatch(/Before: .*0 \/ 3.*\nAfter: .*[1-3] \/ 3/);
+  const editor = await opened(page);
+  await expect(editor.getByRole('button', { name: /^Well/ }).first()).toBeVisible();
 });

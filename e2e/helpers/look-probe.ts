@@ -8,10 +8,11 @@ import { WebGPUShaderCache } from '../../packages/@softn/container/src/webgpu-sh
 declare const LOOK_WEBGPU:boolean;
 const W=640,H=360;
 interface Picture { data:Uint8ClampedArray; w:number; h:number; bytes:number }
-type Draw=(project:GameProject,options?:{fast?:boolean;limit?:number;half?:boolean})=>Promise<Picture&{camera:T.PerspectiveCamera;sun:T.Vector3}>;
+/** `frames` more pictures are drawn after the first two, each after `each` has moved things. */
+type Draw=(project:GameProject,options?:{fast?:boolean;limit?:number;half?:boolean;frames?:number;ready?:(world:GameScene)=>void;each?:(world:GameScene,i:number)=>void})=>Promise<Picture&{camera:T.PerspectiveCamera;sun:T.Vector3}>;
 
 /** Draw with the game's own scene and frame, as Play does in the worker. */
-function start():{draw:Draw;finish:()=>Promise<string|undefined>} {
+export function start():{draw:Draw;finish:()=>Promise<string|undefined>} {
   const copy=document.createElement('canvas');
   const read=(image:CanvasImageSource,w:number,h:number)=>{
     copy.width=w;copy.height=h;
@@ -30,16 +31,21 @@ function start():{draw:Draw;finish:()=>Promise<string|undefined>} {
 
   if(!LOOK_WEBGPU) {
     let renderer:T.WebGLRenderer|undefined,error=0;
-    const draw:Draw=async(project,{fast,half}={})=>{
+    const draw:Draw=async(project,{fast,half,frames=0,ready,each}={})=>{
       const w=half?W/2:W,h=half?H/2:H;
       const effects=!!(project.lens || project.bloom || project.occlusion);
       renderer=createRenderer(document.createElement('canvas'),effects);
       renderer.setPixelRatio(1);
       renderer.setSize(W,H,false);
       const world=stage(project,fast,w,h);
+      ready?.(world);
       renderGameFrame(renderer,world.scene,world.camera);
       renderer.setSize(w,h,false);
       renderGameFrame(renderer,world.scene,world.camera);
+      for(let i=0;i<frames;i++) {
+        each?.(world,i);
+        renderGameFrame(renderer,world.scene,world.camera);
+      }
       const data=read(renderer.domElement,w,h),out={data,w,h,bytes:0,...report(world)};
       error ||= renderer.getContext().getError();
       world.dispose();
@@ -51,7 +57,7 @@ function start():{draw:Draw;finish:()=>Promise<string|undefined>} {
   }
 
   let failure:string|undefined;
-  const draw:Draw=async(project,{fast,half,limit=Infinity}={})=>{
+  const draw:Draw=async(project,{fast,half,frames=0,ready,each,limit=Infinity}={})=>{
     const w=half?W/2:W,h=half?H/2:H;
     const adapter=await navigator.gpu.requestAdapter(),device=await adapter!.requestDevice();
     const canvas=new OffscreenCanvas(W,H),context=canvas.getContext('webgpu')!;
@@ -65,16 +71,24 @@ function start():{draw:Draw;finish:()=>Promise<string|undefined>} {
     const gpu=new StudioGPU(kit,renderer,canvas,device,context,false,new WebGPUShaderCache(device,navigator.gpu.getPreferredCanvasFormat()));
     gpu.onFailure=reason=>{failure ??= reason;};
     const world=stage(project,fast,w,h),used=new Map<string,number>();
+    ready?.(world);
     const reserve=(slot:string,bytes:number)=>slot!=='gpu-post' || bytes<=limit ? (used.set(slot,bytes),true) : false;
     // The native renderer takes the place of the one the SDK draws with.
     const bridge=Object.assign(Object.create(renderer),{render:(scene:T.Scene,camera:T.Camera)=>{
       failure ??= gpu.render(scene,camera,reserve);
     }}) as T.WebGLRenderer;
-    for(const [x,y] of [[W,H],[w,h],[w,h]]) {
+    for(const [x,y] of [[W,H],[w,h]]) {
       renderer.setSize(x,y,false);
       renderGameFrame(bridge,world.scene,world.camera);
       await device.queue.onSubmittedWorkDone();
     }
+    for(let i=0;i<frames;i++) {
+      each?.(world,i);
+      renderGameFrame(bridge,world.scene,world.camera);
+      if(i<frames-1)await device.queue.onSubmittedWorkDone();
+    }
+    // The canvas hands its picture on when this task ends, so take it now.
+    if(!frames)renderGameFrame(bridge,world.scene,world.camera);
     const out={data:read(canvas.transferToImageBitmap(),w,h),w,h,bytes:used.get('gpu-post') ?? 0,...report(world)};
     gpu.onFailure=undefined;
     world.dispose();
@@ -84,17 +98,17 @@ function start():{draw:Draw;finish:()=>Promise<string|undefined>} {
   return {draw,finish:async()=>failure};
 }
 
-const light=(p:Picture,i:number)=>.2126*p.data[i]+.7152*p.data[i+1]+.0722*p.data[i+2];
-function mean(p:Picture,x:number,y:number,r=2) {
+export const light=(p:Picture,i:number)=>.2126*p.data[i]+.7152*p.data[i+1]+.0722*p.data[i+2];
+export function mean(p:Picture,x:number,y:number,r=2) {
   let sum=0,n=0;
   for(let j=Math.round(y)-r;j<=y+r;j++)for(let i=Math.round(x)-r;i<=x+r;i++){sum+=light(p,(j*p.w+i)*4);n++;}
   return sum/n;
 }
-const pixel=(camera:T.Camera,point:T.Vector3,w=W,h=H)=>{
+export const pixel=(camera:T.Camera,point:T.Vector3,w=W,h=H)=>{
   const p=point.clone().project(camera);
   return {x:(p.x+1)/2*w,y:(1-p.y)/2*h};
 };
-const node=(id:string,position:Vec3,scale:Vec3,color:string,more:Partial<GameNode>={}):GameNode=>
+export const node=(id:string,position:Vec3,scale:Vec3,color:string,more:Partial<GameNode>={}):GameNode=>
   ({...makeNode('box',id),id,position,scale,color,role:'scenery',roughness:1,metalness:0,...more});
 const blue:GameSky={style:'clear',zenith:'#2468c2',horizon:'#c9dff0',cover:.5,drift:1};
 const environment={preset:'alpine',intensity:1,rotation:0,background:true} as const;

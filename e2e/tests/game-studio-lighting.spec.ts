@@ -36,7 +36,7 @@ test('edit a fluid and lens, rescue the three Duckling Bay swimmers and restart 
   await page.locator('summary').filter({hasText:/^Physics$/}).click();
   await page.getByLabel('Water drag value').fill('4.2');
   await click('Scene settings');
-  await expect(page.getByLabel('Filmic highlights')).toBeChecked();
+  await expect(page.getByLabel('Tone curve')).toHaveValue('filmic');
   await page.getByLabel('Set focus').selectOption('Tug');
   await page.getByLabel('Lens blur value').fill('8');
   const pending=page.waitForEvent('download');

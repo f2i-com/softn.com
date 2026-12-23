@@ -110,7 +110,7 @@ test('the menu opens, closes and gives focus back by keyboard at 320 px', async 
     await page.goto(path);
     const menu = page.locator('.softn-bar .softn-menu');
     const toggle = menu.locator('summary');
-    const game = menu.getByRole('link', { name: 'Game Studio Make a 3D game' });
+    const game = menu.getByRole('link', { name: 'Game Studio Make a 2D or 3D game' });
     await toggle.focus();
     await toggle.press('Enter');
     await expect(game).toBeVisible();
