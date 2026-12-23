@@ -34,7 +34,7 @@ import { RelationshipDialog } from './RelationshipDialog';
 import { RelationshipList, relationshipCardinality, relationshipName } from './RelationshipList';
 import { allowSchemaDelete } from './deleteCollections';
 import { FIRST_TABLE } from '@softn/editor-shared/DataStart';
-import type { RelationshipDraft } from '../../types/builder';
+import type { EntityDef, RelationshipDraft } from '../../types/builder';
 
 const styles: Record<string, React.CSSProperties> = {
   container: {
@@ -131,6 +131,22 @@ function InitialSchemaFit({ interacted, requiredNodeId }: { interacted: React.Re
   return null;
 }
 
+/**
+ * The lists as the diagram's boxes. A box keeps the size it was measured at: one without a size is hidden until
+ * it is measured, and given anew at each change, a box whose measure came in the same moment stayed hidden.
+ */
+function boxesOf(entities: EntityDef[], selectedId: string | null, shown: Node[] = []): Node[] {
+  const sizes = new Map(shown.map((node) => [node.id, node.measured]));
+  return entities.map((entity) => ({
+    id: entity.id,
+    type: 'entity',
+    position: entity.position,
+    data: { entity, selected: entity.id === selectedId },
+    selected: entity.id === selectedId,
+    ...(sizes.get(entity.id) && { measured: sizes.get(entity.id) }),
+  }));
+}
+
 /** Put a new collection beside existing ones without moving authored positions. */
 export function nextEntityPosition(nodes: Node[], selectedId: string | null, center: { x: number; y: number }): { x: number; y: number } {
   if (!nodes.length) return { x: center.x - 110, y: center.y - 70 };
@@ -189,17 +205,7 @@ export function SchemaDesigner({ modeSwitch, guide, nameFirst = false }: {
   } = useSchemaStore();
 
   // Convert entities to React Flow nodes
-  const initialNodes: Node[] = useMemo(
-    () =>
-      entities.map((entity) => ({
-        id: entity.id,
-        type: 'entity',
-        position: entity.position,
-        data: { entity, selected: entity.id === selectedEntityId },
-        selected: entity.id === selectedEntityId,
-      })),
-    [entities, selectedEntityId]
-  );
+  const initialNodes: Node[] = useMemo(() => boxesOf(entities, selectedEntityId), [entities, selectedEntityId]);
 
   // Convert relationships to React Flow edges
   const initialEdges: Edge[] = useMemo(
@@ -235,15 +241,7 @@ export function SchemaDesigner({ modeSwitch, guide, nameFirst = false }: {
 
   // Sync nodes with store when entities change
   React.useEffect(() => {
-    setNodes(
-      entities.map((entity) => ({
-        id: entity.id,
-        type: 'entity',
-        position: entity.position,
-        data: { entity, selected: entity.id === selectedEntityId },
-        selected: entity.id === selectedEntityId,
-      }))
-    );
+    setNodes((shown) => boxesOf(entities, selectedEntityId, shown));
   }, [entities, selectedEntityId, setNodes]);
 
   // Sync edges with store when relationships change
