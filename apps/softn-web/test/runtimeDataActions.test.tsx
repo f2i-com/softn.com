@@ -81,9 +81,12 @@ function dataFile(app: CachedApp, text?: () => Promise<string>): File {
   return file;
 }
 const CARD_MENU = '[aria-label="More for Data guard test"]';
+/** Presses Remove and waits, within a bound, for what the page then says: that it removed the app, or why not. */
 async function pressRemove() {
+  const said = () => container.querySelector('.softn-shell-notice, .softn-toast')?.textContent ?? '';
+  const before = said();
   await pressInMenu(container, CARD_MENU, 'Remove');
-  await settle();
+  for (let i = 0; i === 0 || (said() === before && i < 25); i++) await settle();
 }
 async function chooseImport(file: File) {
   await pressInMenu(container, CARD_MENU, 'Import data…');

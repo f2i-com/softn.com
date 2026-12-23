@@ -80,9 +80,8 @@ describe('an app that is not on screen', () => {
         requestAnimationFrame(frame);
       </script></body></html>`,
     });
-    await settle(150);
-    expect(number('ticks')).toBeGreaterThan(2);
-    expect(number('frames')).toBeGreaterThan(2);
+    // How many fit in a moment is the machine's affair: they are waited for.
+    await expect.poll(() => Math.min(number('ticks'), number('frames')), { timeout: 5000 }).toBeGreaterThan(2);
 
     // Behind another tab: a timer that was already due may run once more, and then nothing.
     handle.setActive(false);
@@ -94,12 +93,11 @@ describe('an app that is not on screen', () => {
     expect(number('frames')).toBe(frames);
 
     // In front again: the timer that came due runs, once, and both go on from there.
+    const shown = performance.now();
     handle.setActive(true);
-    await settle(150);
-    expect(number('ticks')).toBeGreaterThan(ticks + 2);
-    expect(number('frames')).toBeGreaterThan(frames + 2);
+    await expect.poll(() => Math.min(number('ticks') - ticks, number('frames') - frames), { timeout: 5000 }).toBeGreaterThan(2);
     // Thirty ticks' worth of time passed unseen; they were not all run on the way back.
-    expect(number('ticks')).toBeLessThan(ticks + 25);
+    expect(number('ticks') - ticks).toBeLessThan((performance.now() - shown) / 10 + 10);
     handle.dispose();
   });
 

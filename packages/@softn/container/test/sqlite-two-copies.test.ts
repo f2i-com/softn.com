@@ -170,6 +170,7 @@ describe('a mount that takes over from one just disposed of', () => {
   it('reads the database after the last of what the other had to save', async () => {
     let started: Extract<HostToBackendMsg, { type: 'init' }> | null = null;
     // A backend Worker that is ready at once and saves as it is let go, a moment later.
+    const lastWords: Promise<void>[] = [];
     class BackendWorker extends EventTarget {
       postMessage(msg: HostToBackendMsg): void {
         const say = (data: BackendToHostMsg) => this.dispatchEvent(new MessageEvent('message', { data }));
@@ -177,10 +178,15 @@ describe('a mount that takes over from one just disposed of', () => {
           started = msg;
           say({ type: 'ready' });
         } else if (msg.type === 'dispose') {
-          setTimeout(() => {
-            say({ type: 'sqlite-persist', dbKey: 'db/app.db', bytes: new Uint8Array([7]) });
-            say({ type: 'disposed' });
-          }, 30);
+          lastWords.push(
+            new Promise((resolve) => {
+              setTimeout(() => {
+                say({ type: 'sqlite-persist', dbKey: 'db/app.db', bytes: new Uint8Array([7]) });
+                say({ type: 'disposed' });
+                resolve();
+              }, 30);
+            })
+          );
         }
       }
       terminate(): void {}
@@ -193,5 +199,9 @@ describe('a mount that takes over from one just disposed of', () => {
     const second = transport('taken-over:', 'worker');
     await second.ready;
     expect(started!.initialPersistedDbs).toEqual({ 'db/app.db': new Uint8Array([7]) });
+    // The second is let go here too: its last words came after the page was gone, and failed the run.
+    second.dispose();
+    await Promise.all(lastWords);
+    expect(lastWords).toHaveLength(2);
   });
 });
