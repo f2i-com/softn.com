@@ -11,7 +11,7 @@ interface ExampleProps {
 export function BrowseExamples({ open }: { open: () => void }) {
   return <button className="browse-examples" onClick={open}>
     <span className="sample-stack" aria-hidden="true">
-      {examples.filter(item => item.name === 'Skybound' || item.name === 'Manta School')
+      {examples.filter(item => item.name === 'Offshore' || item.name === 'Skybound')
         .map(item => <img key={item.name} src={item.preview} alt=""/>)}
     </span>
     <span>Examples<small>{examples.length} scenes</small></span>

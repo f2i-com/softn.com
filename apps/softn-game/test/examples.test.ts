@@ -43,8 +43,8 @@ it('names the button of what the player has in hand, and no key to who holds a g
   vi.stubGlobal('document', { getElementById: (id: string) => page[id] ??= { textContent: '' } });
   const key = /WASD|\bSpace\b|\bShift\b|\bHold [ADEWS]\b(?! \/ Cross)|\b[ADERWS] (?:to|or|\/ (?!Cross))|[Aa]rrows/;
   let named = 0;
-  // These two draw their own display, with pictures of the buttons.
-  for (const { name, load } of examples) if (!['Skybound', 'Bellspire'].includes(name)) {
+  // These draw their own display. What Offshore writes there is read in offshore.test.ts.
+  for (const { name, load } of examples) if (!['Skybound', 'Bellspire', 'Offshore'].includes(name)) {
     const project = await load(), code = project.code ?? '';
     const texts = code.match(/'(?:[^'\\\n]|\\.)*'/g) ?? [];
     expect(texts.filter(text => key.test(text) && !/^'(?:Shift|Arrows)'$/.test(text)), name).toEqual([]);

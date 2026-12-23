@@ -54,6 +54,8 @@ async function island(name: 'Driftwood' | 'Bellspire', level?: string) {
 export const examples = [
   example('Maple Shrine', 'Gameplay', 'Player controls and collectibles',
     async () => createGrove()),
+  example('Offshore', 'Gameplay', 'Surf a heat on three realistic breaks',
+    async () => validateProject(await (await import('./offshore')).offshore())),
   example('Skybound', 'Gameplay', 'Repair an airship and restore the beacon with Sinder',
     () => island('Driftwood')),
   example('Bellspire', 'Worlds', 'Skybound’s second island and bell chamber puzzle',
@@ -114,6 +116,7 @@ export const examples = [
 const topics: Record<string, string> = {
   'Maple Shrine': 'fox coins jumping',
   'Skybound': 'adventure driftwood quay cat companion linked levels saves xdb sqlite music airship flight',
+  'Offshore': 'surfing waves ocean sea surfer beach tube barrel aerial judges gamepad touch realistic glsl shader spray foam',
   'Bellspire': 'adventure bells dungeon linked level lighthouse',
   'Amber Run': 'fox coins time trial leaderboard sqlite backend',
   'Manta School': 'mantra swimming reef ocean underwater coral animated characters distance skeletal lod',

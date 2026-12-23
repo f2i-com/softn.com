@@ -50,6 +50,7 @@
     "dev:builder": "npm run dev -w @softn/builder",
     "dev:studio": "npm run dev -w @softn/studio",
     "dev:game": "npm run dev -w @softn/game-editor",
+    "games:offshore": "node examples/game-studio/offshore/tools/build.mjs",
     "publish:app": "node scripts/publish/app.mjs",
     "test:publish": "node --test --test-concurrency=1 scripts/publish/app.test.mjs examples/agent/submission.mjs",
     "test:agent-editing": "node --test apps/softn-api/test/agent-*.test.mjs && npm test -w @softn/site -- edit-sessions && node apps/softn-site/scripts/check-agent-editing.mjs",
