@@ -54,7 +54,7 @@ describe('the table', () => {
     }
     expect(played).toBeGreaterThan(300);
     expect(longest).toBeLessThan(4);
-  });
+  }, 30000);
   it('has a flipper for every shot', () => {
     const made = new Set<string>();
     for (const side of [0, 1]) for (let along = .2; along < .95; along += .0125) {

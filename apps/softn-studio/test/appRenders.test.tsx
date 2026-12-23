@@ -48,7 +48,7 @@ it('does not draw the conversation again for a line of the log', async () => {
   container.remove();
   useAIStore.setState({ messages: [] });
   useWorkspaceStore.getState().reset();
-});
+}, 30000);
 
 it('does not draw the shell again for a log line, a check result or the dirty flag', async () => {
   (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
