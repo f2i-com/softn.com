@@ -113,7 +113,12 @@ interface NativeThreeRendererEntry {
   allocatedBytes: number;
   dirty: boolean;
   disposed?: boolean;
-  gltfDrawPending?: boolean;
+  /** Draws what has arrived since the last picture, unless the app draws first. */
+  redraw?: ReturnType<typeof setTimeout>;
+  /** When the last picture left for the page. */
+  shownAt?: number;
+  /** The app draws again soon after each picture, as a running game does. */
+  running?: boolean;
   lastRender?: { sceneId: number; cameraId: number };
 }
 
@@ -642,26 +647,34 @@ export class ThreeWorkerHost {
           }
         });
         holder.add(instance);
-        // Repeated instances resolve from one template promise. Batch their
-        // first frame instead of redrawing the entire scene once per actor.
-        if (entry.lastRender && !entry.gltfDrawPending) {
-          entry.gltfDrawPending=true;
-          void Promise.resolve().then(()=>{
-            entry.gltfDrawPending=false;
-            if(entry.disposed || !entry.lastRender)return;
-            const sc=entry.objects.get(entry.lastRender.sceneId) as import('three').Scene | undefined;
-            const cam=entry.objects.get(entry.lastRender.cameraId) as import('three').Camera | undefined;
-            if(sc && cam) {
-              this.draw(entry,sc,cam);
-              entry.dirty=true;
-              resolvers?.onAsyncDirty?.();
-            }
-          }).catch(()=>undefined);
-        }
+        this.drawSoon(entry, resolvers);
       } catch {
         // ignore clone/render errors on disposed entries
       }
     });
+  }
+
+  /**
+   * Shows models that arrived after the last picture. One picture does for all that come together, and none
+   * is needed where the app's next one has them anyway. Each model of a new level drew the whole scene again
+   * before the app's own frame could begin: with slow graphics that frame ran out of time, and the app was stopped.
+   */
+  private drawSoon(entry: NativeThreeRendererEntry, resolvers?: ThreeFrameResolvers): void {
+    if (!entry.lastRender || entry.redraw !== undefined) return;
+    entry.redraw = setTimeout(() => {
+      entry.redraw = undefined;
+      if (entry.disposed || !entry.lastRender) return;
+      const scene = entry.objects.get(entry.lastRender.sceneId) as import('three').Scene | undefined;
+      const camera = entry.objects.get(entry.lastRender.cameraId) as import('three').Camera | undefined;
+      if (!scene || !camera) return;
+      try {
+        this.draw(entry, scene, camera);
+        entry.dirty = true;
+        resolvers?.onAsyncDirty?.();
+      } catch {
+        // The app's next frame draws it.
+      }
+    }, entry.running ? 1000 : 30);
   }
 
   init(
@@ -1139,6 +1152,9 @@ export class ThreeWorkerHost {
             const cam = entry.objects.get(camId) as import('three').Camera | undefined;
             if (sc && cam) {
               entry.lastRender = { sceneId: scId, cameraId: camId };
+              clearTimeout(entry.redraw);
+              entry.redraw = undefined;
+              entry.running = entry.shownAt !== undefined && performance.now() - entry.shownAt < 250;
               const offset=op[3], length=op[4];
               const walls=entry.gpu && f32 && Number.isInteger(offset) && offset>=0 &&
                 Number.isInteger(length) && length>=40 && length<=436 && offset+length<=f32.length
@@ -1982,6 +1998,8 @@ export class ThreeWorkerHost {
         // Loss may have happened after submission, including async asset draws.
         if (!entry.gpu && entry.renderer.getContext().isContextLost?.()) continue;
         const bitmap = entry.canvas.transferToImageBitmap();
+        // This waits for the drawing, so what follows is the app's own pause.
+        entry.shownAt = performance.now();
         out.push({
           canvasId: entry.canvasId,
           bitmap,
@@ -2031,6 +2049,7 @@ export class ThreeWorkerHost {
 
   private releaseEntry(entry: NativeThreeRendererEntry): void {
     entry.disposed = true;
+    clearTimeout(entry.redraw);
     entry.sceneColor?.dispose();
     for (const g of entry.geometries.values()) {
       try { g.dispose(); } catch { /* ignore */ }

@@ -2139,21 +2139,38 @@ export async function mountSoftNContainer(
   };
   // Parts another tab (or the same app elsewhere in this page) kept: read, and told to the
   // app's side. Not those of a database this tab holds, which it read when it was given it.
+  // One read at a time, and what is told meanwhile in the one after it. (Two reads at once: the
+  // first one's answer counted as newer than the second's, which was not taken in, and this tab
+  // went on without the last thing the other had written.)
+  let idbTold: Set<string> | null = null;
+  let idbToldAll = false;
+  let idbReadingTold: Promise<void> = Promise.resolve();
   const idbToldElsewhere = (names: unknown) => {
     const backing = idbBacking;
     if (!backing || disposed || !Array.isArray(names)) return;
-    const overCap = names.length > 4096;
-    const asked = overCap
-      ? []
+    const told = names.length > 4096
+      ? null
       : names.filter((n): n is string => typeof n === 'string' && n.length <= 1024 && !idbHolds.has(databaseOfPart(n) ?? ''));
-    if (!overCap && asked.length === 0) return;
-    const turns = overCap
-      ? new Map(Array.from(idbParts.keys(), (n) => [n, turnOfPart(n)]))
-      : new Map(asked.map((n) => [n, turnOfPart(n)]));
-    // After what this page is writing: read before, a part it wrote would be read as it was.
-    void idbWriting
-      .catch(() => undefined)
-      .then(() => (overCap ? backing.loadAll() : backing.read(asked)))
+    if (told?.length === 0) return;
+    const next = idbTold ?? new Set<string>();
+    if (told) for (const name of told) next.add(name);
+    if (!told || next.size > 4096) idbToldAll = true;
+    if (idbTold) return;
+    idbTold = next;
+    let overCap = false;
+    let asked: string[] = [];
+    let turns = new Map<string, number>();
+    idbReadingTold = idbReadingTold
+      // After what this page is writing: read before, a part it wrote would be read as it was.
+      .then(() => idbWriting.catch(() => undefined))
+      .then(() => {
+        overCap = idbToldAll;
+        asked = overCap ? [] : [...next];
+        idbTold = null;
+        idbToldAll = false;
+        turns = new Map((overCap ? [...idbParts.keys()] : asked).map((n) => [n, turnOfPart(n)]));
+        return overCap ? backing.loadAll() : backing.read(asked);
+      })
       .then((fresh) => {
         if (disposed) return;
         // Told together, taken in together: a commit of the other tab's is never seen half done

@@ -1023,6 +1023,42 @@ test('the same app open in two tabs keeps what each adds', async ({ context }) =
   await second.close();
 });
 
+test('a tab that reads slowly ends up with the last of what another tab wrote', async ({ context }) => {
+  test.setTimeout(240_000);
+  const bundle = containerBundle({ 'index.html': TWO_TABS });
+  const writes = await context.newPage();
+  const reads = await context.newPage();
+  // Each read takes longer than the other tab's next write, as on a busy computer.
+  await reads.addInitScript(() => {
+    const said = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete')!;
+    Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
+      ...said,
+      set(this: IDBTransaction, then: ((event: Event) => void) | null) {
+        said.set!.call(this, then && this.mode === 'readonly' ? (event: Event) => setTimeout(() => then.call(this, event), 200) : then);
+      },
+    });
+  });
+  for (const page of [writes, reads]) {
+    await keepShadowRoots(page);
+    await openBundle(page, 'SlowTab.softn', bundle);
+    await expect.poll(() => textIn(page, '#seen'), { timeout: 60_000 }).toBe('ready');
+  }
+  const shows = (page: typeof reads, count: number) =>
+    expect
+      .poll(async () => {
+        await clickIn(page, '#count');
+        return textIn(page, '#seen');
+      }, { timeout: 15_000 })
+      .toBe(`log ${count}`);
+  await shows(reads, 0);
+  await clickIn(writes, '#burst');
+  await expect.poll(() => textIn(writes, '#seen'), { timeout: 60_000 }).toBe('burst done');
+  await shows(writes, 15);
+  await shows(reads, 15);
+  await writes.close();
+  await reads.close();
+});
+
 test('the same app open in two tabs keeps what each adds where the browser has no locks of its own', async ({ context }) => {
   // Safari before 15.4 has no navigator.locks: a lease in the page's IndexedDB holds a database instead.
   test.setTimeout(240_000);

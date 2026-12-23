@@ -155,13 +155,14 @@ function worker() {
   const getArchiveBytes = vi.fn(() => new Uint8Array([0x67, 0x6c, 0x54, 0x46]));
   const onAsyncDirty = vi.fn();
   const frame = (...ops: unknown[][]) => host.frame(1, ops, '', { getArchiveBytes, onAsyncDirty });
-  const load = (id: number) => ['obj', id, 'GLTF', { src: 'rig.glb', castShadow: true }];
+  const load = (id: number, src = 'rig.glb') => ['obj', id, 'GLTF', { src, castShadow: true }];
   const ready = async () => {
     await Promise.resolve();
     complete();
     await new Promise(resolve => setTimeout(resolve, 0));
   };
-  return { host, mesh, entry, getArchiveBytes, onAsyncDirty, frame, load, ready };
+  const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  return { host, mesh, entry, getArchiveBytes, onAsyncDirty, frame, load, ready, pause };
 }
 
 describe('worker glTF animation lifecycle', () => {
@@ -190,7 +191,7 @@ describe('worker glTF animation lifecycle', () => {
   });
 
   it('samples independently while loading and releases each skeleton without disposing live shared assets', async () => {
-    const { host, mesh, entry, frame, load, ready, getArchiveBytes, onAsyncDirty } = worker();
+    const { host, mesh, entry, frame, load, ready, pause, getArchiveBytes, onAsyncDirty } = worker();
     const geometry = vi.spyOn(mesh.geometry, 'dispose');
     const material = vi.spyOn(mesh.material, 'dispose');
     frame(['obj', 1, 'Scene', {}], ['obj', 2, 'PerspectiveCamera', {}], load(3), load(4),
@@ -200,6 +201,7 @@ describe('worker glTF animation lifecycle', () => {
     expect(a.children).toHaveLength(0);
     await ready();
     expect(getArchiveBytes).toHaveBeenCalledOnce();
+    await pause(60);
     expect(onAsyncDirty).toHaveBeenCalledOnce(); // Both clones resolved before one redraw.
     expect(vertex(a).x).toBeCloseTo(1);
     expect(vertex(b).x).toBeCloseTo(3);
@@ -218,6 +220,36 @@ describe('worker glTF animation lifecycle', () => {
     await Promise.resolve();
     expect(geometry).toHaveBeenCalledOnce();
     expect(material).toHaveBeenCalledOnce();
+  });
+
+  it('draws once for all the models that arrive together, and leaves them to the next frame of a running game', async () => {
+    const { host, entry, frame, load, ready, pause, onAsyncDirty } = worker(), draws = entry.renderer.render;
+    Object.assign(entry, { canvasId: 1, canvas: { width: 8, height: 8, transferToImageBitmap: () => ({ close() {} }) } });
+    Object.assign(entry.renderer, { getContext: () => ({}) });
+    const picture = () => { frame(['render', 1, 2]); host.takeDirtyFrames(); };
+    frame(['obj', 1, 'Scene', {}], ['obj', 2, 'PerspectiveCamera', {}]);
+    picture();
+    // Nobody asks for another picture of a scene that stands still.
+    for (const id of [3, 4, 5]) { frame(load(id, id + '.glb')); await ready(); }
+    expect(draws).toHaveBeenCalledTimes(1);
+    await pause(60);
+    expect(draws).toHaveBeenCalledTimes(2);
+    expect(onAsyncDirty).toHaveBeenCalledOnce();
+    // A game draws frame after frame.
+    host.takeDirtyFrames();
+    picture();
+    for (const id of [6, 7, 8]) { frame(load(id, id + '.glb')); await ready(); }
+    await pause(60);
+    expect(draws).toHaveBeenCalledTimes(3);
+    picture();
+    expect(draws).toHaveBeenCalledTimes(4);
+    expect(entry.objects.get(8)!.children).toHaveLength(1);
+    // One that stops there still shows what comes after its last picture.
+    frame(load(9, '9.glb'));
+    await ready();
+    await pause(1100);
+    expect(draws).toHaveBeenCalledTimes(5);
+    host.disposeAll();
   });
 
   it('drops an asynchronous load after the renderer was disposed', async () => {
