@@ -13,8 +13,13 @@ class Model {
   private normals: number[] = [];
   private colors: number[] = [];
   private indices: number[] = [];
+  private uvs: number[] = [];
   private radiusSquared = 0;
   private seed = 412;
+  private parts = 0;
+
+  /** `repeats` is how often a surface repeats in one unit. Zero leaves texture coordinates out. */
+  constructor(private repeats = 0) {}
 
   random() {
     this.seed = (this.seed * 16807) % 2147483647;
@@ -26,6 +31,11 @@ class Model {
   loft(paint: Paint, [x, y, z]: Vec3, sides: number, rings: Ring[], angle = 0, noise = 0) {
     const first = this.positions.length / 3;
     const base = new THREE.Color(paint);
+    const { repeats } = this, begin = repeats && .37 * this.parts++;
+    // Around to the far side and back, so that a pattern meets itself without a seam.
+    const half = Math.ceil(sides / 2), wide = rings.reduce((sum, [, rx, rz = rx]) => sum + rx + rz, 0) / rings.length / 2;
+    const across = Math.max(.25, Math.PI * wide * repeats);
+    let along = begin;
     const sin = [], cos = [];
     for (let i = 0; i < sides; i++) {
       const a = angle + i * TAU / sides;
@@ -38,6 +48,10 @@ class Model {
       const start = this.positions.length / 3;
       const ny = j === 0 ? -90 : j === rings.length - 1 ? 90 : 0;
       const radial = ny === 0 ? 127 : 90;
+      if (repeats && j) {
+        const [lastH, lastX, , lastDx = 0, lastDz = 0] = rings[j - 1];
+        along += repeats * Math.hypot(h - lastH, rx - lastX, dx - lastDx, dz - lastDz);
+      }
       for (let i = 0; i < sides; i++) {
         const r = noise ? 1 + noise * (this.random() - .5) : 1;
         const px = x + dx + rx * r * sin[i], py = y + h, pz = z + dz + rz * r * cos[i];
@@ -47,6 +61,7 @@ class Model {
         // shadow offset needs vertex normals, so use the ring directions.
         this.normals.push(sin[i] * radial, ny, cos[i] * radial);
         this.colors.push(color.r, color.g, color.b);
+        if (repeats) this.uvs.push(begin + across * (i <= half ? i / half : (sides - i) / (sides - half)), along);
         if (start > first) {
           const v = start + i;
           const next = start + (i + 1) % sides;
@@ -54,9 +69,18 @@ class Model {
         }
       }
     }
-    const last = this.positions.length / 3 - sides;
+    let low = first, last = this.positions.length / 3 - sides;
+    // A lid is seen from its own side. With a surface it gets its own corners.
+    if (repeats) [low, last] = [low, last].map(from => {
+      const start = this.positions.length / 3;
+      for (let i = from; i < from + sides; i++) {
+        for (const list of [this.positions, this.normals, this.colors]) list.push(list[i * 3], list[i * 3 + 1], list[i * 3 + 2]);
+        this.uvs.push(this.positions[i * 3] * repeats, -this.positions[i * 3 + 2] * repeats);
+      }
+      return start;
+    });
     for (let i = 1; i < sides - 1; i++) {
-      this.indices.push(first, first + i + 1, first + i, last, last + i, last + i + 1);
+      this.indices.push(low, low + i + 1, low + i, last, last + i, last + i + 1);
     }
   }
 
@@ -97,6 +121,7 @@ class Model {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
     geometry.setAttribute('normal', new THREE.Int8BufferAttribute(this.normals, 3, true));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
+    if (this.repeats) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(this.uvs, 2));
     geometry.setIndex(this.indices);
     if (tilt) geometry.rotateX(tilt);
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Math.sqrt(this.radiusSquared) + .001);
@@ -291,8 +316,8 @@ function coin(m: Model, gold: Paint) {
   }
 }
 
-export function buildGroveModel(kind: GroveKind, color: string): THREE.Object3D {
-  const m = new Model();
+export function buildGroveModel(kind: GroveKind, color: string, repeats = 0): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {
+  const m = new Model(repeats);
   const build = { island, maple, gate, lantern, fox, coin };
   build[kind](m, color);
   return kind === 'coin' ? m.mesh('#9a650d', Math.PI / 2) : m.mesh();

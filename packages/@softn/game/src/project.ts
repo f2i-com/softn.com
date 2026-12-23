@@ -18,6 +18,10 @@ import { cellPath, splitWorld, validateWorld, type StreamingSettings, type World
 export type { StreamingSettings, WorldCell, StreamingStats, WorldLoader } from './streaming';
 export { cellPath, staticScenery } from './streaming';
 import { validateMotion, type MotionGraph } from './motion';
+import { validateAttachments } from './attach';
+import { validateFlat, type FlatNode, type FlatSettings } from './flat';
+import { validateSprites, type NodeSprite, type SpriteSheet, type TileMap } from './sprites';
+import { surfaceFields, validateSurface, type NodeSurface } from './surface';
 import { validEnvironment, type GameEnvironment } from '../../container/src/studio-sky';
 import { validateModifierLinks, validateModifiers, type ModifierStack } from './modifiers';
 import { createTerrain, validateTerrain, type TerrainData } from './terrain';
@@ -43,7 +47,7 @@ export const models = ['fox', 'maple', 'gate', 'lantern', 'coin', 'island'] as c
 export const primitives = ['box', 'sphere', 'cylinder', 'cone'] as const;
 export type GroveKind = typeof models[number];
 export type Primitive = typeof primitives[number];
-export type NodeKind = GroveKind | Primitive | 'mesh' | 'terrain' | 'gltf';
+export type NodeKind = GroveKind | Primitive | 'mesh' | 'terrain' | 'gltf' | 'sprite' | 'tiles';
 export const roles = ['scenery', 'player', 'solid', 'pickup'] as const;
 export type Role = typeof roles[number];
 
@@ -65,12 +69,28 @@ export interface GameNode {
   navigation?:NavigationRole;
   roughness: number;
   metalness: number;
+  /** A realistic material such as brick, planks or rust. A shader takes its place. */
+  surface?: NodeSurface;
+  /** Light given off in the object's colour, 0 to 20. */
+  glow?: number;
+  /** ID of an object that this one goes along with, keeping its place and turn relative to it. */
+  attach?: string;
+  /** Clear varnish over the material, as on car paint, 0 to 1. */
+  coat?: number;
+  /** A picture from `project.sprites`, one unit wide and high before its scale. */
+  sprite?: NodeSprite;
+  /** Squares from sprite sheets, written as rows of characters. */
+  tiles?: TileMap;
+  /** Its part in a 2D game. */
+  flat?: FlatNode;
   hidden?: boolean;
   /** Retain this scenery even when its cell is unloaded. */
   resident?: boolean;
   /** Keep the original topology at every distance. */
   fixedDetail?: boolean;
   mesh?: PolygonMesh;
+  /** Faces of a mesh that meet at less than this angle in degrees look like one round surface. */
+  smooth?: number;
   /** Authoring only. The evaluated polygons are always in mesh. */
   modifiers?: ModifierStack;
   body?: BodySettings;
@@ -132,6 +152,10 @@ export interface GameProject {
   shadows?: ShadowSettings;
   fill?: number;
   lights?: SceneLight[];
+  /** Makes this a 2D game, played in the XY plane. */
+  flat?: FlatSettings;
+  /** Pictures for sprites, tiles and shots, by name. */
+  sprites?: Record<string, SpriteSheet>;
   fog?: { color: string; density: number };
   bloom?: number;
   lens?: GameLens;
@@ -196,11 +220,14 @@ export interface GameProject {
 }
 
 const palette: Record<NodeKind, string> = {
-  terrain: '#87b85a', gltf: '#ffffff',
+  terrain: '#87b85a', gltf: '#ffffff', sprite: '#ffffff', tiles: '#ffffff',
   island: '#92bb54', maple: '#ee4e35', gate: '#db3922', fox: '#fa7626',
   coin: '#ffbf25', lantern: '#57637a', box: '#90b4eb', sphere: '#bd9aed',
   cone: '#ec9679', cylinder: '#59c8b2', mesh: '#bbc7d9',
 };
+
+/** The colour of a new object, before anyone picks one. */
+export const defaultColor = (kind: NodeKind) => palette[kind];
 
 export function makeNode(kind: NodeKind, id: string, overrides: Partial<GameNode> = {}): GameNode {
   return {
@@ -208,6 +235,7 @@ export function makeNode(kind: NodeKind, id: string, overrides: Partial<GameNode
     rotation: [0, 0, 0], scale: [1, 1, 1], color: palette[kind],
     role: 'scenery', roughness: 0.75, metalness: 0,
     ...(kind === 'terrain' && !overrides.terrain ? { terrain: createTerrain() } : {}),
+    ...(overrides.surface && !overrides.shader ? surfaceFields(overrides.surface.kind) : {}),
     ...overrides, kind, id,
   };
 }
@@ -232,9 +260,9 @@ const embeddedSources = ({ model, shader }: GameNode) =>
 
 /** Every object in the scene counts, as in validateProject. A prefab adds only
  * the models and textures that neither the scene nor an earlier prefab holds. */
-export function projectModelBytes({ nodes, prefabs = [] }: Pick<GameProject, 'nodes' | 'prefabs'>) {
+export function projectModelBytes({ nodes, prefabs = [], sprites = {} }: Pick<GameProject, 'nodes' | 'prefabs' | 'sprites'>) {
   const held = new Set<string>();
-  let bytes = 0;
+  let bytes = Object.values(sprites).reduce((sum, { image }) => sum + (image?.rgba.length ?? 0), 0);
   const count = (list: GameNode[], repeats: boolean) => {
     for (const source of list.flatMap(embeddedSources)) {
       if (!source || (!repeats && held.has(source))) continue;
@@ -339,16 +367,18 @@ export function validateProject(value: unknown): GameProject {
   if (p.camera) validateFollow(p.camera);
   let corners = 0;
   let players = 0;
-  let modelBytes = 0;
+  let modelBytes = Object.values(p.sprites ?? {}).reduce((sum, sheet) => sum + (sheet?.image?.rgba?.length ?? 0), 0);
   let particleCount=0;
+  if (modelBytes > maxProjectModelBytes) throw new Error('The sprite images exceed 24 MB.');
   for (const node of p.nodes) {
     if (!node || !text(node.name) || !text(node.id) || !/^[\w-]+$/.test(node.id) || ids.has(node.id) ||
-        ![...models, ...primitives, 'mesh', 'terrain', 'gltf'].includes(node.kind) || !roles.includes(node.role) ||
+        ![...models, ...primitives, 'mesh', 'terrain', 'gltf', 'sprite', 'tiles'].includes(node.kind) || !roles.includes(node.role) ||
         !vector(node.position, -10000, 10000) || !vector(node.rotation, -36000, 36000) ||
         !vector(node.scale, 0.01, 100) || !color(node.color) || !numberIn(node.roughness, 0, 1) ||
         !numberIn(node.metalness, 0, 1) || (node.hidden !== undefined && typeof node.hidden !== 'boolean') ||
         [node.resident,node.fixedDetail].some(v=>v!==undefined && typeof v!=='boolean') ||
         (node.kind !== 'mesh' && (node.mesh !== undefined || node.modifiers !== undefined)) ||
+        (node.smooth !== undefined && !numberIn(node.smooth, 0, 180)) ||
         (node.kind !== 'terrain' && node.terrain !== undefined) ||
         (node.kind !== 'gltf' && (node.model !== undefined || node.animation !== undefined || node.rig !== undefined))) {
       throw new Error('Invalid scene object at index ' + ids.size + '.');
@@ -367,6 +397,8 @@ export function validateProject(value: unknown): GameProject {
       particleCount+=node.particles.count;
       if(particleCount>maxParticlesPerScene) throw new Error('Use at most '+maxParticlesPerScene+' particles per scene.');
     }
+    validateSurface(node);
+    if (p.flat && (node.body || node.terrain)) throw new Error('A 2D game has its own movement. Remove the physics body or terrain of ' + node.name + '.');
     if (node.body !== undefined) validateBody(node.body);
     if (node.shader !== undefined) validateShader(node.shader);
     if (node.shader?.program) {
@@ -398,6 +430,9 @@ export function validateProject(value: unknown): GameProject {
     }
     if (corners > 100000) throw new Error('Too many mesh corners in this scene (100,000 maximum).');
   }
+  validateAttachments(p.nodes);
+  validateSprites(p);
+  validateFlat(p);
   validateSounds(p);
   if (p.hud !== undefined) validateHud(p.hud);
   if (p.controls !== undefined) validateControls(p.controls);

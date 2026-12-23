@@ -31,6 +31,9 @@ export interface WorldStats extends StreamingStats, DetailStats, OcclusionStats 
 export type { InstanceStats } from './instancing';
 import { shaderMaterial, shaderSamplers } from './shader';
 import type { PoseConstraint } from './pose';
+import { Attachments } from './attach';
+import { SpriteShelf, type TileMap } from './sprites';
+import { dressMaterial, releaseSurfaces, surfaced, surfaceGeometry, surfaceRepeats } from './surface';
 import { buildTerrain } from './terrain';
 import type { GameNode, GameProject } from './project';
 
@@ -49,19 +52,25 @@ export function createModel(node: GameNode, onChange?: () => void) {
 }
 
 type PrimitivePool = Map<string,THREE.BufferGeometry>;
-function instantiate(node: GameNode, onChange?: () => void, pool?: PrimitivePool, streamed=false, prepared?:THREE.BufferGeometry, headless=false) {
+function instantiate(node: GameNode, onChange?: () => void, pool?: PrimitivePool, streamed=false, prepared?:THREE.BufferGeometry, headless=false, sprites?:SpriteShelf) {
   const shape = () => {
     switch (node.kind) {
       // Bodies use the authored bind-pose bounds. Skeletons and clips are
       // sampled from node.model. The glTF draw meshes never enter physics.
       case 'gltf': return headless ? new THREE.Group() : modelObject(node, onChange);
       case 'box': return node.shader?.style === 'Water' ? new THREE.BoxGeometry(1, 1, 1, 32, 1, 32) : new THREE.BoxGeometry();
+      case 'sprite': return headless || !sprites ? new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial({color:node.color})) : sprites.sprite(node);
+      case 'tiles': return headless || !sprites ? new THREE.Group() : sprites.tiles(node);
       case 'terrain': return buildTerrain(node);
       case 'sphere': return new THREE.SphereGeometry(0.5, 32, 20);
       case 'cone': return new THREE.ConeGeometry(0.5, 1, 24);
       case 'cylinder': return new THREE.CylinderGeometry(0.5, 0.5, 1, 24);
-      case 'mesh': return prepared ?? meshGeometry(node.mesh!,undefined,!!node.softBody);
-      default: return buildGroveModel(node.kind, node.color);
+      case 'mesh': return prepared ?? meshGeometry(node.mesh!,undefined,!!node.softBody,node.softBody ? 0 : node.smooth);
+      default: {
+        const dressed = surfaced(node) && !headless, model = buildGroveModel(node.kind, node.color, dressed ? surfaceRepeats(node) : 0);
+        if (dressed) dressMaterial(model.material,node,true);
+        return model;
+      }
     }
   };
   const key = node.kind === 'box' && node.shader?.style === 'Water' ? 'water' : node.kind;
@@ -69,13 +78,26 @@ function instantiate(node: GameNode, onChange?: () => void, pool?: PrimitivePool
   if (pool && source instanceof THREE.BufferGeometry && node.kind !== 'mesh' && node.kind !== 'terrain') {
     pool.set(key,source);
   }
+  const Material = node.coat ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
   const object = source instanceof THREE.BufferGeometry
-    ? new THREE.Mesh(source, new THREE.MeshStandardMaterial({ color: node.color, side: THREE.DoubleSide }))
+    ? new THREE.Mesh(source, new Material({ color: node.color, side: THREE.DoubleSide }))
     : source;
+  if (object instanceof THREE.Mesh && (source instanceof THREE.BufferGeometry || node.kind === 'terrain') && !headless) {
+    const material = object.material as THREE.MeshPhysicalMaterial;
+    const shape = object.geometry;
+    if (node.coat && material.isMeshPhysicalMaterial) { material.clearcoat = node.coat; material.clearcoatRoughness = .06; }
+    if (node.glow) { material.emissive.set(node.color); material.emissiveIntensity = node.glow; }
+    if (surfaced(node)) {
+      dressMaterial(material,node);
+      object.geometry = surfaceGeometry(shape,node);
+      if (node.glow) material.emissiveMap = material.map;
+      if (object.geometry !== shape && !pool) shape.dispose();
+    }
+  }
   object.traverse(part => {
     if(streamed)part.userData.softnStreamed=true;
     if (!(part instanceof THREE.Mesh)) return;
-    if (part.material instanceof THREE.MeshStandardMaterial) {
+    if (part.material instanceof THREE.MeshStandardMaterial && node.kind !== 'sprite' && node.kind !== 'tiles') {
       part.material.metalness = node.metalness;
       part.material.roughness = node.roughness;
       part.castShadow = part.receiveShadow = true;
@@ -95,6 +117,7 @@ export function disposeObject(root: THREE.Object3D) {
 }
 
 function sharedGeometry(pool:PrimitivePool|undefined,geometry:THREE.BufferGeometry) {
+  if(geometry.userData.softnShared)return true;
   if(pool)for(const shared of pool.values())if(shared===geometry)return true;
   return false;
 }
@@ -327,6 +350,9 @@ function animatedShader(shader:GameNode['shader']){
 /** Shared scene graph for authoring and play. Preserve object identity on transform edits. */
 export class GameScene {
   readonly scene = new THREE.Scene();
+  private readonly attachments = new Attachments();
+  /** The pictures of 2D sprites and the clip that each one plays. */
+  readonly sprites = new SpriteShelf();
   private readonly particles = new ParticleSystem(this.scene);
   readonly camera: ReturnType<typeof createGameCamera>;
   readonly objects = new Map<string, THREE.Object3D>();
@@ -392,6 +418,7 @@ export class GameScene {
     this.scene.fog = project.fog?.density ? new THREE.FogExp2(project.fog.color,project.fog.density) : null;
     if(this.cullPrimitives)this.setPrimitiveCulling(false);
     this.cullPrimitives=undefined;
+    const pictures=this.sprites.sync(project.sprites,project.flat?.light);
     delete this.scene.userData.softnFast;
     this.scene.userData.softnBloom = project.bloom ?? 0;
     this.initialLens=project.lens;
@@ -414,10 +441,13 @@ export class GameScene {
       const after = next.get(id);
       if (!after || switchPool || before.kind !== after.kind || before.mesh !== after.mesh ||
           !!before.softBody !== !!after.softBody || before.terrain !== after.terrain || before.model !== after.model || before.shader !== after.shader ||
+          before.sprite !== after.sprite || before.tiles !== after.tiles || pictures && !!(after.sprite || after.tiles) ||
+          before.smooth !== after.smooth || before.surface !== after.surface || before.glow !== after.glow || before.coat !== after.coat ||
+          (surfaced(after) && before.scale.some((n,i) => n !== after.scale[i])) ||
           before.color !== after.color || before.roughness !== after.roughness || before.metalness !== after.metalness) {
         releaseObject(object,this.primitives);
         this.objects.delete(id);
-      } else if (before !== after || [...this.motions.values()].some(m => m.tracked(id))) applyTransform(object, after);
+      } else if (before !== after || after.attach !== undefined || [...this.motions.values()].some(m => m.tracked(id))) applyTransform(object, after);
     }
     if (switchPool) {
       this.releasePrimitives();
@@ -425,11 +455,12 @@ export class GameScene {
     }
     for (const node of project.nodes) {
       if (this.objects.has(node.id)) continue;
-      const object = instantiate(node, this.onChange, this.primitives,false,undefined,this.headless);
+      const object = instantiate(node, this.onChange, this.primitives,false,undefined,this.headless,this.sprites);
       this.scene.add(object);
       this.objects.set(node.id, object);
     }
     this.definitions = next;
+    this.sprites.track(project.nodes,this.objects);
     if (!this.headless && this.playMode && project.instancing !== false && (plan || project.nodes.length >= 4)) {
       const batches = new InstanceBatches(project, this.objects);
       if (plan || batches.active) instanceBatches.set(this.scene, batches);
@@ -454,6 +485,7 @@ export class GameScene {
     for (const node of project.nodes) {
       if (node.ragdoll) this.ragdolls.set(node.id,new SkinDriver(node,next,this.objects));
     }
+    this.trackAttached(project);
     this.motions.clear();
     const stack=new MotionStack();
     this.markers=[];
@@ -674,7 +706,7 @@ export class GameScene {
   }
 
   get animated() {
-    if (this.climate.active || this.landscape.animated || this.particles.active) return true;
+    if (this.climate.active || this.landscape.animated || this.particles.active || this.sprites.moves) return true;
     if (this.skyShown && skyMoves(this.scene.userData.softnEnvironment?.sky)) return true;
     for (const motion of this.motions.values()) if (motion.active) return true;
     for (const base of this.effectNodes) {
@@ -795,6 +827,14 @@ export class GameScene {
   }
   private skyShown=false;
 
+  /** Show a tile map while it is being painted. The project changes when the stroke ends. */
+  showTiles(id:string,tiles:TileMap,[left,down]:[number,number]=[0,0]) {
+    const node=this.definitions.get(id),object=this.objects.get(id);
+    if(!node?.tiles || !object)return;
+    this.sprites.fillTiles(object,node,tiles);
+    object.position.set(-left*tiles.size,-down*tiles.size,0).multiply(object.scale).applyQuaternion(object.quaternion).add(new THREE.Vector3(...node.position));
+  }
+
   /** A lamp under a gizmo must not move with the camera while it is drawn. */
   holdLight(light?:THREE.Object3D) {
     const shadows=followers.get(this.scene);
@@ -842,8 +882,13 @@ export class GameScene {
   get instanceStats() { return instanceBatches.get(this.scene)?.stats ?? {instances:0, batches:0}; }
   setEmitterEnabled(id:string,enabled:boolean) { return this.particles.enable(id,enabled); }
 
-  protected resetTransforms() {
+  protected resetTransforms(project:GameProject) {
     for(const [id,node] of this.definitions)applyTransform(this.objects.get(id)!,node);
+    this.trackAttached(project);
+  }
+  private trackAttached({nodes,motion,motionLayers=[]}:GameProject) {
+    const keyed=new Set([motion,...motionLayers.map(l=>l.graph)].flatMap(graph=>graph?.clips.flatMap(c=>c.tracks.map(t=>t.node)) ?? []));
+    this.attachments.track(nodes,this.objects,id=>keyed.has(id));
   }
 
   protected resetEffects(deferWorld=false) {
@@ -884,10 +929,12 @@ export class GameScene {
   private advanceEffects(seconds:number,previewCamera:THREE.Camera|undefined,updateWorld:boolean) {
     this.effectTime = seconds;
     this.updateMotion(seconds);
+    if(this.attachments.active)this.attachments.update();
     this.climate.update(seconds,this.camera);
     this.syncSky(seconds);
     if(updateWorld)this.updateWorld(previewCamera);
     if(this.headless)return;
+    this.sprites.show(seconds);
     this.animationLOD.begin(this.camera,seconds);
     this.particles.update(seconds,this.objects);
     for (const node of this.effectNodes) {
@@ -937,6 +984,8 @@ export class GameScene {
     this.particles.sync([]);
     this.effectNodes=[];
     releaseObject(this.scene,this.primitives);
+    releaseSurfaces();
+    this.sprites.dispose();
     this.releasePrimitives();
     this.objects.clear();
     this.lights.clear();

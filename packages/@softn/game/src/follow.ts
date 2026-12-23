@@ -1,5 +1,6 @@
 import { Euler, Quaternion, Vector3, type Object3D } from 'three';
 import type { CameraPose, GameNode, GameProject, Vec3 } from './project';
+import { flatOpening } from './flat';
 import { landscapeField } from './terrain-field';
 
 export const followModes = ['behind', 'side', 'above', 'first-person'] as const;
@@ -88,8 +89,12 @@ const fixedYaw = (follow: CameraFollow) => (follow.angle ?? 0) * Math.PI / 180;
 const turns = (follow: CameraFollow) => follow.mode === 'behind' || follow.mode === 'first-person';
 
 /** The pose a game opens with. The editor shows it as the game camera. */
-export function openingCamera(project: Pick<GameProject, 'camera' | 'nodes' | 'landscape'>): CameraPose | undefined {
-  const { camera } = project;
+export function openingCamera(project: Pick<GameProject, 'camera' | 'nodes' | 'landscape' | 'flat'>): CameraPose | undefined {
+  const { camera } = project, flat = flatOpening(project);
+  if (camera && flat) {
+    const { position: [, , far], target: [, , near] } = camera;
+    return { ...camera, follow: undefined, position: [...flat, far], target: [...flat, near] };
+  }
   const player = camera?.follow && project.nodes.find(n => n.role === 'player' && !n.hidden);
   if (!camera?.follow || !player) return camera;
   const { follow } = camera;

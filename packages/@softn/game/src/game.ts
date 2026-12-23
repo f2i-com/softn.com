@@ -14,6 +14,8 @@ import { createGraphHooks, validNumberName, type LogicDebugger } from './graph';
 import { GameSounds, type SoundOutput } from './sound';
 import { PlayerInput, type InputDevice } from './controls';
 import { pageGamepads, type GamepadButtonName } from './gamepad';
+import { attachedTo } from './attach';
+import { FlatWorld } from './flat';
 import { NavigationWorld } from './navigation';
 import type { MotionEvent } from './motion';
 import { FollowCamera, followDefaults, validFollow, type CameraFollow } from './follow';
@@ -90,6 +92,12 @@ export interface GameHooks {
   win?(game: Game): void;
   /** The game has been lost, by a Logic block or by `game.finish('lose')`. */
   lose?(game: Game): void;
+  /** 2D games: the player has been hurt or has fallen. A life is gone by now. */
+  hurt?(game: Game): void;
+  /** 2D games: an object has been jumped on or shot down. */
+  defeat?(game: Game, node: GameNode): void;
+  /** 2D games: the player has fired a shot. */
+  shoot?(game: Game): void;
   /** A line for the player. The host shows it as plain text. */
   message?(game: Game, text: string): void;
   /** A button of the project's display was pressed. */
@@ -151,6 +159,12 @@ export class Game extends GameScene {
   readonly solids: GameNode[];
   readonly physics: PhysicsWorld;
   readonly navigation: NavigationWorld;
+  /** Movement, tiles and shots of a 2D game. */
+  readonly flat?: FlatWorld;
+  /** What the player wears. */
+  private worn?:Object3D[];
+  /** A 2D game that has a goal is not won by its coins. */
+  private readonly hasGoal: boolean;
   private readonly graph: ReturnType<typeof createGraphHooks>;
   private readonly interactive:GameNode[];
   readonly objectives=new Set<string>();
@@ -315,15 +329,18 @@ export class Game extends GameScene {
    * cameras that follow look past what stands in front of the player. Both are left out of
    * the drawing alone and stay visible to rules, scripts and physics. */
   drawView(draw:()=>void) {
+    if(this.flat)return this.flat.draw(draw);
     const {player,camera}=this;
     if(!this.view?.active || !player?.visible) {
       this.sightline?.reset();
       return draw();
     }
     if(this.view.firstPerson) {
-      player.visible=false;
+      this.worn??=[...attachedTo(this.project.nodes,this.playerNode!.id)].flatMap(id=>this.objects.get(id) ?? []);
+      const own=[player,...this.worn].filter(o=>o.visible);
+      for(const o of own)o.visible=false;
       try{draw();}
-      finally{player.visible=true;}
+      finally{for(const o of own)o.visible=true;}
       return;
     }
     const sight=this.sightline??=new Sightline(this.playerNode!,player,this.objects,id=>this.nodeOf(id));
@@ -370,6 +387,9 @@ export class Game extends GameScene {
     this.solids = nodes.filter(n => n.role === 'solid');
     this.speed = project.speed;
     this.navigation=new NavigationWorld(project,this.objects);
+    if(project.flat)this.flat=new FlatWorld(this,project.flat);
+    this.hasGoal=!!project.flat && nodes.some(n=>n.flat?.touch==='goal' ||
+      n.tiles?.rows.some(row=>[...row].some(char=>n.tiles!.key[char]?.touch==='goal')));
     this.graph = createGraphHooks(project.graph, hooks.debugger);
     this.input = new PlayerInput(this.keys,project.controls,()=>this.paused || this.traveling || this.pendingStart ||
       !!this.hooks.debugger?.blocked || this.activating && !this.worldStats.loaded,
@@ -389,9 +409,23 @@ export class Game extends GameScene {
   }
 
   get player() { return this.playerNode && this.objects.get(this.playerNode.id); }
-  get won() { return this.result ? this.result==='win' : this.pickups.length > 0 && this.score === this.pickups.length; }
+  get won() { return this.result ? this.result==='win' : !this.hasGoal && this.pickups.length > 0 && this.score === this.pickups.length; }
   get terminal() { return this.won || this.result!==undefined || this.hooks.terminal?.(this) === true; }
   get disposed() { return this.ended; }
+
+  /** How far the player is from an object. In 2D what is in front or behind makes no difference. */
+  apart({position}:Object3D) {
+    const from=this.player!.position;
+    return this.flat ? Math.hypot(from.x-position.x,from.y-position.y) : from.distanceTo(position);
+  }
+
+  /** @internal The player has run into something in a 2D game. */
+  touched(node:GameNode) {
+    const run=this.run,event:PhysicsContact={phase:'begin',a:node.id,b:this.playerNode!.id,normal:[0,1,0]};
+    this.sounds?.contact(event.a,event.b,this.playerNode?.id,this);
+    this.hooks.contact?.(this,event);
+    if(this.inRun(run))this.graph.contact?.(this,event);
+  }
 
   /** Same eligibility for a keyboard press, an agent command and an observation. */
   interactions():GameTarget[] {
@@ -405,7 +439,7 @@ export class Game extends GameScene {
       const action=node.interaction!;
       const available=active && player.visible && (!!action.again || !this.objectives.has(action.objective)) &&
         (!action.requires || this.objectives.has(action.requires)) &&
-        player.position.distanceTo(object.position)<=action.radius;
+        this.apart(object)<=action.radius;
       targets.push({id:node.id,position:object.position.toArray(),available});
     }
     if(this.hooks.use && this.hooks.interactions) {
@@ -491,7 +525,9 @@ export class Game extends GameScene {
     this.platforms = undefined;
     this.manualPlayer = this.paused = false;
     this.score = this.time = this.velocityY = this.jumpHeight = 0;
-    this.resetTransforms();
+    this.resetTransforms(this.project);
+    this.lastPlace = undefined;
+    this.sprites.track(this.project.nodes,this.objects);
     for (const driver of this.ragdolls.values()) driver.reset();
     // The first deferred build already includes the reset pose. On
     // subsequent restarts reuse the shapes and rebuild only simulation state.
@@ -528,8 +564,9 @@ export class Game extends GameScene {
     const run=this.run;
     this.navigation.reset();
     const follow=this.project.camera?.follow;
-    if(follow)this.followCamera(follow);
+    if(follow && !this.flat)this.followCamera(follow);
     else this.view=undefined;
+    this.flat?.reset();
     // The start hooks can relocate the player or camera. Wait until the
     // final spawn is known before requesting archived scenery.
     this.resetEffects((this.mounted || this.incremental) && !!this.project.worldCells);
@@ -569,6 +606,7 @@ export class Game extends GameScene {
 
   jump() {
     if(this.pendingStart || this.disposed || this.traveling || this.manualPlayer || this.paused || this.result)return;
+    if (this.flat) return this.flat.jump();
     if (this.physics.active) return this.physics.jump();
     if (this.jumpHeight === 0) this.velocityY = 5;
   }
@@ -631,6 +669,7 @@ export class Game extends GameScene {
       }
     }
     for (const driver of this.ragdolls.values()) driver.update(this.time);
+    if (dt>0) this.measurePlayer(dt);
     this.updateMotion(this.time);
     if (dt>0 && this.hooks.motionEvent) for (const event of this.motionEvents()) {
       this.hooks.motionEvent(this,event);
@@ -639,7 +678,11 @@ export class Game extends GameScene {
     const player = this.player;
     let vx = 0, vz = 0;
     this.input.sample(dt,!this.manualPlayer && this.view?.active && this.view.firstPerson ? this.project.controls?.look ? 'arrows' : 'all' : undefined);
-    if (player && this.playerNode && !this.manualPlayer) {
+    if (this.flat) {
+      const over = !!this.result, {input} = this;
+      if (!over && this.project.flat!.view==='side' && input.pressed('forward') && !this.flat.climbing) this.flat.jump();
+      if (!this.flat.step(dt,over ? 0 : input.moveX,over ? 0 : input.moveY,()=>this.inRun(run))) return;
+    } else if (player && this.playerNode && !this.manualPlayer) {
       const x = this.result ? 0 : this.input.moveX;
       const z = this.result ? 0 : -this.input.moveY;
       const turn = this.result ? 0 : this.input.turn;
@@ -683,8 +726,8 @@ export class Game extends GameScene {
     if (!this.inRun(run)) return;
     for (const item of this.pickups) {
       const object = this.objects.get(item.id)!;
-      if (!object.visible || item.body) continue;
-      object.rotation.y += dt * 2;
+      if (!object.visible || item.body || item.flat?.move) continue;
+      if (!this.flat) object.rotation.y += dt * 2;
       object.position.y = item.position[1] + Math.sin(this.time * 3 + item.position[0]) * 0.09;
     }
     this.collectPickups();
@@ -696,6 +739,23 @@ export class Game extends GameScene {
       this.sounds?.update(this);
       this.updateEffects(this.time);
       this.recordRagdolls();
+    }
+  }
+
+  private lastPlace?:{x:number;y:number;z:number};
+  /** Motion states can follow the player by themselves. A graph that has the
+   * parameters playerSpeed, in units a second along the ground, and playerAir,
+   * which is 1 off the ground, gets them set at every step. */
+  private measurePlayer(dt:number) {
+    const {player,lastPlace:last}=this,graphs=[this.project.motion,...this.project.motionLayers?.map(l=>l.graph) ?? []];
+    if(!player || !graphs.some(g=>g?.parameters && ('playerSpeed' in g.parameters || 'playerAir' in g.parameters)))return;
+    const {x,y,z}=player.position;
+    const speed=last ? Math.hypot(x-last.x,this.flat ? this.flat.vy && this.project.flat!.view==='side' ? 0 : y-last.y : z-last.z)/dt : 0;
+    const air=this.flat ? !this.flat.grounded : this.physics.active ? !this.physics.grounded(this.playerNode!.id) : this.jumpHeight>0;
+    this.lastPlace={x,y,z};
+    for(const layer of ['',...this.project.motionLayers?.map(l=>l.id) ?? []]) {
+      this.setMotionParameter('playerSpeed',Math.min(1000,speed),layer);
+      this.setMotionParameter('playerAir',air ? 1 : 0,layer);
     }
   }
 
@@ -720,8 +780,9 @@ export class Game extends GameScene {
     }
     for (const item of this.pickups) {
       const object = this.objects.get(item.id)!;
-      if (object.visible && (!this.physics.active || Math.abs(player.position.y - object.position.y) < 1.3) &&
-          Math.hypot(player.position.x - object.position.x, player.position.z - object.position.z) < 0.64) {
+      if (object.visible && (this.flat ? this.flat.reaches(item.id) :
+          (!this.physics.active || Math.abs(player.position.y - object.position.y) < 1.3) &&
+          Math.hypot(player.position.x - object.position.x, player.position.z - object.position.z) < 0.64)) {
         object.visible = false;
         this.score++;
         this.inventory.add(item.id);

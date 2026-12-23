@@ -471,7 +471,7 @@ export function createGraphHooks(graph?: GameGraph, debug?: LogicDebugger): Game
         if (node.kind === 'enter') {
           // A hidden object can mark a place too.
           const place = game.objects.get(resolve(game, node.target) ?? '');
-          if (begins(node.id, !!place && !!game.player && game.player.position.distanceTo(place.position) <= node.radius)) run(game, node);
+          if (begins(node.id, !!place && !!game.player && game.apart(place) <= node.radius)) run(game, node);
         }
         if (node.kind === 'fall' && begins(node.id, !!game.player && game.player.position.y < node.below)) run(game, node);
         if (node.kind === 'update') run(game, node, delta);

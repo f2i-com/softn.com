@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { surfaceLooks } from '../../container/src/surface-maps';
 import type { GameProject, Vec3 } from './project';
+import { dressMaterial } from './surface';
 import { hash, landscapeField, validateLandscape, type LandscapeField, type LandscapeSettings } from './terrain-field';
 import { foliageMaterial, grassGeometry, lightFoliage, treeGeometry } from './terrain-foliage';
 
-export { createLandscape, landscapeHeight, validateLandscape, type LandscapeSettings, type LandscapeBiome } from './terrain-field';
+export { createLandscape, groundKinds, landscapeHeight, validateLandscape, type LandscapeSettings, type LandscapeBiome } from './terrain-field';
 
 export interface LandscapeStats {
   /** Number of live terrain tiles, grass clumps and decorative trees. */
@@ -62,6 +64,15 @@ function tileGeometry(l:LandscapeSettings) {
   geometry.setIndex(new THREE.BufferAttribute(indices,1));
   for(const name of ['position','color','normal']) {
     geometry.setAttribute(name,new THREE.BufferAttribute(new Float32Array(count*3),3).setUsage(THREE.DynamicDrawUsage));
+  }
+  if(l.ground) {
+    // Whole repeats, so that the pattern goes on in the next tile.
+    const uv=new Float32Array(count*2),repeats=Math.max(1,Math.round(l.size/surfaceLooks[l.ground].size)),side=l.resolution+1;
+    for(let i=0;i<count;i++) {
+      uv[i*2]=i%side/l.resolution*repeats;
+      uv[i*2+1]=-Math.floor(i/side)/l.resolution*repeats;
+    }
+    geometry.setAttribute('uv',new THREE.BufferAttribute(uv,2));
   }
   geometry.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,l.level,0),Math.hypot(l.size/Math.SQRT2,l.amplitude)+.001);
   return geometry;
@@ -263,6 +274,7 @@ export class TerrainStream {
     this.palette=new Palette(settings);
     this.scratch.push(new TileData(this.settings));
     this.surface=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.96});
+    if(settings.ground)dressMaterial(this.surface,{surface:{kind:settings.ground},color:'#ffffff'});
     this.foliage=foliageMaterial();
     this.grass=settings.grass ? grassGeometry(settings.biome) : undefined;
     this.trees=settings.trees ? treeGeometry(settings.biome) : undefined;

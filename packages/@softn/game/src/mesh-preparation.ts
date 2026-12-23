@@ -3,7 +3,7 @@ import {checkFace,checkPoint,layout,normal,triangles} from './mesh-faces';
 import type {GameNode,PolygonMesh} from './project';
 
 export function largePolygon(node:GameNode) {
-  return node.kind==='mesh' && !!node.mesh &&
+  return node.kind==='mesh' && !!node.mesh && !node.smooth &&
     (node.mesh.vertices?.length>=256 || node.mesh.faces?.length>=64);
 }
 

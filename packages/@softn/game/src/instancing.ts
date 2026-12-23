@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { MeshDisposals } from './unloading';
 import type { GameNode, GameProject } from './project';
 import { primitiveSource } from './primitive-source';
+import { surfaced, surfaceKey } from './surface';
 import type { Turn } from './turn';
 import type { DetailLevels } from './detail';
 
@@ -189,7 +190,11 @@ class Batch {
         material.needsUpdate=true;
       }
     } else {
-      const material=new THREE.MeshStandardMaterial({roughness,metalness,side});
+      const material=source.material.normalMap ? source.material.clone() :
+        new THREE.MeshStandardMaterial({roughness,metalness,side});
+      material.side=side;
+      // Each instance brings its own colour.
+      material.color.set('#ffffff');
       this.mesh=new THREE.InstancedMesh(geometry,material,this.capacity);
     }
     // Stable source ordinals survive compaction. A pooled mesh starts with
@@ -331,8 +336,11 @@ class Member {
         !this.source.unchanged(pass) ||
         m.side !== shared.side || m.roughness !== shared.roughness ||
         m.metalness !== shared.metalness || m.transparent || m.opacity !== 1 ||
-        emissive.r || emissive.g || emissive.b || m.flatShading || m.map || m.normalMap ||
-        m.alphaMap || m.emissiveMap || m.roughnessMap || m.metalnessMap || m.envMap || m.aoMap ||
+        emissive.r || emissive.g || emissive.b || m.flatShading || m.map !== shared.map ||
+        m.normalMap !== shared.normalMap || m.roughnessMap !== shared.roughnessMap ||
+        m.metalnessMap !== shared.metalnessMap || m.aoMap !== shared.aoMap ||
+        (m.normalMap && m.normalScale.x !== shared.normalScale.x) ||
+        m.alphaMap || m.emissiveMap || m.envMap ||
         m.bumpMap || m.displacementMap || m.lightMap || m.wireframe || m.vertexColors ||
         !m.depthTest || !m.depthWrite || !m.colorWrite || m.polygonOffset || !m.fog || !m.toneMapped ||
         m.onBeforeCompile !== onBeforeCompile) return false;
@@ -374,10 +382,11 @@ export class InstanceBatches {
 
   private collect(nodes:GameNode[],objects:Map<string,THREE.Object3D>,groups:Map<string,Primitive[]>) {
     for (const node of nodes) {
-      if (node.shader || node.softBody || !['box','sphere','cone','cylinder'].includes(node.kind)) continue;
+      if (node.shader || node.softBody || node.glow || node.coat || !['box','sphere','cone','cylinder'].includes(node.kind)) continue;
       const object = objects.get(node.id) as Primitive;
-      if (this.buffers && !unitPrimitive(node.kind, object.geometry)) continue;
-      const key = node.kind + '/' + node.roughness + '/' + node.metalness;
+      const dressed = surfaced(node);
+      if (this.buffers && !dressed && !unitPrimitive(node.kind, object.geometry)) continue;
+      const key = node.kind + '/' + node.roughness + '/' + node.metalness + (dressed ? '/' + surfaceKey(node) : '');
       let group = groups.get(key);
       if (!group) groups.set(key, group = []);
       group.push(object);
@@ -430,7 +439,8 @@ export class InstanceBatches {
       }
       return;
     }
-    const batch = new Batch(group[0], group.length,this.batches,this.buffers,0,
+    // Texture coordinates belong to a size, so such a shape is not one of the pool's.
+    const batch = new Batch(group[0], group.length,this.batches,group[0].material.normalMap ? undefined : this.buffers,0,
       this.culling ? THREE.FrontSide : THREE.DoubleSide,group[0].geometry,undefined,!!stage);
     stage?.batches.push(batch);
     for (let i=0;i<group.length;i++) {

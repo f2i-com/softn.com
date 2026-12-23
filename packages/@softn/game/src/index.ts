@@ -1,11 +1,21 @@
 export * from './terrain-stream';
 export { maxTextureAssets, packedTextureMarker, textureAssetPath } from '../../container/src/studio-textures';
+export { cinematic, settleFrames, toneCurves, type ToneCurve } from '../../container/src/cinema-settings';
 export { studioRenderSettings } from '../../container/src/studio-render-settings';
 export * from './weather';
 export { defaultSunColor, maxShadowDistance, minShadowDistance, startingLight, sunDirection, type ShadowSettings, type SunDirection } from './shadows';
 export * from './animation-lod';
 export * from './levels';
 export * from './project';
+export { createFlatProject, flatTemplates, kitSheet, kitSprites, kitTiles, createFlatPiece, flatPieces, levelFromText, levelPieces, levelTiles,
+  type FlatPiece, type FlatTemplate, type KitSprite, type LevelText } from './flat-kit';
+export { attachedTo, carryAttached } from './attach';
+export { flatTouches, FlatWorld, type FlatMove, type FlatNode, type FlatSettings, type FlatShot } from './flat';
+export { maxSheetPixels, maxSheets, maxTiles, paintTiles, sheetFrames, SpriteShelf, tileTouches, type NodeSprite, type SpriteClip, type SpriteSheet,
+  type TileKind, type TileMap, type TileTouch } from './sprites';
+export { surfaceFields, type NodeSurface } from './surface';
+export { guessSurface, lookLights, lookStyles, lookTimes, upgradeRendering, type LookOptions, type LookStyle, type LookTime } from './look';
+export { surfaceKinds, surfaceLooks, type SurfaceKind } from '../../container/src/surface-maps';
 export * from './navigation-mesh';
 export * from './navigation';
 export { defaultReflectionPlanes, maxReflectionPlanes } from '../../container/src/planar-reflection';
@@ -15,6 +25,8 @@ export * from './motion';
 export { panoramas, validEnvironment, type GameEnvironment } from '../../container/src/studio-sky';
 export { maxCloudDrift, type GameSky } from '../../container/src/sky-dome';
 export * from './modeling';
+export * from './shapes';
+export { maxParts, modelFromParts, partOperations, partShapes, type ModelPart } from './parts';
 export * from './modifiers';
 export * from './materialGraph';
 export * from './materialProgram';

@@ -135,6 +135,22 @@ export function validateShader(value: unknown): asserts value is SurfaceShader {
   }
 }
 
+export function validateTexture(t?: ShaderTexture | null) {
+  if (!t || ![t.width, t.height].every(n => Number.isInteger(n) && n > 0 && n <= 512) ||
+      (t.linear !== undefined && typeof t.linear !== 'boolean')) throw new Error('Invalid sampler texture.');
+  if(t.archiveId!==undefined) {
+    if(typeof __SOFTN_GAME_GUEST__==='undefined' || !__SOFTN_GAME_GUEST__ || t.rgba!=='' ||
+        !Number.isInteger(t.archiveId) || t.archiveId<0 || t.archiveId>=maxTextureAssets)
+      throw new Error('Invalid packed sampler texture.');
+    return;
+  }
+  const bytes = 4 * t.width * t.height;
+  const padding = (3 - bytes % 3) % 3;
+  if (typeof t.rgba !== 'string' || t.rgba.length !== Math.ceil(bytes / 3) * 4 ||
+      /[^a-zA-Z0-9+/]/.test(t.rgba.slice(0, t.rgba.length - padding)) ||
+      !t.rgba.endsWith('='.repeat(padding))) throw new Error('Invalid sampler texture.');
+}
+
 function validateProgram(p?: ShaderProgram) {
   if (!p || !p.uniforms || typeof p.uniforms !== 'object' || Array.isArray(p.uniforms) ||
       Object.keys(p.uniforms).length > 64 || [p.glsl3, p.transparent, p.wireframe, p.depthWrite, p.sceneColor, p.sceneLights]
@@ -150,19 +166,7 @@ function validateProgram(p?: ShaderProgram) {
   }
   for (const [index, t] of [p.texture, ...p.maps ?? []].entries()) {
     if (index ? t === null : t === undefined) continue;
-    if (!t || ![t.width, t.height].every(n => Number.isInteger(n) && n > 0 && n <= 512) ||
-        (t.linear !== undefined && typeof t.linear !== 'boolean')) throw new Error('Invalid sampler texture.');
-    if(t.archiveId!==undefined) {
-      if(typeof __SOFTN_GAME_GUEST__==='undefined' || !__SOFTN_GAME_GUEST__ || t.rgba!=='' ||
-          !Number.isInteger(t.archiveId) || t.archiveId<0 || t.archiveId>=maxTextureAssets)
-        throw new Error('Invalid packed sampler texture.');
-      continue;
-    }
-    const bytes = 4 * t.width * t.height;
-    const padding = (3 - bytes % 3) % 3;
-    if (typeof t.rgba !== 'string' || t.rgba.length !== Math.ceil(bytes / 3) * 4 ||
-        /[^a-zA-Z0-9+/]/.test(t.rgba.slice(0, t.rgba.length - padding)) ||
-        !t.rgba.endsWith('='.repeat(padding))) throw new Error('Invalid sampler texture.');
+    validateTexture(t);
   }
   for (const [name, value] of Object.entries(p.uniforms)) {
     if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/.test(name) || name.startsWith('gl_') ||
@@ -185,7 +189,7 @@ function shaderValue(value: UniformInput) {
   return new THREE.Vector4().fromArray(value);
 }
 
-function imageUniform(t: NonNullable<ShaderProgram['texture']>) {
+export function imageUniform(t: NonNullable<ShaderProgram['texture']>) {
   const packed=typeof __SOFTN_GAME_GUEST__!=='undefined' && __SOFTN_GAME_GUEST__ && t.archiveId!==undefined;
   let bytes:Uint8Array<ArrayBuffer>|null=null;
   if(!packed) {

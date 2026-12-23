@@ -28,7 +28,10 @@ export interface LandscapeSettings {
   trees:number;
   /** Wind response of the vegetation. */
   wind:number;
+  /** A realistic material for the ground. The colours stay those of the biome. */
+  ground?:typeof groundKinds[number];
 }
+export const groundKinds=['grass','soil','sand','gravel','snow','rock','stone'] as const;
 
 export function createLandscape(biome:LandscapeBiome='meadow',seed=37):LandscapeSettings {
   const mountain=biome==='alpine';
@@ -51,6 +54,7 @@ export function validateLandscape(value:unknown):asserts value is LandscapeSetti
     throw new Error('Invalid landscape elevation, amplitude, wavelength or clearing radius.');
   if(!Number.isInteger(l.grass) || !range(l.grass,0,1024) || !Number.isInteger(l.trees) ||
       !range(l.trees,0,48) || !range(l.wind,0,3)) throw new Error('Each tile supports up to 1024 grass clumps, 48 trees and wind 0–3.');
+  if(l.ground!==undefined && !groundKinds.includes(l.ground))throw new Error('The ground of a landscape can be '+groundKinds.join(', ')+'.');
 }
 
 export function hash(seed:number,x:number,z:number) {

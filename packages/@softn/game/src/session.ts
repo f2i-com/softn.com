@@ -281,7 +281,8 @@ export function createGameSession(project:GameProject, hooks:GameHooks|(()=>Game
       for(let n=0;n<ticks;n++) {
         if(signal?.aborted || interrupted || game.paused || status()!=='advancing' || game.runId!==run || isOver(game))break;
         if(!game.stepFixed())break;
-        if(n===0 && held.includes('jump'))game.setKey(' ',false);
+        // In 2D a jump is as high as the button is held.
+        if(n===0 && held.includes('jump') && !game.flat)game.setKey(' ',false);
         options.onTick?.(observe());
         if(game.disposed || game.loadingLevel || isOver(game) || game.runId!==run)break;
         if((n+1)%30===0 && n+1<ticks)await yieldGameTurn();

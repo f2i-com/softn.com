@@ -68,7 +68,7 @@ export class DetailLevels {
 
   add(nodes:GameNode[],objects:Map<string,THREE.Object3D>) {
     for(const node of nodes) {
-      if(node.shader || node.softBody || node.fixedDetail ||
+      if(node.shader || node.surface || node.smooth || node.softBody || node.fixedDetail ||
          !['sphere','cylinder','cone','mesh'].includes(node.kind))continue;
       const mesh=objects.get(node.id) as Mesh;
       if(!mesh?.isMesh || !mesh.geometry.attributes.position)continue;

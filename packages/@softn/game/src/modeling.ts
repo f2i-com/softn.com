@@ -71,7 +71,40 @@ function faceAt(mesh: PolygonMesh, index: number): number[] {
 /** A non-indexed render mesh gives each triangle a hard normal. Supply a face for an overlay. */
 /** Soft surfaces can share a dynamic vertex across corners on the same
  * projection. The ordinary editable geometry keeps per-face normals. */
-export function meshGeometry(mesh: PolygonMesh, faceIndex?: number, indexed = false): BufferGeometry {
+/** One normal for each corner, blended over the faces that meet there at less
+ * than an angle. Large faces count for more, as on a bevelled edge. */
+function roundNormals({ vertices, faces }: PolygonMesh, corners: number[], polygons: number[], angle: number) {
+  const around: number[][] = vertices.map(() => []);
+  const flat = faces.map((face, i) => {
+    for (const v of face) around[v].push(i);
+    let x = 0, y = 0, z = 0, [a, b, c] = vertices[face[face.length - 1]];
+    for (const v of face) {
+      const [p, q, r] = vertices[v];
+      x += b * r - c * q; y += c * p - a * r; z += a * q - b * p;
+      [a, b, c] = [p, q, r];
+    }
+    return [x, y, z, Math.hypot(x, y, z) || 1];
+  });
+  const limit = Math.cos(Math.min(180, angle) * Math.PI / 180) - 1e-6, normals = new Float32Array(corners.length * 3);
+  const kept = new Map<number, number>();
+  corners.forEach((v, corner) => {
+    const face = polygons[Math.floor(corner / 3)], key = face * vertices.length + v, before = kept.get(key);
+    if (before !== undefined) return normals.copyWithin(corner * 3, before, before + 3);
+    kept.set(key, corner * 3);
+    const [nx, ny, nz, size] = flat[face];
+    let x = 0, y = 0, z = 0;
+    for (const other of around[v]) {
+      const [a, b, c, length] = flat[other];
+      if ((nx * a + ny * b + nz * c) / (size * length) < limit) continue;
+      x += a; y += b; z += c;
+    }
+    const length = Math.hypot(x, y, z) || 1;
+    normals.set([x / length, y / length, z / length], corner * 3);
+  });
+  return normals;
+}
+
+export function meshGeometry(mesh: PolygonMesh, faceIndex?: number, indexed = false, smooth = 0): BufferGeometry {
   const positions: number[] = [];
   const uvs: number[] = [];
   const slots = indexed ? new Map<number,number>() : undefined;
@@ -79,7 +112,7 @@ export function meshGeometry(mesh: PolygonMesh, faceIndex?: number, indexed = fa
   const bounds = new Box3().setFromPoints(mesh.vertices.map(v => new Vector3(...v)));
   const min = bounds.min.toArray();
   const size = bounds.getSize(new Vector3()).toArray();
-  const polygons: number[] = [];
+  const polygons: number[] = [], corners: number[] = [];
   const append = (face: number[], index: number) => {
     // Box projection gives authored and converted meshes usable texture
     // coordinates even when their source format supplied no UV set.
@@ -98,6 +131,7 @@ export function meshGeometry(mesh: PolygonMesh, faceIndex?: number, indexed = fa
           vertices.push(i);
         }
         const point = mesh.vertices[i];
+        if (smooth) corners.push(i);
         positions.push(...point);
         uvs.push((point[u] - min[u]) / (size[u] || 1), (point[v] - min[v]) / (size[v] || 1));
       }
@@ -113,7 +147,8 @@ export function meshGeometry(mesh: PolygonMesh, faceIndex?: number, indexed = fa
   }
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new Float32BufferAttribute(uvs, 2));
-  geometry.computeVertexNormals();
+  if (smooth && !slots) geometry.setAttribute('normal', new Float32BufferAttribute(roundNormals(mesh, corners, polygons, smooth), 3));
+  else geometry.computeVertexNormals();
   geometry.userData.polygons = polygons;
   return geometry;
 }

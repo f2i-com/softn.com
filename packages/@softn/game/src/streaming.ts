@@ -50,7 +50,7 @@ export function validateWorld(project: GameProject) {
 }
 
 export function staticScenery(node:GameNode) {
-  return node.role==='scenery' && !node.resident && !node.interaction && !node.sound && !node.body && !node.softBody && !node.navigation &&
+  return node.role==='scenery' && !node.resident && !node.attach && !node.interaction && !node.sound && !node.body && !node.softBody && !node.navigation &&
     !node.terrain && !node.rig && !node.ragdoll && !node.particles && !node.shader &&
     !node.model?.clips.length && !node.model?.joints?.length && !node.animation?.constraints?.length;
 }
@@ -64,6 +64,7 @@ export function splitWorld(project:GameProject) {
   }
   const pinned=new Set<string>();
   for (const n of project.nodes) {
+    if(n.attach) pinned.add(n.attach);
     for(const p of n.particles?.collisions ?? []) if(p.type==='object') pinned.add(p.target);
     for(const wheel of n.body?.vehicle?.wheels ?? []) if(wheel.visual) pinned.add(wheel.visual);
     for(const pin of n.softBody?.pins ?? []) if(pin.target) pinned.add(pin.target);

@@ -1,6 +1,6 @@
 # SoftN Game Studio and 3D SDK
 
-Build a 3D game in the browser at `/game/` on a SoftN site built from this checkout. The editor needs WebGL 2, and ZIPP uses a worker with OffscreenCanvas for Play. Play and exported games prefer WebGPU. Neither the creator nor the player needs Blender or Godot.
+Build a 3D or 2D game in the browser at `/game/` on a SoftN site built from this checkout. The editor needs WebGL 2, and ZIPP uses a worker with OffscreenCanvas for Play. Play and exported games prefer WebGPU. Neither the creator nor the player needs Blender or Godot.
 
 ## Run the editor from source
 
@@ -57,11 +57,11 @@ Press **?** in the scene for shortcuts. **Ctrl+Enter** starts or stops play. In 
 
 ## Build a game with the Studio agent
 
-In Agent, choose **3D game**, say what the game is and choose **Build it**. **More choices** has the language and, under **Best scores**, a database to keep them in. You get a playable starter even without an AI. Connect one in Agent for its edits. You can also import a Game Studio `.game.json` or `.softn` file.
+In Agent, choose **Game**, say what the game is and choose **Build it**. An idea such as “a 2D platformer” starts from a 2D scene. **More choices** has the language and, under **Best scores**, a database to keep them in. You get a playable starter even without an AI. Connect one in Agent for its edits. You can also import a Game Studio `.game.json` or `.softn` file.
 
 Try asking the agent to “Make a dusk obstacle course. Place five coins along a winding path and add a finish gate. Save my best time in SQLite and check that the game runs.”
 
-* The web agent uses `create_game` for a fresh project, `inspect_game` to find object IDs, and `edit_game` to place or change objects and settings. It can edit `game.js` or `game.ts` and the API files directly. Keep gameplay in those hooks. The editor builds `sdk.js` for ZIPP.
+* The web agent uses `create_game` for a fresh project, `inspect_game` to find object IDs, and `edit_game` to place or change objects and settings. `upgrade_graphics` gives every object physically based materials and turns on the light, shadows and lens of a finished game without touching its rules. `model_object` builds an object from shapes, cuts and modifiers. `edit_sprites` and `build_level` draw 2D games. It can edit `game.js` or `game.ts` and the API files directly. Keep gameplay in those hooks. The editor builds `sdk.js` for ZIPP.
 * Open **Game Studio** from Studio's toolbar or the mobile project menu to edit the scene visually. **Apply changes** returns the edits to the same project as one undo step. The embedded editor leaves your standalone draft alone. If the project changed elsewhere, save a copy from the game menu before closing.
 * Use **Run** for the SoftN player or **Download .softn** to download a v2 container. The embedded visual editor expects Game Studio at `/game/` on the same site. In standalone development run `npm run dev:studio` and `npm run dev:game` on their default ports.
 
@@ -296,6 +296,34 @@ project.shadows = { distance: 60 }
 
 A script may still move `game.sun`. Its shadows and the sun in a drawn sky follow. Leave these fields out to keep the light and shadows a project already has.
 
+### Upgrade the look of a whole game
+
+**Scene settings → Look → Upgrade the look** changes the light, materials, shadows and lens of every object at once. Rules, scripts, sizes and positions stay as they are, and one Undo takes it back. In code the same step is a pure function.
+
+```js
+import { upgradeRendering } from '@softn/game'
+
+const { project: next, changes } = upgradeRendering(project, { style: 'realistic', time: 'golden' })
+console.log(changes.join('\n'))
+```
+
+`style` is `realistic`, `cinematic`, `stylised` or `fast`. `time` is `day`, `golden`, `dusk`, `overcast`, `night` or `studio`; without it a scene keeps the sky it has. Pass `surfaces: false` to leave materials alone. Fog and mist follow the distance of the camera, so that what the player looks at stays clear.
+
+An environment with `preset: 'sky'` lights the scene with the sky that is drawn, clouds included, in high dynamic range. Load a `.hdr` file under **Environment** to use a photograph instead.
+
+### Choose a surface
+
+A `surface` gives a primitive, a mesh, terrain or a ready-made model colour, normal, roughness and shade maps by name. They are drawn on the player's machine, so a project carries no picture files for them.
+
+```js
+wall.surface = { kind: 'brick', second: '#d8d0c4', size: 2, relief: 1.2 }
+floor.surface = { kind: 'marble' }
+floor.coat = 0.8        // a clear layer on top, 0 to 1
+lamp.glow = 3           // light in its own colour, 0 to 20, which bloom picks up
+```
+
+`size` is how many units one repeat covers, `second` is the mortar, grout or rust, and `turn` lays boards the other way. The object's own `color`, `roughness` and `metalness` still apply. `surfaceKinds` lists the names. A landscape takes `ground` in the same way: `grass`, `soil`, `sand`, `gravel`, `snow`, `rock` or `stone`.
+
 ### Lens and colour
 
 Under **Scene settings → Lens and colour**, choose **Cinema** for a filmic highlight curve or **Miniature** for a shallow depth of field. **Set focus** takes a single reading from an object's position relative to the game camera. **Focus distance** is measured along its view axis. **Sharp range ±** controls how far either side stays sharp. Use **Reset lens** to bypass the lens and grading pass.
@@ -320,7 +348,22 @@ game.focusOn('Tug')
 | Fast | `'fast'` | Softens the steps in the finished picture |
 | Fine | `'fine'` | Draws four samples per pixel, which also keeps thin rails, wires and leaves whole |
 
+| Temporal | `'temporal'` | Averages a run of pictures, each moved by part of a pixel. It steadies thin wires, shiny specks and the noise of the other effects |
+
 Fine needs about 63 MB more graphics memory at 1600 × 900. Phones, Performance quality and a game without that memory to spare use Fast in its place. The editor chooses Fast when you turn on the first effect. Projects with `antialias: true` keep the filter they were made with.
+
+The rest of the lens works best together with Temporal edges:
+
+| Field of `project.lens` | What it does |
+| --- | --- |
+| `toneMapping` | `'filmic'`, `'aces'`, `'agx'` or `'neutral'`. How bright light turns into colour on the screen |
+| `autoExposure` | 0 to 1. The picture adapts to its own brightness, as an eye does |
+| `contactShadows`, `contactDistance` | Small shadows where things touch, and their reach in units |
+| `motionBlur` | 0 to 1. The part of a frame the shutter stays open. Each object blurs with its own speed, and a cut of the camera blurs nothing |
+| `sunScattering` | 0 to 5. How much of the sun the mist catches, with its shadows as shafts of light |
+| `sharpen`, `grain`, `fringe` | 0 to 1 each |
+
+These need WebGPU or WebGL 2 with float buffers. When graphics memory is short they are drawn in a smaller picture, and then with the plain lens. **Fast effects** in Performance quality keeps the light and leaves out the costly parts.
 
 **Supersampling** in the lens panel renders the scene at up to 1.5 times the canvas resolution per axis. The panel shows what is left of that in the current window. The linear colour pass resolves fine details like cables and foliage back to the original size. Set `project.lens.supersample = true` to opt in. Edge smoothing works independently. WebGPU and WebGL 2 keep the existing 3,072 pixel side and 2,097,152 total pixel limits, so large canvases see little or no increase. Performance mode and automatic performance downgrades bypass supersampling. On smaller screens this can cost up to 2.25 times as many shaded pixels. Compare frame times with F3 before enabling it.
 
@@ -441,6 +484,57 @@ Choose **Import 3D** and select one glTF 2.0 model. A self-contained `.glb` is e
 Use uncompressed geometry. The editor supports playback of imported clips and one editable set of pose tracks per model. Rotations interpolate as quaternions. Translation and scale interpolate linearly. Imported glTF models retain their materials and any existing skeleton. Use an editable mesh to build a new skeleton. OBJ supports positions and faces. Material shaders apply to studio shapes, terrain and editable meshes.
 
 Projects support 512 objects and 100,000 polygon corners. Each editable mesh supports 8,192 vertices, 8,192 polygons and 32,768 corners. Each embedded glTF can use up to 16 MB after conversion, with 24 MB across models and shader textures. Prefabs share that budget, counting data the scene already holds once. An older project over it still opens, and accepts changes that do not add to it. **Save project** and **Export** refuse a file over 96 MB, or a prefab library over 64 MB in an export, because it could not be opened again. Each imported model supports 256 bones, 256 clips and 1,024 authored keys. A model can exceed browser local storage. Watch the save indicator and use **Save project** to keep a file copy.
+
+### Combine shapes and hang parts together
+
+Select the shape to keep, then others with Ctrl held. **Unite** makes one solid, **Cut** takes the others away, **Common** keeps what they share and **Join** puts them in one mesh as they are. The first shape keeps its name, place and material.
+
+**Attached to** in the Inspector, or `attach: 'body'` in a project, makes an object follow another one, however deep the chain. A script can still move an attached part, which then keeps its new place on its parent. Players, pickups, terrain and objects with a physics body cannot be attached.
+
+`modelFromParts` builds a mesh from written parts, for tools and agents.
+
+```js
+import { modelFromParts } from '@softn/game'
+
+const mug = modelFromParts([
+  { shape: 'lathe', profile: [[0, 0], [0.4, 0], [0.42, 1], [0.36, 1], [0.34, 0.08], [0, 0.08]], sides: 40 },
+  { shape: 'tube', path: [[0.4, 0.8, 0], [0.7, 0.7, 0], [0.7, 0.35, 0], [0.4, 0.25, 0]], radius: 0.05 },
+])
+```
+
+## Make a 2D game
+
+Choose **New scene → 2D platformer**, **2D adventure**, **2D shooter** or **Empty 2D**. A project with `flat` is a 2D game: the world lies on X and Y, Z orders what is in front, and the camera looks straight at it.
+
+* **Tiles.** Select the map, pick a tile in the Inspector and drag in the scene. **Shift** paints a block and the map grows where you paint outside it. Each tile may be solid, a platform open from below, a ladder, water, a spring, or hurt.
+* **Sprites.** **Edit sprites** draws pixel frames or cuts an imported image into frames. The player shows the clips `idle`, `run`, `jump`, `fall`, `climb` and `swim` by themselves. From the top, `walk-up`, `walk-down` and `walk-side` come first.
+* **Enemies and platforms.** Under **Gameplay**, choose what an object does when it is touched and whether it walks, flies there and back, or chases the player.
+* **Rules.** **Scene settings → 2D game** has the jump, gravity, lives, camera, shots and lamps.
+
+```js
+import { createFlatProject, levelFromText } from '@softn/game'
+
+const { nodes, sprites } = levelFromText({ rows: [
+  '..........o.....',
+  '.........---....',
+  '.P....s.......F.',
+  '################',
+] })
+const project = { ...createFlatProject('blank', 'Hop'), nodes, sprites, flat: { view: 'side', lives: 3, jumps: 2 } }
+```
+
+A character that has no meaning is refused, and the message lists the ones that have. In a script, `game.flat` holds the simulation.
+
+```js
+export function update(game) {
+  const { flat, player } = game
+  if (flat.grounded && flat.tileAt(player.position.x, player.position.y - 1) === '%') flat.setTile(player.position.x, player.position.y - 1, '.')
+}
+export function hurt(game) { game.flat.shake(0.8) }
+export function defeat(game, node) { if (game.numbers.get('defeated') === 5) game.finish('win') }
+```
+
+`jump()`, `shoot(x, y)`, `hurt()` and `setCheckpoint(x, y)` do what their names say, and `vx`, `vy`, `grounded`, `climbing` and `swimming` tell how the player moves.
 
 ## Finish a game without a script
 

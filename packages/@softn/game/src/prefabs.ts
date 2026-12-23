@@ -55,6 +55,7 @@ function remap(node:GameNode, ids:Map<string,string>, offset:Vec3, link?:PrefabL
     return target;
   };
   copy.id=map(node.id);
+  if(copy.attach)copy.attach=map(copy.attach);
   if((copy.navigation?.type==='agent' || copy.navigation?.type==='link') && copy.navigation.target)copy.navigation.target=map(copy.navigation.target);
   copy.position=translate(node.position,offset);
   if(link) copy.prefab=link;
@@ -95,6 +96,7 @@ export function dropLinks(node:GameNode,has:(id:string)=>boolean):GameNode {
   const collisions=node.particles?.collisions;
   if(collisions?.some(c=>c.type==='object' && lost(c.target)))
     next.particles={...node.particles!,collisions:collisions.filter(c=>c.type!=='object' || !lost(c.target))};
+  if(lost(node.attach))next.attach=undefined;
   if((node.navigation?.type==='agent' || node.navigation?.type==='link') && lost(node.navigation.target))
     next.navigation={...node.navigation,target:undefined};
   const pins=node.softBody?.pins;
