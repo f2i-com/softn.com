@@ -3,7 +3,8 @@ import { centreOf, keepShadowRoots, seeIn, textIn } from '../helpers/container';
 
 type Stored = { name: string; radius: number; nodes: { id: string; name: string; position: number[]; group?: string }[] };
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('softn.game.project.v1')!).project as Stored);
+// The editor saves a moment after a change, so the first draft may not be there yet.
+const saved = async (page: Page) => (await page.waitForFunction(() => JSON.parse(localStorage.getItem('softn.game.project.v1') ?? 'null')?.project)).jsonValue() as Promise<Stored>;
 const objects = (page: Page) => expect.poll(async () => (await saved(page)).nodes.length);
 const row = (page: Page, name: string) => page.locator('.tree-list .node').filter({ hasText: new RegExp('^' + name + '$') });
 
@@ -353,11 +354,9 @@ export function update(game) {
   place.textContent = game.player.position.x.toFixed(2) + ' ' + game.player.position.z.toFixed(2);
 }
 `);
-  const { lanterns } = await page.evaluate(() => {
-    const { nodes } = JSON.parse(localStorage.getItem('softn.game.project.v1')!).project as Stored;
-    return { lanterns: nodes.filter(n => n.id.startsWith('lantern')).map(n => [n.position[0], n.position[2]]) };
-  });
-  expect(lanterns).toHaveLength(3);
+  const places = async () => (await saved(page)).nodes.filter(n => n.id.startsWith('lantern')).map(n => [n.position[0], n.position[2]]);
+  await expect.poll(places).toHaveLength(3);
+  const lanterns = await places();
   await button(page, 'Play').tap();
   await expect(page.locator('.player .loading')).toHaveCount(0, { timeout: 60_000 });
   await expect.poll(async () => (await seeIn(page, '#loading'))?.text ?? 'gone', { timeout: 60_000 }).toBe('gone');

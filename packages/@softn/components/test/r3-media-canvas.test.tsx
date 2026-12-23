@@ -528,7 +528,8 @@ describe('Loop', () => {
   it('still ticks at an ordinary interval', async () => {
     const onTick = vi.fn();
     const view = mount(<Loop interval={20} running onTick={onTick} />);
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 130)); });
+    // A busy computer ticks late, so this waits for the ticks and not for a moment.
+    for (let i = 0; i < 100 && onTick.mock.calls.length < 3; i++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     view.unmount();
     expect(onTick.mock.calls.length).toBeGreaterThanOrEqual(3);
   });

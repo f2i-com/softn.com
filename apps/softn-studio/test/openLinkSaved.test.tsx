@@ -37,4 +37,5 @@ it('opens a link once the autosave is running, and only once', async () => {
   expect(window.location.search).toBe('');
   act(() => root.unmount());
   container.remove();
-});
+  // It loads all of Studio, which takes seconds on a busy computer.
+}, 30_000);

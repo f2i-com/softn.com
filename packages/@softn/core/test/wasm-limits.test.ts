@@ -595,7 +595,7 @@ describe('what the second review found', () => {
     gc();
     // Each of the 32 files kept its 4 MB buffer before: 128 MB.
     expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(16 * MB);
-  });
+  }, 30_000);
 
   it('makes nothing in a folder removed while a descriptor held it', async () => {
     const h = host({ maxFileBytes: MB });

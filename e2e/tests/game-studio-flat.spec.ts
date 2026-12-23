@@ -5,7 +5,8 @@ import { keepShadowRoots, openBundle, textIn } from '../helpers/container';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const screen = (page: Page) => textIn(page, '.hud-screen:not([hidden]) h1');
-const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('softn.game.project.v1')!).project);
+// The editor saves a moment after a change, so the first draft may not be there yet.
+const saved = async (page: Page) => (await page.waitForFunction(() => JSON.parse(localStorage.getItem('softn.game.project.v1') ?? 'null')?.project)).jsonValue();
 
 test('a gap in a 2D level is painted shut, and the player reaches the flag in Play and in Runtime', async ({ page }) => {
   test.setTimeout(150_000);
