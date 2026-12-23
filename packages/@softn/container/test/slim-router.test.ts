@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 // The patterns are fast-route 1.3's own (RouteParser/Std.php, DataGenerator/RegexBasedAbstract.php
-// and MarkBased.php).
+// and GroupCountBased.php, the one Slim uses).
 const ROUTER_PATTERNS = String.raw`<?php
 const VARIABLE = <<<'REGEX'
 \{
@@ -64,15 +64,16 @@ $groups = '~
 ~x';
 $route = '/user/{name}[/{id:[0-9]{1,3}}[/edit';
 preg_match_all('~' . VARIABLE . '~x', $route, $found, PREG_OFFSET_CAPTURE | PREG_SET_ORDER);
-preg_match('~^(?|/a/([^/]+)(*MARK:first)|/b/(\d+)(*MARK:second))$~', '/b/42', $marked);
+preg_match('~^(?|/a/([^/]+)|/b/(\d+)()|/c/([^/]+)/(\d+)())$~', '/c/x/42', $matched);
 header('Content-Type: application/json');
 echo json_encode([
   'split' => preg_split('~' . VARIABLE . '(*SKIP)(*F) | \[~x', $route),
   'closing' => preg_match('~' . VARIABLE . '(*SKIP)(*F) | \]~x', '/x/{id:[0-9]+}'),
   'closingInTheMiddle' => preg_match('~' . VARIABLE . '(*SKIP)(*F) | \]~x', '/x]/y'),
-  'found' => $found,
+  // What the router reads of each placeholder: where it begins, its text, its name and its pattern.
+  'found' => array_map(fn ($set) => [$set[0][1], $set[0][0], $set[1][0], $set[2][0] ?? null], $found),
   'groups' => array_map(fn ($p) => preg_match($groups, $p), ['[0-9]+', '(a|b)', '(?:a|b)', '[(]', '\(', '(?<n>a)']),
-  'marked' => $marked,
+  'matched' => $matched,
 ]);
 `;
 
@@ -102,11 +103,11 @@ describe('the router of a Slim backend', () => {
       closing: 0,
       closingInTheMiddle: 1,
       found: [
-        [['{name}', 6], ['name', 7]],
-        [['{id:[0-9]{1,3}}', 14], ['id', 15], ['[0-9]{1,3}', 18]],
+        [6, '{name}', 'name', null],
+        [14, '{id:[0-9]{1,3}}', 'id', '[0-9]{1,3}'],
       ],
       groups: [0, 1, 0, 0, 0, 1],
-      marked: { 0: '/b/42', 1: '42', MARK: 'second' },
+      matched: ['/c/x/42', 'x', '42', ''],
     });
     handle.dispose();
   }, 30_000);
