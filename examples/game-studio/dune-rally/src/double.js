@@ -18,7 +18,7 @@ varying vec3 vV;
 varying float vY;
 uniform float solid;
 void main() {
-  float far=length(vV), rim=pow(1.-abs(dot(normalize(vN),vV/far)),1.7);
+  float far=length(vV), rim=pow(1.-min(1.,abs(dot(normalize(vN),vV/far))),1.7);
   gl_FragColor=vec4(vec3(.55,.92,1.)*(.35+1.1*rim),(.10+.75*rim)*solid*smoothstep(3.,9.,far));
   #include <colorspace_fragment>
 }`

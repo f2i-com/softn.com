@@ -272,7 +272,7 @@ void main() {
   mirrored*=mix(.35,1.,open);
   vec3 H=normalize(L+V);
   float gloss=mix(.075,.22,smoothstep(6.,300.,far)), g2=gloss*gloss, d=max(0.,dot(water,H));
-  float spike=g2/(PI*pow(d*d*(g2-1.)+1.,2.));
+  float round_=d*d*(g2-1.)+1., spike=g2/(PI*round_*round_);
   vec3 sparkle=sunny*min(60.,spike)*(.02+.98*pow(1.-clamp(dot(V,H),0.,1.),5.))*.25*smoothstep(0.,.12,dot(water,L))*lit;
   vec3 colour=mix(body,mirrored,fresnel)+sparkle;
 

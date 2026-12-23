@@ -30,7 +30,7 @@ const fragment = `
 varying vec3 vN;
 varying vec3 vV;
 void main() {
-  float far=length(vV), rim=pow(1.-abs(dot(normalize(vN),vV/far)),1.6);
+  float far=length(vV), rim=pow(1.-min(1.,abs(dot(normalize(vN),vV/far))),1.6);
   gl_FragColor=vec4(vec3(.10,.42,.95)*(.7+.7*rim),(.22+.65*rim)*smoothstep(2.,6.,far));
   #include <colorspace_fragment>
 }`

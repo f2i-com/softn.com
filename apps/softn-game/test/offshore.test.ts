@@ -186,6 +186,46 @@ describe('the game', () => {
     expect(now.state.waves).toEqual([]);
     game.dispose();
   });
+  it('goes surfing at the beach in the picture when it is tapped again', async () => {
+    const { game, run, now, text } = await play();
+    run(.5);
+    // A tap on another beach shows it first.
+    expect(now.state.chosen).toBe(1);
+    document.getElementById('os-break2')!.click();
+    run(1.5);
+    expect(now.state).toMatchObject({ scene: 'title', chosen: 2 });
+    document.getElementById('os-break2')!.click();
+    run(1.5);
+    expect(now.state).toMatchObject({ scene: 'lineup', chosen: 2 });
+    expect(text()).toContain('Wave 1 of 3');
+    game.dispose();
+  });
+  it('starts a heat whatever is touched while the picture is dark', async () => {
+    const { game, run, now } = await play(), tap = (id: string) => document.getElementById(id)!.click();
+    run(.5);
+    tap('os-start');
+    run(.1);
+    tap('os-break0');
+    now.act('look:2');
+    tap('os-start');
+    run(1.5);
+    expect(now.state).toMatchObject({ scene: 'lineup', chosen: 1, going: false });
+    // The next fades work as before.
+    now.act('home');
+    run(1.5);
+    expect(now.state.scene).toBe('title');
+    game.dispose();
+  });
+  it('shows a beach under the mouse, and does not take a finger for one', async () => {
+    const { game, run, now } = await play();
+    run(.5);
+    const over = (pointerType: string) => document.getElementById('os-break0')!.dispatchEvent(Object.assign(new MouseEvent('pointerenter'), { pointerType }));
+    over('touch');
+    expect(now.state.chosen).toBe(1);
+    over('mouse');
+    expect(now.state.chosen).toBe(0);
+    game.dispose();
+  });
   it('names the buttons of what the player has in hand', async () => {
     const { game, run, text } = await play();
     run(.5);

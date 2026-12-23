@@ -82,7 +82,7 @@ void main() {
     vec2 aside=normalize(vec2(1.,lean));
     float side=best*aside.x+(g3.b-.5)*.5;
     // The comb leaves small ridges, and a seam where two of its lanes meet.
-    float lane=side/4.9+.5, k=fract(lane), seam=exp(-pow((min(k,1.-k))/.035,2.));
+    float lane=side/4.9+.5, k=fract(lane), gap=min(k,1.-k)/.035, seam=exp(-gap*gap);
     float comb=side*27.3, fade=1.-smoothstep(5.,26.,far), worn=smoothstep(.25,.6,g3.b*.5+g1.b*.6);
     slope=mix(slope,(g1.rg-.5)*.16*near+(g2.rg-.5)*.16*close+(g3.rg-.5)*.06,on);
     slope+=aside*cos(comb)*.34*fade*on*(1.-.65*worn);
@@ -157,7 +157,7 @@ void main() {
   if(far>4. && far<90.)spark+=.6*smoothstep(.16,.42,grain(p*.21,.21).a*grain(p*.33+V.xz*.35,.33).a)*near*(1.-close);
   seen+=(sunny*lit*.9+vec3(1.,.8,.5)*map.a*lamps*2.)*spark*white;
   vec3 H=normalize(L+V);
-  seen+=sunny*lit*white*(.020*pow(max(0.,dot(n,H)),24.)+.05*pow(1.-max(0.,dot(n,V)),4.)*max(0.,-dot(V,L)));
+  seen+=sunny*lit*white*(.020*pow(max(0.,dot(n,H)),24.)+.05*pow(1.-clamp(dot(n,V),0.,1.),4.)*max(0.,-dot(V,L)));
   gl_FragColor=vec4(seen,1.);
   #ifdef USE_FOG
     // The haze over a valley is deep, and thin higher up.

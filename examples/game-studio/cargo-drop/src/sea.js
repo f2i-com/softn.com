@@ -56,10 +56,11 @@ void main() {
   float since=time-splash.w,ring=length(p-splash.xy);
   if(splash.z>0. && since<7.) {
     float front=since*3.4;
-    slope+=(p-splash.xy)/max(.5,ring)*sin((ring-front)*2.6)*exp(-pow((ring-front)*.35,2.))*.5*splash.z*exp(-since*.55);
+    float off=(ring-front)*.35;
+    slope+=(p-splash.xy)/max(.5,ring)*sin((ring-front)*2.6)*exp(-off*off)*.5*splash.z*exp(-since*.55);
   }
   vec3 n=normalize(vec3(-slope.x,1.,-slope.y));
-  float facing=max(.02,dot(n,V)),fresnel=.02+.98*pow(1.-facing,5.);
+  float facing=clamp(dot(n,V),.02,1.),fresnel=.02+.98*pow(1.-facing,5.);
   vec3 r=reflect(-V,n);
   r.y=abs(r.y);
   vec3 seen=heaven(r,.10+.25*smoothstep(60.,500.,far));
@@ -113,7 +114,7 @@ void main() {
     #endif
     sunny=directionalLights[0].color*lights;
     float rough=mix(.12,.24,smoothstep(20.,300.,far)),a2=pow(rough,4.),h=max(0.,dot(n,H)),q=h*h*(a2-1.)+1.;
-    glitter=directionalLights[0].color*step(1e5,best)*min(120.,a2/(PI*q*q))*(.02+.98*pow(1.-max(0.,dot(V,H)),5.))*.25*max(0.,L.y);
+    glitter=directionalLights[0].color*step(1e5,best)*min(120.,a2/(PI*q*q))*(.02+.98*pow(1.-clamp(dot(V,H),0.,1.),5.))*.25*max(0.,L.y);
   #endif
   // Light that goes in comes back green, more of it where the waves are thin.
   vec3 body=mix(deep,shallow,clamp(.32+slope.x*.8+slope.y*.6+.35*(w3.b-.5),0.,1.))*(heaven(vec3(0.,1.,0.),1.)*1.1+sunny*.10);

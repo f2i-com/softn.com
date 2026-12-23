@@ -48,7 +48,7 @@ void main() {
   if(vLook.z<.5) {
     vec2 at=vCorner*.17+vLook.y*vec2(7.3,3.1);
     float cloud=texture2D(grain,at+vLook.w*.04).r*.62+texture2D(grain,at*2.9+.4).r*.38;
-    a=pow(1.-r,1.4)*smoothstep(.26,.80,cloud+(1.-r)*.22-vLook.w*.10)*1.5;
+    a=pow(max(0.,1.-r),1.4)*smoothstep(.26,.80,cloud+(1.-r)*.22-vLook.w*.10)*1.5;
   }
   // Dust glows when the sun stands behind it.
   float through=pow(clamp(.5-.5*toward.z,0.,1.),3.)*(1.-vLook.z);

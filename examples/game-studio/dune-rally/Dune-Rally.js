@@ -65,7 +65,7 @@ void main() {
   if(vLook.z<.5) {
     vec2 at=vCorner*.17+vLook.y*vec2(7.3,3.1);
     float cloud=texture2D(grain,at+vLook.w*.04).r*.62+texture2D(grain,at*2.9+.4).r*.38;
-    a=pow(1.-r,1.4)*smoothstep(.26,.80,cloud+(1.-r)*.22-vLook.w*.10)*1.5;
+    a=pow(max(0.,1.-r),1.4)*smoothstep(.26,.80,cloud+(1.-r)*.22-vLook.w*.10)*1.5;
   }
   // Dust glows when the sun stands behind it.
   float through=pow(clamp(.5-.5*toward.z,0.,1.),3.)*(1.-vLook.z);
@@ -88,7 +88,7 @@ varying vec3 vV;
 varying float vY;
 uniform float solid;
 void main() {
-  float far=length(vV), rim=pow(1.-abs(dot(normalize(vN),vV/far)),1.7);
+  float far=length(vV), rim=pow(1.-min(1.,abs(dot(normalize(vN),vV/far))),1.7);
   gl_FragColor=vec4(vec3(.55,.92,1.)*(.35+1.1*rim),(.10+.75*rim)*solid*smoothstep(3.,9.,far));
   #include <colorspace_fragment>
 }`;function makeDouble(game){let root=new THREE6.Group,wheels=[],parts=[],ghostly=new THREE6.ShaderMaterial({vertexShader:vertex3,fragmentShader:fragment3,uniforms:{solid:{value:1}},transparent:!0,depthWrite:!1});function fill(made){let copyOf=id=>{let copy=made.copy(id);for(let part of copy.children)parts.push([part,part.material]);return copy};root.add(copyOf("car")),hubs.forEach((at,i)=>{let wheel=new THREE6.Group,spun=copyOf("wheel-0");i%2===0&&(spun.rotation.y=Math.PI),wheel.add(spun),wheel.position.set(...at),wheels.push(wheel),root.add(wheel)})}root.visible=!1,game.scene.add(root);let a=new THREE6.Quaternion,b=new THREE6.Quaternion,double={object:root,wheels,speed:0,fill,wear(kind){if(root.visible=!!kind,!(!kind||double.kind===kind)){parts.length&&(double.kind=kind);for(let[part,own]of parts)part.material=kind==="ghost"?ghostly:own,part.castShadow=part.receiveShadow=kind!=="ghost",part.renderOrder=kind==="ghost"?4:0}},follow(tape,seconds){let{rows,every}=tape,at=Math.min(rows.length-1.001,Math.max(0,seconds/every)),i=Math.floor(at),t=at-i,p=rows[i],q=rows[i+1];if(!q)return!1;root.position.set(p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t,p[2]+(q[2]-p[2])*t),a.set(p[3],p[4],p[5],p[6]),b.set(q[3],q[4],q[5],q[6]),root.quaternion.copy(a.slerp(b,t).normalize()),double.speed=Math.hypot(q[0]-p[0],q[1]-p[1],q[2]-p[2])/every;for(let w of wheels)w.rotation.x=-(seconds*double.speed)/.33%6.283;return seconds<(rows.length-1)*every}};return double}function makeTape(every=.1){let wait=0,tape={rows:[],every,note(dt,object){if(wait-=dt,wait>0)return;wait+=every;let{position:p,quaternion:q}=object;tape.rows.push([p.x,p.y,p.z,q.x,q.y,q.z,q.w])}};return tape}var pack=({rows})=>rows.filter((_,i)=>i%2===0).map(r=>r.map((v,k)=>Math.round(v*(k<3?50:1e3)))).flat();function unpack(list){if(!Array.isArray(list)||list.length<14||list.length>2e4||!list.every(Number.isFinite))return;let rows=[];for(let i=0;i+6<list.length;i+=7)rows.push(list.slice(i,i+7).map((v,k)=>v/(k<3?50:1e3)));return{rows,every:.2}}import*as THREE7 from"three";var places=[[-.63,.72,-1.99,.42],[.63,.72,-1.99,.42],[-.34,.98,-1.74,.5],[-.115,.98,-1.76,.5],[.115,.98,-1.76,.5],[.34,.98,-1.74,.5],[-.6,.84,2.07,.34],[.6,.84,2.07,.34]],vertex4=`

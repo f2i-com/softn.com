@@ -72,7 +72,7 @@ function makeSession(game) {
     before = {}
   const state = {
     scene: 'title', chosen: clamp(saved.chosen ?? 1, 0, breaks.length - 1), place: breaks[1], best: saved.best ?? {}, sound: saved.sound !== false, fine: saved.fine ?? true, asked: saved.fine !== undefined,
-    wave: 1, waves: [], time: 0, clock: 0, since: 0, sweep: 7, calls: [], veil: 0, veiling: 0, next: null, hinted: !!saved.hinted, shown: -1, style: 'carve', after: 0, breath: 0,
+    wave: 1, waves: [], time: 0, clock: 0, since: 0, sweep: 7, calls: [], veil: 0, veiling: 0, next: null, going: false, hinted: !!saved.hinted, shown: -1, style: 'carve', after: 0, breath: 0,
   }
   sound.on = state.sound
   if (!state.fine) picture(false)
@@ -112,13 +112,20 @@ function makeSession(game) {
     if (action.startsWith('look:')) {
       const i = +action.slice(5)
       if (state.scene === 'title' && i !== state.chosen) choose(i)
-    } else if (action.startsWith('break:')) choose(+action.slice(6))
-    else if (action === 'start') cover(() => {
-      state.waves = []
-      state.wave = 1
-      paddleOut()
-    })
-    else if (action === 'home') cover(home)
+    } else if (action.startsWith('break:')) {
+      // The beach that is already in the picture: off to its water.
+      const i = +action.slice(6)
+      if (i === state.chosen) act('start')
+      else choose(i)
+    } else if (action === 'start') {
+      cover(() => {
+        state.going = false
+        state.waves = []
+        state.wave = 1
+        paddleOut()
+      })
+      state.going = true
+    } else if (action === 'home') cover(home)
     else if (action === 'next' && state.scene === 'scored') cover(onward)
     else if (action === 'sound') {
       state.sound = sound.on = !state.sound
@@ -145,6 +152,7 @@ function makeSession(game) {
     if (pace.late(interval)) picture(false)
   }
   function choose(i) {
+    if (state.going) return
     state.chosen = i
     keep()
     cover(() => {
@@ -152,8 +160,9 @@ function makeSession(game) {
       demo()
     })
   }
-  /** Fade over, change something, fade back. */
+  /** Fade over, change something, fade back. Nothing takes back a heat that is about to start. */
   function cover(change) {
+    if (state.going) return
     state.next = change
     state.veiling = 1
   }

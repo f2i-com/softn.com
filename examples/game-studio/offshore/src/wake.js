@@ -65,7 +65,7 @@ void main() {
   vec2 at=vec2(vFoam.x*(.06+.3*(1.-exp(-age*1.6))),(time-age)*3.4);
   float lace=.6*texture2D(imageMap1,at*vec2(1.3,.8)).a+.4*texture2D(imageMap1,at.yx*2.3+.4).a, bubbles=texture2D(imageMap2,at*2.6).a;
   // Foam rolls off the two rails and closes behind the tail.
-  float rails=.72*exp(-pow((side-.6)*3.2,2.))+.95*exp(-side*side*4.);
+  float off=(side-.6)*3.2, rails=.72*exp(-off*off)+.95*exp(-side*side*4.);
   float cover=rails*.74*exp(-age*.8)*vFoam.z*smoothstep(1.,.8,side)*smoothstep(0.,.03,age);
   float a=smoothstep(1.-cover,1.55-cover,lace*.72+bubbles*.42);
   if(a<.01)discard;

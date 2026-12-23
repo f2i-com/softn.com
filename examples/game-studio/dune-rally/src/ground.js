@@ -93,7 +93,8 @@ void main() {
   // Road ------------------------------------------------------------------
   float edge=road+(g1.b-.5)*1.7+(g3.b-.5)*1.1;
   float on=1.-smoothstep(3.5,4.5,edge);
-  float rut=exp(-pow((road-.86+(g3.b-.5)*.5)/.34,2.))+.6*exp(-pow((road-2.35+(g4.b-.5)*1.6)/.4,2.));
+  float inner=(road-.86+(g3.b-.5)*.5)/.34, outer=(road-2.35+(g4.b-.5)*1.6)/.4;
+  float rut=exp(-inner*inner)+.6*exp(-outer*outer);
   rut=clamp(rut,0.,1.);
   vec3 track=mix(gravel,sand,.10+.22*g3.b);
   track*=.80+.34*g1.b;

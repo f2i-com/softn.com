@@ -25,7 +25,7 @@ varying vec2 vAt; varying vec3 vTone;
 void main() {
   float r=length(vAt);
   if(r>1.)discard;
-  float a=pow(1.-r,3.)*.55+exp(-r*r*90.)*.9;
+  float a=pow(max(0.,1.-r),3.)*.55+exp(-r*r*90.)*.9;
   gl_FragColor=vec4(vTone*a,a);
 }`, 7)
   let next = 0

@@ -72,7 +72,7 @@ void main() {
   seen+=lit*(art*.9+.06)*exp(-max(0.,edge)*9.)*.85*(1.-inside);
   // Varnish: it mirrors more the flatter one looks at it.
   vec3 r=reflect(-V,n);
-  float mirror=.035+.965*pow(1.-max(0.,dot(n,V)),5.);
+  float mirror=.035+.965*pow(1.-clamp(dot(n,V),0.,1.),5.);
   seen+=(heaven(r,.12)+tubes(vWorld,r,1.8)*1.1)*mirror*gloss;
   gl_FragColor=vec4(seen,1.);
   #include <colorspace_fragment>
@@ -83,7 +83,7 @@ export const ball = {
   fragment: light + `
 void main() {
   vec3 n=normalize(vUp), V=normalize(cameraPosition-vWorld), r=reflect(-V,n), seen;
-  float rim=pow(1.-max(0.,dot(n,V)),5.);
+  float rim=pow(1.-clamp(dot(n,V),0.,1.),5.);
   if(r.y<0.) {
     // Steel shows the table around it. What is far away on it lies in the dark of the rails.
     vec3 p=vWorld+r*(vWorld.y/max(.02,-r.y));
@@ -100,7 +100,7 @@ void main() {
     seen=heaven(r,.05)*1.4+vec3(.10,.11,.14)+vec3(1.,.97,.92)*lamp*1.9;
   }
   // The rails stand around it at the height of its middle.
-  float wall=exp(-pow((r.y-.03)/.07,2.));
+  float rise=(r.y-.03)/.07, wall=exp(-rise*rise);
   seen=mix(seen,vec3(.20,.21,.24)*(.4+.6*abs(r.x)),wall*.8);
   seen*=mix(vec3(.93,.95,1.),vec3(1.),rim);
   #if NUM_POINT_LIGHTS > 0
@@ -132,7 +132,7 @@ void main() {
     glow+=tone*exp(-dot(p*vec2(.20,.12),p*vec2(.20,.12)))*.5+tone*exp(-length(p-vec2(0.,8.))*.42)*.9;
   }
   vec3 seen=tile*(falling(n)*.5+glow*1.6)*(1.-.7*joint);
-  float mirror=.05+.95*pow(1.-max(0.,dot(n,V)),5.);
+  float mirror=.05+.95*pow(1.-clamp(dot(n,V),0.,1.),5.);
   seen+=(tubes(vWorld,r,1.4)*.5+glow*.10+heaven(r,.4)*.5)*mirror*(1.-.6*joint);
   gl_FragColor=vec4(seen,1.);
   #include <colorspace_fragment>

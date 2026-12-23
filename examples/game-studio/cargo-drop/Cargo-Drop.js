@@ -31,7 +31,7 @@ vec3 gleam(IncidentLight lamp,vec3 base,vec3 n,vec3 V,float rough,float metal) {
   vec3 H=normalize(lamp.direction+V);
   float a=max(.0025,rough*rough),a2=a*a,h=max(0.,dot(n,H)),v=max(.02,dot(n,V)),q=h*h*(a2-1.)+1.;
   float spread=a2/(q*q),k=a*.5+.03;
-  vec3 f0=mix(vec3(.04),base,metal),f=f0+(1.-f0)*pow(1.-max(0.,dot(V,H)),5.);
+  vec3 f0=mix(vec3(.04),base,metal),f=f0+(1.-f0)*pow(1.-clamp(dot(V,H),0.,1.),5.);
   return lamp.color*d*RECIPROCAL_PI*(base*(1.-metal)+f*min(60.,spread/(4.*(d*(1.-k)+k)*(v*(1.-k)+k))));
 }
 /** \`n\` is the normal with its grain, \`N\` that of the shape. \`open\` says how much of the sky a place sees. */
@@ -70,7 +70,7 @@ vec3 lit(vec3 base,vec3 n,vec3 N,vec3 V,float rough,float metal,float open) {
   }
   #pragma unroll_loop_end
   #endif
-  vec3 r=reflect(-V,n),f0=mix(vec3(.04),base,metal),f=f0+(max(vec3(1.-rough),f0)-f0)*pow(1.-max(0.,dot(n,V)),5.);
+  vec3 r=reflect(-V,n),f0=mix(vec3(.04),base,metal),f=f0+(max(vec3(1.-rough),f0)-f0)*pow(1.-clamp(dot(n,V),0.,1.),5.);
   r.y=abs(r.y);
   seen+=base*(1.-metal)*heaven(normalize(vec3(n.x,max(-.2,n.y)+.12,n.z)),.85)*open*(.62+.38*n.y);
   seen+=f*heaven(r,rough)*open*smoothstep(-.5,.3,dot(r,N));
@@ -236,7 +236,7 @@ varying vec2 vAt; varying vec3 vTone;
 void main() {
   float r=length(vAt);
   if(r>1.)discard;
-  float a=pow(1.-r,3.)*.55+exp(-r*r*90.)*.9;
+  float a=pow(max(0.,1.-r),3.)*.55+exp(-r*r*90.)*.9;
   gl_FragColor=vec4(vTone*a,a);
 }`,7),next=0;return{mesh,begin(){next=0},add(x,y,z,size,r,g_,b2){next>=count||(at3.array.set([x,y,z,size],next*4),tone.array.set([r,g_,b2],next*3),next++)},done(){for(let i=next;i<count;i++)at3.array[i*4+3]=0;at3.needsUpdate=tone.needsUpdate=!0,mesh.visible=next>0}}}import*as THREE5 from"three";var m=new THREE5.Matrix4,q=new THREE5.Quaternion,p=new THREE5.Vector3,s=new THREE5.Vector3,up2=new THREE5.Vector3(0,1,0);function many(game,models,id,places,{cast=!0,receive=!0}={}){let group=new THREE5.Group,meshes=models.parts(id).map(({geometry,material})=>{let mesh=new THREE5.InstancedMesh(geometry,material,places.length);return mesh.castShadow=cast,mesh.receiveShadow=receive,group.add(mesh),mesh});game.objects.get(id).visible=!1;let all={group,places,set(i,{x,y,z,turn:turn2=0,tilt,size=1}){q.setFromAxisAngle(up2,turn2),tilt&&q.multiply(tilt),m.compose(p.set(x,y,z),q,s.setScalar(size));for(let mesh of meshes)mesh.setMatrixAt(i,m)},done(){for(let mesh of meshes)mesh.instanceMatrix.needsUpdate=!0}};places.forEach((place,i)=>all.set(i,place));for(let mesh of meshes)mesh.computeBoundingSphere();return game.scene.add(group),all}import*as THREE6 from"three";var vertex=`
 uniform float time;
@@ -285,7 +285,7 @@ void main() {
   if(vLook.z<.5) {
     vec2 at=vCorner*.17+vLook.y*vec2(7.3,3.1);
     float cloud=texture2D(grain,at+vLook.w*.04).r*.62+texture2D(grain,at*2.9+.4).r*.38;
-    a=pow(1.-r,1.4)*smoothstep(.26,.80,cloud+(1.-r)*.22-vLook.w*.10)*1.5;
+    a=pow(max(0.,1.-r),1.4)*smoothstep(.26,.80,cloud+(1.-r)*.22-vLook.w*.10)*1.5;
   }
   // Dust glows when the sun stands behind it.
   float through=pow(clamp(.5-.5*toward.z,0.,1.),3.)*(1.-vLook.z);

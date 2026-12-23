@@ -31,7 +31,7 @@ export function makeHud(act) {
           event.stopPropagation()
           act(k.action)
         })
-        if (action.startsWith('break:')) node.addEventListener('pointerenter', () => act('look:' + k.action.slice(6)))
+        if (action.startsWith('break:')) node.addEventListener('pointerenter', (event) => event.pointerType !== 'touch' && act('look:' + k.action.slice(6)))
       }
     }
     k.action = action
