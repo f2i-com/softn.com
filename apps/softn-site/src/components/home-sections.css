@@ -50,15 +50,18 @@ html:not([data-whole], :has(:target)) :is(#offline-examples, #games, #directory,
   contain-intrinsic-size: auto var(--tall, 600px);
 }
 #offline-examples { --tall: 316px; }
-#games { --tall: 653px; }
+#games { --tall: 1139px; }
 #directory { --tall: 386px; }
 #how { --tall: 352px; }
 #formats { --tall: 409px; }
 #developers { --tall: 607px; }
 #faq { --tall: 319px; }
+@media (max-width: 999px) {
+  #games { --tall: 2185px; }
+}
 @media (max-width: 700px) {
   #offline-examples { --tall: 494px; }
-  #games { --tall: 995px; }
+  #games { --tall: 1907px; }
   #directory { --tall: 552px; }
   #how { --tall: 733px; }
   #formats { --tall: 713px; }
@@ -322,7 +325,8 @@ html:not([data-whole], :has(:target)) :is(#offline-examples, #games, #directory,
   position: absolute;
   inset: 0;
   width: 100%;
-  height: 100%;
+  /* A height between two pixels left a line of the still at the foot. */
+  height: calc(100% + 1px);
   object-fit: cover;
   opacity: 0;
   pointer-events: none;
@@ -335,22 +339,23 @@ html:not([data-whole], :has(:target)) :is(#offline-examples, #games, #directory,
   gap: 1.5rem clamp(1.5rem, 3vw, 2.5rem);
 }
 .game {
-  display: grid;
-  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
-  gap: 1.125rem;
-  align-items: center;
   min-width: 0;
 }
-.game-lead {
-  display: block;
+/* In a corner, where it does not hide what moves. */
+.game .round-play {
+  inset: auto auto 0.75rem 0.75rem;
 }
 .game:not(.game-lead) .round-play {
-  width: 2.75rem;
-  height: 2.75rem;
+  inset: auto auto 0.5rem 0.5rem;
+  width: 2.5rem;
+  height: 2.5rem;
 }
 .game-info h3 {
   font: 680 1.25rem/1.2 var(--display);
   letter-spacing: -0.02em;
+}
+.game-info {
+  margin-top: 0.75rem;
 }
 .game-info p {
   margin-top: 0.25rem;
@@ -386,19 +391,45 @@ html:not([data-whole], :has(:target)) :is(#offline-examples, #games, #directory,
   color: var(--paper);
   text-decoration: underline;
 }
-@media (min-width: 1000px) {
+/* The large card stands beside the first four, and the others are a row of four below. */
+@media (min-width: 561px) {
   .games-grid {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-    grid-template-rows: repeat(3, auto);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .game-lead {
-    grid-row: 1 / 4;
+    grid-column: 1 / 3;
+  }
+}
+@media (min-width: 1000px) {
+  .games-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .game-lead {
+    grid-row: 1 / 3;
+    display: flex;
+    flex-direction: column;
+  }
+  .game-lead .game-poster {
+    flex: 1;
+  }
+  .game-lead .game-poster img {
+    position: absolute;
+    height: 100%;
   }
 }
 @media (max-width: 560px) {
-  .game {
+  .game:not(.game-lead) {
+    display: grid;
     grid-template-columns: 9.5rem minmax(0, 1fr);
     gap: 0.875rem;
+    align-items: center;
+  }
+  .game:not(.game-lead) .game-info {
+    margin-top: 0;
+  }
+  .game:not(.game-lead) .round-play {
+    width: 2rem;
+    height: 2rem;
   }
   .game:not(.game-lead) .game-info p {
     font-size: 0.875rem;

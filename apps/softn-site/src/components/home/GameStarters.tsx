@@ -35,6 +35,9 @@ export function GamePoster({ file, name, runtime, enabled = false }: { file: str
   );
 }
 
+// Games that stood here before. A link to one of them still lands on the games.
+const FORMER = ['maple-shrine', 'amber-run', 'manta-school'];
+
 const firstSentence = (text: string) => /^.*?\.(?=\s|$)/.exec(text)?.[0] ?? text;
 
 export function GameStarters() {
@@ -46,6 +49,7 @@ export function GameStarters() {
       <div className="wrap">
         <div className="band-head band-head-row">
           <div>
+            {FORMER.map((id) => <span key={id} id={'game-' + id} />)}
             <h2 className="band-title" id="games-heading">Play a 3D game. Make it yours.</h2>
             <p className="band-sub">
               Each one opens as a copy you can change: move things around in <a href={GAME_HREF}>Game Studio</a>, or

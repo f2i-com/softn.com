@@ -16,6 +16,7 @@ import { HOME_DESCRIPTION, HOME_TITLE } from '../src/lib/meta';
 import { movedAddress } from '../src/lib/router';
 import { DEMO_GROUPS } from '../src/components/runtimes/demos';
 import starters from '../../../examples/offline-web-apps/catalog.json';
+import games from '../../../examples/game-studio/starters.json';
 
 let host: HTMLDivElement;
 let root: Root;
@@ -53,7 +54,8 @@ it('asks for one thing after another: play, make, change, and only then explains
 });
 
 it.each([
-  'top', 'create', 'try-it', 'offline-examples', 'games', 'game-skybound', 'game-maple-shrine', 'game-amber-run', 'game-manta-school',
+  'top', 'create', 'try-it', 'offline-examples', 'games', 'game-skybound', 'game-offshore', 'game-snowcap-sprint', 'game-dune-rally', 'game-skyport',
+  'game-motor-works', 'game-cargo-drop', 'game-tilt-garden', 'game-parcel-express', 'game-maple-shrine', 'game-amber-run', 'game-manta-school',
   'flash-showcase', 'office-bi-showcase', 'native-apps-showcase', 'directory', 'how', 'why', 'developers', 'docs', 'faq',
 ])('still has a place for /#%s', (id) => {
   expect(host.querySelectorAll('#' + id)).toHaveLength(1);
@@ -71,6 +73,14 @@ it('keeps the box on the first screen, where the old links to it lead', async ()
   expect(host.querySelector('textarea')!.tabIndex).toBe(0);
 });
 
+it('shows each game with its own still and clip', () => {
+  const files = games.map(({ file }) => file).sort(), kept = (type: string) => fs.readdirSync(path.resolve(__dirname, '../src/previews')).filter((name) => name.endsWith(type)).map((name) => name.slice(0, -type.length)).sort();
+  expect(kept('.webp')).toEqual(files);
+  expect(kept('.mp4')).toEqual(files);
+  expect([...host.querySelectorAll('#games article')].map((game) => game.id)).toEqual(games.map(({ id }) => 'game-' + id));
+  expect(host.querySelectorAll('#games .game-lead')).toHaveLength(1);
+});
+
 it('offers the ways to change a game as Runtime does, and its file beside them', () => {
   for (const game of host.querySelectorAll('#games article')) {
     const menu = game.querySelector('details')!;
@@ -84,7 +94,7 @@ it('offers the ways to change a game as Runtime does, and its file beside them',
 });
 
 it('closes a game’s menu with Escape, and with a press elsewhere', () => {
-  const menu = host.querySelector<HTMLDetailsElement>('#game-amber-run details')!;
+  const menu = host.querySelector<HTMLDetailsElement>('#game-offshore details')!;
   menu.open = true;
   act(() => { menu.querySelector('a')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
   expect(menu.open).toBe(false);

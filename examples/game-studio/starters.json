@@ -9,24 +9,59 @@
     "source": "Skybound-Source.zip"
   },
   {
-    "id": "maple-shrine",
-    "file": "Maple-Shrine",
-    "name": "Maple Shrine",
-    "topic": "Movement and pickups",
-    "description": "Guide a fox through the shrine and collect five coins. Move the trees, change the lighting or script a new reward."
+    "id": "offshore",
+    "file": "Offshore",
+    "name": "Offshore",
+    "topic": "Surfing",
+    "description": "Paddle into a wave, ride the tube and throw airs on three breaks. The whole sea is one shader that you can open and change."
   },
   {
-    "id": "amber-run",
-    "file": "Amber-Run",
-    "name": "Amber Run",
-    "topic": "Game scores and SQLite",
-    "description": "Race the clock, then check your high score. The game saves scores through a TypeScript API and an XDB SQLite database."
+    "id": "snowcap-sprint",
+    "file": "Snowcap-Sprint",
+    "name": "Snowcap Sprint",
+    "topic": "Snowboarding",
+    "description": "Snowboard through the gates of three mountain runs, and spin, flip and grab off the jumps. Beat the rivals, then the ghost of your best ride."
   },
   {
-    "id": "manta-school",
-    "file": "Manta-School",
-    "name": "Manta School",
-    "topic": "Animation and lighting",
-    "description": "Swim with a school of rays and collect sun pearls. Explore the animated rigs and how the game adjusts detail as they move."
+    "id": "dune-rally",
+    "file": "Dune-Rally",
+    "name": "Dune Rally",
+    "topic": "Racing",
+    "description": "Drive three desert stages while your co-driver calls the bends. Change the car, its grip or the road."
+  },
+  {
+    "id": "skyport",
+    "file": "Skyport",
+    "name": "Skyport",
+    "topic": "Platformer",
+    "description": "Run, jump and float through a harbour above the clouds before your airship leaves. Eight stages go from a clear morning to a night storm."
+  },
+  {
+    "id": "motor-works",
+    "file": "Motor-Works",
+    "name": "Motor Works",
+    "topic": "Pinball",
+    "description": "Build a car on a pinball table with ramps, a garage and two multiballs. Move a bumper or draw a new playfield."
+  },
+  {
+    "id": "cargo-drop",
+    "file": "Cargo-Drop",
+    "name": "Cargo Drop",
+    "topic": "Harbour crane",
+    "description": "Load ships with a harbour crane while the wind swings your cargo. Or stack rafts for as long as you can."
+  },
+  {
+    "id": "tilt-garden",
+    "file": "Tilt-Garden",
+    "name": "Tilt Garden",
+    "topic": "Marble maze",
+    "description": "Roll a glass marble through eight Japanese gardens, from spring moss to a night by lantern light. Every garden hides blossoms to find."
+  },
+  {
+    "id": "parcel-express",
+    "file": "Parcel-Express",
+    "name": "Parcel Express",
+    "topic": "Puzzle",
+    "description": "Turn the sorters so that every parcel finds its lorry before the shift is over. Eight nights lead up to the last post before the holiday."
   }
 ]
