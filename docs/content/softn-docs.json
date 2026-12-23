@@ -61,7 +61,7 @@
       {
         "label": "Game Studio",
         "href": "/game/",
-        "line": "Make a 3D game"
+        "line": "Make a 2D or 3D game"
       },
       {
         "label": "Publish",
@@ -502,7 +502,7 @@
                 },
                 {
                   "term": "Game Studio",
-                  "description": "Make a 3D game: the scene, its rules and its physics."
+                  "description": "Make a 2D or 3D game: the scene, its rules and its physics."
                 },
                 {
                   "term": "Apps",
@@ -711,7 +711,7 @@
                 ],
                 [
                   "/game/",
-                  "Game Studio: 3D scenes, scripts and physics"
+                  "Game Studio: 2D and 3D scenes, scripts and physics"
                 ],
                 [
                   "/docs/",
@@ -1211,7 +1211,7 @@
       "id": "builder",
       "slug": "builder",
       "title": "SoftN Builder",
-      "summary": "Build an app or a game, preview it and export a portable file. Use Game Studio for 3D scenes, Flash Studio for animation and .NET Visual Studio for Windows forms.",
+      "summary": "Build an app or a game, preview it and export a portable file. Use Game Studio for 2D and 3D games, Flash Studio for animation and .NET Visual Studio for Windows forms.",
       "kind": "guide",
       "audience": [
         "app creators",
@@ -1242,7 +1242,7 @@
             },
             {
               "type": "paragraph",
-              "text": "Start with New, or open a file with Open (Ctrl+O). The start page has three web apps to change, a page to design by dragging, a 3D game and an empty page. Builder brings back what you were working on when you return. Download a copy before choosing Close project, under More project actions, which removes it from this browser."
+              "text": "Start with New, or open a file with Open (Ctrl+O). The start page has three web apps to change, a page to design by dragging, a game and an empty page. Builder brings back what you were working on when you return. Download a copy before choosing Close project, under More project actions, which removes it from this browser."
             },
             {
               "type": "paragraph",
@@ -1290,7 +1290,7 @@
               "items": [
                 {
                   "title": "Choose a starting scene",
-                  "text": "In the web version of Builder, choose New, then Game Studio. Maple Shrine starts with a fox and five coins. Blank scene starts with an empty world. Select JavaScript or TypeScript, enter a name and choose Create game."
+                  "text": "In the web version of Builder, choose New, then Game Studio. Maple Shrine starts with a fox and five coins. Blank scene starts with an empty world. 2D platformer and Blank 2D scene do the same for a 2D game. Select JavaScript or TypeScript, enter a name and choose Create game."
                 },
                 {
                   "title": "Edit and preview",
@@ -1601,7 +1601,7 @@
               "items": [
                 {
                   "title": "Say what you want",
-                  "text": "On Agent’s start page, type what the app should do under What do you want to make? and choose Build it. Choose 3D game beside App for a game."
+                  "text": "On Agent’s start page, type what the app should do under What do you want to make? and choose Build it. Choose Game beside App for a game."
                 },
                 {
                   "title": "Connect an AI",
@@ -1623,7 +1623,7 @@
             },
             {
               "type": "paragraph",
-              "text": "For a game, choose 3D game, say what it is about and pick a starting scene. It can be played before an AI is connected. To move things yourself, choose Open Game Studio in the project’s bar, and Apply changes to bring the scene back into Agent."
+              "text": "For a game, choose Game, say what it is about and pick a starting scene, in 3D or 2D. It can be played before an AI is connected. To move things yourself, choose Open Game Studio in the project’s bar, and Apply changes to bring the scene back into Agent."
             },
             {
               "type": "definitions",
@@ -1860,7 +1860,7 @@
       "id": "game-studio",
       "slug": "game-studio",
       "title": "SoftN Game Studio",
-      "summary": "Edit a scene, debug visual logic on a phone or desktop, play the game and download it as a .softn file.",
+      "summary": "Make a 2D or 3D game: edit a scene, model and light it, debug visual logic, play the game and download it as a .softn file.",
       "kind": "guide",
       "audience": [
         "app creators",
@@ -1868,10 +1868,10 @@
       ],
       "groupId": "create",
       "seo": {
-        "title": "Build a 3D game with SoftN Game Studio | SoftN Docs",
-        "description": "Play Maple Shrine, edit a scene, add a JavaScript or TypeScript backend with XDB SQLite and export a .softn game for SoftN Runtime."
+        "title": "Build a 2D or 3D game with SoftN Game Studio | SoftN Docs",
+        "description": "Model and light a scene, draw sprites and levels, add a script or a JavaScript backend, and export a .softn game for SoftN Runtime. Nothing to install."
       },
-      "updatedAt": "2026-12-22",
+      "updatedAt": "2026-12-23",
       "sourceIds": [
         "softn-game-source",
         "softn-studio-source",
@@ -1921,6 +1921,112 @@
             {
               "type": "paragraph",
               "text": "Use Ctrl+K or ⌘K to open a fresh example search. You can also type in Find an example in the project menu, then choose Browse examples to keep your search. Try “cloth”. In Search examples, press the down arrow to focus the first result and Enter to open it. If only one result remains, Enter opens it directly. Escape closes the gallery."
+            }
+          ]
+        },
+        {
+          "id": "look",
+          "title": "Give a game a finished look",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "One step changes the light, the materials, the shadows and the lens of a whole game. Positions, sizes, rules and scripts stay as they are, and one Undo takes everything back."
+            },
+            {
+              "type": "steps",
+              "items": [
+                {
+                  "title": "Open the choices",
+                  "text": "Choose Scene settings and find Look. Pick Realistic, Cinematic, Stylised or Fast."
+                },
+                {
+                  "title": "Choose the light",
+                  "text": "Under Light, pick a time of day such as Golden hour, or keep the sky that the game has."
+                },
+                {
+                  "title": "Upgrade the look",
+                  "text": "Choose Upgrade the look and read what changed. Then choose Play, where the effects run at full strength."
+                }
+              ]
+            },
+            {
+              "type": "definitions",
+              "items": [
+                {
+                  "term": "Light from the sky",
+                  "description": "The drawn sky or an HDR picture lights the scene and shows in what is shiny. Choose it under Environment."
+                },
+                {
+                  "term": "Surface",
+                  "description": "A material such as brick, planks or marble, with its own relief and roughness. Choose it under Material in the Inspector."
+                },
+                {
+                  "term": "Contact shadows and reflections",
+                  "description": "Small shadows where things touch, and mirror images on smooth ground. Both are under Lens and colour."
+                },
+                {
+                  "term": "Temporal edges and motion blur",
+                  "description": "Edges without steps, and a blur that follows the speed of each object. Phones and slower computers get a lighter version by themselves."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "model",
+          "title": "Build objects without Blender",
+          "blocks": [
+            {
+              "type": "steps",
+              "items": [
+                {
+                  "title": "Combine shapes",
+                  "text": "Add a cube and a cylinder, and let one stand in the other. Select the one to keep first, then the other with Ctrl held. Choose Cut for a hole, Unite for one solid, Common for what they share, or Join to keep both whole."
+                },
+                {
+                  "title": "Shape the result",
+                  "text": "Choose Edit mesh to pull faces, or add modifiers such as Bevel and Mirror."
+                },
+                {
+                  "title": "Hang parts together",
+                  "text": "Select a part and choose the object it belongs to under Attached to. It moves and turns along, in the editor and in the game."
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "Files from Blender and Godot still open with Import 3D."
+            }
+          ]
+        },
+        {
+          "id": "flat",
+          "title": "Make a 2D game",
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "Choose New scene in the project menu, then 2D platformer, 2D adventure or 2D shooter for a game that can be played at once, or Empty 2D. Under Scene settings, 2D game says whether it is seen from the side or from the top."
+            },
+            {
+              "type": "steps",
+              "items": [
+                {
+                  "title": "Paint the level",
+                  "text": "Select Level, pick a tile under Tiles and drag in the scene. Hold Shift to paint a block. The map grows where you paint outside it."
+                },
+                {
+                  "title": "Draw the pictures",
+                  "text": "Choose Edit sprites. Draw in the grid, or choose Import image and set the width and height of one frame. Clips called idle, run, jump and fall play by themselves on the player."
+                },
+                {
+                  "title": "Set the rules",
+                  "text": "Scene settings has the jump, gravity, lives and camera. Select an enemy to choose how it moves and whether a jump defeats it."
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "text": "In a script, `game.flat` has `jump()`, `shoot()`, `tileAt(x, y)`, `setTile(x, y, tile)` and `setCheckpoint(x, y)`."
             }
           ]
         },
@@ -2029,11 +2135,15 @@
           "blocks": [
             {
               "type": "paragraph",
-              "text": "On the front page or in Agent, choose 3D game, say what the game is and choose Build it. Without an AI you get a starting scene to play and edit. Connect one later and choose Build this game in the chat."
+              "text": "On the front page or in Agent, choose Game, say what the game is and choose Build it. Without an AI you get a starting scene to play and edit. Connect one later and choose Build this game in the chat."
             },
             {
               "type": "paragraph",
               "text": "Try asking the agent to turn Coin Arena into a trail of four coins you can collect by holding W. Ask it to playtest the route and report the score. Movement follows the camera. The agent can inspect the starting directions and hold W, A, S, D or Space for up to five seconds in a fresh preview. Each test starts over."
+            },
+            {
+              "type": "paragraph",
+              "text": "Ask for the look in the same way: “Give the whole game realistic light, materials and shadows, and keep how it plays.” The agent has the tools of Game Studio. It can upgrade the picture, build objects from shapes, draw sprites, write 2D levels and make sounds, with nothing else installed."
             },
             {
               "type": "paragraph",
