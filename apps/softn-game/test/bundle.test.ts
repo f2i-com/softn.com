@@ -53,6 +53,12 @@ describe('SoftN game export', () => {
     expect(page()).not.toContain('--above-pad:');
   });
 
+  it('keeps every finger on the picture for the game', () => {
+    // Without this the browser takes a drag for scrolling and cancels it after one step.
+    const page = gameFiles(createProject('Drag'))['index.html'] as string;
+    expect(/ canvas\{([^}]*)\}/.exec(page)![1]).toMatch(/(^|;)touch-action:none(;|$)/);
+  });
+
   it('refuses malformed inputs before generating paths', () => {
     expect(() => bundleGame({ ...createProject(), language: '../bad' as 'js' })).toThrow();
   });

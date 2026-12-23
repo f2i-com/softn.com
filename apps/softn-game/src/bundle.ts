@@ -15,7 +15,7 @@ const html = `<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#252a35;color:#fff;font:14px system-ui,sans-serif}
-  canvas{width:100%;height:100%;display:block;outline:none}
+  canvas{width:100%;height:100%;display:block;outline:none;touch-action:none;-webkit-tap-highlight-color:transparent}
   #score,#message,button{position:absolute;z-index:2;padding:9px 16px;border-radius:9px;background:#10151ed9}
   #score{top:16px;left:16px;color:#ffcf64;font-weight:700;font-size:18px}
   #frame-times{position:absolute;z-index:2;left:16px;top:72px;padding:8px 12px;border-radius:8px;pointer-events:none;

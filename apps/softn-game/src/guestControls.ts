@@ -2,7 +2,6 @@
 import type { GameControls } from '@softn/game';
 
 export const controlsCss = `
-  #view.looks{touch-action:none}
   .stick-zone{position:absolute;z-index:1;left:0;bottom:0;width:45%;height:55%;touch-action:none}
   .stick-base{position:absolute;box-sizing:border-box;left:24px;bottom:24px;width:112px;height:112px;border-radius:50%;border:2px solid #ffffff40;background:#10151e80;pointer-events:none}
   .stick-knob{position:absolute;box-sizing:border-box;left:28px;top:28px;width:52px;height:52px;border-radius:50%;border:1px solid #ffffff66;background:#e9f0f8b0}
@@ -24,7 +23,6 @@ export function bindControls(canvas: HTMLElement, settings: GameControls, input:
 }
 
 function bindDrag(canvas: HTMLElement, input: Steering) {
-  canvas.classList.add('looks');
   let pointer: number | undefined, x = 0, y = 0;
   const begin = (event: PointerEvent) => {
     if (event.button > 0 || pointer !== undefined) return;
