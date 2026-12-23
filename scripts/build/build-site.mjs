@@ -266,8 +266,8 @@ ErrorDocument 404 /index.html
 # Prefer the .br/.gz twins the build wrote, AFTER all security refusals, API
 # rewrites, and redirects above so a precompressed twin can never bypass them.
 # Brotli at the quality used here is far too slow to run per request, so the win
-# only exists if the file is already on disk: the engine alone is ~7.06 MB raw,
-# ~2.4 MB gzipped and ~1.8 MB brotlied. mod_deflate above still covers anything
+# only exists if the file is already on disk: the engine alone is ~7.27 MB raw,
+# ~2.5 MB gzipped and ~1.9 MB brotlied. mod_deflate above still covers anything
 # without a twin.
 #
 # AddEncoding (with RemoveType .br .gz) labels the encoding and takes the
@@ -685,7 +685,7 @@ compression rules when available.
 
 The build writes \`.br\` and \`.gz\` twins beside every compressible file.
 They exist because the quality worth having cannot be afforded per request: the
-zipp engine is ~7.06 MB raw, ~2.4 MB gzipped, and ~1.8 MB at the brotli quality used
+zipp engine is ~7.27 MB raw, ~2.5 MB gzipped, and ~1.9 MB at the brotli quality used
 here -- 10s to produce against 0.1s for a live-quality pass (2.1MB), which is
 why it is spent once at build time rather than per request. Serving the twin
 costs the server nothing.
@@ -1254,8 +1254,8 @@ function writeDeepLinkFallbacks() {
  * Write .br and .gz twins beside everything worth compressing.
  *
  * Done at build time because the quality that makes this worthwhile cannot be
- * afforded per request: the zipp engine is ~7.06 MB raw (~2.4 MB gzipped and
- * ~1.8 MB at brotli quality 11 vs. ~2.1 MB under a live pass).
+ * afforded per request: the zipp engine is ~7.27 MB raw (~2.5 MB gzipped and
+ * ~1.9 MB at brotli quality 11 vs. ~2.1 MB under a live pass).
  * Paying that once here is the difference between the last two figures.
  *
  * Skipped: anything already compressed, which for a .softn is the whole point —

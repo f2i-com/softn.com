@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/f2i-com/zipp.org",
-  "ref": "v0.0.50",
-  "commit": "b23bfba9d31c5bf7e9259a56fd26bde795ad6e9c",
+  "ref": "v0.0.53",
+  "commit": "3c926a03f952142f6a80020eafc35a89687d79d8",
   "path": "crates/zipp-wasm",
   "checkedAgainstKit": true,
   "ggufWasm": {

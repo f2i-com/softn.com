@@ -671,9 +671,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "r-efi 5.3.0",
  "wasip2",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2399,8 +2401,8 @@ dependencies = [
 
 [[package]]
 name = "zipp-bytecode"
-version = "0.0.50"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.50#b23bfba9d31c5bf7e9259a56fd26bde795ad6e9c"
+version = "0.0.53"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.53#3c926a03f952142f6a80020eafc35a89687d79d8"
 dependencies = [
  "num-bigint",
  "rustc-hash",
@@ -2408,8 +2410,8 @@ dependencies = [
 
 [[package]]
 name = "zipp-numparse"
-version = "0.0.50"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.50#b23bfba9d31c5bf7e9259a56fd26bde795ad6e9c"
+version = "0.0.53"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.53#3c926a03f952142f6a80020eafc35a89687d79d8"
 dependencies = [
  "num-bigint",
  "num-traits",
@@ -2417,21 +2419,21 @@ dependencies = [
 
 [[package]]
 name = "zipp-phpparse"
-version = "0.0.50"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.50#b23bfba9d31c5bf7e9259a56fd26bde795ad6e9c"
+version = "0.0.53"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.53#3c926a03f952142f6a80020eafc35a89687d79d8"
 dependencies = [
  "zipp-numparse",
 ]
 
 [[package]]
 name = "zipp-plugin-api"
-version = "0.0.50"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.50#b23bfba9d31c5bf7e9259a56fd26bde795ad6e9c"
+version = "0.0.53"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.53#3c926a03f952142f6a80020eafc35a89687d79d8"
 
 [[package]]
 name = "zipp-pyparse"
-version = "0.0.50"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.50#b23bfba9d31c5bf7e9259a56fd26bde795ad6e9c"
+version = "0.0.53"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.53#3c926a03f952142f6a80020eafc35a89687d79d8"
 dependencies = [
  "bumpalo",
  "rustc-hash",
@@ -2443,7 +2445,7 @@ dependencies = [
 [[package]]
 name = "zipp-regress"
 version = "0.11.1"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.50#b23bfba9d31c5bf7e9259a56fd26bde795ad6e9c"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.53#3c926a03f952142f6a80020eafc35a89687d79d8"
 dependencies = [
  "hashbrown 0.17.1",
  "memchr",
@@ -2451,17 +2453,18 @@ dependencies = [
 
 [[package]]
 name = "zipp-rsparse"
-version = "0.0.50"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.50#b23bfba9d31c5bf7e9259a56fd26bde795ad6e9c"
+version = "0.0.53"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.53#3c926a03f952142f6a80020eafc35a89687d79d8"
 dependencies = [
  "zipp-numparse",
 ]
 
 [[package]]
 name = "zipp-vm"
-version = "0.0.50"
-source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.50#b23bfba9d31c5bf7e9259a56fd26bde795ad6e9c"
+version = "0.0.53"
+source = "git+https://github.com/f2i-com/zipp.org?tag=v0.0.53#3c926a03f952142f6a80020eafc35a89687d79d8"
 dependencies = [
+ "getrandom 0.3.4",
  "memchr",
  "num-bigint",
  "num-traits",
