@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Euler, Quaternion } from 'three';
 import { Diamond, Pause, Play, Trash2, Workflow } from 'lucide-react';
-import { clipLength, createAnimation, createShader, fragmentSource, samplePose, shaderStyles,
+import { surfaceFields, surfaceKinds, surfaceLooks, clipLength, createAnimation, createShader, fragmentSource, samplePose, shaderStyles,
   type AnimationSettings, type GameNode, type SurfaceShader, type Vec3 } from '@softn/game';
 import { ColorField, NumberField, Slider, Vector } from './Fields';
 import { useAnimationCursor } from './Timeline';
@@ -47,6 +47,24 @@ function Expression({ shader, apply }: { shader: SurfaceShader; apply: (value: s
   </>;
 }
 
+const spaced = (kind: string) => kind[0].toUpperCase() + kind.slice(1);
+/** Realistic materials with colour, relief and roughness of their own. */
+function SurfaceFields({ node, patch }: Props) {
+  const { surface } = node, look = surface && surfaceLooks[surface.kind];
+  const set = (fields: Partial<NonNullable<GameNode['surface']>>, group: string) => patch({ surface: { ...surface!, ...fields } }, group);
+  return <>
+    <label className="field"><span>Surface</span><select aria-label="Surface" value={surface?.kind ?? ''} onChange={e => patch(e.target.value ?
+      surfaceFields(e.target.value as NonNullable<GameNode['surface']>['kind']) : { surface: undefined })}>
+      <option value="">Plain</option>{surfaceKinds.map(kind => <option key={kind} value={kind}>{spaced(kind)}</option>)}</select></label>
+    {surface && look && <>
+      <Slider label="Pattern size" min={.05} max={20} step={.05} value={surface.size ?? look.size} change={size => set({ size }, 'surface-size')}/>
+      <Slider label="Relief" max={3} step={.05} value={surface.relief ?? 1} change={relief => set({ relief }, 'surface-relief')}/>
+      {'second' in look && <ColorField label="Second" color={surface.second ?? look.second} change={second => set({ second }, 'surface-second')}/>}
+      <label className="field"><span>Turn pattern</span><input type="checkbox" checked={!!surface.turn} onChange={e => patch({ surface: { ...surface, turn: e.target.checked || undefined } })}/></label>
+    </>}
+  </>;
+}
+
 export function MaterialFields({ node, patch }: Props) {
   const [editing, edit] = useState(false);
   const [graph, showGraph] = useState(false);
@@ -54,6 +72,7 @@ export function MaterialFields({ node, patch }: Props) {
   const set = (value: Partial<SurfaceShader>, group?: string) => patch({ shader: { ...shader!, ...value } }, group);
   return <>
     {!shader?.graph && <ColorField color={node.color} change={color => patch({ color }, 'color')}/>}
+    {!shader && <SurfaceFields node={node} patch={patch}/>}
     <label className="field"><span>Shader</span>
       <select aria-label="Shader" value={shader?.style ?? 'Standard'} onChange={e => patch({ shader: e.target.value === 'Standard'
         ? undefined : createShader(e.target.value as SurfaceShader['style']) })}>
@@ -99,6 +118,9 @@ export function MaterialFields({ node, patch }: Props) {
     </> : <>
       <Slider label="Roughness" value={node.roughness} change={roughness => patch({ roughness }, 'roughness')}/>
       <Slider label="Metalness" value={node.metalness} change={metalness => patch({ metalness }, 'metalness')}/>
+      <Slider label="Clear coat" value={node.coat ?? 0} change={coat => patch({ coat: coat || undefined }, 'coat')}/>
+      <Slider label="Glow" max={20} step={.1} value={node.glow ?? 0} change={glow => patch({ glow: glow || undefined }, 'glow')}/>
+      {node.mesh && <Slider label="Smooth below °" max={180} step={1} value={node.smooth ?? 0} change={smooth => patch({ smooth: smooth || undefined }, 'smooth')}/>}
     </>}
   </>;
 }

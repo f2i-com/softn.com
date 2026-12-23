@@ -90,16 +90,16 @@ export function EnvironmentFields({project,change,fail}:{
     <label className="field"><span>HDR sky</span><select aria-label="HDR sky" value={env?.preset ?? ''} onChange={e=>{
       const preset=e.target.value as GameEnvironment['preset'];
       if(!preset) change({environment:undefined});
-      else if(preset!=='custom') set({preset,rgbe:undefined});
+      else if(preset!=='custom') set({preset,rgbe:undefined,...(preset==='sky' && {sky:env?.sky ?? {style:'clouds',zenith:'#2a62b4',horizon:'#c6daeb',cover:.4,drift:.6}})});
     }}>
       <option value="">Off</option>
       {panoramas.map(p=>p==='custom' && env?.preset!==p ? null :
-        <option key={p} value={p}>{p[0].toUpperCase()+p.slice(1)}</option>)}
+        <option key={p} value={p}>{p==='sky' ? 'From the drawn sky' : p[0].toUpperCase()+p.slice(1)}</option>)}
     </select></label>
     {env && <>
       <Slider label="Sky light" max={5} value={env.intensity} change={intensity=>set({intensity},'skyLight')}/>
       <Slider label="Sky rotation" min={-360} max={360} step={1} value={env.rotation} change={rotation=>set({rotation},'skyRotation')}/>
-      {env.sky && <p>The drawn sky covers this picture, which still lights the scene and shows in reflections.</p>}
+      {env.sky && env.preset!=='sky' && <p>The drawn sky covers this picture, which still lights the scene and shows in reflections.</p>}
       <label className="field"><span>Show sky</span><input type="checkbox" checked={env.background}
         onChange={e=>set({background:e.target.checked})}/></label>
     </>}

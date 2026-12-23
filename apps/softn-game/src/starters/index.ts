@@ -1,30 +1,17 @@
-import { createLandscape, createProject, followDefaults, makeNode, startingLight,
+import { createFlatProject, createLandscape, createProject, followDefaults, makeNode, startingLight,
   type GameNode, type GameProject, type GraphNode, type Vec3 } from '@softn/game';
+import { chime } from '../chime';
 import { chooseSky, skies } from '../skies';
 
 export interface Starter {
-  id: 'empty' | 'collect' | 'platformer' | 'explore';
+  id: 'empty' | 'collect' | 'platformer' | 'explore' | '2d-platformer' | '2d-adventure' | '2d-shooter' | '2d-blank';
+  /** Made of flat pictures, in the 2D editor. */
+  flat?: boolean;
   name: string;
   description: string;
   create: () => GameProject;
 }
 
-/** A short chime as a WAV file: each note is a pitch in hertz and a length in seconds. */
-function chime(notes: [number, number][]) {
-  const rate = 11025, samples: number[] = [];
-  for (const [pitch, seconds] of notes) {
-    const count = Math.round(rate * seconds);
-    for (let i = 0; i < count; i++) {
-      const t = i / rate, fade = Math.min(1, i / 60) * Math.exp(-5 * i / count);
-      samples.push(Math.round(128 + 90 * fade * (Math.sin(2 * Math.PI * pitch * t) + .25 * Math.sin(4 * Math.PI * pitch * t)) / 1.25));
-    }
-  }
-  const text = (value: string) => Array.from(value, c => c.charCodeAt(0));
-  const number = (value: number, bytes: number) => Array.from({ length: bytes }, (_, i) => value >>> 8 * i & 255);
-  const bytes = [...text('RIFF'), ...number(36 + samples.length, 4), ...text('WAVEfmt '), ...number(16, 4), ...number(1, 2), ...number(1, 2),
-    ...number(rate, 4), ...number(rate, 4), ...number(1, 2), ...number(8, 2), ...text('data'), ...number(samples.length, 4), ...samples];
-  return 'data:audio/wav;base64,' + btoa(bytes.map(byte => String.fromCharCode(byte)).join(''));
-}
 const sounds = () => ({
   pickup: chime([[988, .07], [1319, .2]]),
   win: chime([[659, .12], [784, .12], [1047, .4]]),
@@ -139,4 +126,8 @@ export const starters: Starter[] = [
   { id: 'collect', name: 'Collect', description: 'Run through a meadow and pick up coins', create: collect },
   { id: 'platformer', name: 'Platformer', description: 'Jump from platform to platform, seen from the side', create: platformer },
   { id: 'explore', name: 'Explore', description: 'Find the lanterns in open country', create: explore },
+  { id: '2d-blank', flat: true, name: 'Empty 2D', description: 'A blank level to paint', create: () => createFlatProject('blank') },
+  { id: '2d-platformer', flat: true, name: '2D platformer', description: 'Run, jump on slimes and reach the flag', create: () => createFlatProject('platformer', 'Flag Run') },
+  { id: '2d-adventure', flat: true, name: '2D adventure', description: 'Explore a garden from above and find every coin', create: () => createFlatProject('adventure', 'Garden Walk') },
+  { id: '2d-shooter', flat: true, name: '2D shooter', description: 'Clear the sky of raiders', create: () => createFlatProject('shooter', 'Sky Raid') },
 ];

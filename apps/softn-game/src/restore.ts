@@ -111,6 +111,7 @@ function restore(files: Reader): GameProject {
     texture.rgba = textures.get(archiveId)!;
     delete texture.archiveId;
   }
+  for (const sheet of Object.values(project.sprites ?? {})) restoreTexture(sheet?.image);
   const models = new Map<string, string>();
   const byId = new Map(project.nodes.map(node => [node.id, node]));
   for (const node of project.nodes) {

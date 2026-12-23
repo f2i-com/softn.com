@@ -25,7 +25,9 @@ export function SceneMap({ project, selected, onSelect }: Props) {
   }, []);
 
   const nodes = project.nodes.filter(n => !n.hidden);
-  const xs = nodes.map(n => n.position[0]), zs = nodes.map(n => n.position[2]);
+  // A 2D game is laid out on X and Y, with up on top. Every other scene is seen from above.
+  const flat = !!project.flat, along = (n: GameNode) => flat ? -n.position[1] : n.position[2];
+  const xs = nodes.map(n => n.position[0]), zs = nodes.map(along);
   const left = Math.min(...xs, 0), right = Math.max(...xs, 0);
   const near = Math.max(...zs, 0), far = Math.min(...zs, 0);
   const {width, height} = size;
@@ -39,7 +41,7 @@ export function SceneMap({ project, selected, onSelect }: Props) {
   nodes.sort((a,b) => priority(a) - priority(b));
   return <section className="scene-map" aria-label="2D scene map">
     <div className="scene-map-plan" ref={host}>
-      <svg width="100%" height="100%" aria-label="Object positions on X and Z" role="img">
+      <svg width="100%" height="100%" aria-label={flat ? 'Object positions on X and Y' : 'Object positions on X and Z'} role="img">
         <defs>
           <pattern id={grid} x={x(0)} y={z(0)} width={spacing} height={spacing} patternUnits="userSpaceOnUse">
             <path d={`M ${spacing} 0 H 0 V ${spacing}`} fill="none" stroke="#394552"/>
@@ -47,15 +49,15 @@ export function SceneMap({ project, selected, onSelect }: Props) {
         </defs>
         <rect width="100%" height="100%" fill={`url(#${grid})`}/>
         <path d={`M0 ${z(0)} H${width} M${x(0)} 0 V${height}`} stroke="#627480" strokeDasharray="5 5"/>
-        <g fill="#becad4" fontSize="11"><text x={width-21} y={z(0)-7}>+X</text><text x={x(0)+7} y="15">−Z</text></g>
+        <g fill="#becad4" fontSize="11"><text x={width-21} y={z(0)-7}>+X</text><text x={x(0)+7} y="15">{flat ? '+Y' : '−Z'}</text></g>
         {nodes.map(n => {
           const current = selected?.id === n.id;
-          return <g key={n.id} transform={`translate(${x(n.position[0])} ${z(n.position[2])})`}
+          return <g key={n.id} transform={`translate(${x(n.position[0])} ${z(along(n))})`}
             onClick={() => onSelect(n.id)} className="map-marker">
             <title>{n.name}</title>
             <circle r="15" fill="transparent" />
             {current && <circle r="13" stroke="#71e2c1" strokeWidth="2" fill="#16292b"/>}
-            {n.role === 'player'
+            {n.role === 'player' && !flat
               ? <path d="M0 10 L-7 -6 L0 -3 L7 -6 Z" transform={`rotate(${-n.rotation[1]})`} stroke="white" fill={n.color}/>
               : <circle r={n.interaction ? 7 : 5} stroke={n.interaction ? '#f9d289' : '#ccd7e5'} fill={n.color}/>}
           </g>;

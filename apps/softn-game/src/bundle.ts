@@ -147,6 +147,10 @@ function packTextureAssets(scene: GameProject, assets: Record<string, string>) {
     }
     return { ...texture, rgba: '', archiveId };
   }
+  if (scene.sprites) {
+    scene.sprites = Object.fromEntries(Object.entries(scene.sprites).map(([name, sheet]) =>
+      [name, sheet.image ? { ...sheet, image: pack(sheet.image) } : sheet]));
+  }
   scene.nodes = scene.nodes.map(node => {
     const shader = node.shader;
     if (!shader?.program || (!shader.program.texture && !shader.program.maps)) return node;
@@ -193,11 +197,15 @@ export function gameFiles(project: GameProject, breakpoints?: string[], options?
     'manifest.json': JSON.stringify({ name: scene.name, version: '1.0.0', engine: 2, main: 'index.html', theme: 'dark', ...backend.manifest, agent }),
     'index.html': page(project, breakpoints ? debugHtml : html),
     'scene.json': JSON.stringify(scene),
-    'sdk.js': options?.packTextures === false ? sdk : packedTextureMarker + sdk,
+    'sdk.js': (options?.packTextures === false ? '' : packedTextureMarker) + sdk + sdkMarker,
     ['game.' + language]: code,
     'main.js': launcher(language,!!levels.length,breakpoints,replayable,options?.authoring),
   };
 }
+
+/** At the end of the SDK of a game that knows the scenes of today. One exported
+ * earlier does not know 2D scenes, materials and the lens effects. */
+export const sdkMarker = '\n//# softn-game-sdk 2\n';
 
 /** Keep compressed child archives separate from text, including in editor Play. */
 export function playFiles(project:GameProject,breakpoints?:string[],options?:BundleOptions) {

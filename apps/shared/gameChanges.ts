@@ -1,5 +1,5 @@
 import { packedTextureMarker, type GameProject } from '@softn/game';
-import { playFiles } from '../softn-game/src/bundle';
+import { playFiles, sdkMarker } from '../softn-game/src/bundle';
 import type { ProjectFiles } from '../softn-game/src/restore';
 import { isGameAgent } from '../softn-game/src/agentProject';
 
@@ -27,6 +27,14 @@ function updatePermissions(current: string, before?: Content, after?: Content) {
   return JSON.stringify(doc, null, 2);
 }
 
+const newNode = ['surface', 'glow', 'coat', 'smooth', 'attach', 'sprite', 'tiles', 'flat'];
+const newLens = ['contactShadows', 'toneMapping', 'autoExposure', 'motionBlur', 'sharpen', 'grain', 'fringe', 'sunScattering'];
+/** Does the scene use what an SDK from before `sdkMarker` cannot draw or refuses? */
+function needsNewSdk({ nodes, flat, sprites, lens, landscape, environment }: GameProject) {
+  const uses = (value: object | undefined, names: string[]) => names.some(name => (value as Record<string, unknown> | undefined)?.[name] !== undefined);
+  return !!flat || !!sprites || !!landscape?.ground || environment?.preset === 'sky' || lens?.edges === 'temporal' || uses(lens, newLens) || nodes.some(node => uses(node, newNode));
+}
+
 // Compare generated outputs, not a fresh export against the entire working
 // directory. Preserve hand-edited files and refuse collisions when a new
 // asset wants to occupy an existing path.
@@ -34,6 +42,7 @@ export function gameFileChanges(files: ProjectFiles, before: GameProject, after:
   // An edit can keep an older or customised sdk.js. Preserve the original
   // map format so rewriting scene.json never creates dangling references.
   const sdk=files.get('sdk.js')?.content;
+  const tail=sdk instanceof Uint8Array ? new TextDecoder().decode(sdk.subarray(-sdkMarker.length)) : sdk;
   const marker=sdk instanceof Uint8Array ? new TextDecoder().decode(sdk.subarray(0,packedTextureMarker.length)) : sdk;
   const options={packTextures:files.has('textures/0.rgba') || !!marker?.startsWith(packedTextureMarker)};
   const from = playFiles(before,undefined,options);
@@ -94,5 +103,9 @@ export function gameFileChanges(files: ProjectFiles, before: GameProject, after:
     if (content === undefined) changes.push({ path, op: 'delete' });
     else if (!same(current, content)) changes.push({ path, content, op: current === undefined ? 'create' : 'update' });
   }
+  // Everything above goes from the current SDK to the current SDK. The one in the
+  // project can be older than what the scene now asks for.
+  if (sdk !== undefined && !tail?.endsWith(sdkMarker) && needsNewSdk(after) && !changes.some(({ path }) => path === 'sdk.js'))
+    changes.push({ path: 'sdk.js', op: 'update', content: to['sdk.js'] });
   return changes;
 }

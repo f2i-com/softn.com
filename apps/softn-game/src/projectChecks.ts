@@ -105,18 +105,23 @@ export function playProblems(project: GameProject): PlayProblem[] {
       !project.graph?.nodes.length && !project.motion && !project.hud?.items.some(item => item.kind === 'button'))) {
     problems.push({ id: 'player', nodes: [], text: 'No object has the Player role, so there is nobody to steer.' });
   }
-  const gap = player && !drawsItself && bridgedGap(project, shown, player);
+  const gap = player && !project.flat && !drawsItself && bridgedGap(project, shown, player);
   if (gap) {
     problems.push({ id: 'gaps', nodes: gap, text: 'The player cannot fall between ' + listed(gap) + '. The ground there is a flat plane.' });
   }
   // A script that sets places can bring them within reach.
-  if (player && !/\bposition\b|\bmanualPlayer\b/.test(code)) {
+  if (player && !project.flat && !/\bposition\b|\bmanualPlayer\b/.test(code)) {
     const far = outOfReach(project);
     if (far.length) {
       const radius = Math.max(...far.map(away)) + .5;
       problems.push({ id: 'reach', nodes: far, radius: radius <= 500 ? Math.ceil(radius * 2) / 2 : undefined,
         text: listed(far) + (far.length === 1 ? ' is' : ' are') + ' outside the play area, where the player cannot go.' });
     }
+  }
+  // Without anything to stand on, the player of a game seen from the side falls out of the picture at once.
+  if (player && project.flat?.view === 'side' && project.flat.gravity !== 0 && !drawsItself && !shown.some(n =>
+      n.role === 'solid' || ['solid', 'platform'].includes(n.flat?.touch ?? '') || n.tiles && Object.values(n.tiles.key).some(k => k.touch === 'solid' || k.touch === 'platform'))) {
+    problems.push({ id: 'gaps', nodes: [player], text: 'Nothing in this scene is solid, so ' + player.name + ' falls. Add a level or make an object solid.' });
   }
   if (!drawsItself && !project.landscape && !project.streaming) {
     const pose = openingCamera(project), camera = createGameCamera(pose);

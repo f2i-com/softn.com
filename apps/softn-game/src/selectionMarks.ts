@@ -44,6 +44,16 @@ export function selectionMarks() {
       ring.position.set(center.x, bounds.min.y + .075, center.z);
       group.add(ring);
     },
+    /** Around an object of a 2D scene. */
+    frame({ min, max }: THREE.Box3, primary = true) {
+      const x = (min.x + max.x) / 2, y = (min.y + max.y) / 2, wide = max.x - min.x + .1, high = max.y - min.y + .1, line = .05;
+      for (const [w, h, dx, dy] of [[wide + line, line, 0, high / 2], [wide + line, line, 0, -high / 2], [line, high, wide / 2, 0], [line, high, -wide / 2, 0]]) {
+        const edge = new THREE.Mesh(new THREE.PlaneGeometry(w, h), primary ? main : other);
+        edge.position.set(x + dx, y + dy, max.z + .01);
+        edge.renderOrder = 10;
+        group.add(edge);
+      }
+    },
     face(node: GameNode, index: number) {
       const mesh = node.mesh!;
       const highlight = new THREE.Mesh(meshGeometry(mesh, index), face);

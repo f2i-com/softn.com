@@ -25,3 +25,8 @@
 @media (pointer: coarse) {
   .play-warnings .options li button { height: 44px }
 }
+.starter-kinds { overflow: auto; padding-bottom: 6px }
+.starter-kinds h3 { margin: 0; padding: 16px 20px 0; font-size: 14px }
+.starter-kinds .starters { overflow: visible; padding-top: 10px }
+.fields .combine { display: grid; grid-template-columns: 1fr 1fr; gap: 6px }
+.fields .combine button { border: 1px solid var(--border) }

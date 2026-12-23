@@ -17,7 +17,7 @@ it('starts a project from a chosen starter, and brings the old one back with one
   const editor = await openEditor();
   await editor.menu('New scene');
   const cards = [...editor.host.querySelectorAll<HTMLElement>('.new-scene .sample-open')];
-  expect(cards.map(c => c.ariaLabel ?? c.getAttribute('aria-label'))).toEqual(['Empty', 'Collect', 'Platformer', 'Explore']);
+  expect(cards.map(c => c.ariaLabel ?? c.getAttribute('aria-label'))).toEqual(['Empty', 'Collect', 'Platformer', 'Explore', 'Empty 2D', '2D platformer', '2D adventure', '2D shooter']);
   // Closing it changes nothing.
   await act(async () => editor.host.querySelector<HTMLButtonElement>('.new-scene .bar button')!.click());
   expect(editor.host.querySelector('h1')!.textContent).toContain('Mine');

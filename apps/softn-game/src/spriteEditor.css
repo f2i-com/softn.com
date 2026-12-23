@@ -1,0 +1,68 @@
+img.pixels { image-rendering: pixelated }
+.cards button img.pixels { padding: 10px }
+.cards button span:has(> .pixels) { background: linear-gradient(#5f93b8, #8fc1d4) }
+.library .bar .edit-sprites { margin-left: auto }
+.library .bar .edit-sprites + .import { margin-left: 0 }
+.edit-sprites svg { width: 14px }
+
+.sprite-body { display: grid; grid-template-columns: 158px minmax(0, 1fr) 290px; flex: 1; min-height: 0 }
+.sprite-body > nav { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 3px; padding: 12px 8px; overflow: auto; border-right: 1px solid var(--border); border-radius: 0; background: none; box-shadow: none; height: auto }
+.sprite-body > nav button { justify-content: flex-start; gap: 9px; height: auto; min-height: 38px; padding: 4px 8px; font-size: 12px; overflow-wrap: anywhere; text-align: left; flex: none }
+.sprite-body > nav button span { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 5px; background: #6b9ebd; flex: none }
+.sprite-body > nav img { max-width: 26px; max-height: 26px; min-width: 16px }
+.sprite-body > nav button[aria-pressed=true] { background: var(--tint) }
+.sprite-draw { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
+.sprite-tools { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 8px; flex-wrap: wrap }
+.sprite-tools hr { width: 1px; height: 20px; border: 0; margin: 0 5px; background: var(--border) }
+.sprite-tools .icon[aria-pressed=true] { background: var(--tint) }
+.sprite-area { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; background: #12151b }
+.dialog-body canvas, .sprite-area canvas { touch-action: none }
+.sprite-area canvas { background: repeating-conic-gradient(#2a303b 0 25%, #222731 0 50%) 0 0 / 18px 18px; outline: 1px solid #434c5b }
+.sprite-area canvas[data-tool] { cursor: crosshair }
+.sprite-palette, .sprite-frames { display: flex; gap: 6px; padding: 9px 12px; border-top: 1px solid var(--border); overflow-x: auto; flex: none; align-items: center }
+.sprite-palette { flex-wrap: wrap; max-height: 92px; overflow-y: auto }
+.sprite-palette > button { width: 26px; height: 26px; padding: 0; border-radius: 5px; border: 1px solid #ffffff30; flex: none }
+.sprite-palette > button[aria-pressed=true] { outline: 2px solid var(--text); outline-offset: 2px }
+.sprite-palette > label { position: relative; display: inline-flex; align-items: center; justify-content: center; height: 28px; min-width: 28px; padding: 0 5px; border: 1px dashed var(--track); border-radius: 5px; cursor: pointer; font-size: 12px }
+.sprite-palette > label svg { width: 14px }
+.sprite-palette > label:focus-within { outline: 2px solid var(--accent); outline-offset: 1px }
+.sprite-palette > label input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer }
+.sprite-frames button { flex-direction: column; gap: 3px; min-width: 52px; height: 64px; padding: 5px; border: 1px solid var(--border); border-radius: 6px; flex: none }
+.sprite-frames button[aria-pressed=true] { border-color: var(--accent); background: var(--tint) }
+.sprite-frames img { height: 34px; max-width: 60px; object-fit: contain }
+.sprite-frames small { font-size: 11px; color: var(--muted) }
+.sprite-body > aside { overflow: auto; border-left: 1px solid var(--border); padding-top: 15px }
+.sprite-body > aside h3 { margin-top: 8px }
+.sprite-clip { display: grid; grid-template-columns: 46px minmax(0, 1fr) 26px; gap: 9px; align-items: start; padding: 9px; border: 1px solid var(--border); border-radius: 7px }
+.sprite-clip > img { width: 46px; height: 46px; object-fit: contain; background: #6b9ebd; border-radius: 5px }
+.sprite-clip > div { display: grid; gap: 6px }
+.sprite-clip label { display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: center; font-size: 12px; color: var(--muted) }
+.sprite-clip label:has(> [type=checkbox]) { display: flex; gap: 7px }
+.sprite-clip input:not([type=checkbox]) { width: 100%; height: 28px; min-width: 0; padding: 0 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--field); color: var(--text) }
+.sprite-empty { grid-column: 2 / -1; display: grid; place-items: center; color: var(--muted); padding: 20px; text-align: center }
+.studio-dialog .sprite-issue { margin: 0; padding: 10px 16px; border-top: 1px solid var(--border) }
+
+.tile-key { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 6px }
+.tile-key button { height: 42px; padding: 4px; border: 1px solid var(--border); border-radius: 6px; background: #5f93b8; position: relative }
+.tile-key button[aria-pressed=true] { outline: 2px solid var(--accent); outline-offset: 1px }
+.tile-key button.erase { background: none }
+.tile-key img { width: 100%; height: 100%; object-fit: contain }
+.tile-key i { display: block; width: 100%; height: 100%; border-radius: 3px }
+.sheet-preview { display: flex; align-items: center; gap: 12px }
+.sheet-preview > span { width: 64px; height: 64px; display: grid; place-items: center; background: #5f93b8; border-radius: 7px; flex: none }
+.sheet-preview img { max-width: 56px; max-height: 56px; min-width: 40px; object-fit: contain }
+.look-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 7px }
+.look-choices button { flex-direction: column; align-items: flex-start; height: auto; padding: 9px 11px; gap: 2px; border: 1px solid var(--border); border-radius: 7px; text-align: left; white-space: normal }
+.look-choices button[aria-pressed=true] { border-color: var(--accent); background: var(--tint) }
+.look-choices small { font-size: 11px; color: var(--muted); font-weight: 400; line-height: 1.35 }
+.look-changes { margin: 0; padding-left: 17px; font-size: 12px; color: var(--muted); display: grid; gap: 3px }
+@media (max-width: 860px) {
+  .sprite-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(260px, 55dvh) auto; overflow: auto }
+  .sprite-body > nav { flex-direction: row; border-right: 0; border-bottom: 1px solid var(--border); padding: 7px }
+  .sprite-body > nav button { flex: none }
+  .sprite-body > aside { border: 0; border-top: 1px solid var(--border); overflow: visible }
+  .sprite-empty { grid-column: 1 }
+}
+@media (pointer: coarse) {
+  .sprite-palette > button, .sprite-palette > label { width: auto; min-width: 38px; height: 38px }
+}

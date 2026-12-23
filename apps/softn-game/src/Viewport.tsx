@@ -5,6 +5,8 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { selectionMarks } from './selectionMarks';
 import { shadowRefresh } from './shadowRefresh';
 import { dropBy, freeSpot, groundOf, meet, rest, toStep, type Placed } from './placement';
+import { flatDrop, flatSpot, freeFlatSpot, meetPlane } from './flatEdit';
+import { tilePainter, type TileBrush } from './tilePaint';
 import { carriedPatch, carry, poseOf, type Pose } from './groupMove';
 import { objectsInBox, screenAxes } from './viewMath';
 import type { SnapSteps } from './editorSettings';
@@ -19,7 +21,7 @@ import { hudFrame, useHudPreview } from './HudOverlay';
 import type { LightHandle } from './LightingFields';
 import { gizmoPatch, vec } from './gizmo';
 import { applyTransform, createModel, disposeObject, frameCamera, GameScene, polygonAt,
-  sculptTerrain, terrainHeight, updateTerrain, renderGameFrame,
+  sculptTerrain, settleFrames, terrainHeight, updateTerrain, renderGameFrame,
   type GameNode, type GameProject, type TerrainBrush, type TerrainData, type Vec3 } from '@softn/game';
 
 export type Tool = 'select' | 'translate' | 'rotate' | 'scale';
@@ -81,6 +83,9 @@ interface Props {
   space: 'world' | 'local';
   face: number | null;
   brush: TerrainBrush | null;
+  /** Paint the selected tile map. */
+  tileBrush?: TileBrush | null;
+  fail?: (reason: string) => void;
   setFace: (index: number) => void;
   view: MutableRefObject<((name: View) => void) | null>;
   stage: MutableRefObject<Stage | null>;
@@ -161,7 +166,7 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
   // While only the view turns, the shadow maps of the last picture still hold.
   const shadows = profile === 'software' ? undefined : shadowRefresh(renderer);
   if (shadows) cleanup(shadows.dispose);
-  let changed = true, tiles = 0;
+  let changed = true, tiles = 0, settling = 0;
   const frames = viewportFrames(now => {
     try { return draw(now); }
     catch (error) { fail('frame', error); return false; }
@@ -210,6 +215,9 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     orbit.update();
   }
   const grid = groundGrid(), ground = flatGround();
+  const isFlat = () => !!props.current.project.flat;
+  /** A 2D scene seen as in the game. Its left button moves the view, which has nothing to turn around. */
+  const facesFlat = () => isFlat() && camera instanceof THREE.OrthographicCamera;
   const marks = selectionMarks();
   cleanup(marks.dispose);
   const selection = marks.group;
@@ -235,6 +243,8 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     if (modelsChanged) syncScene();
     drawCompass();
     if (dragged) outlineLanding();
+    // The lines of a 2D scene go along with the view.
+    if (isFlat()) grid.position.set(Math.round(orbit.target.x), Math.round(orbit.target.y), -.5);
     world.updateEffects(profile === 'software' ? 0 : Math.max(0, now - startTime) / 1000,camera);
     const motion = props.current.project.motion;
     if (motion) updateMotionPreview(world,motion);
@@ -252,12 +262,14 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     if (model) model.visible = false;
     // Landscape tiles come and go with the view, and animation moves what casts.
     const { generated } = world.landscapeStats;
+    if (changed) settling = settleFrames(props.current.project.lens);
     shadows!.changed = changed || generated !== tiles || world.castersMove;
     tiles = generated;
     changed = false;
     renderGameFrame(renderer, scene, camera);
     if (model) model.visible = shown;
-    return world.animated;
+    // Edges and soft shadows get smooth over a few pictures.
+    return world.animated || settling-- > 0;
   }
 
   let manual = !!back?.manual;
@@ -290,9 +302,18 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
       offset.copy(camera.position).sub(orbit.target);
       bounds.getCenter(orbit.target);
       const size = bounds.getSize(new THREE.Vector3());
-      camera.position.copy(orbit.target).add(offset.setLength(Math.max(size.x / camera.aspect, size.y, size.z, 0.2) * 3.3));
+      const wide = Math.max(size.x / camera.aspect, size.y, size.z, 0.2);
+      if (camera instanceof THREE.OrthographicCamera) {
+        // Its distance changes nothing. A 2D view also has to stay in front of every layer.
+        camera.zoom = Math.min(20, (camera.top - camera.bottom) / (wide * 2.2));
+        if (isFlat()) offset.set(0, 0, Math.max(30, offset.z));
+        camera.position.copy(orbit.target).add(offset);
+        camera.updateProjectionMatrix();
+      } else camera.position.copy(orbit.target).add(offset.setLength(wide * 3.3));
     } else {
-      const pose = name === 'Game camera' ? openingCamera(props.current.project) : undefined;
+      const flat = isFlat(), saved = props.current.project.camera;
+      const pose: GameProject['camera'] = name === 'Game camera' ? openingCamera(props.current.project) : flat && name === 'Front' ?
+        { position: [orbit.target.x, orbit.target.y, 60], target: [orbit.target.x, orbit.target.y, 0], orthoHeight: saved?.orthoHeight ?? 12 } : undefined;
       if (!!pose?.orthoHeight !== (camera instanceof THREE.OrthographicCamera)) {
         const aspect = camera.aspect;
         camera = createGameCamera(pose);
@@ -301,20 +322,37 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
         controls.camera = camera;
       }
       camera.zoom = 1;
+      const middle = orbit.target.clone();
       if (pose) orbit.target.set(...pose.target);
       else orbit.target.set(0, 0.3, 0);
       frameCamera(camera, camera.aspect, pose);
       lens = pose;
       fitLens();
       const distance = camera.position.length();
-      if (name === 'Top') camera.position.set(0, distance, 0.001);
-      if (name === 'Front') camera.position.set(0, 0.3, distance);
-      if (name === 'Right') camera.position.set(distance, 0.3, 0);
+      if (flat && !pose) {
+        // From the side of the layers, at the part of the level that was on show.
+        orbit.target.copy(middle.setZ(0));
+        camera.position.copy(orbit.target).add(offset.set(...({ Top: [0, 1, .001], Right: [1, 0, 0], Perspective: [.5, .3, 1], Front: [0, 0, 1] } as Record<string, Vec3>)[name] ?? [0, 0, 1])
+          .setLength(distance * 1.6));
+      } else if (!pose) {
+        if (name === 'Top') camera.position.set(0, distance, 0.001);
+        if (name === 'Front') camera.position.set(0, 0.3, distance);
+        if (name === 'Right') camera.position.set(distance, 0.3, 0);
+      }
     }
+    steerView();
     manual = name !== 'Perspective';
     insidePlayer = name === 'Game camera' && props.current.project.camera?.follow?.mode === 'first-person';
     orbit.update();
     render();
+  }
+  function steerView() {
+    const flat = facesFlat();
+    orbit.enableRotate = !flat;
+    orbit.mouseButtons.LEFT = flat ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+    orbit.touches.ONE = flat ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
+    orbit.minZoom = .05;
+    orbit.maxZoom = 60;
   }
   props.current.view.current = view;
   const viewRef = props.current.view;
@@ -403,6 +441,13 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     clearLanding();
     const { node, bounds, at } = dragged!;
     aimAt(at);
+    if (isFlat()) {
+      const point = meetPlane(ray.ray, node.position[2]);
+      if (!point) return;
+      const [x, y] = flatSpot(node, point, bounds, props.current.snap?.move);
+      scene.add(dragged!.mark = marks.landing(bounds.clone().translate(new THREE.Vector3(x - node.position[0], y - node.position[1], 0))));
+      return;
+    }
     const surface = meet(ray, visible(), groundOf(props.current.project));
     if (!surface) return;
     const position = rest(node.position, bounds, surface, groundOf(props.current.project), props.current.snap?.move);
@@ -416,6 +461,10 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
       scene.updateMatrixWorld();
       if (at) aimAt(at);
       else ray.setFromCamera(new THREE.Vector2(), camera);
+      if (isFlat()) {
+        const point = meetPlane(ray.ray, node.position[2]) ?? orbit.target;
+        return at ? flatSpot(node, point, bounds, step) : freeFlatSpot(node, point, bounds, props.current.project.nodes, step);
+      }
       const surface = meet(ray, visible(), ground);
       if (at) return surface && rest(node.position, bounds, surface, ground, step);
       const placed: Placed[] = [];
@@ -448,6 +497,11 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
       const next = new Map<string, Vec3>();
       scene.updateMatrixWorld();
       for (const { id, position: [x, y, z] } of props.current.project.nodes) if (falling.has(id)) {
+        if (isFlat()) {
+          const by = flatDrop(id, new THREE.Box3().setFromObject(objects.get(id)!), props.current.project, stage.bounds);
+          if (by !== undefined) next.set(id, [x, Math.round((y + by) * 1000) / 1000, z]);
+          continue;
+        }
         const by = dropBy(new THREE.Box3().setFromObject(objects.get(id)!), floors, ground);
         next.set(id, [x, Math.round((y + by) * 1000) / 1000, z]);
       }
@@ -461,7 +515,7 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
       const pose = openingCamera(props.current.project);
       const eye = createGameCamera(pose);
       frameCamera(eye, width / height, pose);
-      const marked = [grid, ground, selection, controls.getHelper(), outline].filter(o => o.visible);
+      const marked = [grid, ground, selection, controls.getHelper(), outline, tiler.cursor].filter(o => o.visible);
       const copy = document.createElement('canvas');
       copy.width = width;
       copy.height = height;
@@ -473,7 +527,10 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
         if (shadows) shadows.changed = true;
         // A landscape can still lie around the view of the editor.
         world.updateWorld(eye);
-        world.drawOpening(props.current.project, eye, () => gl ? renderGameFrame(gl, scene, eye) : renderer.render(scene, eye));
+        world.drawOpening(props.current.project, eye, () => {
+          if (!gl) return renderer.render(scene, eye);
+          for (let i = settleFrames(props.current.project.lens); i >= 0; i--) renderGameFrame(gl, scene, eye);
+        });
         // The browser drops the drawing at the end of this task.
         copy.getContext('2d')?.drawImage(canvas, 0, 0, width, height);
       } finally {
@@ -500,6 +557,19 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
   outline.renderOrder = 10;
   outline.visible = false;
   scene.add(outline);
+  const tiler = tilePainter({
+    canvas,
+    target: () => ({ node: props.current.selected, brush: props.current.tileBrush ?? null }),
+    aim: e => { aim(e); return ray.ray; },
+    show: (node, tiles, shift) => world.showTiles(node.id, tiles, shift),
+    done: fields => props.current.onTransform(fields),
+    changed: render,
+    refuse: reason => props.current.fail?.(reason),
+  });
+  scene.add(tiler.cursor);
+  cleanup(tiler.dispose);
+  const tile = (e: PointerEvent) => { if (tiler.handle(e)) start = undefined; };
+  const finishTiles = (e: PointerEvent) => tiler.finish(e);
   let stroke: {
     pointer: number; node: GameNode; mesh: THREE.Mesh; terrain: TerrainData;
     target: number; last: THREE.Vector3;
@@ -588,7 +658,7 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     return ray.ray.distanceToPoint(grip.position) < reach;
   }
   function hold(e: PointerEvent) {
-    if (props.current.face !== null || props.current.brush) return;
+    if (props.current.face !== null || props.current.brush || props.current.tileBrush && !e.altKey) return;
     const grip = onGrip(e);
     if (!grip && !(e.shiftKey && !e.ctrlKey && !e.metaKey && e.button === 0 && e.pointerType !== 'touch' && profile !== 'software' && !controls.axis)) return;
     // Before OrbitControls sees this press.
@@ -613,7 +683,7 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
       marks.clear();
       marks.playArea(resizing.radius, playHeight(props.current.project));
       render();
-    } else if (!e.buttons) canvas.style.cursor = onGrip(e) ? 'grab' : props.current.brush ? 'crosshair' : '';
+    } else if (!e.buttons) canvas.style.cursor = onGrip(e) ? 'grab' : props.current.brush || props.current.tileBrush ? 'crosshair' : '';
   }
   function release(e: PointerEvent) {
     if (resizing?.pointer === e.pointerId) {
@@ -639,9 +709,11 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
   function up(e: PointerEvent) {
     if (!start || start.distanceTo(new THREE.Vector2(e.clientX, e.clientY)) > 4) return;
     if (props.current.placing) return props.current.onPlace({ x: e.clientX, y: e.clientY });
+    if (props.current.tileBrush && props.current.selected?.tiles && !e.altKey) return;
     aim(e);
     const { face, selected, onSelect, setFace } = props.current;
     const targets = Array.from(objects.values()).filter(o => o.visible && (face === null || o.userData.nodeId === selected?.id));
+    // A map or a background covers the screen. What stands in front of it comes first in any case.
     const hit = ray.intersectObjects(targets, true)[0];
     if (face !== null) {
       if (hit && hit.object instanceof THREE.Mesh && hit.faceIndex != null) {
@@ -658,6 +730,12 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
   canvas.addEventListener('pointermove', drag);
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('pointerdown', tile, true);
+  canvas.addEventListener('pointermove', tile);
+  canvas.addEventListener('pointerleave', tiler.hide);
+  canvas.addEventListener('pointerup', finishTiles);
+  canvas.addEventListener('pointercancel', finishTiles);
+  canvas.addEventListener('lostpointercapture', finishTiles);
   canvas.addEventListener('pointerdown', paint, true);
   canvas.addEventListener('pointermove', paint);
   canvas.addEventListener('pointerleave', hideBrush);
@@ -671,6 +749,12 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     canvas.removeEventListener('pointermove', drag);
     canvas.removeEventListener('pointerup', release);
     canvas.removeEventListener('pointercancel', release);
+    canvas.removeEventListener('pointerdown', tile, true);
+    canvas.removeEventListener('pointermove', tile);
+    canvas.removeEventListener('pointerleave', tiler.hide);
+    canvas.removeEventListener('pointerup', finishTiles);
+    canvas.removeEventListener('pointercancel', finishTiles);
+    canvas.removeEventListener('lostpointercapture', finishTiles);
     canvas.removeEventListener('pointerdown', paint, true);
     canvas.removeEventListener('pointermove', paint);
     canvas.removeEventListener('pointerleave', hideBrush);
@@ -709,7 +793,10 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
       finishStroke();
       hideBrush();
     }
-    canvas.style.cursor = sculpting ? 'crosshair' : '';
+    const flat = !!project.flat, tiling = !!props.current.tileBrush && !!selected?.tiles && !selected.hidden;
+    tiler.cancel();
+    if (!tiling) tiler.hide();
+    canvas.style.cursor = sculpting || tiling ? 'crosshair' : '';
     controls.detach();
     marks.clear();
     shared = [];
@@ -721,15 +808,18 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     world.sync(preview(face!==null && selected?.mesh && project.landscape ? {...project,landscape:undefined} : project));
     if (lastCamera !== project.camera) {
       lastCamera = project.camera;
-      const name = lastCamera ? 'Game camera' : 'Perspective';
+      const name = lastCamera ? 'Game camera' : flat ? 'Front' : 'Perspective';
       view(name);
       props.current.onView(name);
     }
+    steerView();
     grid.visible = showGrid;
+    grid.rotation.x = flat ? 0 : -Math.PI / 2;
+    if (!flat) grid.position.set(0, 0, 0);
     const obj = selected && objects.get(selected.id);
     const editing = face !== null && obj?.visible && selected?.mesh?.faces[face];
     if(!editing && project.navigation?.show)marks.navigation(project);
-    if (!selected && !props.current.handle && props.current.playArea) marks.playArea(project.radius, playHeight(project));
+    if (!selected && !props.current.handle && props.current.playArea && !flat) marks.playArea(project.radius, playHeight(project));
     // Isolate the edited mesh. Other objects shouldn't block a face pick.
     if (editing) for (const node of project.nodes) objects.get(node.id)!.visible = !node.hidden && node === selected;
     if (editing && !priorView) {
@@ -742,9 +832,9 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
       priorView = undefined;
       orbit.update();
     }
-    grid.position.y = editing ? new THREE.Box3().setFromObject(obj!).min.y - 0.02 :
+    if (!flat) grid.position.y = editing ? new THREE.Box3().setFromObject(obj!).min.y - 0.02 :
       project.nodes.some(n => n.kind === 'island' && !n.hidden) ? -2.85 : -0.005;
-    if (!editing && project.landscape) grid.position.y=project.landscape.level+.008;
+    if (!editing && !flat && project.landscape) grid.position.y=project.landscape.level+.008;
     if (!editing) {
       for (const node of project.nodes) {
         if (!node.hidden && node.terrain) {
@@ -755,10 +845,11 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     }
     const height = editing ? undefined : flatGroundHeight(project);
     // A little lower, for a floor of the author's own at the same height hides it.
-    ground.visible = showGrid && height !== undefined;
+    ground.visible = showGrid && height !== undefined && !flat;
     ground.position.y = (height ?? 0) - .004;
     const handle = props.current.handle;
     const lamp = handle && !selected && world.lights.get(handle.id);
+    controls.showX = controls.showY = controls.showZ = true;
     world.holdLight(lamp || undefined);
     if (handle && lamp) {
       controls.setMode('translate');
@@ -770,10 +861,17 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
     if (obj?.visible && selected && !sculpting) {
       if (face !== null && selected.mesh && selected.mesh.faces[face]) marks.face(selected, face);
       else {
-        if (tool !== 'select') {
+        // A tile map stands upright, one square beside the other.
+        if (tool !== 'select' && !tiling && !(flat && tool !== 'translate' && group.some(n => n.tiles))) {
           const parts = group.filter(node => objects.get(node.id)?.visible);
           const upright = parts.some(node => node.terrain);
           controls.showX = controls.showZ = tool !== 'rotate' || !upright;
+          controls.showY = true;
+          // Seen from the front, depth is the layer. The inspector has it.
+          if (facesFlat()) {
+            controls.showX = controls.showY = tool !== 'rotate';
+            controls.showZ = tool === 'rotate';
+          }
           controls.setMode(tool);
           controls.setSpace(space);
           controls.setTranslationSnap(snap?.move ?? null);
@@ -799,7 +897,9 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
           if (!object?.visible) continue;
           if (node === selected && node.body?.colliders) marks.colliders(node, object);
           const bounds = new THREE.Box3().setFromObject(object);
-          if (!bounds.isEmpty()) marks.ring(bounds, node === selected);
+          if (bounds.isEmpty()) continue;
+          if (flat) marks.frame(bounds, node === selected);
+          else marks.ring(bounds, node === selected);
         }
       }
     }
@@ -809,13 +909,14 @@ function mountViewport(canvas: HTMLCanvasElement, props: MutableRefObject<Props>
   try { resize(); }
   catch (error) { fail('frame', error); }
   if (!back) {
-    if (lastCamera) view('Game camera');
-    props.current.onView(lastCamera ? 'Game camera' : 'Perspective');
+    const name = lastCamera ? 'Game camera' : isFlat() ? 'Front' : 'Perspective';
+    if (name !== 'Perspective') view(name);
+    props.current.onView(name);
   }
   return { update, fit() { fitLens(); render(); } };
 }
 
-const drawn = ['project', 'selected', 'group', 'handle', 'tool', 'grid', 'snap', 'space', 'face', 'brush', 'playArea'] as const satisfies readonly (keyof Props)[];
+const drawn = ['project', 'selected', 'group', 'handle', 'tool', 'grid', 'snap', 'space', 'face', 'brush', 'tileBrush', 'playArea'] as const satisfies readonly (keyof Props)[];
 const sameNodes = (a: GameNode[], b: GameNode[]) => a.length === b.length && a.every((node, i) => node === b[i]);
 
 const failureTitle: Record<Failure['stage'], string> = {

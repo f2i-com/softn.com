@@ -1,5 +1,5 @@
 import { ChevronDown, Dices, RotateCcw, Trees } from 'lucide-react';
-import { createLandscape, createProject, type GameProject, type LandscapeBiome, type LandscapeSettings } from '@softn/game';
+import { createLandscape, createProject, groundKinds, type GameProject, type LandscapeBiome, type LandscapeSettings } from '@softn/game';
 import { NumberField, Slider } from './Fields';
 
 const biomes:Record<LandscapeBiome,string>={
@@ -20,7 +20,7 @@ export function LandscapeFields({project,change}:{
     if(!biome) return change({landscape:undefined});
     const next=createLandscape(biome as LandscapeBiome,l?.seed);
     if(l) Object.assign(next,{size:l.size,resolution:l.resolution,radius:l.radius,focus:l.focus,
-      clearing:l.clearing,level:l.level,trailWidth:l.trailWidth});
+      clearing:l.clearing,level:l.level,trailWidth:l.trailWidth,ground:l.ground});
     return change({landscape:next,...(!l && project.radius===stage && {radius:walk})});
   }
   return <details>
@@ -41,6 +41,11 @@ export function LandscapeFields({project,change}:{
             <Dices size={14}/>
           </button>
         </div>
+        <label className="field"><span>Ground</span>
+          <select aria-label="Landscape ground" value={l.ground ?? ''} onChange={e=>set({ground:e.target.value as LandscapeSettings['ground'] || undefined})}>
+            <option value="">Plain</option>{groundKinds.map(kind=><option key={kind} value={kind}>{kind[0].toUpperCase()+kind.slice(1)}</option>)}
+          </select>
+        </label>
         <label className="field"><span>Follow</span>
           <select aria-label="Landscape focus" value={l.focus} onChange={e=>set({focus:e.target.value as LandscapeSettings['focus']})}>
             <option value="player">Player</option><option value="camera">Camera</option>

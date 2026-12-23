@@ -35,14 +35,16 @@ export async function assetPictures(width: number, height: number) {
   return pictures;
 }
 
-/** Draw each starter of New scene as Play opens on it. An empty scene has no picture. */
+/** Draw each 3D starter of New scene as Play opens on it. An empty scene has no picture,
+ * and those of 2D games were taken while they were played. */
 export function starterPictures(width: number, height: number) {
   const pictures: Record<string, string> = {};
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.setSize(width, height);
-  for (const { id, create } of starters) {
+  for (const { id, flat, create } of starters) {
+    if (flat) continue;
     const project = create();
     if (!project.nodes.length) continue;
     const world = new GameScene(project), pose = openingCamera(project), camera = createGameCamera(pose);

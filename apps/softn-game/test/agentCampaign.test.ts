@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { openBundleArchive } from '@softn/bundle-format';
-import { createGameSession, makeNode } from '@softn/game';
+import { createFlatProject, createGameSession, levelFromText, makeNode, upgradeRendering } from '@softn/game';
 import { campaignGuide, campaignStarter, compileCampaign } from '../src/agentCampaign';
 import { bundleGame } from '../src/bundle';
 import { projectFromBundle } from '../src/restore';
@@ -51,6 +51,18 @@ describe('Studio source campaigns', () => {
     expect(project.backend?.language).toBe('js');
     expect(project.levels).toBeUndefined();
     expect(compileCampaign(new Map([...sources].reverse()))).toEqual(project);
+  });
+
+  it('takes an upgraded 3D scene and leads from it to a 2D level', () => {
+    const { project: lit } = upgradeRendering(rawScene(), { time: 'golden' });
+    const flat = { ...createFlatProject('blank', 'Cellar'), ...levelFromText({ rows: ['.P..o..F', '########'] }) };
+    const project = compileCampaign(new Map([['scene.game.json', JSON.stringify(lit)], ['levels/cellar/scene.game.json', JSON.stringify(flat)]]));
+    expect(project.lens).toMatchObject({ edges: 'temporal' });
+    expect(project.nodes.some(n => n.surface)).toBe(true);
+    const archive = openBundleArchive(bundleGame(project));
+    try {
+      expect(projectFromBundle(archive.read('levels/cellar.softn')!)).toMatchObject({ flat: { view: 'side' }, nodes: flat.nodes, sprites: flat.sprites });
+    } finally { archive.release(); }
   });
 
   it.each(['../game.js', 'levels/../design.json', 'levels/home/design.json', 'levels/A/design.json',

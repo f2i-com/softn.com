@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical,
-  AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, ArrowDownToLine, Box, Folder, FolderMinus, Layers } from 'lucide-react';
-import { maxGroupName, roles, type BodySettings, type GameNode, type GameProject, type Role } from '@softn/game';
+  Blend, Combine, Merge, Scissors, AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, ArrowDownToLine, Box, Folder, FolderMinus, Layers } from 'lucide-react';
+import { canCombine, combineNodes, maxGroupName, roles, type BodySettings, type GameNode, type GameProject, type Role } from '@softn/game';
 import type { Edge } from './arrange';
 import { ColorField } from './Fields';
 import { bodyOfType, chassisOf } from './PhysicsFields';
@@ -64,7 +64,9 @@ function SharedFields({ nodes, project, patch }: { nodes: GameNode[]; project: G
 type Patch = (changes: ReadonlyMap<string, Partial<GameNode>>, group?: string) => unknown;
 
 /** The inspector while several objects are selected. */
-export function SeveralFields({ nodes, project, patch, align, distribute, drop, group, ungroup, rename, prefab }: {
+export function SeveralFields({ nodes, project, patch, align, distribute, drop, group, ungroup, rename, prefab, combine, fail }: {
+  combine: (fields: Partial<GameNode>) => void;
+  fail: (reason: string) => void;
   nodes: GameNode[];
   project: GameProject;
   patch: Patch;
@@ -92,6 +94,12 @@ export function SeveralFields({ nodes, project, patch, align, distribute, drop, 
         </div>
       </div>)}
       <div className="actions"><button title="Drop to surface (End)" onClick={drop}><ArrowDownToLine/>Drop to surface</button></div>
+      {nodes.every(canCombine) && <>
+        <div className="actions combine">{([['union', Combine, 'Unite', 'One solid from all of them'],['subtract', Scissors, 'Cut', 'Cut the others out of the first one'],
+          ['intersect', Blend, 'Common', 'Keep only what they share'], ['join', Merge, 'Join', 'One mesh, with every face kept']] as const).map(([operation, Icon, name, title]) =>
+          <button key={operation} title={title} onClick={() => { try { combine(combineNodes(nodes, operation)); } catch (error) { fail((error as Error).message); } }}><Icon/>{name}</button>)}</div>
+        <p>{nodes[0].name} keeps its name, place and material. The others become part of it, or cut it.</p>
+      </>}
       {together && <label className="field"><span>Group</span><input type="text" aria-label="Group name" maxLength={maxGroupName}
         value={empty ? '' : name} onBlur={() => setEmpty(false)}
         onChange={e => { setEmpty(!e.target.value.trim()); if (e.target.value.trim()) rename(e.target.value); }}

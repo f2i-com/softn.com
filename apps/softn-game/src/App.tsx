@@ -3,7 +3,7 @@ import { Mark, ProductMenu, resolveSiteUrls } from '@softn/brand';
 import { BookOpen, Box, CheckCheck, ChevronDown, Code2, Database, Download, FilePlus2, Focus, FolderOpen, Gamepad2, House, RotateCcw,
   ArrowDownToLine, Axis3d, Check, Grid2x2, Keyboard, Magnet, Maximize, Minimize, MousePointer2, Move, Orbit, Pause, Pencil, Play, Plus,
   Redo2, Rotate3d, PanelLeft, PanelRight, Folder, Save, Scaling, Square, TriangleAlert, Undo2, Workflow, X } from 'lucide-react';
-import { copyNodes, createAnimation, dropLinks, freeName, inspectModel, makeNode, parseOBJ, primitives, validateProject,
+import { carryAttached, copyNodes, createAnimation, createFlatPiece, dropLinks, freeName, inspectModel, makeNode, parseOBJ, primitives, validateProject,
   removeMotionNode, unpackPrefab, type GameNode, type GameProject, type Primitive, type TerrainBrush, type Vec3 } from '@softn/game';
 import { PrefabLibrary } from './PrefabLibrary';
 import { butterflySource } from './butterfly';
@@ -18,11 +18,13 @@ import { GraphEditor } from './GraphEditor';
 import { projectFile, starterCode } from './projectFile';
 import { gameBuilder, prepareGameBuilder, prepareWhenIdle } from './gameBuilder';
 import { parseGameProject, projectFromBundle } from './restore';
-import { AddList, assetName, AssetLibrary, SceneTree, type Asset } from './library';
+import { AddList, assetName, AssetLibrary, flatPieceOf, SceneTree, type Asset } from './library';
 import { align, distribute } from './arrange';
 import { copyText, pasteText } from './clipboard';
 import { moveSteps, turnSteps, useEditorSettings } from './editorSettings';
 import { besideOthers } from './placement';
+import { SpriteEditor } from './SpriteEditor';
+import type { TileBrush } from './tilePaint';
 import { download, PreviewId, useProject } from './projectState';
 import { BackendEditor } from './BackendEditor';
 import { SourceEditor } from './SourceEditor';
@@ -127,6 +129,10 @@ export function App({ initial, connection, example, open: sent }: {
   const carried = useRef<{ kind: Asset; node?: GameNode }>();
   const [tab, setTab] = useState<'Scene' | 'Script' | 'Logic' | 'Backend'>('Scene');
   const [brush, setBrush] = useState<TerrainBrush | null>(null);
+  const [tileBrush, setTileBrush] = useState<TileBrush | null>(null);
+  /** The sprite sheet being edited. An empty name opens the first one. */
+  const [sheet, openSheet] = useState<string>();
+  const flat = !!project.flat;
   const [bone, selectBone] = useState(0);
   const activeBone = selected?.model?.bones[bone] !== undefined ? bone : 0;
   const [exampleQuery, setExampleQuery] = useState<string>();
@@ -191,6 +197,7 @@ export function App({ initial, connection, example, open: sent }: {
     editLight(undefined);
     selectBone(0);
     setBrush(null);
+    setTileBrush(null);
     setIds(next);
     setFace(null);
     setDrawer('');
@@ -203,10 +210,11 @@ export function App({ initial, connection, example, open: sent }: {
   function selectTool(next: Tool) {
     editLight(undefined);
     setBrush(null);
+    setTileBrush(null);
     setFace(null);
     setTool(next);
   }
-  function add(node: GameNode, at?: Spot) {
+  function add(node: GameNode, at?: Spot, sprites?: GameProject['sprites']) {
     let number = 1;
     while (project.nodes.some(n => n.id === node.kind + number) ||
       project.graph?.nodes.some(n => 'target' in n && n.target === node.kind + number)) number++;
@@ -216,16 +224,18 @@ export function App({ initial, connection, example, open: sent }: {
     const position = stage.current ? stage.current.place(node, at) : besideOthers(node.position, project.nodes);
     // Dropped on the sky.
     if (!position) return;
-    if (commit({ nodes: [...project.nodes, { ...node, id, position }] })) {
+    if (commit({ nodes: [...project.nodes, { ...node, id, position }], ...sprites && { sprites } })) {
       choose(id);
       setTab('Scene');
       setTool('translate');
     }
   }
   function assetNode(kind: Asset): GameNode | Promise<GameNode> {
+    const piece = flatPieceOf(kind);
+    if (piece) return createFlatPiece(piece, project.flat?.view).node;
     if (kind === 'gltf') return importedNode('Butterfly', butterflySource(), true);
     const primitive = primitives.includes(kind as Primitive);
-    const node = makeNode(kind, 'new', {
+    const node = makeNode(kind as GameNode['kind'], 'new', {
       position: [0, primitive ? 0.5 : kind === 'coin' ? 0.77 : 0, 0],
       role: kind === 'coin' ? 'pickup' : kind === 'fox' ? 'player' : 'scenery',
     });
@@ -235,8 +245,9 @@ export function App({ initial, connection, example, open: sent }: {
   function addKind(kind: Asset, at?: Spot) {
     setPlacing(undefined);
     const node = assetNode(kind);
+    const piece = flatPieceOf(kind);
     if (node instanceof Promise) void load(async () => add(await node, at));
-    else add(node, at);
+    else add(node, at, piece && createFlatPiece(piece, project.flat?.view, project.sprites).sprites);
   }
   /** Outline an asset under the pointer while it is dragged over the scene. */
   function dragAsset(kind?: Asset, at?: Spot) {
@@ -273,8 +284,9 @@ export function App({ initial, connection, example, open: sent }: {
     commit({ motion, motionLayers, nodes: nodes.filter(node => !gone.has(node.id)).map(node => dropLinks(node, id => !gone.has(id))) });
     choose();
   }
+  /** What is attached to an object goes along with it. */
   function patchAll(changes: ReadonlyMap<string, Partial<GameNode>>, merge?: string) {
-    return patchNodes(changes, merge && merge + ids.join());
+    return patchNodes(project.nodes.some(n => n.attach) ? carryAttached(project.nodes, changes) : changes, merge && merge + ids.join());
   }
   const each = (fields: Partial<GameNode>) => new Map(ids.map(id => [id, fields]));
   function drop() {
@@ -292,7 +304,16 @@ export function App({ initial, connection, example, open: sent }: {
     if (several) patchAll(each({ group: freeName('Group', new Set(project.nodes.flatMap(n => n.group ?? []))) }));
   }
   function patchSelected(fields: Partial<GameNode>, group?: string) {
-    return selected ? patch(selected, fields, group) : false;
+    if (!selected) return false;
+    if (('position' in fields || 'rotation' in fields) && project.nodes.some(n => n.attach)) return patchAll(new Map([[selected.id, fields]]), group);
+    return patch(selected, fields, group);
+  }
+  /** Bring what is left of other objects into the first one, and take them away. */
+  function combine(fields: Partial<GameNode>) {
+    const [first, ...others] = group, gone = new Set(others.map(n => n.id));
+    let { nodes } = project;
+    for (const node of group) if (node.prefab) nodes = unpackPrefab(nodes, node.prefab.instance);
+    if (commit({ nodes: nodes.filter(n => !gone.has(n.id)).map(n => dropLinks(n.id === first.id ? { ...n, ...fields } : n, id => !gone.has(id))) })) choose(first.id);
   }
   // A win screen is looked at from Scene settings. It would stay over the work after that.
   const settingsOpen = !selected && !playing;
@@ -315,9 +336,10 @@ export function App({ initial, connection, example, open: sent }: {
     setPlacing(undefined);
     setTab('Scene');
     setTool('select');
-    setAngle('Perspective');
-    view.current?.('Perspective');
-  }, [previewId, project.nodes]);
+    const name = project.flat ? 'Front' : 'Perspective';
+    setAngle(name);
+    view.current?.(name);
+  }, [previewId, project.nodes, project.flat]);
   function replace(data: GameProject) {
     commit(data, undefined, true);
   }
@@ -488,7 +510,7 @@ export function App({ initial, connection, example, open: sent }: {
         e.preventDefault();
         if (tab === 'Scene') duplicate();
       } else if (!mod && !e.altKey) {
-        if (key === 'escape') { if (placing) { setPlacing(undefined); return; } if (drawer) { setDrawer(''); return; } setFace(null); setBrush(null); expand(false); setDrawer(''); }
+        if (key === 'escape') { if (placing) { setPlacing(undefined); return; } if (drawer) { setDrawer(''); return; } setFace(null); setBrush(null); setTileBrush(null); expand(false); setDrawer(''); }
         if (tab !== 'Scene') return;
         if (key === 'delete') remove();
         if (key === 'end' && group.length) { e.preventDefault(); drop(); }
@@ -617,7 +639,7 @@ export function App({ initial, connection, example, open: sent }: {
       <SceneTree key={previewId} browse={() => setExampleQuery('')} settings={sceneSettings} project={project}
         selected={selected} group={group} choose={choose} chooseMany={chooseMany} focus={focus}
         toggle={nodes => patchAll(new Map(nodes.map(n => [n.id, { hidden: !nodes.every(o => o.hidden) }])))}>
-        <Menu className="add" title="Add object" label={<Plus/>}><AddList add={addKind}/></Menu>
+        <Menu className="add" title="Add object" label={<Plus/>}><AddList add={addKind} flat={flat}/></Menu>
       </SceneTree>
       <section className="stage" id="stage" tabIndex={-1}>
         {tab === 'Script' ? <Script project={project} change={commit} fault={fault?.code === project.code ? fault : undefined} clear={() => setFault(undefined)}/> : tab === 'Logic' ? <GraphEditor key={previewId} project={project} change={commit}/> : <>
@@ -626,20 +648,20 @@ export function App({ initial, connection, example, open: sent }: {
               group={software || editing ? selected ? [selected] : [] : group} onSelectBox={chooseMany} onMove={patchAll} stage={stage} space={space}
               playArea={!software} onPlayArea={radius => commit({ radius })}
               placing={!!placing} onPlace={at => { if (placing) addKind(placing, at); }}
-              tool={software ? 'select' : tool} grid={!software && grid} snap={snap ? steps : undefined} brush={software ? null : brush} onSelect={choose} onCamera={camera => commit({ camera })}
+              tool={software ? 'select' : tool} grid={!software && grid} snap={snap ? steps : undefined} brush={software ? null : brush} tileBrush={software ? null : tileBrush} fail={setError} onSelect={choose} onCamera={camera => commit({ camera })}
               handle={software ? undefined : handle} moveLight={(lamp,v) => commit({lights:project.lights?.map(l => l.id === lamp.id ? {...l,[lamp.part]:v} : l)})}
               onView={setAngle} previewId={previewId} kept={keptView}
               onTransform={patchSelected} view={view} face={software ? null : face} setFace={setFace}/>
             {project.hud && !software && <HudOverlay project={project}/>}
             <div className="view-bar">
               <Menu className="camera" title="Camera view" label={<><Orbit/>{angle}<ChevronDown/></>}>
-                {(['Perspective', 'Top', 'Front', 'Right'] as const).map(name =>
+                {(flat ? ['Front', 'Perspective', 'Right'] as const : ['Perspective', 'Top', 'Front', 'Right'] as const).map(name =>
                   <button key={name} onClick={() => { setAngle(name); view.current?.(name); }}>{name}</button>)}
                 <hr/>
                 <button disabled={face !== null} onClick={() => { view.current?.('Save camera'); setAngle('Game camera'); }}>Use view for play</button>
                 {project.camera && <>
                   <button onClick={() => { setAngle('Game camera'); view.current?.('Game camera'); }}>Show game camera</button>
-                  <button onClick={() => { commit({ camera: undefined }); setAngle('Perspective'); view.current?.('Perspective'); }}>Reset game camera</button>
+                  <button onClick={() => { const name = flat ? 'Front' : 'Perspective'; commit({ camera: undefined }); setAngle(name); view.current?.(name); }}>Reset game camera</button>
                 </>}
                 {graphics.mode === 'webgl' && <>
                   <hr/>
@@ -667,7 +689,7 @@ export function App({ initial, connection, example, open: sent }: {
                 </div>}
             </div>
             <div className="toolbox glass">
-              {software ? <span className="software-label">Software 3D</span> : tools.map(([name, Icon, title]) => <button key={name} className="icon" title={title} aria-pressed={tool === name && face === null && !brush}
+              {software ? <span className="software-label">Software 3D</span> : tools.map(([name, Icon, title]) => <button key={name} className="icon" title={title} aria-pressed={tool === name && face === null && !brush && !tileBrush}
                 onClick={() => selectTool(name)}><Icon /></button>)}
               <hr/><button className="icon" title="Frame selection (F)" onClick={focus}><Focus/></button>
               {!software && <button className="icon" title="Drop to surface (End)" disabled={!group.length} onClick={drop}><ArrowDownToLine/></button>}
@@ -679,18 +701,21 @@ export function App({ initial, connection, example, open: sent }: {
               <button onClick={() => setPlacing(undefined)}>Cancel</button></span>}
             {!software && face !== null && <span className="edit-mode">{editing ? 'Control mesh · Face ' : 'Editing face '}{face + 1}</span>}
             {!software && brush && selected?.terrain && <span className="edit-mode">Sculpt · {brush.mode}</span>}
+            {!software && tileBrush && selected?.tiles && <span className="edit-mode">{tileBrush.tile === '.' ? 'Erase tiles' : 'Paint tiles'}
+              <button onClick={() => setTileBrush(null)}>Done</button></span>}
           </div>
-          <AssetLibrary add={addKind} drag={dragAsset} arm={graphics.mode === 'map' ? undefined : setPlacing} importFile={() => open('.obj,.gltf,.glb,.bin,.jpg,.jpeg,.webp,.png,.blend,.zip,.godot,.tscn,.escn,.scn,.res,.tres,.gd,.gdshader,.shader')}
+          <AssetLibrary flat={flat} sprites={() => openSheet('')} add={addKind} drag={dragAsset} arm={graphics.mode === 'map' ? undefined : setPlacing} importFile={() => open('.obj,.gltf,.glb,.bin,.jpg,.jpeg,.webp,.png,.blend,.zip,.godot,.tscn,.escn,.scn,.res,.tres,.gd,.gdshader,.shader')}
             selected={several ? undefined : selected} patch={patchSelected} bone={activeBone} selectBone={selectBone}/>
         </>}
       </section>
       <Inspector key={'inspector-' + previewId} project={project} selected={selected} several={several ? <SeveralFields nodes={group} project={project} patch={patchAll}
           align={(axis, edge) => arrange((nodes, boxes, at) => align(nodes, boxes, at, edge))(axis)} distribute={arrange(distribute)} drop={drop}
           group={makeGroup} ungroup={() => patchAll(each({ group: undefined }))} rename={name => patchAll(each({ group: name }), 'group')}
-          prefab={() => showPrefabs(true)}/> : undefined} duplicate={duplicate} remove={remove} change={commit} patch={patchSelected}
+          combine={combine} fail={setError} prefab={() => showPrefabs(true)}/> : undefined} duplicate={duplicate} remove={remove} change={commit} patch={patchSelected}
         handle={handle} editLight={next => { editLight(next); if (next) { setTool('translate'); setTab('Scene'); } }}
         moveTarget={id => { choose(id); selectTool('translate'); }}
-        bone={activeBone} selectBone={selectBone} brush={brush} setBrush={setBrush} face={face} setFace={setFace} focus={focus} fail={setError}
+        bone={activeBone} selectBone={selectBone} brush={brush} setBrush={setBrush} tileBrush={tileBrush} setTileBrush={setTileBrush} openSheet={openSheet}
+        face={face} setFace={setFace} focus={focus} fail={setError}
         showCamera={tab === 'Scene' ? () => { setAngle('Game camera'); view.current?.('Game camera'); } : undefined}/>
     </>}
     <footer>
@@ -700,7 +725,7 @@ export function App({ initial, connection, example, open: sent }: {
       {playing ? <span>F3 for performance · {session.started && !session.paused ? 'Esc to pause, again to stop' : 'Esc to stop'}</span> : tab === 'Backend' ? <span>Web Container</span> : tab !== 'Scene' ? <span>{selected ? 'Selected ID    ' + selected.id : 'Choose an object to see its ID'}</span> :
         graphics.mode === 'map' ? <span>Select objects on the map and edit in Inspector</span> :
         software ? <span>Orbit, select a model and edit in Inspector</span> :
-        <button className="hints" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setShortcuts(true)}><Keyboard/><span>Drag <b>Orbit</b></span><span>Right drag <b>Pan</b></span><span>Scroll <b>Zoom</b></span><span>F <b>Focus</b></span></button>}
+        <button className="hints" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => setShortcuts(true)}><Keyboard/><span>Drag <b>{flat ? 'Pan' : 'Orbit'}</b></span>{!flat && <span>Right drag <b>Pan</b></span>}<span>Scroll <b>Zoom</b></span><span>F <b>Focus</b></span></button>}
       <span className="engine"><i/>{session?.paused ? 'Paused' : playing ? 'Running in ZIPP' : 'ZIPP'}<b>{playing ? backend || 'Starting…' : tab === 'Backend' ? 'XDB SQLite' : graphics.mode === 'map' && tab === 'Scene' ? '2D map' : software && tab === 'Scene' ? 'Software 3D' : 'WebGL 2'}</b></span>
     </footer>
     {exampleQuery !== undefined && <ExamplesPanel initialSearch={exampleQuery} load={openExample} preview={startPlay}
@@ -718,6 +743,7 @@ export function App({ initial, connection, example, open: sent }: {
       <AgentPreview project={project} change={commit} cancel={() => showSimulation(false)}/>
     </Suspense>}
     {starting && <NewScene cancel={() => showStarters(false)} open={data => { showStarters(false); replace(data); }}/>}
+    {sheet !== undefined && <SpriteEditor project={project} open={sheet} change={commit} cancel={() => openSheet(undefined)}/>}
     {prefabs && <PrefabLibrary project={project} selected={selected} also={group} change={commit}
       choose={id=>{choose(id);setTab('Scene');}} cancel={()=>showPrefabs(false)}/>}
     {importing && <ProjectImport choice={importing} cancel={() => setImporting(undefined)}

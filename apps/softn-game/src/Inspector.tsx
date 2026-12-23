@@ -4,6 +4,9 @@ import { AnimationLODFields } from './AnimationLODFields';
 import { LevelFields } from './LevelFields';
 import { NumberField, Vector, Slider, ColorField } from './Fields';
 import { AnimationFields, MaterialFields } from './EffectsFields';
+import { FlatFields, FlatObjectFields, SpriteFields, TileFields } from './FlatFields';
+import { LookFields } from './LookFields';
+import type { TileBrush } from './tilePaint';
 import { ConstraintFields } from './ConstraintFields';
 import { PhysicsFields } from './PhysicsFields';
 import { EnvironmentFields } from './EnvironmentFields';
@@ -25,8 +28,8 @@ import { useRef, useState, type ReactNode } from 'react';
 import { ListTree } from 'lucide-react';
 import { Menu } from './Menu';
 import { Axis3d, ChevronDown, Copy, Download, Gamepad2, Globe2, LocateFixed, PaintBucket,
-  Scan, SlidersHorizontal, Sun, Trash2, Waypoints, X, Film, Bone } from 'lucide-react';
-import { exportOBJ, extrudeFace, insetFace, moveFace, moveVertex, modifierPatch, primitiveMesh, primitives, roles,
+  Scan, Image as ImageIcon, LayoutGrid, Link, SlidersHorizontal, Sparkles, Sun, Trash2, Waypoints, X, Film, Bone } from 'lucide-react';
+import { attachedTo, exportOBJ, extrudeFace, insetFace, moveFace, moveVertex, modifierPatch, primitiveMesh, primitives, roles,
   type GameNode, type GameProject, type PolygonMesh, type Primitive, type Role, type TerrainBrush, type Vec3 } from '@softn/game';
 import { NodeIcon } from './library';
 import { download } from './projectState';
@@ -47,6 +50,10 @@ interface InspectorProps extends LightingProps {
   bone: number;
   selectBone: (bone: number) => void;
   setBrush: (brush: TerrainBrush | null) => void;
+  tileBrush: TileBrush | null;
+  setTileBrush: (brush: TileBrush | null) => void;
+  /** Open the sprite editor on a sheet. */
+  openSheet: (name: string) => void;
   /** Shown in place of the fields of one object. */
   several?: ReactNode;
   /** Look through the game camera in the viewport. */
@@ -65,6 +72,17 @@ function NameField({ value, change, maxLength = 80 }: { value: string; change: (
   return <input type="text" aria-label="Name" maxLength={maxLength} value={empty ? '' : value}
     onChange={e => { setEmpty(!e.target.value); if (e.target.value && e.target.value !== value) change(e.target.value); }}
     onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} onBlur={() => setEmpty(false)} />;
+}
+
+/** Let one object go along with another, like a hat with its head. */
+function AttachField({ node, nodes, patch }: { node: GameNode; nodes: GameNode[]; patch: InspectorProps['patch'] }) {
+  if (node.body || node.softBody || node.terrain || node.role === 'player' || node.role === 'pickup') return null;
+  const below = attachedTo(nodes, node.id);
+  return <label className="field"><span><Link size={12}/> Attached to</span>
+    <select aria-label="Attached to" value={node.attach ?? ''} onChange={e => patch({ attach: e.target.value || undefined })}>
+      <option value="">Nothing</option>
+      {nodes.filter(n => n !== node && !below.has(n.id)).map(n => <option key={n.id} value={n.id}>{n.name}</option>)}
+    </select></label>;
 }
 
 function InteractionFields({ node, project, patch }: Pick<InspectorProps, 'project'|'patch'> & {node: GameNode}) {
@@ -191,12 +209,16 @@ export function Inspector(props: InspectorProps) {
       {face !== null && node.mesh ? <MeshFields key={face} node={node} nodes={project.nodes} face={face} setFace={setFace} patch={patch} fail={props.fail} /> :
         <Section title="Transform" icon={<Axis3d/>}>
           <Vector title="Position" value={node.position} onChange={position => patch({ position }, 'position')}/>
-          {node.terrain ? <div className="field"><span>Rotation Y</span>
+          {node.tiles && project.flat ? <p>Tiles stand upright, one unit after the other. Change their size under Tiles.</p> : node.terrain ? <div className="field"><span>Rotation Y</span>
             <NumberField label="Rotation Y" min={-36000} max={36000} step={1} value={node.rotation[1]}
               onChange={y => patch({ rotation: [0,y,0] }, 'rotation')}/></div> :
             <Vector title="Rotation" value={node.rotation} min={-36000} max={36000} step={1} onChange={rotation => patch({ rotation }, 'rotation')}/>}
-          <Vector title="Scale" value={node.scale} min={0.01} max={100} onChange={scale => patch({ scale }, 'scale')}/>
+          {!(node.tiles && project.flat) && <Vector title="Scale" value={node.scale} min={0.01} max={100} onChange={scale => patch({ scale }, 'scale')}/>}
+          <AttachField node={node} nodes={project.nodes} patch={patch}/>
         </Section>}
+      {node.sprite && <Section title="Sprite" icon={<ImageIcon/>}><SpriteFields node={node} project={project} patch={patch} openSheet={props.openSheet}/></Section>}
+      {node.tiles && <Section title="Tiles" icon={<LayoutGrid/>}><TileFields node={node} project={project} patch={patch} brush={props.tileBrush}
+        setBrush={props.setTileBrush} openSheet={props.openSheet} fail={props.fail}/></Section>}
       {canEdit && <div className="actions edit-buttons">
         {face === null && <button onClick={() => {
           if (!node.mesh) patch({ kind: 'mesh', mesh: polygon() });
@@ -220,7 +242,7 @@ export function Inspector(props: InspectorProps) {
           bone={props.bone} selectBone={props.selectBone} patch={patch}/>}
       {node.model ? <Section title="Animation" icon={<Film/>}>
         <AnimationFields node={node} patch={patch} bone={props.bone} selectBone={props.selectBone}/>
-      </Section> : <Section title="Material" icon={<PaintBucket/>}>
+      </Section> : !node.sprite && !node.tiles && <Section title="Material" icon={<PaintBucket/>}>
         <MaterialFields node={node} patch={patch}/>
       </Section>}
       {!node.terrain && <Section title="Gameplay" icon={<Gamepad2/>}>
@@ -235,23 +257,26 @@ export function Inspector(props: InspectorProps) {
           (project.animationLOD ?? project.autoLOD ?? !!project.streaming) && !!node.model?.bones?.length) &&
           <label className="field"><span>Keep full detail</span><input type="checkbox" checked={!!node.fixedDetail}
             onChange={e=>patch({fixedDetail:e.target.checked})}/></label>}
+        {project.flat && !node.tiles && <FlatObjectFields node={node} project={project} patch={patch}/>}
         {node.role === 'player' && speed}
         {node.role === 'scenery' && <InteractionFields node={node} project={project} patch={patch}/>}
-        <p>{{
+        {!project.flat && <p>{{
           player: 'Move with WASD or the arrow keys. Press Space to jump.',
           pickup: 'Touch to collect. Collect every pickup to win.',
           solid: node.body ? 'Blocks the player.' : 'Blocks the player. Add a body to customize its collider.',
           scenery: node.softBody ? 'Remove the soft body under Physics before changing role or adding a rig.' : node.body ?
             'Its body under Physics decides what it collides with.' : 'Add a body under Physics to enable collisions.',
-        }[node.role]}</p>
+        }[node.role]}</p>}
       </Section>}
-      <Section title="Navigation" icon={<Waypoints/>}><NavigationFields project={project} node={node} change={change} patch={patch}/></Section>
+      {!project.flat && <Section title="Navigation" icon={<Waypoints/>}><NavigationFields project={project} node={node} change={change} patch={patch}/></Section>}
       <MotionFields project={project} selected={node} change={change}/>
       <ParticleFields node={node} nodes={project.nodes} patch={patch}/>
       <ObjectSound project={project} node={node} patch={patch} fail={props.fail}/>
-      <PhysicsFields project={project} node={node} change={change} patch={patch}/>
+      {!project.flat && <PhysicsFields project={project} node={node} change={change} patch={patch}/>}
     </div> : <div className="scroll">
       <div className="object-name"><Globe2 size={16}/><NameField value={project.name} maxLength={64} change={name => change({ name }, 'title')}/></div>
+      {project.flat && <Section title="2D game" icon={<Gamepad2/>}><FlatFields project={project} change={change}/></Section>}
+      <Section title="Look" icon={<Sparkles/>}><LookFields project={project} change={change}/></Section>
       <Section title="Environment" icon={<Sun/>}>
         <ColorField color={project.background} change={background => change({ background }, 'background')}/>
         <Slider label="Sunlight" value={project.sun} max={8} change={sun => change({ sun }, 'sun')}/>
@@ -268,7 +293,7 @@ export function Inspector(props: InspectorProps) {
           onChange={e => change({ sharePrimitives:e.target.checked })}/></label>
         <p>Repeated shapes can share vertex data to save memory. Clone the geometry before editing its vertices in a script.</p>
       </Section>
-      <LandscapeFields project={project} change={change}/>
+      {!project.flat && <LandscapeFields project={project} change={change}/>}
       <WeatherFields project={project} change={change}/>
       <AnimationLODFields project={project} change={change}/>
       <LevelFields project={project} change={change} fail={props.fail}/>
@@ -278,15 +303,15 @@ export function Inspector(props: InspectorProps) {
       <Section title="Display" icon={<AppWindow/>}><DisplayFields project={project} change={change}/></Section>
       <Section title="Sounds" icon={<Volume2/>}><SoundFields project={project} change={change} fail={props.fail}/></Section>
       <Section title="Lens and colour" icon={<Camera/>}><LensFields project={project} change={change}/></Section>
-      <Section title="Gameplay" icon={<Gamepad2/>}>
+      {!project.flat && <Section title="Gameplay" icon={<Gamepad2/>}>
         {speed}
         <div className="field"><span>Play radius</span><NumberField label="Play radius" min={0.1} max={500} value={project.radius}
           onChange={radius => change({ radius }, 'radius')}/></div>
         <p>Assign one object the Player role, then add pickups and obstacles. The play radius limits movement around the origin.</p>
-      </Section>
-      <Section title="Navigation" icon={<Waypoints/>}><NavigationFields project={project} change={change} patch={patch}/></Section>
+      </Section>}
+      {!project.flat && <Section title="Navigation" icon={<Waypoints/>}><NavigationFields project={project} change={change} patch={patch}/></Section>}
       <MotionFields project={project} change={change}/>
-      <PhysicsFields project={project} change={change} patch={patch}/>
+      {!project.flat && <PhysicsFields project={project} change={change} patch={patch}/>}
     </div>)}
   </aside>;
 }

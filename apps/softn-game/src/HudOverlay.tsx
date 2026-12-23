@@ -50,7 +50,7 @@ const padCss = `
 
 export function HudOverlay({ project }: { project: GameProject }) {
   const { visible, shape, screen } = useHudPreview();
-  const { hud, graph } = project;
+  const { hud, graph } = project, lives = project.flat?.lives;
   const stick = project.controls?.stick;
   const box = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLDivElement>(null);
@@ -104,8 +104,8 @@ export function HudOverlay({ project }: { project: GameProject }) {
       restart.textContent = 'Restart';
       root.append(restart);
     }
-    // Start values, with the numbers that Logic sets at the start.
-    const numbers = new Map<string, number>();
+    // Start values, with the numbers that a 2D game and Logic set at the start.
+    const numbers = new Map<string, number>(lives === undefined ? [] : [['lives', lives]]);
     const nodes = new Map(graph?.nodes.map(n => [n.id, n]));
     for (const start of graph?.nodes ?? []) if (start.kind === 'start') {
       for (let node = nodes.get(start.next ?? ''); node?.kind === 'set'; node = nodes.get(node.next ?? '')) {
@@ -114,7 +114,7 @@ export function HudOverlay({ project }: { project: GameProject }) {
     }
     view.update({ time: 0, score: 0, pickups: project.nodes.filter(n => n.role === 'pickup' && !n.hidden), numbers });
     view.screen(screen);
-  }, [shown, hud, graph, project.nodes, fixed, shape, screen, stick]);
+  }, [shown, hud, graph, project.nodes, lives, fixed, shape, screen, stick]);
   if (!shown) return null;
   return <div ref={box} className="hud-preview" aria-hidden data-shape={shape}>
     <div ref={page} style={fixed && { width: fixed.width, height: fixed.height, transform: 'translate(-50%,-50%) scale(' + scale + ')' }}/>

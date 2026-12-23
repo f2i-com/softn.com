@@ -4,3 +4,4 @@ export * from '@softn/game';
 export * from '../softn-game/src/bundle';
 export * from '../softn-game/src/restore';
 export * from './gameChanges';
+export { chime, soundWaves, type SoundWave } from '../softn-game/src/chime';

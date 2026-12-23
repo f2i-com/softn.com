@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { createGameCamera, frameCamera, lensScale, type GameLens, type GameProject } from '@softn/game';
+import { createGameCamera, frameCamera, lensScale, toneCurves, type GameLens, type GameProject } from '@softn/game';
 import { Vector3 } from 'three';
 import { edgeChoice, keepEdgesSmooth } from './edges';
 import { ColorField, NumberField, Slider } from './Fields';
@@ -49,23 +49,31 @@ export function LensFields({project,change}:{
     {plain ? <p>Edges are smooth without effects. Bloom, occlusion and the settings below add a choice of how to smooth them.</p> :
       <label className="field"><span>Edges</span><select value={edgeChoice(lens)} onChange={e=>{
         const edges=e.target.value;
-        set({edges:edges==='fast' || edges==='fine' ? edges : undefined,antialias:undefined});
+        set({edges:edges==='fast' || edges==='fine' || edges==='temporal' ? edges : undefined,antialias:undefined});
       }}>
-        <option value="off">Off</option><option value="fast">Fast</option><option value="fine">Fine</option>
+        <option value="off">Off</option><option value="fast">Fast</option><option value="fine">Fine</option><option value="temporal">Temporal</option>
       </select></label>}
     {lens.edges==='fine' && <p>Four samples per pixel. Phones and Performance quality use Fast.</p>}
+    {lens.edges==='temporal' && <p>Averages a run of pictures. It also calms the noise of reflections, contact shadows and mist.</p>}
     <label className="field" title="Draw a larger picture and shrink it. Off in Performance quality.">
       <input type="checkbox" checked={!!lens.supersample}
         onChange={e=>set({supersample:e.target.checked})}/>Supersampling</label>
     {lens.supersample && <p>Full screen in this window draws {supersampling}% of the width and height.
       {supersampling<120 && ' A window this large leaves little room for it. Try Fine edges.'}</p>}
-    <label className="field"><input type="checkbox" checked={!!lens.filmic}
-      onChange={e=>set({filmic:e.target.checked})}/>Filmic highlights</label>
+    <label className="field"><span>Tone curve</span><select value={lens.toneMapping ?? (lens.filmic ? 'filmic' : '')}
+      onChange={e=>set({toneMapping:e.target.value as GameLens['toneMapping'] || undefined,filmic:undefined})}>
+      <option value="">None</option>{toneCurves.map(c=><option key={c} value={c}>{{filmic:'Filmic',aces:'ACES',agx:'AgX',neutral:'Neutral'}[c]}</option>)}
+    </select></label>
     <Slider label="Exposure" min={-6} max={6} step={.05} value={lens.exposure ?? 0} change={exposure=>set({exposure})}/>
+    <Slider label="Auto exposure" value={lens.autoExposure ?? 0} change={autoExposure=>set({autoExposure})}/>
     <Slider label="Warmth" min={-1} value={lens.warmth ?? 0} change={warmth=>set({warmth})}/>
     <Slider label="Contrast" max={2} value={lens.contrast ?? 1} change={contrast=>set({contrast})}/>
     <Slider label="Saturation" max={2} value={lens.saturation ?? 1} change={saturation=>set({saturation})}/>
     <Slider label="Vignette" value={lens.vignette ?? 0} change={vignette=>set({vignette})}/>
+    <Slider label="Motion blur" value={lens.motionBlur ?? 0} change={motionBlur=>set({motionBlur})}/>
+    <Slider label="Sharpen" value={lens.sharpen ?? 0} change={sharpen=>set({sharpen})}/>
+    <Slider label="Film grain" value={lens.grain ?? 0} change={grain=>set({grain})}/>
+    <Slider label="Colour fringe" value={lens.fringe ?? 0} change={fringe=>set({fringe})}/>
     <Slider label="Lens blur" max={24} step={.5} value={lens.aperture ?? 0} change={aperture=>set({aperture})}/>
     <label className="field"><span>Set focus</span>
       <select value="" onChange={e=>focus(e.target.value)}>
@@ -93,6 +101,9 @@ export function LensFields({project,change}:{
     </>}
     {!!project.occlusion && <Slider label="Occlusion radius" min={.05} max={10} step={.05}
       value={lens.occlusionRadius ?? .8} change={occlusionRadius=>set({occlusionRadius})}/>}
+    <h3>Contact shadows</h3>
+    <Slider label="Contact shadow" value={lens.contactShadows ?? 0} change={contactShadows=>set({contactShadows})}/>
+    {!!lens.contactShadows && <Slider label="Shadow reach" min={.05} max={5} step={.05} value={lens.contactDistance ?? .4} change={contactDistance=>set({contactDistance})}/>}
     <h3>Volumetric fog</h3>
     <Slider label="Mist density" max={2} step={.005} value={lens.mist ?? 0} change={mist=>set({mist})}/>
     {!!lens.mist && <>
@@ -101,6 +112,7 @@ export function LensFields({project,change}:{
         onChange={mistHeight=>set({mistHeight})}/></div>
       <Slider label="Height falloff" max={10} step={.05} value={lens.mistFalloff ?? .4} change={mistFalloff=>set({mistFalloff})}/>
       <Slider label="Scattering" max={5} step={.05} value={lens.scattering ?? 1} change={scattering=>set({scattering})}/>
+      <Slider label="Sun shafts" max={5} step={.05} value={lens.sunScattering ?? 0} change={sunScattering=>set({sunScattering})}/>
       <div className="field"><span>Mist distance</span><NumberField label="Mist distance" min={.1} max={1000}
         value={lens.mistDistance ?? 45} onChange={mistDistance=>set({mistDistance})}/></div>
       <p>Density falls above the layer. Up to three visible point or spot lights scatter through the mist.</p>

@@ -34,8 +34,8 @@ async function walkTo([x, , z]: number[], near: number, limit = 1500) {
   throw new Error('Did not arrive at ' + x + ', ' + z);
 }
 
-it('starts from four projects that open again after an export', () => {
-  expect(starters.map(s => s.name)).toEqual(['Empty', 'Collect', 'Platformer', 'Explore']);
+it('starts from projects that open again after an export', () => {
+  expect(starters.map(s => s.name)).toEqual(['Empty', 'Collect', 'Platformer', 'Explore', 'Empty 2D', '2D platformer', '2D adventure', '2D shooter']);
   for (const starter of starters) {
     const project = validateProject(starter.create());
     const { code = starterCode, language = 'js' } = project;
@@ -82,6 +82,68 @@ it('wins Explore by using the three lanterns', async () => {
   expect(game.numbers.get('found')).toBe(3);
   expect(game.outcome).toBe('win');
 }, 60000);
+
+it('wins the 2D platformer by running to the flag, and loses it by standing in the spikes', async () => {
+  const project = make('2d-platformer'), game = await play(project), flat = game.flat!, map = project.nodes.find(n => n.tiles)!.tiles!;
+  const foes = project.nodes.filter(n => n.flat?.touch === 'hurt');
+  for (let ticks = 0; ticks < 3600 && !game.outcome; ticks++) {
+    const { x, y } = game.player!.position, feet = y - .45;
+    const touch = (dx: number, dy: number) => map.key[flat.tileAt(x + dx, feet + dy) ?? '']?.touch;
+    const holds = (dy: number) => ['solid', 'platform', 'bounce'].includes(touch(.7, dy) ?? '');
+    const foe = foes.some(({ id }) => { const { visible, position: p } = game.objects.get(id)!; return visible && Math.abs(p.x - x - 1.1) < .7 && Math.abs(p.y - y) < 1; });
+    const ahead = touch(.9, .3) === 'solid' || touch(.5, .3) === 'solid' || !holds(-.3) && !holds(-1.3) || touch(1.2, -.3) === 'hurt' || foe;
+    // Holding the key makes the jump a high one.
+    await session.advance(1, flat.vy > 0 || flat.grounded && ahead ? ['right', 'jump'] : ['right']);
+  }
+  expect(game.outcome).toBe('win');
+  expect(game.score).toBeGreaterThan(0);
+  session.dispose();
+  const again = await play(project);
+  for (let ticks = 0; ticks < 6000 && !again.outcome; ticks += 4) await session.advance(4, ['right']);
+  expect(again.outcome).toBe('lose');
+}, 30000);
+
+it('wins the 2D adventure by walking round the hedges to every coin, slimes or not', async () => {
+  const project = make('2d-adventure'), game = await play(project), flat = game.flat!, map = project.nodes.find(n => n.tiles)!.tiles!;
+  const wide = map.rows[0].length, high = map.rows.length, cell = (p: { x: number; y: number }) => [Math.floor(p.x), Math.floor(p.y)];
+  const free = (x: number, y: number) => map.key[flat.tileAt(x + .5, y + .5) ?? '']?.touch === undefined;
+  /** The next square on the shortest way to a coin, searched from the coins to the player. */
+  const step = () => {
+    const left = game.pickups.filter(coin => game.objects.get(coin.id)!.visible).map(coin => cell(game.objects.get(coin.id)!.position));
+    const [px, py] = cell(game.player!.position), seen = new Set(left.map(String)), queue = [...left];
+    for (const [x, y] of queue) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      if (x + dx === px && y + dy === py) return [x, y];
+      const to = [x + dx, y + dy];
+      if (to[0] < 0 || to[1] < 0 || to[0] >= wide || to[1] >= high || seen.has(String(to)) || !free(to[0], to[1])) continue;
+      seen.add(String(to));
+      queue.push(to);
+    }
+  };
+  for (let ticks = 0; ticks < 9000 && !game.outcome && !game.won; ticks += 2) {
+    const to = step(), { x, y } = game.player!.position, keys: ('left' | 'right' | 'forward' | 'backward')[] = [];
+    if (to && Math.abs(to[0] + .5 - x) > .12) keys.push(to[0] + .5 > x ? 'right' : 'left');
+    if (to && Math.abs(to[1] + .5 - y) > .12) keys.push(to[1] + .5 > y ? 'forward' : 'backward');
+    await session.advance(2, keys);
+  }
+  expect(game.score).toBe(6);
+  expect(game.won).toBe(true);
+}, 30000);
+
+it('wins the 2D shooter by firing from under the raiders, and loses the ship among them', async () => {
+  const project = make('2d-shooter'), game = await play(project), flat = game.flat!;
+  const raiders = project.nodes.filter(n => n.flat?.health).map(n => game.objects.get(n.id)!);
+  for (let ticks = 0; ticks < 9000 && !game.outcome; ticks += 2) {
+    const { x } = game.player!.position, there = raiders.filter(r => r.visible).sort((a, b) => Math.abs(a.position.x - x) - Math.abs(b.position.x - x))[0];
+    flat.shoot(0, 1);
+    await session.advance(2, there && Math.abs(there.position.x - x) > .3 ? [there.position.x > x ? 'right' : 'left'] : []);
+  }
+  expect(game.numbers.get('defeated')).toBe(12);
+  expect(game.outcome).toBe('win');
+  session.dispose();
+  const again = await play(project);
+  for (let ticks = 0; ticks < 6000 && !again.outcome; ticks += 4) await session.advance(4, again.player!.position.y < 4 ? ['forward'] : []);
+  expect(again.outcome).toBe('lose');
+}, 30000);
 
 it('names what keeps a game from being played', () => {
   const collect = make('collect'), about = (project: GameProject) => playProblems(project).map(({ id, text, radius }) => ({ id, text, radius }));
