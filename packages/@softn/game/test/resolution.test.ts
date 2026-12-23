@@ -73,7 +73,7 @@ it('backs off a failed upgrade before trying full quality again',()=>{
 
 it('reduces sustained multi-second frames without treating a pause as rendering work',()=>{
   const r=new AdaptiveResolution();
-  for(const ms of [2660,16,2650,2670,5000,2700,2600])expect(r.update(ms)).toBe(false);
+  for(const ms of [2660,16,2650,2670,15000,2700,2600])expect(r.update(ms)).toBe(false);
   expect(r.scale).toBe(1);
   expect(r.update(2650)).toBe(true);
   expect(r.scale).toBe(.5);
@@ -81,6 +81,10 @@ it('reduces sustained multi-second frames without treating a pause as rendering 
   expect(r.scale).toBe(.75);
   for(const ms of [1700,1350,1900])r.update(ms);
   expect(r.scale).toBe(.5);
+  // The slowest computers need it most.
+  const slowest=new AdaptiveResolution();
+  expect([9000,6500,7000].map(ms=>slowest.update(ms))).toEqual([false,false,true]);
+  expect(slowest.scale).toBe(.5);
   const fixed=new AdaptiveResolution(1);
   for(let i=0;i<6;i++)expect(fixed.update(2600)).toBe(false);
   expect(fixed.scale).toBe(1);

@@ -21,7 +21,8 @@ export class AdaptiveResolution {
     // A single long gap may be a paused tab. A sustained run below 2 FPS
     // can instead be software rendering several reflection passes. Count
     // those frames even when each would reset the normal timing window.
-    this.stalls=ms>=500 && ms<5000 ? this.stalls+1 : 0;
+    // The container stops an app whose frame takes 15 seconds.
+    this.stalls=ms>=500 && ms<15000 ? this.stalls+1 : 0;
     if(this.stalls>=3 && this.scale>.5)return this.reduce(.5);
     if(!(ms>0 && ms<1500)){
       this.slow=this.severe=this.pressure=this.recovery=this.probeMs=0;

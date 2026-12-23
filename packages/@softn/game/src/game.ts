@@ -873,9 +873,10 @@ export function startGameDriver(project:GameProject,hooks:GameHooks,canvas:HTMLC
   const resolution=new AdaptiveResolution(project.renderScale);
   let width=0,height=0;
   const quality=()=>project.playQuality ?? (resolution.scale<1 ? 'performance' : 'full');
+  const applyQuality=()=>game.setPlayQuality(quality(),project.playQuality!=='full');
   const applyResolution=()=>{
     renderer.setSize(Math.max(1,Math.round(width*resolution.scale)), Math.max(1,Math.round(height*resolution.scale)), false);
-    game.setPlayQuality(quality(),project.playQuality!=='full');
+    applyQuality();
   };
   const camera=game.camera;
   const autoEye=camera.position.clone(),autoOrientation=camera.quaternion.clone(),autoUp=camera.up.clone();
@@ -1037,6 +1038,8 @@ export function startGameDriver(project:GameProject,hooks:GameHooks,canvas:HTMLC
         frame=requestAnimationFrame(tick);
         return;
       }
+      // A script that reads the scene in again, to change its light for instance, gets it as it was authored.
+      if(game.scene.userData.softnFast===undefined)applyQuality();
       const updated=trace || budget ? performance.now() : 0;
       const drawTiming=trace ? {cull:0,list:0,renderer:0} : undefined;
       game.drawView(()=>renderGameFrame(renderer,game.scene,game.camera,budget?.predict,drawTiming));

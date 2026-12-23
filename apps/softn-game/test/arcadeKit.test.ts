@@ -17,6 +17,8 @@ it('calls a picture late that is late for seconds, however slow it is', () => {
     expect(lateAfter(() => interval), `${interval} ms`).toBeGreaterThan(2.9);
     expect(lateAfter(() => interval), `${interval} ms`).toBeLessThan(7);
   }
+  // Of pictures that take seconds, the fourth in a row says enough.
+  for (const interval of [1200, 6000]) expect(lateAfter(() => interval), `${interval} ms`).toBe(interval * 4 / 1000);
 });
 it('forgives the pauses of loading, a screen of another rate and a page that nobody saw', () => {
   expect(lateAfter(() => 16.7)).toBeUndefined();

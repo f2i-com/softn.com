@@ -636,6 +636,24 @@ describe('scene and canvas lifecycle', () => {
     session.dispose();
   });
 
+  it('keeps the reduced quality when a script reads the scene in again',()=>{
+    const {canvas,renderer,request}=browser();
+    const frames:string[]=[];
+    const session=mountGame(canvas,level(),{frameTiming:t=>frames.push(t.quality)}),{game}=session;
+    const next=()=>request.mock.calls.at(-1)![0](request.mock.calls.length*100);
+    for(let i=0;i<8;i++)next();
+    expect(session.renderScale).toBe(.5);
+    expect(game.scene.userData.softnFast).toBe(true);
+    const sizes=renderer.setSize.mock.calls.length;
+    game.sync({...game.project,background:'#102030'});
+    next();
+    expect(frames.at(-1)).toBe('performance');
+    expect(game.sun.shadow.mapSize.x).toBe(512);
+    expect(game.scene.userData.softnFast).toBe(true);
+    expect(renderer.setSize).toHaveBeenCalledTimes(sizes);
+    session.dispose();
+  });
+
   it('can unmount inside a game hook without rendering or scheduling another frame', () => {
     const { canvas, renderer, request } = browser();
     const session = mountGame(canvas, level(), { update: () => session.dispose() });
