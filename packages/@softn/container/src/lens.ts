@@ -1,3 +1,5 @@
+import { toneCurves, type ToneCurve } from './cinema-settings';
+
 /** Optional effects in the existing linear colour/depth pass. Defaults are neutral. */
 export interface GameLens {
   /** Exposure adjustment in stops. */
@@ -10,8 +12,10 @@ export interface GameLens {
   vignette?: number;
   antialias?: boolean;
   /** 'fast' filters the finished picture. 'fine' draws four samples per pixel, and
-   * falls back to 'fast' on phones, in performance quality or when memory is short. */
-  edges?: 'fast'|'fine';
+   * falls back to 'fast' on phones, in performance quality or when memory is short.
+   * 'temporal' averages a run of pictures, each moved by part of a pixel. It also
+   * smooths shiny specks, thin wires and the noise of the other effects. */
+  edges?: 'fast'|'fine'|'temporal';
   /** Resolve a larger linear-light image on small canvases at full quality. */
   supersample?: boolean;
   /** Maximum defocus radius in pixels at 1080p. */
@@ -33,6 +37,22 @@ export interface GameLens {
   mistFalloff?: number;
   mistDistance?: number;
   scattering?: number;
+  /** How much the mist catches of the sun. With its shadows this draws the shafts. */
+  sunScattering?: number;
+  /** Short shadows where things touch, too fine for the shadow map. */
+  contactShadows?: number;
+  /** Their reach in world units. */
+  contactDistance?: number;
+  /** How bright light turns into display colour. Without it, `filmic` decides. */
+  toneMapping?: ToneCurve;
+  /** Follow the brightness of the picture as an eye does. */
+  autoExposure?: number;
+  /** Part of a frame the shutter stays open. A film camera has 0.5. */
+  motionBlur?: number;
+  sharpen?: number;
+  grain?: number;
+  /** Red and blue drift apart towards the corners. */
+  fringe?: number;
 }
 
 const between = (v:unknown,lo:number,hi:number) => v===undefined ||
@@ -43,7 +63,11 @@ export function validLens(value:unknown):value is GameLens {
   return (v.filmic===undefined || typeof v.filmic==='boolean') &&
     (v.antialias===undefined || typeof v.antialias==='boolean') &&
     (v.supersample===undefined || typeof v.supersample==='boolean') &&
-    (v.edges===undefined || v.edges==='fast' || v.edges==='fine') &&
+    (v.edges===undefined || v.edges==='fast' || v.edges==='fine' || v.edges==='temporal') &&
+    (v.toneMapping===undefined || toneCurves.includes(v.toneMapping)) &&
+    between(v.sunScattering,0,5) && between(v.contactShadows,0,1) && between(v.contactDistance,.05,5) &&
+    between(v.autoExposure,0,1) && between(v.motionBlur,0,1) && between(v.sharpen,0,1) &&
+    between(v.grain,0,1) && between(v.fringe,0,1) &&
     between(v.exposure,-6,6) && between(v.saturation,0,2) && between(v.contrast,0,2) &&
     between(v.warmth,-1,1) && between(v.vignette,0,1) && between(v.aperture,0,24) &&
     between(v.focusDistance,.01,10000) && between(v.focusRange,0,10000) &&

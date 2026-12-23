@@ -66,7 +66,7 @@ vec3 surfaceNormal(vec2 uv,vec3 p) {
 
 float visibility(vec2 uv,vec3 p,vec3 n) {
   vec2 px=1./vec2(textureSize(depths,0));
-  float projected=.5*toClip[1][1]/max(.001,toClip[3][3]-p.z*toClip[2][3]);
+  float projected=.5*toClip[1][1]/max(.001,toClip[3][3]+p.z*toClip[2][3]);
   float projectedRadius=reach*projected/px.y;
   float fade=${occlusionFade};
   if(fade<=0.)return 1.;

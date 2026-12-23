@@ -19,6 +19,7 @@ import { SceneColorPass } from './scene-color';
 import { validEnvironment } from './studio-sky';
 import { validSky, validSkyLook } from './sky-dome';
 import { validLens } from './lens';
+import { surfaceMap, surfaceSide, validSurfaceRequest } from './surface-maps';
 import { decodeStudioTextures } from './studio-textures';
 import type { StudioGPU } from './studio-webgpu';
 import { clothPacket } from './webgpu-physics-data';
@@ -1361,6 +1362,13 @@ export class ThreeWorkerHost {
         tex = new THREE.DataTexture(data as BufferSource, w, h, fmt, typ);
         entry.textures.set(id, tex);
       }
+    } else if (kind === 'surface') {
+      const request=spec.surface;
+      if (tex || !validSurfaceRequest(request)) return;
+      const bytes=surfaceSide*surfaceSide*4;
+      if (entry.allocatedBytes + bytes > MAX_THREE_CUMULATIVE_BYTES || !this.trackResourceBytes(entry, `tex:${id}`, bytes)) return;
+      tex = new THREE.DataTexture(surfaceMap(request.kind,request.map,request.color,request.second), surfaceSide, surfaceSide);
+      entry.textures.set(id, tex);
     } else if (kind === 'img') {
       const bmp = typeof spec.ref === 'string' ? (resolvers?.getImageBitmap?.(spec.ref) ?? null) : null;
       if (!tex) {
@@ -1588,7 +1596,7 @@ export class ThreeWorkerHost {
       'vertexColors', 'wireframe', 'depthWrite', 'depthTest', 'toneMapped', 'blending',
       'fog', 'alphaTest', 'size', 'sizeAttenuation', 'polygonOffset', 'polygonOffsetFactor',
       'polygonOffsetUnits', 'linewidth', 'dashSize', 'gapSize', 'scale', 'visible',
-      'flatShading', 'dithering', 'lights', 'clipping',
+      'flatShading', 'dithering', 'lights', 'clipping', 'clearcoat', 'clearcoatRoughness',
     ];
     for (const k of scalarKeys) {
       if (k in spec && k in m) {
@@ -1598,7 +1606,7 @@ export class ThreeWorkerHost {
         m[k] = spec[k];
       }
     }
-    const texKeys = ['map', 'alphaMap', 'emissiveMap', 'roughnessMap', 'metalnessMap', 'normalMap'];
+    const texKeys = ['map', 'alphaMap', 'emissiveMap', 'roughnessMap', 'metalnessMap', 'normalMap', 'aoMap'];
     for (const tk of texKeys) {
       if (tk in spec && tk in m) {
         const tid = Number(spec[tk]);

@@ -1,5 +1,7 @@
 import type { Camera, Material, Scene, ShaderMaterial, Vector2, WebGLRenderer, WebGLRenderTarget } from 'three';
 import { BloomPass } from './bloom';
+import { cinematic } from './cinema-settings';
+import { CinemaGL } from './cinema-webgl';
 import { validLens } from './lens';
 import { StudioSky } from './studio-sky';
 import { drawnSky, skyAngle, SkyDome } from './sky-dome';
@@ -12,6 +14,7 @@ type Three = typeof import('three');
 export class SceneColorPass {
   private target?: WebGLRenderTarget;
   private bloom?: BloomPass;
+  private cinema?: CinemaGL;
   private reflection?: PlanarReflection;
   private readonly water:WaterSurfaces = new Map();
   private readonly sky;
@@ -107,13 +110,24 @@ export class SceneColorPass {
     const level = (v:unknown) => typeof v === 'number' && Number.isFinite(v) ? Math.max(0,Math.min(2,v)) : 0;
     const amount = level(scene.userData.softnBloom), ao=level(scene.userData.softnOcclusion);
     const lens=validLens(scene.userData.softnLens) ? scene.userData.softnLens : undefined;
+    if (lens && cinematic(lens)) {
+      this.dropBloom();
+      this.cinema ??= new CinemaGL(this.three,this.reserveBloom);
+      if (this.cinema.render(renderer,scene,camera,this.viewport,lens)) return;
+    }
+    this.cinema?.dispose();
+    this.cinema=undefined;
     if (amount || ao || lens) {
       this.bloom ??= new BloomPass(this.three,this.reserveBloom);
       if (this.bloom.render(renderer,scene,camera,amount,this.viewport,ao,lens)) return;
     }
+    this.dropBloom();
+    renderer.render(scene, camera);
+  }
+
+  private dropBloom() {
     this.bloom?.dispose();
     this.bloom = undefined;
-    renderer.render(scene, camera);
   }
 
   private capture(renderer: WebGLRenderer, scene: Scene, camera: Camera) {
@@ -160,8 +174,9 @@ export class SceneColorPass {
     this.dome=undefined;
     this.reflection?.dispose();
     this.reflection=undefined;
-    this.bloom?.dispose();
-    this.bloom = undefined;
+    this.dropBloom();
+    this.cinema?.dispose();
+    this.cinema=undefined;
     this.releaseTarget();
   }
 

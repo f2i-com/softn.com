@@ -709,6 +709,10 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         spec.slot = tex.userData.softnTextureId;
         spec.w = img.width;
         spec.h = img.height;
+      } else if (tex.isDataTexture && img && !img.data && tex.userData && tex.userData.softnSurface) {
+        // A named surface. The renderer draws its picture.
+        spec.kind = 'surface';
+        spec.surface = tex.userData.softnSurface;
       } else if (tex.isDataTexture && img && img.data) {
         var enc = encodeTypedArray(img.data);
         spec.kind = 'data';
@@ -897,6 +901,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       var normalMapId = mat.normalMap ? this._syncTexture(mat.normalMap) : 0;
       var roughnessMapId = mat.roughnessMap ? this._syncTexture(mat.roughnessMap) : 0;
       var metalnessMapId = mat.metalnessMap ? this._syncTexture(mat.metalnessMap) : 0;
+      var aoMapId = mat.aoMap ? this._syncTexture(mat.aoMap) : 0;
       var ns = normalMapId && mat.normalScale;
 
       var c = mat.color;
@@ -917,7 +922,8 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         (mat.polygonOffset ? 256 : 0) | (mat.flatShading ? 512 : 0) | (mat.sizeAttenuation ? 1024 : 0);
       if (id && st && st.flags === flags && st.version === mat.version && st.defSig === defSig &&
           st.mapId === mapId && st.alphaMapId === alphaMapId && st.emissiveMapId === emissiveMapId &&
-          st.normalMapId === normalMapId && st.roughnessMapId === roughnessMapId && st.metalnessMapId === metalnessMapId &&
+          st.normalMapId === normalMapId && st.roughnessMapId === roughnessMapId && st.metalnessMapId === metalnessMapId && st.aoMapId === aoMapId &&
+          st.clearcoat === mat.clearcoat && st.coatRoughness === mat.clearcoatRoughness &&
           st.nsx === (ns ? ns.x : 0) && st.nsy === (ns ? ns.y : 0) &&
           st.r === (c && c.r) && st.g === (c && c.g) && st.b === (c && c.b) &&
           st.er === (em && em.r) && st.eg === (em && em.g) && st.eb === (em && em.b) &&
@@ -990,7 +996,12 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       if (normalMapId || (st && st.normalMapId)) spec.normalMap = normalMapId;
       if (roughnessMapId || (st && st.roughnessMapId)) spec.roughnessMap = roughnessMapId;
       if (metalnessMapId || (st && st.metalnessMapId)) spec.metalnessMap = metalnessMapId;
+      if (aoMapId || (st && st.aoMapId)) spec.aoMap = aoMapId;
       if (ns) spec.normalScale = [ns.x, ns.y];
+      if (typeof mat.clearcoat === 'number') {
+        spec.clearcoat = mat.clearcoat;
+        spec.clearcoatRoughness = mat.clearcoatRoughness;
+      }
 
       var uSigs = Object.create(null);
       if (isShader) {
@@ -1018,7 +1029,8 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       this._matState.set(mat, {
         id:id, flags:flags, version:mat.version, defSig:defSig, uSigs:uSigs, seq:this._renderSeq,
         mapId:mapId, alphaMapId:alphaMapId, emissiveMapId:emissiveMapId,
-        normalMapId:normalMapId, roughnessMapId:roughnessMapId, metalnessMapId:metalnessMapId,
+        normalMapId:normalMapId, roughnessMapId:roughnessMapId, metalnessMapId:metalnessMapId, aoMapId:aoMapId,
+        clearcoat:mat.clearcoat, coatRoughness:mat.clearcoatRoughness,
         nsx:ns ? ns.x : 0, nsy:ns ? ns.y : 0,
         r:c && c.r, g:c && c.g, b:c && c.b, er:em && em.r, eg:em && em.g, eb:em && em.b,
         emissiveIntensity:mat.emissiveIntensity, roughness:mat.roughness, metalness:mat.metalness,
@@ -1301,7 +1313,10 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
           aperture:lens.aperture, focusDistance:lens.focusDistance, focusRange:lens.focusRange,
           reflections:lens.reflections, reflectionDistance:lens.reflectionDistance, reflectionHeight:lens.reflectionHeight,
           occlusionRadius:lens.occlusionRadius, mist:lens.mist, mistColor:lens.mistColor, mistHeight:lens.mistHeight,
-          mistFalloff:lens.mistFalloff, mistDistance:lens.mistDistance, scattering:lens.scattering } : null;
+          mistFalloff:lens.mistFalloff, mistDistance:lens.mistDistance, scattering:lens.scattering,
+          sunScattering:lens.sunScattering, contactShadows:lens.contactShadows, contactDistance:lens.contactDistance,
+          toneMapping:lens.toneMapping, autoExposure:lens.autoExposure, motionBlur:lens.motionBlur,
+          sharpen:lens.sharpen, grain:lens.grain, fringe:lens.fringe } : null;
         var skySig = sky ? '|' + sky.preset + '|' + sky.intensity + '|' + sky.rotation + '|' + sky.background + (sky.sky ? '|' + JSON.stringify(sky.sky) : '') : '';
         var fast = !!(obj.userData && obj.userData.softnFast === true);
         var prepare = !!(obj.userData && obj.userData.softnRetainFrame === true);
@@ -1457,6 +1472,14 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
       this.softnFrameReused = !!(scene.userData && scene.userData.softnRetainFrame === true &&
         this.autoClear && this._presentedScene === sceneId && this._presentedCamera === cameraId &&
         !this._ops.length && !this._pendingDeletes.length && this._renderSeq % SWEEP_EVERY !== 0);
+      // The temporal filter averages a run of pictures. Draw that many more
+      // before the last one may stand, or edges would freeze half smoothed.
+      var film = scene.userData && scene.userData.softnLens;
+      if (this._ops.length) this._settle = !film ? 0 : film.autoExposure ? 90 : film.edges === 'temporal' ? 24 : 0;
+      else if (this.softnFrameReused && this._settle > 0) {
+        this._settle--;
+        this.softnFrameReused = false;
+      }
       if (this.softnFrameReused) {
         this.info.render.frame++;
         return;

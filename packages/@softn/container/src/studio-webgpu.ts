@@ -7,6 +7,8 @@ import { WebGPUPreparation } from './webgpu-preparation';
 import { WebGPUUploads } from './webgpu-uploads';
 import { WebGPUVisibility } from './webgpu-visibility';
 import { WebGPUPost } from './webgpu-post';
+import { cinematic } from './cinema-settings';
+import { CinemaGPU } from './cinema-webgpu';
 import { WebGPUViews } from './webgpu-reflections';
 import { WebGPUPhysics } from './webgpu-physics';
 import { WebGPUShaderCache } from './webgpu-shader-cache';
@@ -65,6 +67,7 @@ export class StudioGPU {
   private readonly sky:StudioSky;
   private dome?:SkyDome;
   private post?:WebGPUPost;
+  private cinema?:CinemaGPU;
   private stopped=false;
   private failed=false;
   private reserve?:Reserve;
@@ -136,14 +139,21 @@ export class StudioGPU {
       this.views.capture(this.renderer,scene,camera);
       this.culling.begin(scene,camera,reserve,walls);
       const composite=lens || scene.userData.softnBloom || scene.userData.softnOcclusion;
-      if(composite) {
+      const film=!!lens && cinematic(lens);
+      if(film) {
+        this.post?.suspend();
+        this.cinema??=new CinemaGPU(this.kit,this.device,this.context,this.shaders);
+        this.cinema.render(this.renderer,scene,camera,reserve,lens);
+      } else if(composite) {
+        this.cinema?.suspend();
         this.post??=new WebGPUPost(this.kit,this.device,this.context,this.shaders);
         this.post.render(this.renderer,scene,camera,reserve);
       } else {
-        if(this.post?.suspend())reserve('gpu-post',0);
+        const held=this.post?.suspend(),used=this.cinema?.suspend();
+        if(held || used)reserve('gpu-post',0);
         this.renderer.render(scene,camera);
       }
-      this.preparation.schedule(scene,camera,composite ? this.post?.target : undefined);
+      this.preparation.schedule(scene,camera,film ? this.cinema?.target : composite ? this.post?.target : undefined);
     } finally {
       this.dome?.end();
       this.culling.end();
@@ -170,6 +180,7 @@ export class StudioGPU {
       this.uploads.dispose();
       this.culling.dispose();
       this.post?.dispose();
+      this.cinema?.dispose();
       this.views.dispose();
       this.physics.dispose();
       this.sky.dispose();
