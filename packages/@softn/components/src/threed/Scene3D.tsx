@@ -11,6 +11,7 @@ import {
   useAppScope,
   useCapabilityState,
 } from '@softn/core';
+import { safeMipmaps } from '../../../container/src/mipmaps';
 import {
   detectModelFormat,
   importBokehPass,
@@ -4114,6 +4115,7 @@ export function Scene3D({
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias, alpha });
+      safeMipmaps(renderer.getContext());
     } catch {
       setNoWebGL(true);
       return;

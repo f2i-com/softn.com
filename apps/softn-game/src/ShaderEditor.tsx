@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Check, RefreshCw } from 'lucide-react';
-import { createModel, createShader, defaultProgram, disposeObject, shaderSamplers, validateShader,
+import { createModel, createShader, defaultProgram, disposeObject, safeMipmaps, shaderSamplers, validateShader,
   renderGameFrame, disposeGameRenderer,
   type GameNode, type ShaderProgram, type SurfaceShader } from '@softn/game';
 import { StudioDialog } from './StudioDialog';
@@ -43,7 +43,7 @@ export const noPreview = 'No 3D preview in this browser. You can still edit and 
  * missing, and `available` says so whenever the browser takes the context away. */
 export function mountShaderPreview(canvas: HTMLCanvasElement, node: GameNode, available: (yes: boolean) => void) {
   let renderer: THREE.WebGLRenderer;
-  try { renderer = new THREE.WebGLRenderer({ antialias: true, canvas }); }
+  try { renderer = new THREE.WebGLRenderer({ antialias: true, canvas }); safeMipmaps(renderer.getContext()); }
   catch {
     available(false);
     return { compile(shader: SurfaceShader) { validateShader(shader); }, dispose() {} };

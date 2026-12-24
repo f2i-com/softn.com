@@ -17,6 +17,10 @@ export class TestWebGLRenderer {
   outputColorSpace = '';
   capabilities = { getMaxAnisotropy: () => 4 };
   renders = 0;
+  /** There is no graphics context behind this renderer. */
+  getContext(): unknown {
+    return null;
+  }
   /** Every size and pixel ratio it was given, in order. */
   sizes: Array<[number, number]> = [];
   pixelRatios: number[] = [];

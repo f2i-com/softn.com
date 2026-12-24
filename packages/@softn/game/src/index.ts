@@ -1,5 +1,6 @@
 export * from './terrain-stream';
 export { maxTextureAssets, packedTextureMarker, textureAssetPath } from '../../container/src/studio-textures';
+export { safeMipmaps } from '../../container/src/mipmaps';
 export { cinematic, settleFrames, toneCurves, type ToneCurve } from '../../container/src/cinema-settings';
 export { studioRenderSettings } from '../../container/src/studio-render-settings';
 export * from './weather';

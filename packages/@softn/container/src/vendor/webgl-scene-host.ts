@@ -9,6 +9,7 @@
  */
 
 import type { ContainerArchive } from '../archive';
+import { safeMipmaps } from '../mipmaps';
 import type { ThreeSceneOp } from '../types';
 
 interface HostedSceneState {
@@ -221,6 +222,7 @@ export class SplitRealmSceneHost {
               antialias: op[1].antialias !== false,
               alpha: Boolean(op[1].alpha),
             });
+            safeMipmaps(renderer.getContext());
             if (op[1].clearColor !== undefined) {
               renderer.setClearColor(
                 new THREE.Color(op[1].clearColor as number),

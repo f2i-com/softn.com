@@ -15,6 +15,7 @@
  */
 
 import * as THREE from 'three';
+import { safeMipmaps } from '../mipmaps';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
@@ -559,6 +560,7 @@ export function mountThreeScene(hostEl, shadowRoot, resolveVfsBlobUrl, checkExte
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    safeMipmaps(renderer.getContext());
   } catch (err) {
     const msg = document.createElement('div');
     msg.className = 's3d-err';

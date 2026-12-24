@@ -33,7 +33,7 @@ export default defineConfig({
     wasm: 'src/entries/wasm.ts',
   },
   format: ['esm'],
-  dts: true,
+  dts: { compilerOptions: { rootDir: '..' } },
   clean: true,
   sourcemap: true,
   splitting: true,

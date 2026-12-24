@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type MutableRefObject } from 'react'
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import { disposeObject, rigBounds, setWeight, triangulate, type Rig, type Vec3 } from '@softn/game';
+import { disposeObject, rigBounds, safeMipmaps, setWeight, triangulate, type Rig, type Vec3 } from '@softn/game';
 
 export interface RigViewProps {
   rig: Rig;
@@ -21,7 +21,7 @@ function mount(canvas: HTMLCanvasElement, live: MutableRefObject<RigViewProps>, 
   const { span, center, box } = rigBounds(mesh);
   let renderer: THREE.WebGLRenderer;
   // The fields beside the view place, weight and bind the skeleton without it.
-  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); }
+  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true }); safeMipmaps(renderer.getContext()); }
   catch { available(false); return; }
   const lost = () => available(false), restored = () => { available(true); render(); };
   canvas.addEventListener('webglcontextlost', lost);

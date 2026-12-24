@@ -11,6 +11,7 @@
  * mirrored scene graph, accelerating high-poly terrain picking by >200x vs the guest VM.
  */
 
+import { safeMipmaps } from './mipmaps';
 import { base64ToBytes, bytesToBase64, canvasSide } from './worker-gpu-utils';
 import type { WebGLExecResolvers, WebGLFramePayload } from './webgl-worker-host';
 import { GltfPlayback } from './gltf-playback';
@@ -714,6 +715,7 @@ export class ThreeWorkerHost {
             ? opts.powerPreference
             : 'default',
       });
+      if(!gpu)safeMipmaps(renderer.getContext());
       renderer.setSize(w, h, false);
     } catch {
       if(gpu){
@@ -1214,6 +1216,7 @@ export class ThreeWorkerHost {
     const old=entry.renderer, size=old.getSize(new three.Vector2());
     const canvas=new OffscreenCanvas(entry.canvas.width,entry.canvas.height);
     const next=new three.WebGLRenderer({canvas:canvas as unknown as HTMLCanvasElement,alpha:true,antialias:entry.antialias});
+    safeMipmaps(next.getContext());
     next.setPixelRatio(old.getPixelRatio());
     next.setSize(size.x,size.y,false);
     next.setClearColor(old.getClearColor(new three.Color()),old.getClearAlpha());

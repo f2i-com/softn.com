@@ -14,6 +14,9 @@ vi.mock('three', async (importOriginal) => {
     toneMapping = 0;
     toneMappingExposure = 1;
     outputColorSpace = '';
+    getContext() {
+      return null;
+    }
     setSize() {}
     setPixelRatio() {}
     // The effects composer asks the renderer how big it is before it decides

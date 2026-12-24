@@ -19,6 +19,9 @@ vi.mock('three', async (importOriginal) => {
   class TestWebGLRenderer {
     domElement = document.createElement('canvas');
     shadowMap = { enabled: false, type: 0 };
+    getContext() {
+      return null;
+    }
     setSize() {}
     setPixelRatio() {}
     // The effects composer asks the renderer how big it is before it decides

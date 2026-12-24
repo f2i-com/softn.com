@@ -13,6 +13,7 @@
  * - Cleanly releases GPU contexts (`WEBGL_lose_context`) on canvas sweep or container dispose.
  */
 
+import { safeMipmaps } from './mipmaps';
 import { base64ToBytes, bytesToBase64, canvasSide } from './worker-gpu-utils';
 
 const MAX_WEBGL_CONTEXTS = 16;
@@ -337,6 +338,7 @@ export class WebGLWorkerHost {
     }
 
     if (!gl) return null;
+    safeMipmaps(gl);
 
     const ctxId = this.nextCtxId++;
     const allowedMethods = new Set<string>();

@@ -5,6 +5,7 @@ import { WeatherSystem, type WeatherSettings, type WeatherPreset } from './weath
 import { AnimationLOD } from './animation-lod';
 import * as THREE from 'three';
 import { SkinDriver } from './physics-skin';
+import { safeMipmaps } from '../../container/src/mipmaps';
 import { SceneColorPass } from '../../container/src/scene-color';
 import { validLens, type GameLens } from '../../container/src/lens';
 import { syncLights, type StageLight } from './lighting';
@@ -147,6 +148,8 @@ export function createRenderer(canvas: HTMLCanvasElement, postProcessing=false,
   // full-screen triangle pair only adds a resolve of the same image.
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !postProcessing, alpha: true,
     ...(viewport && { context: viewport.context }) });
+  // A packed game's renderer is a stand-in. The worker that draws for it does this itself.
+  if(typeof __SOFTN_GAME_GUEST__==='undefined' || !__SOFTN_GAME_GUEST__)safeMipmaps(renderer.getContext());
   renderer.setPixelRatio(Math.min(viewport?.pixelRatio || window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
