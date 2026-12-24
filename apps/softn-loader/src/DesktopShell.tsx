@@ -36,7 +36,7 @@ export function DesktopShell({ children, chrome, appName, onHome, onOpen, canOpe
   return <div className="desktop-shell" style={{ '--softn-tab-bar-height': `${height}px` } as CSSProperties}>
     <div className="desktop-chrome" ref={header}>
       <header className="desktop-header">
-        <button className="desktop-brand" onClick={onHome} aria-label="Runtime home"><Mark size={24} /> softn</button>
+        <button className="desktop-brand" onClick={onHome} aria-label="Runtime home"><Mark size={24} /> SoftN</button>
         <span className="desktop-title">{appName || 'Desktop runtime'}</span>
         <span className="desktop-header-actions">
           {canOpen && <button className="desktop-button" onClick={onOpen}>Open app</button>}

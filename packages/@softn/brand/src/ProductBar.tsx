@@ -45,7 +45,7 @@ export function ProductBar({ current, urls, onNavigate, sticky = false, children
       <div className="softn-bar-inner">
         <a className="softn-bar-mark" href={href.home} onClick={navigate} aria-label="SoftN home" aria-current={current === 'home' ? 'page' : undefined}>
           <Mark size={22} radius={6} />
-          <span>softn</span>
+          <span>SoftN</span>
         </a>
         {here && <span className="softn-bar-here">{here.label}</span>}
         <div className="softn-bar-links">

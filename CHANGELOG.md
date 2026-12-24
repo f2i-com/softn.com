@@ -15,6 +15,7 @@ section here. Write the section before tagging. Headings are the tag
 - **"Mouse moves the view"** in Game Studio no longer spins by itself. Chromium reports movements nobody made when a page is laid out again, and over Remote Desktop every return of the pointer to the window arrives as one large jump. Such jumps are left out, and a quick flick of the hand still counts in full. Games made before get this when they are packed again. `<Scene3D pointerLock>` in engine 1 apps does the same.
 - **A right click belongs to the game or app** that uses it. In a web container the browser's own menu opened over the game, because the app's answer came too late. It now stays shut in every packed game, and in apps that act on a right click. A field, a link and marked text keep the browser's menu.
 - **three.js in web containers** draws materials with blending of their own, premultiplied alpha, a depth function, or colours switched off. These settings were ignored before.
+- **SoftN** is written with its capitals at the top and bottom of every page, in the guides and in the desktop app.
 - Uses **[ZIPP v0.0.54](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.54)**, up from v0.0.53. Rust backends can bring their own serde code: `deserialize_with`, `serialize_with` and hand-written `Deserialize` and `Serialize` work, so a backend that v0.0.53 refused for them runs again. Work on classes, typed arrays, `DataView`, `BigInt` and `Math` is faster.
 
 ## v0.0.63

@@ -11,7 +11,7 @@ export function Footer(): React.ReactElement {
           <div>
             <a className="nav-mark" href="/">
               <Mark size={22} radius={6} />
-              softn
+              SoftN
             </a>
             <p className="foot-blurb">Open an app. Change it. Share it as one file.</p>
           </div>

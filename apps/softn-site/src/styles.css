@@ -200,7 +200,7 @@ main:focus-visible {
 
 .nav-mark {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.5rem;
   font-family: var(--display);
   font-weight: 800;
@@ -325,12 +325,7 @@ main:focus-visible {
   /* The wordmark is the control this block missed, and it is a real link in both
      places it appears: 29px in the bar, where it is the only way back to the top
      on a phone, and 29px in the footer, where it is the one short target in a
-     column of 44px ones. Padding rather than min-height, because .nav-mark
-     aligns the dot on the wordmark's baseline and a taller box with
-     align-items: baseline leaves the text at the top of it with the extra space
-     hanging underneath — measured, min-height: 44px lifts the wordmark 7.6px and
-     the dot goes with it. 0.5rem takes it to 45px and no further: the bar is
-     56px, and a mark any taller leaves no room inside it for the focus ring. */
+     column of 44px ones. 0.5rem takes it to 45px. */
   .nav-mark {
     padding-block: 0.5rem;
   }

@@ -38,6 +38,7 @@ describe('ProductBar', () => {
     expect(links.map((a) => a.textContent)).toEqual(['Apps', 'Runtime', 'Agent', 'Builder', 'Game Studio', 'Publish', 'Docs']);
     expect(links.map((a) => a.getAttribute('href'))).toEqual(SECTIONS.map((s) => DEFAULT_URLS[s.id]));
     expect(links.filter((a) => a.getAttribute('aria-current') === 'page').map((a) => a.textContent)).toEqual(['Game Studio']);
+    expect(host.querySelector('.softn-bar-mark')?.textContent).toBe('SoftN');
     expect(host.querySelector('.softn-bar-here')?.textContent).toBe('Game Studio');
     expect([...menu().querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual([...links.map((a) => a.getAttribute('href')), DEFAULT_URLS.repo]);
     expect(host.querySelector('.softn-bar-repo')?.getAttribute('aria-label')).toBe('SoftN on GitHub');
