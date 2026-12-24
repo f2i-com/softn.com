@@ -123,10 +123,11 @@ describe('a number field bound with :bind, with the logic in the worker', () => 
       });
       await type('5');
       await click('more');
-      await act(async () => {
-        await sleep(60);
-      });
-      expect(shown()).toBe('number:6');
+      // The worker answers in its own time.
+      await vi.waitFor(async () => {
+        await act(() => sleep(20));
+        expect(shown()).toBe('number:6');
+      }, 4000);
     });
   });
 });

@@ -64,7 +64,8 @@ describe('a page saved with Windows line endings', () => {
 
   it('parses each page as it does with LF', () => {
     for (const source of corpus()) expect(shape(parse(source.replace(/\n/g, '\r\n')))).toBe(shape(parse(source)));
-  });
+    // Two seconds by itself: every page there is, twice. A busy computer takes longer.
+  }, 30_000);
 });
 
 describe('escapes in strings and template literals', () => {

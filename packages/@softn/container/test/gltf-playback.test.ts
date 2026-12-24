@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { GltfPlayback } from '../src/gltf-playback';
 import { ThreeWorkerHost } from '../src/three-worker-host';
@@ -166,6 +166,8 @@ function worker() {
 }
 
 describe('worker glTF animation lifecycle', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
   it('prepares a predicted model without drawing and reuses it on arrival', async () => {
     const { host, entry, frame, ready, getArchiveBytes, onAsyncDirty } = worker();
     frame(['preload', '../outside'], ['preload', 'rig'], ['preload', 'rig']);
@@ -223,7 +225,10 @@ describe('worker glTF animation lifecycle', () => {
   });
 
   it('draws once for all the models that arrive together, and leaves them to the next frame of a running game', async () => {
-    const { host, entry, frame, load, ready, pause, onAsyncDirty } = worker(), draws = entry.renderer.render;
+    const { host, entry, frame, load, ready: loaded, onAsyncDirty } = worker(), draws = entry.renderer.render;
+    // By a clock of its own: on a busy computer three models took longer than the 30 ms that count as together.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const pause = (ms: number) => vi.advanceTimersByTimeAsync(ms), ready = () => Promise.all([loaded(), pause(0)]);
     Object.assign(entry, { canvasId: 1, canvas: { width: 8, height: 8, transferToImageBitmap: () => ({ close() {} }) } });
     Object.assign(entry.renderer, { getContext: () => ({}) });
     const picture = () => { frame(['render', 1, 2]); host.takeDirtyFrames(); };
