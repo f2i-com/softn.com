@@ -170,6 +170,51 @@ describe('the maps of a material', () => {
   });
 });
 
+describe('how a material mixes with what lies behind it', () => {
+  const fields = ['blending', 'blendSrc', 'blendDst', 'blendEquation', 'blendSrcAlpha', 'blendDstAlpha', 'blendEquationAlpha',
+    'premultipliedAlpha', 'colorWrite', 'depthFunc'] as const;
+  const told = (m: THREE.Material) => fields.map((name) => m[name]);
+
+  it('reaches the Worker with every change, and goes back to what it was', () => {
+    const { entry, render } = joined();
+    const material = new THREE.MeshBasicMaterial({ transparent: true });
+    const scene = new THREE.Scene();
+    scene.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material));
+    render(scene);
+    const drawn = [...entry.materials.values()][0];
+    expect(told(drawn)).toEqual(told(material));
+    const changes: Partial<THREE.Material>[] = [
+      // A flame that covers what it burns in front of.
+      { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor },
+      { blendEquation: THREE.MaxEquation },
+      { blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, blendEquationAlpha: THREE.AddEquation },
+      { blending: THREE.NormalBlending, premultipliedAlpha: true },
+      // Something that hides without being seen.
+      { colorWrite: false },
+      { depthFunc: THREE.EqualDepth },
+    ];
+    for (const change of changes) {
+      Object.assign(material, change);
+      render(scene);
+      expect(told(drawn), JSON.stringify(change)).toEqual(told(material));
+    }
+    Object.assign(material, { premultipliedAlpha: false, colorWrite: true, depthFunc: THREE.LessEqualDepth });
+    render(scene);
+    expect(told(drawn)).toEqual(told(material));
+  });
+
+  it('is not sent again while nothing changes', () => {
+    const { host, render } = joined();
+    const material = new THREE.MeshBasicMaterial({ blending: THREE.CustomBlending, blendDst: THREE.OneFactor });
+    const scene = new THREE.Scene();
+    scene.add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material));
+    render(scene);
+    const sent = vi.spyOn(host as unknown as { applyMaterialOp: () => void }, 'applyMaterialOp');
+    render(scene);
+    expect(sent).not.toHaveBeenCalled();
+  });
+});
+
 describe('the pictures of a model', () => {
   /** A .glb of one triangle whose material has the picture `image` names. */
   function glb(image: Record<string, unknown>): Uint8Array {

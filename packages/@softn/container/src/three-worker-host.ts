@@ -88,7 +88,7 @@ const BLOB_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const SHADER_RECOMPILE_KEYS = new Set([
   'transparent', 'side', 'vertexColors', 'flatShading', 'fog', 'alphaTest',
   'wireframe', 'toneMapped', 'blending', 'depthWrite', 'depthTest',
-  'polygonOffset', 'dithering', 'lights', 'clipping',
+  'polygonOffset', 'dithering', 'lights', 'clipping', 'premultipliedAlpha',
 ]);
 
 const MAX_THREE_CUMULATIVE_BYTES = 256 * 1024 * 1024;
@@ -1616,6 +1616,8 @@ export class ThreeWorkerHost {
       'fog', 'alphaTest', 'size', 'sizeAttenuation', 'polygonOffset', 'polygonOffsetFactor',
       'polygonOffsetUnits', 'linewidth', 'dashSize', 'gapSize', 'scale', 'visible',
       'flatShading', 'dithering', 'lights', 'clipping', 'clearcoat', 'clearcoatRoughness',
+      'premultipliedAlpha', 'colorWrite', 'depthFunc', 'blendSrc', 'blendDst', 'blendEquation',
+      'blendSrcAlpha', 'blendDstAlpha', 'blendEquationAlpha',
     ];
     for (const k of scalarKeys) {
       if (k in spec && k in m) {

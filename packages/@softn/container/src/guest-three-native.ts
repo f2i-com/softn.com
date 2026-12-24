@@ -913,6 +913,12 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
           defSig += dKeys[dki] + '=' + mat.defines[dKeys[dki]] + ';';
         }
       }
+      // How it mixes with what lies behind it. Only a material that says more than its blending needs a longer word.
+      var plainBlend = mat.blending !== 5 && !mat.premultipliedAlpha && mat.colorWrite !== false &&
+        (mat.depthFunc === 3 || typeof mat.depthFunc !== 'number');
+      var blend = plainBlend ? mat.blending : [mat.blending, mat.blendSrc, mat.blendDst, mat.blendEquation,
+        mat.blendSrcAlpha, mat.blendDstAlpha, mat.blendEquationAlpha, mat.premultipliedAlpha ? 1 : 0,
+        mat.colorWrite === false ? 0 : 1, mat.depthFunc].join();
       // This runs once per material per frame inside ZIPP. Compare numeric
       // fields directly instead of formatting six channels and building a
       // long string even when a material did not change.
@@ -929,7 +935,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
           st.er === (em && em.r) && st.eg === (em && em.g) && st.eb === (em && em.b) &&
           st.emissiveIntensity === mat.emissiveIntensity && st.roughness === mat.roughness &&
           st.metalness === mat.metalness && st.opacity === mat.opacity && st.side === mat.side &&
-          st.blending === mat.blending && st.size === mat.size && st.linewidth === mat.linewidth &&
+          st.blending === blend && st.size === mat.size && st.linewidth === mat.linewidth &&
           st.offsetFactor === mat.polygonOffsetFactor && st.offsetUnits === mat.polygonOffsetUnits &&
           st.alphaTest === mat.alphaTest && st.dash === mat.dashSize && st.gap === mat.gapSize && st.scale === mat.scale) {
         if (isShader && mat.uniforms) {
@@ -972,6 +978,20 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         fog: mat.fog !== false,
         visible: mat.visible !== false,
       };
+      if (!plainBlend || (st && typeof st.blending === 'string')) {
+        spec.premultipliedAlpha = !!mat.premultipliedAlpha;
+        spec.colorWrite = mat.colorWrite !== false;
+        if (typeof mat.depthFunc === 'number') spec.depthFunc = mat.depthFunc;
+        if (mat.blending === 5) {
+          spec.blendSrc = mat.blendSrc;
+          spec.blendDst = mat.blendDst;
+          spec.blendEquation = mat.blendEquation;
+          // Null means: as the colours.
+          spec.blendSrcAlpha = mat.blendSrcAlpha;
+          spec.blendDstAlpha = mat.blendDstAlpha;
+          spec.blendEquationAlpha = mat.blendEquationAlpha;
+        }
+      }
       if (c) spec.color = [c.r, c.g, c.b];
       if (em) spec.emissive = [em.r, em.g, em.b];
       if (typeof mat.emissiveIntensity === 'number') spec.emissiveIntensity = mat.emissiveIntensity;
@@ -1034,7 +1054,7 @@ export const GUEST_THREE_NATIVE_SOURCE = String.raw`
         nsx:ns ? ns.x : 0, nsy:ns ? ns.y : 0,
         r:c && c.r, g:c && c.g, b:c && c.b, er:em && em.r, eg:em && em.g, eb:em && em.b,
         emissiveIntensity:mat.emissiveIntensity, roughness:mat.roughness, metalness:mat.metalness,
-        opacity:mat.opacity, side:mat.side, blending:mat.blending, size:mat.size, linewidth:mat.linewidth,
+        opacity:mat.opacity, side:mat.side, blending:blend, size:mat.size, linewidth:mat.linewidth,
         offsetFactor:mat.polygonOffsetFactor, offsetUnits:mat.polygonOffsetUnits, alphaTest:mat.alphaTest,
         dash:mat.dashSize, gap:mat.gapSize, scale:mat.scale,
       });
