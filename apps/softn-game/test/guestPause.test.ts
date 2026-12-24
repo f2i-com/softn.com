@@ -114,6 +114,37 @@ it('takes the mouse with a click that the game does not hear, and turns with it'
   expect([request.mock.calls.length, heard.mock.calls.length]).toEqual([1, 10]);
 });
 
+/** The browser moves the pointer to its place first, and then the hand moves it. */
+const move = (...steps: number[]) => { for (const movementX of [1, ...steps]) send(window, 'mousemove', { movementX, movementY: 0 }); };
+const turned = (look: { mock: { calls: number[][] } }) => Math.round(look.mock.calls.reduce((sum, [x]) => sum + x, 0) / 0.4);
+
+it('asks for the raw movement of the mouse, and takes a flick of the hand whole', async () => {
+  const { view, game } = open(locked);
+  click(view);
+  await settle();
+  expect(request.mock.calls).toEqual([[{ unadjustedMovement: true }]]);
+  move(30, 90, 260, 500, 420, 60);
+  expect(turned(game.input.look)).toBe(1360);
+  // Out of a mouse at rest it counts from the second event on.
+  await vi.advanceTimersByTimeAsync(400);
+  send(window, 'mousemove', { movementX: 240, movementY: 0 });
+  expect(turned(game.input.look)).toBe(1360);
+  send(window, 'mousemove', { movementX: 200, movementY: 0 });
+  expect(turned(game.input.look)).toBe(1800);
+});
+
+it.each([['with its raw movement', undefined, 1], ['where a browser does not know that', 'NotSupportedError', 2]])(
+  'does not turn with jumps that no hand makes, %s', async (_name, answer, asked) => {
+    const { view, game } = open(locked);
+    answers = [answer];
+    click(view);
+    await settle();
+    expect([request.mock.calls.length, holder]).toEqual([asked, view]);
+    // As a remote desktop sends them, and as Chromium invents them.
+    move(3, 1073, -7, 2, -619, 610, 4, 560, 4, 560, 4);
+    expect(turned(game.input.look)).toBe(10);
+  });
+
 it('stops at Escape until a click, which takes the mouse again', async () => {
   const { view, session } = open(locked);
   click(view);
@@ -137,7 +168,8 @@ it('stops at Escape until a click, which takes the mouse again', async () => {
 it('drags where the mouse is not to be had, and with a finger', async () => {
   const { view, game } = open(locked), heard = vi.fn(), look = game.input.look;
   view.addEventListener('pointerdown', heard);
-  answers = ['NotSupportedError'];
+  // With its raw movement and without.
+  answers = ['NotSupportedError', 'NotSupportedError'];
   send(view, 'pointerdown', { x: 50 });
   await settle();
   send(window, 'pointermove', { x: 60 });
@@ -147,7 +179,7 @@ it('drags where the mouse is not to be had, and with a finger', async () => {
   // It does not ask again, and the press is the game's from now on.
   send(view, 'pointerdown', { x: 0 });
   send(window, 'pointermove', { x: 7 });
-  expect([request.mock.calls.length, heard.mock.calls.length, look.mock.lastCall]).toEqual([1, 1, [7, 0]]);
+  expect([request.mock.calls.length, heard.mock.calls.length, look.mock.lastCall]).toEqual([2, 1, [7, 0]]);
   // Whoever has dragged knows.
   await vi.advanceTimersByTimeAsync(200);
   expect(prompt()).toBe('');
@@ -155,7 +187,7 @@ it('drags where the mouse is not to be had, and with a finger', async () => {
   expect([$('#message').textContent, prompt()]).toEqual([expect.stringContaining('Drag to look'), '']);
   send(other.view, 'pointerdown', { pointerType: 'touch', x: 0 });
   send(window, 'pointermove', { pointerType: 'touch', x: 3 });
-  expect([request.mock.calls.length, other.game.input.look.mock.lastCall]).toEqual([1, [3, 0]]);
+  expect([request.mock.calls.length, other.game.input.look.mock.lastCall]).toEqual([2, [3, 0]]);
 });
 
 it('does not keep the presses of a player who is refused time and again', async () => {

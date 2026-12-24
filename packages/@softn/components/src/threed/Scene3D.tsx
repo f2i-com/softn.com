@@ -73,6 +73,7 @@ import {
   markInstant,
   RequiredAssets,
 } from './milestones';
+import { steadyMouse } from './steadyMouse';
 
 export type { ModelFormat } from './model-loaders';
 export type { Scene3DEffects } from './effects';
@@ -5762,6 +5763,7 @@ export function Scene3D({
     let plKeyDown: ((e: KeyboardEvent) => void) | null = null;
     // Whether the lock in force reports raw device movement.
     let rawInput = false;
+    const steady = steadyMouse();
     // What the mouse has been delivering, for the F8 readout.
     const look = { moves: 0, movesLastSecond: 0, lastDx: 0, lastDy: 0, since: performance.now(), dropped: 0 };
     let debugEl: HTMLDivElement | null = null;
@@ -5851,14 +5853,11 @@ export function Scene3D({
         look.moves++;
         look.lastDx = e.movementX;
         look.lastDy = e.movementY;
-        // Only the adjusted-movement fallback invents deltas (see above),
-        // and only it needs them screened; raw input's large values are a
-        // real flick of the wrist, coalesced into one event, and are kept.
-        if (!rawInput && (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400)) {
-          look.dropped++;
-          return;
-        }
-        turnBy(e.movementX, e.movementY);
+        // Adjusted movement holds invented jumps (see above), and raw movement
+        // over a remote desktop holds one for each return of the pointer.
+        const [moveX, moveY] = steady.move(e.movementX, e.movementY, performance.now());
+        if (moveX || moveY) turnBy(moveX, moveY);
+        else if (e.movementX || e.movementY) look.dropped++;
       };
       // F8 shows what the mouse is delivering; F9 switches raw and adjusted
       // input for the next lock. Both are for finding out why a mouse
@@ -5911,6 +5910,7 @@ export function Scene3D({
       // Each frame: take the pointer when a script asks (inside the click
       // that asked), give it back when one asks for that, and the readout.
       pointerLockFrameRef.current = () => {
+        steady.drawn(performance.now());
         if (sceneWindow.__scene3dWantLock && !isLocked()) {
           sceneWindow.__scene3dWantLock = false;
           requestLock();

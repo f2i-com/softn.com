@@ -342,6 +342,30 @@ describe('pointer lock, after the scene is made', () => {
     ]);
   });
 
+  it.each(['raw', 'adjusted'])('turns with the hand and not with a jump of the mouse, %s movement', async (movement) => {
+    const known = movement === 'raw';
+    const asked: unknown[] = [];
+    render({ pointerLock: true, camera: at, mouseLookSensitivity: 0.001 });
+    const canvas = canvasOf();
+    canvas.requestPointerLock = ((options?: unknown) => {
+      asked.push(options);
+      if (options && !known) return Promise.reject(new DOMException('', 'NotSupportedError'));
+      locked = canvas;
+      return Promise.resolve();
+    }) as typeof canvas.requestPointerLock;
+    await act(async () => { canvas.dispatchEvent(Object.assign(pointerEvent('pointerdown', 1, 100, 100), { pointerType: 'mouse' })); });
+    expect([asked.length, locked]).toEqual([known ? 1 : 2, canvas]);
+
+    const move = (...steps: number[]) => {
+      const from = sceneWindow.__scene3dYaw!;
+      for (const movementX of steps) document.dispatchEvent(Object.assign(new MouseEvent('mousemove'), { movementX, movementY: 0 }));
+      return Math.round((from - sceneWindow.__scene3dYaw!) * 1000);
+    };
+    // As a remote desktop sends them, and as Chromium invents them.
+    expect(move(3, 1073, -7, 2, -619, 610, 4, 560, 4, 560, 4)).toBe(10);
+    expect(move(30, 90, 260, 500, 420, 60)).toBe(1360);
+  });
+
   it('going on or off under mouse look leaves the view facing where it faces', () => {
     render({ mouseLook: true, camera: at });
     const canvas = canvasOf();

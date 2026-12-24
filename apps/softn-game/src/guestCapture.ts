@@ -1,4 +1,5 @@
 // The mouse held by a game whose view turns with it.
+import { steadyMouse } from './steadyMouse';
 
 interface CaptureOptions {
   /** Whether the game wants the mouse now. A screen, a pause and a script's own menu need the pointer. */
@@ -26,13 +27,18 @@ export function captureMouse(canvas: HTMLElement, { wanted, look, drag, lost }: 
   let dragged = false;
   /** Firefox reports how it moves the pointer to the middle, first of all. */
   let first = false;
+  /** The mouse is asked for with its raw movement: what Chromium adjusts holds invented jumps. */
+  let raw = true;
+  const steady = steadyMouse();
+  const draw = () => { if (holds) { steady.drawn(performance.now()); requestAnimationFrame(draw); } };
   let retry: ReturnType<typeof setTimeout> | undefined, watch: ReturnType<typeof setInterval> | undefined;
 
   function take(again = false) {
     clearTimeout(retry);
     if (!able || holds || !wanted()) return;
-    Promise.resolve(canvas.requestPointerLock()).catch((error: Error | undefined) => {
-      if (error?.name === 'NotSupportedError') able = false;
+    Promise.resolve(raw ? canvas.requestPointerLock({ unadjustedMovement: true }) : canvas.requestPointerLock()).catch((error: Error | undefined) => {
+      if (error?.name === 'NotSupportedError' && raw) { raw = false; take(again); }
+      else if (error?.name === 'NotSupportedError') able = false;
       else if (again) refused = true;
       else retry = setTimeout(take, refusedFor, true);
     });
@@ -54,6 +60,7 @@ export function captureMouse(canvas: HTMLElement, { wanted, look, drag, lost }: 
         first = true;
         own = refused = false;
         drag.end();
+        draw();
         watch = setInterval(() => { if (!wanted()) free(); }, 100);
         return;
       }
@@ -80,7 +87,10 @@ export function captureMouse(canvas: HTMLElement, { wanted, look, drag, lost }: 
       if (type === 'click') keep = false;
     }, true);
     window.addEventListener('mousemove', event => {
-      if (holds && !first) look(event.movementX * heldTurn, event.movementY * heldTurn);
+      if (holds && !first) {
+        const [x, y] = steady.move(event.movementX, event.movementY, performance.now());
+        if (x || y) look(x * heldTurn, y * heldTurn);
+      }
       first = false;
     }, true);
   }

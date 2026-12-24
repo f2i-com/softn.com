@@ -123,7 +123,8 @@ test('a click holds the mouse to look with, and every menu gives it back',async 
   const north=page.view()
   await page.send(window,'mousemove',{dx:200})
   assert.ok(Math.abs(page.view()-north)<.01,'the first movement is the browser’s own')
-  await page.send(window,'mousemove',{dx:200});await page.frame(2)
+  for(const dx of [60,120,200])await page.send(window,'mousemove',{dx})
+  await page.frame(2)
   assert.ok(page.view()>north+.3,'to the right')
   await page.key('p')
   assert.equal(page.menu(),'Journey paused')
@@ -139,6 +140,25 @@ test('a click holds the mouse to look with, and every menu gives it back',async 
   await page.click(view)
   assert.equal(page.menu(),'Mara','without a pointer any click presses the prompt')
   assert.equal(document.pointerLockElement,null)
+})
+
+test('jumps that no hand makes do not turn the view, with raw movement and without',async t=>{
+  for(const first of ['','NotSupportedError']){
+    let asked=0
+    const page=await quay(t,null,()=>asked++?'':first),{window}=page
+    await page.click(page.$('#option0'))
+    assert.ok(page.held());assert.equal(asked,first?2:1,'asked for again, without')
+    await page.key('e')
+    await page.send(window,'mousemove',{dx:1})
+    const north=page.view()
+    // As a remote desktop sends them: away and back, and out of a mouse at rest.
+    for(const dx of [560,-900,700,2,1196,-3])await page.send(window,'mousemove',{dx})
+    await page.frame(2)
+    assert.ok(Math.abs(page.view()-north)<.03,'still there')
+    for(const dx of [60,150,260])await page.send(window,'mousemove',{dx})
+    await page.frame(2)
+    assert.ok(page.view()>north+.3,'a hand does')
+  }
 })
 
 test('a finger, and a mouse that a browser keeps, drag the view as before',async t=>{

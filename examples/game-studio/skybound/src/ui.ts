@@ -1,4 +1,5 @@
 import type {Game} from '@softn/game'
+import {steadyMouse} from './steady.ts'
 import {buttonNames,toward} from './pad.ts'
 export const prefs={master:1,music:.6,effects:.8,assist:true,motion:true,contrast:false,subtitles:true,low:false,touch:false}
 export function configure(){
@@ -118,12 +119,17 @@ export function interfaceFor(game:Game){
  /** Take it again once the menus are closed. */
  let again=false
  let mouse=false,aimed=false,flying=false
+ // The mouse’s own raw movement. What Chromium adjusts holds invented jumps of hundreds of pixels whenever
+ // the page over the view is laid out again, and the view then spins by itself.
+ let raw=true
+ const steady=steadyMouse()
  function take(last=false){
    if(!able||held||asking||open||flying)return
    asking=true
-   Promise.resolve(canvas.requestPointerLock()).then(()=>{asking=false},(e?:Error)=>{
+   Promise.resolve(raw?canvas.requestPointerLock({unadjustedMovement:true}):canvas.requestPointerLock()).then(()=>{asking=false},(e?:Error)=>{
      asking=false
-     if(e?.name==='NotSupportedError')able=false
+     if(e?.name==='NotSupportedError'&&raw){raw=false;take(last)}
+     else if(e?.name==='NotSupportedError')able=false
      // After Escape a browser refuses it for a little over a second.
      else if(!last)setTimeout(()=>{if(drag<0)take(true)},1400)
    })
@@ -143,7 +149,7 @@ export function interfaceFor(game:Game){
  function resume(){if(again&&!leaving){again=false;take()}}
  window.addEventListener('mousemove',e=>{
    // It turns less for each pixel than a drag, to aim by. The first is the browser's own, to the middle.
-   if(held&&!settling)game.input.look(e.movementX*.4,e.movementY*.4)
+   if(held&&!settling){const [x,y]=steady.move(e.movementX,e.movementY,performance.now());if(x||y)game.input.look(x*.4,y*.4)}
    settling=false
  })
  window.addEventListener('pointerdown',e=>{mouse=e.pointerType==='mouse'},true)
@@ -193,6 +199,7 @@ export function interfaceFor(game:Game){
   step(dx:number,dy:number){if(choices.length)mark(toward(boxes(),marked,dx,dy))},
   pick(){tap(choices[Math.max(0,marked)]||'')},
   clear,read(){
+   steady.drawn(performance.now())
    // The page scrolls a new menu to its top after everything else of the step that opened it.
    if(opened){opened=false;reveal()}
    const input={command,yaw,pitch,ax,az};command='';yaw=pitch=0;return input
