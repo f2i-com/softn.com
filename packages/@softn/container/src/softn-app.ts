@@ -91,7 +91,7 @@ import { startModuleWorker } from './worker-start';
 
 declare const __SOFTN_INLINE_WORKER__: boolean | undefined;
 
-const RUNTIME_VERSION = '0.0.63';
+const RUNTIME_VERSION = '0.0.64';
 const PLATFORM_MAX_BUNDLE_BYTES = 128 * 1024 * 1024;
 const PLATFORM_MAX_WORKSPACE_DBS = 32;
 /** The files of an app's picks it may hold open at once, and so the most one pick may give it. */

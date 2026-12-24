@@ -1,7 +1,7 @@
 {
   "version": 1,
   "projectDigest": "f98917b7609980827ac2da2bd0e59b04e25c1bf213582efd19875f57647a7481",
-  "runtimeBuild": "@softn/game@0.0.63",
+  "runtimeBuild": "@softn/game@0.0.64",
   "tickRate": 60,
   "seed": 42,
   "replayable": true,
