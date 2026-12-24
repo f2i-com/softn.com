@@ -51,6 +51,7 @@ import { namespaceContainerFonts, splitTopLevelCss } from './css-policy';
 import { TypedAhead } from './typed-ahead';
 import { PageInput, type InputOp } from './page-input';
 import { AppPlace, typedInto } from './person-in-app';
+import { RightClicks } from './right-click';
 import {
   FRAME_WANTED_ATTR,
   NODE_ID_ATTR,
@@ -396,6 +397,7 @@ export class HostDomPatcher {
   private quietUntil = 0;
   /** Browser actions deferred until the guest has had a chance to cancel their event. */
   private readonly heldDefaults = new WeakMap<Event, () => void>();
+  private readonly rightClicks = new RightClicks();
   /** Attribute values of the app's refused for want of the network, by element and name, as the app wrote them (applyRefusedForNet). */
   private readonly refusedForNet = new WeakMap<Element, Map<string, string>>();
   /** What of another document this mount lets the page hold (host-policy.ts). */
@@ -3532,11 +3534,13 @@ export class HostDomPatcher {
       const allowCachedOrigin = eventType === 'mousemove' || eventType === 'pointermove' || eventType === 'touchmove';
       const props = serializeDomEvent(e, targetEl, this.findNearestNodeId.bind(this), this.origin(allowCachedOrigin));
       const typed = !FIELDLESS_EVENTS.has(eventType) && this.typedAhead.untold(targetEl);
+      const menu = eventType === 'contextmenu' ? this.rightClicks.heard(e, targetEl) : undefined;
       const answered =
-        !held && !typed
+        !held && !typed && !menu
           ? undefined
           : (eventBits: number) => {
               if (typed) this.typedAhead.answered(answered);
+              menu?.((eventBits & 1) === 1);
               if (!this.disposed && !(eventBits & 1)) held?.();
             };
       if (typed) this.typedAhead.told(answered);

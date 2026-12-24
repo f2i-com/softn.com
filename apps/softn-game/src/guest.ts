@@ -70,6 +70,10 @@ export function play(project: GameProject, module: GameScript, breakpoints?: str
       event.stopImmediatePropagation();
     });
   }
+  // A right click belongs to the game: the browser's menu is of use to a field or a link alone.
+  window.addEventListener('contextmenu', event => {
+    if (!(event.target as Element | null)?.closest?.('input,textarea,select,[contenteditable],a[href]')) event.preventDefault();
+  });
   const audio = (globalThis as SoftNHost).softn?.audio;
   const sounds = opening && audio ? holdSounds(audio, () => opening) : undefined;
   type Line = string | (() => string);

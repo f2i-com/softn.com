@@ -486,3 +486,13 @@ it('tells the Studio around it how it stands, and pauses and goes on at its word
   hooks.win!(game as never);
   expect(state()).toBeNull();
 });
+
+it('keeps the browser’s menu away from a right click, but for a field or a link', () => {
+  const { view } = open({});
+  document.body.insertAdjacentHTML('beforeend', '<div id="own"><input><a href="#x">Help</a></div>');
+  // False where the page took the click for itself.
+  expect(send(view, 'contextmenu')).toBe(false);
+  expect(send($('#own'), 'contextmenu')).toBe(false);
+  expect(send($('#own input'), 'contextmenu')).toBe(true);
+  expect(send($('#own a'), 'contextmenu')).toBe(true);
+});

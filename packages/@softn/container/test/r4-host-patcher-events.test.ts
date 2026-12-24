@@ -232,6 +232,63 @@ describe('what the page tells the app of an event (round 4)', () => {
     archive.dispose();
   });
 
+  it('keeps the browser’s menu shut over an app that hears right clicks, but where a person needs it', async () => {
+    const { made, viewportEl, archive, heard } = await patcher();
+    made.applyOps([
+      ['e', 10, 'canvas', {}], ['e', 11, 'p', {}], ['x', 12, 'A word'], ['c', 11, [12]], ['e', 13, 'input', {}],
+      ['e', 14, 'a', { href: '#x' }], ['e', 15, 'b', {}], ['c', 14, [15]], ['c', 1, [10, 11, 13, 14]],
+    ] as ShellOp[]);
+    const [canvas, words, field, link] = Array.from(viewportEl.children) as HTMLElement[];
+    /** Whether the browser's menu opens. */
+    const menu = (el: Element) => el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, composed: true, button: 2 }));
+    // An app that does nothing with right clicks leaves them to the browser.
+    expect([canvas, words, field, link].map(menu)).toEqual([true, true, true, true]);
+    made.applyOps([['l', 'contextmenu']] as ShellOp[]);
+    expect([canvas, words, field, link.firstElementChild!].map(menu)).toEqual([false, false, true, true]);
+    expect(heard.map((one) => one.type)).toEqual(Array(4).fill('contextmenu'));
+    // What the app says of each: its own menu on the canvas and the field, none on the words.
+    heard.splice(0).forEach((one, i) => one.answered?.(i === 0 || i === 2 ? 1 : 0));
+    expect([canvas, words, field].map(menu)).toEqual([false, true, false]);
+    heard.splice(0).forEach((one) => one.answered?.(0));
+    expect([canvas, words, field].map(menu)).toEqual([true, true, true]);
+    made.dispose();
+    archive.dispose();
+  });
+
+  it('gives the right click back to the browser once the app has shown that it only listens', async () => {
+    // React listens for every event there is on its root.
+    const { made, viewportEl, archive, heard } = await patcher();
+    made.applyOps([['e', 10, 'p', {}], ['e', 11, 'input', {}], ['e', 12, 'p', {}], ['e', 13, 'p', {}], ['c', 1, [10, 11, 12, 13]], ['l', 'contextmenu']] as ShellOp[]);
+    const [first, field, second, third] = Array.from(viewportEl.children);
+    const menu = (el: Element) => el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, composed: true, button: 2 }));
+    expect(menu(field)).toBe(true);
+    heard.pop()!.answered?.(0);
+    // A field says nothing of the rest: an app with a menu of its own leaves those alone.
+    expect(menu(first)).toBe(false);
+    heard.pop()!.answered?.(0);
+    expect(menu(second)).toBe(true);
+    // It does have one after all: from here on it has the first of them on every element.
+    heard.pop()!.answered?.(1);
+    expect(menu(third)).toBe(false);
+    heard.pop()!.answered?.(0);
+    expect([menu(third), menu(second)]).toEqual([true, false]);
+    made.dispose();
+    archive.dispose();
+  });
+
+  it('leaves the browser’s menu to text the person has marked, to copy it', async () => {
+    const { made, viewportEl, docRootEl, archive } = await patcher();
+    made.applyOps([['e', 11, 'p', {}], ['x', 12, 'A word'], ['c', 11, [12]], ['c', 1, [11]], ['l', 'contextmenu']] as ShellOp[]);
+    let marked = 'word';
+    (docRootEl.getRootNode() as unknown as { getSelection: () => unknown }).getSelection = () => ({ isCollapsed: !marked, toString: () => marked });
+    const menu = () => viewportEl.firstElementChild!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, composed: true, button: 2 }));
+    expect(menu()).toBe(true);
+    marked = '';
+    expect(menu()).toBe(false);
+    made.dispose();
+    archive.dispose();
+  });
+
   it('tells the app’s document a <details> the person opened or closed, with the toggle and without it', async () => {
     // The page opens a <details> by itself when its summary is clicked, and its document never
     // heard: `details.open` read false in the toggle the click made, and a React

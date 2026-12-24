@@ -118,6 +118,10 @@ export class PageInput implements AppPage {
       this.pressed(e);
       if (p.enabled && e.type === 'click' && at instanceof HTMLInputElement && at.type === 'file') this.picks(at);
     });
+    // With the mouse held there is no pointer to open the browser's menu at.
+    const menu = (e: Event): void => { if (this.held()) e.preventDefault(); };
+    p.root.addEventListener('contextmenu', menu, true);
+    this.cleanups.push(() => p.root.removeEventListener('contextmenu', menu, true));
     p.place.open(this);
     this.wasHere = p.place.here;
   }

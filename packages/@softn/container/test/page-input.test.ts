@@ -233,6 +233,18 @@ describe('the mouse is an app’s to hold', () => {
     document.removeEventListener('keydown', page);
   });
 
+  it('and keeps the browser’s menu shut meanwhile, whether it hears right clicks or not', async () => {
+    const one = await app();
+    const menu = () => one.canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, composed: true, button: 2 }));
+    expect(menu()).toBe(true);
+    click(one.canvas);
+    await one.lock();
+    expect(menu()).toBe(false);
+    one.ask(['unlock']);
+    await settle();
+    expect(menu()).toBe(true);
+  });
+
   it('let go of by its own word, it may take it again for the same press, and may move it', async () => {
     const one = await app();
     click(one.canvas);
