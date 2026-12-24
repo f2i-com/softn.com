@@ -6,7 +6,7 @@ import { WebContainerView } from '@softn/runtime-shell/WebContainerView';
 import { createUiBackendBridge, hasEmbeddedBackend } from '@softn/runtime-shell/uiBackendBridge';
 import { LoadProgress } from '@softn/runtime-shell/LoadProgress';
 import { graphicsProblem } from '@softn/runtime-shell/failure';
-import { containerStoragePrefix } from '../lib/appCacheStorage';
+import { containerStoragePrefix, handKeysToContainer } from '../lib/appCacheStorage';
 import { buildRunnerInitialState, savedSyncRoomKey } from '../lib/runnerState';
 import { getLoadedUiAppSurface, preloadUiAppSurface, type LoadedUiAppSurface } from '../lib/uiSurfaceLoader';
 import { SlowOpen } from './SlowOpen';
@@ -337,6 +337,10 @@ export function AppRunner({ tabId, source, appName, appId, active, initialPage, 
   // the same app and the same answer. A new one each render started the container again
   // whenever the tab re-rendered, and told it of its grants on every render.
   const containerSource = useMemo(() => (webContainer ? (bundleData ?? Object.fromEntries(textFiles ?? [])) : null), [webContainer, bundleData, textFiles]);
+  // Before the container starts and reads its keys, which it does in an effect of its own.
+  useLayoutEffect(() => {
+    if (webContainer) handKeysToContainer(runtimeAppId);
+  }, [webContainer, runtimeAppId]);
   const containerGrants = useMemo(() => (consent ? [] : requestedCapabilities(permissionConfig ?? { permissions: {} })), [consent, permissionConfig]);
 
   // Embedded sandboxed backend bridge for classic `.ui` apps that declare `manifest.backend` + SQLite.

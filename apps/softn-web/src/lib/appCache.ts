@@ -72,6 +72,7 @@ export {
   getCachedApps,
   groupByApp,
   isDirectorySlug,
+  noteStartedAfresh,
   recordPermissionGrant,
   removeCachedApp,
   renameCachedApp,

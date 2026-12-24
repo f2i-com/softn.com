@@ -229,6 +229,39 @@ function transferStorageRuns(
   return result;
 }
 
+/**
+ * Hand a build's container what an earlier build's script kept through `localStorage`.
+ *
+ * An app whose newer version is a web container reads its keys under `<prefix>v2:ls:`, and the
+ * data an update brings forward from the version before, a `.ui` app, arrives under `<prefix>`:
+ * the person's saved game came along and the game said there was none. Each key moves by itself,
+ * the old one gone before the new one is written, as a large save may not fit twice; a key that
+ * cannot be written goes back where it was. One the container already has is its own and stays.
+ */
+export function handKeysToContainer(origin: string): number {
+  const from = localStorePrefix(origin);
+  const to = `${containerStoragePrefix(origin)}ls:`;
+  let moved = 0;
+  try {
+    for (const key of keysWithPrefix(from)) {
+      if (key.startsWith(containerStoragePrefix(origin))) continue;
+      const value = localStorage.getItem(key);
+      const target = to + key.slice(from.length);
+      if (value === null || localStorage.getItem(target) !== null) continue;
+      localStorage.removeItem(key);
+      try {
+        localStorage.setItem(target, value);
+        moved += 1;
+      } catch {
+        localStorage.setItem(key, value);
+      }
+    }
+  } catch {
+    // Storage refused: the container opens without them, and they stay where they are.
+  }
+  return moved;
+}
+
 /** Both of one build's stores to another build's, as one transfer. */
 function transferAppData(
   fromOrigin: string,

@@ -11,7 +11,7 @@ import { FrameBar } from '@softn/runtime-shell/FrameBar';
 import { PermissionSlot } from '@softn/runtime-shell/permissionSlot';
 import { ProductBar } from '@softn/brand';
 import { productUrls } from './lib/siteUrls';
-import { carryAppSync, debug, forgetAppSync } from '@softn/core/web-host';
+import { debug, forgetAppSync } from '@softn/core/web-host';
 import { randomUUID } from '@softn/bundle-format/crypto';
 
 import type { OfflineInstallApp, OfflineInstallResult } from './lib/offlineInstall';
@@ -20,8 +20,6 @@ import {
   captureAppStorageBackup,
   getCachedApp,
   getCachedApps,
-  copyAppData,
-  copyContainerIndexedDb,
   currentBuildId,
   exportAppDataAsync,
   importAppDataAsync,
@@ -47,6 +45,8 @@ import {
   type CachedApp,
 } from './lib/appCache';
 import { displayNameFor, findCachedAppTab, findTabForAddress } from './lib/tabIdentity';
+import { bringDataForward } from './lib/bringForward';
+import { ContinueFrom } from './components/ContinueFrom';
 import { openBundle, type OpenBundleHost, type OpenBundleRequest, type OpenTab } from './lib/openBundle';
 import { parseAppPath, buildAppPath, publicPath, savedOnlyName, tabAddress, tabLink } from './lib/appUrl';
 import { resolveBundleUrl, fetchRemoteBundle, bundleNameFromUrl, directorySlugOf } from './lib/remoteBundle';
@@ -111,6 +111,8 @@ const TabRunner = React.memo(function TabRunner({ tab, active, host }: { tab: Op
   const onPageChange = useCallback((page: string) => host.pageChange(id, page), [host, id]);
   const onReady = useCallback(() => host.ready(tab), [host, tab]);
   const onCancelOpen = useCallback(() => host.cancelOpen(id), [host, id]);
+  if (tab.source && tab.continueFrom)
+    return <ContinueFrom tabId={id} appName={tab.name} version={tab.version} active={active} request={tab.continueFrom} />;
   return (
     <AppRunner
       tabId={id}
@@ -1010,21 +1012,8 @@ function App(): React.ReactElement {
       // and the person deleted.
       const seeded = hasStoredData(to.origin);
       if (seeded && !window.confirm(`Bring your data forward from v${from.version}? The sample records v${to.version} came with are replaced by it.`)) return;
-      const toBackup = await captureAppStorageBackup(to.origin);
-      await removeAppDataAsync(to.origin);
-      const result = copyAppData(from.origin, to.origin);
-      if (result.ok) {
-        // A web container's databases, which are not in localStorage.
-        try {
-          await copyContainerIndexedDb(from.origin, to.origin);
-        } catch (err) {
-          result.ok = false;
-          result.error = `Its databases could not be copied (${err instanceof Error ? err.message : String(err)}).`;
-          await removeAppDataAsync(to.origin);
-        }
-      }
+      const result = await bringDataForward(from.origin, to.origin);
       if (!result.ok) {
-        await restoreAppStorageBackup(toBackup);
         // Whole or not at all: the destination is as it was, and the user
         // stays where they can try again rather than being sent into an
         // update that carries some of their records and none of the rest.
@@ -1041,9 +1030,6 @@ function App(): React.ReactElement {
       debug(
         `[SoftN Web] Copied ${result.copied} of ${result.total} stored keys from "${from.name}" v${from.version} to v${to.version}${result.skipped ? ` (${result.skipped} already there)` : ''}.`
       );
-      // And the room it was in, so the update goes back to it as the older
-      // build did; copied, as the records are.
-      void carryAppSync(from.origin, to.origin, { move: false });
       handleOpenCached(to);
     },
     // handleOpenCached is defined below; referenced lazily inside the callback.

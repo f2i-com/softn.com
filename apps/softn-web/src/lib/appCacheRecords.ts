@@ -407,3 +407,17 @@ export async function recordPermissionGrant(origin: string, perms: Record<string
     return false;
   }
 }
+
+/** Note that the person starts this version afresh (lib/bringForward), so that its next open does not ask again. */
+export async function noteStartedAfresh(id: string): Promise<void> {
+  try {
+    const db = await getDB();
+    const tx = db.transaction('softn-apps', 'readwrite');
+    const store = tx.objectStore('softn-apps');
+    const app = await store.get(id);
+    if (app) await store.put({ ...app, startedAfresh: true });
+    await tx.done;
+  } catch {
+    console.warn('[SoftN Web] Failed to note a fresh start for app:', id);
+  }
+}

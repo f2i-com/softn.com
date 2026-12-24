@@ -75,6 +75,8 @@ export interface CachedApp {
    * did not, without unpacking the older bundle again.
    */
   requestedCapabilities?: string[];
+  /** The person chose to start this version without what the one before it saved, and is not asked again. */
+  startedAfresh?: boolean;
   /**
    * Whether this app can be opened without a network, as last established by
    * lib/offlineInstall.ts. Absent until an install has run. The bundle's own

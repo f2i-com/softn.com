@@ -42,6 +42,7 @@ import {
   cacheApp,
   computeAppOrigin,
   getCachedAppByOrigin,
+  noteStartedAfresh,
   getCachedApps,
   isSecureAppOrigin,
   recordPermissionGrant,
@@ -51,7 +52,9 @@ import {
 } from './appCache';
 import { usableBackendUrl } from './hostedBackend';
 import { findPlaceholder, findRunningTab } from './tabIdentity';
+import { bringDataForward, buildToContinueFrom } from './bringForward';
 import { describePreviousBuild, previousBuildFor, type PreviousBuild } from './consentDiff';
+import type { ContinueRequest } from '../components/ContinueFrom';
 import { hasDraft } from './editIndex';
 import { preloadUiAppSurface } from './uiSurfaceLoader';
 
@@ -86,6 +89,8 @@ export interface OpenTab {
    * Raised by the tab as a bar over the running app. Cleared on Allow.
    */
   consent?: ConsentRequest;
+  /** An earlier build kept data: asked in place of the app, which starts once it is answered. */
+  continueFrom?: ContinueRequest;
   importResolver?: DisposableImportResolver;
   /** Turns a bundle-relative asset path into a URL the browser can load. */
   assetResolver?: AssetResolver;
@@ -544,6 +549,7 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
     let python: PythonProject | undefined;
     let parseProblem: string | undefined;
     let live: LiveApp | undefined;
+    let seedAgain: (() => Promise<void>) | undefined;
     if (!containerCheck.isWebContainer) {
       // The engine beside the files that draw the app, and not after them. A failure is
       // told where the app's logic starts, which asks again.
@@ -560,6 +566,7 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
           mark('softn:xdb-seed:end');
         }
       };
+      seedAgain = seedNormal;
       // Opening an isolated copy must not seed the human player's database.
       // Unsupported links also wait for an explicit switch to ordinary play.
       if (!edited && agentOffer?.requested) {
@@ -629,6 +636,10 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
     // Refresh cached apps list
     const updatedApps = await getCachedApps();
     host.appsChanged(updatedApps);
+    // An update that is opened for the first time, at its address in the directory: what the
+    // version before it saved is still here, and the app has not started, so nothing of its own
+    // is in the way yet (lib/bringForward).
+    const earlier = cachedRecord && !edited && !agentOffer?.requested ? await buildToContinueFrom(updatedApps, cachedRecord) : null;
     // The record stays — it is the memory of an app that was opened, and
     // Home shows it — but the warm-up and the resolver were minted for a
     // tab that no longer exists, so they go the way the failure path
@@ -766,6 +777,25 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
         : cachedApp?.backendUrl
           ? usableBackendUrl(cachedApp.backendUrl, directorySlug)
           : null;
+    const continueFrom: ContinueRequest | undefined = earlier && cachedRecord ? {
+      version: earlier.version,
+      answer: async (bring) => {
+        try {
+          if (bring) {
+            const result = await bringDataForward(earlier.origin!, appOrigin);
+            if (!result.ok) return `Your data could not be brought along. ${result.error ?? ''} Nothing was changed.`.replace(/ {2,}/g, ' ');
+            // The samples this version adds to the ones the person has.
+            await seedAgain?.();
+          } else {
+            await noteStartedAfresh(cachedRecord.id);
+          }
+        } catch (err) {
+          return `Your data could not be brought along (${err instanceof Error ? err.message : String(err)}). Nothing was changed.`;
+        }
+        host.setOpenTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, continueFrom: undefined } : t)));
+        return undefined;
+      },
+    } : undefined;
     const newTab: OpenTab = {
       id: tabId,
       name: appName,
@@ -782,6 +812,7 @@ export async function openBundle(host: OpenBundleHost, request: OpenBundleReques
       consent: hasGrant
         ? undefined
         : { config: permissionConfig, capabilities: requested, appName, appIcon: icon || undefined, previous: previousBuild, onAllow, onAsking },
+      ...(continueFrom ? { continueFrom } : {}),
       importResolver,
       assetResolver: containerCheck.isWebContainer ? undefined : createAssetResolver(binaryFiles, textFiles),
       warmup,
