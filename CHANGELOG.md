@@ -6,6 +6,17 @@ notes, above the downloads table; it refuses to package a tag that has no
 section here. Write the section before tagging. Headings are the tag
 (`## v1.2.3`); anything after the tag on the heading line is ignored.
 
+## v0.0.64
+
+- **An update goes on with your data.** When an app from the directory has been updated and the version before it saved something on your device, the first open of the new version asks whether to continue with it or start fresh. It asks before the app starts, and the earlier version keeps its own copy. Until now the update started empty, and Home stopped offering the data once the new version had been opened.
+- **Data moves with an app to engine 2.** What an engine 1 app kept in `localStorage` is there for its engine 2 version when its data is brought along.
+- **Games on phones with a Mali graphics chip**, such as the Pixel 10a, no longer flash and restart. One broken pixel no longer spreads over the whole picture, and a finger dragged over a packed game stays with the game.
+- **Offshore** starts from a tap on its beach.
+- **"Mouse moves the view"** in Game Studio no longer spins by itself. Chromium reports movements nobody made when a page is laid out again, and over Remote Desktop every return of the pointer to the window arrives as one large jump. Such jumps are left out, and a quick flick of the hand still counts in full. Games made before get this when they are packed again. `<Scene3D pointerLock>` in engine 1 apps does the same.
+- **A right click belongs to the game or app** that uses it. In a web container the browser's own menu opened over the game, because the app's answer came too late. It now stays shut in every packed game, and in apps that act on a right click. A field, a link and marked text keep the browser's menu.
+- **three.js in web containers** draws materials with blending of their own, premultiplied alpha, a depth function, or colours switched off. These settings were ignored before.
+- Uses **[ZIPP v0.0.54](https://github.com/f2i-com/zipp.org/releases/tag/v0.0.54)**, up from v0.0.53. Rust backends can bring their own serde code: `deserialize_with`, `serialize_with` and hand-written `Deserialize` and `Serialize` work, so a backend that v0.0.53 refused for them runs again. Work on classes, typed arrays, `DataView`, `BigInt` and `Math` is faster.
+
 ## v0.0.63
 
 - **A clearer site.** The front page asks what you want to make and shows apps that run, then says how SoftN works in three steps. The front page, Apps, Runtime, Agent, Builder and Game Studio have the same bar, type, buttons and words, in light and dark and on phones. Every control shows where the keyboard is.
